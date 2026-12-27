@@ -542,6 +542,7 @@ it.each([
   ['Only one image, please.', ['local', 'local'], ['p1', 'p2']],
   ['先说修改方案，不要重画。', ['local'], ['p1']],
   ['只要一张，从已有结果里选，不要再生成。', ['local'], ['p1']],
+  ['Pick only one image from the canvas, no rerolls.', ['local'], ['p1']],
 ] as const)('does not enqueue an over-limit batch in bypass mode: %s', async (brief, models, items) => {
   const { registry, dispatcher, queued } = await setup([...models])
   session.runs.hold(true)
@@ -560,28 +561,31 @@ it.each([
   expect(queued()).toEqual([])
 })
 
-it('keeps the first take when the model tries to rerun through the action catalogue after a one-picture request', async () => {
-  const { registry, dispatcher, nodes } = await setup(['local'])
-  registerGeneral(registry, unused)
-  let rejection = ''
-  const models = fauxAgentModels([
-    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
-    fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
-    fauxAssistantMessage(fauxToolCall('do_actions', { lines: [{ id: 'run', args: [['p1']], once: 'revision' }] }), {
-      stopReason: 'toolUse',
-    }),
-    ({ messages }) => {
-      rejection = JSON.stringify(messages.at(-1))
-      return fauxAssistantMessage('保持原图。')
-    },
-  ])
-  const agent = serviceFor(registry, dispatcher, models)
-  const { turn } = await agent.prompt('水彩插画，只画一张。')
-  await expect.poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.counts.generated).toBe(1)
-  expect(rejection).toContain('不能再生成')
-  expect(session.runs.states()).toEqual([])
-  expect((session.bus.document.nodes[nodes[0]!]!.params as ImageParams).results).toHaveLength(1)
-})
+it.each(['水彩插画，只画一张。', '只生成一张灯塔图片，生成后不要再生成。', 'Generate only one image of a lighthouse, no rerolls.'])(
+  'keeps the first take and refuses a second order through the action catalogue: %s',
+  async (brief) => {
+    const { registry, dispatcher, nodes } = await setup(['local'])
+    registerGeneral(registry, unused)
+    let rejection = ''
+    const models = fauxAgentModels([
+      fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage(fauxToolCall('do_actions', { lines: [{ id: 'run', args: [['p1']], once: 'revision' }] }), {
+        stopReason: 'toolUse',
+      }),
+      ({ messages }) => {
+        rejection = JSON.stringify(messages.at(-1))
+        return fauxAssistantMessage('保持原图。')
+      },
+    ])
+    const agent = serviceFor(registry, dispatcher, models)
+    const { turn } = await agent.prompt(brief)
+    await expect.poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.counts.generated).toBe(1)
+    expect(rejection).toContain('不能再生成')
+    expect(session.runs.states()).toEqual([])
+    expect((session.bus.document.nodes[nodes[0]!]!.params as ImageParams).results).toHaveLength(1)
+  },
+)
 
 it('counts a queued picture when the person narrows the brief before it finishes', async () => {
   const { registry, dispatcher, queued, nodes } = await setup(['local', 'local'])

@@ -46,13 +46,18 @@ export function computeOf(text: string): ComputeTarget | undefined {
 
 /** An explicit total, not “one per shot”, the number of subjects, or the model's own suggested revision. */
 export function pictureLimitOf(text: string): number | undefined {
-  // A count can describe the pictures already on the canvas, not permission for a new order.
-  if (/(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text))
-    return 0
+  // A count can describe existing pictures. Only a request to make the first take can accompany a ban on rerolls.
+  const noMore =
+    /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text)
+  const order =
+    /^\s*(?:请(?:帮我)?|帮我)?(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作)|^\s*(?:please\s+)?(?:generate|draw|create|make|render)\s+(?:only|at most|exactly)\b/i
   const one =
     /(?:只|仅|最多|就)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(?:一|1)\s*张|\b(?:only|at most)\s+(?:one|1|a single)\s+(?:image|picture)\b/i
   const scoped = /每(?:一?个|一)?(?:分?镜|张|幅|次)|(?:不要|别|不)只|\b(?:per|each|not only)\b/i
-  if (text.split(/[，,。；;\n]/).some((clause) => one.test(clause) && !scoped.test(clause))) return 1
+  for (const clause of text.split(/[，,。；;\n]/)) {
+    if (one.test(clause) && !scoped.test(clause) && (!noMore || order.test(clause))) return 1
+  }
+  if (noMore) return 0
 }
 
 export function downloadOf(text: string): number | undefined {
