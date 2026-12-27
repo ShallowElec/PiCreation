@@ -9,6 +9,7 @@ import { KernelError, PATH_KEYWORD } from '../shared/rpc'
 import { OTHER_SETTINGS, SETTING_ROWS } from '../shared/settingsIndex'
 import { SHELL_ACTIONS } from '../shared/shellActions'
 import { studioTitle } from '../shared/studio'
+import { NEW_TEXT_MODE, NOTE, TEXT } from '../shared/text'
 import { importArgs } from './actionImports'
 import { MAX_TEXT } from './dispatcher'
 import { LONG } from './longWork'
@@ -38,6 +39,9 @@ export const personOnly: Readonly<Record<string, string>> = {
   'devices.reject': 'The person decides which device may join.',
 }
 
+// People look for the card they see, not the generic node command that edits it.
+const wordCards = ['sticky notes', 'text cards', 'prompt snippets', '便签', '便利贴', '文本卡片', '提示词片段']
+
 let index: ReadonlyMap<string, CatalogueEntry> | undefined
 
 export function actions(): ReadonlyMap<string, CatalogueEntry> {
@@ -54,6 +58,12 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
   const result = new Map<string, CatalogueEntry>()
   for (const entry of entries) {
     const { id, source } = entry
+    if (id === 'node.create') entry.synonyms.push(...wordCards, '新建', '新增')
+    if (id === 'node.setParams') entry.synonyms.push(...wordCards, 'rename', 'update', '编辑', '改名', '重命名', '更改')
+    if (id === 'node.move') entry.synonyms.push(...wordCards, 'position')
+    if (id === 'node.delete') entry.synonyms.push(...wordCards, '移除')
+    if (id === 'edge.connectText') entry.synonyms.push('connect prompt snippet', '连接提示词片段')
+    if (id === 'image.setRecipe') entry.synonyms.push('prompt', '修改提示词', '编辑提示词')
     if (source === 'upload') entry.args = upload
     if (id === 'run') entry.args = z.toJSONSchema(run, { io: 'input' })
     if (id === 'libraryCall') entry.note += '。先用 prepare_compute 核对运行位置、硬件和可下载项；只传该引擎实际列出的项目编号。'
@@ -162,25 +172,31 @@ const alternatives: Readonly<Record<string, string>> = {
   install: 'add',
 }
 
+// A prompt snippet is a separate card. Looking for the picture's prompt must not suggest deleting that card.
+const keywords = (value: string) =>
+  lower(value)
+    .replace(/\bprompt\s+(?=snippets?\b)/gu, '')
+    .replace(/\btext\s+nodes?\b/gu, 'text card')
+    .replace(/提示词\s*片段/gu, '文本片段')
+    .replace(/文本\s*节点/gu, '文本卡片')
+
 function searchable(entry: CatalogueEntry) {
   const { id, title, note, synonyms, through } = entry
   const name = lower(id.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('.', ' '))
-  const words = lower([id, title, ...synonyms].join('\n'))
-  const aliases = name
-    .split(' ')
-    .map((word) => alternatives[word])
-    .join(' ')
+  const words = keywords([id, title, ...synonyms].join('\n'))
+  // Generated verb alternatives are whole words: "move" must not match "remove".
+  const aliases = name.split(' ').flatMap((word) => alternatives[word]?.split(' ') ?? [])
   const place = placesOf(entry)
     .map((at) => `${at} ${lower(PLACES[at])}`)
     .join('\n')
-  const text = [words, name, aliases, place, lower(note ?? ''), ...(through?.fields ?? []).map(lower)].join('\n')
-  return { entry, id: lower(id), title: lower(title), words, text, place }
+  const text = [words, name, place, keywords(note ?? ''), ...(through?.fields ?? []).map(lower)].join('\n')
+  return { entry, id: lower(id), title: lower(title), words, text, place, aliases }
 }
 
 let search: ReturnType<typeof searchable>[] | undefined
 let segmentation: Intl.Segmenter | undefined
 
-function hits({ ids, words, at }: Query): CatalogueEntry[] {
+function hits({ ids, at }: Query, phrase: string): CatalogueEntry[] {
   const all = actions()
   if (ids?.length) {
     const found: CatalogueEntry[] = []
@@ -192,9 +208,10 @@ function hits({ ids, words, at }: Query): CatalogueEntry[] {
   }
   const rows = (search ??= Array.from(all.values(), searchable))
   const place = lower(at ?? '').trim()
-  const phrase = lower(words ?? '').trim()
   const matching = (terms: string[]) =>
-    rows.filter((row) => (!place || row.place.includes(place)) && terms.every((word) => row.text.includes(word)))
+    rows.filter(
+      (row) => (!place || row.place.includes(place)) && terms.every((word) => row.text.includes(word) || row.aliases.includes(word)),
+    )
   let terms = phrase.split(/\s+/).filter(Boolean)
   let matches = matching(terms)
   // Try the words of 滚轮平移 as in 滚轮 平移, without broadening a successful exact search or splitting an action id.
@@ -224,11 +241,24 @@ function places() {
 
 type Schema = z.core.JSONSchema.BaseSchema
 
+function cardExamples(type: typeof NOTE | typeof TEXT): Readonly<Record<string, unknown>> {
+  const id = type === NOTE ? 'n1' : 'x1'
+  return {
+    'node.create': { type, position: { x: 0, y: 0 }, params: { name: 'Idea', text: '' } },
+    'node.setParams': { id, params: { text: type === NOTE ? 'Meet at the south pier.' : 'Soft evening light' } },
+    'node.move': { moves: [{ id, position: { x: 400, y: 0 } }] },
+    'node.delete': { ids: [id] },
+  }
+}
+
+const snippets = cardExamples(TEXT)
+
 /** Small concrete examples where the shape alone cannot say what a useful value is. */
 const examples: Readonly<Record<string, unknown>> = {
-  'node.create': { type: 'note', position: { x: 0, y: 0 }, params: { name: 'Idea', text: '' } },
+  ...cardExamples(NOTE),
   'shot.importManga': { card: 'p1', result: 1 },
-  'node.setParams': { id: 'p1', params: { name: 'Sunset' } },
+  'image.setRecipe': { id: 'p1', recipe: { prompt: 'A lighthouse at dusk' } },
+  'edge.connectText': { from: 'x1', to: 'p1', mode: NEW_TEXT_MODE },
   'image.putStep': { id: 'p1', after: null, step: { id: 's1', kind: 'example.editor:crop', on: true, version: 1, settings: {} } },
   'setting.size': { width: 1024, height: 768 },
   'setting.wheel': { wheel: 'pan' },
@@ -400,7 +430,16 @@ function returns(entry: CatalogueEntry): string {
   if (personOnly[id]) return personOnly[id]
   if (id === 'shot.importManga') return 'New shot and picture handles. Use import_manga directly, not do_actions.'
   if (source === 'upload') return '{id} of the imported asset.'
-  if (source === 'command') return id === 'node.create' ? '{id} of the new card.' : 'Command result or {rev, ids} of affected records.'
+  if (id === 'node.create')
+    return '{id} of the new card. Use type "note" for a human note, "text" for a prompt snippet. Both need params.name and params.text. With as:"card", use {"$":"card.id"} in later lines.'
+  if (id === 'node.setParams')
+    return '{rev, ids}. Use find_items to distinguish notes (n…) from prompt snippets (x…) with the same name. Pass only changed fields: params.name to rename, params.text for the full new body. Editing a snippet affects the pictures it feeds.'
+  if (id === 'node.delete')
+    return '{rev, ids}. Removes entire cards and their connections. Use find_items to verify the handles first. To clear just the words, edit the card instead.'
+  if (id === 'edge.connectText') return '{id} of the new line from a prompt snippet (x…) to a picture (p…). Notes have no ports.'
+  if (id === 'image.setRecipe')
+    return '{rev, ids}. Inspect the picture with inspect_item first. Use edit_recipes to edit its own prompt, or edit_texts for a connected prompt snippet.'
+  if (source === 'command') return 'Command result or {rev, ids} of affected records.'
   if (source === 'page' || source === 'shell') return 'Page navigation or a hint for the person to open.'
   if (source === 'worker') return 'Prepared for the server owner to finish on their page.'
   if (LONG.has(id)) return '{handle} for wait_for_run.'
@@ -410,7 +449,7 @@ function returns(entry: CatalogueEntry): string {
   return 'Completion status.'
 }
 
-function describe(entry: CatalogueEntry, full: boolean) {
+function describe(entry: CatalogueEntry, full: boolean, snippet: boolean) {
   const { id, title, at, risks, undo, note, shows, scope, args, keys, menus, byField } = entry
   const short = { id, title, at, risks, undo }
   if (!full) return short
@@ -430,7 +469,7 @@ function describe(entry: CatalogueEntry, full: boolean) {
             : 'do_actions',
     ...(keys.length && { keys }),
     ...(menus.length && { menus }),
-    example: examples[id] ?? example(args!),
+    example: (snippet ? snippets[id] : undefined) ?? examples[id] ?? example(args!),
     returns: returns(entry),
     args,
   }
@@ -438,17 +477,19 @@ function describe(entry: CatalogueEntry, full: boolean) {
 
 /** Never let the dispatcher cut JSON off mid-entry. One schema can exceed a whole page on its own. */
 function result(query: Query): ToolResult {
-  const found = hits(query)
+  const phrase = keywords(query.words ?? '').trim()
+  const found = hits(query, phrase)
   const total = found.length
   if (!total) return { text: JSON.stringify({ total, hits: [], places: places() }) }
   const full = !!query.ids?.length || total <= 3
+  const snippet = full && /\bsnippets?\b|\btext\s+cards?\b|文本(?:片段|卡片)/u.test(phrase)
   const lines: string[] = []
   let offset = query.offset
   let schemaOffset = query.schemaOffset
   let left = MAX_TEXT - 160
   while (offset < total && lines.length < 16) {
     const entry = found[offset]!
-    const details = describe(entry, full)
+    const details = describe(entry, full, snippet)
     const line = JSON.stringify(details)
     if (!schemaOffset && line.length <= left) {
       lines.push(line)
