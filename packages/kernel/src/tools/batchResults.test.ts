@@ -57,7 +57,7 @@ it('keeps the failure and every line status in view and pages the complete redac
     json += chunk
     if (nextChunk === undefined) break
     expect(nextChunk).toBe(json.length)
-    part = await call('read_app', page(summary.handle, nextChunk))
+    part = await call('read_app', { reads: [{ id: 'batch', args: { handle: summary.handle, chunk: 0 }, chunk: nextChunk }] })
   }
   expect(json).not.toContain('private-')
   expect(JSON.parse(json)).toMatchObject([
