@@ -393,6 +393,17 @@ describe('find_items', () => {
     expect(first.text).toContain('page: 2')
     expect(listed(second.text).at(-1)).toBe('图0')
   })
+
+  it.each(['find_items', 'canvas_view'])('keeps a composed prompt and its editable words when both fit in a %s line', async (tool) => {
+    const own = 'A woman opens a pink umbrella under a street lamp on the rainy stone bridge, side view.'
+    const to = add(IMAGE, 400, 0, picture('撑伞', recipe(own, 'moss-image-sft', 7)))
+    const from = add(TEXT, 0, 0, { name: '风格', text: 'ink wash' })
+    session.execute({ command: 'edge.connectText', args: { from, to, mode: 'after' } }, undefined)
+    const { text } = await tools(VIEW)(tool)
+    const line = text.split('\n').find((row) => row.includes('「撑伞」'))
+    expect(line).toContain(`${own} ink wash`)
+    expect(line).toContain(`Own prompt (edit_recipes): "${own}"`)
+  })
 })
 
 describe('inspect_item', () => {

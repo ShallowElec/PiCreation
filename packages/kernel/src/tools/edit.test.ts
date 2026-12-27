@@ -36,6 +36,8 @@ import { Handles } from './handles'
 import { registerReadTools } from './read'
 import { ToolRegistry, type CallerContext, type ToolContext } from './registry'
 import { LOCAL_LANE } from '../runs'
+import { sceneOf } from './picture'
+import { registerReadApp } from './readApp'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -276,7 +278,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }
-  return { call, user, views, shown, asked, placed, runOn, tools }
+  return { call, user, views, shown, asked, placed, runOn, tools, registry }
 }
 
 const doc = () => session.bus.document
@@ -645,6 +647,55 @@ describe('edit tools', () => {
     expect(list.text).not.toContain('落日')
     expect((await call('edit_texts', { texts: [{ item: 'x1', text: '夜' }] })).isError).toBe(true)
     expect(doc().nodes[source.id]?.params.text).toBe(text)
+  })
+
+  it('protects both drafts when words moved between them and only the combined prompt fits', async () => {
+    const { call, user } = await setup()
+    const subject = '桥'.repeat(130)
+    await call('create_pictures', { pictures: [{ prompt: `${subject}，红伞` }] })
+    await call('edit_texts', { texts: [{ create: '雨天', feeds: ['p1'] }] })
+    const [id] = pictureIds()
+    const source = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    user('image.setRecipe', { id, recipe: { prompt: subject } })
+    user('node.setParams', { id: source.id, params: { text: '红伞，雨天' } })
+    const list = await call('find_items', { text: '桥' })
+    expect(list.text).toContain(`${subject}，红伞，雨天`)
+    expect(list.text).not.toContain('Own prompt')
+    expect((await call('edit_texts', { texts: [{ item: 'x1', text: '夜' }] })).isError).toBe(true)
+    expect((await call('edit_recipes', { items: ['p1'], ...storm })).isError).toBe(true)
+    expect(doc().nodes[source.id]?.params.text).toBe('红伞，雨天')
+    expect(picture(id!)?.recipe?.prompt).toBe(subject)
+  })
+
+  it('protects words moved from a template into the picture when the joined prompt stays the same', async () => {
+    const { call, user } = await setup()
+    const subject = '桥'.repeat(110)
+    await call('create_pictures', { pictures: [{ prompt: subject }] })
+    await call('edit_texts', { texts: [{ create: '红伞，{prompt}', feeds: ['p1'] }] })
+    const source = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    const [id] = pictureIds()
+    const prompt = `红伞，${subject}`
+    user('image.setRecipe', { id, recipe: { prompt } })
+    user('node.setParams', { id: source.id, params: { text: '{prompt}' } })
+    const list = await call('find_items', { model: 'm1' })
+    expect(list.text).toContain(prompt)
+    expect(list.text).not.toContain('Own prompt')
+    expect((await call('edit_recipes', { items: ['p1'], ...storm })).isError).toBe(true)
+    expect(picture(id!)?.recipe?.prompt).toBe(prompt)
+  })
+
+  it('shows that a snippet was emptied when its words were moved into the picture', async () => {
+    const { call, user } = await setup()
+    const subject = '桥'.repeat(130)
+    await call('create_pictures', { pictures: [{ prompt: subject }] })
+    await call('edit_texts', { texts: [{ create: '红伞，雨天', feeds: ['p1'] }] })
+    const source = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    user('image.setRecipe', { id: pictureIds()[0], recipe: { prompt: `${subject}，红伞，雨天` } })
+    user('node.setParams', { id: source.id, params: { text: '' } })
+    const list = await call('find_items', { text: '桥' })
+    expect(list.text).toContain(`${subject}，红伞，雨天`)
+    expect(list.text).toContain('empty snippet')
+    expect(await call('edit_texts', { texts: [{ item: 'x1', text: '夜' }] })).not.toHaveProperty('isError')
   })
 
   it.each(['油画', ''])('allows editing a fully displayed snippet after the person sets it to "%s"', async (text) => {
@@ -1654,6 +1705,27 @@ describe('edit tools', () => {
     return { call, seen: (await call('canvas_view', {})).text }
   }
 
+  it.each([
+    ['replace', '桥'.repeat(90), '短发'],
+    ['after', '雨。', `${'大'.repeat(81)}雷雨`],
+  ])('does not acknowledge a changed %s snippet from words restored by a character setting', async (join, text, notes) => {
+    const { call } = await storyboarded()
+    const { film } = readFilm(doc().nodes)
+    const revision = { id: 'r', created: 1, notes, avoid: '', variant: '', references: [] }
+    const entities = [{ id: 'lin', name: '林夏', kind: 'character' as const, current: 'r', revisions: [revision] }]
+    const shots = [{ id: 's3', references: [{ entityId: 'lin', revisionId: 'r' }] }]
+    const args = filmEdit(film, { ...film, entities, episodes: [{ ...film.episodes[0]!, shots }] }, doc().nodes, 2)
+    expect(session.execute({ command: 'film.save', args }, undefined).ok).toBe(true)
+    const prompt = `${text}${text.endsWith('。') ? '' : '。'}林夏：${notes}。`
+    await call('edit_texts', { texts: [{ create: prompt, feeds: ['p1'] }] })
+    await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join }] })
+    const source = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    expect(session.execute({ command: 'node.setParams', args: { id: source.id, params: { text } } }, undefined).ok).toBe(true)
+    expect((await call('find_items', { model: 'm1' })).text).toContain(prompt)
+    expect((await call('edit_texts', { texts: [{ item: 'x1', text: '夜' }] })).isError).toBe(true)
+    expect(doc().nodes[source.id]?.params.text).toBe(text)
+  })
+
   it('inspect_item tells who goes along with a picture by its shot, and edit_recipes takes one off it and puts them back', async () => {
     const { call } = await storyboarded()
     const { film } = readFilm(doc().nodes)
@@ -2037,6 +2109,60 @@ describe('edit tools', () => {
     const result = await call('arrange', { items: ['f1'], tidy: true })
     expect({ isError: result.isError, lookAgain: result.text.includes('Look at it again') }).toEqual({ isError: true, lookAgain: true })
     expect(doc().nodes).toBe(before.nodes)
+  })
+
+  it('reports the padded frame bounds and offers a working way to separate the originals and variants without regrouping', async () => {
+    const { call } = await setup()
+    const originals = ['p1', 'p2', 'p3', 'p4']
+    await call('create_pictures', { pictures: ['空桥', '撑伞', '回首', '散场'].map((prompt) => ({ prompt, width: 1024, height: 576 })) })
+    await call('create_pictures', { beside: originals, pictures: ['桥下', '背影'].map((prompt) => ({ prompt, variantOf: 'p2' })) })
+    const first = await call('arrange', { items: originals, frame: '原四镜' })
+    const second = await call('arrange', { items: ['p5', 'p6'], tidy: true, move: { x: -366, y: 462 }, frame: '构图变体' })
+    const [top, bottom] = sceneOf(doc()).frames
+    expect(top!.box.y + top!.box.h - bottom!.box.y).toBe(40)
+    expect(first.text).toContain('at -432,-342 864×776')
+    expect(second.text).toContain('at -432,394 848×408')
+    const fix = { items: ['f1', 'f2'], tidy: true }
+    expect(second.text).toContain(`arrange ${JSON.stringify(fix)}`)
+    expect(await call('arrange', fix)).not.toHaveProperty('isError')
+    const { frames } = sceneOf(doc())
+    expect(intersects(frames[0]!.box, frames[1]!.box)).toBe(false)
+    expect(frames.map((f) => f.members)).toEqual([pictureIds().slice(0, 4), pictureIds().slice(4)])
+  })
+
+  it.each([
+    ['touch', 452, 548, false],
+    ['nest', 0, 600, false],
+    ['share a picture', 207, 548, false],
+    ['only overlap when unfolded', 400, 548, true],
+  ] as const)('does not suggest separating frames that %s', async (_, x, h, collapsed) => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '雨' }] })
+    user('node.create', { type: FRAME, position: { x: 0, y: 0 }, params: { name: '旧', w: 452, h, collapsed } })
+    await call('canvas_view', {})
+    const result = await call('arrange', { items: ['p1'], move: { x: x + 66, y: 68 }, frame: '新' })
+    expect(result.text).toContain('grouped into f2')
+    expect(result.text).not.toContain('arrange {')
+  })
+
+  it('points to an unread frame beyond the canvas summary without disclosing its title or counting the hint as a read', async () => {
+    const { call, user, registry } = await setup()
+    registerReadApp(registry, unused)
+    await call('create_pictures', { pictures: [{ prompt: '雨' }] })
+    // The first frame contains both groups; canvas_view stops before the one that crosses the new frame.
+    for (let i = 0; i < 20; i++)
+      user('node.create', { type: FRAME, position: { x: 2000 * i, y: 0 }, params: { name: '组', w: 1200, h: 800, collapsed: false } })
+    user('node.create', { type: FRAME, position: { x: 0, y: 0 }, params: { name: '人写的标题', w: 452, h: 548, collapsed: false } })
+    await call('canvas_view', {})
+    const result = await call('arrange', { items: ['p1'], move: { x: 466, y: 68 }, frame: '新' })
+    const read = { reads: [{ id: 'document', args: { handle: 'f22' } }] }
+    const fix = { items: ['f22', 'f21'], tidy: true }
+    expect(result.text).not.toContain('人写的标题')
+    expect(result.text).toContain(`read_app ${JSON.stringify(read)}`)
+    expect(result.text).toContain(`arrange ${JSON.stringify(fix)}`)
+    expect((await call('arrange', fix)).isError).toBe(true)
+    expect((await call('read_app', read)).text).toContain('人写的标题')
+    expect((await call('arrange', fix)).text).toContain('tidied')
   })
 
   it('frames a picture with the same margin round all its card draws, its title above and its control row below', async () => {
