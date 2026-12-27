@@ -65,14 +65,39 @@ export function composePrompt(own: string, text: string, mode: TextMode | undefi
 export const replacesOwn = (text: string, mode: TextMode | undefined): boolean =>
   mode === undefined || (mode === 'replace' && !text.includes(OWN_PROMPT))
 
-/**
- * Whether `prompt` has the words of text `text` already, whatever separates them there, as one written from the joined
- * prompt a picture shows does. A text with no words yet is in none.
- */
+let segmenter: Intl.Segmenter | undefined
+
+/** A variant keeps the snippet unless its prompt already contains all the snippet's words, not just substrings like ink in pink. */
 export function repeats(prompt: string, text: string): boolean {
   const words = (s: string) => s.replace(/[\s,，、;；]+/gu, ' ').trim()
-  const parts = text.split(OWN_PROMPT).map(words).filter(Boolean)
-  return parts.length > 0 && parts.every((part) => words(prompt).includes(part))
+  const parts = words(text).split(OWN_PROMPT)
+  const value = words(prompt)
+  let segments: Intl.Segments | undefined
+  // joinPrompts can join clauses without a space. Treat dots as stops, not decimal points, for segmentation
+  // only: keep the same offsets and still compare the literal punctuation in the original words.
+  const skip = (at: number) => {
+    if (at === 0 || at === value.length) return 0
+    segments ??= (segmenter ??= new Intl.Segmenter('zh', { granularity: 'word' })).segment(value.replace(/[.．]/gu, '。'))
+    const { index, segment } = segments.containing(at)!
+    return index === at ? 0 : index + segment.length - at
+  }
+  let hasWords = false
+  for (const [i, raw] of parts.entries()) {
+    const part = raw.trim()
+    if (!part) continue
+    hasWords = true
+    // A template can put the subject directly against its words, as in 一幅{prompt}的水彩画.
+    const left = i === 0 || raw.startsWith(' ')
+    const right = i === parts.length - 1 || raw.endsWith(' ')
+    let at = value.indexOf(part)
+    while (at !== -1) {
+      const advance = (left && skip(at)) || (right && skip(at + part.length))
+      if (!advance) break
+      at = value.indexOf(part, at + advance)
+    }
+    if (at === -1) return false
+  }
+  return hasWords
 }
 
 /**
