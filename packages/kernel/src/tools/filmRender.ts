@@ -153,6 +153,14 @@ function delivered(session: Session, { id, output }: FilmJob): string {
   return ` · ${lengthText(video.duration ?? frames / fps)}${size}${subtitles ? ' · 单独 SRT' : ''}`
 }
 
+/** Both the job and its saved record keep the name at export, even after a rename. */
+export function exportVersion({ handles }: ToolContext, job: FilmJob | undefined, saved?: { episodeId: string; record: FilmExport }) {
+  const label = (episode: string, cut: string, name: string) =>
+    ` 导出版本：${handles.of('c', filmId('cut', episode, cut))}「${nameIn(name)}」。`
+  if (saved) return label(saved.episodeId, saved.record.cutId, saved.record.name)
+  return job?.output ? label(job.output.episodeId, job.output.cutId, job.cut) : ''
+}
+
 export const isFilmTarget = (goal: FilmGoal | undefined, episode: string, cut: string) =>
   (!goal?.episode || goal.episode === episode) && (!goal?.cut || goal.cut === cut)
 
@@ -399,7 +407,7 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
         throw new KernelError('conflict', 'The open cut changed. Use read_film and name the cut to export.')
       const jobs = await options.render.export(checked, caller)
       followExports(jobs, ctx)
-      const lines = jobs.map(({ id, state, output }) => `${ctx.handles.of('j', id)}: ${state} (${output!.format}).`)
+      const lines = jobs.map((job) => `${ctx.handles.of('j', job.id)}: ${job.state} (${job.output!.format}).${exportVersion(ctx, job)}`)
       return {
         text: [
           ...lines,

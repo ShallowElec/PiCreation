@@ -212,6 +212,30 @@ function installedEncoder() {
 
 const acceptance = async () => JSON.parse((await call('read_film', { parts: ['cut'] })).text).acceptance
 
+it('pairs each queued cut with its film and SRT even when asked for the results in reverse order', async () => {
+  installedEncoder()
+  const { timeline } = JSON.parse((await call('read_film', { parts: ['cut'] })).text)
+  const copy = await call('edit_captions_and_sound', {
+    copy: '重逢」\n「版',
+    operations: [{ op: 'write', item: timeline.captions[0].id, text: '又见面了' }],
+  })
+  expect(JSON.parse(copy.text)).toMatchObject({ cut: 'c2', copiedFrom: 'c1' })
+  const exports = ['c2', 'c1'].map((cut) => ({ cut, format: 'webm', captions: 'srt' }))
+  const started = await call('export_film', { exports })
+  expect(started.text).toMatch(/^j1: running \(webm\).*c2「重逢』 『版」.*\nj2: queued \(webm\).*c1「剪辑 1」/)
+
+  const result = await call('wait_for_run', { runs: ['j2', 'j1'] })
+  const [original, originalSrt, reunion, reunionSrt] = result.text.split('\n')
+  expect(original).toMatch(/^j2: done, 12 frames at 12 fps\..*c1「剪辑 1」/)
+  expect(originalSrt).toMatch(/^ {2}SRT: .*The signal/)
+  expect(reunion).toMatch(/^j1: done, 12 frames at 12 fps\..*c2「重逢』 『版」/)
+  expect(reunionSrt).toMatch(/^ {2}SRT: .*又见面了/)
+  const files = result.content.filter(({ type }) => type === 'resource_link')
+  expect(files).toMatchObject([{ name: 'j2.webm' }, { name: 'j1.webm' }])
+  expect(original).toContain(files[0]!.uri)
+  expect(reunion).toContain(files[1]!.uri)
+})
+
 it('keeps a verified export over a restart, but not across a different take of exactly the same length', async () => {
   installedEncoder()
   const start = await call('export_film', { format: 'webm', captions: 'embedded' })
@@ -225,11 +249,14 @@ it('keeps a verified export over a restart, but not across a different take of e
   const { project } = await kernel.session()
   await kernel.newProject()
   await kernel.openProject(project.dir)
-  expect(await acceptance()).toMatchObject({ delivered: true })
-  await save({ ...cut, clips: cut.clips.toReversed() })
-  const changed = await acceptance()
-  expect(changed).toMatchObject({ delivered: false, seconds: 1, reason: expect.stringContaining('不一致') })
-  expect((await call('wait_for_run', { runs: [changed.job] })).text).toContain('尚未通过交付核验')
+  const reopened = await acceptance()
+  expect(reopened).toMatchObject({ delivered: true })
+  await save({ ...cut, name: '重剪版', clips: cut.clips.toReversed() })
+  const previous = await call('wait_for_run', { runs: [reopened.job] })
+  expect(previous.text).toMatch(/c1「剪辑 1」.*尚未通过交付核验/)
+  const overwrite = await call('edit_cut', { cut: 'c1', operations: [{ op: 'rename', name: '未读的新名字' }] })
+  expect(overwrite).toMatchObject({ error: true, text: expect.stringContaining('read_film') })
+  expect(await acceptance()).toMatchObject({ delivered: false, seconds: 1, reason: expect.stringContaining('不一致') })
   await save(cut)
   expect(await acceptance()).toMatchObject({ delivered: true })
 })
@@ -295,7 +322,7 @@ it('reports each export in the task that started it, even when a queued film is 
     release.resolve()
   }
   const result = await call('wait_for_run', { task, runs: ['j1', 'j2', 'j3'] })
-  expect(result.text).toMatch(/j1: failed[\s\S]*j2: done[\s\S]*j3: cancelled/)
+  expect(result.text).toMatch(/j1: failed.*c1「剪辑 1」[\s\S]*j2: done[\s\S]*j3: cancelled.*c1「剪辑 1」/)
   const { entries } = await kernel.activity({})
   const batch = entries.findLast((e) => e.tool === 'export_film')!
   const runs = entries.filter((e) => e.kind === 'run')
