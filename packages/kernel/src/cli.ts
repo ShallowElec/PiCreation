@@ -202,6 +202,10 @@ if (subcommand) {
   }
 }
 
+// Only the live creation runner sets this, and only on its isolated desktop. No plugin needs it.
+const evaluation = process.env['PICREATION_CREATION_OAUTH']
+delete process.env['PICREATION_CREATION_OAUTH']
+const home = process.env['PICREATION_HOME']
 const { values } = parseArgs({
   options: {
     host: { type: 'string', default: '127.0.0.1' },
@@ -273,6 +277,15 @@ function shellKeychain(): Keychain {
 const { worker } = values
 if (
   !values.data ||
+  (evaluation !== undefined &&
+    (!values['desktop-app'] ||
+      !process.send ||
+      !home ||
+      resolve(values.data) !== resolve(home, 'user-data') ||
+      worker ||
+      values['principal-header'] ||
+      values['fake-agent'] ||
+      (evaluation !== '*' && !/^[a-z0-9-]+$/.test(evaluation)))) ||
   (!worker && (!values.projects || values['no-halt'])) ||
   (values['disk-floor'] !== undefined && !(Number(values['disk-floor']) >= 0)) ||
   (values['take-over'] !== undefined && (worker || !(Number(values['take-over']) > 0))) ||
@@ -410,6 +423,7 @@ try {
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
     ...(gateway ? { gateway } : {}),
     desktopApp: values['desktop-app'],
+    ...(evaluation === undefined ? {} : { evaluationOAuth: evaluation === '*' ? null : evaluation }),
     // Only a shell that started it can be its keychain.
     ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
     // The built kernel is the folder of this file; run from source, it is no folder a worker could run.

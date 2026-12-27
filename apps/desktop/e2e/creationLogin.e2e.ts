@@ -8,6 +8,10 @@ import { prepareScenario, Trial } from './creation/trial'
 
 async function launch(trial = new Trial()) {
   prepareScenario(trial.home, true)
+  return reopen(trial)
+}
+
+async function reopen(trial: Trial) {
   const app = await start(trial.home, { PICREATION_FAKE_AGENT: '' })
   trackUntraced(app, () => undefined)
   trial.page = await app.firstWindow()
@@ -55,18 +59,35 @@ test('the Codex link can be copied without submitting the callback or closing th
   await cancelled
 })
 
-test('the unattended evaluation signs in to the exact API key provider and can reopen its isolated vault', async () => {
+async function keyTrial() {
   const { trial, app: first } = await launch()
+  // An unnamed, empty project has no card to reopen.
+  await trial.rpc('renameProject', '离线登录检查')
   const previous = (await trial.rpc<Session>('session')).project.dir
   const target = loginTarget({ PICREATION_EVAL_PROVIDER: 'deepseek' }, true)
   const model = await signIn(trial.page, trial.rpc.bind(trial), target, 'offline-test-input')
   expect(model).toMatchObject({ provider: 'deepseek', method: 'api_key' })
   await first.close()
-  await launch(trial)
-  expect((await trial.rpc<Session>('session')).project.dir).not.toBe(previous)
+  return { trial, previous, model }
+}
+
+test('an unattended evaluation can reopen its API key login within the same scenario', async () => {
+  const { trial, previous, model } = await keyTrial()
+  await reopen(trial)
+  expect((await trial.rpc<Session>('session')).project.dir).toBe(previous)
   const state = await trial.rpc<AgentState>('agentState')
   expect(liveModel(state.providers, model)).toEqual(model)
   expect(state.receipts).toEqual([])
+})
+
+test('a new scenario needs the key again for exactly the chosen provider', async () => {
+  const { trial, previous, model } = await keyTrial()
+  await launch(trial)
+  expect((await trial.rpc<Session>('session')).project.dir).not.toBe(previous)
+  const state = await trial.rpc<AgentState>('agentState')
+  expect(state.providers.filter((p) => p.loggedIn)).toEqual([])
+  expect(state.receipts).toEqual([])
+  expect(await signIn(trial.page, trial.rpc.bind(trial), model, 'offline-test-input')).toEqual(model)
 })
 
 test('unattended key login stops instead of filling an additional account field', async () => {

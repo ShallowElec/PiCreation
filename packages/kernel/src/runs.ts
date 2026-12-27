@@ -374,7 +374,7 @@ export class RunQueue {
   #listed = '[]'
   /** The newest run queued for each node, kept once it ends. */
   readonly #latest = new Map<string, number>()
-  readonly #listeners = new Set<() => void>()
+  readonly #listeners = new Set<(states: readonly RunState[]) => void>()
   #seq = 0
   /** The runs under way, in the order they started, at most each lane's `slots` of one lane that do not stand aside. */
   readonly #running: Running[] = []
@@ -724,7 +724,7 @@ export class RunQueue {
   }
 
   /** Calls `listener` after every change to the runs, until the returned function is called. */
-  listen(listener: () => void): () => void {
+  listen(listener: (states: readonly RunState[]) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }
@@ -805,7 +805,7 @@ export class RunQueue {
     const states = this.states()
     this.#listed = this.#listing()
     this.#hooks.changed(states)
-    for (const listener of this.#listeners) listener()
+    for (const listener of this.#listeners) listener(states)
   }
 
   /**

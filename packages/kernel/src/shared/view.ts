@@ -31,7 +31,7 @@ export type ClientView = z.infer<typeof clientViewSchema>
 
 /** Only navigation goes over this channel. A page never runs a command by name or gets the arguments of a privileged call. */
 export type CanvasTarget =
-  | { kind: 'focus'; nodes: string[] }
+  | { kind: 'focus'; nodes: string[]; recommend?: true }
   | { kind: 'compare'; nodes: string[] }
   | {
       kind: 'select' | 'review' | 'reviewGrid' | 'reviewLikedOnly' | 'inspector' | 'editPicture' | 'openDepth' | 'sweep'

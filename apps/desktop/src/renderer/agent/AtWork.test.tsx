@@ -6,7 +6,7 @@ import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AskCard } from '../ask/AskCard'
-import { api } from '../bridge'
+import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { AgentsFrame, AgentsSlot, doingText, stoppedText } from './AtWork'
@@ -140,6 +140,18 @@ it('follows an agent from the list, and leads to where it works when that is not
   await click('Agent：Claude Code')
   await click('在模型库')
   expect(store.state.place).toMatchObject({ place: 'models' })
+})
+
+it('shows the batch progress and opens the running picture rather than the last edit in the list', async () => {
+  const { store, settle, text, click } = page([agent('Agent', { ...moving, id: 't1', actor: 'agent:builtin', runs: 1 })])
+  const status = '已完成 2/3 · 剩余 1 张\n正在生成 · 蓝调时分'
+  const cost = { amount: 0, currency: 'USD' }
+  const turn = { turn: 't1', client, label: '画灯塔', status, activePicture: 'b', spent: [], model: { spent: cost, cap: cost } }
+  await settle(() => store.set({ agent: { providers: [], running: [turn], receipts: [] } }))
+  expect(text()).toContain(status)
+  await click('Agent：Agent')
+  await click(status)
+  expect(store.state.showNode).toBe('b')
 })
 
 it('lists an agent long silent in one line, with what it did last and how long ago, and nothing to press', async () => {

@@ -55,6 +55,8 @@ interface CommonOptions {
   agentModels?(providers: readonly LoginProvider[]): AgentModels
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless `keychain` is given. Tests pass their own. */
   secrets?: SecretStore
+  /** A creation trial's separate OAuth login. Null lets the user choose in a temporary profile. */
+  evaluationOAuth?: string | null
   /** The desktop app started this kernel. Only its main process may enable 全部放行, not a page (`modeSetter.ts`). */
   desktopApp?: boolean
   /** The OS keychain the shell offers, which the secrets are then kept with (`keychainVault`). */

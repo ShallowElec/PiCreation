@@ -30,7 +30,7 @@ import { RequestFolders } from './requestFolders'
 import { applyNet } from './routes/downloads'
 import { thisMachine } from './runtimes'
 import { shownWith } from './said'
-import { keyFile, keychainVault, peopleVaults, vaultWithoutKeychain, type Vault } from './secrets'
+import { evaluationLogin, keyFile, keychainVault, peopleVaults, vaultWithoutKeychain, type Vault } from './secrets'
 import { siteReader } from './sites/reader'
 import { SiteRegistry } from './sites/registry'
 import { SiteUpdates } from './sites/updates'
@@ -84,6 +84,15 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
 export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
   const { project, worker, restricted } = host
   const { dataDir, version, base = '/', diskFloor = 0 } = options
+  const vault = (name: string) => {
+    const file = join(dataDir, `${name}.bin`)
+    const sealed = join(dataDir, `${name}.keychain`)
+    return options.keychain
+      ? keychainVault(sealed, options.keychain, file)
+      : vaultWithoutKeychain(file, sealed, options.vaultKey === undefined ? undefined : keyFile(options.vaultKey))
+  }
+  const evaluation =
+    options.evaluationOAuth === undefined ? undefined : await evaluationLogin(options.evaluationOAuth, vault('evaluation-oauth'))
   const temp = join(dataDir, 'temp')
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
@@ -361,15 +370,8 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     health,
     requests,
     catalog,
-    vault:
-      options.secrets ??
-      (options.keychain
-        ? keychainVault(join(dataDir, 'credentials.keychain'), options.keychain, join(dataDir, 'credentials.bin'))
-        : vaultWithoutKeychain(
-            join(dataDir, 'credentials.bin'),
-            join(dataDir, 'credentials.keychain'),
-            options.vaultKey === undefined ? undefined : keyFile(options.vaultKey),
-          )),
+    vault: options.secrets ?? vault('credentials'),
+    ...(evaluation ? { evaluation } : {}),
     ...(options.principalHeader ? { people: peopleOf(options.people) } : {}),
     prefs,
     logs,

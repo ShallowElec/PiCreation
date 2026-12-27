@@ -283,6 +283,8 @@ export interface PluginManagerOptions {
    * and on a single-user kernel every plugin's credentials and the agent's logins.
    */
   vault: SecretStore
+  /** A creation trial's OAuth login, never part of a plugin's or worker's credentials. */
+  evaluation?: AgentSecrets['evaluation']
   /**
    * Each person's vault of their credentials and agent logins, by account, on a server's kernel; null for an account
    * that has none. Their keys then go to a plugin's process only with the calls made for them, never as its
@@ -1160,6 +1162,7 @@ export class PluginManager {
       return namespace
     }
     return {
+      ...(account === OWNER && !this.#o.people && this.#o.evaluation ? { evaluation: this.#o.evaluation } : {}),
       get: async (namespace) => ({ ...this.#saved(own(namespace), account) }),
       set: async (namespace, entries) => {
         const key = own(namespace)

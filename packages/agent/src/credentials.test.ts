@@ -1,5 +1,5 @@
 import type { Credential } from '@earendil-works/pi-ai'
-import { manifestSchema } from '@picreation/plugin-api'
+import { manifestSchema, type LoginProvider } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { agentVault, type AgentSecrets } from './credentials'
 
@@ -58,6 +58,36 @@ describe('agentVault', () => {
     await credentials.modify('openai', async () => ({ type: 'oauth', access: 'x', refresh: 'y', expires: 1 }))
     await credentials.delete('anthropic')
     expect(await credentials.list()).toEqual([{ providerId: 'openai', type: 'oauth' }])
+  })
+
+  it('reuses only the chosen OAuth login, its refresh and its device in a fresh scenario, until logout', async () => {
+    const selected: LoginProvider = { id: 'studio', piProvider: 'openai', name: 'Studio', schemaVersion: 1, auth: ['api_key', 'oauth'] }
+    const other = { ...selected, id: 'other', piProvider: 'openrouter' }
+    const providers = new Map([selected, other].map((p) => [p.id, p]))
+    type Evaluation = NonNullable<AgentSecrets['evaluation']>
+    let kept: ReturnType<Evaluation['read']>
+    const evaluation: Evaluation = { provider: selected.id, read: () => kept, save: async (login) => void (kept = login) }
+    const scenario = () => agentVault({ ...memoryStore(), evaluation }, providers)
+    const first = scenario()
+    const device = await first.deviceId('openai')
+    const oauth = { type: 'oauth' as const, access: 'first', refresh: 'refresh', expires: 1 }
+    await first.credentials.modify('openai', async () => key('temporary'))
+    expect(await scenario().credentials.list()).toEqual([])
+    await first.credentials.modify('openai', async () => oauth)
+    await first.credentials.modify('openrouter', async () => ({ ...oauth, access: 'other' }))
+    expect(await first.credentials.read('openrouter')).toMatchObject({ access: 'other' })
+    await first.credentials.modify('openai', async (current) => {
+      expect(current).toEqual(oauth)
+      return { ...oauth, access: 'refreshed' }
+    })
+    const second = scenario()
+    expect(await second.credentials.list()).toEqual([{ providerId: 'openai', type: 'oauth' }])
+    expect(await second.credentials.read('openai')).toEqual({ ...oauth, access: 'refreshed' })
+    expect(await second.deviceId('openai')).toBe(device)
+    expect(await second.deviceId('openrouter')).not.toBe(device)
+    await second.credentials.delete('openai')
+    expect(await scenario().credentials.list()).toEqual([])
+    expect(await first.credentials.read('openai')).toBeUndefined()
   })
 
   it('makes one device id per vault and keeps it', async () => {

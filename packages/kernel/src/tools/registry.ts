@@ -36,7 +36,7 @@ export interface CallerContext extends TurnLimits {
   /** Bound by the kernel, never by tool arguments. Shared across copies even before the first restriction. */
   limits?: Readonly<TurnLimits>
   /** The built-in model's comparison, never supplied by tool arguments. */
-  comparison?: Pick<PictureReview, 'candidates' | 'recommend'>
+  comparison?: Pick<PictureReview, 'candidates' | 'pendingVariant' | 'recommend' | 'requirePreviews' | 'vision'>
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void

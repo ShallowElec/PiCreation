@@ -572,7 +572,7 @@ export const createNode = async (store: Store, type: string, position: { x: numb
 export async function bringIntoSight(store: Store, ids: readonly string[]): Promise<void> {
   const { here } = store.operation()
   await store.caughtUp()
-  if (here()) store.set({ bringIntoSight: { ids, clear: null } })
+  if (here()) store.set({ bringIntoSight: { ids } })
 }
 
 /** How long an offer shows, such as of a tidy that grows the frames: long enough to read it and take it, and closable. */

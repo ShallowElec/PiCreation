@@ -5,6 +5,7 @@
 import type { ActivityView } from '@picreation/kernel/shared/activity'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { outcomeOf } from '../activity/words'
+import { client } from '../bridge'
 import { jump } from '../places/places'
 import type { State, Store } from '../store'
 import type { Tone } from '../ui/labels'
@@ -25,6 +26,14 @@ export interface TaskResult {
   gone?: true
   /** When it goes from the bar, once that is settled. */
   until?: number | undefined
+}
+
+/** Only the latest prompt sent here can mark the canvas. Its receipt survives the live agent and the bar's timer. */
+export function recommendationOf(state: State) {
+  const turn = state.agentPrompts[0]?.turn
+  if (!turn || state.agentSending || !state.online) return
+  const receipt = state.agent?.receipts.find((r) => r.turn === turn)
+  if (receipt?.client === client && receipt.outcome === 'done') return receipt.recommendation
 }
 
 /** The bar dates the turn, not its film: the cut can change after the receipt was written. */

@@ -39,9 +39,9 @@ import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
 import { editTools } from './edit'
 import { registerGeneral, type ActionAnswer } from './general'
-import { registerReadTools } from './read'
 import { handle, Handles } from './handles'
 import { longWork } from './longWork'
+import { registerReadTools } from './read'
 import { actions } from './actionIndex'
 import { ToolRegistry, type PlanLine, type ToolContext, type ToolResult } from './registry'
 import { beforeRuns, registerRunTools, runHandles } from './run'
@@ -548,6 +548,7 @@ it.each([
   ['只要第一批里的第二张，不要再生成。', ['local'], ['p1']],
   ['只要一张，从已有结果里选，不要再生成。', ['local'], ['p1']],
   ['Pick only one image from the canvas, no rerolls.', ['local'], ['p1']],
+  ['只从已有结果里面选，不要加画。', ['local'], ['p1']],
 ] as const)('does not enqueue an over-limit batch in bypass mode: %s', async (brief, models, items) => {
   const { registry, dispatcher, queued } = await setup([...models])
   session.runs.hold(true)
@@ -564,6 +565,33 @@ it.each([
     .poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply)
     .toMatch(/只允许生成一张|最多还可生成 2 张|不能再生成/)
   expect(queued()).toEqual([])
+})
+
+it('debits a first-batch restriction only at submission and blocks another order through the action catalogue', async () => {
+  const { registry, dispatcher, answer, queued, nodes } = await setup(['cloud', 'cloud', 'local'])
+  session.runs.hold(true)
+  registerGeneral(registry, unused)
+  const draw = () => order('generate', { items: ['p1', 'p2'] })
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      draw(),
+      fauxAssistantMessage('等待授权'),
+      draw(),
+      order('do_actions', { lines: [{ id: 'run', args: [['p3']], once: 'extra' }] }),
+      ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.at(-1))),
+    ]),
+    'auto',
+  )
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  await agent.prompt('只提交第一批，后面不要加画。')
+  await expect.poll(async () => (await agent.state(OWNER)).receipts.length).toBe(1)
+  expect(queued()).toEqual([])
+  await answer(true)
+  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.reply).toContain('不能再生成')
+  expect(queued()).toEqual(nodes.slice(0, 2))
+  expect(session.questions!.pending()).toEqual([])
 })
 
 it.each(['水彩插画，只画一张。', '只生成一张灯塔图片，生成后不要再生成。', 'Generate only one image of a lighthouse, no rerolls.'])(
@@ -698,6 +726,7 @@ function candidateTools(registry: ToolRegistry, catalog: BackendInfo, model: str
   registerReadTools(registry, {
     views,
     backends: () => catalog,
+    library: { list: unused, hashing: unused },
     budget: () => null,
     spend: { spent: () => [] },
     thumbnailAt: unused,
@@ -800,32 +829,289 @@ it.each([true, false])('submits one paid comparison and recommends only after se
   expect(cards.every(({ card }) => !card.results[0]!.liked)).toBe(true)
   expect(focused).toEqual(vision ? [[cards[1]!.id]] : [])
   expect(end.reply).toContain(vision ? '推荐「海岸 · 2」' : '画面内容尚未核验')
+  expect(end.recommendation).toEqual(vision ? { node: cards[1]!.id, asset: cards[1]!.card.results[0]!.asset } : undefined)
+  expect(end.assessment).toBe(vision ? '船头视角更清楚。' : undefined)
 })
 
-it('retries only the failed candidate and compares it with the original success', async () => {
+it('follows the running image rather than the last queued card, and counts only the pictures this turn delivered', async () => {
+  const gates = new Map<string, PromiseWithResolvers<void>>()
+  const runner = backends.runner(() => null)
+  const render = runner.generate
+  vi.spyOn(runner, 'generate').mockImplementation(async (job, hooks) => {
+    await gates.get(job.node)!.promise
+    await render(job, hooks)
+  })
+  vi.spyOn(backends, 'runner').mockReturnValue(runner)
+  const { registry, dispatcher, nodes } = await setup(['local', 'local', 'local', 'local'])
+  for (const id of nodes) gates.set(id, Promise.withResolvers<void>())
+  const batch = nodes.slice(0, 3)
+  const names = ['海岬', '回湾', '蓝调时分']
+  for (const [i, id] of batch.entries()) session.execute({ command: 'node.setParams', args: { id, params: { name: names[i] } } }, undefined)
+  const models = fauxAgentModels([
+    order('generate', { items: ['p1', 'p2', 'p3'] }),
+    order('wait_for_run', { runs: ['r1', 'r2', 'r3'] }),
+    fauxAssistantMessage('好了。'),
+  ])
+  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  const active = async () => (await agent.state(OWNER)).running[0]
+  session.generate([nodes[3]!], { actor: 'user', account: OWNER, call: 'human' })
+  try {
+    await agent.prompt('画一组水彩灯塔。')
+    await expect.poll(async () => (await active())?.status).toContain('剩余 3 张')
+    expect((await active())?.activePicture).toBeUndefined()
+    gates.get(nodes[3]!)!.resolve()
+    for (const [i, id] of batch.entries()) {
+      await expect.poll(async () => (await active())?.activePicture).toBe(id)
+      const status = (await active())!.status
+      expect(status).toContain(`已完成 ${i}/3 · 剩余 ${3 - i} 张`)
+      expect(status).toContain(names[i])
+      gates.get(id)!.resolve()
+    }
+  } finally {
+    for (const gate of gates.values()) gate.resolve()
+  }
+  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(3)
+  expect(await active()).toBeUndefined()
+})
+
+it('does not tell someone to look for other candidates when the recommendation was the only picture', async () => {
+  const catalog = computeCatalog()
+  const { registry, dispatcher } = await setup(['local'], { catalog })
+  candidateTools(registry, catalog, 'local')
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      order('generate', { items: ['p1'] }),
+      order('wait_for_run', { runs: ['r1'] }),
+      order('show', { items: ['p1'], recommend: true }),
+      fauxAssistantMessage('灯塔在左侧。'),
+    ]),
+    'auto',
+  )
+  await agent.prompt('只生成一张水彩灯塔，画好后展示给我。')
+  const reply = async () => (await agent.state(OWNER)).receipts[0]?.reply
+  await expect.poll(reply).toContain('推荐「灯塔」')
+  expect(await reply()).not.toContain('其他候选')
+})
+
+it.each([
+  [false, false, [1, 1]],
+  [true, false, [2, 2]],
+  [true, true, [1, 1]],
+] as const)('retries only the failed candidate (older results: %s, duplicate pixels: %s)', async (history, duplicate, expected) => {
   const catalog = computeCatalog()
   const runner = backends.runner(() => null)
-  vi.spyOn(runner, 'generate').mockRejectedValueOnce(new Error('首次生成失败'))
+  const render = vi.spyOn(runner, 'generate')
   vi.spyOn(backends, 'runner').mockReturnValue(runner)
-  const { registry, dispatcher } = await setup([], { catalog })
+  const { registry, dispatcher, nodes } = await setup(history ? ['local', 'local'] : [], { catalog })
   const focused = candidateTools(registry, catalog, 'local')
+  if (history) session.generate(nodes)
+  await expect.poll(() => session.runs.states()).toEqual([])
+  expect(nodes.map((id) => readImage(session.bus.document.nodes[id])?.results.length)).toEqual(history ? [1, 1] : [])
+  if (history && !duplicate)
+    for (const id of nodes)
+      session.execute({ command: 'image.setRecipe', args: { id, recipe: { ...recipe('local', 1), width: 128 } } }, undefined)
+  render.mockRejectedValueOnce(new Error('首次生成失败'))
   const batch = () => order('generate', { items: ['p1', 'p2'] })
   const models = fauxAgentModels([
-    order('create_pictures', { pictures: [{ prompt: '白灯塔' }], alternatives: ['海湾远景'] }),
+    ...(history ? [] : [order('create_pictures', { pictures: [{ prompt: '白灯塔' }], alternatives: ['海湾远景'] })]),
     batch(),
     order('wait_for_run', { runs: ['r1', 'r2'] }),
+    ...(history ? [order('inspect_item', { item: 'p1', images: true }), order('show', { items: ['p2'], recommend: true })] : []),
     batch(),
     order('generate', { items: ['p1'] }),
     order('wait_for_run', { runs: ['r3'] }),
+    ...(duplicate ? ['p1', 'p2'].map((item) => order('inspect_item', { item, images: true })) : []),
     order('show', { items: ['p1'], recommend: true }),
     fauxAssistantMessage('第一张最接近。'),
   ])
   const agent = serviceFor(registry, dispatcher, models, 'auto')
-  await agent.prompt('画一组灯塔，失败时只重试失败的卡片。')
+  await agent.prompt('画一组灯塔，允许补画失败的卡片，成功的不要重提。')
   await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(2)
   const cards = Object.values(session.bus.document.nodes)
-  expect(cards.map((c) => (c.params as ImageParams).results.length)).toEqual([1, 1])
+  expect(cards.map((c) => (c.params as ImageParams).results.length)).toEqual(expected)
+  expect(render.mock.calls.slice(history ? 2 : 0).map(([job]) => job.node)).toEqual([cards[0]!.id, cards[1]!.id, cards[0]!.id])
   expect(focused).toEqual([[cards[0]!.id]])
+})
+
+it('recommends the first card after retrying a failed group in a new turn', async () => {
+  const catalog = computeCatalog()
+  const runner = backends.runner(() => null)
+  const render = vi.spyOn(runner, 'generate').mockRejectedValue(new Error('引擎中断'))
+  vi.spyOn(backends, 'runner').mockReturnValue(runner)
+  const { registry, dispatcher, nodes } = await setup(['local', 'local', 'local'], { catalog })
+  const focused = candidateTools(registry, catalog, 'local')
+  const items = ['p1', 'p2', 'p3']
+  const runs = ['r1', 'r2', 'r3']
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      order('generate', { items }),
+      order('wait_for_run', { runs }),
+      fauxAssistantMessage('出图失败。'),
+      order('generate', { items }),
+      order('wait_for_run', { runs: ['r4', 'r5', 'r6'] }),
+      order('show', { items: ['p1'], recommend: true }),
+      fauxAssistantMessage('第一张最接近。'),
+    ]),
+    'auto',
+  )
+  await agent.prompt('画三张不同的灯塔。')
+  await expect.poll(async () => (await agent.state(OWNER)).receipts.length).toBe(1)
+  expect(session.runs.states().map((r) => r.state)).toEqual(['failed', 'failed', 'failed'])
+  render.mockRestore()
+  const { turn } = await agent.prompt('请只重试画布上原来的三张卡片，不要加画。看完成图替我选最符合要求的一张。')
+  await expect
+    .poll(async () => (await agent.state(OWNER)).receipts[0])
+    .toMatchObject({
+      turn,
+      counts: { created: 0, generated: 3 },
+      recommendation: { node: nodes[0] },
+    })
+  expect(focused).toEqual([[nodes[0]]])
+})
+
+it.each([
+  ['最多三张', 'local', true],
+  ['最多三张，使用云平台', 'cloud', true],
+  ['只出首批', 'local', false],
+  ['one batch only', 'local', false],
+  ['总共两张', 'local', false],
+] as const)('preserves the original candidates and reviews only authorized refinements: %s', async (limit, model, refine) => {
+  const catalog = computeCatalog()
+  const { registry, dispatcher, answer } = await setup([], { catalog, turnCap: yuan(1) })
+  const focused = candidateTools(registry, catalog, model)
+  const variant = (prompt: string) => order('create_pictures', { pictures: [{ variantOf: 'p1', prompt, width: 128, name: '补上帆船' }] })
+  const winner = refine ? 'p3' : 'p1'
+  const models = fauxAgentModels([
+    order('create_pictures', { pictures: [{ prompt: '白灯塔' }], alternatives: ['海湾远景'] }),
+    order('generate', { items: ['p1', 'p2'] }),
+    ...(model === 'cloud' ? [fauxAssistantMessage('等待授权'), order('generate', { items: ['p1', 'p2'] })] : []),
+    order('wait_for_run', { runs: ['r1', 'r2'], images: false }),
+    order('inspect_item', { item: 'p1' }),
+    variant('没有看图就加画'),
+    order('wait_for_run', { runs: ['r1', 'r2'] }),
+    variant(' 白灯塔 '),
+    variant('白灯塔对岸有小帆船'),
+    ...(refine
+      ? [
+          order('generate', { items: ['p3'] }),
+          order('wait_for_run', { runs: ['r3'], images: false }),
+          order('show', { items: ['p3'], recommend: true }),
+          order('wait_for_run', { runs: ['r3'] }),
+          variant('再加一张'),
+        ]
+      : []),
+    order('show', { items: [winner], recommend: true }),
+    fauxAssistantMessage('已比较。'),
+  ])
+  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  await agent.prompt(`画一组灯塔与帆船，${limit}。`)
+  await expect.poll(async () => (await agent.state(OWNER)).receipts.length).toBe(1)
+  expect(await answer(true)).toMatchObject(model === 'cloud' ? [{ lines: [{ cost: [yuan(0.5)] }] }] : [])
+  const count = refine ? 3 : 2
+  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(count)
+  expect(session.questions!.pending()).toEqual([])
+  const cards = Object.values(session.bus.document.nodes)
+  const selected = cards[refine ? 2 : 0]!
+  expect(cards.map((c) => (c.params as ImageParams).recipe!.prompt)).toEqual([
+    '白灯塔',
+    '海湾远景',
+    ...(refine ? ['白灯塔对岸有小帆船'] : []),
+  ])
+  expect(focused).toEqual([[selected.id]])
+  expect((await agent.state(OWNER)).receipts[0]?.recommendation).toEqual({
+    node: selected.id,
+    asset: (selected.params as ImageParams).results[0]!.asset,
+  })
+})
+
+it('requires a fresh comparison of a revision finished between turns before recommending it or refining again', async () => {
+  const catalog = computeCatalog()
+  const { registry, dispatcher } = await setup([], { catalog })
+  const focused = candidateTools(registry, catalog, 'local')
+  const release = Promise.withResolvers<void>()
+  const models = fauxAgentModels([
+    order('create_pictures', { pictures: [{ prompt: '白灯塔' }], alternatives: ['海湾远景'] }),
+    order('generate', { items: ['p1', 'p2'] }),
+    order('wait_for_run', { runs: ['r1', 'r2'] }),
+    order('inspect_item', { item: 'p1' }),
+    order('create_pictures', { pictures: [{ variantOf: 'p1', prompt: '灯塔下有帆船', width: 128 }] }),
+    () => {
+      hold = release.promise
+      return order('generate', { items: ['p3'] })
+    },
+    fauxAssistantMessage('变体正在生成。'),
+    order('inspect_item', { item: 'p1', images: true }),
+    order('inspect_item', { item: 'p2', images: true }),
+    order('show', { items: ['p1'], recommend: true }),
+    order('inspect_item', { item: 'p3', images: true }),
+    order('create_pictures', { pictures: [{ variantOf: 'p1', prompt: '白灯塔与红船' }] }),
+    order('show', { items: ['p3'], recommend: true }),
+    fauxAssistantMessage('第三张帆船最清楚。'),
+  ])
+  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  const receipts = async () => (await agent.state(OWNER)).receipts
+  try {
+    await agent.prompt('画一组灯塔与帆船，最多四张。')
+    await expect.poll(async () => (await receipts()).length).toBe(1)
+  } finally {
+    release.resolve()
+  }
+  await session.runs.settled()
+  const { turn } = await agent.prompt('继续')
+  await expect.poll(async () => (await receipts())[0]?.turn).toBe(turn)
+  const cards = Object.values(session.bus.document.nodes)
+  expect(cards.map((c) => (c.params as ImageParams).results.length)).toEqual([1, 1, 1, 0])
+  expect(focused).toEqual([[cards[2]!.id]])
+  expect((await receipts())[0]?.recommendation?.node).toBe(cards[2]!.id)
+})
+
+it('still recommends a reviewed original after declining an over-budget revision, without another order', async () => {
+  const catalog = computeCatalog()
+  const { registry, dispatcher, answer } = await setup([], { catalog, budget: yuan(0.5), turnCap: yuan(1) })
+  const focused = candidateTools(registry, catalog, 'cloud')
+  const batch = () => order('generate', { items: ['p1', 'p2'] })
+  const models = fauxAgentModels([
+    order('create_pictures', { pictures: [{ prompt: '灯塔' }], alternatives: ['海湾'] }),
+    batch(),
+    fauxAssistantMessage('请确认。'),
+    batch(),
+    order('wait_for_run', { runs: ['r1', 'r2'] }),
+    order('inspect_item', { item: 'p1' }),
+    order('create_pictures', { pictures: [{ variantOf: 'p1', prompt: '灯塔下有一艘帆船' }] }),
+    async () => {
+      // Another task has exhausted the project budget since this comparison was approved.
+      await session.ledger.add({ at: 1, actor: 'agent:a', turn: 'other', kind: 'tool', title: '生成', cost: [yuan(0.5)], estimated: false })
+      return order('generate', { items: ['p3'] })
+    },
+    fauxAssistantMessage('变体需要额外预算。'),
+    order('inspect_item', { item: 'p1', images: true }),
+    order('inspect_item', { item: 'p2', images: true }),
+    order('show', { items: ['p1'], recommend: true }),
+    fauxAssistantMessage('保留第一张。'),
+  ])
+  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  const receipts = async () => (await agent.state(OWNER)).receipts
+  await agent.prompt('画两种不同的灯塔方案。')
+  await expect.poll(async () => (await receipts()).length).toBe(1)
+  expect(await answer(true)).toMatchObject([{ lines: [{ cost: [yuan(0.5)] }] }])
+  await expect.poll(async () => (await receipts()).length).toBe(2)
+  expect(await answer(false)).toMatchObject([{ lines: [{ cost: [yuan(0.25)] }] }])
+  const { turn } = await agent.prompt('继续')
+  await expect.poll(async () => (await receipts())[0]?.turn).toBe(turn)
+  const [first, second, draft] = Object.values(session.bus.document.nodes)
+  expect([first, second, draft].map((c) => (c!.params as ImageParams).results.length)).toEqual([1, 1, 0])
+  expect(focused).toEqual([[first!.id]])
+  expect((await receipts())[0]).toMatchObject({
+    counts: { generated: 0 },
+    recommendation: { node: first!.id, asset: (first!.params as ImageParams).results[0]!.asset },
+  })
+  expect(session.questions!.pending()).toEqual([])
 })
 
 it.each([

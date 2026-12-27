@@ -135,7 +135,7 @@ interface PersonalWorkspace {
   following: string | null
   /** Only the latest request sent here, from submission until the person takes over. The RPC names its turn. */
   followPrompt: { turn?: string } | null
-  /** A confirmed edit, kept through the turn's end so the destination has time to mount. Never takes the keys. */
+  /** The edit or running picture being followed, kept through the turn's end so it has time to mount. Never takes the keys. */
   agentEdit:
     | ({ workspace: 'canvas'; arrived(): void } & NonNullable<WorkspaceState['bringIntoSight']>)
     | { workspace: 'script' | 'board' | 'edit'; piece: string | undefined }
@@ -315,8 +315,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   editNode: PictureAsked | null
   /** The picture's page is to close, as the header's 画布 asks while one is open; false once done. */
   leavePicture: boolean
-  /** Nodes to bring into sight, clear of a box on the page such as the agent's line; null once done. */
-  bringIntoSight: { ids: readonly string[]; clear: { x: number; y: number; w: number; h: number } | null } | null
+  /** Nodes to bring into sight; null once done. */
+  bringIntoSight: { ids: readonly string[] } | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
   openAdd: boolean
   /** The text the add panel just added, whose field takes the keys as it shows, as a new picture's does; null once it has. */

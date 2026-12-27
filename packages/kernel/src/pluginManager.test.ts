@@ -20,7 +20,16 @@ import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import { RequestFolders } from './requestFolders'
-import { keychainVault, personVault, vaultWithoutKeychain, type Keychain, type SecretStore, type Secrets } from './secrets'
+import {
+  evaluationLogin,
+  keychainVault,
+  machineVault,
+  personVault,
+  vaultWithoutKeychain,
+  type Keychain,
+  type SecretStore,
+  type Secrets,
+} from './secrets'
 import type { PluginEvent, Plugins } from './shared/api'
 import { DEFAULT_NET } from './shared/prefs'
 import { appKey } from './ssh/keys'
@@ -765,6 +774,43 @@ export function activate(context) {
     await plugins.enable('test.sox', false)
     expect(components.list().map((c) => c.id)).not.toContain('sox')
     await expect(components.need('sox')).rejects.toThrow('缺少提供组件「sox」的插件')
+  })
+
+  it('reopens only the evaluation OAuth login in the next scenario, never plugin, SSH, worker or other provider secrets', async () => {
+    const vault = (name: string) => machineVault(join(dir, name), async () => 'test machine')
+    const scenario = async (name: string) => {
+      const evaluation = await evaluationLogin('studio', vault('login'))
+      const { plugins } = await start({ keys: 'export function activate() {}' }, { vault: vault(name), evaluation })
+      await plugins.loadSecrets()
+      return plugins
+    }
+    const first = await scenario('first')
+    const login = {
+      provider: 'studio',
+      piProvider: 'openai',
+      credential: JSON.stringify({ type: 'oauth', access: 'test-access', refresh: 'test-refresh', expires: 1 }),
+      deviceId: 'dc390be6-6c8c-4558-b125-0123456789ab',
+    }
+    const agent = first.agentSecrets(OWNER)
+    await Promise.all([
+      agent.evaluation!.save(login),
+      agent.set('picreation.agent.credentials', { anthropic: '{"type":"api_key","key":"other"}' }),
+      first.saveCredential('test.keys', 'apiKey', 'plugin-key', OWNER),
+      first.sshVault('key').set({ privateKey: 'private-key' }),
+      first.sshVault('tokens').set({ worker: 'worker-token' }),
+    ])
+    expect(await first.sshVault('tokens').get()).toEqual({ worker: 'worker-token' })
+    expect(first.credentialsOf('test.keys', OWNER).values).toEqual({ apiKey: 'plugin-key' })
+    await first.stop()
+    expect(await readFile(join(dir, 'login'), 'utf8')).not.toContain('test-refresh')
+    expect(await vault('login').load()).toEqual({ login })
+    const second = await scenario('second')
+    expect(second.agentSecrets(OWNER).evaluation!.read()).toEqual(login)
+    expect(second.agentSecrets('another').evaluation).toBeUndefined()
+    expect(await second.agentSecrets(OWNER).get('picreation.agent.credentials')).toEqual({})
+    expect(second.credentialsOf('test.keys', OWNER).values).toEqual({})
+    expect(await second.sshVault('key').get()).toEqual({})
+    expect(await second.sshVault('tokens').get()).toEqual({})
   })
 
   it('a plugin credential and an agent login saved at once both stay in the vault', async () => {

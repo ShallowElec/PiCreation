@@ -242,7 +242,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  registerReadTools(registry, { views, backends: () => info, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
+  registerReadTools(registry, {
+    views,
+    backends: () => info,
+    library: { list: unused, hashing: unused },
+    budget: () => null,
+    spend: { spent: () => [] },
+    thumbnailAt: unused,
+  })
   const dispatcher = new Dispatcher({
     missing: async () => null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),

@@ -55,7 +55,8 @@ export function builtinTools() {
   for (const tool of edits) registry.register(tool)
   editPicture({ registry, steps: () => [step], newId: unused }).sync()
   for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, has: unused, download: unused })) registry.register(tool)
-  registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
+  const library = { dir: '', list: unused, hashing: unused }
+  registerReadTools(registry, { views, backends: unused, library, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
   registerFilmTools(registry, {
     newId: unused,
@@ -75,16 +76,20 @@ export function builtinTools() {
     render: { missing: unused, preview: unused, export: unused },
   })
   registerRunTools(registry, { spend: { estimate: unused } })
-  registerComputeTools(registry, {
-    backends: { info: unused },
-    plugins: { running: unused },
-    contributions: { list: unused },
-    sites: { sites: unused },
-    machines: { list: unused, reachable: unused },
-    machinePreferences: unused,
-    library: { dir: '' },
-    downloads: unused,
-  })
+  registerComputeTools(
+    registry,
+    {
+      backends: { info: unused },
+      plugins: { running: unused },
+      contributions: { list: unused },
+      sites: { sites: unused },
+      machines: { list: unused, reachable: unused },
+      machinePreferences: unused,
+      library,
+      downloads: unused,
+    },
+    unused,
+  )
   registerGeneral(registry, unused)
   return registry
 }

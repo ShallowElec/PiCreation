@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { duration } from '../motion'
-import { ease, zoomAt, zoomBy, type Camera, type Point, type Viewport } from './camera'
+import { ease, zoomAt, zoomBy, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { CardTiers } from './lod'
 
 export interface Open {
@@ -70,7 +70,11 @@ export class View {
    * stops short of it. `inspector` says the inspector is open where `inspectorRest` puts it, and `left` how far from the
    * left edge a panel open there reaches (the search's), so a fit keeps clear of both.
    */
-  insets: { bottomRight: Viewport; inspector: boolean; left: number } = { bottomRight: { w: 0, h: 0 }, inspector: false, left: 0 }
+  insets: { bottomRight: Viewport; inspector: boolean; left: number; receipt?: Rect } = {
+    bottomRight: { w: 0, h: 0 },
+    inspector: false,
+    left: 0,
+  }
   #pulses = 0
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()

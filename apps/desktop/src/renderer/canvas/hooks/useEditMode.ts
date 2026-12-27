@@ -72,7 +72,7 @@ const INSPECTOR_GAP = 16
 function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rect; cover: Rect | null; sheet: boolean } {
   const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
   const measured = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
-  const cover = measured ?? (coming ? inspectorRest(view.viewport) : null)
+  const cover = view.insets.receipt ?? measured ?? (coming ? inspectorRest(view.viewport) : null)
   const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
   const sheet = isSheet() && cover !== null
   return { room: cardRoom(view.viewport, CARD_ROOM, floor, sheet && cover ? cover.y - INSPECTOR_GAP : null), cover, sheet }
@@ -466,6 +466,19 @@ export function useEditMode(m: EditMode) {
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
   const shape = seenShape.current
   const watched = useStore(store, (s) => (s.agentEdit?.workspace === 'canvas' ? s.agentEdit : null))
+  const result = useStore(store, (s) => s.result)
+  // The receipt slides in over the inspector. Offsets give its final bounds even on the first frame of that slide.
+  useLayoutEffect(() => {
+    if (!result) return
+    const panel = document.querySelector<HTMLElement>('.page-sheet')
+    if (!panel) return
+    const zoom = isSheet() && rootRef.current?.querySelector<HTMLElement>('.zoom-cluster')
+    const top = zoom && zoom.offsetHeight ? Math.min(zoom.offsetTop, panel.offsetTop) : panel.offsetTop
+    view.insets.receipt = { x: panel.offsetLeft, y: top, w: panel.offsetWidth, h: viewport.h - top }
+    return () => {
+      delete view.insets.receipt
+    }
+  }, [result, rootRef, view, viewport])
   useLayoutEffect(() => {
     const key = drafting ? `draft ${shape}` : oneKey ? `${oneKey} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
     const canvas = rootRef.current
@@ -564,18 +577,26 @@ export function useEditMode(m: EditMode) {
     if (!root || !box) return
     const { room, cover, sheet } = restingRoom(root, view)
     const beside = cover && !sheet ? { ...room, w: Math.min(room.w, cover.x - INSPECTOR_GAP - room.x) } : room
-    const at = root.getBoundingClientRect()
-    const { clear } = sightAsked
+    const hint = watched && root.querySelector<HTMLElement>('.nav-hint')
+    if (hint) {
+      const shift = hint.offsetTop + hint.offsetHeight + INSPECTOR_GAP - beside.y
+      if (shift > 0 && shift < beside.h / 2) {
+        beside.h -= shift
+        beside.y += shift
+      }
+    }
     const cam = view.camera
-    const shown = { ...toScreen(cam, box), w: box.w * cam.z, h: box.h * cam.z }
-    // Fitted into the largest part of the room clear of the line, not only moved off them: with their
-    // control rows, the cards may not fit above them at the zoom they have in a short window. A line that leaves
-    // no such part is kept off only as far as the room allows.
-    const g = INSPECTOR_GAP
-    const line = clear && { x: clear.x - at.left, y: clear.y - at.top, w: clear.w, h: clear.h }
-    const free = line && freeOf(beside, [{ x: line.x - g, y: line.y - g, w: line.w + 2 * g, h: line.h + 2 * g }])
-    const area = free && free.w > 0 && free.h > 0 ? free : beside
     if (watched && sightAsked === watched) {
+      // Measure after the dock has rendered the new status, including when it wraps in a narrower window.
+      const dock = document.querySelector('.agent-dock')?.getBoundingClientRect()
+      let area = beside
+      if (dock?.height) {
+        const at = root.getBoundingClientRect()
+        const g = INSPECTOR_GAP
+        const line = { x: dock.left - at.left - g, y: dock.top - at.top - g, w: dock.width + 2 * g, h: dock.height + 2 * g }
+        const free = freeOf(beside, [line])
+        if (free.w > 0 && free.h > 0) area = free
+      }
       const framed = fit(box, area, Math.min(24, area.w / 8, area.h / 8), 1.25)
       const target = { ...framed, x: framed.x + area.x, y: framed.y + area.y }
       let cancelled = false
@@ -591,10 +612,11 @@ export function useEditMode(m: EditMode) {
         if (view.heading === target) view.setCamera(view.camera)
       }
     }
-    const next = writable(shown, cam, area, area === free ? null : line, g, 0)
+    const shown = { ...toScreen(cam, box), w: box.w * cam.z, h: box.h * cam.z }
+    const next = writable(shown, cam, beside, null, INSPECTOR_GAP, 0)
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- measure once when drawn; another document change must not restart the flight
-  }, [sightAsked, watched, drawn, store, rootRef, view])
+  }, [sightAsked, watched, drawn, store, rootRef, view, result, viewport.w, viewport.h])
 
   return {
     actions,

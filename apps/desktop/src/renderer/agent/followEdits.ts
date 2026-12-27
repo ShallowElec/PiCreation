@@ -1,21 +1,23 @@
-/** Follow only writes reported live for the prompt sent here. A step at a card can just be a look, and an agent's
- * account alone does not tell this page's turn from a second window's. */
+/** Follow live writes, running pictures and the verified final choice for the prompt sent here. A step can just be a look,
+ * and an agent's account alone does not tell this page's turn from a second window's. */
 import type { ActivityView } from '@picreation/kernel/shared/activity'
 import { builtinAgent } from '@picreation/kernel/shared/agent'
 import { filmPlace } from '@picreation/kernel/shared/film'
+import { readImage, shownResult } from '@picreation/kernel/shared/image'
 import { onCanvas } from '@picreation/kernel/shared/nodeTypes'
 import { useEffect } from 'react'
-import { api } from '../bridge'
+import { api, client } from '../bridge'
 import { held } from '../modal'
 import { goTo } from '../pages'
 import { drafterOf, holds, type State, type Store } from '../store'
 import { left } from '../unsaved'
 import { LINGER_MS } from './marks'
-import { hasSheet } from './results'
+import { hasSheet, recommendationOf } from './results'
 
 function busy(state: State): boolean {
   const { focus, question, result, exportDialog, filmPlays, following } = state
-  if (held() || question || result || exportDialog || filmPlays || following || left().length) return true
+  if (held() || question || exportDialog || filmPlays || following || left().length) return true
+  if (result && !state.results.some(({ end }) => end.id === result && end.turn === state.followPrompt?.turn)) return true
   if (focus.depth || focus.edit || focus.review || focus.comparing || state.growing || state.drafts.length) return true
   const field = document.activeElement
   if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return false
@@ -55,7 +57,7 @@ function written({ targets, changes, tool, steps }: ActivityView) {
 }
 
 /** The dock stays mounted as the pages turn. Listen before a prompt is taken: its activity can beat the RPC answer,
- * and its last edit can be drawn after the turn is already over. Neither a receipt nor a history read moves the page. */
+ * and its last edit can be drawn after the turn is already over. Reading history never moves the page. */
 export function useFollowEdits(store: Store): void {
   useEffect(() => {
     const early: ActivityView[] = []
@@ -63,15 +65,36 @@ export function useFollowEdits(store: Store): void {
     const queue: NonNullable<ReturnType<typeof written>>[] = []
     let prompt: State['followPrompt'] = null
     let ended = false
+    let picked = false
     let showing = false
     let frame = 0
     let until = 0
     let next: ReturnType<typeof setTimeout> | undefined
-    const release = () => {
-      if (store.state.followPrompt) store.set({ followPrompt: null, agentEdit: null })
+    const interrupt = () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(next)
+      next = undefined
+      until = 0
+      queue.length = 0
+      showing = false
+    }
+    const release = (event?: Event) => {
+      if (!store.state.followPrompt) return
+      // Folding the line and opening this turn's sheet are part of watching it. A pan or another press still takes over.
+      if (event && event.target !== window && event.target instanceof Element) {
+        if (event instanceof KeyboardEvent && event.key === 'Escape' && event.target.matches('.agent-field')) return
+        if (
+          prompt?.turn &&
+          !store.state.result &&
+          (event.type === 'pointerdown' || (event instanceof KeyboardEvent && (event.key === 'Enter' || event.key === ' '))) &&
+          event.target.closest('[data-result-turn]')?.getAttribute('data-result-turn') === prompt.turn
+        )
+          return
+      }
+      store.set({ followPrompt: null, agentEdit: null })
     }
     const take = (entry: ActivityView) => {
-      if (entry.turn !== prompt?.turn) return
+      if (picked || entry.turn !== prompt?.turn) return
       if (entry.kind === 'end') {
         ended = true
         return
@@ -93,18 +116,33 @@ export function useFollowEdits(store: Store): void {
         prompt = state.followPrompt
         if (!prompt?.turn) {
           ended = false
+          picked = false
           seen.clear()
-          cancelAnimationFrame(frame)
-          clearTimeout(next)
-          next = undefined
-          until = 0
-          queue.length = 0
-          showing = false
+          interrupt()
         } else for (const entry of early) take(entry)
         early.length = 0
       }
       if (!prompt) return
       if (!state.online || state.paused || state.closed || state.signedOut || !hasSheet(state) || !holds(state, 'edit')) return release()
+      const { turn } = prompt
+      if (!turn || picked || state.agentSending) return
+      if (turn !== state.agentPrompts[0]?.turn) return release()
+      const choice = recommendationOf(state)
+      const active = !ended && state.agent?.running.find((t) => t.turn === turn && t.client === client)?.activePicture
+      const picture = choice?.node ?? active
+      if (picture) {
+        // Never replay the queued cards or the previous run's completion after this one. If the document is behind,
+        // wait for the card only while it is still the destination; a progress refresh must not restart the flight.
+        queue.length = 0
+        if (!choice && state.agents.some((a) => a.id === turn && a.stopped)) return release()
+        if (!choice && state.agentEdit?.workspace === 'canvas' && state.agentEdit.ids[0] === picture) return
+        const card = readImage(state.doc.nodes[picture])
+        if (!card || (choice && shownResult(card)?.asset !== choice.asset)) return
+        // Supersede even a flight in progress. Its cleanup stops it at its current frame, where this one starts.
+        interrupt()
+        picked = !!choice
+        queue.push({ workspace: 'canvas', id: picture, rev: 0 })
+      }
       if (showing || !queue.length) return
       const edit = queue[0]!
       if (state.rev < edit.rev) return
@@ -136,9 +174,7 @@ export function useFollowEdits(store: Store): void {
         })
       }
       if (edit.workspace === 'canvas') {
-        const box = document.querySelector('.agent-dock')?.getBoundingClientRect()
-        const clear = box?.height ? { x: box.left, y: box.top, w: box.width, h: box.height } : null
-        store.set({ agentEdit: { workspace: 'canvas', ids: [edit.id], clear, arrived } })
+        store.set({ agentEdit: { workspace: 'canvas', ids: [edit.id], arrived } })
         if (state.workspace !== 'canvas') goTo(store, {})
         return
       }
@@ -163,8 +199,7 @@ export function useFollowEdits(store: Store): void {
     return () => {
       stop()
       off()
-      cancelAnimationFrame(frame)
-      clearTimeout(next)
+      interrupt()
       for (const kind of kinds) window.removeEventListener(kind, release, { capture: true })
     }
   }, [store])
