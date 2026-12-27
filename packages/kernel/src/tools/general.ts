@@ -1,6 +1,7 @@
 /** The catalogue tools share the page's handlers. Each line is a call of its own to the dispatcher, not a grant to a batch. */
-import { equal, type Change, type Effect, type ProjectDocument } from '@picreation/core'
+import { equal, isPlainObject, type Change, type Effect, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { isSecret } from '../activityChanges'
 import { EFFECT_SCOPE, refusal } from '../auth'
@@ -183,9 +184,9 @@ function invokePublic(invoke: Invoke, entry: CatalogueEntry, args: unknown, ctx:
   })
 }
 
-function validated(entry: CatalogueEntry, args: unknown, ctx: ToolContext): unknown {
+function validated(entry: CatalogueEntry, args: unknown, ctx: ToolContext, document?: ProjectDocument): unknown {
   const { source, id } = entry
-  if (source === 'command') return commandArgs(entry, args, ctx)
+  if (source === 'command') return commandArgs(entry, args, ctx, document)
   if (id === 'addMaterials' && Array.isArray(args) && Array.isArray(args[0]) && args[0].some(suppliesStudioFiles))
     throw new KernelError('invalid', 'Use edit_studio with project handles, then add the generated result instead of raw studio files.')
   if (source === 'upload' || source === 'shell' || source === 'page') {
@@ -208,14 +209,19 @@ function validated(entry: CatalogueEntry, args: unknown, ctx: ToolContext): unkn
 
 interface Draft {
   document: ProjectDocument
+  newId: () => string
   spent: Cost[]
   result?: unknown
 }
 
 /** Only the visible names, never local paths, upload details or arbitrary setting values, belong on a task's receipt. */
 function actionTitle({ id, title }: CatalogueEntry, args: unknown, ctx: ToolContext): string {
-  if (!Array.isArray(args)) return title
   const label = (value: string) => nameIn(ctx.session.activity?.cut(value) ?? value)
+  if (id === 'node.create' && isPlainObject(args) && isPlainObject(args.params)) {
+    const name = args.params['name']
+    if (typeof name === 'string' && name.trim()) return `${title}「${label(name)}」`
+  }
+  if (!Array.isArray(args)) return title
   switch (id) {
     case 'saveCredential':
       return `给 ${label(args[0])} ${args[2] ? '存一个密钥' : '清除密钥'}`
@@ -285,11 +291,11 @@ function prepare(line: Line, nth: number, ctx: ToolContext, draft: Draft | undef
   const entry = requested.id === call.id ? requested : available(call.id)
   if (entry !== requested) checkReach(entry, ctx)
   const { id, source } = entry
-  const args = validated(entry, call.args, ctx)
+  const before = draft?.document ?? ctx.session.bus.document
+  const args = validated(entry, call.args, ctx, before)
   const machine = id === 'savePreferences' && Array.isArray(args) && ('remoteMachines' in args[0] || 'pluginsNoticed' in args[0])
   if (machine) checkReach({ ...entry, scope: 'admin' }, ctx)
   const command = source === 'command'
-  const before = draft?.document ?? ctx.session.bus.document
   const run = running(id, args, ctx, before)
   const changes = command ? previewCommand(entry, args, ctx, draft) : []
   checkCompute(ctx, id, args, changes)
@@ -454,7 +460,10 @@ function resolve(value: unknown, named: ReadonlyMap<string, ActionAnswer>, pendi
 
 async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Invoke): Promise<ToolResult> {
   const named = new Map<string, ActionAnswer>()
-  const draft: Draft | undefined = check ? { document: ctx.session.bus.document, spent: [] } : undefined
+  // Neither a deleted card's $ reference nor a literal id copied from another preview can name a new card.
+  const draft: Draft | undefined = check
+    ? { document: ctx.session.bus.document, newId: () => `preview-${randomUUID()}`, spent: [] }
+    : undefined
   const answers: (ActionAnswer & { id: string })[] = []
   const mixed = new Set<number>()
   let failed = 0
@@ -545,7 +554,7 @@ export function registerGeneral(registry: ToolRegistry, invoke: Invoke): void {
     effect: 'destructive',
     input,
     description:
-      'Run catalogue lines in order. Use find_action for args. Name a result with as and refer to it as {"$":"name.path"}. Give each spend a once key, reused on retry. check previews only. all undoes this call’s document edits on failure. Retry only waiting lines after approval, never completed lines.',
+      'Run catalogue lines in order. Use find_action for args. Name a result with as and refer to it as {"$":"name.path"}. Give each spend a once key, reused on retry. check previews only; keep $ references, never copy temporary preview ids. all undoes this call’s document edits on failure. Retry only waiting lines after approval, never completed lines.',
     does: [...actions().keys()].filter((id) => !Object.hasOwn(personOnly, id)),
     acts: () => [],
     run: (args, ctx) => batch(args, ctx, invoke),

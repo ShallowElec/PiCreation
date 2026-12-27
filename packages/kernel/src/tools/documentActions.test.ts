@@ -8,6 +8,7 @@ import { appCommands } from '../commands'
 import { dispatching, unused } from '../fixtures/dispatching'
 import { ASSETS } from '../project'
 import { catalogue } from '../shared/catalogue'
+import { IMAGE } from '../shared/image'
 import { commandArgs, documentAction, previewCommand, withDocumentActions } from './documentActions'
 import { Handles } from './handles'
 import type { ToolContext } from './registry'
@@ -98,6 +99,18 @@ describe('Catalogue document commands', () => {
     const key = ctx.handles.of('n', card)
     const pasted = { nodes: [{ key }], edges: [{ from: key, to: ctx.handles.of('n', 'elsewhere') }] }
     expect(commandArgs(entry('canvas.paste'), pasted, ctx)).toEqual({ nodes: [{ key }], edges: [{ from: key, to: 'elsewhere' }] })
+  })
+
+  it('inserts after a step on a draft card even if its id is a handle on another card', () => {
+    const id = ctx.handles.of('s', 'another-step')
+    const step = { id, on: true, kind: 'example.editor:crop', version: 1, settings: {} }
+    const params = { name: '草稿', recipe: null, results: [], current: 0, size: 240, steps: [step] }
+    const draft = { document: ctx.session.bus.document, newId: () => 'draft' }
+    const [added] = previewCommand(entry('node.create'), { ...note, type: IMAGE, params }, ctx, draft)
+    const put = entry('image.putStep')
+    const input = { id: added!.id, after: id, step: { ...step, id: 'second' } }
+    const changes = previewCommand(put, commandArgs(put, input, ctx, draft.document), ctx, draft)
+    expect(changes).toMatchObject([{ after: { params: { steps: [{ id }, { id: 'second' }] } } }])
   })
 
   it('previews a source in the trash without restoring it, and refuses one missing from the project', async () => {

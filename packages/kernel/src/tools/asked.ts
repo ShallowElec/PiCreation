@@ -58,8 +58,8 @@ export async function toldOf(
   args: unknown,
   ctx: ToolContext,
   cut: (text: string) => string,
+  document = ctx.session.bus.document,
 ): Promise<Pick<QuestionLine, 'changes' | 'gives'>> {
-  const { document } = ctx.session.bus
   const words = def.words?.(ctx)
   const would = async () => {
     try {
