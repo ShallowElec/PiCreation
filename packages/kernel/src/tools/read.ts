@@ -15,6 +15,7 @@ import type { Drawing } from '../shared/drawing'
 import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
+  canMakeFromText,
   castOf,
   currentResult,
   feedsOf,
@@ -646,7 +647,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active(account)
       const budget = options.budget(account)
       const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
-      const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent(account))}${turn}.`
+      const left = ctx.limits?.pictures?.remaining
+      const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent(account))}${turn}. Mode: ${ctx.mode}.${left === undefined ? '' : ` New images allowed: at most ${left}.`}`
       // The view, the selection and the spend come first and the pictures in view are listed in what room the rest
       // leaves, so the answer fits under the dispatcher's cap whatever the canvas holds and is never cut short.
       const head: string[] = []
@@ -1130,7 +1132,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         .describe(
           `Such as text-to-image, inpaint, regions, palette, style, snapback, transparent, motion, drawing, pose, scribble or lineart. Use 3d for local GLB tools including those not installed (omit ready). For local editing use studio, a Chinese tool title or a kind: ${Object.keys(studioTitle).join(', ')}.`,
         ),
-      ready: z.boolean().optional().describe('true: only models that can run now'),
+      ready: z.boolean().optional().describe('true: runnable now; images default to text-to-image. Use image-to-image for redraws.'),
     }),
     source: 'builtin',
     does: ['queryModels'],
@@ -1147,10 +1149,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         if (model.lacking?.length)
           return makesMesh(model.creative?.studio?.kind) ? `needs ${model.lacking.join(', ')}` : `缺少${model.lacking.join('、')}`
         if (b.machineOffline) return 'machine offline'
-        return b.missing ?? keyReason(b) ?? (b.ready ? undefined : (b.problem ?? 'backend not ready'))
+        return b.library?.unsupported ?? b.missing ?? keyReason(b) ?? (b.ready ? undefined : (b.problem ?? 'backend not ready'))
       }
       const words = text?.toLowerCase()
       const { compute } = ctx
+      const textImage = capability === 'text-to-image' || (capability === undefined && (words === undefined || ready === true))
       const matches = (m: BackendModel) => {
         const studio = m.creative?.studio
         if (
@@ -1166,7 +1169,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           const title = studio ? `${m.offer ?? ''}\n${studio.kind}\n${studioTitle[studio.kind]}` : ''
           if (!`${m.id}\n${m.name}${m.fileSuffix ?? ''}\n${title}`.toLowerCase().includes(words)) return false
         }
-        return capability === undefined || m.capabilities.includes(capability) || creativeCapability(m.creative, capability)
+        if (capability === 'text-to-image') return canMakeFromText(m, 'image')
+        if (capability === 'text-to-video') return canMakeFromText(m, 'video')
+        if (capability !== undefined) return m.capabilities.includes(capability) || creativeCapability(m.creative, capability)
+        if (!textImage || !m.capabilities.some((c) => c === 'text-to-image' || c === 'image-to-image')) return true
+        return canMakeFromText(m, 'image') || m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')
       }
       const candidates = compute ? computeModels(info, compute) : info.models
       const found = candidates.filter((m) => matches(m) && (ready === undefined || (blocked(m) === undefined) === ready))
@@ -1200,7 +1207,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         }
         const recovery =
           ready !== false && (compute === 'remote' || ((!compute || compute === 'owned') && !reasons.size))
-            ? remoteModelIssue(info.backends, info.models, matches, compute === 'remote')
+            ? remoteModelIssue(info.backends, info.models, matches, compute === 'remote', undefined, textImage)
             : undefined
         if (recovery) head.push(`${recovery.reason}。${recovery.next}`)
         const why = reasons.size ? ` ${[...reasons].join('; ')}.` : ''
@@ -1220,6 +1227,14 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const place = placeOf(info, m.id)
         const why = blocked(m)
         const sampling = b && samplingControls(m, b.offers)
+        const capabilities =
+          m.takes || m.imageInputs
+            ? m.capabilities.map((c) => {
+                const output = c === 'text-to-image' ? 'image' : c === 'text-to-video' ? 'video' : undefined
+                if (!output || canMakeFromText(m, output)) return c
+                return `${output} (${m.takes?.includes('prompt') === false ? 'no prompt' : 'needs pictures'})`
+              })
+            : m.capabilities
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
           `backend ${m.backend}${b && b.name !== m.backend ? ` 「${excerpt(b.name, 40)}」` : ''} (${b?.cloud ? 'cloud' : b?.machine ? 'remote machine' : 'this machine'})`,
@@ -1232,7 +1247,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           ...(m.tiers.length ? [`tiers ${excerpt(m.tiers.join(', '))}`] : []),
-          `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          `can ${excerpt(capabilities.join(', '), 100)}`,
           ...(['steps', 'cfg'] as const).flatMap((key) => {
             const range = sampling?.[key]
             const value = m.samplingDefaults?.[key]

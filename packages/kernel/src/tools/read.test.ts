@@ -608,6 +608,26 @@ describe('find_models', () => {
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
   })
 
+  it('checks prompt and picture inputs per offer before listing models ready for text', async () => {
+    const catalog = computeCatalog()
+    const image = model('shared', 'worker', ['text-to-image'])
+    catalog.models = [
+      { ...image, takes: ['size'] },
+      { ...image, id: 'redraw', capabilities: ['text-to-image', 'image-to-image'], imageInputs: { required: ['init'] } },
+      { ...image, id: 'portrait', capabilities: ['text-to-image', 'references'], imageInputs: { references: 1 } },
+      { ...image, backend: 'desk', takes: ['prompt'] },
+    ]
+    const find = tools(undefined, catalog, undefined, 'owned')
+    for (const args of [{ capability: 'text-to-image' }, { ready: true }]) {
+      const result = await find('find_models', args)
+      expect(result.inspection).toMatchObject({ matches: 1, model: 'SHARED', location: 'Studio', ready: true })
+      expect(result.text).not.toContain('backend worker')
+    }
+    const redraw = await find('find_models', { capability: 'image-to-image', ready: true })
+    expect(redraw.text).toContain('redraw')
+    expect(redraw.text).not.toContain('text-to-image')
+  })
+
   it('lists adjustable sampling controls and defaults for each offer, not those of another copy of the model', async () => {
     const models: BackendModel[] = [
       { ...model('twin', 'moss', ['text-to-image']), samplingDefaults: { steps: 14, cfg: 0 } },

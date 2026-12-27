@@ -43,6 +43,12 @@ Examples:
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
 
+### Choosing a picture
+
+For a fresh text-to-image commission in Auto, choose the first batch from the brief, your experience, the remaining budget and the price per result. Missing prices are not a free allowance. Respect a fixed seed, exact count or single-attempt request. Do not multiply a storyboard or rerun an existing card as a search.
+
+Give `create_pictures` one base picture and `alternatives` with your other complete prompts. Vary the composition or emphasis, not just punctuation. Lead with the required subjects and their relationship; avoid putting their names in the negative prompt. Each card has its own seed. Submit all the returned handles together to `generate`, then wait for them together. Compare the actual previews against the brief. Use `show` with `recommend: true` and the winning card alone. Explain the choice, leave the others editable and preserve personal likes. If no preview qualifies, propose a change without placing another order.
+
 ## Making a film
 
 Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look.

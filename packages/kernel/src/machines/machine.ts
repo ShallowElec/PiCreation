@@ -32,6 +32,7 @@ import type { BackendInfo, BackendModel, GpuState, Plugins, ServerInfo } from '.
 import {
   AWAY,
   AWAY_SUBMITTING,
+  canConfirmStopped,
   type MachineCap,
   type MachineHardware,
   type MachineInfo,
@@ -126,6 +127,8 @@ export interface MachineRecord
    * session continues; its GPU time counts once it ends, which makes that up only out of standing time charged later.
    */
   session?: SavedSession
+  /** The owner confirmed the rental ended elsewhere. Only an explicit connection may start another session. */
+  confirmedStopped?: true
   /** What of its standing time could not be charged yet; it outlives the session it is of. */
   owed?: readonly Owed[]
 }
@@ -634,6 +637,8 @@ export class Machine {
   #bootedAt: number | null = null
   /** How often the machine was stopped or hidden, which a connect waiting for the spend gate checks it was not since. */
   #stops = 0
+  /** A new connection must not take the place of the session being confirmed on disk. */
+  #confirming = false
   /** A server's worker's view, as last heard (`kernelClient`). */
   #view: ServerView | null = null
   /** Re-read tracked downloads on worker news and on reconnect, not on a polling timer. */
@@ -661,7 +666,7 @@ export class Machine {
     this.#record = record
     this.#d = deps
     if (session) {
-      // Known up as far as it was heard; the machine's next hello tells whether it ran on since (`#hello`).
+      // Known up as far as it was heard; the machine's next hello tells whether it ran on since.
       this.#heardAt = session.heardAt
       this.#bootedAt = session.bootedAt
     }
@@ -697,6 +702,7 @@ export class Machine {
       lastProject: _project,
       session: _saved,
       owed: _owed,
+      confirmedStopped: _confirmed,
       transport: t,
       ...shown
     } = this.#record
@@ -781,8 +787,13 @@ export class Machine {
     this.#declare()
   }
 
+  #checkConnection(): void {
+    if (this.#confirming) throw new KernelError('conflict', '正在保存停机确认，请稍后再连接')
+  }
+
   /** Snapshot the price before an agent starts a background transfer. A later stop or price change voids the approval. */
   connection() {
+    this.#checkConnection()
     const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
     const stops = this.#stops
     const price = billed && rate && !this.#loop ? connectionPrice(name, rate, idleMinutes) : undefined
@@ -800,30 +811,26 @@ export class Machine {
    * refused. One already connected or being reconnected is in a session, which this does not begin again.
    */
   async connect(by?: Connecting): Promise<void> {
+    this.#checkConnection()
     const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
     if (!billed || !rate || this.#loop) return this.start()
     const asked = this.#stops
-    try {
-      const request: Spend = {
-        ...connectionPrice(name, rate, idleMinutes),
-        spend: async () => {
-          // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
-          if (asked === this.#stops) this.start()
-          // What the machine costs is charged as it runs (`billing.ts`), not here.
-          return []
-        },
-      }
-      if (by && 'spend' in by) await by.spend(request)
-      else await this.#d.approve(request, by)
-    } catch (error) {
-      // A session the kernel left open ends where the machine was last known up, as it is not to be connected.
-      if (!this.#loop) await this.#endSession(this.#upTo())
-      throw error
+    const request: Spend = {
+      ...connectionPrice(name, rate, idleMinutes),
+      spend: async () => {
+        // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
+        if (asked === this.#stops) this.start()
+        // What the machine costs is charged as it runs (`billing.ts`), not here.
+        return []
+      },
     }
+    if (by && 'spend' in by) await by.spend(request)
+    else await this.#d.approve(request, by)
   }
 
   /** Connects, and keeps the connection up until `stop`. */
   start(): void {
+    this.#checkConnection()
     this.#gone = null
     this.#d.held(this.id, this.#record.models ?? [])
     // What waits for the old connection's answer hears that it went, and waits for the new one.
@@ -839,7 +846,7 @@ export class Machine {
    */
   async stop(state: MachineState = { state: 'disconnected' }): Promise<void> {
     this.#stops++
-    const upTo = this.#upTo()
+    this.#heardAt = this.#upTo()
     this.#loop?.abort(new Unreachable(problemOf(state)))
     this.#loop = null
     this.#client = null
@@ -852,12 +859,31 @@ export class Machine {
     this.#stopTransport = null
     const transport = this.#transport
     this.#transport = null
-    await transport?.close()
     this.#idle = null
-    // The kernel stopping leaves the session open: the machine runs on without it (`close`).
-    if (this.#closing) clearInterval(this.#increments)
-    else await this.#endSession(upTo)
+    // A lost or deliberately closed connection tells us nothing about the provider's bill.
+    const end = this.#record.confirmedStopped || (!this.#closing && !this.#record.billed)
+    await Promise.all([this.#pauseBilling(end ? this.#heardAt : undefined), transport?.close()])
     this.#d.shown()
+  }
+
+  /** The confirmation belongs to the session the owner saw, not a later rental of the same machine. */
+  async confirmStopped(startedAt: number, save: (commit: () => Promise<void>) => Promise<void>): Promise<void> {
+    const machine = this.info()
+    if (this.#confirming || !canConfirmStopped(machine) || machine.session.startedAt !== startedAt)
+      throw new KernelError('conflict', '机器或计费会话已更改，请重新确认')
+    this.#confirming = true
+    try {
+      // Cancel reconnects and settle known time, keeping the session visible and retryable until the write succeeds.
+      await this.stop()
+      await save(async () => {
+        const { session: _session, ...current } = this.#record
+        this.#record = { ...current, confirmedStopped: true }
+        await this.#pauseBilling(this.#heardAt)
+        this.#d.shown()
+      })
+    } finally {
+      this.#confirming = false
+    }
   }
 
   /**
@@ -900,7 +926,6 @@ export class Machine {
    */
   async close(): Promise<void> {
     this.#closing = true
-    await this.#settle()
     await this.stop()
   }
 
@@ -1081,11 +1106,15 @@ export class Machine {
       })
     }
     const { baseUrl, token, managed } = await this.#transport.connect()
+    signal.throwIfAborted()
     this.#managed = managed === true
     const client = new WorkerClient(baseUrl, token, signal, this.#diskFull)
     const sent = Date.now()
     const hello = await client.call<WorkerHello>('workerHello', [])
-    this.#hello(hello, sent)
+    signal.throwIfAborted()
+    const rebooted = this.#bootedAt !== null && Math.abs(hello.bootedAt - this.#bootedAt) > BOOT_SLACK_MS
+    const previousEnd = rebooted ? this.#upTo() : undefined
+    const offset = hello.now - (sent + Date.now()) / 2
     const { updates } = this.#transport
     const incompatible = hello.protocol !== WORKER_PROTOCOL
     if (incompatible && !updates) throw new Error(`远程机器上的 PiCreation ${hello.version} 和这台电脑上的版本不兼容`)
@@ -1096,6 +1125,8 @@ export class Machine {
     // Opened before the state is read, so no change after it is missed; one heard before the state answered is older.
     const events = await client.stream('/events')
     let state: Catalogue | undefined
+    // An idle deadline from another boot must not advance the old session during the handshake.
+    let idle = rebooted ? null : this.#idle
     let connected = false
     const follow = (async () => {
       for await (const { type, data } of events) {
@@ -1114,7 +1145,8 @@ export class Machine {
           continue
         }
         if (type === 'idle') {
-          this.#idleHeard(heard(idleSchema, data))
+          idle = heard(idleSchema, data)
+          if (this.#client === client) this.#idleHeard(idle)
           continue
         }
         if (type === 'server') {
@@ -1159,13 +1191,19 @@ export class Machine {
         this.#gpus(worker.gpu)
         this.#hold(worker.models.models, true)
         this.#heardDownloads(worker.downloads.downloads, worker.downloads.net)
-        this.#idle = checked(idleSchema.nullable(), worker.idle ?? null)
+        idle = checked(idleSchema.nullable(), worker.idle ?? null)
         this.#lineIs(checked(workerLine.optional(), worker.unanswered))
         // Settings changed while others were on their way are not sent by `settings` or `mirrorsChanged`, as there is no
         // client yet, so each pass sends what is set now. It ends on a pass whose mirror choice, checked last, needed no
         // sending: nothing was awaited after the idle settings were found current, so neither changed unsent.
         while (!(await this.#idleSettings(client)) || (await this.#mirror(client))) continue
       }
+      // A failed handshake must not clear the warning, nor a late one restart a session the owner just closed.
+      signal.throwIfAborted()
+      if (previousEnd !== undefined) void this.#pauseBilling(previousEnd)
+      this.#idle = idle
+      this.#offset = offset
+      this.#bootedAt = hello.bootedAt
       this.#client = client
       this.#catalogue = state
       for (const read of this.#transfers) read()
@@ -1201,7 +1239,7 @@ export class Machine {
       return 'lost'
     } finally {
       this.#letGo(client)
-      this.#heardAt = Math.max(this.#heardAt, client.heardAt)
+      if (connected || !rebooted) this.#heardAt = Math.max(this.#heardAt, client.heardAt)
     }
   }
 
@@ -1348,6 +1386,10 @@ export class Machine {
     // One the kernel left open was up through the gap, which is standing time charged now.
     const resumed = this.#billing.info() !== undefined
     this.#billing.begin()
+    if (this.#record.confirmedStopped) {
+      const { confirmedStopped: _confirmed, ...active } = this.#record
+      this.#record = active
+    }
     if (resumed || this.#billing.owed.length) void this.#settle()
     else this.#saveSession()
     this.#capCheck()
@@ -1616,22 +1658,11 @@ export class Machine {
     return Math.max(known, shutDown <= now ? shutDown : 0)
   }
 
-  /**
-   * Reads the worker's clock from its hello, asked at `sent`. A machine that started since the session's last hello was
-   * down in between, as when it shut itself down while this computer slept: that session ends when the machine was last
-   * known up, and a new one begins once it is connected.
-   */
-  #hello(hello: WorkerHello, sent: number): void {
-    const upTo = this.#upTo()
-    if (this.#bootedAt !== null && Math.abs(hello.bootedAt - this.#bootedAt) > BOOT_SLACK_MS) void this.#endSession(upTo)
-    this.#bootedAt = hello.bootedAt
-    this.#offset = hello.now - (sent + Date.now()) / 2
-  }
-
-  /** Ends the session at `at`, charging what is left of it. */
-  #endSession(at: number): Promise<void> {
+  /** Settle known standing time. Only a confirmed stop or a different boot closes a billed session. */
+  #pauseBilling(endAt?: number): Promise<void> {
     clearInterval(this.#increments)
-    return this.#savedAround(this.#billing.end(at))
+    this.#increments = undefined
+    return endAt === undefined ? this.#settle() : this.#savedAround(this.#billing.end(endAt))
   }
 
   /**
@@ -1722,7 +1753,7 @@ export class Machine {
       this.#record = { ...this.#record, transport: await change() }
       this.#d.changed()
     } finally {
-      this.start()
+      if (!this.#record.confirmedStopped) this.start()
     }
   }
 

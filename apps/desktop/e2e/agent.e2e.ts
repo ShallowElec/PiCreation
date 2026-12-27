@@ -81,6 +81,30 @@ test('a film check leaves the real delivery blocker in view and continuing edits
   }
 })
 
+test('Auto keeps all candidates on the canvas and shows the recommendation from their previews', async () => {
+  const { app, window, call } = await beside()
+  try {
+    await call(
+      [
+        'create_pictures',
+        { pictures: [{ name: '临海', prompt: '灯塔与海湾', width: 512, height: 512 }], alternatives: ['从船上看灯塔', '落日中的港口'] },
+      ],
+      ['generate', { items: ['p1', 'p2', 'p3'] }],
+      ['wait_for_run', { runs: ['r1', 'r2', 'r3'] }],
+      ['show', { items: ['p2'], recommend: true }],
+    )
+    await expect(window.locator('.node')).toHaveCount(3)
+    const sheet = window.getByRole('complementary', { name: '任务结果' })
+    await expect(markOf(window)).toBeVisible()
+    if (!(await sheet.isVisible())) await markOf(window).click()
+    await expect(sheet).toContainText('推荐「临海 · 2」')
+    const changes = sheet.getByRole('list', { name: '改了什么' })
+    for (const name of ['临海 · 1', '临海 · 2', '临海 · 3']) await expect(changes).toContainText(name)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a finished model lookup stays legible while the agent considers the next step, even with its prompt folded', async () => {
   const { app, window, call } = await beside()
   try {
@@ -246,9 +270,13 @@ test('an agent at work is named at the top right, whichever line is open, and st
     await window.keyboard.press('/')
     const line = window.getByRole('textbox', { name: '让 Agent 做' })
     // The fake agent holds a turn asked this until it is stopped.
-    await line.fill('等到停止')
+    await line.fill('用本机画一张插画，等到停止')
     await line.press('Enter')
     await expect(atWork.getByRole('button', { name: 'Agent：Agent' })).toBeVisible()
+    const waiting = window.locator('[data-agent-progress="prompt"]')
+    await expect(waiting).toContainText('等待模型响应')
+    await expect(waiting).toContainText('图片任务')
+    await expect(waiting.locator('.agent-elapsed')).toBeVisible()
     // It works beside the person: the line they type in keeps the keys.
     await expect(line).toBeFocused()
     await line.press('Escape')

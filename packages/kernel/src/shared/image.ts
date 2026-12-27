@@ -149,6 +149,13 @@ export function capabilitiesOf(catalog: Catalog, model: string): Capability[] {
 export const canMake = (catalog: Catalog, model: string, output: MediaKind): boolean =>
   capabilitiesOf(catalog, model).some((c) => makers[output].includes(c))
 
+/** A workflow can advertise an output without wiring a prompt, or with mandatory picture slots. Check one offer at a time. */
+export const canMakeFromText = (model: ModelChoice, output: MediaKind): boolean =>
+  !!model.capabilities?.includes(`text-to-${output}`) &&
+  (model.takes?.includes(PROMPT) ?? true) &&
+  !model.imageInputs?.references &&
+  !model.imageInputs?.required?.some((role) => rolesFor(output).includes(role))
+
 const hex = (digits: number) => z.string().regex(new RegExp(`^[0-9a-f]{${digits}}$`))
 
 /**

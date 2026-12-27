@@ -153,7 +153,7 @@ describe('SpendGate', () => {
     const { session, queued } = project()
     session.lostJob = (node) => (node === 'a' ? 'existing' : undefined)
     const { spend } = gate(session, null)
-    const compute = { pictures: { remaining: 1 } }
+    const compute = { pictures: { remaining: 1, ordered: 0 } }
     const order = (...nodes: string[]) => spend.run({ ...agent(nodes), compute }, allowance(5))
     await order('a', 'b')
     await order('b')
@@ -164,7 +164,7 @@ describe('SpendGate', () => {
   it('rechecks a shared single-picture limit after consent instead of releasing two concurrent orders', async () => {
     const { session, queued } = project()
     const { spend } = gate(session, null)
-    const compute = { pictures: { remaining: 1 } }
+    const compute = { pictures: { remaining: 1, ordered: 0 } }
     const settled = await Promise.allSettled(['a', 'b'].map((id) => spend.run({ ...agent([id]), compute })))
     expect(settled.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
     expect(queued).toHaveLength(1)
@@ -761,6 +761,59 @@ describe('SpendGate', () => {
     await first
     expect(asked[1]).toMatchObject({ title: '生成后会超出预算' })
     expect(queued).toEqual(['a'])
+  })
+
+  it('does not reorder a picture that another request started and finished while a batch waited for a person', async () => {
+    const { session, queued } = project()
+    const waiting = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<AskAnswer>()
+    const spend = new SpendGate({
+      session: () => session,
+      budget: () => null,
+      warn: (message) => expect.fail(message),
+      ask: () => {
+        waiting.resolve()
+        return answer.promise
+      },
+    })
+    const batch = spend.run(agent(['a', 'b']))
+    await waiting.promise
+    await spend.run(user(['a']))
+    expect(queued.splice(0)).toEqual(['a'])
+    answer.resolve({ action: 'accept', values: {} })
+    await batch
+    expect(queued).toEqual(['b'])
+  })
+
+  it.each([
+    ['the same tariff', 'worker', 6, true],
+    ['a higher tariff', 'worker', 7, false],
+    ['another backend', 'other', 6, false],
+  ] as const)('checks a batch within its task cap against %s before submitting it', async (_, on, rate, allowed) => {
+    const { session, queued } = project()
+    const listed = (on: string, rate: number) => ({ on, model: 'cloud', prices: [{ tier: '', per: 'hour' as const, ...yuan(rate) }] })
+    const making = { at: listed(on, rate), cost: [yuan(0.2)], unpriced: [] }
+    session.estimate = async () => ({ cost: making.cost, unpriced: [], generation: { making, steps: NOTHING } })
+    const { spend } = gate(session, 2)
+    const run = spend.run(
+      {
+        ...agent(['a', 'b']),
+        consent: {
+          mode: 'auto',
+          sends: () => true,
+          ask: async () => {
+            throw new Error('not approved')
+          },
+        },
+      },
+      { ...allowance(1), rates: [listed('worker', 6)] },
+    )
+    const decision = await run.then(
+      () => 'started',
+      (error: Error) => error.message,
+    )
+    expect(decision).toBe(allowed ? 'started' : 'not approved')
+    expect(queued).toEqual(allowed ? ['a', 'b'] : [])
   })
 
   it('counts a run that ends while another is weighed once', async () => {

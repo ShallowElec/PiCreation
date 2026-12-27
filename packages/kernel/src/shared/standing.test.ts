@@ -372,6 +372,19 @@ describe('newPictureRecipe', () => {
     expect(newPictureRecipe(settings(chosen), offered).model).toBe(picked)
   })
 
+  it('starts an unpicked picture on a prompt model, without borrowing inputs from a different backend', () => {
+    const grade = { ...model('grade', 'local'), takes: [] }
+    const other = { ...model('grade', 'other'), takes: ['prompt' as const] }
+    const offered = {
+      ...info(backend('local', true), backend('other', true)),
+      runsOn: { grade: 'local' },
+      models: [grade, other, model('sketch', 'local')],
+    }
+    expect(newPictureRecipe(settings(''), offered).model).toBe('sketch')
+    expect(newPictureRecipe(settings('grade'), offered).model).toBe('grade')
+    expect(newPictureRecipe(settings(''), { ...offered, models: [grade, other] }).model).toBe('')
+  })
+
   it('starts a default 1024×768 on a model of five sizes at its size of the nearest shape, 1184×864', () => {
     const sizes = [
       { width: 1024, height: 1024 },

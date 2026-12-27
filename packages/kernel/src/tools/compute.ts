@@ -11,7 +11,7 @@ import { plain } from '../plain'
 import { shownWith } from '../said'
 import type { BackendModel, BackendSummary, EnvInfo, GpuState } from '../shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '../shared/calls/machines'
-import { canMake, placeOf } from '../shared/image'
+import { canMake, canMakeFromText, inputIssue, placeOf } from '../shared/image'
 import { costsNothing } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { sizeText } from '../shared/size'
@@ -25,6 +25,10 @@ type Output = (typeof outputs)[number]
 const noun = { image: '图片', video: '视频' }
 const input = z.strictObject({
   capability: z.enum(outputs).optional().describe('Omit to check both image and video generation.'),
+  source: z
+    .enum(['text', 'image', 'any'])
+    .optional()
+    .describe('text: prompt alone (image default); image: base picture or first frame; any: default for video or a named model.'),
   machine: z.string().min(1).optional().describe('local or an exact machine id from this tool. Never a host or login.'),
   model: z.string().min(1).optional().describe('An exact model id or name to check.'),
   waitForHash: z
@@ -101,6 +105,7 @@ export function remoteModelIssue(
   matches: (m: BackendModel) => boolean,
   expected: boolean,
   awaitingHash?: ReadonlySet<string>,
+  textImage = false,
 ) {
   const remote = backends.filter((b) => b.machine && !b.cloud && !b.machineOffline)
   if (!remote.length)
@@ -121,10 +126,10 @@ export function remoteModelIssue(
   const matched = offered.filter(matches)
   const choices = matched.length ? matched : offered
   const incomplete = choices.length > 0 && choices.every((m) => !m.approval && (m.lacking?.length || m.unfit))
-  const templates = incomplete && choices.every((m) => m.opensInEngine)
+  const templates = choices.length > 0 && choices.every((m) => m.opensInEngine)
   const gap = running.find((b) => b.unindexed && awaitingHash?.has(b.id)) ?? running.find((b) => b.unindexed)
   if (gap && (!matched.length || incomplete)) {
-    const prefix = templates ? '仅列出未就绪的工作流模板；' : ''
+    const prefix = templates ? '仅列出不匹配或未就绪的工作流模板；' : ''
     if (awaitingHash?.has(gap.id))
       return {
         reason: `${prefix}Worker 模型库已找到远程引擎列出的文件，尚未完成 SHA-256 校验`,
@@ -135,29 +140,52 @@ export function remoteModelIssue(
       next: '检查完整文件是否在该 Worker 的模型库内、文件名是否唯一，然后重新检查算力。',
     }
   }
-  if (incomplete)
+  if (incomplete) {
+    const model = choices.find((m) => !m.opensInEngine) ?? choices[0]!
+    const why = say(model.unfit ?? `缺少${model.lacking!.join('、')}`)
     return {
-      reason: templates
-        ? '远程引擎只列出了未就绪的工作流模板，没有匹配的可用模型'
-        : say(choices[0]!.unfit ?? `远程模型缺少${choices[0]!.lacking!.join('、')}`),
+      reason: templates ? `远程引擎只列出了未就绪的工作流模板：${why}` : `远程模型${why}`,
       next: '补齐所需的模型文件和节点，或在远程引擎和 Worker 模型库中添加兼容模型，再重新检查算力。',
     }
-  if (!matched.length)
+  }
+  if (!matched.length) {
+    const empty = running.find((b) => b.noModels && b.problem)
+    if (textImage && !empty && offered.some((m) => !canMakeFromText(m, 'image') && supports(m, 'image', 'any')))
+      return {
+        reason: `远程引擎没有匹配的文生图模型，${templates ? '现有工作流模板' : '部分模型'}不接收提示词或需要输入图片`,
+        next: '在远程引擎和 Worker 模型库中添加能仅凭提示词生成图片的模型，再重新检查算力。',
+      }
     return {
-      reason: '远程引擎未列出匹配的可用模型',
+      reason: empty ? say(empty.problem!) : '远程引擎未列出匹配的可用模型',
       next: '核对模型名称和生成类型；确认远程引擎和 Worker 模型库都能识别该文件，再重新检查算力。',
     }
+  }
 }
 
 /** Only an already connected admin client can refresh the worker's configured roots. Hashing finishes via normal catalogue events. */
 const scans = new WeakMap<WorkerIndex, { turn: string; done: Promise<void> }>()
 
+type Source = NonNullable<z.infer<typeof input>['source']>
+
+function supports(model: BackendModel, output: Output, source: Source): boolean {
+  if (source === 'text') return canMakeFromText(model, output)
+  const offer = { models: [model], backends: [] }
+  if (source === 'image') {
+    const role = output === 'image' ? 'init' : 'first'
+    return model.capabilities.includes(`image-to-${output}`) && !inputIssue(offer, model.id, output, [role])
+  }
+  return canMake(offer, model.id, output)
+}
+
 /** An item without declared capabilities is not a generator, except for the plugin's recommended first picture. */
-function offers(item: LibraryItem, capability: Output, starter: LibraryItem | undefined, listed: BackendModel[]): boolean {
-  if (item.kind !== 'model' || listed.some((m) => m.id === item.id && (m.unfit || m.approval || m.lacking?.length))) return false
-  return item.capabilities
-    ? item.capabilities.some((c) => c === `text-to-${capability}` || c === `image-to-${capability}`)
-    : capability === 'image' && item === starter
+function offers(item: LibraryItem, output: Output, source: Source, starter: LibraryItem | undefined, listed: BackendModel[]): boolean {
+  if (item.kind !== 'model') return false
+  const model = listed.find((m) => m.id === item.id)
+  if (model && (model.unfit || model.approval || model.lacking?.length || !supports(model, output, source))) return false
+  if (!item.capabilities) return output === 'image' && source !== 'image' && item === starter
+  return source === 'any'
+    ? item.capabilities.some((c) => c === `text-to-${output}` || c === `image-to-${output}`)
+    : item.capabilities.includes(`${source}-to-${output}`)
 }
 
 /** The engine build and model are separate items. Installed files never count as a runnable catalogue entry. */
@@ -212,6 +240,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
   const ramBytes = local ? totalmem() : 0
   const envs = local ? (parts.envs?.list() ?? []) : []
   const requested = query.capability ? [query.capability] : outputs
+  const sourceFor = (output: Output): Source => query.source ?? (output === 'image' && !query.model ? 'text' : 'any')
   const selected = (m: { id: string; name: string; fileSuffix?: string }) =>
     !query.model || m.id === query.model || m.name === query.model || (m.fileSuffix !== undefined && m.name + m.fileSuffix === query.model)
   const inspect = () => {
@@ -229,13 +258,13 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       const list = []
       for (const m of runnable) {
         const b = here.find((b) => b.id === m.backend)
-        if (!b || problems.get(b) || !selected(m) || !canMake({ models: [m], backends: [b] }, m.id, capability) || !usable(m.id)) continue
+        if (!b || problems.get(b) || !selected(m) || !supports(m, capability, sourceFor(capability)) || !usable(m.id)) continue
         list.push({
           capability,
           model: m.id,
           runsOn: b.id,
           name: say(m.name),
-          fromText: m.capabilities.includes(`text-to-${capability}`),
+          fromText: canMakeFromText(m, capability),
           mayCost: !costsNothing(b, m),
           ...(placeOf(info, m.id) !== b.id && { select: { lines: [{ id: 'runOn', args: [m.id, b.id], once: `place:${b.id}:${m.id}` }] } }),
         })
@@ -310,8 +339,9 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
   }
   const { info, machines, here, problems, ready, missing } = current
   const canWait = exact && missing.length > 0 && awaitingHash.size > 0
+  const textImage = missing.includes('image') && sourceFor('image') === 'text'
   const relevant = (m: BackendModel) =>
-    selected(m) && ((!!query.model && !!m.unfit) || missing.some((kind) => canMake({ models: [m], backends: here }, m.id, kind)))
+    selected(m) && ((!!query.model && !!m.unfit) || missing.some((kind) => supports(m, kind, sourceFor(kind))))
   const blockers = new Set<string>()
   const reject = (why: string) => blockers.add(say(why))
   const setups: Setup[] = []
@@ -350,10 +380,11 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       }
       const start = localStart([b], own, b.machine)
       for (const capability of missing) {
-        const found = listed.some(
-          (m) => !m.unfit && !m.approval && !m.lacking?.length && canMake({ models: [m], backends: [b] }, m.id, capability),
-        )
-        const candidates = found ? [undefined] : b.library?.items.filter((i) => selected(i) && offers(i, capability, start?.model, listed))
+        const source = sourceFor(capability)
+        const found = listed.some((m) => !m.unfit && !m.approval && !m.lacking?.length && supports(m, capability, source))
+        const candidates = found
+          ? [undefined]
+          : b.library?.items.filter((i) => selected(i) && offers(i, capability, source, start?.model, listed))
         if (!candidates?.length) continue
         const env = own.find((e) => e.state !== 'ready')
         const why = env && (await envProblem(parts, env, devices))
@@ -370,7 +401,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       const why = b.library?.problem ?? b.problem
       if (!b.ready && why) reject(`${b.name}：${why}`)
     }
-    if (local && missing.includes('image') && !setups.some((s) => s.capability === 'image')) {
+    if (local && missing.includes('image') && query.source !== 'image' && !setups.some((s) => s.capability === 'image')) {
       const card = cudaDevice(devices)
       const plans = parts.contributions.list('starterPlans', { enabled: true })
       for (const { plugin, id, data } of plans) {
@@ -461,12 +492,14 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
           relevant,
           !here.length && !info.starting && machines.some((m) => m.state.state === 'connected'),
           awaitingHash,
+          textImage,
         )
       : undefined
+  const unavailable = textImage ? '没有可用的文生图模型或兼容的引擎插件' : `没有可用的${needs}模型或兼容的引擎插件`
   const reason = timedOut
     ? '等待 Worker 完成模型 SHA-256 校验超时'
     : missing.length
-      ? (recovery?.reason ?? (step ? `${needs}生成尚未就绪` : (limit ?? [...blockers][0] ?? `没有可用的${needs}模型或兼容的引擎插件`)))
+      ? (recovery?.reason ?? (step ? `${needs}生成尚未就绪` : (limit ?? [...blockers][0] ?? unavailable)))
       : undefined
   const suggestion =
     recovery?.next ??
@@ -497,7 +530,10 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
     ...(step && {
       setup: { name: step.name, capability: step.capability, runsOn: step.runsOn, bytes: step.bytes, licence: step.licence },
       next: { lines: step.lines },
-      verify: { tool: 'prepare_compute', args: { capability: step.capability ?? query.capability, machine: query.machine } },
+      verify: {
+        tool: 'prepare_compute',
+        args: { capability: step.capability ?? query.capability, machine: query.machine, source: query.source },
+      },
     }),
   }
   // An image offer and a video offer need not be the same model or run on the same machine.

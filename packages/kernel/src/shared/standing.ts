@@ -16,7 +16,7 @@ import {
   type EnvInfo,
 } from './api'
 import { SERVER_MACHINE } from './calls/machines'
-import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, shownFor, type Recipe } from './image'
+import { canMake, canMakeFromText, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, shownFor, type Recipe } from './image'
 import { costsNothing, type LibraryModel, type ModelState } from './models'
 import type { Lack } from './steps'
 
@@ -232,7 +232,10 @@ export function modelUnreached(info: BackendInfo, model: string): string | undef
  * rather than as a run its model refuses.
  */
 export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], info: BackendInfo, prompt = ''): Recipe {
-  const runnable = runnableModels(info)
+  // A deliberate default can be a non-text workflow. A fallback must work in the empty canvas's prompt field.
+  const runnable = runnableModels(info).filter(
+    (m) => (info.runsOn[m.id] ?? m.backend) === m.backend && (m.id === settings.model || canMakeFromText(m, 'image')),
+  )
   const models = [...runnable.filter((m) => !modelUnreached(info, m.id)), ...runnable.filter((m) => modelUnreached(info, m.id))]
   const model = info.starting || models.some((m) => m.id === settings.model) ? settings.model : ''
   const recipe = defaultRecipe({ ...settings, model }, { ...info, models }, prompt)

@@ -12,6 +12,7 @@ import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { NO_FOCUS, Store, type State } from '../store'
 import { AgentsFrame, AgentsSlot } from './AtWork'
+import { ProgressClock } from './Progress'
 import { PromptLine } from './PromptLine'
 import { MARK_MS } from './Receipt'
 
@@ -89,10 +90,12 @@ async function ended(
     ...on,
   })
   const view = mount(
-    <AgentsFrame store={store}>
-      <AgentsSlot />
+    <ProgressClock store={store}>
+      <AgentsFrame store={store}>
+        <AgentsSlot />
+      </AgentsFrame>
       <PromptLine store={store} open={false} close={() => undefined} field={{ current: null }} />
-    </AgentsFrame>,
+    </ProgressClock>,
   )
   Object.assign(document, { hasFocus: () => true })
   await view.settle(() => hear({ entry: over }))
@@ -488,6 +491,37 @@ const filming = (creation: CreationSnapshot, on: Partial<State> = {}): Partial<S
   },
   spent: usd(0.71),
   ...on,
+})
+
+it('times the current instruction in the bar and folded dock, not an old turn, a tool or a stopped agent', async () => {
+  vi.useFakeTimers({ now: 10_000 })
+  const turn = {
+    turn: 't2',
+    client,
+    label: 'private',
+    status: '等待模型响应\n图片任务',
+    spent: [],
+    model: { spent: usd(0)[0]!, cap: usd(1)[0]! },
+  }
+  const agent = { providers: [], receipts: [], running: [{ ...turn, waitingSince: Date.now() }] }
+  const view = await ended([], {}, { agents: [own({ id: turn.turn })], agent })
+  const waits = () => view.text().match(/已等 \d+ 秒/g)
+  await view.settle(() => void vi.advanceTimersByTime(7800))
+  expect(waits()).toEqual(['已等 7 秒', '已等 7 秒'])
+  expect(view.text()).not.toContain('private')
+  const steer = { ...turn, status: '已收到补充，等待继续', waitingSince: Date.now() }
+  await view.settle(() => view.store.set({ agent: { ...agent, running: [steer] } }))
+  expect(waits()).toEqual(['已等 0 秒', '已等 0 秒'])
+  await view.settle(() => view.store.set({ agent: { ...agent, running: [{ ...turn, status: '找模型' }] } }))
+  expect(view.text()).toContain('找模型')
+  expect(waits()).toBeNull()
+  await view.settle(() => void vi.advanceTimersByTime(3000))
+  const next = { ...turn, turn: 't3', waitingSince: Date.now() }
+  await view.settle(() => view.store.set({ agents: [own({ id: next.turn })], agent: { ...agent, running: [steer, next] } }))
+  await view.settle(() => void vi.advanceTimersByTime(2000))
+  expect(waits()).toEqual(['已等 2 秒', '已等 2 秒'])
+  await view.settle(() => view.store.set({ agents: [own({ id: next.turn, stopped: NONE })] }))
+  expect(waits()).toBeNull()
 })
 
 it('shows checks in the bar between calls and gives a waiting question precedence over the running status', async () => {

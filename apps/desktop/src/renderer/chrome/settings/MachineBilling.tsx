@@ -83,7 +83,7 @@ export function BillingChips({ m }: { m: MachineInfo }) {
   const failed = m.idle?.shutdown?.failed
   return (
     <>
-      {billingNow(m) && <Chip icon={<StatusDot tone="warn" />}>计费中</Chip>}
+      {billingNow(m) && <Chip icon={<StatusDot tone="warn" />}>{m.state.state === 'connected' ? '计费中' : '计费待确认'}</Chip>}
       {m.budgetCounted === false && (
         <span className="machine-tip" data-tip="币种与项目预算不同，不计入预算">
           <Chip tone="warn">不计预算</Chip>
@@ -99,7 +99,7 @@ export function BillingChips({ m }: { m: MachineInfo }) {
 }
 
 /** A billed machine's session on its card: its cost against its cap, how long it has run, and the idle countdown. */
-export function MachineSession({ m, now }: { m: MachineInfo; now: number }) {
+export function MachineSession({ m, now, localOwner }: { m: MachineInfo; now: number; localOwner: boolean }) {
   const session = m.billed ? sessionNow(m, now) : null
   if (!session) return null
   const { seconds, cost } = session
@@ -137,6 +137,7 @@ export function MachineSession({ m, now }: { m: MachineInfo; now: number }) {
           </Stat>
         )}
       </span>
+      {localOwner && m.state.state === 'connecting' && <span className="quiet">若已在平台停机或释放，请先点「断开」再确认。</span>}
     </span>
   )
 }

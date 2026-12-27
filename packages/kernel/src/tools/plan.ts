@@ -133,6 +133,8 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
   const guessed = unknown && estimate !== undefined
   const cost = sumCosts([...quotes.flatMap(({ price }) => price.cost), ...(guessed ? [estimate] : [])]).filter((c) => c.amount > 0)
   const unpriced = quotes.flatMap(({ price }) => price.unpriced)
+  const hourly = quotes.flatMap(({ price }) => price.hourly ?? [])
+  const rates = quotes.some(({ price }) => price.rates) ? quotes.flatMap(({ price }) => price.rates ?? price.hourly ?? []) : undefined
   const past = quotes.some((need) => need.past)
   const facts = [
     ...acts.flatMap((act) => act.facts),
@@ -178,7 +180,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
       ],
       // In this mode the whole of a plan is one, with what of it needs no yes.
       modes: modesThat((other) => other === mode || (other !== 'bypass' && asksIn(other))),
-      ...(unknown && !guessed ? {} : { price: { cost, unpriced, hourly: quotes.flatMap(({ price }) => price.hourly ?? []) } }),
+      ...(unknown && !guessed ? {} : { price: { cost, unpriced, hourly, ...(rates && { rates }) } }),
       platforms,
       again: 'make that call as the plan has it',
     },

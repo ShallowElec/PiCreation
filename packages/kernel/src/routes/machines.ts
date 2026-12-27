@@ -18,6 +18,11 @@ export function machinesRoutes({
     machinesConnect: (id, ctx) =>
       machines.connect(id, ctx.agent ?? { ...originOf(ctx.principal), ...(ctx.client === undefined ? {} : { client: ctx.client }) }),
     machinesDisconnect: (id) => machines.disconnect(id),
+    machineConfirmStopped: (id, startedAt, ctx) => {
+      if (ctx.remote || ctx.agent || ctx.principal?.acting || (ctx.principal && ctx.principal.kind !== 'owner'))
+        throw new KernelError('forbidden', '只有本机所有者能确认机器已在平台停机')
+      return machines.confirmStopped(id, startedAt)
+    },
     machineParse: (command) => adding.parse(command),
     machineScan: (target) => adding.scan(target),
     machineTrust: (draft, password) => adding.trust(draft, password),
