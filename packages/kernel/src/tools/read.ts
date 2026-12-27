@@ -33,7 +33,6 @@ import {
   shownResult,
   stepChain,
   sumCosts,
-  textModeOf,
   type CastMember,
   type ImageParams,
   type Result,
@@ -187,16 +186,19 @@ function castText({ name, kind, pictures, sent, lacks, older }: CastMember): str
   return `「${excerpt(name, 30)}」 (${kind}${older ? ', an older version' : ''}): ${goes}`
 }
 
-/** Where a text's words go in the prompt of a picture it feeds, by how they join it. */
-export const JOINED: Record<TextMode, string> = { after: 'after its own', before: 'before its own', replace: 'in place of its own' }
-
-/** Where words of the prompt of `id` come from when a text feeds it, as ` from text x2 「提示词片段 1」, after its own`. */
-const promptFrom = (doc: ProjectDocument, id: string, handles: Handles) => {
-  const source = promptSource(doc, id)
-  return source
-    ? ` from text ${handles.of('x', source.edge.from.node)} 「${excerpt(source.text.name, 30)}」, ${JOINED[textModeOf(doc.nodes[id])]}`
-    : ''
+/** A template overrides the saved join while it contains {prompt}. Older lines treat {prompt} literally. */
+export function promptJoin(text: string, mode: TextMode | undefined, own = 'its own'): string {
+  if (text.includes(OWN_PROMPT))
+    return mode === undefined
+      ? `in place of ${own} (legacy line: ${OWN_PROMPT} is literal)`
+      : `with ${own} at each ${OWN_PROMPT} (saved join: ${mode})`
+  return `${mode === 'before' || mode === 'after' ? mode : 'in place of'} ${own}`
 }
+
+const promptFrom = (source: ReturnType<typeof promptSource>, handles: Handles) =>
+  source
+    ? ` from text ${handles.of('x', source.edge.from.node)} 「${excerpt(source.text.name, 30)}」, ${promptJoin(source.text.text, source.mode)}`
+    : ''
 
 /** Whether picture `id` runs with its shot's words, a text's joined to them or not; not where a text's take their place. */
 function followsShot(doc: ProjectDocument, id: string): boolean {
@@ -273,7 +275,7 @@ function brief(
   const current = currentResult(p)
   const studio = p.recipe?.creation?.studio
   const model = current?.mesh ? p.current : p.results.findIndex((r) => r.mesh)
-  const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
+  const from = p.recipe ? promptFrom(promptSource(doc, s.id), handles) : ''
   const own = followsShot(doc, s.id) ? " (its shot's words)" : ''
   const shot = shots.get(p.shotId ?? '')
   const words = prompt ? excerpt(prompt, 80) : prompt
@@ -782,7 +784,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     name: 'inspect_item',
     title: '查看卡片',
     description:
-      'One picture in full: its saved recipe, effective creative tools and run plan, inactive settings, reusable control drawing, inputs and outputs with their roles, ' +
+      'One picture in full: Recipe.prompt is the composed prompt, not necessarily the picture’s own words. Includes effective creative tools and run plan, inactive settings, reusable control drawing, inputs and outputs with their roles, ' +
       'results and edit steps, frozen studio inputs, GLB availability, scene parts, rigs, materials, OCR lines, instance boxes, aligned words, manga pages, paths, looks, pin intervals, cameras and extras. Includes the selected generation’s addMaterials id when available. ' +
       'With images:true, also the shown picture or a chosen result, image extra or layer, at most 1568 pixels on its longest side. ' +
       'Or one text or note in full: its name, the pictures a text feeds, and all its words.',
@@ -966,6 +968,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         )
       }
       const info = options.backends(ctx.account ?? OWNER)
+      const inputs = inputsOf(doc, item, handles)
       if (p.recipe) {
         const run = runRecipe(doc, item, p.recipe)
         const { source: _source, ...visible } = run
@@ -993,14 +996,16 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         if (ownFields?.length)
           lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${ownFields.map(fieldText).join('; ')}.`)
         const source = promptSource(doc, item)
-        const from = promptFrom(doc, item, handles)
         const { text, follows } = promptOf(doc, item, p.recipe)
         if (source) {
+          inputs.push(`prompt from ${handles.of('x', source.edge.from.node)}`)
+          const from = promptFrom(source, handles)
           const replaced = replacesOwn(source.text.text, source.mode)
+          const base = follows ? 'From shot (override with edit_recipes)' : 'Own prompt (edit_recipes)'
           lines.push(
             replaced
               ? `Its prompt comes${from}, which edit_texts changes; edit_recipes cannot.`
-              : `Its prompt comes${from}, ${JSON.stringify(text)}: edit_recipes changes its own words, edit_texts the text's.`,
+              : `Its prompt comes${from}. ${base}: ${JSON.stringify(text)}. Use edit_texts for the source text.`,
           )
           if (!run.prompt.includes(source.text.text)) lines.push(`Source text: ${JSON.stringify(source.text.text)}`)
         }
@@ -1011,7 +1016,6 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       } else lines.push('Imported: it has no recipe and is never run.')
       const drawing = current?.drawing
       if (drawing) lines.push(drawingText(own, drawing))
-      const inputs = inputsOf(doc, item, handles)
       lines.push(
         inputs.length
           ? `Inputs: ${inputs.join(', ')}.`

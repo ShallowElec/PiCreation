@@ -763,6 +763,22 @@ describe('edit tools', () => {
     ])
   })
 
+  it.each(['before', 'after', 'replace'])('reports template placement separately from the saved %s join', async (join) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const added = await call('edit_texts', { texts: [{ create: '胶片，{prompt}，冷色调', feeds: ['p1'] }] })
+    expect(added.text).toContain('the prompt of p1 at each {prompt} (saved join: after)')
+    const joined = await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join }] })
+    const placement = `at each {prompt} (saved join: ${join})`
+    expect(joined.text).toContain(placement)
+    const found = await call('find_items', { text: '胶片，灯塔，冷色调' })
+    expect(found.text).toContain(`${placement}: 胶片，灯塔，冷色调`)
+    const inspected = await call('inspect_item', { item: 'p1' })
+    expect(inspected.text).toContain(placement)
+    expect(inspected.text).toContain('Own prompt (edit_recipes): "灯塔"')
+    expect(inspected.text).toContain('Inputs: prompt from x1.')
+  })
+
   it('puts a text it adds left of the picture it feeds, its middle level with the picture’s by its own height', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
@@ -1595,6 +1611,15 @@ describe('edit tools', () => {
     expect(seen).toContain(`p1 「镜头 3」 · ${shot} · m1`)
     expect(made.text).toContain(`p3 "镜头 3" for ${shot} (m1`)
     expect(read.text).toContain(`p3 「镜头 3」 · ${shot} · at`)
+  })
+
+  it('shows the shot words inside a template and lists its text alongside the reference picture', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    await call('edit_texts', { texts: [{ create: '胶片，{prompt}，冷色调', feeds: ['p1'] }] })
+    const { text } = await call('inspect_item', { item: 'p1' })
+    expect(text).toContain('"prompt":"胶片，船靠岸，冷色调"')
+    expect(text).toContain('From shot (override with edit_recipes): "船靠岸"')
+    expect(text).toContain('Inputs: reference from p2, prompt from x1.')
   })
 
   it('tells that a picture follows its shot’s words, until edit_recipes changes them and again once it empties the prompt', async () => {
