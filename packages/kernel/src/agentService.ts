@@ -14,7 +14,7 @@ import { Inspections, PictureReview } from './agentChecks'
 import { layoutInput, parseLayout } from './agentLayout'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
-import { CreationTask, briefOf, checking, computeOf, continuing, downloadOf, pictureLimitOf } from './creationTask'
+import { CreationTask, briefOf, checking, computeOf, continuesOrder, continuing, downloadOf, pictureLimitOf } from './creationTask'
 import type { TurnLimits } from './computeTarget'
 import type { CreationSnapshot } from './shared/creation'
 import type { Offering } from './shared/image'
@@ -519,8 +519,7 @@ export class AgentService {
     }
     // Queued work keeps its turn's limits, not the instructions of a later turn on the same page.
     conversation.limits = { ...conversation.limits }
-    if (continuedFrom === undefined && !/^\s*(?:继续|接着|接上|continue|resume)(?:吧|按原要求)?[。！.!]?\s*$/i.test(text))
-      delete conversation.limits.pictures
+    if (continuedFrom === undefined && !continuesOrder(text)) delete conversation.limits.pictures
     this.#request(running, text, continuedFrom !== undefined)
     conversation.running = running
     this.#turns.set(running.turn, running)

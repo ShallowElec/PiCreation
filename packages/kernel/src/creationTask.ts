@@ -164,6 +164,14 @@ export function checking(text: string, film = true): boolean {
 }
 export const continuing = (text: string) => CONTINUE.test(text) || FILM.test(text)
 
+/** A follow-up keeps the order's allowance. A new picture is a separate commission, not a request to finish the old one. */
+export function continuesOrder(text: string): boolean {
+  if (!CONTINUE.test(text) && !/原来的任务|原来的要求|原任务|\b(?:original request|pick up where|carry on)\b/i.test(text)) return false
+  const extra =
+    /(?:另外|再|额外)(?:给我|帮我)?(?:画|生成|出|做|绘制)\s*(?:\d+|[一二两三四五六七八九十])\s*张|\b(?:draw|make|generate|create) (?:another|one more)\b/i
+  return !text.split(/[，,。；;\n]/).some((clause) => extra.test(clause) && !/(?:不|别|禁止|\bnot\b|\bnever\b)/i.test(clause))
+}
+
 export class CreationTask {
   readonly turn: string
   readonly brief: CreationBrief

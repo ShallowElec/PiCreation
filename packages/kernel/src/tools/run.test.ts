@@ -587,6 +587,29 @@ it.each(['水彩插画，只画一张。', '只生成一张灯塔图片，生成
   },
 )
 
+it.each([
+  ['继续完成原来的任务。', false],
+  ['Continue with the original request.', false],
+  ['请接着看图，不要再生成一张。', false],
+  ['继续，另外画一张。', true],
+] as const)('keeps a spent allowance unless the follow-up orders another picture: %s', async (request, additional) => {
+  const { registry, dispatcher, nodes, queued } = await setup(['local', 'local'])
+  session.runs.hold(true)
+  const order = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([order('p1'), fauxAssistantMessage('已排队'), order('p2'), fauxAssistantMessage('完成')]),
+  )
+  const completed = async () => (await agent.state(OWNER)).receipts.length
+  await agent.prompt('只画一张。')
+  await expect.poll(completed).toBe(1)
+  expect(queued()).toEqual([nodes[0]])
+  await agent.prompt(request)
+  await expect.poll(completed).toBe(2)
+  expect(queued()).toEqual(additional ? nodes : [nodes[0]])
+})
+
 it('counts a queued picture when the person narrows the brief before it finishes', async () => {
   const { registry, dispatcher, queued, nodes } = await setup(['local', 'local'])
   session.runs.hold(true)
