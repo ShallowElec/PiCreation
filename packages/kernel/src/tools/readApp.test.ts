@@ -169,6 +169,20 @@ it.each([1, 2])('keeps the characters of a place name intact across pages of siz
   expect(broken).toMatchObject({ isError: true, text: expect.stringContaining('next') })
 })
 
+it('resumes at the next whole document read when it fits on a fresh page', async () => {
+  const { session, call, a, b, type } = await project()
+  const intro = '雨'.repeat(MAX_TEXT - 1500)
+  const draft = '潮起'.repeat(1000)
+  type(intro)
+  session.execute({ command: 'node.setParams', args: { id: b, params: { text: draft } } }, undefined)
+  const reads = [a, b].map((id) => ({ id: 'document', args: { path: ['nodes', id, 'params', 'text'] } }))
+  const first = JSON.parse((await call('read_app', { reads })).text)
+  expect(first.nextRead).toBe(1)
+  const rest = await call('read_app', { reads: reads.slice(first.nextRead) })
+  expect(first.reads).toEqual([{ id: 'document', rev: session.bus.rev, value: intro }])
+  expect(JSON.parse(rest.text).reads).toEqual([{ id: 'document', rev: session.bus.rev, value: draft }])
+})
+
 it('returns valid JSON even for an oversized field containing quotes and newlines, and supplies the rest', async () => {
   const { a, session, call } = await project()
   const text = '"Scene"\n'.repeat(4_100)

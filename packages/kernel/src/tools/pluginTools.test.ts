@@ -23,7 +23,7 @@ import type { AgentMode } from '../shared/agentMode'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentQuestion } from '../shared/question'
 import { decided, questionsIn } from '../fixtures/decided'
-import { Dispatcher, type Tier } from './dispatcher'
+import { Dispatcher, MAX_TEXT, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
@@ -507,6 +507,33 @@ describe('PluginTools', () => {
     expect(said.text).toContain('name is now "人改的"')
     await set.call('paint_rename', { items: ['p1'] }, 'edit')
     expect(nameOf(set.pictures[0]!)).toBe('夜景')
+  })
+
+  it('does not let a long plugin answer hide the refusal and unlock the person’s draft', async () => {
+    let first = true
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        tools.execute('test.paint', call, 'node.setParams', { id: items[0], params: { name: '夜景' } })
+        if (first) tools.execute('test.paint', call, 'node.setParams', { id: items[0], params: { text: '已加的备注' } })
+        const text = first ? '雾'.repeat(MAX_TEXT) : 'done'
+        first = false
+        return { text }
+      }),
+    })
+    const id = set.pictures[0]!
+    session.execute({ command: 'node.setParams', args: { id, params: { name: '人改的' } } }, undefined)
+    const rename = () => set.call('paint_rename', { items: ['p1'] }, 'edit')
+    const long = await rename()
+    expect(session.bus.document.nodes[id]?.params).toMatchObject({ name: '人改的', text: '已加的备注' })
+    expect(long.text).not.toContain('人改的')
+    expect(long.text).toContain('Conflicts on: n1')
+    expect(long.isError).toBe(true)
+    const retry = await rename()
+    expect(nameOf(id)).toBe('人改的')
+    expect(retry.text).toContain('人改的')
+    await rename()
+    expect(nameOf(id)).toBe('夜景')
   })
 
   it('asks about a destructive plugin tool by the pictures it names', async () => {

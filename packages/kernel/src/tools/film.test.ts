@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest'
+import { card, file, shot } from '../fakeFilm'
 import { replying } from '../fixtures/decided'
 import { filmTools } from '../fixtures/filmTools'
 import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Episode, type Film } from '../shared/film'
+import { boardClips, type StoredCut } from '../shared/timeline'
 import type { Session } from '../session'
 import { MAX_TEXT } from './dispatcher'
 
@@ -16,6 +18,70 @@ function person(session: Session, change: (film: Film, first: Episode) => Film) 
 const put = (text: string) => ({ operations: [{ op: 'put', text }] })
 const editCut = { operations: [{ op: 'rename', name: '落日' }] }
 const read = (session: Session) => readFilm(session.bus.document.nodes).film.episodes[0]!
+
+async function roughCut(sound: string, changes: Partial<StoredCut> = {}, frames = 48) {
+  const { call, session } = await filmTools()
+  const asset = await session.project.putAsset(Buffer.from('89504e47', 'hex'))
+  const source = { kind: 'image' as const, name: '渡口', asset }
+  const clips = boardClips([
+    { id: 'pier', frames },
+    { id: 'boat', frames },
+  ]).map((clip) => ({ ...clip, source }))
+  const shots = [shot('pier', { sound }), shot('boat', { sound: '船长：开船了' })]
+  person(session, (film, e) => {
+    const cut = { ...e.cuts[0]!, clips: [clips[0]!, { ...clips[1]!, excluded: true }], ...changes }
+    return replaceEpisode(film, { ...e, story: { ...e.story, script: '船驶出港口。', shots }, cuts: [cut] })
+  })
+  return { call, readCut: async (args = {}) => JSON.parse((await call('read_film', args)).text) }
+}
+
+it('offers optional shot subtitles on the named copy without changing the open cut', async () => {
+  const { call, readCut } = await roughCut('音效：汽笛\n小林：（轻声）再见')
+  const original = await readCut()
+  const { cut } = JSON.parse((await call('edit_cut', { copy: '字幕版' })).text)
+  const { acceptance, timeline } = await readCut({ cut })
+  expect(acceptance).toMatchObject({ ready: 1, captions: 0 })
+  expect(acceptance.next).toMatch(/如需字幕.*edit_captions_and_sound.*script.*直接导出/u)
+  expect(acceptance.reason).toBeUndefined()
+  expect(timeline.captions).toEqual([])
+  const suggested = JSON.parse(acceptance.next.match(/\{.*\}/u)[0])
+  await call('edit_captions_and_sound', suggested)
+  const after = await readCut({ cut })
+  expect(after.timeline.captions).toMatchObject([{ text: '再见' }])
+  expect(after.acceptance.next).not.toContain('edit_captions_and_sound')
+  expect((await readCut()).timeline).toEqual(original.timeline)
+})
+
+it('does not offer or authorize a subtitle edit after reading only the shots', async () => {
+  const { call, readCut } = await roughCut('小林：再见')
+  const { acceptance, cut } = await readCut({ parts: ['shots'] })
+  expect(acceptance.next).toBe('导出当前剪辑并等待文件保存')
+  const edit = await call('edit_captions_and_sound', { cut, operations: [{ op: 'script' }] })
+  expect(edit).toMatchObject({ isError: true, text: expect.stringContaining('read_film') })
+  expect((await readCut()).acceptance.next).toContain('edit_captions_and_sound')
+})
+
+it('offers shot dialogue on a focused read only when it includes both shots and cut', async () => {
+  const { readCut } = await roughCut('小林：再见')
+  expect((await readCut({ parts: ['cut'] })).acceptance.next).toBe('导出当前剪辑并等待文件保存')
+  expect((await readCut({ parts: ['shots', 'cut'] })).acceptance.next).toContain('edit_captions_and_sound')
+})
+
+it('withholds the subtitle edit on a check-only turn even for an editor', async () => {
+  const { call } = await roughCut('小林：再见')
+  const result = await call('read_film', {}, { actor: 'agent:builtin', tier: 'edit', checksOnly: true })
+  expect(JSON.parse(result.text).acceptance.next).not.toContain('edit_captions_and_sound')
+})
+
+it.each<[string, Partial<StoredCut>, number?]>([
+  ['音效：汽笛', {}],
+  ['小林：再见\n阿良：保重', {}, 1],
+  ['小林：再见', { locked: ['captions'] }],
+  ['小林：再见', { muted: ['captions'] }],
+])('keeps export as the next step when shot subtitles cannot play: %s %j', async (sound, changes, frames) => {
+  const { readCut } = await roughCut(sound, changes, frames)
+  expect((await readCut()).acceptance.next).toBe('导出当前剪辑并等待文件保存')
+})
 
 it.each(['agent:builtin', 'external:film'] as const)(
   'lets %s read the script and the shot cards with a view token, without writing',
@@ -34,6 +100,7 @@ it.each(['agent:builtin', 'external:film'] as const)(
     const short = await get({})
     expect(short.script.length).toBe(script.length)
     expect(short.script.text.length).toBeLessThan(script.length)
+    expect(short).not.toHaveProperty('hint')
     expect(short).toMatchObject({
       shots: [{ id: 'h1', number: '01', action: '小船驶出', cards: ['p1'] }],
       timeline: { clips: [{ id: 'i1', shot: 'h1', start: 0 }] },
@@ -45,6 +112,78 @@ it.each(['agent:builtin', 'external:film'] as const)(
     expect(session.bus.rev).toBe(rev)
   },
 )
+
+async function filmedShot({ current = 0, sound = '小林：再见' } = {}) {
+  const { session, call } = await filmTools()
+  const asset = await session.project.putAsset(Buffer.from('89504e470d0a1a0a', 'hex'))
+  const shots = [shot('s1', { sound })]
+  person(session, (film, e) => replaceEpisode(film, { ...e, story: { ...e.story, shots } }))
+  const { type, position, params } = card('boat', [asset])
+  const args = { type, position, params: { ...params, current } }
+  expect(session.execute({ command: 'node.create', args }, undefined)).toMatchObject({ ok: true })
+  return { session, call }
+}
+
+it('does not suggest overwriting an unreadable cut with subtitles from its storyboard', async () => {
+  const { session, call } = await filmedShot()
+  const args = { put: [{ id: 'cut/episode-1/cut-1', params: { name: '预告片' } }], remove: [] }
+  expect(session.execute({ command: 'film.save', args }, undefined)).toMatchObject({ ok: true })
+  const { acceptance, cut, unreadable } = JSON.parse((await call('read_film')).text)
+  expect(unreadable).toEqual(['剪辑「预告片」'])
+  expect(acceptance.ready).toBe(1)
+  const edit = await call('edit_captions_and_sound', { cut, operations: [{ op: 'script' }] })
+  expect(edit).toMatchObject({ isError: true, text: expect.stringContaining('无法读取剪辑') })
+  expect(acceptance.next).toBe('导出当前剪辑并等待文件保存')
+})
+
+it.each([
+  ['小林：再见', false],
+  ['小林：再见\n阿良：保重', true],
+] as const)('offers subtitles on a split shot only if each line fits: %s', async (sound, fits) => {
+  const { session, call } = await filmedShot({ sound })
+  const clip = boardClips([{ id: 's1', frames: 6_000_000 }])[0]!
+  const clips = [clip, { ...clip, id: 'second' }]
+  person(session, (film, e) => replaceEpisode(film, { ...e, cuts: [{ ...e.cuts[0]!, clips }] }))
+  const { acceptance, timeline } = JSON.parse((await call('read_film')).text)
+  expect(timeline.frames).toBe(12_000_000)
+  expect(acceptance.next.includes('edit_captions_and_sound')).toBe(fits)
+  const selected = fits ? undefined : [timeline.clips[0].id]
+  await call('edit_captions_and_sound', { operations: [{ op: 'script', clips: selected }] })
+  const after = JSON.parse((await call('read_film')).text)
+  expect(after.timeline.captions).toHaveLength(fits ? 2 : 1)
+  expect(after.timeline.captions[0].frames).toBe(6_000_000)
+})
+
+it('points from an empty film bin to shot results without expanding the requested sections', async () => {
+  const { session, call } = await filmedShot()
+  const get = async (parts?: string[]) => JSON.parse((await call('read_film', { parts }, { tier: 'read' })).text)
+  const bin = await get(['materials'])
+  expect(bin.materials).toEqual([])
+  expect(bin.hint).toContain('shots[].versions')
+  expect(bin.hint).toContain('timeline.clips[].source')
+  expect(bin.hint).toContain('["shots", "cut"]')
+  expect((await get()).hint).toContain('personal library')
+  expect(bin).not.toHaveProperty('shots')
+  expect(bin).not.toHaveProperty('timeline')
+  const view = await get(['shots', 'cut'])
+  expect(view).not.toHaveProperty('hint')
+  expect(view.shots[0].versions[0].asset).toBe(view.timeline.clips[0].source.asset)
+  const source = { asset: file('b'), name: '船', kind: 'image' as const }
+  person(session, (film) => ({ ...film, materials: [{ id: 'boat', source, tags: [], collection: '', origin: '', created: 1 }] }))
+  expect(await get()).not.toHaveProperty('hint')
+})
+
+it('points to older shot results when the selected version is gone', async () => {
+  const { call } = await filmedShot({ current: 1 })
+  const { hint } = JSON.parse((await call('read_film', { parts: ['materials'] })).text)
+  const parts = ['shots', 'cut']
+  const brief = JSON.parse((await call('read_film', { parts })).text)
+  expect(brief.shots[0].versions).toEqual([])
+  expect(brief.timeline.clips[0]).not.toHaveProperty('source')
+  const all = JSON.parse((await call('read_film', { parts, full: true })).text)
+  expect(all.shots[0].versions).toMatchObject([{ current: false, asset: expect.any(String) }])
+  expect(hint).toContain('full: true')
+})
 
 it('keeps pages valid even for quoted dialogue and refuses to splice a different draft onto the first page', async () => {
   const { session, call } = await filmTools()

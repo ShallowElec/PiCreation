@@ -251,6 +251,9 @@ function saw(ctx: ToolContext, document: ProjectDocument, rev: number, keys: (st
   }
 }
 
+// Leave space for the envelope and the nextRead index.
+const ENVELOPE = 64
+
 async function readOne(
   { id, args, ...options }: Read,
   ctx: ToolContext,
@@ -258,7 +261,7 @@ async function readOne(
   room: number,
   commit: (() => void)[],
   rev: number,
-): Promise<string> {
+): Promise<string | undefined> {
   if (id === 'batch') return readBatchPage(ctx, args, options, room)
   const { document } = ctx.session.bus
   let select: Select = options
@@ -281,8 +284,6 @@ async function readOne(
       throw new KernelError('conflict', 'The project changed or the revision is missing. Read again from the beginning and use its rev.')
     keys = documentPath(select, ctx)
     selected = at(document, keys, id)
-    if (readsText(document, keys, 'lines') || readsText(document, keys, 'pages')) await ctx.outside('项目图片中的识别文字')
-    if (readsText(document, keys, 'words')) await ctx.outside('项目声音中的对齐台词')
   } else if (select.cursor) {
     // Even reading activity creates a new activity entry. Never rerun a call to reconstruct its earlier result.
     const saved = loadSnapshot(ctx, kind, select.cursor)
@@ -310,6 +311,12 @@ async function readOne(
   const result = page(id, selected, select)
   const meta = { id, ...(id === 'document' && { rev }), ...(result.next !== undefined && { next: result.next }) }
   let text = JSON.stringify({ ...meta, value: result.value })
+  if (id === 'document') {
+    // Resume at this record, not at both a partial JSON string and the following request.
+    if (select.chunk === undefined && text.length > room && text.length <= MAX_TEXT - ENVELOPE) return undefined
+    if (readsText(document, keys, 'lines') || readsText(document, keys, 'pages')) await ctx.outside('项目图片中的识别文字')
+    if (readsText(document, keys, 'words')) await ctx.outside('项目声音中的对齐台词')
+  }
   const split = select.chunk !== undefined || text.length > room
   let nextChunk: number | undefined
   if (split || result.next !== undefined) {
@@ -371,13 +378,14 @@ export function registerReadApp(registry: ToolRegistry, invoke: Invoke): void {
       const rows: string[] = []
       const commit: (() => void)[] = []
       const { rev } = ctx.session.bus
-      let room = MAX_TEXT - 64
+      let room = MAX_TEXT - ENVELOPE
       for (const request of reads) {
         // Allow for a row's id, revision, cursor and JSON punctuation even at the end of a full page.
         if (room < 512) break
         ctx.signal.throwIfAborted()
         try {
           const row = await readOne(request, ctx, invoke, room, commit, rev)
+          if (row === undefined) break
           rows.push(row)
           room -= row.length + 1
         } catch (error) {

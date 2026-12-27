@@ -282,8 +282,10 @@ function brief(
   const current = currentResult(p)
   const studio = p.recipe?.creation?.studio
   const model = current?.mesh ? p.current : p.results.findIndex((r) => r.mesh)
-  const from = p.recipe ? promptFrom(promptSource(doc, s.id), handles) : ''
-  const own = followsShot(doc, s.id) ? " (its shot's words)" : ''
+  const source = p.recipe && promptSource(doc, s.id)
+  const from = promptFrom(source, handles)
+  const replaced = source && replacesOwn(source.text.text, source.mode)
+  const follows = !replaced && promptOf(doc, s.id, p.recipe).follows
   const shot = shots.get(p.shotId ?? '')
   const words = prompt ? excerpt(prompt, 80) : prompt
   const full = [
@@ -306,26 +308,52 @@ function brief(
     ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
     `at ${boxText(s.rect)}`,
     // An empty text is still named: the line reads the text, so it must show what the text holds.
-    ...(prompt || from ? [`prompt${own}${from}: ${words || 'empty'}`] : []),
+    ...(prompt || from ? [`prompt${follows ? " (its shot's words)" : ''}${from}: ${words || 'empty'}`] : []),
   ].join(' · ')
   const line = excerpt(full, MAX_LINE)
-  return { line, fullWords: words === prompt && line === full }
+  const fullWords = words === prompt && line === full
+  // The join can drop punctuation. Show the exact editable part, not a guess from the composed words.
+  if (source && !replaced && !follows && p.recipe && fullWords) {
+    const own = p.recipe.prompt
+    if (own !== prompt && own.length <= 80 && excerpt(own, 80) === own) {
+      const detail = ` · Own prompt (edit_recipes): ${JSON.stringify(own)}`
+      if (line.length + detail.length <= MAX_LINE) return { line: line + detail, fullWords }
+    }
+  }
+  return { line, fullWords }
 }
 
 /** A text, or a note (`kind` n), in one line: where it is, the pictures it feeds, and its words. */
 function textLine(doc: ProjectDocument, s: SceneText, handles: Handles, seen: boolean, kind: 'x' | 'n' = 'x'): Summary {
-  const feeds = feedsOf(doc, s.id).map((id) => handles.of('p', id))
+  const feeds = feedsOf(doc, s.id)
   const words = excerpt(s.t.text, 80)
-  const full = [
-    `${handles.of(kind, s.id)} 「${excerpt(s.t.name)}」`,
-    `at ${boxText(s.rect)}`,
-    feeds.length
-      ? `prompt of ${feeds.slice(0, MAX_INPUTS).join(' ')}${feeds.length > MAX_INPUTS ? ` and ${feeds.length - MAX_INPUTS} more` : ''}`
-      : 'feeds nothing',
+  const head = `${handles.of(kind, s.id)} 「${excerpt(s.t.name)}」 · at ${boxText(s.rect)} · `
+  const tail = [
     ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
     ...(seen ? ['in view'] : []),
     words ? `${kind === 'n' ? 'note' : 'text'}: ${words}` : 'empty',
   ].join(' · ')
+  let targets = 'feeds nothing'
+  if (feeds.length) {
+    // Leave room for the text itself, counting characters as excerpt does.
+    const room = MAX_LINE - [...head].length - [...tail].length - 'prompt of  · '.length
+    const names: string[] = []
+    let used = 0
+    for (const id of feeds) {
+      const handle = handles.of('p', id)
+      if (used + handle.length > room) break
+      names.push(handle)
+      used += handle.length + 1
+    }
+    let suffix = ''
+    while (names.length < feeds.length) {
+      suffix = ` and ${feeds.length - names.length} more (inspect_item)`
+      if (used - 1 + suffix.length <= room) break
+      used -= names.pop()!.length + 1
+    }
+    targets = `prompt of ${names.join(' ')}${suffix}`
+  }
+  const full = `${head}${targets} · ${tail}`
   const line = excerpt(full, MAX_LINE)
   return { line, fullWords: words === s.t.text && line === full }
 }
@@ -638,6 +666,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
             `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}, ${plural(texts.length, 'text')}, ` +
             `${plural(notes.length, 'note')}${all ? `, spread over ${extentText(all)}` : ''}.`,
           spend,
+          ...(pictures.length ? ['Use find_items for picture handles, positions and effective prompts, newest first.'] : []),
         )
       } else {
         const { viewport, selection, open } = page.view

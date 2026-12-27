@@ -93,6 +93,7 @@ const valueText = (value: unknown): string =>
 /** A write that is not to be, and what notes, once the agent hears why, that it knows the values it was told. */
 export interface Overwrites {
   error: KernelError
+  targets(): string[]
   tell(): void
 }
 
@@ -139,10 +140,16 @@ export function overwrites(
         detail: `Not changed: ${said.join('\n')} Keep what they did unless they asked you for this change, then write again if it is still needed.`,
       },
     ),
+    targets: () => met.map(({ id }) => named(id)),
     tell() {
       for (const { id, now, told } of met) {
-        const short = told.flatMap(({ field, value }) => (value.length <= MOST ? [field] : []))
-        handles.told(id, withFields(handles.seen(id) ?? now, now, short))
+        // Another request may have read a newer draft while this batch was finishing.
+        const current = bus.document.nodes[id]
+        const seen = handles.seen(id)
+        if (!current || !seen || current === seen) continue
+        const changed = current === now ? undefined : differing(now, current)
+        const short = told.flatMap(({ field, value }) => (value.length <= MOST && !changed?.includes(field) ? [field] : []))
+        if (short.length) handles.told(id, withFields(seen, now, short))
       }
     },
   }

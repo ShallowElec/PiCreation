@@ -502,9 +502,26 @@ describe('inspect_item', () => {
     const line = (await call('canvas_view')).text.split('\n').find((l) => l.includes('「灯塔」')) ?? ''
     const { text: full } = await call('inspect_item', { item: /^(p\d+)/.exec(line)?.[1] })
     expect(line).toContain(`prompt from text x1 「文本 1」, ${placement}: ${words}`)
+    expect(line).not.toContain('雾中灯塔')
     expect(full).toContain(`"prompt":"${words}"`)
     expect(full).toContain(placement)
     expect(full).not.toContain('雾中灯塔')
+  })
+
+  it.each([
+    ['before', '蓝灰水彩', '蓝灰水彩，站台，仰视'],
+    ['after', '蓝灰水彩', '站台，仰视，蓝灰水彩'],
+    ['replace', '画一幅{prompt}的水彩', '画一幅站台，仰视的水彩'],
+  ])('distinguishes the editable words from the composed prompt in a %s summary', async (mode, words, composed) => {
+    const to = add(IMAGE, 400, 0, picture('雨棚', recipe('站台，仰视', 'moss-image-sft', 7)))
+    const from = add(TEXT, 0, 0, { name: '风格', text: words })
+    session.execute({ command: 'edge.connectText', args: { from, to, mode } }, undefined)
+    const call = tools(VIEW)
+    for (const tool of ['find_items', 'canvas_view']) {
+      const line = (await call(tool)).text.split('\n').find((row) => row.includes('「雨棚」'))
+      expect(line).toContain(composed)
+      expect(line).toContain('Own prompt (edit_recipes): "站台，仰视"')
+    }
   })
 
   it('lists every text with its handle, the pictures it gives their description and its words', async () => {
@@ -520,6 +537,27 @@ describe('inspect_item', () => {
       'x1 「文本 1」 · at 0,0 320×76 · prompt of p1 · in view · text: 雪中 灯塔',
       'x2 「文本 2」 · at 9000,0 320×76 · feeds nothing · empty',
     ])
+  })
+
+  it.each([
+    [4, 'p4 · text:'],
+    [100, 'p73 and 27 more (inspect_item)'],
+  ] as const)('shows the destinations of a shared prompt on %i cards without losing its words', async (count, last) => {
+    const from = add(TEXT, 0, 0, { name: '夜市', text: '雨夜胶片质感' })
+    for (let i = 0; i < count; i++) {
+      const to = add(IMAGE, 400 + 220 * i, 0, picture(`镜头${i}`, recipe('街景', 'moss-image-sft', i)))
+      const linked = session.execute({ command: 'edge.connectText', args: { from, to, mode: 'after' } }, undefined)
+      if (!linked.ok) throw new Error(linked.message)
+    }
+    const call = tools()
+    const view = (await call('canvas_view')).text
+    const line = view.split('\n').find((row) => row.startsWith('x1 '))!
+    expect(line).toContain('prompt of p1 p2 p3 p4')
+    expect(line).toContain(last)
+    expect(line).toContain('text: 雨夜胶片质感')
+    expect(view).toContain('find_items')
+    const full = await call('inspect_item', { item: 'x1' })
+    expect(full.text.match(/\bp\d+\b/g)).toHaveLength(count)
   })
 
   it('reads a text in full: its name, the pictures it gives their description and all its words', async () => {
