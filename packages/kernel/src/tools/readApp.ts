@@ -6,6 +6,7 @@ import { withoutSecrets } from '../said'
 import type { Session } from '../shared/api'
 import type { CatalogueEntry } from '../shared/catalogue'
 import { MESH_ID } from '../shared/mediaId'
+import { inWords, UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { actions } from './actionIndex'
 import { MAX_TEXT } from './dispatcher'
@@ -208,7 +209,7 @@ async function rpc(id: string, args: unknown, ctx: ToolContext, invoke: Invoke):
   return value
 }
 
-/** A page keeps the array or object shape of the source, and `next` counts items, fields, or characters respectively. */
+/** Text positions are UTF-16 offsets, but each page must decode independently of its neighbours. */
 function page(id: string, value: unknown, { offset = 0, limit }: Select): { value: unknown; next?: number } {
   if (!offset && limit === undefined) return { value: publicResult(id, value) ?? null }
   // A slice of a secret may not be recognisable as one. Check the whole text and each field's original parent.
@@ -217,7 +218,12 @@ function page(id: string, value: unknown, { offset = 0, limit }: Select): { valu
   if (typeof list !== 'string' && !Array.isArray(list))
     throw new KernelError('invalid', 'Use offset and limit only for a list, object or text.')
   if (offset > list.length) throw new KernelError('invalid', 'Offset past the end. Start at zero and use next for the following page.')
-  const end = limit === undefined ? list.length : Math.min(list.length, offset + limit)
+  let end = limit === undefined ? list.length : Math.min(list.length, offset + limit)
+  if (typeof list === 'string') {
+    if (offset && list.codePointAt(offset - 1)! > 0xffff)
+      throw new KernelError('invalid', 'Offset splits a character. Use next from the preceding page.')
+    if (end < list.length && list.codePointAt(end - 1)! > 0xffff) end++
+  }
   const slice = list.slice(offset, end)
   const part = record(source)
     ? Object.fromEntries((slice as string[]).map((key) => [key, publicResult(id, at(source, [key], id))]))
@@ -251,20 +257,27 @@ async function readOne(
   invoke: Invoke,
   room: number,
   commit: (() => void)[],
+  rev: number,
 ): Promise<string> {
   if (id === 'batch') return readBatchPage(ctx, args, options, room)
-  const { rev, document } = ctx.session.bus
+  const { document } = ctx.session.bus
   let select: Select = options
   if (id === 'document' || id === 'settings') {
     const parsed = storedRead.safeParse(args === undefined ? {} : args)
     if (!parsed.success) throw new KernelError('invalid', `Read ${id} with an object: handle, path, offset and limit are optional.`)
-    select = { ...options, ...parsed.data }
+    // A caller can repeat the original args and put the continuation beside id.
+    select = { ...parsed.data, ...options }
   }
   const kind = `read:${id}`
   let keys: (string | number)[] = []
   let selected: unknown
   if (id === 'document') {
-    if (select.cursor || (select.chunk && select.rev === undefined) || (select.rev !== undefined && rev !== select.rev))
+    if (
+      select.cursor ||
+      rev !== ctx.session.bus.rev ||
+      ((select.chunk || select.offset) && select.rev === undefined) ||
+      (select.rev !== undefined && rev !== select.rev)
+    )
       throw new KernelError('conflict', 'The project changed or the revision is missing. Read again from the beginning and use its rev.')
     keys = documentPath(select, ctx)
     selected = at(document, keys, id)
@@ -346,8 +359,8 @@ export function registerReadApp(registry: ToolRegistry, invoke: Invoke): void {
       'Read in order, as JSON {reads:[{id,value}]}. Use find_action for an id and its args array. For document or settings ' +
       'use an args object: handle (p1, record id, setting.wheel) and/or path (nodes, edges, preferences.wheel, settings.width, ' +
       'runsOn, plugins, net, app). A path is dotted or an array of keys, relative to the handle. On any read put path, offset ' +
-      'and limit beside id to page fields, items or text. Continue with offset=next, or chunk=nextChunk and join as JSON. ' +
-      'Repeat the document rev, or the returned cursor for other reads. Use id=batch with args:{handle} from do_actions to ' +
+      'and limit beside id to page fields, items or text. Repeat the request with offset=next, or chunk=nextChunk and join as JSON. ' +
+      'Use returned positions, not character counts. Include rev for document continuations and cursor for other reads. Use id=batch with args:{handle} from do_actions to ' +
       'read its result without running it again. Resume a batch at nextRead (zero based). Secrets return presence only. ' +
       `Other read ids: ${extra.map((entry) => entry.id).join(', ')}.`,
     source: 'builtin',
@@ -357,14 +370,27 @@ export function registerReadApp(registry: ToolRegistry, invoke: Invoke): void {
     async run({ reads }, ctx) {
       const rows: string[] = []
       const commit: (() => void)[] = []
+      const { rev } = ctx.session.bus
       let room = MAX_TEXT - 64
       for (const request of reads) {
         // Allow for a row's id, revision, cursor and JSON punctuation even at the end of a full page.
         if (room < 512) break
         ctx.signal.throwIfAborted()
-        const row = await readOne(request, ctx, invoke, room, commit)
-        rows.push(row)
-        room -= row.length + 1
+        try {
+          const row = await readOne(request, ctx, invoke, room, commit, rev)
+          rows.push(row)
+          room -= row.length + 1
+        } catch (error) {
+          if (ctx.signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error
+          const at = reads.length > 1 ? `reads[${rows.length}] (item ${rows.length + 1} of ${reads.length}): ` : ''
+          if (error instanceof KernelError) {
+            if (!at) throw error
+            throw new KernelError(error.code, at + error.message, { detail: error.detail, cause: error })
+          }
+          // System errors can quote a whole path or request. Give the dispatcher only the reason for the code.
+          const code = error instanceof Error && 'code' in error ? error.code : undefined
+          throw new KernelError('internal', at + '读取失败', { cause: error, detail: inWords({ code }) ?? UNKNOWN })
+        }
       }
       // If any read failed, the dispatcher returns just its error: none of the earlier values reached this caller.
       ctx.signal.throwIfAborted()

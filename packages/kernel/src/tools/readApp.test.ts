@@ -134,6 +134,41 @@ it('pages a table by record and refuses to mix two revisions', async () => {
   expect(await page(1)).toMatchObject({ isError: true, text: expect.stringContaining('changed') })
 })
 
+it('refuses a document continuation without the revision of its first page', async () => {
+  const { call, type } = await project()
+  const read = { id: 'document', args: { handle: 'p1', path: 'params.text' }, limit: 2 }
+  type('第一稿')
+  const first = await call('read_app', { reads: [read] })
+  const { next } = JSON.parse(first.text).reads[0]
+  type('第二版')
+  const reply = await call('read_app', { reads: [{ ...read, offset: next }] })
+  expect(reply).toMatchObject({ isError: true, text: expect.stringContaining('rev') })
+})
+
+it('does not combine two versions of the same card when the person edits between reads', async () => {
+  const { call, type } = await project(async () => {
+    type('人工改稿')
+    return []
+  })
+  const card = { id: 'document', args: { handle: 'p1' } }
+  const reply = await call('read_app', { reads: [card, { id: 'listProjects' }, card] }, { principal: agent([...ROLES.owner]) })
+  expect(reply).toMatchObject({ isError: true, text: expect.stringMatching(/reads\[2\].*changed/) })
+  expect(reply.text).not.toContain('人工改稿')
+})
+
+it.each([1, 2])('keeps the characters of a place name intact across pages of size %i', async (limit) => {
+  const { call, type } = await project()
+  type('到𠮷野港')
+  const args = { handle: 'p1', path: 'params.text', limit, offset: 0 }
+  const first = await call('read_app', { reads: [{ id: 'document', args }] })
+  const { value, rev, next } = JSON.parse(first.text).reads[0]
+  const more = await call('read_app', { reads: [{ id: 'document', args, rev, offset: next }] })
+  const second = JSON.parse(more.text).reads[0]
+  expect([value, second.value]).toEqual(limit === 1 ? ['到', '𠮷'] : ['到𠮷', '野港'])
+  const broken = await call('read_app', { reads: [{ id: 'document', args, rev, offset: 2 }] })
+  expect(broken).toMatchObject({ isError: true, text: expect.stringContaining('next') })
+})
+
 it('returns valid JSON even for an oversized field containing quotes and newlines, and supplies the rest', async () => {
   const { a, session, call } = await project()
   const text = '"Scene"\n'.repeat(4_100)
@@ -142,7 +177,9 @@ it('returns valid JSON even for an oversized field containing quotes and newline
   let chunk: number | undefined = 0
   let joined = ''
   while (chunk !== undefined) {
-    const result = await call('read_app', { reads: [{ id: 'document', args: { handle: 'p1', path: 'params.text', chunk, rev } }] })
+    const result = await call('read_app', {
+      reads: [{ id: 'document', args: { handle: 'p1', path: 'params.text', chunk: 0 }, chunk, rev }],
+    })
     expect(result.text.length).toBeLessThanOrEqual(MAX_TEXT)
     const row = JSON.parse(result.text).reads[0] as { chunk: string; nextChunk?: number }
     joined += row.chunk
@@ -157,10 +194,27 @@ it('does not acknowledge a person’s newer edit when a later read in the same b
   const card = { id: 'document', args: { handle: 'p1' } }
   await call('read_app', { reads: [card] })
   type('from the person')
-  const result = await call('read_app', { reads: [card, { id: 'document', args: { path: 'nodes.gone' } }] })
-  expect(result.isError).toBe(true)
+  const result = await call('read_app', { reads: [card, { id: 'document', args: { path: 'nodes.gone' } }, card] })
+  expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/reads\[1\].*No such field/) })
+  expect(result.text).not.toContain('nodes.gone')
+  expect(result.text).not.toContain('from the person')
   expect((await write()).isError).toBe(true)
   expect(session.bus.document.nodes[a]?.params['text']).toBe('from the person')
+})
+
+it('identifies a failed folder read without repeating the path from the system error', async () => {
+  const path = join(tmpdir(), 'private-folder')
+  const { call, session } = await project(async () => {
+    throw Object.assign(new Error(`scandir '${path}'`), { code: 'ENAMETOOLONG' })
+  })
+  const reads = [
+    { id: 'document', args: { handle: 'p1' } },
+    { id: 'listFolder', args: [path] },
+  ]
+  const reply = await call('read_app', { reads }, { principal: agent([...ROLES.owner]) })
+  expect(reply).toMatchObject({ isError: true, text: expect.stringMatching(/reads\[1\].*名字太长/) })
+  expect(reply.text).not.toContain(path)
+  expect(JSON.stringify(session.activity!.newest(1))).not.toContain('private-folder')
 })
 
 it('protects a newly read oversized record from a write over an intervening edit', async () => {

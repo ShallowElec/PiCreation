@@ -173,6 +173,8 @@ export function loadSnapshot(ctx: ToolContext, kind: string, handle: string): st
 /** A single record can exceed the tool's text limit. Allow for escaping the chunk itself inside another JSON string. */
 export function chunkOf(text: string, start: number, room: number) {
   if (start >= text.length) throw new KernelError('invalid', 'Chunk past the end. Read again from chunk 0.')
+  if (start && text.codePointAt(start - 1)! > 0xffff)
+    throw new KernelError('invalid', 'Chunk splits a character. Use nextChunk from the preceding page.')
   let end = Math.min(start + room, text.length)
   while (end > start && JSON.stringify(text.slice(start, end)).length > room) end = start + Math.floor((end - start) / 2)
   if (text.codePointAt(end - 1)! > 0xffff) end--
@@ -186,5 +188,5 @@ export function readBatchPage(ctx: ToolContext, args: unknown, options: z.infer<
     throw new KernelError('invalid', 'Use batch with args: {handle} from do_actions, and chunk: nextChunk for the next page.')
   const { handle, chunk } = parsed.data
   const text = loadSnapshot(ctx, 'batch', handle)
-  return JSON.stringify({ id: 'batch', ...chunkOf(text, chunk ?? options.chunk ?? 0, room - 64) })
+  return JSON.stringify({ id: 'batch', ...chunkOf(text, options.chunk ?? chunk ?? 0, room - 64) })
 }
