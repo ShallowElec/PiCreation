@@ -1056,6 +1056,34 @@ describe('edit tools', () => {
     expect(Object.values(doc().edges).some((e) => e.to.node !== first)).toBe(!('disconnect' in links[0]!))
   })
 
+  it.each<[string, object, RegExp]>([
+    [
+      'a role on a late disconnect',
+      {
+        links: [
+          { from: 'x1', to: 'p2', disconnect: true },
+          { from: 'x1', to: 'p1', role: 'prompt', disconnect: true },
+        ],
+      },
+      /disconnect:true.*links\[1\]/s,
+    ],
+    ['a join on a disconnect', { links: [{ from: 'x2', to: 'p1', disconnect: true, join: 'before' }] }, /join/],
+    ['a misplaced disconnect', { links: [{ from: 'x1', to: 'p1', role: 'prompt' }], disconnect: true }, /disconnect/],
+  ])('rejects %s before asking or changing any lines', async (_, args, reason) => {
+    const { call, asked } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '港口' }] })
+    await call('edit_texts', {
+      texts: [
+        { create: '冷色调', feeds: ['p1', 'p2'] },
+        { create: '暖色调', feeds: ['p1'] },
+      ],
+    })
+    const before = doc()
+    expect(await call('connect', args, {}, 'review')).toMatchObject({ isError: true, text: expect.stringMatching(reason) })
+    expect(asked).toEqual([])
+    expect(doc()).toEqual(before)
+  })
+
   it('lets the agent place and revise lettering without baking coordinates into the picture description', async () => {
     const { call } = await setup()
     const title = { label: 'text', caption: '白色标题', text: '海上', bbox: [0.1, 0.2, 0.9, 0.4] }

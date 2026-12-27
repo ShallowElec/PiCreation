@@ -437,37 +437,47 @@ const editInput = z.strictObject({
 
 type CastArgs = Pick<ImageParams, 'cast' | 'castOut'>
 
-const connectInput = z.object({
+const LINK_HELP = 'Give from, to and role to connect or change a line. To remove it, give only from, to and disconnect:true.'
+
+// Dropping an unexpected disconnect flag would turn removal into a connection, possibly replacing another line.
+const connectInput = z.strictObject({
   links: z
     .array(
-      z.union([
-        z.object({
-          from: asked('从', z.union([picture, text])),
-          to: asked('连到', picture),
-          role: asked(
-            '用作',
-            z
-              .enum(sockets)
-              .describe(
-                `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
-              ),
-            { words: { ...roleName, prompt: '提示词' } },
-          ),
-          strength: asked('强度', z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.')),
-          layout: layoutField,
-          join: asked(
-            '和原提示词',
-            z
-              .enum(TEXT_MODES)
-              .optional()
-              .describe(
-                "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
-              ),
-            { words: { after: '加在后面', before: '加在前面', replace: '替换' } },
-          ),
-        }),
-        z.object({ from: asked('从', z.union([picture, text])), to: asked('连到', picture), disconnect: asked('断开', z.literal(true)) }),
-      ]),
+      z.union(
+        [
+          z.strictObject({
+            from: asked('从', z.union([picture, text])),
+            to: asked('连到', picture),
+            role: asked(
+              '用作',
+              z
+                .enum(sockets)
+                .describe(
+                  `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
+                ),
+              { words: { ...roleName, prompt: '提示词' } },
+            ),
+            strength: asked('强度', z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.')),
+            layout: layoutField,
+            join: asked(
+              '和原提示词',
+              z
+                .enum(TEXT_MODES)
+                .optional()
+                .describe(
+                  "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
+                ),
+              { words: { after: '加在后面', before: '加在前面', replace: '替换' } },
+            ),
+          }),
+          z.strictObject({
+            from: asked('从', z.union([picture, text])),
+            to: asked('连到', picture),
+            disconnect: asked('断开', z.literal(true)),
+          }),
+        ],
+        { error: LINK_HELP },
+      ),
     )
     .min(1),
 })
@@ -1444,8 +1454,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   const connect: ToolDef<z.infer<typeof connectInput>> = {
     name: 'connect',
     title: '连线',
-    description:
-      "Feeds one picture into another by a line of a role, or a text's words into a picture's prompt (role prompt, joined by join), changes the role, strength or join of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role. A picture takes one line only as init, control, first, last and prompt; a new line there replaces the one there, as a drop on the canvas does, and the answer names it.",
+    description: `Feeds one picture into another by role, or a text into a picture's prompt (role prompt, joined by join). ${LINK_HELP} A line's role, strength or join can change. The model must take the role. A picture takes one line only as init, control, first, last and prompt; a new line there replaces the one there, as a drop on the canvas does, and the answer names it.`,
     effect: 'edit',
     input: connectInput,
     source: 'builtin',
