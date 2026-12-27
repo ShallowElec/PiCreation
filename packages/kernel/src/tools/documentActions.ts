@@ -67,9 +67,8 @@ function items(value: unknown, convert: Resolve): unknown {
 }
 
 /** Only references are handles. A prompt, a paste key, a shot id or a plugin's own JSON may itself say “p1”. */
-export function commandArgs(entry: CatalogueEntry, args: unknown, ctx: ToolContext): unknown {
+export function commandArgs(entry: CatalogueEntry, args: unknown, ctx: ToolContext, { nodes } = ctx.session.bus.document): unknown {
   if (!isPlainObject(args)) return args
-  const { nodes } = ctx.session.bus.document
   const card = (value: unknown) =>
     typeof value === 'string' && /^[pxnf]\d+$/.test(value) && !Object.hasOwn(nodes, value) ? (ctx.handles.lookup(value) ?? value) : value
   if (entry.id.startsWith('edge.')) {
@@ -132,7 +131,7 @@ export function suppliesStudioFiles(args: unknown): boolean {
   return [args.nodes, args.items, args.cards].some((list) => Array.isArray(list) && list.some(suppliesStudioFiles))
 }
 
-function invocation(entry: CatalogueEntry, args: unknown, ctx: ToolContext, preview: boolean): Invocation {
+function invocation(entry: CatalogueEntry, args: unknown, ctx: ToolContext, preview?: ProjectDocument): Invocation {
   const { actor, session, turn, turnLabel } = ctx
   if (entry.source !== 'command' || !entry.effect) throw new KernelError('invalid', 'Expected a document command from find_action.')
   requireScope(ctx.principal, EFFECT_SCOPE[entry.effect])
@@ -142,7 +141,7 @@ function invocation(entry: CatalogueEntry, args: unknown, ctx: ToolContext, prev
   if (suppliesStudioFiles(args))
     throw new KernelError('invalid', 'Use edit_studio or edit_layers with project handles, not embedded source files.')
   const request = { command: entry.id, args }
-  const why = sourceRefusal(request, session.bus.document, (asset) => {
+  const why = sourceRefusal(request, preview ?? session.bus.document, (asset) => {
     if (preview) return session.project.peekAsset(asset) !== null
     const path = session.project.assetPath(asset)
     return path !== null && existsSync(path)
@@ -161,9 +160,10 @@ export function previewCommand(
   entry: CatalogueEntry,
   args: unknown,
   ctx: ToolContext,
-  sequence?: { document: ProjectDocument; result?: unknown },
+  sequence?: { document: ProjectDocument; newId: () => string; result?: unknown },
 ): Change[] {
-  const outcome = ctx.session.bus.preview(invocation(entry, args, ctx, true), sequence)
+  const { bus } = ctx.session
+  const outcome = bus.preview(invocation(entry, args, ctx, sequence?.document ?? bus.document), sequence)
   if (!outcome.ok) throw refused(outcome)
   if (sequence) sequence.result = outcome.result ?? { rev: outcome.rev, ids: outcome.changes.map(({ id }) => id) }
   if (isPlainObject(args)) active.getStore()?.previews.set(args, outcome)
@@ -213,7 +213,7 @@ export async function documentAction(entry: CatalogueEntry, args: unknown, ctx: 
   const since = batch?.since ?? bus.rev
   const expected = isPlainObject(args) ? batch?.previews.get(args) : undefined
   ctx.signal.throwIfAborted()
-  const request = invocation(entry, args, ctx, false)
+  const request = invocation(entry, args, ctx)
   if (keptSource) {
     const withSources = withKeptSources(request, bus.document, (model) => keptSource(model, ctx.account ?? OWNER))
     if (withSources instanceof Promise) request.args = (await withSources).args

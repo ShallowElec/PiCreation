@@ -421,15 +421,16 @@ export class CommandBus {
   /** Checks a draft against the current document, without spending a grant, assigning real ids or making a step. */
   preview(
     invocation: Invocation,
-    sequence?: { document: ProjectDocument },
+    sequence?: { document: ProjectDocument; newId: () => string },
   ): { ok: true; result: unknown; changes: Change[]; rev: number } | Failure {
-    const draft: { changes: Change[]; document: ProjectDocument } = { changes: [], document: sequence?.document ?? this.#doc }
+    // A sequence owns its ids because later commands can still reference a deleted record.
+    const draft = { changes: [] as Change[], document: sequence?.document ?? this.#doc, newId: sequence?.newId ?? previewIds(this.#doc) }
     const outcome = this.#run(invocation, draft)
     if (sequence && outcome.ok) sequence.document = draft.document
     return outcome.ok ? { ...outcome, changes: draft.changes } : outcome
   }
 
-  #run(invocation: Invocation, draft?: { changes: Change[]; document: ProjectDocument }): Outcome {
+  #run(invocation: Invocation, draft?: { changes: Change[]; document: ProjectDocument; newId: () => string }): Outcome {
     const command = this.#commands.get(invocation.command)
     if (!command) return this.#fail('unknown_command', `no command ${invocation.command}`)
     const parsed = command.args.safeParse(invocation.args)
@@ -440,7 +441,7 @@ export class CommandBus {
     if (command.effect !== 'read' && baseRev !== undefined && baseRev > this.#rev) return this.#staleOutcome(baseRev)
     const reason = draft ? null : (this.#options.authorize?.(invocation, command) ?? null)
     if (reason !== null) return this.#fail('denied', reason)
-    const tx = new Transaction(draft?.document ?? this.#doc, draft ? previewIds(draft.document) : this.#options.newId)
+    const tx = new Transaction(draft?.document ?? this.#doc, draft?.newId ?? this.#options.newId)
     let result: unknown
     try {
       // A copy, so the caller keeps no handle on what ends up in the document.

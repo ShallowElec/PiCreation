@@ -144,17 +144,22 @@ function changedPiece(was: NodeRecord | undefined, now: NodeRecord | undefined):
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */
 export function changesOf(changes: readonly Change[], document: ProjectDocument, cut: Cut): Pick<ActivityEntry, 'targets' | 'changes'> {
   const targets = new Map<string, NonNullable<ActivityEntry['targets']>[number]>()
-  const found = changes.flatMap(({ table, id, before, after }): ActivityChange[] => {
+  // In a paste, a line can precede its source in the compacted changes and neither card exists in the document yet.
+  for (const { table, id, before, after } of changes) {
     if (table === 'nodes') {
       const [was, is] = [before as NodeRecord | undefined, after as NodeRecord | undefined]
       const piece = changedPiece(was, is)
       targets.set(id, { id, name: nameOf(document, id, is ?? was), ...(piece && { piece }) })
-      return nodeChanges(id, was, is, document, cut)
+    } else {
+      const to = ((after ?? before) as EdgeRecord).to.node
+      if (!targets.has(to)) targets.set(to, { id: to, name: nameOf(document, to) })
     }
+  }
+  const from = (e: EdgeRecord) => short(targets.get(e.from.node)?.name ?? nameOf(document, e.from.node), cut)
+  const found = changes.flatMap(({ table, id, before, after }): ActivityChange[] => {
+    if (table === 'nodes') return nodeChanges(id, before as NodeRecord | undefined, after as NodeRecord | undefined, document, cut)
     const [was, is] = [before as EdgeRecord | undefined, after as EdgeRecord | undefined]
     const edge = (is ?? was)!
-    if (!targets.has(edge.to.node)) targets.set(edge.to.node, { id: edge.to.node, name: nameOf(document, edge.to.node) })
-    const from = (e: EdgeRecord) => ({ text: nameOf(document, e.from.node) })
     return [
       {
         node: edge.to.node,

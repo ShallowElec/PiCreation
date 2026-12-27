@@ -7,6 +7,7 @@ import { dispatching, unused } from '../fixtures/dispatching'
 import { agent } from '../mcp/testing'
 import { ROLES, type Principal } from '../shared/auth'
 import type { AgentMode } from '../shared/agentMode'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from '../shared/image'
 import type { Session } from '../session'
 import { registerGeneral, type ActionAnswer, type Invoke } from './general'
 
@@ -168,6 +169,98 @@ it('previews a reference against the earlier draft without adding its temporary 
   expect(dry.text).toContain('终稿')
   expect(session.bus.document).toBe(before)
   expect(session.questions!.pending()).toEqual([])
+})
+
+it('does not redirect a reference to a deleted draft onto its replacement in a preview', async () => {
+  const { call } = await setup()
+  const lines = [
+    { ...note('初稿'), as: 'draft' },
+    { id: 'node.delete', args: { ids: [{ $: 'draft.id' }] } },
+    { ...note('定稿'), as: 'final' },
+    rename({ $: 'draft.id' }, '涨潮'),
+    note('旁白'),
+  ]
+  const before = session.bus.document
+  const dry = await call(lines, { check: true })
+  expect(JSON.parse(dry.text)).toMatchObject([
+    { status: 'check', result: { title: expect.stringContaining('初稿') } },
+    { status: 'check' },
+    { status: 'check', result: { title: expect.stringContaining('定稿') } },
+    { status: 'failed', reason: expect.stringContaining('no node') },
+    { status: 'skipped' },
+  ])
+  expect(session.bus.document).toBe(before)
+})
+
+it('refuses to edit a different card with a temporary id copied from another preview', async () => {
+  const { call } = await setup()
+  const first = await call([note('初稿')], { check: true })
+  const [preview] = JSON.parse(first.text) as { result: { changes: { node: string }[] } }[]
+  const next = await call([note('定稿'), rename(preview!.result.changes[0]!.node, '错稿')], { check: true })
+  expect(JSON.parse(next.text)).toMatchObject([{ status: 'check' }, { status: 'failed', reason: expect.stringContaining('no node') }])
+})
+
+const picture = () => {
+  const recipe = defaultRecipe({ model: 'old', tier: 'high', width: 512, height: 512, count: 1 }, NOTHING_OFFERED)
+  return { type: IMAGE, position: { x: 320, y: 0 }, params: { name: '灯塔', recipe, results: [], current: 0, size: 240 } }
+}
+
+it.each(['old', 'new'])('checks the %s workflow against the model selected earlier in the batch', async (model) => {
+  const { call } = await setup()
+  const added = await call([{ id: 'node.create', args: picture() }])
+  const [card] = JSON.parse(added.text) as [{ result: { id: string } }]
+  const { id } = card.result
+  const source = { model, plugin: 'ocean', asset: await session.project.putSource('{}') }
+  const lines = [
+    { id: 'image.setRecipe', args: { id, recipe: { model: 'new' } } },
+    { id: 'image.setRecipe', args: { id, recipe: { source } } },
+  ]
+  const dry = await call(lines, { check: true })
+  const refused = { status: 'failed', reason: expect.stringContaining('另一个模型') }
+  expect(JSON.parse(dry.text)).toMatchObject([{ status: 'check' }, model === 'new' ? { status: 'check' } : refused])
+})
+
+const text = { type: 'text', position: { x: 0, y: 0 }, params: { name: '蓝调', text: '深蓝色调' } }
+
+it('names a prompt input by the name it was just given in the draft', async () => {
+  const { call } = await setup()
+  const lines = [
+    { id: 'node.create', args: text, as: 'a' },
+    { id: 'node.create', args: picture(), as: 'b' },
+    rename({ $: 'a.id' }, '晨光'),
+    { id: 'edge.connectText', args: { from: { $: 'a.id' }, to: { $: 'b.id' }, mode: 'after' } },
+  ]
+  const dry = await call(lines, { check: true })
+  const replies = JSON.parse(dry.text) as ActionAnswer[]
+  expect(replies.at(-1)?.result).toMatchObject({
+    changes: expect.arrayContaining([expect.objectContaining({ field: 'input.prompt', after: { text: '晨光' } })]),
+  })
+})
+
+it('shows the source of a pasted reference even when that source then takes a prompt in the same paste', async () => {
+  const { call } = await setup()
+  const target = picture()
+  target.params.name = '海港'
+  const nodes = [
+    { key: 'a', ...picture() },
+    { key: 'b', ...target },
+    { key: 't', ...text },
+  ]
+  const edges = [
+    { from: 'a', to: 'b', fromPort: 'image', port: 'reference' },
+    { from: 't', to: 'a', fromPort: 'text', port: 'prompt', mode: 'after' },
+  ]
+  const dry = await call([{ id: 'canvas.paste', args: { nodes, edges } }], { check: true })
+  expect(JSON.parse(dry.text)).toMatchObject([
+    {
+      result: {
+        changes: expect.arrayContaining([
+          expect.objectContaining({ field: 'input.reference', after: { text: '灯塔' } }),
+          expect.objectContaining({ field: 'input.prompt', after: { text: '蓝调' } }),
+        ]),
+      },
+    },
+  ])
 })
 
 it('asks once for independent risky lines while applying what does not wait', async () => {

@@ -564,7 +564,8 @@ export class Dispatcher {
     const cards = cardsAsked(session.bus.document, targets)
     const title = titleOf(def, acts, asked)
     const facts = [...new Set(asked.flatMap((act) => act.facts))]
-    const details = () => (action?.gives ? { gives: action.gives } : toldOf(def, marked, args, ctx, cut))
+    const details = () =>
+      action?.gives ? { gives: action.gives } : toldOf(def, marked, args, ctx, cut, action?.check ? action.document : undefined)
     const timeBilled = asked.some((act) => act.timeBilled)
     if (action?.check) {
       const quote = action.run
