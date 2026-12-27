@@ -1,50 +1,202 @@
 /** Evidence belongs to one turn: another page's edits, an earlier picture and a past approval are not its work. */
 import { assetAvailable } from './filmAcceptance'
 import type { Finished } from './keptRuns'
+import { plain } from './plain'
+import { withoutSecrets } from './said'
 import type { Session } from './session'
 import type { ActivityView } from './shared/activity'
 import type { Receipt } from './shared/agent'
+import { MACHINE_ID, SERVER_MACHINE } from './shared/calls/machines'
+import { PLACES } from './shared/catalogue'
+import type { ComputeTarget } from './shared/creation'
 import { needsProjectMedia, sameGeneration } from './shared/delivery'
 import { currentResult, readImage, shownResult, type Result } from './shared/image'
 import { stillOf, type MediaAsset } from './shared/media'
+import { actions } from './tools/actionIndex'
 import type { ToolResult } from './tools/registry'
 
 const LOOKUPS = new Set(['find_models', 'prepare_compute', 'find_action', 'read_app', 'read_skill'])
 
+const GUIDES = {
+  domain: '工作区与审批',
+  tools: '工具用法',
+  'picreation-continuity': '画面连续性',
+  'picreation-scene-draft': '场景草稿',
+  'picreation-shot-list': '分镜表',
+}
+const CAPABILITIES = {
+  image: '图片',
+  video: '视频',
+  'text-to-image': '文生图',
+  'image-to-image': '图生图',
+  'text-to-video': '文生视频',
+  'image-to-video': '图生视频',
+  inpaint: '局部重绘',
+}
+const TARGETS = { local: '本机', remote: '远程机器', owned: '本机与远程机器', cloud: '云端平台' }
+
+const words = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ')
+const named = (table: Readonly<Record<string, string>>, key: unknown) =>
+  typeof key === 'string' && Object.hasOwn(table, key) ? table[key] : undefined
+const fields = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {})
+const countOf = (value: unknown, unit: string) => (Array.isArray(value) && value.length ? `${value.length} ${unit}` : undefined)
+
+/** A catalogue label may come from a plugin or a worker. Drop a suspicious value, not just its path prefix. */
+function display(text: string | undefined, length = 28): string | undefined {
+  if (!text || text.length > 200 || /[\\/@:=?%]|\d+(?:\.\d+){3}|(?:sk[-_]|bearer |token|secret|password)/i.test(text)) return
+  if (withoutSecrets(text) !== text || plain(text, text.length) !== text) return
+  return text.length <= length ? text : plain(text, length)
+}
+
+function location(machine: unknown, target?: ComputeTarget) {
+  if (machine === 'local') return '本机'
+  if (machine === SERVER_MACHINE) return '服务器'
+  if (typeof machine === 'string' && MACHINE_ID.test(machine)) return `远程机 …${machine.slice(-4)}`
+  return target && TARGETS[target]
+}
+
+/** Only labels and counts, never a search phrase, the input of an action or a card's prompt. */
+function operation(name: string, args: unknown, target?: ComputeTarget, info?: ToolResult['inspection']): string | undefined {
+  const query = fields(args)
+  const capability = named(CAPABILITIES, query.capability)
+  switch (name) {
+    case 'prepare_compute':
+      return words('检查生成算力', capability ?? '图片和视频', display(info?.location) ?? location(query.machine, target))
+    case 'find_models':
+      return words('找模型', capability, query.ready === true ? '仅已就绪' : undefined, target && TARGETS[target])
+    case 'read_skill':
+      return words('查阅创作指南', query.name === undefined ? '目录' : named(GUIDES, query.name))
+    case 'find_action': {
+      const at = named(PLACES, query.at) ?? Object.values(PLACES).find((place) => place === query.at)
+      const hits = info?.matches
+      const matches = hits === undefined ? countOf(query.ids, '项') : hits ? `匹配 ${hits} 项` : '未找到匹配项'
+      return words('查找操作', at, matches, display(info?.action))
+    }
+    case 'read_app': {
+      const id = Array.isArray(query.reads) && fields(query.reads[0]).id
+      const title = typeof id === 'string' ? actions().get(id)?.title : undefined
+      return words(
+        '查看应用',
+        title ?? named({ document: '项目内容', settings: '设置', batch: '操作结果' }, id),
+        countOf(query.reads, '项'),
+      )
+    }
+    case 'wait_for_run':
+      return words('等待结果', countOf(query.runs, '项任务'))
+    case 'inspect_item':
+      return query.images === true ? '核对卡片预览' : '查看卡片'
+    case 'create_pictures':
+      return words('添加生成卡片', countOf(query.pictures, '张'))
+    case 'generate':
+      return words(query.what === 'steps' ? '运行编辑步骤' : '请求生成', countOf(query.items, '张卡片'))
+  }
+}
+
+function finding(name: string, { computeReport: report, inspection: info }: ToolResult) {
+  const model = display(info?.model?.replace(/\.safetensors$/i, ''))
+  if (report && !report.ready) {
+    const reason = display(report.reason, 42) ?? '生成尚未就绪'
+    const next = display(report.next?.split('。', 1)[0], 32) ?? '检查引擎与模型库'
+    return words(model, reason, `下一步：${next}`)
+  }
+  if (name === 'prepare_compute' && report?.ready) return words(model, '已就绪')
+  if (name === 'find_models' && info?.matches !== undefined) {
+    if (!info.matches) return '未找到匹配模型，可调整筛选条件'
+    const ready = info.ready === undefined ? undefined : info.ready ? '已就绪' : '未就绪，可检查模型文件与引擎'
+    const example = words(model, display(info.location), ready)
+    return words(`匹配 ${info.matches} 项`, info.matches > 1 && example ? `首项：${example}` : example)
+  }
+}
+
 /** Stop unchanged loops, not a search that explores new options or sees a changing catalogue. */
 export class Inspections {
   count = 0
+  summary: string | undefined
+  #target: ComputeTarget | undefined
+  #checking: string | undefined
+  #finding: string | undefined
   #revision: number | undefined
   #blocker: ToolResult['computeReport']
   #seen = new Map<string, { text: string; times: number }>()
 
   reset(): void {
     this.count = 0
+    this.summary = undefined
+    this.#finding = undefined
+    this.#checking = undefined
+    this.#target = undefined
     this.#blocker = undefined
     this.#seen.clear()
   }
 
+  #at(revision: number): void {
+    if (this.#revision === revision) return
+    this.reset()
+    this.#revision = revision
+  }
+
+  start(name: string, args: unknown, target?: ComputeTarget, revision?: number): string | undefined {
+    if (revision !== undefined) this.#at(revision)
+    this.summary = undefined
+    this.#target = target
+    const label = operation(name, args, target)
+    const status = label && this.#finding ? `${label}\n上次：${this.#finding}` : label
+    this.#checking = name === 'prepare_compute' ? status : undefined
+    return status
+  }
+
+  progress(text: string): string {
+    return this.#checking ? `${text}\n${this.#checking}` : text
+  }
+
   /** Let the model act on the last answer or finish. Stop only when it goes back to looking again. */
   before(name: string, args: unknown, revision: number): string | undefined {
-    if (this.#revision !== revision) {
-      this.reset()
-      this.#revision = revision
-    }
+    this.#at(revision)
     if (!LOOKUPS.has(name) || (this.#seen.get(JSON.stringify([name, args]))?.times ?? 0) < 3) return
-    const { reason, next } = this.#blocker ?? {}
+    const reason = display(this.#blocker?.reason, 100)
+    const next = display(this.#blocker?.next, 160)
     return ['反复检查未取得进展，已停止查找', reason, next ? `下一步：${next}` : '请核对目标或补充要求后继续'].filter(Boolean).join('。')
   }
 
-  after(name: string, args: unknown, result: ToolResult): void {
-    this.count++
-    if (!LOOKUPS.has(name)) return
-    if (result.computeReport) {
-      if (result.computeReport.ready && this.#blocker) this.reset()
-      this.#blocker = result.computeReport.ready ? undefined : result.computeReport
+  after(name: string, args: unknown, result: ToolResult, read = true): void {
+    const label = operation(name, args, this.#target, result.inspection)
+    const previous = this.#finding
+    if (!read && !result.isError) this.reset()
+    if (read && name !== 'wait_for_run') this.count++
+    this.#checking = undefined
+    this.summary = label && `${result.isError ? '未成功' : '上一步'}：${label}`
+    if (!result.isError && (name === 'wait_for_run' || name === 'inspect_item')) {
+      const previews = result.images?.length
+      if (previews) this.summary = `${name === 'wait_for_run' ? '已收到成图预览' : '已收到卡片预览'} · ${previews} 张`
+      else if (name === 'wait_for_run') this.summary = words('已查询任务状态', countOf(fields(args).runs, '项任务'))
     }
-    const key = JSON.stringify([name, args])
-    const prior = this.#seen.get(key)
-    this.#seen.set(key, { text: result.text, times: prior?.text === result.text ? prior.times + 1 : 1 })
+    if (read && LOOKUPS.has(name)) {
+      if (result.computeReport) {
+        // Readiness ended the loop, but the person still saw every check leading up to it.
+        if (result.computeReport.ready && this.#blocker) this.#seen.clear()
+        this.#blocker = result.computeReport.ready ? undefined : result.computeReport
+      }
+      const key = JSON.stringify([name, args])
+      const prior = this.#seen.get(key)
+      this.#seen.set(key, { text: result.text, times: prior?.text === result.text ? prior.times + 1 : 1 })
+    }
+    // A search with no matches does not supersede the worker's explanation of why the model is unavailable.
+    if (
+      name === 'find_models' &&
+      !result.isError &&
+      result.inspection?.matches === 0 &&
+      !result.computeReport &&
+      previous &&
+      this.#blocker
+    ) {
+      this.summary = `${this.summary} · 未找到匹配模型\n上次：${previous}`
+      return
+    }
+    const detail = !result.isError && (name === 'prepare_compute' || name === 'find_models') ? finding(name, result) : undefined
+    if (detail) {
+      this.#finding = words(name === 'prepare_compute' ? display(result.inspection?.location) : undefined, detail)
+      this.summary = `${this.summary}\n${detail}`
+    } else if (previous && (LOOKUPS.has(name) || name === 'create_pictures')) this.summary = `${this.summary}\n上次：${previous}`
   }
 }
 

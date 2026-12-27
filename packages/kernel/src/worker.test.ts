@@ -1113,6 +1113,7 @@ async function flowsWorker(data: string) {
         id: 'flows',
         catalog: () => ({ ready: true, capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
           models: [...flows].map(([id, mood]) => ({ id, name: id, tiers: ['standard'],
+            takes: ['prompt', 'steps', 'cfg'], samplingDefaults: { steps: 19, cfg: 4.5 },
             fields: [{ id: 'mood', title: '气氛', field: { type: 'text', title: '气氛', default: mood } }] })) }),
         onCatalog: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
         library: { state: () => ({ items: [...flows.keys()].map((id) => ({ id, kind: 'model', name: id, state: 'installed' })) }),
@@ -1363,8 +1364,11 @@ describe('a workflow a kernel client brings', () => {
     const alice = await flows.as(['alice'])
     await flows.read({}, undefined, 'flume')
     await flows.read(alice, ALICE, 'flume')
-    const fields = (await flows.listed(alice, 'flume'))?.fields
-    expect(fields?.map((f) => f.field)).toEqual([{ type: 'text', title: '气氛' }])
+    const listed = await flows.listed(alice, 'flume')
+    expect(listed?.fields?.map((f) => f.field)).toEqual([{ type: 'text', title: '气氛' }])
+    expect(listed?.samplingDefaults).toBeUndefined()
+    const { backend } = (await flows.kernel.dispatch('workerState', [], {})) as WorkerState
+    expect(backend.models.find((m) => m.id === 'flow:flume')?.samplingDefaults).toEqual({ steps: 19, cfg: 4.5 })
   })
 
   it('stays removed for a project that carries it once the owner removed it, until someone drops it again', async () => {

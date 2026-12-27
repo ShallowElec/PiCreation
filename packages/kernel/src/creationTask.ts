@@ -44,6 +44,22 @@ export function computeOf(text: string): ComputeTarget | undefined {
   if (/(?:改用|只用|允许使用|允许用)(?:云端|云平台)/.test(allowed)) return 'cloud'
 }
 
+/** An explicit total, not “one per shot”, the number of subjects, or the model's own suggested revision. */
+export function pictureLimitOf(text: string): number | undefined {
+  // A count can describe existing pictures. Only a request to make the first take can accompany a ban on rerolls.
+  const noMore =
+    /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text)
+  const order =
+    /^\s*(?:请(?:帮我)?|帮我)?(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作)|^\s*(?:please\s+)?(?:generate|draw|create|make|render)\s+(?:only|at most|exactly)\b/i
+  const one =
+    /(?:只|仅|最多|就)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(?:一|1)\s*张|\b(?:only|at most)\s+(?:one|1|a single)\s+(?:image|picture)\b/i
+  const scoped = /每(?:一?个|一)?(?:分?镜|张|幅|次)|(?:不要|别|不)只|\b(?:per|each|not only)\b/i
+  for (const clause of text.split(/[，,。；;\n]/)) {
+    if (one.test(clause) && !scoped.test(clause) && (!noMore || order.test(clause))) return 1
+  }
+  if (noMore) return 0
+}
+
 export function downloadOf(text: string): number | undefined {
   const cap = /下载(?:量|大小)?\s*(?:总计|合计)?\s*(?:不超过|最多|上限(?:为)?|限于|<=|≤)\s*(\d+(?:\.\d+)?)\s*([GM])i?B/i.exec(text)
   if (cap) {
@@ -147,6 +163,14 @@ export function checking(text: string, film = true): boolean {
   return CHECK.test(last) || (film && FEASIBILITY.test(last))
 }
 export const continuing = (text: string) => CONTINUE.test(text) || FILM.test(text)
+
+/** A follow-up keeps the order's allowance. A new picture is a separate commission, not a request to finish the old one. */
+export function continuesOrder(text: string): boolean {
+  if (!CONTINUE.test(text) && !/原来的任务|原来的要求|原任务|\b(?:original request|pick up where|carry on)\b/i.test(text)) return false
+  const extra =
+    /(?:另外|再|额外)(?:给我|帮我)?(?:画|生成|出|做|绘制)\s*(?:\d+|[一二两三四五六七八九十])\s*张|\b(?:draw|make|generate|create) (?:another|one more)\b/i
+  return !text.split(/[，,。；;\n]/).some((clause) => extra.test(clause) && !/(?:不|别|禁止|\bnot\b|\bnever\b)/i.test(clause))
+}
 
 export class CreationTask {
   readonly turn: string

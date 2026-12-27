@@ -1,5 +1,5 @@
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, fitChange, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { pictureFootprint } from '@picreation/kernel/shared/layout'
 import type { NamedPlace, Offer, ShownPrice } from '@picreation/kernel/shared/places'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
@@ -23,6 +23,9 @@ import {
   createPicture,
   createSweep,
   createVariant,
+  modelRecipe,
+  newRecipe,
+  patchDraft,
   pictureEdit,
   retryPicture,
   retrySteps,
@@ -541,6 +544,31 @@ function addedTo(): Store {
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('starts a new draft with the selected model’s sampling, without changing saved or hand-set values', () => {
+  const store = addedTo()
+  const info: BackendInfo = {
+    ...backend,
+    models: [
+      { ...model('a'), takes: ['prompt', 'steps', 'cfg'], samplingDefaults: { steps: 16, cfg: 5 } },
+      { ...model('b'), takes: ['prompt', 'steps', 'cfg'], samplingDefaults: { steps: 12, cfg: 7 } },
+      model('c'),
+    ],
+  }
+  store.set({ backend: info, settings: { ...store.state.settings, model: 'a', tier: 'high', width: 512, height: 512, count: 1 } })
+  const draft: Draft = { at: { x: 0, y: 0 }, recipe: newRecipe(store), inputs: [] }
+  expect(draft.recipe).toMatchObject({ model: 'a', steps: 16, cfg: 5 })
+  expect(modelRecipe(store, { ref: { kind: 'model', name: 'b' }, model: 'b' })).toMatchObject({ model: 'b', steps: 12, cfg: 7 })
+  const choose = fitChange(draft.recipe, { model: 'b' }, info)
+  const picked = patchDraft(store, draft, choose)
+  expect(picked.recipe).toMatchObject({ steps: 12, cfg: 7 })
+  const explicit = patchDraft(store, draft, { cfg: 5 })
+  expect(patchDraft(store, explicit, choose).recipe).toMatchObject({ steps: 12, cfg: 5 })
+  const changed = patchDraft(store, picked, { cfg: 0 })
+  const plain = patchDraft(store, changed, fitChange(changed.recipe, { model: 'c' }, info))
+  expect(plain.recipe).toMatchObject({ steps: lighthouse.steps, cfg: 0 })
+  expect(readImage(store.state.doc.nodes['p'])?.recipe).toEqual(lighthouse)
+})
 
 it('a picture made without a line drawn to its draft, as its model takes no such input, says why', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['n'] }, rev: 1 })

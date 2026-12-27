@@ -7,7 +7,10 @@ import { costsNothing } from './shared/models'
 import { KernelError } from './shared/rpc'
 
 /** The built-in agent can be steered while a tool awaits a price, an approval or a place in the queue. */
-export type TurnLimits = Pick<CreationBrief, 'compute' | 'downloadLimit'>
+export type TurnLimits = Pick<CreationBrief, 'compute' | 'downloadLimit'> & {
+  /** A cap on new orders, shared with continuations of the same request, never with the next commission. */
+  pictures?: { remaining: number }
+}
 export type ComputeScope = ComputeTarget | Readonly<TurnLimits & { reserveComponent?(bytes: number | undefined): void }>
 export const targetOf = (scope: ComputeScope | undefined) => (typeof scope === 'object' ? scope.compute : scope)
 

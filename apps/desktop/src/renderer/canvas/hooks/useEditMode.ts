@@ -1,6 +1,7 @@
 import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
+  draftSampling,
   fitChange,
   inputEdges,
   isSettingNode,
@@ -360,7 +361,8 @@ export function useEditMode(m: EditMode) {
           modelInputs(backend, m.id, output).images.some((input) => input.role === role),
       )?.id
       if (!model) return false
-      const fitted = fitChange(act.newRecipe(store), { model, output }, backend)
+      const base = act.newRecipe(store)
+      const fitted = draftSampling(base, fitChange(base, { model, output }, backend), backend)
       const recipe = output === 'video' ? shotRecipe(doc, item.p.shotId, fitted, backend) : fitted
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
@@ -423,7 +425,8 @@ export function useEditMode(m: EditMode) {
       )
       // A line drawn before lines chose stays one.
       const join = text ? (text.mode ?? null) : undefined
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, cast.length ? { cast } : undefined, undefined, join)
+      const of = { ...(cast.length && { cast }), keepSampling: { steps: true, cfg: true } }
+      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, of, undefined, join)
     },
     [byId, items, store, startDraft],
   )

@@ -6,7 +6,7 @@ import { editShots } from '../commands'
 import { chooseModel, selectedOffering } from '../computeTarget'
 import { othersPictures } from '../othersPictures'
 import { filmId, readFilm, type Episode } from '../shared/film'
-import { canMake, cardRects, fitChange, modelBlocker, runBlocker, takes } from '../shared/image'
+import { canMake, cardRects, fitChange, initialSampling, modelBlocker, runBlocker, takes } from '../shared/image'
 import { CAST_ROW, NODE_SIZE, placeAround } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
 import { lengthText, withLength } from '../shared/shotLength'
@@ -154,7 +154,8 @@ function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, d
     )
       throw invalid(`No matching ${output} model for these inputs. Call find_models and choose a compatible model.`)
     // Like the page, let a person put a shot on the canvas before they have a model or any prompt.
-    const recipe = shotRecipe(doc, shot, fitChange(initial, { output, ...(chosen && { model: chosen }) }, offering), offering)
+    const fitted = fitChange(initial, { output, ...(chosen && { model: chosen }) }, offering)
+    const recipe = shotRecipe(doc, shot, initialSampling(fitted, offering), offering)
     return { shot, recipe, ...(from && { first: from }), room: place.settings.length * CAST_ROW }
   })
   const view = (ctx.client ? options.views.of(ctx.client) : options.views.active(account))?.view

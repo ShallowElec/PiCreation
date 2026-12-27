@@ -624,6 +624,19 @@ it.each([
   expect(view.camera.y - before).toBe(dy)
 })
 
+it('leaves the camera in place when the person releases agent follow on the takeoff paint', async () => {
+  const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
+  const arrived = vi.fn()
+  act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['p'], clear: null, arrived } }))
+  expect(view.heading).not.toEqual(START)
+  frames(1)
+  await act(async () => store.set({ agentEdit: null }))
+  frames(20)
+  expect(view.camera).toEqual(START)
+  expect(view.pulsed).toBeNull()
+  expect(arrived).not.toHaveBeenCalled()
+})
+
 it('a storyboard added above what is in sight, larger than the window, comes into it whole, its title clear of the bars along the top', () => {
   const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
   const params = { name: '夜航', w: 3000, h: 700, collapsed: false }

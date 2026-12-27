@@ -172,7 +172,7 @@ it('refreshes a connected worker only once per turn and never treats its unindex
   const [result] = await Promise.all([check('first'), check('first')])
   expect(result.computeReport).toEqual({
     ready: false,
-    reason: expect.stringMatching(/模板.*未索引.*SHA-256/),
+    reason: expect.stringMatching(/模板.*未索引.*未报告匹配的 SHA-256 校验任务/),
     next: expect.stringContaining('Worker 的模型库'),
   })
   expect(JSON.parse(result.text)).toMatchObject({ ready: [], missing: ['image'], guidance: result.computeReport?.next })

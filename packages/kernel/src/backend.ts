@@ -52,6 +52,7 @@ import {
   levelOf,
   resolvePlace,
   runnableModels,
+  samplingControls,
   shownFor,
   sumCosts,
   type Input,
@@ -467,6 +468,21 @@ function selectionProblem({ selection }: ModelChoice): string | undefined {
   return undefined
 }
 
+/** A plugin or worker may report arbitrary data. Keep only numeric defaults this model and the recipe can use. */
+function checkedSampling(model: ModelChoice, catalog: BackendCatalog): ModelChoice {
+  if (model.samplingDefaults === undefined) return model
+  const { samplingDefaults, ...rest } = model
+  const controls = samplingControls(model, catalog)
+  const kept: NonNullable<ModelChoice['samplingDefaults']> = {}
+  for (const key of ['steps', 'cfg'] as const) {
+    const range = controls[key]
+    const value = samplingDefaults?.[key]
+    if (range && typeof value === 'number' && value >= range.min && value <= range.max && (key === 'cfg' || Number.isInteger(value)))
+      kept[key] = value
+  }
+  return kept.steps === undefined && kept.cfg === undefined ? rest : { ...rest, samplingDefaults: kept }
+}
+
 /** `m`, of a catalog whose models can do `all` unless they say, shown a selection only for what it cannot do itself. */
 function doesItself(m: ModelChoice, all: Capability[]): ModelChoice {
   if (!m.selection) return m
@@ -529,7 +545,7 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
     const problem = selectionProblem(m)
     if (problem !== undefined) return refused(`模型「${m.name}」的选区设置无法识别：需要更新插件`, `model "${m.name}": ${problem}`)
   }
-  return { kept: { ...catalog, models: catalog.models.map((m) => doesItself(m, catalog.capabilities)) } }
+  return { kept: { ...catalog, models: catalog.models.map((m) => doesItself(checkedSampling(m, catalog), catalog.capabilities)) } }
 }
 
 /**

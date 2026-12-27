@@ -5,7 +5,7 @@ import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { newHome, openCurrentProject, PROBING, start, test, trackUntraced } from '../app'
-import { writeEvidence } from './evidence'
+import { startAttempt, writeEvidence, type Progress } from './evidence'
 import { liveModel, loginTarget, signIn, type LiveModel } from './login'
 import { measure } from './metrics'
 
@@ -73,9 +73,10 @@ export class Trial {
   private readonly failures: { step: string; error: unknown }[] = []
   private ready = false
   private finished = false
+  private publish?: (progress: Progress) => void
 
   // The worker may disappear before finally runs. Never ask the renderer for a checkpoint.
-  private checkpoint() {
+  private checkpoint(progress?: Progress) {
     try {
       writeEvidence(
         this.path,
@@ -99,6 +100,7 @@ export class Trial {
         },
         key,
       )
+      if (progress) this.publish?.(progress)
     } catch (error) {
       this.failures.push({ step: 'checkpoint', error })
     }
@@ -192,19 +194,23 @@ export class Trial {
   private async login() {
     const target = signedIn
       ? liveModel((await this.rpc<AgentState>('agentState')).providers, signedIn.target)
-      : await signIn(this.page, this.rpc.bind(this), loginTarget(process.env, !!key), key)
-    const { provider, model } = target
+      : await signIn(this.page, this.rpc.bind(this), loginTarget(process.env, !!key), key).catch(() => {
+          // The provider or browser error can include the account or callback URL.
+          throw new Error('Live login cancelled or failed. Check the provider and model. For multi-step login unset PICREATION_EVAL_KEY.')
+        })
+    const { provider, model, method } = target
     await this.rpc('savePreferences', { agent: { provider, model } })
     signedIn = { home: this.home, target }
-    this.evidence['login'] = target
+    this.evidence['login'] = { provider, model, method }
   }
 
   async run(scenario: (t: Trial) => Promise<void>) {
-    this.checkpoint()
+    if (this.info.retry) throw new Error('Refusing an automatic retry of a creation trial')
+    this.publish = startAttempt(this.info, this.path)
+    this.checkpoint({ status: 'unfinished', ready: false })
     this.requireSuccess()
     this.info.attachments.push({ name: 'trial', path: this.path, contentType: 'application/json' })
     try {
-      if (this.live && this.info.retry) throw new Error('Refusing an automatic retry of a live creation trial')
       if (this.live && !key && !signedIn) {
         if (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY'])
           throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
@@ -218,7 +224,7 @@ export class Trial {
         throw new Error('The app did not select the requested live provider and model')
       this.evidence['environment'] = { version: app.version, agent: this.live ? preferences.agent : 'scripted', motion: preferences.motion }
       this.ready = true
-      this.checkpoint()
+      this.checkpoint({ ready: true })
       this.requireSuccess()
       await scenario(this)
       this.finished = !this.info.errors.length && !this.failures.length
@@ -229,7 +235,7 @@ export class Trial {
     if (this.ready && !this.page.isClosed() && !this.finished) await this.collect('screenshot', () => this.capture('failure'))
     const app = this.app
     if (app) await this.collect('close', () => app.close())
-    this.checkpoint()
+    this.checkpoint({ status: !this.ready ? 'setup-error' : this.finished && !this.failures.length ? 'passed' : 'failed' })
     this.requireSuccess()
   }
 
@@ -273,7 +279,8 @@ export class Trial {
     const screen = await watch(page, since)
     const record = { label, prompt, startedAt: since }
     this.turns.push(record)
-    this.checkpoint()
+    // Until the response is durably recorded, a lost window or runner cannot tell whether Enter reached the kernel.
+    this.checkpoint({ submission: 'uncertain' })
     this.requireSuccess()
     let turn: string | undefined
     let history: ActivityPage | undefined
@@ -281,8 +288,9 @@ export class Trial {
       const [response] = await Promise.all([page.waitForResponse('**/rpc/agentPrompt'), line.press('Enter')])
       if (!response.ok()) throw new Error(`Agent refused ${label}: HTTP ${response.status()}`)
       turn = ((await response.json()) as { turn: string }).turn
+      if (!turn) throw new Error(`Missing turn id for ${label}`)
       Object.assign(record, { turn })
-      this.checkpoint()
+      this.checkpoint({ submission: 'submitted', submitted: this.turns.length })
       let lastProgress = 0
       let state: AgentState
       await expect

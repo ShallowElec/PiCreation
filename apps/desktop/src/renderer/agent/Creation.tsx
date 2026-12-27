@@ -13,7 +13,8 @@ import { jump, placeAt, PLACE_NAMES } from '../places/places'
 import { drafterOf, holds, useProjectSpent, useStore, type Store } from '../store'
 import { Stat, Status, StatusDot } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { costsText, turnCosts } from './receiptText'
+import { Progress } from './Progress'
+import { costsText, turnCosts, turnText } from './receiptText'
 import { hasSheet, openQuestion } from './results'
 import './creation.css'
 
@@ -32,7 +33,8 @@ export function CreationEntry({ store }: { store: Store }) {
   const agent = useStore(store, (s) => (hasSheet(s) && holds(s, 'edit') ? s.agent : null))
   if (!agent?.creation) return null
   const { creation } = agent
-  if (agent.running.some((t) => t.client === client && t.turn !== creation.turn)) return null
+  const current = agent.running.findLast((t) => t.client === client)
+  if (current && current.turn !== creation.turn) return null
   return <Turn key={creation.turn} store={store} agent={agent} progress={creation} />
 }
 
@@ -52,12 +54,23 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
   const ask = useStore(store, (s) => work?.waiting && visibleAsks(s.asks, client).find((q) => q.id === work.waiting))
   const busy = agent.running.length > 0
   const background = result?.background || (!busy && state === 'running')
-  const review = !!question || !!ask
-  const status = review ? CREATION_STATUS.waiting : background ? { word: '后台进行中', tone: 'info' as const } : CREATION_STATUS[state]
-  const inspecting = !review && state === 'running' && !work?.runs ? agent.running.find((t) => t.turn === turn && t.inspections) : undefined
-  const checks = inspecting && `连续检查 ${inspecting.inspections} 次`
-  const gap = !review && !background && (state === 'blocked' || state === 'interrupted' || state === 'partial')
-  const now = gap ? progress.reason || action : (inspecting?.status ?? action)
+  const stopped = work?.stopped && state === 'running'
+  const review = !stopped && (!!question || !!ask)
+  const waiting = review || !!work?.waiting || state === 'waiting'
+  const status = stopped
+    ? CREATION_STATUS.interrupted
+    : waiting
+      ? CREATION_STATUS.waiting
+      : background
+        ? { word: '后台进行中', tone: 'info' as const }
+        : CREATION_STATUS[state]
+  const inspecting =
+    !waiting && !stopped && !background && state === 'running' && !work?.runs
+      ? agent.running.find((t) => t.turn === turn && (t.inspections || t.status === action))
+      : undefined
+  const gap = !waiting && !background && (state === 'blocked' || state === 'interrupted' || state === 'partial')
+  const current = stopped ? '已停止' : waiting ? '等待授权' : inspecting ? turnText(inspecting) : action
+  const now = gap ? progress.reason || action : current
   const next = gap && progress.next ? `下一步：${progress.next}` : undefined
   const done = steps.reduce((count, step) => count + Number(step.done), 0)
   const spent = turnCosts(agent, turn)
@@ -76,7 +89,7 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
     <MenuButton
       look="home-nav-btn creation-glance"
       label="创作进度"
-      description={[title, status.word, now, checks, next, shots ? `画面就绪 ${ready}/${shots}` : '暂无镜头'].filter(Boolean).join('，')}
+      description={[title, status.word, now, next, shots ? `画面就绪 ${ready}/${shots}` : '暂无镜头'].filter(Boolean).join('，')}
       menuClass="flyout creation-menu"
       align="window"
       menu={(close) => (
@@ -87,7 +100,7 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
             <icon.CancelButton small label="收起创作进度" onClick={close} />
           </header>
           <h2>{title}</h2>
-          <CreationFacts progress={progress} />
+          <CreationFacts progress={progress} current={current} />
           {steps.length > 0 && (
             <>
               <Meter label="创作计划" progress value={done} max={steps.length} valueText={`${done}/${steps.length} 步`} />
@@ -194,8 +207,14 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
         <span className="creation-ready">{shots ? `${ready}/${shots} 镜` : '无镜头'}</span>
       </span>
       <span className="creation-now">
-        <strong>{checks || next ? now : title}</strong>
-        <span>{checks ?? next ?? now}</span>
+        {inspecting ? (
+          <Progress turn={inspecting} surface="creation" />
+        ) : (
+          <>
+            <strong>{next ? now : title}</strong>
+            <span>{next ?? now}</span>
+          </>
+        )}
       </span>
       <span className="creation-count">
         <strong>{shots ? `画面 ${ready}/${shots}` : '暂无镜头'}</strong>
@@ -207,7 +226,7 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
 }
 
 /** Historical facts describe the project then, not new results or edits that arrived later. */
-export function CreationFacts({ progress, historical }: { progress: CreationSnapshot; historical?: boolean }) {
+export function CreationFacts({ progress, historical, current }: { progress: CreationSnapshot; historical?: boolean; current?: string }) {
   const { ready, shots, captions, seconds, action, reads, reason, next, compute } = progress
   return (
     <div className="creation-facts">
@@ -230,7 +249,7 @@ export function CreationFacts({ progress, historical }: { progress: CreationSnap
       </div>
       {compute && <span>算力：{COMPUTE[compute]}</span>}
       <span>
-        {historical ? '当时' : '当前'}：{action}
+        {historical ? '当时' : '当前'}：{current ?? action}
       </span>
       {reason && <span className="creation-reason">原因：{reason}</span>}
       {next && <strong>下一步：{next}</strong>}

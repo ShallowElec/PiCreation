@@ -97,7 +97,8 @@ export function useCameraBinding(b: Binding): CameraBinding {
       root?.classList.toggle('in-depth', !!open)
       const moved = placed.current !== null && placed.current !== view.camera
       if (placed.current) placed.current = view.camera
-      if (moved && root) {
+      // A flight's first paint prepares the compositor layer before the first change to its transform.
+      if (root && (moved || (view.flight > 0 && !open))) {
         root.classList.add('moving')
         clearTimeout(settle.current)
         settle.current = setTimeout(() => {

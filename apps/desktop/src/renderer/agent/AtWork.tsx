@@ -39,6 +39,7 @@ import { Chip, CountBadge, Stat, Status, StatusDot } from '../ui/labels'
 import { CreationEntry } from './Creation'
 import { agentHue, agentName } from './marks'
 import { ModeBadge, ModeControl, useModeChanges, useModesHere, type ModeAgent } from './ModeControl'
+import { Progress } from './Progress'
 import { Results, Who as Named } from './Receipt'
 import { costsText, turnCosts, turnText } from './receiptText'
 import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultsOf, type TaskResult } from './results'
@@ -63,13 +64,21 @@ export function stoppedText(stopped: AgentStopped): string {
   return `${stopped.wants ? '想开始新任务，' : ''}已停止${counts && `：${counts}`}`
 }
 
+/** The previous edit can outlive a check in the live list. An active card or running job still has its own target. */
+function progressOf({ step, stopped, silent, waiting }: AgentAtWork, turn?: AgentTurn) {
+  if (!turn || stopped || silent !== undefined || waiting) return
+  if (step && !step.over && (step.target || step.id === 'downloads' || step.at === 'film')) return
+  return turn
+}
+
 /** What it does now, in a line: 「移动「灯塔」」. */
-export function doingText({ step, stopped, silent, runs, waiting }: AgentAtWork, turn?: AgentTurn): string {
+export function doingText(agent: AgentAtWork, turn?: AgentTurn): string {
+  const { step, stopped, silent, runs, waiting } = agent
   if (stopped) return stoppedText(stopped)
-  if (silent !== undefined) return `${Math.floor((Date.now() - silent) / 60_000)} 分钟没有动静`
   if (waiting) return step ? `待确认：${stepText(step, runs, false)}` : '等你回答'
-  // The live step can still be the previous edit while the built-in agent checks the available models.
-  if (turn && (!step || (turn.inspections && !runs))) return turnText(turn)
+  if (silent !== undefined) return `${Math.floor((Date.now() - silent) / 60_000)} 分钟没有动静`
+  const progress = progressOf(agent, turn)
+  if (progress) return turnText(progress)
   return step ? stepText(step, runs) : '正在思考'
 }
 
@@ -223,7 +232,7 @@ const HOLD_MS = 1000
 function AtWork({ store, named, inBar }: { store: Store; named: string | undefined; inBar?: 'wide' | 'tight' }) {
   const all = useStore(store, (s) => s.agents)
   const builtin = useStore(store, (s) => s.agent)
-  const turn = builtin?.running.find((t) => t.client === client)
+  const turn = builtin?.running.findLast((t) => t.client === client)
   const following = useStore(store, (s) => s.following)
   const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
   const results = useStore(store, (s) => s.results)
@@ -253,10 +262,11 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
   const next = left ? agents.find((a) => a.actor === held.actor && !a.stopped) : undefined
   const first = there ?? next ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
   const gone = left && !next
-  const preview = first && inBar && elsewhere === undefined && builtin?.creation?.turn === first.id
+  const preview = first && inBar && elsewhere === undefined && builtin?.creation?.turn === first.id && (!turn || turn.turn === first.id)
   const spent = first && !gone && !preview && (turnCosts(builtin, first.id) ?? first.spent)
   const starting = gone && held.actor.startsWith('agent:') && !held.locked && turn && turn.turn !== held.id
   const running = first && builtin?.running.find((t) => t.turn === first.id)
+  const progress = starting ? turn : first && !gone && progressOf(first, running)
   const doing =
     first && (starting ? turnText(turn) : gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : shortDoing(first, running))
   // A turn of the built-in agent that was stopped has nothing to press either (`Stop`).
@@ -364,11 +374,16 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
               {waiting !== undefined && asked?.id !== waiting && <Chip tone="warn">等你回答</Chip>}
               {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
               {!gone && first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
-              {(gone || first.waiting === undefined) && (!preview || first.stopped) && doing && (
-                <span className={gone || first.silent !== undefined || running?.inspections ? 'at-work-doing' : 'at-work-doing wide-word'}>
-                  {doing}
-                </span>
-              )}
+              {(gone || first.waiting === undefined) &&
+                (!preview || first.stopped) &&
+                doing &&
+                (progress ? (
+                  <Progress turn={progress} surface="bar" />
+                ) : (
+                  <span className={gone || first.silent !== undefined || first.runs ? 'at-work-doing' : 'at-work-doing wide-word'}>
+                    {doing}
+                  </span>
+                ))}
               {spent && spent.length > 0 && <span className="at-work-spent ui-mono wide-word">本轮 {costsText(spent, false)}</span>}
               {others > 1 && <CountBadge count={others} />}
               <icon.ChevronDown />
@@ -593,7 +608,8 @@ function AgentList({
           const over = !here || agent.silent !== undefined
           const running = builtin?.running.find((t) => t.turn === agent.id)
           // A check between calls must not link to the card of an earlier edit.
-          const { at, target } = agent.step?.over && running?.inspections && !agent.waiting ? {} : (agent.step ?? {})
+          const progress = !over && progressOf(agent, running)
+          const { at, target } = progress ? {} : (agent.step ?? {})
           const away = !over && !agent.stopped && at && AWAY[at]
           const card = !over && !agent.stopped && at === 'canvas' ? target : undefined
           const text = !here ? '已结束' : over ? agent.step && stepText(agent.step, 0) : doingText(agent, running)
@@ -656,7 +672,9 @@ function AgentList({
               <div className="at-work-now">
                 {agent.task && !agent.stopped && <p className="at-work-task">{agent.task}</p>}
                 <div>
-                  {card ? (
+                  {progress ? (
+                    <Progress turn={progress} surface="list" />
+                  ) : card ? (
                     <button
                       type="button"
                       className="link"

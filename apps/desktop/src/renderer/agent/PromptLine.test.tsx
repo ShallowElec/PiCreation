@@ -79,6 +79,37 @@ it('keeps the action, count, model budget, steering and stop available together'
   expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
 })
 
+it('follows the newest turn on this page while a cancelled call winds down, and stops that turn only', async () => {
+  const stop = vi
+    .spyOn(api, 'stopAgent')
+    .mockClear()
+    .mockResolvedValue(undefined as never)
+  const { store, shown } = line()
+  const status = '等待结果 · 1 项任务\n上次：远程 A · SD 1.5 已就绪'
+  const waiting = { ...checking, turn: 't2', status, inspections: 0 }
+  const work = { id: 't2', actor: 'agent:builtin' as const, colour: 0, runs: 1 }
+  await shown.settle(() =>
+    store.set({ agents: [work], agent: { ...store.state.agent!, running: [checking, waiting, { ...checking, client: 'other' }] } }),
+  )
+  expect(shown.text()).toContain(status)
+  expect(shown.text()).not.toMatch(/连续检查|检查可用/)
+  await shown.click('停止')
+  expect(stop).toHaveBeenCalledExactlyOnceWith('t2')
+  const stopped = { cancelled: 1, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
+  await shown.settle(() => store.set({ agents: [{ ...work, stopped }] }))
+  expect(shown.text()).not.toMatch(/等待结果|SD 1.5|连续检查/)
+  expect(shown.said()).not.toContain('停止')
+})
+
+it('replaces the previous finding with an approval even when the prompt is folded', async () => {
+  const { store, shown } = line(false)
+  const work = { id: checking.turn, actor: 'agent:builtin' as const, colour: 0, runs: 0 }
+  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [checking] }, agents: [{ ...work, waiting: 'q' }] }))
+  expect(shown.text()).toBe('Agent等待你确认')
+  await shown.settle(() => store.set({ agents: [work] }))
+  expect(shown.text()).toContain(`${checking.status} · 连续检查 7 次`)
+})
+
 it('sends a prompt once when Enter is pressed again before the agent has taken it', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
   const { shown } = line()

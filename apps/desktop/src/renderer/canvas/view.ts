@@ -36,6 +36,8 @@ const COAST = 220
 export const PULSE_MS = 1200
 /** How long, in ms, the camera flies into a focus view, and out of it again. */
 const FOCUS_MS = 600
+/** The most time a single paint of a glide can cover, even on a slow display. */
+const MAX_STEP_MS = 50
 /** How long, in ms, the zoom has to stay put after a step of a pinch or a wheel notch before it counts as settled. */
 export const ZOOM_REST = 120
 
@@ -228,7 +230,9 @@ export class View {
       flight,
       () => ({ ...this.camera }),
       (from, k) => {
-        this.camera = { x: from.x + (target.x - from.x) * k, y: from.y + (target.y - from.y) * k, z: from.z + (target.z - from.z) * k }
+        // Interpolating even at k = 1 can lose precision. The target itself identifies an outstanding flight.
+        if (k === 1) this.camera = { ...target }
+        else this.camera = { x: from.x + (target.x - from.x) * k, y: from.y + (target.y - from.y) * k, z: from.z + (target.z - from.z) * k }
       },
     )
     this.#heading = target
@@ -318,18 +322,35 @@ export class View {
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     const from = init()
-    let last = performance.now()
-    let elapsed = 0
     const length = duration('glide', Math.max(0, ms))
     if (flight) this.flight = length
+    // A flight takes off from the first paint, not the request that can precede it by a whole document update.
+    // The binding uses that paint to promote the world at its original position.
+    let last = flight ? undefined : performance.now()
+    let elapsed = 0
+    let held = 0
+    // The cubic is steepest halfway through. Keep even a fast flight in several steps, and after a stall advance
+    // by at most two of the preceding frame intervals, not all the time the renderer was busy.
+    const limit = Math.min(MAX_STEP_MS, Math.max(1000 / 60, length / 7))
+    let budget = limit
     const frame = (now: number) => {
-      // A paint can predate the request. As with the cards in usePositionGlide, let a stall slow the flight, not skip it.
+      last ??= now
       if (now > last) {
-        elapsed += Math.min(50, now - last)
+        const gap = now - last
+        // The first stamp itself can be stale. In that case prepare on the fresh paint and spread at most one
+        // held step over the takeoff. Once moving, missed time is never carried into subsequent frames.
+        if (!elapsed && !held && gap > MAX_STEP_MS) held = budget
+        else {
+          const advance = Math.min(gap, budget)
+          const extra = Math.min(held, budget - advance, advance / 3)
+          elapsed += advance + extra
+          held -= extra
+        }
+        budget = Math.min(limit, Math.max(1000 / 60, gap * 2))
         last = now
       }
       const t = length === 0 ? 1 : Math.min(1, elapsed / length)
-      step(from, ease(t))
+      if (t > 0) step(from, ease(t))
       if (t >= 1) {
         done?.()
         this.flight = 0

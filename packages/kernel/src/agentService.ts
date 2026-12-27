@@ -14,7 +14,7 @@ import { Inspections, PictureReview } from './agentChecks'
 import { layoutInput, parseLayout } from './agentLayout'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
-import { CreationTask, briefOf, checking, computeOf, continuing, downloadOf } from './creationTask'
+import { CreationTask, briefOf, checking, computeOf, continuesOrder, continuing, downloadOf, pictureLimitOf } from './creationTask'
 import type { TurnLimits } from './computeTarget'
 import type { CreationSnapshot } from './shared/creation'
 import type { Offering } from './shared/image'
@@ -425,6 +425,18 @@ export class AgentService {
     const place =
       requested === 'owned' && (previousPlace === 'local' || previousPlace === 'remote') ? previousPlace : (requested ?? previousPlace)
     const requestedLimit = downloadOf(request)
+    const pictures = pictureLimitOf(request)
+    if (pictures !== undefined) {
+      if (limits.pictures) limits.pictures.remaining = Math.min(pictures, limits.pictures.remaining)
+      else {
+        // A steer can arrive before the first take has returned. A queued job already uses the one order.
+        const ordered =
+          pictures > 0 &&
+          (session.generated(running.turn) > 0 ||
+            session.runs.states().some((r) => r.kind === 'generate' && session.runs.origin(r.node)?.turn === running.turn))
+        limits.pictures = { remaining: ordered ? 0 : pictures }
+      }
+    }
     if (place) limits.compute = place
     if (requestedLimit !== undefined) limits.downloadLimit = requestedLimit
     const brief = briefOf(
@@ -507,6 +519,7 @@ export class AgentService {
     }
     // Queued work keeps its turn's limits, not the instructions of a later turn on the same page.
     conversation.limits = { ...conversation.limits }
+    if (continuedFrom === undefined && !continuesOrder(text)) delete conversation.limits.pictures
     this.#request(running, text, continuedFrom !== undefined)
     conversation.running = running
     this.#turns.set(running.turn, running)
@@ -877,9 +890,11 @@ export class AgentService {
             running.started = true
             for (const steer of running.steers.splice(0)) conversation.agent.steer(steer)
           } else if (event.type === 'retrying') running.status = '回复中断，正在续接'
-          else if (event.type === 'tool_start') running.status = event.label
+          else if (event.type === 'tool_start')
+            running.status =
+              running.checks.start(event.tool, event.args, conversation.limits.compute, running.session.bus.rev) ?? event.label
           else if (event.type === 'tool_end')
-            running.status = running.checks.count ? `${event.isError ? '未成功' : '上一步'}：${event.label}` : THINKING
+            running.status = running.checks.summary ?? `${event.isError ? '未成功' : '上一步'}：${event.label}`
           else return
           this.#changed()
         },
@@ -898,6 +913,7 @@ export class AgentService {
 
   #steer(running: Running, text: string, approval: boolean): { turn: string } {
     running.checks.reset()
+    running.status = THINKING
     if (!approval) this.#request(running, text)
     this.#changed()
     if (running.started) running.conversation.agent.steer(text)
@@ -1060,9 +1076,8 @@ export class AgentService {
       task.bindEpisode(running.session, result.createdEpisode)
     if (task && name === 'prepare_compute' && args && typeof args === 'object' && 'capability' in args && args.capability === 'video')
       task.computeReport = result.computeReport
-    if (!result.isError && !read) checks.reset()
-    if (read && name !== 'wait_for_run') checks.after(name, args, result)
     const images = result.images ?? []
+    checks.after(name, args, !pictures.vision && images.length ? { ...result, images: undefined } : result, read)
     if (pictures.vision && images.length) pictures.shown(images)
     return {
       content: [
@@ -1103,7 +1118,7 @@ export class AgentService {
       turnLabel: running.label,
       signal,
       progress: (text) => {
-        running.status = text
+        running.status = running.checks.progress(text)
         this.#changed()
       },
     }

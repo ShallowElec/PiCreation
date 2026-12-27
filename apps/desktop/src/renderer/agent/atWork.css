@@ -96,9 +96,89 @@
   font-size: 12px;
 }
 
+/* The full finding is in the dock and the button's description. A long model name must never displace Stop. */
+.agent-brief {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
+  color: var(--sr-t1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: left;
+}
+
+.agent-brief[data-agent-progress='bar'] {
+  max-width: clamp(144px, 18vw, 260px);
+}
+
+.agent-brief > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-brief .agent-operation {
+  grid-column: 1 / -1;
+  font-weight: 500;
+}
+
+.agent-checks,
+.agent-finding {
+  color: var(--sr-t2);
+}
+
+.agent-checks {
+  white-space: nowrap;
+}
+
+.agent-brief .agent-checks {
+  grid-column: 1 / -1;
+}
+
+.agent-brief .agent-finding + .agent-checks {
+  grid-column: 2;
+}
+
+.agent-brief[data-agent-progress='list'] {
+  font-size: inherit;
+  line-height: 20px;
+}
+
+.at-work-task + div .agent-brief .agent-operation {
+  grid-column: 1;
+}
+
+.at-work-task + div .agent-brief .agent-checks {
+  grid-column: 2;
+}
+
+.at-work-task + div .agent-finding {
+  display: none;
+}
+
 /* Keep the activity legible on the film pages even when the bar has room only for approval and stop. */
 .agent-dock:has(> .agent-glance) {
   pointer-events: none;
+}
+
+/* On a phone the canvas omits the minimap and zoom controls. Leave the star and rail clear on the left. */
+@media (width < 640px) {
+  .agent-dock:has(> .agent-line, > .agent-glance) {
+    --agent-width: min(36em, calc(100vw - var(--dock-left) - var(--dock-right) - 60px));
+    left: calc(var(--dock-left) + 60px);
+    bottom: max(16px, var(--strip-bottom));
+    transform: none;
+  }
+
+  .agent-dock .agent-line {
+    column-gap: 6px;
+    padding-left: 10px;
+  }
+
+  .agent-dock .agent-line .pill {
+    padding-inline: 8px;
+  }
 }
 
 .agent-glance,
@@ -141,6 +221,14 @@
   white-space: normal;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+
+.agent-dock .agent-status[data-agent-progress] {
+  white-space: pre-line;
+}
+
+.agent-progress .agent-status {
+  flex: 1 1 14em;
 }
 
 .agent-dock .agent-issue {

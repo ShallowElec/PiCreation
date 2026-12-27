@@ -13,12 +13,12 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-/** The frames asked for and not yet drawn; `frames(n)` draws n of them, 50 ms apart on the page's clock. */
+/** The frames asked for and not yet drawn; `frames(n)` draws n of them, 50 ms apart by default. */
 let asked: ((now: number) => void)[] = []
 let clock = 0
-const frames = (n: number) =>
+const frames = (n: number, ms = 50) =>
   act(() => {
-    for (let i = 0; i < n; i++) asked.splice(0).forEach((draw) => draw((clock += 50)))
+    for (let i = 0; i < n; i++) asked.splice(0).forEach((draw) => draw((clock += ms)))
   })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -79,7 +79,7 @@ function canvas() {
     if (left) page.show(null)
     page.show(<Probe dir={dir} />)
   }
-  return { view, root: root.classList.on, inv: () => props['--inv'], open }
+  return { view, root: root.classList.on, inv: () => props['--inv'], transform: () => world.style.transform, open }
 }
 
 it('opens where it was left once another page has had its place', () => {
@@ -96,6 +96,27 @@ it('frames the pictures of another project that opens in its place, as once a lo
   act(() => view.setCamera({ x: 10, y: 0, z: 2 }))
   open(false, '/projects/harbour')
   expect(view.camera).toEqual(framed)
+})
+
+it.each([
+  ['the first paint', false],
+  ['the paint after a stale timestamp', true],
+] as const)('prepares the world layer at the starting pose when %s of a flight is late', (_, stale) => {
+  const { view, root, transform } = canvas()
+  const before = transform()
+  act(() => void view.fly({ x: -2706, y: 119.344, z: 1.25 }, 360))
+  if (stale) frames(1, 0)
+  frames(1, 83.3)
+  expect(root.has('moving')).toBe(true)
+  expect(transform()).toBe(before)
+  frames(1, 16.7)
+  expect(transform()).not.toBe(before)
+  frames(10)
+  act(() => {
+    vi.advanceTimersByTime(200)
+  })
+  expect(root.has('moving')).toBe(false)
+  expect(asked).toHaveLength(0)
 })
 
 it('makes the canvas a 3D scene from the frame before the camera flies into a picture until it has flown back out', () => {

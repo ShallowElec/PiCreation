@@ -149,6 +149,27 @@ function outside(actor: Actor, estimate: number, actual: Cost[] | undefined, don
 const whole = (estimate: number): OutsideSpend => ({ ...outside('agent:built-in', estimate, []), more: { node: 'a' } })
 
 describe('SpendGate', () => {
+  it('counts only new images against a single order, not a recovered request or a second handle on a running job', async () => {
+    const { session, queued } = project()
+    session.lostJob = (node) => (node === 'a' ? 'existing' : undefined)
+    const { spend } = gate(session, null)
+    const compute = { pictures: { remaining: 1 } }
+    const order = (...nodes: string[]) => spend.run({ ...agent(nodes), compute }, allowance(5))
+    await order('a', 'b')
+    await order('b')
+    await expect(order('s')).rejects.toThrow('不能再生成')
+    expect(queued).toEqual(['a', 'b'])
+  })
+
+  it('rechecks a shared single-picture limit after consent instead of releasing two concurrent orders', async () => {
+    const { session, queued } = project()
+    const { spend } = gate(session, null)
+    const compute = { pictures: { remaining: 1 } }
+    const settled = await Promise.allSettled(['a', 'b'].map((id) => spend.run({ ...agent([id]), compute })))
+    expect(settled.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(queued).toHaveLength(1)
+  })
+
   it.each([
     ['no budget', null],
     ['a budget it would not fit in', 1.5],

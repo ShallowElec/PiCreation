@@ -29,6 +29,7 @@ import {
   readImage,
   roles,
   runRecipe,
+  samplingControls,
   shotPrompt,
   shownResult,
   stepChain,
@@ -1116,7 +1117,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
       'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, creative modes, palette limits, ' +
-      'drawing kinds, video durations and price. Motion is prompt guidance; move uses native paths. Use edit_studio with the listed studio kind. ' +
+      'drawing kinds, adjustable sampling settings and defaults, video durations and price. Narrow with text for longer sampler lists. ' +
+      'Motion is prompt guidance; move uses native paths. Use edit_studio with the listed studio kind. ' +
       'Pass the model id and runsOn directly to create_pictures, edit_recipes or edit_studio unless the backend is already selected.',
     effect: 'read',
     input: z.object({
@@ -1205,7 +1207,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         if (compute || recovery) {
           const where = compute ? ` on ${compute} compute` : ''
           head.push(`No runnable model matches${where}.${why} Check the filters or call prepare_compute. Do not change targets.`)
-          return { text: head.join('\n'), ...(recovery && { computeReport: { ready: false, ...recovery } }) }
+          return { text: head.join('\n'), inspection: { matches: 0 }, ...(recovery && { computeReport: { ready: false, ...recovery } }) }
         }
       }
       if (compute && found.some((m) => placeOf(info, m.id) !== m.backend))
@@ -1217,6 +1219,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const places = placesOf(info, m.id)
         const place = placeOf(info, m.id)
         const why = blocked(m)
+        const sampling = b && samplingControls(m, b.offers)
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
           `backend ${m.backend}${b && b.name !== m.backend ? ` 「${excerpt(b.name, 40)}」` : ''} (${b?.cloud ? 'cloud' : b?.machine ? 'remote machine' : 'this machine'})`,
@@ -1230,6 +1233,15 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           ...(m.tiers.length ? [`tiers ${excerpt(m.tiers.join(', '))}`] : []),
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          ...(['steps', 'cfg'] as const).flatMap((key) => {
+            const range = sampling?.[key]
+            const value = m.samplingDefaults?.[key]
+            return range ? [`${key} ${range.min}–${range.max}${value === undefined ? '' : ` (default ${value})`}`] : []
+          }),
+          ...(['sampler', 'scheduler'] as const).flatMap((key) => {
+            const choices = sampling?.[key]
+            return choices ? [`${key}: ${excerpt(choices.join(', '), words || found.length === 1 ? 1600 : 160)}`] : []
+          }),
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
           ...(m.creative?.studio ? studioGuide(m, b, why) : []),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
@@ -1242,7 +1254,14 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const shown = fit(models, ROOM - size(head))
       const lines = [...head, ...(found.length ? shown : ['No model matches.'])]
       if (shown.length < found.length) lines.push(`${found.length - shown.length} more; narrow with text or capability.`)
-      return { text: lines.join('\n') }
+      const first = found[0]
+      return {
+        text: lines.join('\n'),
+        inspection: {
+          matches: found.length,
+          ...(first && { model: first.name, location: backends.get(first.backend)?.name, ready: blocked(first) === undefined }),
+        },
+      }
     },
   })
 }

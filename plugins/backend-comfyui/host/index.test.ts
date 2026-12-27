@@ -79,6 +79,7 @@ const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolde
  */
 const SDXL_RUN = {
   takes: ['prompt', 'negative', 'seed', 'steps', 'cfg', 'size'],
+  samplingDefaults: { steps: 25, cfg: 7 },
   fixed: { model: 'sd_xl_base_1.0', sampler: 'dpmpp_2m', scheduler: 'karras' },
 }
 
@@ -227,6 +228,23 @@ describe('the ComfyUI backend', () => {
       loras: [{ id: 'detail.safetensors', name: 'detail' }],
       vaes: [{ id: 'sdxl_vae.safetensors' }],
     })
+  })
+
+  it('uses live sampler defaults for checkpoints and only the editable saved values for workflows', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['marked.json'] = { ...editor, extra: { ...editor.extra, linearData: { inputs: [[3, 'steps']] } } }
+    const backend = await backendOn(fake.url)
+    const defaults = (id: string) => backend.catalog().models.find((m) => m.id === id)?.samplingDefaults
+    const checkpoint = 'v1-5-pruned-emaonly.safetensors'
+    expect(defaults(checkpoint)).toEqual({ steps: 20, cfg: 8 })
+    expect(defaults('workflow:saved/marked.json')).toEqual({ steps: 25 })
+    expect(fake.received.filter((r) => r.path === '/object_info/KSampler')).toHaveLength(1)
+    fake.nodes['KSampler'] = {
+      input: { required: { sampler_name: [['euler']], steps: ['INT', { default: 13 }], cfg: ['FLOAT', { default: 0 }] } },
+    }
+    await backend.refresh()
+    expect(defaults(checkpoint)).toEqual({ steps: 13, cfg: 0 })
   })
 
   it('offers an editor-format file in the workflow folder as a model, and runs it converted', async () => {
