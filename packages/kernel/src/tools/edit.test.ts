@@ -1588,10 +1588,57 @@ describe('edit tools', () => {
     expect(lines.map((e) => [e.from.node, e.to.port])).toEqual(inputs)
   })
 
+  it('keeps a shared style live when its name only occurs inside a word of the new subject', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: 'a lighthouse' }] })
+    await call('edit_texts', { texts: [{ create: 'ink', feeds: ['p1'] }] })
+    const made = await call('create_pictures', { pictures: [{ variantOf: 'p1', prompt: 'a pink lighthouse' }] })
+    expect(made.text).toContain('p2 takes the words of text x1')
+    await call('edit_texts', { texts: [{ item: 'x1', text: 'graphite' }] })
+    expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual([
+      'a lighthouse, graphite',
+      'a pink lighthouse, graphite',
+    ])
+  })
+
   it.each([
     ['after its own', '水彩，柔和的光', 'after', {}, '夜里的灯塔，水彩，柔和的光', 'p2 takes the words of text x1 「提示词片段 1」 too.'],
     ['before its own', '水彩，柔和的光', 'before', {}, '水彩，柔和的光，夜里的灯塔', 'p2 takes the words of text x1'],
     ['once written, on a text still empty', '', 'after', {}, '夜里的灯塔', 'p2 takes the words of text x1'],
+    [
+      'with only part of the style',
+      'ink wash',
+      'before',
+      { prompt: 'ink washing' },
+      'ink wash, ink washing',
+      'p2 takes the words of text x1',
+    ],
+    ['but not a later whole word', 'ink', 'after', { prompt: 'pink (ink:1.2)' }, 'pink (ink:1.2)', 'its prompt has them already.'],
+    ['but not a whole word after a full stop', 'ink', 'after', { prompt: 'pink.ink' }, 'pink.ink', 'its prompt has them already.'],
+    [
+      'but not a style after a full stop',
+      '35mm 胶片',
+      'after',
+      { prompt: '赛车编号 7.35mm 胶片' },
+      '赛车编号 7.35mm 胶片',
+      'its prompt has them already.',
+    ],
+    [
+      'but not a style ending in a full stop',
+      '赛车编号 7.',
+      'before',
+      { prompt: '赛车编号 7.35mm 胶片' },
+      '赛车编号 7.35mm 胶片',
+      'its prompt has them already.',
+    ],
+    [
+      'but not a copied template without spaces',
+      '一幅{prompt}的水彩画',
+      'after',
+      { prompt: '一幅灯塔的水彩画' },
+      '一幅灯塔的水彩画',
+      'its prompt has them already.',
+    ],
     [
       'but not one that replaces them',
       '水彩，柔和的光',
