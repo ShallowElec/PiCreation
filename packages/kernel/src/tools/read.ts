@@ -124,6 +124,13 @@ function fit(lines: string[], room: number): string[] {
   return kept
 }
 
+/** Round outwards so a view fitted to the reported extent includes cards on half-pixel boundaries. */
+function extentText({ x, y, w, h }: Box): string {
+  const left = Math.floor(x)
+  const top = Math.floor(y)
+  return `${left},${top} ${Math.ceil(x + w) - left}×${Math.ceil(y + h) - top}`
+}
+
 /** The box around two boxes. */
 function union(a: Box, b: Box): Box {
   const x = Math.min(a.x, b.x)
@@ -617,15 +624,21 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const rest: string[] = []
       let inView: ScenePicture[] = []
       if (!page) {
-        const all = shown.length ? shown.map((s) => s.rect).reduce(union) : null
+        // A distant note extends the canvas, but must not merge separate groups of pictures.
+        let all: Box | undefined
+        for (const { rect } of shown) all = all ? union(all, rect) : rect
+        if (all) rest.push('Where the pictures are:', ...clusters(shown, all, Math.max(all.w, all.h) / 3 || 1))
+        for (const cards of [texts, notes]) {
+          for (const { rect, hidden } of cards) if (hidden === undefined) all = all ? union(all, rect) : rect
+        }
+        for (const { box } of frames) all = all ? union(all, box) : box
         head.push(
           'No page is showing the canvas, so there is no view and no selection. The whole canvas in summary:',
           `${plural(pictures.length, 'picture')}, ${pictures.filter((s) => s.p.results.some((r) => r.liked)).length} liked, ` +
-            `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}, ${plural(texts.length, 'text')}` +
-            `${all ? `, spread over ${boxText(all)}` : ''}.`,
+            `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}, ${plural(texts.length, 'text')}, ` +
+            `${plural(notes.length, 'note')}${all ? `, spread over ${extentText(all)}` : ''}.`,
           spend,
         )
-        if (all) rest.push('Where they are:', ...clusters(shown, all, Math.max(all.w, all.h) / 3 || 1))
       } else {
         const { viewport, selection, open } = page.view
         const v = { x: viewport.x, y: viewport.y, w: viewport.width, h: viewport.height }
@@ -659,7 +672,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       }
       if (frames.length > MAX_FRAMES) rest.push(`…and ${frames.length - MAX_FRAMES} more frames.`)
       const port = page?.view.viewport
-      const shownNow = (t: SceneText) => !!port && intersects(t.rect, { x: port.x, y: port.y, w: port.width, h: port.height })
+      const shownNow = (t: SceneText) =>
+        t.hidden === undefined && !!port && intersects(t.rect, { x: port.x, y: port.y, w: port.width, h: port.height })
       const textsShown = [...texts].sort((a, b) => Number(shownNow(b)) - Number(shownNow(a))).slice(0, MAX_TEXTS)
       if (texts.length) rest.push(`Texts (${texts.length}):`)
       for (const t of textsShown) {

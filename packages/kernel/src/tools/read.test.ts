@@ -290,6 +290,29 @@ describe('canvas_view', () => {
     expect(listed(text)).toEqual([])
   })
 
+  it('includes distant notes and texts in the canvas area without merging picture clusters', async () => {
+    add(IMAGE, 0, 0, picture('灯塔', null))
+    add(IMAGE, 4000, 0, picture('港口', null))
+    add(NOTE, -18000.25, 0, { name: '机位', text: '潮位：3米' })
+    add(TEXT, 0, -400.5, { name: '风格', text: '水彩' })
+    const { text } = await tools()('canvas_view')
+    expect(text).toContain('1 text, 1 note, spread over -18001,-401 22201×551')
+    expect(text).toContain('1 picture in 0,0 200×150')
+    expect(text).toContain('1 picture in 4000,0 200×150')
+  })
+
+  it('reports a folded frame in place of its cards, even with no pictures', async () => {
+    add(FRAME, 10.25, 20.25, { name: '备选', w: 1200, h: 800, collapsed: true })
+    add(TEXT, 700, 400, { name: '风格', text: '胶片' })
+    add(NOTE, 700, 600, { name: '机位', text: '避开路灯' })
+    const { text } = await tools()('canvas_view')
+    expect(text).toContain('1 frame, 1 text, 1 note, spread over 10,20 261×97')
+    expect(text).not.toContain('Where the pictures are:')
+    const seen = await tools(VIEW)('canvas_view')
+    expect(seen.text).toContain('collapsed · in view')
+    expect(seen.text).not.toMatch(/folded into .*in view/)
+  })
+
   it('fits a busy canvas under the cap, keeping the spend and frames and counting the pictures it leaves out', async () => {
     const long = (word: string) => word.repeat(200)
     for (let i = 0; i < 40; i++)
