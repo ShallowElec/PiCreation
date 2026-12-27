@@ -28,6 +28,8 @@ import { modeNow, type AgentMode } from '../shared/agentMode'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError, type CallContext, type ErrorCode } from '../shared/rpc'
 import { actions } from './actionIndex'
+import { withoutSecrets } from '../said'
+import type { Overwrites } from './fresh'
 import { told } from '../told'
 import { aboutOf, actsOf, judge, locationTerms, type Judged } from './acts'
 import { callDigest, givenBy, toldOf } from './asked'
@@ -116,6 +118,8 @@ function actsOutside(id: string): boolean {
   )
 }
 
+type ToolCall = CallRecord & { conflicts?: Overwrites[] }
+
 export class Dispatcher {
   readonly #options: DispatcherOptions
   /** Handles per actor, per open project: a handle of one project means nothing in the next. */
@@ -154,12 +158,23 @@ export class Dispatcher {
         failure = error
       }),
     )
+    if (record.conflicts) {
+      if (heard.signal.aborted) {
+        const reason: unknown = caller.signal.reason
+        result.text =
+          reason instanceof KernelError
+            ? told(reason, this.#options.served, scope.admin).message
+            : 'Cancelled. Check what changed before continuing.'
+        result.isError = true
+      } else result.text = conflictReply(result.text, record.conflicts, this.#options.served)
+      delete record.conflicts
+    }
+    const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
     ended(result, failure)
     over?.()
     // What it does next goes on from the end of a call, which may have taken longer than a pause.
     const loose = session && this.#loose.get(session)?.get(caller.actor)
     if (loose && loose.turn === caller.turn) loose.last = Date.now()
-    const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
     if (stopped || halted) return { text: STOPPED, isError: true }
     // An agent that never looks at its questions hears of the answers all the same.
     const news = (await session?.questions?.news(askerOf(caller)).catch((error: unknown) => this.#unsaid(error))) ?? []
@@ -224,7 +239,7 @@ export class Dispatcher {
     batch?: string,
   ) {
     const { registry } = this.#options
-    const record = new CallRecord(randomUUID())
+    const record: ToolCall = new CallRecord(randomUUID())
     record.agent = caller.name
     if (!activity)
       return {
@@ -401,7 +416,7 @@ export class Dispatcher {
     rawArgs: unknown,
     caller: CallerContext,
     scope: Scope,
-    record: CallRecord,
+    record: ToolCall,
     action?: ActionCall,
     batch?: string,
   ): Promise<ToolResult> {
@@ -435,6 +450,7 @@ export class Dispatcher {
     let install: { bytes?: number } | null = null
     const ctx: ToolContext = {
       ...caller,
+      canSuggestEdits: !finished && RANK[scope.tier] >= RANK[NEEDS.edit],
       get compute() {
         return caller.limits?.compute ?? caller.compute
       },
@@ -448,6 +464,7 @@ export class Dispatcher {
       ...(this.#options.billed && { billed: this.#options.billed }),
       ...(this.#options.offering && { offering: () => this.#options.offering!(caller.account ?? OWNER) }),
       deferred: (waits) => (consent.waits ??= waits),
+      conflict: (refusal) => (record.conflicts ??= []).push(refusal),
       ...(name === 'do_actions' && { action: (call: ActionCall) => this.#action(call, record.id, session, caller, scope) }),
       ...(turnLabel === undefined ? {} : { turnLabel }),
       ...(scope.remote && { remote: scope.remote }),
@@ -714,7 +731,7 @@ export class Dispatcher {
     })
     if (started || name === 'finish_task') await logged
     else void logged.catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
-    return action ? result : cap(def, registry.schema(def), args, result)
+    return action || record.conflicts ? result : cap(def, registry.schema(def), args, result)
   }
 
   /**
@@ -858,6 +875,33 @@ function cap(def: ToolDef, schema: JsonSchema, args: unknown, result: ToolResult
     text: `${result.text.slice(0, MAX_TEXT)}\n[Cut short: ${left.join(' and ')} left out. Call ${def.name} ${next}.]`,
     ...(result.images ? { images: images.slice(0, most) } : {}),
   }
+}
+
+/** Never tell a caller to repeat an edit to get the rest of its receipt: some of it may already have run. */
+function conflictReply(text: string, conflicts: Overwrites[], served = false): string {
+  const details = new Set<string>()
+  let size = text.length
+  const fits = conflicts.every(({ error }) => {
+    const detail = error.detail
+    if (!detail) return false
+    if (details.has(detail)) return true
+    size += detail.length + 1
+    if (size > MAX_TEXT || withoutSecrets(detail) !== detail || (served && told(error, true).detail !== detail)) return false
+    details.add(detail)
+    return true
+  })
+  if (fits) {
+    for (const conflict of conflicts) conflict.tell()
+    return [text, ...details].join('\n')
+  }
+  const targets = new Set(conflicts.flatMap((conflict) => conflict.targets()))
+  const hint = 'Read the affected cards with inspect_item or read_app before editing. Do not repeat completed changes.'
+  const summary = `Conflicts on: ${[...targets].join(', ')}. ${hint}`
+  if (text.length + summary.length + 1 <= MAX_TEXT) return `${text}\n${summary}`
+  const notice = '\n[Other output shortened. Check the current state.]\n'
+  if (summary.length + notice.length > MAX_TEXT) return `Conflicts on ${targets.size} cards. ${hint}`
+  const end = MAX_TEXT - summary.length - notice.length
+  return summary + notice + text.slice(0, text.codePointAt(end - 1)! > 0xffff ? end - 1 : end)
 }
 
 /** The cards `changes` wrote, each once, in the order first written: for a line, the card it leads into. */

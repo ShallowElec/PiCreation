@@ -245,9 +245,9 @@ export class PluginTools {
     const result = RESULT.safeParse(answer)
     if (!result.success) throw new Error(`plugin ${plugin} answered ${name} with no { text } result`)
     const { text, isError } = result.data
-    for (const { tell } of refused) tell()
-    const told = [...new Set(refused.map(({ error }) => error.detail)), ...(going.barred ? [BARRED] : [])]
+    for (const refusal of refused) ctx.conflict?.(refusal)
+    const told = going.barred ? [BARRED] : []
     if (download) told.push(`Download ${download}. Call wait_for_run for its result.`)
-    return { text: [text, ...told].join('\n'), ...(isError ? { isError } : {}) }
+    return { text: [text, ...told].join('\n'), ...(isError || refused.length ? { isError: true } : {}) }
   }
 }

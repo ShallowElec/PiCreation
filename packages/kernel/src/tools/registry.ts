@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { Session } from '../session'
 import type { KernelParts } from '../parts'
 import type { ActionCall, ActionAnswer } from './general'
+import type { Overwrites } from './fresh'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
 import type { BackendInfo } from '../shared/api'
@@ -59,6 +60,8 @@ export interface CallerContext extends TurnLimits {
 
 /** What a tool runs with, once the dispatcher has let the call through. */
 export interface ToolContext extends CallerContext, Pick<CallContext, 'principal' | 'remote'> {
+  /** An editor's current turn may be read-only. This is for guidance, not authorization. */
+  readonly canSuggestEdits?: boolean
   /** A loopback connection to the owner's desktop, not a request forwarded by a server. */
   local?: boolean
   keptSource?: KernelParts['keptSource']
@@ -66,6 +69,8 @@ export interface ToolContext extends CallerContext, Pick<CallContext, 'principal
   billed?(backend: string): string | undefined
   offering?(): BackendInfo
   deferred?(waits?: ToolResult): ToolResult | undefined
+  /** A refused edit is a read only if its explanation reaches the caller. */
+  conflict?(refusal: Overwrites): void
   /** Only the catalogue tool can have a line dispatched, with a fresh decision and record of its own. */
   action?(call: ActionCall): Promise<ActionAnswer>
   /** The project that was open when the call began. */
