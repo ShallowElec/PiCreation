@@ -1434,16 +1434,22 @@ describe('wait_for_run across tools', () => {
       expect(session.bus.execute({ command: 'film.save', args: { put, remove: [] }, actor: 'system' })).toMatchObject({ ok: true })
     }).done
     await call('look')
-    session.films.start({ ...about, id: 'second' }, unused, () => new Promise(() => undefined))
+    const output = { episodeId: 'episode-2', cutId: 'cut-1', format: 'webm', captions: 'none', mark: false } as const
+    session.films.start({ ...about, id: 'second', output }, unused, () => new Promise(() => undefined))
     await call('look')
     addWork('exportProject', async () => ({ download: '/export/one' }))
     await call('start_work')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const queued = call('wait_for_run', { runs: ['j2'], timeout_s: 1 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await queued).text).toMatch(/^j2: queued 0%\..*c1「scene」/)
     const waiting = call('wait_for_run', { runs: ['j1', 'r2', 'j2', 'r1'] })
     await vi.advanceTimersByTimeAsync(0)
     await session.films.cancel('second', undefined)
     const result = await waiting
-    expect(result.text).toMatch(/^j1: done, 24 frames at 12 fps\..*\nr2 exportProject: done .*\nj2: cancelled.*\nr1 for p1: done/)
+    expect(result.text).toMatch(
+      /^j1: done, 24 frames at 12 fps\..*c2「scene」.*\nr2 exportProject: done .*\nj2: cancelled.*c1「scene」.*\nr1 for p1: done/,
+    )
     expect(result.text).toContain(`picreation://asset/${asset}`)
     expect(result.links).toEqual([{ asset, name: 'j1.webm', mime: 'video/webm' }])
     expect(result.images).toEqual(images)
