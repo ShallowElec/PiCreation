@@ -248,6 +248,23 @@ it.each<[QuitAnswer, boolean, string[]]>([
   expect(await quit([BILLING], answer)).toMatchObject({ quits, shut })
 })
 
+it.each([false, true])('warns about a disconnected rental without offering to shut it down (quit: %s)', async (confirmed) => {
+  const offline: MachineInfo = { ...BILLING, state: { state: 'disconnected' } }
+  expect(await quit([offline], 'shutdown', undefined, { confirmed })).toMatchObject({
+    quits: confirmed,
+    confirms: [expect.stringContaining('A6000 租用 未连接，可能仍在计费')],
+    asked: [],
+    shut: [],
+  })
+})
+
+it('names unreachable rentals but only shuts down the connected ones in a mixed list', async () => {
+  const lost: MachineInfo = { ...BILLING, name: '机房', id: 'm-bbbbbbbbbb', state: { state: 'lost', retries: 1, retryAt: 100 } }
+  const { quits, asked, shut } = await quit([BILLING, lost], 'shutdown')
+  expect(asked).toEqual([expect.stringMatching(/A6000 租用.*\n机房 未连接，可能仍在计费/)])
+  expect({ quits, shut }).toEqual({ quits: true, shut: [BILLING.id] })
+})
+
 it('logs each question before quitting and its answer, and that one closed by itself', async () => {
   const load = { online: ['小林'], running: 0, queued: 0 }
   const busy = await quit([SERVER], 'shutdown', undefined, { load, confirmed: false })

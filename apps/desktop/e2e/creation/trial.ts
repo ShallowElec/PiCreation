@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ActivityPage } from '@picreation/kernel/shared/activity'
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { newHome, openCurrentProject, PROBING, start, test, trackUntraced } from '../app'
 import { startAttempt, writeEvidence, type Progress } from './evidence'
@@ -16,11 +17,39 @@ if (process.env['TEST_WORKER_INDEX'] !== undefined) delete process.env['PICREATI
 // A serial worker can reuse the app's own vault without copying credentials or borrowing a personal profile.
 let signedIn: { home: string; target: LiveModel } | undefined
 
+/** Between scenarios only, after Electron exits. Leave the encrypted vault and Chromium's key material in place. */
+function archiveScenario(home: string, data: string): boolean {
+  const previous = readdirSync(data).filter((file) => !['credentials.bin', 'credentials.keychain', 'Local State'].includes(file))
+  if (!previous.length) return true
+  if (previous.includes('kernel.json')) throw new Error('The previous kernel has not released the profile')
+  if (previous.includes('machines.json')) {
+    const { machines } = JSON.parse(readFileSync(join(data, 'machines.json'), 'utf8')) as {
+      machines: Pick<MachineInfo, 'billed' | 'session'>[]
+    }
+    // An explicit decision to quit with a rental running is not permission to forget it.
+    if (machines.some((m) => m.billed && m.session)) return false
+  }
+  // Never put a profile in a project's tree or in the report. newHome cleans up the whole worker at exit.
+  const archive = mkdtempSync(join(home, 'previous-'))
+  for (const file of previous) renameSync(join(data, file), join(archive, file))
+  return true
+}
+
 export function prepareScenario(home: string, live: boolean) {
-  mkdirSync(join(home, 'user-data'), { recursive: true })
-  // Without a fresh root the kernel can reopen the default project even when lastProject is absent.
-  const projects = live ? mkdtempSync(join(home, 'scenario-')) : undefined
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING, projects }))
+  const data = join(home, 'user-data')
+  try {
+    mkdirSync(data, { recursive: true })
+    if (!live || archiveScenario(home, data)) {
+      // Without a fresh root the kernel can reopen the default project even when lastProject is absent.
+      const projects = live ? mkdtempSync(join(home, 'scenario-')) : undefined
+      writeFileSync(join(data, 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING, projects }))
+      return
+    }
+  } catch {
+    // Filesystem errors and malformed records can disclose the profile or worker addresses.
+    throw new Error('Could not isolate the temporary evaluation profile. Check the previous run and available disk space.')
+  }
+  throw new Error('A previous rental may still be billing. Verify release with the provider and confirm it in the app before continuing.')
 }
 
 /** Record what the window actually showed, independently of tool events and of the assistant's reply. */

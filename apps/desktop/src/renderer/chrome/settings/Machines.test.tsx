@@ -65,8 +65,9 @@ function place({
   remoteMachines = true,
   scroll,
   scopes = ['view', 'edit', 'run', 'own', 'admin'],
+  kind = 'owner',
   colab = { ...COLAB, added: false, cli: 'unknown' },
-}: { remoteMachines?: boolean; scroll?: PlaceScroll; scopes?: string[]; colab?: ColabStatus } = {}) {
+}: { remoteMachines?: boolean; scroll?: PlaceScroll; scopes?: string[]; kind?: string; colab?: ColabStatus } = {}) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -82,7 +83,7 @@ function place({
     envs: [],
     gpu: { devices: [] },
     preferences: { remoteMachines },
-    principal: { scopes },
+    principal: { scopes, kind },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   vi.spyOn(api, 'colabStatus').mockResolvedValue(colab)
@@ -460,9 +461,84 @@ it('shows a billed machine’s session cost against its cap, how long it ran, an
   await shown.settle()
   expect(shown.text()).toContain('¥7.80 / ¥30.00')
   expect(shown.text()).toContain('3 小时')
-  expect(shown.text()).toContain('计费中')
+  expect(shown.text()).toContain('计费待确认')
   expect(shown.text()).toContain('不计预算')
   expect(shown.text()).toContain('关机失败：poweroff: Access denied')
+})
+
+const OFFLINE = {
+  ...MACHINE,
+  session: { startedAt: NOW, runSeconds: 0, standingSeconds: 60 },
+  state: { state: 'disconnected' },
+} satisfies MachineInfo
+
+it('ends only the confirmed offline session and keeps it visible until the kernel closes it', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [OFFLINE] })
+  const confirm = vi.spyOn(api, 'machineConfirmStopped').mockClear().mockResolvedValue(undefined)
+  const { shown, store } = place()
+  await shown.settle()
+  await shown.click('已在平台停机/释放')
+  expect(shown.text()).toContain('仅结束本地计时并停止自动重连，不会操作云平台')
+  await shown.click('取消')
+  expect(confirm).not.toHaveBeenCalled()
+  await shown.click('已在平台停机/释放')
+  await shown.click('确认结束本地计时')
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(OFFLINE.id, NOW)
+  expect(shown.text()).toContain('计费待确认')
+  expect(shown.said()).not.toContain('确认结束本地计时')
+  const closed = { ...MACHINE, state: OFFLINE.state }
+  await shown.settle(() => store.set({ machines: { keyProtection: 'keychain', machines: [closed] } }))
+  expect(shown.text()).not.toContain('计费待确认')
+  expect(shown.said()).not.toContain('已在平台停机/释放')
+  expect(shown.said()).toContain('连接')
+})
+
+it('drops a pending confirmation when the machine starts another session', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [OFFLINE] })
+  const { shown, store } = place()
+  await shown.settle()
+  await shown.click('已在平台停机/释放')
+  expect(shown.said()).toContain('确认结束本地计时')
+  const next = { ...OFFLINE, session: { ...OFFLINE.session, startedAt: NOW + 1000 } }
+  await shown.settle(() => store.set({ machines: { keyProtection: 'keychain', machines: [next] } }))
+  expect(shown.said()).not.toContain('确认结束本地计时')
+  expect(shown.said()).toContain('已在平台停机/释放')
+})
+
+it('keeps the warning and offers another try when confirmation fails', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [OFFLINE] })
+  vi.spyOn(api, 'machineConfirmStopped').mockRejectedValue(new Error('机器或计费会话已更改，请重新确认'))
+  const { shown } = place()
+  await shown.settle()
+  await shown.click('已在平台停机/释放')
+  await shown.click('确认结束本地计时')
+  expect(shown.text()).toContain('机器或计费会话已更改，请重新确认')
+  expect(shown.text()).toContain('计费待确认')
+  expect(shown.said()).toContain('已在平台停机/释放')
+})
+
+it.each<[string, MachineInfo, string[] | undefined, string?]>([
+  ['administered by a paired device', OFFLINE, undefined, 'device'],
+  ['connected', { ...OFFLINE, state: { state: 'connected' } }, undefined],
+  ['connecting', { ...OFFLINE, state: { state: 'connecting' } }, undefined],
+  ['not billed', { ...OFFLINE, billed: false }, undefined],
+  ['not administered by this page', OFFLINE, ['view', 'own']],
+])('offers no platform confirmation for a machine %s', async (_, machine, scopes, kind) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [machine] })
+  const { shown } = place({ scopes, kind })
+  await shown.settle()
+  expect(shown.said()).not.toContain('已在平台停机/释放')
+})
+
+it.each([
+  ['owner', true],
+  ['device', false],
+] as const)('only advises the local owner to disconnect before confirming a stop (%s)', async (kind, advised) => {
+  const machine: MachineInfo = { ...OFFLINE, state: { state: 'connecting' } }
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [machine] })
+  const { shown } = place({ kind })
+  await shown.settle()
+  expect(shown.text().includes('请先点「断开」再确认')).toBe(advised)
 })
 
 type Shown = ReturnType<typeof place>['shown']

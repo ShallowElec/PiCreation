@@ -140,6 +140,63 @@ it('keeps location, capability, billing and readiness separate, even for the sam
   expect(member.text).not.toMatch(/RTX|totalBytes|machines|private/)
 })
 
+it('distinguishes text generation from a wordless workflow, a redraw and a workflow needing references', async () => {
+  const flow = { ...image, backend: remote.id, opensInEngine: true as const }
+  const { call } = await setup(
+    {
+      runsOn: {},
+      backends: [remote],
+      models: [
+        { ...flow, id: 'grade', name: '色彩调整蓝图展示', takes: [] },
+        { ...flow, id: 'redraw', capabilities: ['image-to-image'] },
+        { ...flow, id: 'portrait', capabilities: ['text-to-image', 'references'], imageInputs: { references: 1 } },
+      ],
+    },
+    { scan: async () => undefined },
+  )
+  const check = (args: object) => call('prepare_compute', { capability: 'image', machine, ...args }, { compute: 'remote' })
+  const text = await check({})
+  expect(text.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('文生图') })
+  expect(text.inspection?.model).toBeUndefined()
+  expect(JSON.parse(text.text)).toMatchObject({ ready: [], missing: ['image'] })
+  expect(JSON.parse((await check({ source: 'image' })).text).ready).toMatchObject([{ model: 'redraw', fromText: false }])
+  expect(JSON.parse((await check({ model: 'grade' })).text).ready).toMatchObject([{ model: 'grade', fromText: false }])
+  expect((await check({ model: 'grade', source: 'text' })).computeReport?.ready).toBe(false)
+})
+
+it('reports the missing weight of a compatible model, not the availability of an unrelated workflow', async () => {
+  const { call } = await setup(
+    {
+      runsOn: {},
+      backends: [remote],
+      models: [
+        { ...image, backend: remote.id, id: 'grade', opensInEngine: true, takes: [] },
+        { ...image, backend: remote.id, lacking: ['权重 scene'] },
+      ],
+    },
+    { scan: async () => undefined },
+  )
+  const result = await call('prepare_compute', { capability: 'image', machine })
+  expect(result.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('缺少权重 scene') })
+})
+
+it('offers a prompt workflow with optional references ahead of no-input demos and incomplete models', async () => {
+  const flow = { ...image, opensInEngine: true as const }
+  const { call } = await setup({
+    runsOn: {},
+    backends: [local],
+    models: [
+      { ...flow, id: 'demo', takes: ['size'] },
+      { ...flow, id: 'edit', capabilities: ['text-to-image', 'image-to-image'], imageInputs: { required: ['init'] } },
+      { ...flow, id: 'partial', lacking: ['模型文件 A'] },
+      { ...flow, capabilities: ['text-to-image', 'references'], takes: ['prompt'], imageInputs: { maxReferences: 2 } },
+    ],
+  })
+  const result = await call('prepare_compute', { capability: 'image' }, { compute: 'local' })
+  expect(result.inspection?.model).toBe(image.name)
+  expect(JSON.parse(result.text).ready).toMatchObject([{ model: image.id, fromText: true }])
+})
+
 it('refreshes only the requested machine on a miss, even when a ready catalogue has no index warning', async () => {
   const other = { ...worker, id: 'm-klmnopqrst' }
   const otherEngine = { ...remote, id: `draw@${other.id}`, machine: other.id, noModels: true as const, ready: false }
@@ -185,7 +242,11 @@ it('refreshes a connected worker only once per turn and never treats its unindex
 
 it('does not propose another download on a worker still verifying its model', async () => {
   const { call } = await setup(
-    { runsOn: {}, backends: [{ ...remote, unindexed: 1, library: { items: [weights] } }], models: [] },
+    {
+      runsOn: {},
+      backends: [{ ...remote, unindexed: 1, library: { items: [weights] } }],
+      models: [{ ...image, backend: remote.id, opensInEngine: true, takes: [] }],
+    },
     { scan: async () => undefined, hashing: () => [remote.id] },
   )
   const result = await call('prepare_compute', { machine, capability: 'image' })
@@ -360,7 +421,12 @@ it('does not install a sibling backend’s Python environment for a model of the
 })
 
 it('fits a remote setup to the entire allowance and verifies only on the requested machine', async () => {
-  const items = [{ ...weights, id: 'other', size: 500e6 }, { ...weights, id: 'editing', capabilities: ['instruct-edit'] }, weights]
+  const items = [
+    { ...weights, id: 'other', size: 500e6 },
+    { ...weights, id: 'editing', capabilities: ['instruct-edit'] },
+    { ...weights, id: 'redraw', capabilities: ['image-to-image'] },
+    weights,
+  ]
   const { call } = await setup(
     { runsOn: {}, backends: [local, { ...remote, library: { items } }], models: [image] },
     { scan: async () => undefined },
@@ -371,6 +437,17 @@ it('fits a remote setup to the entire allowance and verifies only on the request
     setup: { bytes: 20e6 },
     next: { lines: [{ id: 'libraryCall', args: ['download', [weights.id], remote.id] }] },
     verify: { tool: 'prepare_compute', args: { machine, capability: 'image' } },
+  })
+})
+
+it('retains the source when rechecking a proposed image-to-image download', async () => {
+  const redraw = { ...weights, id: 'redraw', capabilities: ['image-to-image'] }
+  const { call } = await setup({ runsOn: {}, backends: [{ ...local, library: { items: [weights, redraw] } }], models: [] })
+  const args = { machine: 'local', capability: 'image', source: 'image' }
+  const result = await call('prepare_compute', args)
+  expect(JSON.parse(result.text)).toMatchObject({
+    next: { lines: [{ id: 'libraryCall', args: ['download', [redraw.id], local.id] }] },
+    verify: { tool: 'prepare_compute', args },
   })
 })
 

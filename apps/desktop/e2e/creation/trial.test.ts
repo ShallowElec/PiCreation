@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FullConfig, Suite, TestCase, TestResult } from '@playwright/test/reporter'
@@ -8,7 +8,7 @@ import type * as App from '../app'
 import { writeEvidence } from './evidence'
 import type * as Login from './login'
 import CreationReport from './report'
-import { Trial } from './trial'
+import { prepareScenario, Trial } from './trial'
 
 const fixture = vi.hoisted(() => {
   for (const name of ['KEY', 'PROVIDER', 'AUTH', 'MODEL']) vi.stubEnv(`PICREATION_EVAL_${name}`, undefined)
@@ -214,15 +214,33 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
 
   const prefs = () => JSON.parse(readFileSync(join(fixture.home, 'user-data', 'prefs.json'), 'utf8'))
   const previous = prefs().projects
+  const data = join(fixture.home, 'user-data')
+  const vault = join(data, 'credentials.keychain')
+  writeFileSync(vault, 'sealed')
+  const login = statSync(vault).ino
+  writeFileSync(join(data, 'machines.json'), JSON.stringify({ machines: [{ billed: true, confirmedStopped: true }] }))
+  mkdirSync(join(data, 'ssh'))
   fixture.id = 'second'
   const providers = [{ id: 'studio', auth: ['oauth'], loggedIn: 'oauth', models: ['one'] }]
   fixture.start.mockResolvedValueOnce(
     windowWith({ evaluate: vi.fn().mockResolvedValueOnce({ providers }).mockResolvedValueOnce(undefined).mockResolvedValueOnce(session) }),
   )
-  await new WorkerTrial().run(async () => {
-    expect(prefs().projects).not.toBe(previous)
+  await new WorkerTrial().run(async (t) => {
+    const current = prefs().projects
+    expect(current).not.toBe(previous)
+    expect(statSync(vault).ino).toBe(login)
+    const file = join(data, 'machines.json')
+    expect(existsSync(file)).toBe(false)
+    expect(existsSync(join(data, 'ssh'))).toBe(false)
+    const rental = JSON.stringify({ machines: [{ billed: true, session: { startedAt: 1 } }] })
+    writeFileSync(file, rental)
+    fixture.start.mockResolvedValueOnce(windowWith({}))
+    await t.reopen()
+    expect(prefs().projects).toBe(current)
+    expect(readFileSync(file, 'utf8')).toBe(rental)
   })
   expect(fixture.signIn).toHaveBeenCalledTimes(1)
+  expect(JSON.stringify([summary(), evidence()])).not.toContain(fixture.home)
   expect(summary().attempts[1].status).toBe('passed')
   tests[0]!.results.push({ status: 'failed', duration: 100 } as TestResult)
   tests[1]!.results.push({ status: 'timedOut', duration: 200 } as TestResult)
@@ -230,6 +248,23 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
   expect(summary().attempts[1]).toMatchObject({ status: 'timedOut', ms: 200 })
   expect(summary().scores[0]).toMatchObject({ passed: 0, attempts: 1, notStarted: 1, allPassed: false })
   expect(summary().resume).toEqual([second])
+})
+
+it('does not archive a previous rental whose release was never confirmed', () => {
+  prepareScenario(fixture.home, true)
+  const file = join(fixture.home, 'user-data', 'machines.json')
+  const active = JSON.stringify({ machines: [{ billed: true, session: { startedAt: 0 } }] })
+  writeFileSync(file, active)
+  expect(() => prepareScenario(fixture.home, true)).toThrow(/still be billing/)
+  expect(readFileSync(file, 'utf8')).toBe(active)
+})
+
+it('stops before reusing unreadable machine state without disclosing the temporary profile', () => {
+  prepareScenario(fixture.home, true)
+  writeFileSync(join(fixture.home, 'user-data', 'machines.json'), 'private worker address')
+  const prepare = () => prepareScenario(fixture.home, true)
+  expect(prepare).toThrow(/isolate/)
+  expect(prepare).not.toThrow(/private|trial-/)
 })
 
 it('keeps later live trials unstarted after cancelled login, even when the next worker has no login state', async () => {

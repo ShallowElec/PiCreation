@@ -140,9 +140,8 @@ const minutes = z
   .max(24 * 60)
 
 /**
- * A machine's billing session, from its worker first being reached after a connect until it is shut down or lost for
- * good: the time its runs held the GPU, the rest (starting, idle, installs, downloads), and what both cost at its rate,
- * none without a rate.
+ * A machine's billing session: the time its runs held the GPU, the rest (starting, idle, installs, downloads), and
+ * what both cost at its rate. Disconnecting freezes the estimate but cannot establish that a rental ended.
  */
 export interface MachineSession {
   startedAt: number
@@ -221,6 +220,10 @@ export const billingNow = (m: MachineInfo): boolean => m.billed && m.session !==
  * as its worker then does by itself.
  */
 export const staysBilling = (m: MachineInfo): boolean => billingNow(m) && m.idleShutdown !== true
+
+/** The owner can reconcile an offline session against the provider, never override a live connection. */
+export const canConfirmStopped = (m: MachineInfo): m is MachineInfo & { session: MachineSession } =>
+  m.billed && m.session !== undefined && m.state.state !== 'connected' && m.state.state !== 'connecting'
 
 /**
  * Where the app's SSH key and the workers' tokens are kept: the OS keychain the shell offers, or else the kernel's own
@@ -358,7 +361,11 @@ export const machinesCalls = {
     at: 'engines',
     risks: ['interrupt'],
     undo: { by: 'machinesConnect' },
-    note: '机器上的任务继续运行，连接后再取回结果',
+    note: '断开不会关机或停止平台计费，机器上的任务继续运行，连接后再取回结果',
+  }),
+  /** The local owner verified this session ended at the provider. This never asks the machine to shut down. */
+  machineConfirmStopped: call(localAdmin, machineId, z.int().nonnegative()).returns({
+    plumbing: 'Only the owner at this computer can confirm that a rental stopped elsewhere',
   }),
   /**
    * Adding a machine over SSH, in the order of its screens. `machineParse` reads a pasted command such as

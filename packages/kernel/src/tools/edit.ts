@@ -4,6 +4,7 @@
  * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against what the
  * caller last read of what it relies on, so it never writes over an edit it has not seen.
  */
+import { randomInt } from 'node:crypto'
 import { equal, type Change, type EdgeRecord, type NodeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
@@ -16,6 +17,7 @@ import type { BackendInfo, Contribution } from '../shared/api'
 import { studioNativeSize, studioSummary, studioTitle, type StudioMedia } from '../shared/studio'
 import { FRAME, readFrame } from '../shared/frame'
 import {
+  canMakeFromText,
   cardRects,
   connectBlocker,
   currentResult,
@@ -86,7 +88,7 @@ import { extraOf, requireFile } from './studioMedia'
 import { sendView } from './pageActions'
 import { excerpt, nodeHandle, promptJoin, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
-import type { ToolContext, ToolDef, ToolResult } from './registry'
+import { MAX_IMAGES, type ToolContext, type ToolDef, type ToolResult } from './registry'
 
 type Catalog = Offering & Partial<Pick<BackendInfo, 'runsOn'>>
 
@@ -274,10 +276,15 @@ function onBackend(catalog: Offering, backend: string | undefined): Offering {
   return selected
 }
 
-function checkSelection(catalog: Offering, recipe: Recipe, backend: string | undefined, patch: Partial<Recipe>): void {
+function checkSelection(catalog: Offering, recipe: Recipe, backend: string | undefined, patch: Partial<Recipe>, textOnly: boolean): void {
   const { model } = recipe
   if (backend && !catalog.models.some((m) => m.id === model && m.backend === backend))
     throw new KernelError('invalid', `Backend ${backend} does not offer ${model}. Call find_models for where it runs.`)
+  if (textOnly && recipe.output === 'image' && 'backends' in catalog) {
+    const offer = catalog.models.find((m) => m.id === model)
+    if (offer && !canMakeFromText(offer, recipe.output))
+      throw new KernelError('invalid', `Model ${model} cannot make an image from words alone. Call find_models for text-to-image.`)
+  }
   if (patch.duration !== undefined && !takes(catalog, recipe).duration)
     throw new KernelError('invalid', `Model ${model} does not take a duration. Omit duration or choose another model with find_models.`)
   if (!samplingKeys.some((key) => patch[key] !== undefined)) return
@@ -296,7 +303,10 @@ function checkSelection(catalog: Offering, recipe: Recipe, backend: string | und
 
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
 const recipeFields = {
-  negative: asked('反向提示词', z.string().optional().describe('What must not appear.')),
+  negative: asked(
+    '反向提示词',
+    z.string().optional().describe('Unwanted content only. Avoid naming required subjects here, even as unwanted duplicates.'),
+  ),
   model: asked('模型', z.string().optional().describe('A model id from find_models.'), { named: true }),
   output: asked('类型', z.enum(mediaKinds).optional().describe('What a run makes.'), { words: MEDIA_WORDS }),
   width: asked('宽度', z.int().optional()),
@@ -333,6 +343,17 @@ const layoutField = asked(
 const NO_LAYOUT = 'only control lines have a layout.'
 
 const createInput = z.strictObject({
+  alternatives: asked(
+    '其他候选提示词',
+    z
+      .array(z.string().trim().min(1))
+      .min(1)
+      .max(MAX_IMAGES - 1)
+      .optional()
+      .describe(
+        'Auto: for one fresh text-to-image brief, give additional full prompts exploring distinct compositions. Choose how many from experience, prices and budget. Each creates one more card with its own seed. Omit for a fixed seed or single attempt.',
+      ),
+  ),
   pictures: z
     .array(
       z.strictObject({
@@ -717,6 +738,32 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   type NewPicture = z.infer<typeof createInput>['pictures'][number]
 
+  function pictureBatch({ pictures, alternatives }: z.infer<typeof createInput>, ctx: ToolContext): NewPicture[] {
+    if (!alternatives) return pictures
+    const base = pictures[0]!
+    if (
+      ctx.mode !== 'auto' ||
+      pictures.length !== 1 ||
+      !base.prompt?.trim() ||
+      base.inputs?.length ||
+      base.variantOf ||
+      (base.output && base.output !== 'image') ||
+      base.seed != null ||
+      ctx.limits?.pictures?.fixedSeed ||
+      (base.count ?? 1) !== 1
+    )
+      throw new KernelError('invalid', 'Use alternatives only in Auto with one new text-to-image prompt, no fixed seed, count 1.')
+    const total = alternatives.length + 1
+    const limit = ctx.limits?.pictures
+    if (limit?.remaining !== undefined && limit.remaining < total)
+      throw new KernelError('refused', `Nothing added: ${total} candidates exceed the remaining ${limit.remaining} images.`)
+    const prompts = [base.prompt, ...alternatives]
+    if (new Set(prompts.map((s) => s.trim().replace(/\s+/g, ' ').toLowerCase())).size !== total)
+      throw new KernelError('invalid', 'Nothing added: give a different prompt for each candidate.')
+    const title = base.name?.trim() || nameFromPrompt(base.prompt)
+    return prompts.map((prompt, i) => ({ ...base, prompt, name: `${title} · ${i + 1}`, count: 1 }))
+  }
+
   function recipeFor(picture: NewPicture, offering: Offering, ctx: ToolContext): Recipe {
     const {
       changes,
@@ -728,7 +775,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     const patch = given(fields)
     if (ctx.compute && !base.creation?.studio) {
       const lines = inputs ?? (variantOf === undefined ? [] : inputEdges(ctx.session.bus.document, variantOf))
-      const wanted = { output: fields.output ?? base.output, model: fields.model }
+      const wanted = { output: fields.output ?? base.output, model: fields.model, prompt: base.prompt }
       patch.model = chooseModel(
         offering,
         ctx.compute,
@@ -738,7 +785,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       )
     }
     const recipe = original ? changedRecipe(base, patch, offering) : fitted(base, patch, offering)
-    checkSelection(offering, recipe, runsOn, patch)
+    checkSelection(offering, recipe, runsOn, patch, !ctx.compute && !original && !inputs?.length && !!prompt?.trim())
     return withCreation(variantOf === undefined ? initialSampling(recipe, offering, patch) : recipe, changes, ctx)
   }
 
@@ -750,23 +797,32 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'create_pictures',
     title: '添加图片',
     description:
-      'Adds pictures to make, each with its recipe and the pictures that feed it, without making them yet (generate does). They are placed clear of the others, in the view of the page you act for or beside the given pictures.',
+      'Adds editable cards without running them. In Auto, explore one image brief with alternatives in the first batch when useful and affordable. Put the required subjects first in each prompt. Pass all returned handles together to generate.',
     effect: 'edit',
     input: createInput,
     source: 'builtin',
     does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
     words: (ctx) => offeringWords(catalog(personOf(ctx)), moves.get(ctx)),
     targets: ({ beside, pictures }) => [...(beside ?? []), ...pictures.flatMap((picture) => motionCard(picture) ?? [])],
-    acts: ({ pictures: wanted }, ctx) => {
+    acts: (args, ctx) => {
+      const wanted = pictureBatch(args, ctx)
       const acts: Act[] = [{ does: 'canvas.paste', readsResults: wanted.some(motionCard) }]
       if (!wanted.some((p) => p.runsOn)) return acts
       const available = catalog(personOf(ctx))
       const choices = wanted.flatMap((p) =>
         p.runsOn ? [{ model: p.model ?? atPlace(p, p.runsOn, available, ctx).model, backend: p.runsOn }] : [],
       )
-      return [...acts, ...movesTo(ctx, available, choices)]
+      const locations = movesTo(ctx, available, choices)
+      const [move] = locations
+      if (move && args.alternatives?.length) {
+        const group = `这组共 ${wanted.length} 张候选图，使用同一模型，每张的提示词和种子都不同。这里只设置运行位置并添加卡片，不会开始生成。`
+        move.known = [...(move.known ?? []), { facts: [group] }]
+      }
+      return [...acts, ...locations]
     },
-    async run({ pictures: wanted, beside }, ctx) {
+    async run(args, ctx) {
+      const { beside, alternatives } = args
+      const wanted = pictureBatch(args, ctx)
       const available = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       // A backend choice belongs to the model, including cards earlier in the batch that left it out.
@@ -784,6 +840,14 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const offering = ctx.compute ? selectedOffering(available, ctx.compute, placed) : { ...available }
       if (!ctx.compute && placed.size) offering.models = available.models.filter((m) => !placed.has(m.id) || placed.get(m.id) === m.backend)
       const recipes = wanted.map((picture, i) => explicit.get(i) ?? recipeFor(picture, offering, ctx))
+      if (alternatives) {
+        const controls = takes(offering, recipes[0]!)
+        if (!controls.prompt || !controls.seed)
+          throw new KernelError('invalid', 'This workflow cannot vary both text and seed. Choose a compatible model or omit alternatives.')
+        // Draw only after approval. Adjacent seeds are distinct even at the end of the recipe's range.
+        const first = randomInt(2 ** 32)
+        for (const [i, recipe] of recipes.entries()) recipe.seed = (first + i) % 2 ** 32
+      }
       const kept = await sourcesFor(
         recipes.map((r) => r.model),
         ctx,
@@ -923,7 +987,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         return why === null ? ` ${own} takes ${words} too.` : ` ${own} goes without ${words}: ${why}.`
       })
       const said = [...instead, ...worded].join('')
-      return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${await runOn(placed, ctx)}` }
+      const location = await runOn(placed, ctx)
+      if (alternatives && ctx.comparison) ctx.comparison.candidates = ids
+      const batch = alternatives
+        ? ` Submit all candidates once: generate ${JSON.stringify({ items: ids.map((id) => handleOf(ctx, id)) })}.`
+        : ''
+      return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${location}${batch}` }
     },
   }
 
@@ -1144,7 +1213,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const { recipe } = pictureOf(ctx, id)
         if (!recipe || recipe.creation?.studio) continue
         const roles = inputEdges(ctx.session.bus.document, id).map((l) => l.role)
-        const wanted = { output: fields.output ?? recipe.output, model: fields.model ?? (runsOn ? recipe.model : undefined) }
+        const wanted = {
+          output: fields.output ?? recipe.output,
+          model: fields.model ?? (runsOn ? recipe.model : undefined),
+          prompt: patched(ctx, id, recipe.prompt, prompt),
+        }
         const model = chooseModel(offering, compute, wanted, recipe.model, roles)
         if (model !== recipe.model || runsOn) (selected ??= new Map()).set(id, model)
       }
@@ -1161,7 +1234,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (model) patch.model = model
       const fit = changedRecipe(recipe, { ...patch, prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
       if (compute && current) chooseModel(current, compute, fit)
-      checkSelection(offering, fit, runsOn, patch)
+      const textOnly = !compute && !!prompt && !!fit.prompt.trim() && !inputEdges(ctx.session.bus.document, id).length
+      checkSelection(offering, fit, runsOn, patch, textOnly)
       const fielded = own ? withFields(fit, own, offering) : fit
       const next = carrying(withCreation(fielded, changes, ctx), kept?.get(fit.model))
       const cast = settings && castFor(ctx, id, p, settings)
@@ -1657,18 +1731,36 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
-  const show: ToolDef<{ items: string[]; compare: boolean }> = {
+  const show: ToolDef<{ items: string[]; compare: boolean; recommend?: boolean }> = {
     name: 'show',
     title: '展示',
     description:
       'Points the person to pictures, or with compare, to them side by side (2–4 pictures). Opens there only while they follow you; otherwise they get a hint.',
     effect: 'read',
-    input: z.object({ items: pictures, compare: z.boolean().default(false) }),
+    input: z.object({
+      items: pictures,
+      compare: z.boolean().default(false),
+      recommend: z
+        .boolean()
+        .optional()
+        .describe('In Auto, focus one winner after seeing all alternative previews. Keeps other cards and does not change personal likes.'),
+    }),
     source: 'builtin',
     does: ['page.fitSelection', 'page.compare'],
-    async run({ items, compare }, ctx) {
+    async run({ items, compare, recommend }, ctx) {
       if (compare && (items.length < 2 || items.length > 4)) throw new KernelError('invalid', 'compare takes 2 to 4 pictures.')
-      sendView(ctx, views, compare ? '对比图片' : '展示图片', { kind: compare ? 'compare' : 'focus', nodes: items }, false)
+      if (recommend) {
+        if (items.length !== 1 || compare || !ctx.comparison)
+          throw new KernelError('invalid', 'Recommend one candidate in the built-in agent.')
+        ctx.comparison.recommend(ctx.session, items[0]!)
+      }
+      sendView(
+        ctx,
+        views,
+        recommend ? '推荐候选图' : compare ? '对比图片' : '展示图片',
+        { kind: compare ? 'compare' : 'focus', nodes: items },
+        false,
+      )
       return { text: `Sent ${items.length} pictures to the person's page. They open only if the person follows you or presses the hint.` }
     },
   }

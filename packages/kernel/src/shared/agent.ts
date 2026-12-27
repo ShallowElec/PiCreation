@@ -38,6 +38,8 @@ export interface AgentTurn {
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string
+  /** Start of the current instruction's wait, in epoch milliseconds. Absent once a tool takes over. */
+  waitingSince?: number
   /** Consecutive checks since the last action or new instruction, including calls that found no match. */
   inspections?: number
   /** What the turn has spent so far, per currency: its model calls, its runs and its tools. */

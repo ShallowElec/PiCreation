@@ -118,6 +118,20 @@ it('shows time billing beside the quoted cost and keeps it visible on a previous
   expect((await open()).pending()[0]?.lines[0]).toMatchObject({ cost: [yuan(0.4)], refused: { timeBilled: true, cost: [yuan(0.2)] } })
 })
 
+it.each([
+  ['the hourly tariff rose', 'remote', 7],
+  ['the backend changed', 'other', 6],
+] as const)('asks again when %s even if a shorter run keeps the estimate unchanged', async (_, on, rate) => {
+  const questions = await open()
+  const run = (on: string, rate: number) => {
+    const hourly = { on, model: 'm', prices: [{ tier: '', per: 'hour' as const, ...yuan(rate) }], each: yuan(0.2), requests: 2 }
+    return wanted({ effect: 'run', terms: ['money'], price: { cost: [yuan(0.4)], unpriced: [], hourly: [hourly] } })
+  }
+  await questions.rule(run('remote', 6))
+  await answer(questions, true)
+  expect(await (await open()).rule(run(on, rate))).toMatchObject({ is: 'wait', no: 2 })
+})
+
 it('lets a task spend up to the cap of the yes it used, past a restart and for a day', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   const priced = (turn: string) =>

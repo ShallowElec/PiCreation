@@ -133,11 +133,11 @@ afterEach(async () => {
  * edit_picture and edit_steps over two made pictures, p1 and p2, which the agent has looked at; the person answers
  * questions with `answers`.
  */
-async function setup(answers: AskAnswer['action'][] = []) {
+async function setup(answers: AskAnswer['action'][] = [], engines = backends) {
   let records = 0
   session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
-    backends,
+    engines,
     {
       update: () => undefined,
       runs: () => undefined,
@@ -230,6 +230,36 @@ async function setup(answers: AskAnswer['action'][] = []) {
   const queued = () => session.runs.states().map((r) => r.node)
   return { call, callTool, asked, picture, queued }
 }
+
+it.each(['unchanged', 'higher rate', 'new backend'] as const)('checks a mixed hourly and per-run plan: %s', async (change) => {
+  let on = 'fal'
+  let rate = 0.25
+  const { callTool, queued } = await setup([], {
+    ...backends,
+    listed: ({ node, recipe: { model } }) =>
+      node === 'id1'
+        ? { on: 'worker', model, prices: [{ tier: '', per: 'hour', ...yuan(6) }] }
+        : { on, model, prices: [{ tier: '', per: 'run', ...yuan(rate) }] },
+    check: async () => ({ ok: true, cost: yuan(0.25) }),
+    runner: () => ({
+      generate: (_job, hooks) => new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled')))),
+    }),
+  })
+  const args = { items: ['p1', 'p2'] }
+  await callTool('propose_plan', { summary: '生成两张图', lines: [{ tool: 'generate', args }] })
+  const [plan] = session.questions!.pending()
+  expect(plan?.lines).toMatchObject([{ timeBilled: true, cost: [yuan(0.5)] }])
+  await session.questions!.answer(plan!.id, replying(plan!.lines, true), { account: plan!.account, admin: true })
+
+  // Keep the estimate fixed so a change cannot be caught by comparing totals alone.
+  if (change === 'higher rate') rate = 0.5
+  if (change === 'new backend') on = 'other'
+  const result = await callTool('generate', args)
+  expect(result.isError, result.text).toBeUndefined()
+  const unchanged = change === 'unchanged'
+  expect(queued()).toEqual(unchanged ? ['id1', 'id2'] : [])
+  expect(session.questions!.pending()).toMatchObject(unchanged ? [] : [{ lines: [{ cost: [yuan(0.5)] }] }])
+})
 
 describe('edit_picture', () => {
   it('adds a step with its defaults under the settings given, as part of the agent’s turn', async () => {

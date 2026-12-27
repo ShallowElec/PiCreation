@@ -51,11 +51,17 @@ export function pictureLimitOf(text: string): number | undefined {
     /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text)
   const order =
     /^\s*(?:请(?:帮我)?|帮我)?(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作)|^\s*(?:please\s+)?(?:generate|draw|create|make|render)\s+(?:only|at most|exactly)\b/i
-  const one =
-    /(?:只|仅|最多|就)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(?:一|1)\s*张|\b(?:only|at most)\s+(?:one|1|a single)\s+(?:image|picture)\b/i
+  const total =
+    /(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(\d+|[零一二两三四五六七八九十])\s*张|\b(?:only|at most|exactly)\s+(\d+|one|two|three|four|a single)\s+(?:images?|pictures?)\b/i
   const scoped = /每(?:一?个|一)?(?:分?镜|张|幅|次)|(?:不要|别|不)只|\b(?:per|each|not only)\b/i
   for (const clause of text.split(/[，,。；;\n]/)) {
-    if (one.test(clause) && !scoped.test(clause) && (!noMore || order.test(clause))) return 1
+    const match = total.exec(clause)
+    if (!match || scoped.test(clause) || (noMore && !order.test(clause))) continue
+    const n = (match[1] ?? match[2]!).toLowerCase()
+    if (/^\d+$/.test(n)) return Number(n)
+    if (n === '两') return 2
+    if (n === 'a single') return 1
+    return n.length === 1 ? '零一二三四五六七八九十'.indexOf(n) : ['', 'one', 'two', 'three', 'four'].indexOf(n)
   }
   if (noMore) return 0
 }

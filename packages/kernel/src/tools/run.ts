@@ -14,7 +14,7 @@ import type { Session } from '../session'
 import { withoutSecrets } from '../said'
 import { readFilm } from '../shared/film'
 import { filmUnderWay } from '../shared/filmExport'
-import { money, readImage, stepChain, type GenerationRecord, type ImageParams } from '../shared/image'
+import { money, readImage, runSockets, stepChain, type GenerationRecord, type ImageParams } from '../shared/image'
 import { kindOf, stillOf } from '../shared/media'
 import { assetType } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
@@ -27,7 +27,7 @@ import { handle } from './handles'
 import { jobOf, runHandle, startedIn } from './longWork'
 import { downscale } from './picture'
 import { costText, excerpt, PAUSED, plural, studioEvidence } from './read'
-import type { ToolContext, ToolRegistry, ToolResult } from './registry'
+import { MAX_IMAGES, type ToolContext, type ToolRegistry, type ToolResult } from './registry'
 
 export interface RunToolsOptions {
   spend: Pick<SpendGate, 'estimate'>
@@ -35,8 +35,6 @@ export interface RunToolsOptions {
 
 /** The longest a wait may last: a model call held open longer than this times out at many providers. */
 const MAX_WAIT_S = 60
-/** New results a wait shows as images; the rest it links to. */
-const MAX_IMAGES = 8
 
 /** A result or edit-step output a run made. */
 interface Made {
@@ -175,6 +173,14 @@ export async function missingFor({ session, missing }: ToolContext, nodes: strin
 /** A lookup or a wait for an existing paid job makes no new request, even on a platform now outside the target. */
 export function checkGeneration(ctx: ToolContext, nodes: string[], anew = false, document = ctx.session.bus.document): void {
   const { compute, session, account } = ctx
+  const group = ctx.comparison?.candidates
+  if (group && group.some((id) => nodes.includes(id))) {
+    const missing = group.filter((id) => !readImage(document.nodes[id])?.results.length)
+    if (nodes.some((id) => group.includes(id) && !missing.includes(id)))
+      throw new KernelError('refused', 'This batch has already returned results. Inspect them instead of resubmitting.')
+    if (missing.some((id) => !nodes.includes(id)) || nodes.some((id) => !group.includes(id)))
+      throw new KernelError('invalid', 'Submit the outstanding candidate cards together, without unrelated cards.')
+  }
   if (!compute) return
   let offering: ReturnType<typeof selectedOffering> | undefined
   for (const node of nodes) {
@@ -182,7 +188,13 @@ export function checkGeneration(ctx: ToolContext, nodes: string[], anew = false,
     const recipe = readImage(document.nodes[node])?.recipe
     if (!recipe) continue
     offering ??= selectedOffering(ctx.offering?.(), compute)
-    chooseModel(offering, compute, recipe)
+    chooseModel(
+      offering,
+      compute,
+      recipe,
+      undefined,
+      runSockets(document, node, recipe, offering).filter((role) => role !== 'prompt'),
+    )
   }
 }
 
@@ -455,6 +467,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
             if (shown.length === MAX_IMAGES) more++
             else {
               shown.push(m)
+              if (ctx.comparison?.candidates?.includes(run.node)) parts.push(`preview ${shown.length}`)
               // A later edit may have changed the card. Report the saved request, once per distinct setting in this batch.
               if (m.made?.recipe.output === 'image') {
                 const { steps, cfg, sampler, scheduler } = m.made.recipe
@@ -469,6 +482,10 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       }
       if (still.length) lines.push(`Still under way after ${timeout_s} s: ${still.join(' ')}. Call wait_for_run again to keep waiting.`)
       if (more) lines.push(`Images of the first ${MAX_IMAGES} new results are attached; ${more} more are only linked.`)
+      if (shown.length && ctx.comparison?.candidates && !still.length)
+        lines.push(
+          'Compare the previews against the brief. Use show with recommend:true and the best single card, and explain why. If none qualifies, say what missed and propose a change without rerunning.',
+        )
       if (shown.length && ctx.limits?.pictures?.remaining === 0)
         lines.push(
           'No new picture is authorized. A revision can be suggested in the reply without changing the card or starting another run.',

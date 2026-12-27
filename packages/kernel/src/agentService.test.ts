@@ -553,6 +553,36 @@ describe('AgentService', () => {
     expect(session.activity!.newest(1)[0]).toMatchObject({ outcome: 'failed', reason: result.message })
   })
 
+  it('identifies the first wait and a changed request without showing either prompt to observers', async () => {
+    const started = Promise.withResolvers<void>()
+    const done = Promise.withResolvers<void>()
+    const { agent, receipt } = await setup({
+      models: fauxAgentModels([
+        async () => {
+          started.resolve()
+          await done.promise
+          return fauxAssistantMessage('收到')
+        },
+        fauxAssistantMessage('好'),
+      ]),
+    })
+    const { turn } = await agent.prompt('用本机画一张插画，private-name')
+    try {
+      await started.promise
+      const active = (await agent.state(OWNER)).running[0]!
+      expect(active.status).toMatch(/等待模型响应.*图片任务.*本机/s)
+      expect(active.status).not.toContain('private')
+      expect(active.waitingSince).toBeTypeOf('number')
+      await agent.prompt('只检查算力，private-host')
+      const next = (await agent.state(OWNER)).running[0]!
+      expect(next.status).toMatch(/已收到补充.*只检查/s)
+      expect(next.status).not.toContain('private')
+    } finally {
+      done.resolve()
+    }
+    await receipt(turn)
+  })
+
   it('shows the active remote check, then the actionable finding, without exposing a tool query', async () => {
     const checking = Promise.withResolvers<void>()
     const checked = Promise.withResolvers<void>()
@@ -587,6 +617,7 @@ describe('AgentService', () => {
       await checking.promise
       const active = (await agent.state(OWNER)).running[0]!
       expect(active.status).toMatch(/检查生成算力.*图片.*远程/)
+      expect(active.waitingSince).toBeUndefined()
       expect(active.status).not.toContain('/private')
       checked.resolve()
       await thinking.promise
@@ -772,7 +803,7 @@ describe('AgentService', () => {
       name: 'prepare_compute',
       input: z.object({ machine: z.string(), model: z.string(), capability: z.string(), waitForHash: z.boolean().default(false) }),
       async run({ waitForHash }, { limits }) {
-        checks.push({ ...limits, waitForHash })
+        checks.push({ compute: limits?.compute, downloadLimit: limits?.downloadLimit, waitForHash })
         return { text: '模型正在索引' }
       },
     })

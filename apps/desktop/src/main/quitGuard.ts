@@ -193,15 +193,21 @@ export async function mayQuit(deps: QuitDeps): Promise<boolean> {
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
   const ended = await d.generating().catch(cannotSay<Ended>(d, 'the tasks', { runs: 0, billed: false }))
   if (ended.runs > 0 && !(await d.confirm(generatingDialog(ended)))) return false
-  const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)
+  const connected: MachineInfo[] = []
+  const offline: string[] = []
+  for (const m of await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))) {
+    if (!staysBilling(m)) continue
+    if (m.state.state === 'connected') connected.push(m)
+    else offline.push(m.name)
+  }
   // Nothing is done before both are answered, as 取消 to the second is to leave everything as it was.
-  const machines = staying.length ? await askMachines(d, staying) : 'quit'
+  const machines = connected.length || offline.length ? await askMachines(d, connected, offline) : 'quit'
   if (machines === 'cancel') return false
   // Read only now, as a task can begin while the person is asked about the machines.
   const colab = await askColab(d, await colabLeft(d), '退出')
   if (!colab) return false
   const [off, goes] = await Promise.all([
-    failure('远程机器关机失败', machines === 'shutdown' ? staying.map((m) => d.shutdown(m.id)) : []),
+    failure('远程机器关机失败', machines === 'shutdown' ? connected.map((m) => d.shutdown(m.id)) : []),
     giveBack(d, colab, '退出'),
   ])
   // The person wanted them off; quitting now would leave them billing with nobody told.
@@ -250,10 +256,28 @@ const failure = (what: string, work: Promise<void>[]) =>
   )
 
 /** What to do with the machines that would go on billing, asked again before servers in use are shut down. */
-async function askMachines(d: QuitDeps, staying: MachineInfo[]): Promise<QuitAnswer> {
-  const answer = await d.ask(quitDialog(`${staying.map((m) => m.name).join('、')} 仍开着并在计费，关闭应用后它不会自己关机`))
+async function askMachines(d: QuitDeps, connected: MachineInfo[], offline: string[]): Promise<QuitAnswer> {
+  const unknown = offline.length ? `${offline.join('、')} 未连接，可能仍在计费。请到服务商处核实；已停机可在「引擎与平台」中确认。` : ''
+  if (!connected.length) {
+    const title = '无法确认机器是否已停止计费'
+    const quit = await d.confirm({
+      type: 'warning',
+      title,
+      message: title,
+      detail: unknown,
+      buttons: ['取消', '仍然退出'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    return quit ? 'quit' : 'cancel'
+  }
+  const running = `${connected.map((m) => m.name).join('、')} 仍开着并在计费，关闭应用后它不会自己关机`
+  const question = quitDialog(unknown ? `${running}\n${unknown}` : running)
+  if (unknown) question.buttons = ['仅关闭已连接的机器并退出', '仍然退出', '取消']
+  const answer = await d.ask(question)
   if (answer !== 'shutdown') return answer
-  const used = (await Promise.all(staying.map((m) => inUse(d, m)))).filter((said) => said !== null)
+  const used = (await Promise.all(connected.map((m) => inUse(d, m)))).filter((said) => said !== null)
   return used.length && !(await d.confirm(busyDialog(`${used.join('\n')}\n关机后，他们没做完的工作会中断`))) ? 'cancel' : answer
 }
 

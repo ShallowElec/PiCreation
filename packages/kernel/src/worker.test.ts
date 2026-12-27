@@ -811,7 +811,7 @@ async function pathsWorker(
         library: engine && {
           state: () => ({ items: [] }), onChange: () => () => {},
           async refresh() {
-            models = [initial, JSON.parse(await readFile(engine, 'utf8'))]
+            models = [initial, ...JSON.parse(await readFile(engine, 'utf8'))]
             for (const f of listeners) f()
           },
         },
@@ -869,18 +869,22 @@ it('refreshes a template-only remote engine on the first preflight and offers it
       expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ ready: true, modelCount: 1, library: { items: [] } }),
     )
     expect((await offered()).backends.find((b) => b.id === id)?.unindexed).toBeUndefined()
-    await writeFile(engine, JSON.stringify({ id: `private/${fileName}`, name: 'a', fileName, tiers: ['standard'] }))
+    const grade = { id: 'template:grade', name: '色彩调整蓝图展示', tiers: [], opensInEngine: true, takes: [] }
+    await writeFile(engine, JSON.stringify([grade, { id: `private/${fileName}`, name: 'a', fileName, tiers: ['standard'] }]))
     const call = async (name: string, args: object) => {
       const { body } = await modern({ fetch: local.mcp }, agent([...ROLES.owner]), 'tools/call', { name, arguments: args })
       return (body.result?.['content'] as { text: string }[])[0]!.text
     }
-    const inspect = (model: string, task?: string) => call('prepare_compute', { machine: machine.id, capability: 'image', model, task })
+    const inspect = (model?: string, task?: string) => call('prepare_compute', { machine: machine.id, capability: 'image', model, task })
+    const discovered = JSON.parse(await inspect())
+    expect(discovered.ready).toEqual([])
+    expect(discovered.blockers[0]).toMatch(/模板.*未索引/)
     expect(JSON.parse(await inspect(fileName))).toMatchObject({
       ready: [],
       blockers: [expect.stringMatching(/模板.*1 个文件.*未索引/)],
       guidance: expect.stringContaining('Worker 的模型库'),
     })
-    expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ unindexed: 1, modelCount: 1 })
+    expect((await offered()).backends.find((b) => b.id === id)).toMatchObject({ unindexed: 1, modelCount: 2 })
     const bytes = weights('late arrival')
     const hash = createHash('sha256').update(bytes).digest('hex')
     // Hold publication of the hash, not the scan or the engine's reply. Preflight must not wait for a multi-GB file.
@@ -922,13 +926,17 @@ it('refreshes a template-only remote engine on the first preflight and offers it
     expect(JSON.parse(result)).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}` }] })
     await vi.waitFor(async () => {
       const info = await offered()
-      expect(info.models.filter((m) => m.backend === id && !m.lacking?.length)).toMatchObject([{ id: `sha256:${hash}`, sha256: hash }])
+      expect(info.models.filter((m) => m.backend === id && !m.lacking?.length)).toMatchObject([
+        { name: grade.name, takes: [] },
+        { id: `sha256:${hash}`, sha256: hash },
+      ])
       expect(info.backends.find((b) => b.id === id)?.unindexed).toBeUndefined()
       expect(JSON.stringify(info)).not.toMatch(/private\/a\.safetensors|custom-library-/)
     })
     expect(JSON.parse(await inspect(fileName, task))).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}` }] })
     expect(JSON.parse(await inspect('a.gguf', task))).toMatchObject({ ready: [] })
     expect(await call('find_models', { text: fileName, ready: true })).toContain(`sha256:${hash}`)
+    expect(JSON.parse(await inspect())).toMatchObject({ ready: [{ runsOn: id, model: `sha256:${hash}`, fromText: true }] })
   } finally {
     publish.resolve()
     fs.writeFile = undefined

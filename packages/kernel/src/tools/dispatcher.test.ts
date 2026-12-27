@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { Activity } from '../activity'
 import { appCommands } from '../commands'
 import { OVER_MS } from '../live'
-import { questionsIn } from '../fixtures/decided'
+import { questionsIn, replying } from '../fixtures/decided'
 import { Grants } from '../permissions'
 import type { Session } from '../session'
 import type { AskAnswer } from '../shared/ask'
@@ -340,6 +340,20 @@ describe('Dispatcher', () => {
     expect(await call('dub', { item: 'p1' })).toEqual({ text: 'dubbed' })
     expect([asked, waited.map((q) => q.lines.map((line) => line.title))]).toEqual([[], [['生成配音']]])
     expect(session.bus.document.nodes[a]?.position.x).toBe(90)
+  })
+
+  it('starts a paid batch once when two copies of the approved call arrive together, without putting up a second question', async () => {
+    const { dispatcher, stop, a, b, started } = await setup()
+    const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: stop.signal, progress: () => undefined }
+    const run = (...items: string[]) => dispatcher.call('make', { items }, caller, { audience: 'builtin', tier: 'run' })
+    await run('p1', 'p2')
+    const [question] = session.questions!.pending()
+    expect(question?.lines).toMatchObject([{ cost: [usd(1)], objects: [{ id: a }, { id: b }] }])
+    expect(started).toEqual([])
+    await session.questions!.answer(question!.id, replying(question!.lines, true), { account: question!.account, admin: true })
+    await Promise.all([run('p1', 'p2'), run('p2', 'p1')])
+    expect(started.map(({ nodes }) => nodes)).toEqual([[a, b]])
+    expect(session.questions!.pending()).toEqual([])
   })
 
   it('has the activity say that a run was within the allowance of its agent, as nobody was asked', async () => {
