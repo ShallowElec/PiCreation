@@ -118,6 +118,22 @@ describe('createAgentModels', () => {
     ])
   })
 
+  it('gives a saved evaluation login only to its accepted provider, not another entry on the same pi provider', async () => {
+    const login = {
+      provider: chatgpt.id,
+      piProvider: chatgpt.piProvider,
+      deviceId: 'evaluation-device',
+      credential: JSON.stringify({ type: 'oauth', access: 'a', refresh: 'r', expires: Date.now() + 3_600_000 }),
+    }
+    const secrets = { ...memoryStore(), evaluation: { provider: chatgpt.id, read: () => login, save: vi.fn() } }
+    const other = { ...chatgpt, id: 'other' }
+    const status = async (providers: LoginProvider[]) => (await createAgentModels({ providers, secrets }).status())[0]?.loggedIn
+    expect(await status([chatgpt])).toBe('oauth')
+    expect(await status([other, chatgpt])).toBeNull()
+    expect(await status([{ ...chatgpt, auth: ['api_key'] }])).toBeNull()
+    expect(await status([{ ...chatgpt, piProvider: 'openrouter' }])).toBeNull()
+  })
+
   it('tells each provider’s billing from its own data', async () => {
     const models = createAgentModels({ providers: [anthropic, chatgpt], secrets: memoryStore() })
     expect([await models.billing('anthropic'), await models.billing('chatgpt')]).toEqual(['metered', 'plan'])

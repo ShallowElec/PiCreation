@@ -31,7 +31,12 @@ export function useFollow({
   useEffect(() => {
     if (following === null) return
     const release = () => store.set({ following: null })
-    if (over) return release()
+    if (over) {
+      // The live list can drop the turn before its receipt arrives. Keep following our own request through that gap.
+      if (store.state.following === following && store.state.agentPrompts[0]?.turn === following)
+        return store.set({ following: null, followPrompt: { turn: following } })
+      return release()
+    }
     const kinds = ['pointerdown', 'wheel', 'keydown'] as const
     for (const kind of kinds) window.addEventListener(kind, release, { capture: true, passive: true })
     return () => {

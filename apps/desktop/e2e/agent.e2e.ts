@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { answered, answerWith, launch, makePicture, openSample, stillCamera, test, unfoldPlaces } from './app'
+import { answered, answerWith, launch, makePicture, openSample, stillCamera, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
@@ -8,8 +8,8 @@ const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 const markOf = (window: Page, how = '本轮结束') => window.getByRole('button', { name: `任务结果：Agent ${how}` })
 
 /** Starts the app with the agent's line open, and gives the ways to speak to it and to see what it asks. */
-async function beside() {
-  const app = await launch(undefined, FAKE_AGENT)
+async function beside(env: Record<string, string> = {}) {
+  const app = await launch(undefined, { ...FAKE_AGENT, ...env })
   const window = await app.firstWindow()
   await window.locator('.canvas').waitFor()
   await window.keyboard.press('/')
@@ -81,29 +81,110 @@ test('a film check leaves the real delivery blocker in view and continuing edits
   }
 })
 
-test('Auto keeps all candidates on the canvas and shows the recommendation from their previews', async () => {
-  const { app, window, call } = await beside()
+const CANDIDATES: [string, object][] = [
+  [
+    'create_pictures',
+    { pictures: [{ name: '临海', prompt: '灯塔与海湾', width: 512, height: 512 }], alternatives: ['从船上看灯塔', '落日中的港口'] },
+  ],
+  ['generate', { items: ['p1', 'p2', 'p3'] }],
+  ['wait_for_run', { runs: ['r1', 'r2', 'r3'] }],
+]
+
+test('the first running picture stays clear of the dock, even when folded, while its alternatives queue', async () => {
+  // As in the queue tests, keep the first run in flight until the person stops it.
+  const { app, window, call } = await beside({ PICREATION_MOCK_STEP_MS: '60000' })
   try {
-    await call(
-      [
-        'create_pictures',
-        { pictures: [{ name: '临海', prompt: '灯塔与海湾', width: 512, height: 512 }], alternatives: ['从船上看灯塔', '落日中的港口'] },
-      ],
-      ['generate', { items: ['p1', 'p2', 'p3'] }],
-      ['wait_for_run', { runs: ['r1', 'r2', 'r3'] }],
-      ['show', { items: ['p2'], recommend: true }],
-    )
-    await expect(window.locator('.node')).toHaveCount(3)
-    const sheet = window.getByRole('complementary', { name: '任务结果' })
-    await expect(markOf(window)).toBeVisible()
-    if (!(await sheet.isVisible())) await markOf(window).click()
-    await expect(sheet).toContainText('推荐「临海 · 2」')
-    const changes = sheet.getByRole('list', { name: '改了什么' })
-    for (const name of ['临海 · 1', '临海 · 2', '临海 · 3']) await expect(changes).toContainText(name)
+    await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows()[0]!
+      main.setMinimumSize(360, 600)
+      main.setContentSize(1080, 740)
+    })
+    await window.waitForFunction(() => innerWidth === 1080)
+    await call(...CANDIDATES)
+    const first = window.locator('.node', { hasText: '临海 · 1' })
+    const clear = async () => {
+      await stillCamera(window)
+      return first.locator('.card2d-stack').evaluate((el) => {
+        const card = el.getBoundingClientRect()
+        const dock = document.querySelector('.agent-dock')?.getBoundingClientRect()
+        return !!dock && card.left >= 56 && card.top >= 48 && card.right <= innerWidth && card.bottom < dock.top
+      })
+    }
+    const prompt = window.locator('[data-agent-progress="prompt"]')
+    await expect(prompt).toContainText('已完成 0/3 · 剩余 3 张')
+    await expect(prompt).toContainText('正在生成 · 临海 · 1')
+    await expect(first.locator('.card2d-state.running')).toBeVisible()
+    await expect.poll(clear).toBe(true)
+    await window.screenshot({ path: test.info().outputPath('running.png') })
+
+    await window.getByRole('textbox', { name: '让 Agent 做' }).press('Escape')
+    const glance = window.locator('[data-agent-progress="glance"]')
+    await expect(glance).toContainText('已完成 0/3 · 剩余 3 张')
+    await expect(glance).toContainText('正在生成 · 临海 · 1')
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(480, 740))
+    await window.waitForFunction(() => innerWidth === 480)
+    await expect(glance).toBeInViewport({ ratio: 1 })
+    await expect.poll(clear).toBe(true)
+    await window.screenshot({ path: test.info().outputPath('running-folded.png') })
+    await window.getByRole('button', { name: '停止「Agent」' }).click()
+    await expect(markOf(window, '已停止')).toBeVisible()
   } finally {
     await app.close()
   }
 })
+
+for (const pick of [1, 2, 3]) {
+  test(`Auto keeps all candidates on the canvas and shows the recommendation from their previews: ${pick}`, async () => {
+    const { app, window, call } = await beside()
+    try {
+      // The receipt would cover part of a card centred in the whole window.
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1080, 820))
+      await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1080)
+      await call(...CANDIDATES, ['show', { items: [`p${pick}`], recommend: true }])
+      const cards = window.locator('.node')
+      await expect(cards).toHaveCount(3)
+      const name = `临海 · ${pick}`
+      const chosen = cards.filter({ hasText: name })
+      const sheet = window.getByRole('complementary', { name: '任务结果' })
+      await expect(markOf(window)).toBeVisible(TWO_RUNS)
+      await expect(chosen.getByText('推荐', { exact: true })).toBeVisible()
+      await expect(cards.getByText('推荐', { exact: true })).toHaveCount(1)
+      await expect(cards.getByRole('img', { name: '喜欢' })).toHaveCount(0)
+      await stillCamera(window)
+      await expect(chosen).toBeInViewport({ ratio: 1 })
+      const redundant = window.locator('.toasts p', { hasText: '推荐候选图' })
+      await expect(redundant).toHaveCount(0)
+      await window.screenshot({ path: test.info().outputPath('chosen.png') })
+      if (!(await sheet.isVisible())) await markOf(window).click()
+      await expect(sheet).toContainText(`推荐「${name}」`)
+      const changes = sheet.getByRole('list', { name: '改了什么' })
+      for (const title of ['临海 · 1', '临海 · 2', '临海 · 3']) await expect(changes).toContainText(title)
+      const besideSheet = async () => {
+        await stillCamera(window)
+        const card = await chosen.boundingBox()
+        const pane = await sheet.boundingBox()
+        if (!card || !pane) throw new Error('missing recommendation or receipt')
+        return card.x >= 56 && card.y >= 48 && card.x + card.width < pane.x && card.y + card.height < pane.y + pane.height
+      }
+      await expect.poll(besideSheet).toBe(true)
+      await expect(redundant).toHaveCount(0)
+      await window.screenshot({ path: test.info().outputPath('receipt.png') })
+
+      // Move the winner behind the sheet. The recommendation, not just its name, must get us back.
+      await window.mouse.move(120, 450)
+      await window.mouse.down({ button: 'right' })
+      await window.mouse.move(570, 450, { steps: 5 })
+      await window.mouse.up({ button: 'right' })
+      await expect.poll(besideSheet).toBe(false)
+      await sheet.getByRole('button', { name: `查看推荐「${name}」` }).click()
+      await expect(chosen).toHaveClass(/\bselected\b/)
+      await expect.poll(besideSheet).toBe(true)
+      await expect(chosen.getByText('推荐', { exact: true })).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  })
+}
 
 test('a finished model lookup stays legible while the agent considers the next step, even with its prompt folded', async () => {
   const { app, window, call } = await beside()

@@ -12,7 +12,7 @@ import { shownWith } from '../said'
 import type { BackendModel, BackendSummary, EnvInfo, GpuState } from '../shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '../shared/calls/machines'
 import { canMake, canMakeFromText, inputIssue, placeOf } from '../shared/image'
-import { costsNothing } from '../shared/models'
+import { costsNothing, entryFor, MODEL_FORMATS, pathIn } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { sizeText } from '../shared/size'
 import { engineBuilds, engineState, envsOf, keyReason, localStart, notApproved, runsOn } from '../shared/standing'
@@ -30,16 +30,18 @@ const input = z.strictObject({
     .optional()
     .describe('text: prompt alone (image default); image: base picture or first frame; any: default for video or a named model.'),
   machine: z.string().min(1).optional().describe('local or an exact machine id from this tool. Never a host or login.'),
-  model: z.string().min(1).optional().describe('An exact model id or name to check.'),
+  model: z.string().min(1).optional().describe('Model id, name or checkpoint filename. Use an exact id to distinguish editions.'),
   waitForHash: z
     .boolean()
     .optional()
     .describe(
-      `For generation only: wait up to ${HASH_WAIT_S}s for SHA-256 verification. Requires exact remote machine, model and capability.`,
+      `Wait up to ${HASH_WAIT_S}s for SHA-256. Automatic for one local match. False: check now. True: specify machine, model and capability.`,
     ),
 })
 
 type WorkerIndex = Pick<Machine, 'refreshModels' | 'hashingModels' | 'catalogueChanged'>
+type OnBackend = (wake: () => void) => () => void
+export type ModelIndex = Pick<KernelParts['library'], 'list' | 'hashing'>
 
 interface Parts {
   backends: Pick<KernelParts['backends'], 'info'>
@@ -51,7 +53,7 @@ interface Parts {
   envs?: Pick<LocalCompute['envs'], 'list' | 'installProblem'>
   contributions: Pick<KernelParts['contributions'], 'list'>
   sites: Pick<KernelParts['sites'], 'sites'>
-  library: { dir: string }
+  library: ModelIndex & { dir: string }
   downloads(): Pick<ReturnType<KernelParts['downloads']>, 'downloads'>
 }
 
@@ -67,8 +69,9 @@ interface Setup {
 
 const cut = shownWith(() => [])
 const say = (text: string) => plain(cut(text), 100)
+export const modelName = ({ name }: BackendModel) => say(pathIn(name) ? name.split(/[\\/]/).at(-1)! : name)
 // An id must round-trip. Never disclose or return a shortened file path as a usable model id.
-const usable = (id: string) => id.length <= 240 && cut(id) === id && plain(id, 240) === id
+export const usable = (id: string) => id.length <= 240 && !id.startsWith('path:') && !pathIn(id) && cut(id) === id && plain(id, 240) === id
 const gpu = ({ index, name, totalBytes, usedBytes, unified }: GpuState['devices'][number] & { unified?: boolean }) => ({
   index,
   name: say(name),
@@ -79,6 +82,68 @@ const gpu = ({ index, name, totalBytes, usedBytes, unified }: GpuState['devices'
 const unknownSize = '无法确认完整下载大小，已按下载限制暂停，请确认下载额度或改用大小已知的模型'
 const over = (bytes: number, limit: number) => `需要下载 ${sizeText(bytes)}，超过剩余的 ${limit ? sizeText(limit) : '0 B'} 限额`
 const installed = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
+
+// Only a trailing build designation may be omitted. A variant, version or explicitly requested precision must match.
+const BUILD = /^(?:(?:int[48]|bf16|fp(?:8|16|32)|nvfp4|nf4|q[2-8] (?:[01]|k(?: [sml])?))(?: (?:convrot|scaled|e4m3fn|e5m2))?|convrot)$/
+const slug = (text: string) =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_\p{Pd}]+/gu, ' ')
+const extension = (name: string) => {
+  const dot = name.lastIndexOf('.')
+  const suffix = dot > 0 ? name.slice(dot).toLowerCase() : ''
+  return Object.hasOwn(MODEL_FORMATS, suffix) ? suffix : ''
+}
+
+/** Resolve within the requested location, before filtering out unavailable offers: a blocked exact id must not pick a lookalike. */
+export function matchingModels(models: BackendModel[], text: string) {
+  const words = slug(text)
+  const matches: BackendModel[] = []
+  if (!words || pathIn(text) || text.startsWith('path:')) return { matches, partial: false }
+  const suffix = extension(words)
+  const wanted = words.slice(0, words.length - suffix.length)
+  const rank = (name: string) => {
+    if (name === text) return 4
+    const key = slug(name)
+    const ext = extension(key)
+    if (suffix && suffix !== ext) return 0
+    const stem = key.slice(0, key.length - ext.length)
+    if (stem === wanted) return 3
+    if (stem.startsWith(`${wanted} `) && BUILD.test(stem.slice(wanted.length + 1))) return 2
+    return key.includes(words) ? 1 : 0
+  }
+  let best = 1
+  for (const m of models) {
+    const file = m.fileSuffix ? m.name + m.fileSuffix : (m.fileName ?? m.file)?.split(/[\\/]/).at(-1)
+    const id = usable(m.id) ? (m.id === text ? 5 : rank(m.id)) : 0
+    const score = Math.max(id, rank(pathIn(m.name) ? modelName(m) : m.name), file ? rank(file) : 0)
+    if (score < best) continue
+    if (score > best) matches.length = 0
+    best = score
+    matches.push(m)
+  }
+  return { matches, partial: best === 1 && matches.length > 0 }
+}
+
+export function localIndexIssue(library: ModelIndex, model: BackendModel) {
+  const entry = library.list().find((e) => e.id === model.id)
+  return entry && library.hashing(entry)
+    ? { verifying: true, reason: '本机引擎已找到模型，模型库正在校验 SHA-256', next: '等待校验完成，无需重新下载或切换运行位置。' }
+    : { verifying: false, reason: '本机引擎已找到模型，模型库尚未取得 SHA-256', next: '请检查模型文件是否完整、可读，并在模型库重新扫描。' }
+}
+
+/** A deadline, not a polling interval. Both the local and worker catalogues publish when the id changes. */
+async function waitForHash(signal: AbortSignal, wait: (end: AbortSignal) => Promise<void>) {
+  const timeout = new AbortController()
+  const timer = setTimeout(() => timeout.abort(), HASH_WAIT_S * 1000)
+  try {
+    await wait(AbortSignal.any([signal, timeout.signal]))
+    return timeout.signal.aborted
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 /** What the installer would reject, before recommending a gigabyte-scale environment. */
 async function envProblem(parts: Parts, env: EnvInfo, devices: readonly GpuDevice[]) {
@@ -215,20 +280,21 @@ function librarySetup(b: BackendSummary, envs: EnvInfo[], capability: Output, mo
   }
 }
 
-async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolContext, signal: AbortSignal): Promise<ToolResult> {
-  const exact =
-    query.machine?.trim() &&
-    query.machine !== 'local' &&
-    query.machine !== SERVER_MACHINE &&
-    query.capability &&
-    query.model?.trim() &&
-    usable(query.model)
-  if (query.waitForHash && !exact)
-    throw new KernelError('invalid', 'waitForHash 需要指定远程机器 machine、模型 model 和生成类型 capability')
+async function prepare(
+  parts: Parts,
+  query: z.infer<typeof input>,
+  ctx: ToolContext,
+  signal: AbortSignal,
+  onBackend: OnBackend,
+): Promise<ToolResult> {
+  const exact = query.machine?.trim() && query.machine !== SERVER_MACHINE && query.capability && query.model?.trim() && usable(query.model)
+  if (query.waitForHash && !exact) throw new KernelError('invalid', 'waitForHash 需要指定机器 machine、模型 model 和生成类型 capability')
+  if (query.model && (pathIn(query.model) || query.model.startsWith('path:')))
+    throw new KernelError('invalid', '请使用模型编号或文件名，不要传入本机路径')
   const target = ctx.compute ?? 'owned'
   const check = () => {
     ctx.signal.throwIfAborted()
-    if (signal.aborted) throw new KernelError('unavailable', '项目已关闭，已停止检查远程模型')
+    if (signal.aborted) throw new KernelError('unavailable', '项目已关闭，已停止检查模型')
     const now = ctx.compute ?? 'owned'
     if (target !== now) throw computeRefusal(now)
   }
@@ -241,12 +307,24 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
   const envs = local ? (parts.envs?.list() ?? []) : []
   const requested = query.capability ? [query.capability] : outputs
   const sourceFor = (output: Output): Source => query.source ?? (output === 'image' && !query.model ? 'text' : 'any')
-  const selected = (m: { id: string; name: string; fileSuffix?: string }) =>
-    !query.model || m.id === query.model || m.name === query.model || (m.fileSuffix !== undefined && m.name + m.fileSuffix === query.model)
+  // A search alias is not authorization to set up a different library item.
+  const requestedItem = (m: { id: string; name: string }) => !query.model || m.id === query.model || m.name === query.model
   const inspect = () => {
     const machines = enabled ? parts.machines.list().filter((m) => !query.machine || m.id === query.machine) : []
     const info = parts.backends.info(ctx.account ?? OWNER)
-    const here = info.backends.filter((b) => matchesCompute(b, target) && (!query.machine || (b.machine ?? 'local') === query.machine))
+    const here = info.backends.filter(
+      (b) => matchesCompute(b, target) && (!query.machine || (!b.cloud && (b.machine ?? 'local') === query.machine)),
+    )
+    const search = query.model
+      ? matchingModels(
+          info.models.filter((m) => here.some((b) => b.id === m.backend)),
+          query.model,
+        )
+      : undefined
+    const named = search?.partial ? undefined : search?.matches
+    const ambiguous = named?.some((m) => m.id !== named[0]!.id) ? named : undefined
+    const selected = (m: BackendModel) => !search || (!search.partial && search.matches.includes(m))
+    const indexing: BackendModel[] = []
     const problems = new Map(here.map((b) => [b, admin ? available(parts, b, machines) : undefined]))
     const runnable = computeModels(info, target)
     const priority = (m: BackendModel) => {
@@ -258,12 +336,16 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       const list = []
       for (const m of runnable) {
         const b = here.find((b) => b.id === m.backend)
-        if (!b || problems.get(b) || !selected(m) || !supports(m, capability, sourceFor(capability)) || !usable(m.id)) continue
+        if (!b || problems.get(b) || !selected(m) || !supports(m, capability, sourceFor(capability))) continue
+        if (!usable(m.id)) {
+          if (!b.machine && !b.cloud && m.id.startsWith('path:') && !indexing.includes(m)) indexing.push(m)
+          continue
+        }
         list.push({
           capability,
           model: m.id,
           runsOn: b.id,
-          name: say(m.name),
+          name: modelName(m),
           fromText: canMakeFromText(m, capability),
           mayCost: !costsNothing(b, m),
           ...(placeOf(info, m.id) !== b.id && { select: { lines: [{ id: 'runOn', args: [m.id, b.id], once: `place:${b.id}:${m.id}` }] } }),
@@ -272,9 +354,76 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       }
       return list
     })
-    return { info, machines, here, problems, ready, missing: requested.filter((kind) => !ready.some((m) => m.capability === kind)) }
+    const missing = requested.filter((kind) => !ready.some((m) => m.capability === kind))
+    return { info, machines, here, problems, search, selected, ambiguous, indexing, ready, missing }
   }
   let current = inspect()
+  const hold = (models: BackendModel[], { reason, next }: { reason: string; next: string }): ToolResult => {
+    check()
+    const first = models.length === 1 ? models[0] : undefined
+    const choices = models.slice(0, 8).map((m) => {
+      const backend = current.here.find((b) => b.id === m.backend)
+      return {
+        name: modelName(m),
+        runsOn: m.backend,
+        ...(backend && { mayCost: !costsNothing(backend, m) }),
+        ...(usable(m.id) && { model: m.id }),
+      }
+    })
+    return {
+      text: JSON.stringify({
+        target,
+        ready: [],
+        missing: requested,
+        blockers: [reason],
+        guidance: next,
+        choices,
+        downloadLimit: ctx.downloadLimit,
+      }),
+      inspection: { model: first && modelName(first), location: first && current.here.find((b) => b.id === first.backend)?.name },
+      computeReport: { ready: false, reason, next },
+    }
+  }
+  const clarify = { reason: '匹配到多个模型版本，尚未选择', next: '请核对版本，用准确的模型编号重新检查。' }
+  if (current.ambiguous) return hold(current.ambiguous, clarify)
+  const pending = current.indexing[0]
+  if (pending && !current.ready.length) {
+    const issue = localIndexIssue(parts.library, pending)
+    if (!issue.verifying || !local || query.waitForHash === false || !query.capability || current.indexing.length !== 1)
+      return hold(current.indexing, issue)
+    ctx.progress(`等待本机模型 SHA-256 校验 · ${modelName(pending)}`)
+    const expired = await waitForHash(signal, async (end) => {
+      let changed = Promise.withResolvers<void>()
+      const wake = () => changed.resolve()
+      const off = onBackend(wake)
+      end.addEventListener('abort', wake, { once: true })
+      try {
+        // Subscribe before re-reading. Another file finishing does not make this id usable.
+        while (!end.aborted) {
+          check()
+          current = inspect()
+          if (current.ambiguous || !current.indexing.some((m) => m.id === pending.id && m.backend === pending.backend)) break
+          if (!localIndexIssue(parts.library, pending).verifying) break
+          await changed.promise
+          changed = Promise.withResolvers<void>()
+        }
+      } finally {
+        off()
+        end.removeEventListener('abort', wake)
+      }
+    })
+    check()
+    if (expired) return hold([pending], { reason: '等待本机模型 SHA-256 校验超时', next: issue.next })
+    if (current.ambiguous) return hold(current.ambiguous, clarify)
+    // Follow the same file and engine, never another offer that acquired the same name during verification.
+    const entry = entryFor(parts.library.list(), pending.id.slice('path:'.length))
+    current.ready = current.ready.filter((m) => entry?.sha256 && m.model === entry.id && m.runsOn === pending.backend)
+    if (!current.ready.length)
+      return hold([pending], {
+        reason: '本机模型校验后未能确认原文件和运行位置',
+        next: '请确认模型文件完整、可读，并重新核对本机引擎的模型目录。',
+      })
+  }
   const awaitingHash = new Set<string>()
   let timedOut = false
   if (!parts.gateway && ctx.turn) {
@@ -315,29 +464,27 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
         worker
           .hashingModels(query.model, query.capability)
           .filter((id) => current.here.some((b) => b.id === id && b.unindexed && !current.problems.get(b)))
-      let pending = verifying()
-      if (query.waitForHash && current.missing.length && pending.length) {
-        const timeout = new AbortController()
-        const timer = setTimeout(() => timeout.abort(), HASH_WAIT_S * 1000)
-        const end = AbortSignal.any([signal, timeout.signal])
-        try {
-          ctx.progress('等待 Worker 完成模型 SHA-256 校验')
+      let enginesPending = verifying()
+      if (query.waitForHash && current.missing.length && enginesPending.length) {
+        ctx.progress('等待 Worker 完成模型 SHA-256 校验')
+        const expired = await waitForHash(signal, async (end) => {
           // Re-read after each publication: a different file may have finished, or this one may have disappeared.
-          while (!end.aborted && current.missing.length && pending.length) {
+          while (!end.aborted && current.missing.length && enginesPending.length && !current.ambiguous) {
             await worker.catalogueChanged(end)
             check()
             current = inspect()
-            pending = verifying()
+            enginesPending = verifying()
           }
-          timedOut = timeout.signal.aborted && !!current.missing.length && !!pending.length
-        } finally {
-          clearTimeout(timer)
-        }
+        })
+        timedOut = expired && !!current.missing.length && !!enginesPending.length
       }
-      for (const id of pending) awaitingHash.add(id)
+      if (current.ambiguous) return hold(current.ambiguous, clarify)
+      for (const id of enginesPending) awaitingHash.add(id)
     }
   }
-  const { info, machines, here, problems, ready, missing } = current
+  const { info, machines, here, problems, search, selected, ready, missing } = current
+  if (search?.partial && !awaitingHash.size)
+    return hold(search.matches, { reason: '只找到名称部分匹配的模型，尚未选择', next: '请核对完整型号，用准确的模型编号重新检查。' })
   const canWait = exact && missing.length > 0 && awaitingHash.size > 0
   const textImage = missing.includes('image') && sourceFor('image') === 'text'
   const relevant = (m: BackendModel) =>
@@ -349,16 +496,20 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
   if (missing.length && remote && !machines.length && (!local || query.machine)) {
     if (!enabled && !query.machine) {
       reject('远程机器功能已关闭，启用时可能连接按时计费的机器')
-      setups.push({
-        name: '启用远程机器',
-        bytes: 0,
-        lines: [{ id: 'savePreferences', args: [{ remoteMachines: true }], once: 'enable-machines' }],
-      })
+      if (!query.model)
+        setups.push({
+          name: '启用远程机器',
+          bytes: 0,
+          lines: [{ id: 'savePreferences', args: [{ remoteMachines: true }], once: 'enable-machines' }],
+        })
     } else reject(query.machine ? '没有这台远程机器，请核对机器编号' : '没有已配置的远程机器，需由本人核对主机指纹并添加机器')
   }
   if (missing.length && admin && !canWait) {
     if (info.starting && !here.length) reject('引擎插件正在启动，尚未收到模型目录')
     for (const b of here) {
+      const listed = info.models.filter((m) => m.backend === b.id && selected(m))
+      if (search && !listed.length && (search.matches.length || !b.library?.items.some((i) => i.kind === 'model' && requestedItem(i))))
+        continue
       const problem = problems.get(b)
       if (problem) {
         reject(`${b.name}：${problem}`)
@@ -371,7 +522,6 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
         reject(`${b.name}：${state === 'installing' ? '正在安装，请等待已有任务' : '正在启动'}`)
         continue
       }
-      const listed = info.models.filter((m) => m.backend === b.id && selected(m))
       for (const m of listed) {
         if (blockers.size >= 5) break
         if (!relevant(m)) continue
@@ -384,7 +534,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
         const found = listed.some((m) => !m.unfit && !m.approval && !m.lacking?.length && supports(m, capability, source))
         const candidates = found
           ? [undefined]
-          : b.library?.items.filter((i) => selected(i) && offers(i, capability, source, start?.model, listed))
+          : b.library?.items.filter((i) => requestedItem(i) && offers(i, capability, source, start?.model, listed))
         if (!candidates?.length) continue
         const env = own.find((e) => e.state !== 'ready')
         const why = env && (await envProblem(parts, env, devices))
@@ -406,7 +556,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       const plans = parts.contributions.list('starterPlans', { enabled: true })
       for (const { plugin, id, data } of plans) {
         const key = `${plugin}/${id}`
-        if (!selected({ id: key, name: data.name })) continue
+        if (!requestedItem({ id: key, name: data.name })) continue
         const b = here.find((b) => b.plugin === plugin && b.id === data.backend)
         const env = b && envs.find((e) => e.id === data.env && runsOn(e.plugin, e.backend, b))
         if (!b || problems.get(b) || !env || b.starting) continue
@@ -450,6 +600,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
     }
     for (const m of machines) {
       if (m.state.state !== 'disconnected' || m.id === SERVER_MACHINE) continue
+      if (query.model && !query.machine) continue
       if (target !== 'remote' && !query.machine && !here.some((b) => b.machine === m.id)) continue
       setups.push({
         name: `连接${m.billed ? '按时计费的' : ''}远程机器「${say(m.name)}」`,
@@ -495,7 +646,11 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
           textImage,
         )
       : undefined
-  const unavailable = textImage ? '没有可用的文生图模型或兼容的引擎插件' : `没有可用的${needs}模型或兼容的引擎插件`
+  const unavailable = query.model
+    ? `在指定位置未找到符合要求的${textImage ? '文生图' : needs}模型，请核对模型名称或编号`
+    : textImage
+      ? '没有可用的文生图模型或兼容的引擎插件'
+      : `没有可用的${needs}模型或兼容的引擎插件`
   const reason = timedOut
     ? '等待 Worker 完成模型 SHA-256 校验超时'
     : missing.length
@@ -532,7 +687,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       next: { lines: step.lines },
       verify: {
         tool: 'prepare_compute',
-        args: { capability: step.capability ?? query.capability, machine: query.machine, source: query.source },
+        args: { capability: step.capability ?? query.capability, machine: query.machine, source: query.source, model: query.model },
       },
     }),
   }
@@ -551,7 +706,7 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
   }
 }
 
-export function registerComputeTools(registry: ToolRegistry, parts: Parts): void {
+export function registerComputeTools(registry: ToolRegistry, parts: Parts, onBackend: OnBackend): void {
   registry.register({
     name: 'prepare_compute',
     title: '检查生成算力',
@@ -563,7 +718,7 @@ export function registerComputeTools(registry: ToolRegistry, parts: Parts): void
     effect: 'read',
     input,
     does: [],
-    run: (args, ctx) => ctx.session.alongside((ending) => prepare(parts, args, ctx, AbortSignal.any([ctx.signal, ending]))),
+    run: (args, ctx) => ctx.session.alongside((ending) => prepare(parts, args, ctx, AbortSignal.any([ctx.signal, ending]), onBackend)),
   })
 }
 

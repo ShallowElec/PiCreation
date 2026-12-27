@@ -738,9 +738,34 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   type NewPicture = z.infer<typeof createInput>['pictures'][number]
 
+  const promptKey = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+
   function pictureBatch({ pictures, alternatives }: z.infer<typeof createInput>, ctx: ToolContext): NewPicture[] {
-    if (!alternatives) return pictures
     const base = pictures[0]!
+    if (!alternatives) {
+      const { comparison } = ctx
+      const group = comparison?.candidates
+      if (ctx.mode !== 'auto' || !comparison || !group || !pictures.some((p) => p.variantOf && group.has(p.variantOf))) return pictures
+      if (ctx.limits?.pictures?.remaining === 0 || ctx.limits?.pictures?.fixedSeed || group.size >= MAX_IMAGES)
+        throw new KernelError('refused', 'Keep the current candidates. Recommend the closest one and explain the gap.')
+      if (comparison.pendingVariant && ctx.session.bus.document.nodes[comparison.pendingVariant])
+        throw new KernelError('refused', 'A revision is already pending. Keep the originals available for comparison.')
+      comparison.requirePreviews(ctx.session)
+      const source = base.variantOf && pictureOf(ctx, base.variantOf).recipe
+      const prompt = promptKey(base.prompt ?? '')
+      if (
+        pictures.length !== 1 ||
+        !source ||
+        (base.count ?? 1) !== 1 ||
+        base.runsOn ||
+        (base.model && base.model !== source.model) ||
+        (base.output && base.output !== 'image') ||
+        !prompt ||
+        [...group.keys()].some((id) => promptKey(pictureOf(ctx, id).recipe?.prompt ?? '') === prompt)
+      )
+        throw new KernelError('invalid', 'Refine one candidate with a revised prompt, keeping the same model and location.')
+      return [{ ...base, model: source.model, count: 1 }]
+    }
     if (
       ctx.mode !== 'auto' ||
       pictures.length !== 1 ||
@@ -758,7 +783,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     if (limit?.remaining !== undefined && limit.remaining < total)
       throw new KernelError('refused', `Nothing added: ${total} candidates exceed the remaining ${limit.remaining} images.`)
     const prompts = [base.prompt, ...alternatives]
-    if (new Set(prompts.map((s) => s.trim().replace(/\s+/g, ' ').toLowerCase())).size !== total)
+    if (new Set(prompts.map(promptKey)).size !== total)
       throw new KernelError('invalid', 'Nothing added: give a different prompt for each candidate.')
     const title = base.name?.trim() || nameFromPrompt(base.prompt)
     return prompts.map((prompt, i) => ({ ...base, prompt, name: `${title} · ${i + 1}`, count: 1 }))
@@ -988,10 +1013,17 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       })
       const said = [...instead, ...worded].join('')
       const location = await runOn(placed, ctx)
-      if (alternatives && ctx.comparison) ctx.comparison.candidates = ids
-      const batch = alternatives
-        ? ` Submit all candidates once: generate ${JSON.stringify({ items: ids.map((id) => handleOf(ctx, id)) })}.`
-        : ''
+      const original = wanted[0]?.variantOf
+      const group = ctx.comparison?.candidates
+      const refined = ctx.mode === 'auto' && original && group?.has(original)
+      if (alternatives && ctx.comparison) {
+        ctx.comparison.candidates = new Map(ids.map((id) => [id, 0]))
+        ctx.comparison.pendingVariant = undefined
+      } else if (refined && ctx.comparison) ctx.comparison.pendingVariant = ids[0]
+      const batch =
+        alternatives || refined
+          ? ` Submit only these new cards: generate ${JSON.stringify({ items: ids.map((id) => handleOf(ctx, id)) })}.`
+          : ''
       return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${location}${batch}` }
     },
   }
@@ -1735,7 +1767,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'show',
     title: '展示',
     description:
-      'Points the person to pictures, or with compare, to them side by side (2–4 pictures). Opens there only while they follow you; otherwise they get a hint.',
+      'Focus pictures, compare 2–4 side by side, or recommend one reviewed candidate with items:[its handle], recommend:true. Only followers move automatically.',
     effect: 'read',
     input: z.object({
       items: pictures,
@@ -1758,7 +1790,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         ctx,
         views,
         recommend ? '推荐候选图' : compare ? '对比图片' : '展示图片',
-        { kind: compare ? 'compare' : 'focus', nodes: items },
+        compare ? { kind: 'compare', nodes: items } : { kind: 'focus', nodes: items, ...(recommend && { recommend: true }) },
         false,
       )
       return { text: `Sent ${items.length} pictures to the person's page. They open only if the person follows you or presses the hint.` }

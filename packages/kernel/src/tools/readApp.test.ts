@@ -262,6 +262,7 @@ it.each(['note', 'image'])('remembers the first read of a %s by raw id before a 
   registerReadTools(registry, {
     views: { of: unused, active: unused },
     backends: unused,
+    library: { list: unused, hashing: unused },
     budget: unused,
     spend: { spent: unused },
     thumbnailAt: unused,

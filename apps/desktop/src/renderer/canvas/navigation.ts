@@ -169,7 +169,8 @@ export class Navigation {
     o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean; whole?: boolean } = {},
   ): void {
     const { viewport, insets } = this.#view
-    const right = clearOfPanel(viewport, FLUSH, !o.whole && (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
+    const panel = insets.receipt ?? ((o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
+    const right = clearOfPanel(viewport, FLUSH, o.whole ? null : panel)
     const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
     // The padding on both sides never takes more than half the width or the height, or a narrow area, or a short one
     // such as the room above a narrow window's inspector sheet, would leave what it shows a speck.

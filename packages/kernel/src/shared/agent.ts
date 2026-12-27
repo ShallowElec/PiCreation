@@ -38,6 +38,8 @@ export interface AgentTurn {
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string
+  /** The picture actually being generated for this turn, not the last card added to its queue. */
+  activePicture?: string
   /** Start of the current instruction's wait, in epoch milliseconds. Absent once a tool takes over. */
   waitingSince?: number
   /** Consecutive checks since the last action or new instruction, including calls that found no match. */
@@ -96,6 +98,10 @@ export interface Receipt {
   outcome: TurnOutcome
   /** The reply shown to the person, grounded in the turn's results when it made pictures or checked a film. */
   reply: string
+  /** A reviewed take, not a star on every version of the card. */
+  recommendation?: { node: string; asset: string }
+  /** The model's own words, without repeating the kernel's verified facts in the result panel. */
+  assessment?: string
   /** Why it stopped, in words for the person, when it did not end by itself. */
   message?: string
   /** What the model's provider said of a failed request, as it said it, for 明细. */

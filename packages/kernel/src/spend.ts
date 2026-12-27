@@ -669,7 +669,8 @@ export class SpendGate {
       began?.()
       if (order) {
         order.limit.ordered += order.count
-        if (order.limit.remaining !== undefined) order.limit.remaining -= order.count
+        if (order.count && order.limit.firstBatchOnly) order.limit.remaining = 0
+        else if (order.limit.remaining !== undefined) order.limit.remaining -= order.count
       }
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'held')

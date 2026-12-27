@@ -13,17 +13,24 @@ import { goTo } from '../pages'
 import { CANVAS, jump } from '../places/places'
 import { shell } from '../shell'
 import { drafterOf, holds, type Store } from '../store'
-import { keep, toast } from '../toast'
+import { dismiss, keep, toast } from '../toast'
 
-function offer(store: Store, command: ViewCommand, importRecipes: () => void): void {
+function offer(store: Store, command: ViewCommand, importRecipes: () => void): void | (() => void) {
   const { account, agent, name = 'Agent', target, manual } = command
   if (command.client !== client || account !== drafterOf(store.state) || !holds(store.state, 'edit')) return
   const { current } = store.operation()
   const title = target.kind === 'agent' ? '查看给 Agent 的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
   const form = target.kind === 'place' && target.form
   const pending = !form ? '' : form.kind === 'token' ? '（尚未创建）' : '（尚未生成邀请）'
-  const suggest = () =>
-    toast(`${name} 建议：${title}${pending}`, ACTION_MS, { label: target.kind === 'layerDownload' ? '下载' : '去看看', run: show })
+  const suggest = (done?: () => void) =>
+    toast(`${name} 建议：${title}${pending}`, ACTION_MS, {
+      label: target.kind === 'layerDownload' ? '下载' : '去看看',
+      run: () => {
+        done?.()
+        show()
+      },
+      ...(done && { lapse: done }),
+    })
   const show = () => {
     const state = store.state
     if (!current() || account !== drafterOf(state) || !holds(state, 'edit') || state.closed || state.signedOut) return
@@ -65,11 +72,55 @@ function offer(store: Store, command: ViewCommand, importRecipes: () => void): v
     store.set({ canvasHint: { ...target, client } })
   }
   if (!manual && store.state.following === agent && store.state.agents.some((a) => a.id === agent && !a.stopped)) return show()
+  if (!manual && target.kind === 'focus' && target.recommend && (store.state.agentSending || store.state.agentPrompts[0]?.turn === agent)) {
+    // The suggestion precedes the receipt. Let follow land the choice without flashing a second invitation.
+    // If the person takes over first, leave the way there until they use it or focus that same card themselves.
+    const node = target.nodes[0]!
+    const selected = store.state.selected.has(node)
+    let hint: number | undefined
+    const retire = () => {
+      off()
+      if (hint !== undefined) dismiss(hint)
+    }
+    const update = () => {
+      const s = store.state
+      if (!current() || !holds(s, 'edit')) return retire()
+      if (s.agentSending) return
+      if (s.agentPrompts[0]?.turn !== agent) return retire()
+      if (s.showNode === node || (!selected && s.selected.size === 1 && s.selected.has(node))) return retire()
+      if (s.canvasHint?.kind === 'focus' && s.canvasHint.nodes.length === 1 && s.canvasHint.nodes[0] === node) return retire()
+      if (s.followPrompt?.turn === agent) {
+        if (s.agent?.receipts.some((r) => r.turn === agent && r.client === client)) retire()
+        return
+      }
+      if (hint !== undefined) return
+      hint = suggest(() => {
+        hint = undefined
+        off()
+      })
+      if (document.visibilityState === 'hidden') keep(hint)
+    }
+    const off = store.subscribe(update)
+    update()
+    return retire
+  }
   const hint = suggest()
   if (manual || document.visibilityState === 'hidden') keep(hint)
 }
 
 /** The corner stays mounted over every workspace, the project list and settings. */
 export function usePageHints(store: Store, importRecipes: () => void): void {
-  useEffect(() => api.on('view', (command) => offer(store, command, importRecipes)), [store, importRecipes])
+  useEffect(() => {
+    let retire: (() => void) | undefined
+    const off = api.on('view', (command) => {
+      const next = offer(store, command, importRecipes)
+      if (!next) return
+      retire?.()
+      retire = next
+    })
+    return () => {
+      off()
+      retire?.()
+    }
+  }, [store, importRecipes])
 }

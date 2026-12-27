@@ -29,6 +29,7 @@ function Elapsed({ since, compact }: { since: number; compact: boolean }) {
 export function Progress({ turn, surface }: { turn: AgentTurn; surface: Surface }) {
   const { status, inspections = 0 } = turn
   const split = status.indexOf('\n')
+  const operation = split < 0 ? status : status.slice(0, split)
   const compact = surface === 'bar' || surface === 'creation' || surface === 'list'
   return (
     <span
@@ -38,7 +39,7 @@ export function Progress({ turn, surface }: { turn: AgentTurn; surface: Surface 
       data-inspections={inspections}
       data-tip={compact ? turnText(turn) : undefined}
     >
-      <span className="agent-operation">{split < 0 ? status : status.slice(0, split)}</span>
+      <span className="agent-operation">{turn.activePicture ? <strong>{operation}</strong> : operation}</span>
       {split >= 0 && <span className="agent-finding">{status.slice(split)}</span>}
       {turn.waitingSince !== undefined && <Elapsed since={turn.waitingSince} compact={compact} />}
       {inspections > 0 && (

@@ -46,7 +46,7 @@ const drawn = ({ state: { doc, added } }: Store) => withAdded(doc, added)
 function createWords(store: Store, type: string, name: string, at: { x: number; y: number }, view?: Rect): string {
   const node = emptyAt(store, type, name, at, view)
   const key = add(store, node)
-  if (view && !seenIn({ ...node.position, ...TEXT_ROOM }, view)) store.set({ bringIntoSight: { ids: [key], clear: null } })
+  if (view && !seenIn({ ...node.position, ...TEXT_ROOM }, view)) store.set({ bringIntoSight: { ids: [key] } })
   return key
 }
 

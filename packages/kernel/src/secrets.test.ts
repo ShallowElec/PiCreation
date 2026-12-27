@@ -5,7 +5,16 @@ import type * as Os from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { keyFile, keychainVault, machineVault, peopleVaults, personVault, vaultWithoutKeychain, type Keychain } from './secrets'
+import {
+  evaluationLogin,
+  keyFile,
+  keychainVault,
+  machineVault,
+  peopleVaults,
+  personVault,
+  vaultWithoutKeychain,
+  type Keychain,
+} from './secrets'
 
 /** The machine's name, which a new container of a server changes. */
 const host = vi.hoisted(() => ({ name: 'box-1' }))
@@ -28,12 +37,46 @@ describe('machineVault', () => {
   })
 })
 
+it('refuses a mixed credential vault without disclosing or replacing it', async () => {
+  const store = machineVault(join(dir, 'evaluation-oauth.bin'), async () => 'test machine')
+  const mixed = { 'private.plugin': { apiKey: 'private-key' }, 'picreation.ssh.tokens': { worker: 'private-token' } }
+  await store.save(mixed)
+  const open = evaluationLogin('studio', store)
+  await expect(open).rejects.toThrow(/无法读取评测登录/)
+  await expect(open).rejects.not.toThrow(/private/)
+  expect(await store.load()).toEqual(mixed)
+})
+
 describe('keychainVault', () => {
   /** A keychain that only this test opens: each byte turned around, which no JSON reads as it is. */
   const keychain: Keychain = {
     encrypt: async (text) => Buffer.from(Buffer.from(text).map((byte) => 255 - byte)),
     decrypt: async (data) => Buffer.from(data.map((byte) => 255 - byte)).toString(),
   }
+
+  it('binds the first temporary OAuth login and refuses a different provider, an API key or a keychain downgrade', async () => {
+    const file = join(dir, 'evaluation-oauth.keychain')
+    const legacy = join(dir, 'evaluation-oauth.bin')
+    const vault = keychainVault(file, keychain, legacy)
+    const evaluation = await evaluationLogin(null, vault)
+    const login = {
+      provider: 'studio',
+      piProvider: 'openai',
+      credential: JSON.stringify({ type: 'oauth', access: 'a', refresh: 'r', expires: 1 }),
+      deviceId: 'dc390be6-6c8c-4558-b125-0123456789ab',
+    }
+    await evaluation.save(login)
+    await expect(evaluation.save({ ...login, provider: 'other' })).rejects.toThrow(/提供商/)
+    await expect(evaluation.save({ ...login, piProvider: 'other' })).rejects.toThrow(/提供商/)
+    await expect(evaluation.save({ ...login, credential: '{"type":"api_key","key":"private"}' })).rejects.toThrow(/登录方式/)
+    await expect(evaluationLogin('other', vault)).rejects.toThrow(/提供商/)
+    await expect(evaluationLogin(null, vault)).rejects.toThrow(/指定提供商/)
+    await expect(evaluationLogin('studio', vaultWithoutKeychain(legacy, file))).rejects.toThrow(/钥匙串/)
+    const again = await evaluationLogin('studio', vault)
+    expect(again.read()).toEqual(login)
+    await again.save(undefined)
+    expect((await evaluationLogin('studio', vault)).read()).toBeUndefined()
+  })
 
   it('reads the vault kept without a keychain until it saves, then keeps only what the keychain opens', async () => {
     const file = join(dir, 'credentials.keychain')

@@ -114,7 +114,14 @@ async function setup() {
     steps: () => [],
   }))
     registry.register(tool)
-  registerReadTools(registry, { views, backends: () => catalog, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
+  registerReadTools(registry, {
+    views,
+    backends: () => catalog,
+    library: { list: unused, hashing: unused },
+    budget: () => null,
+    spend: { spent: () => [] },
+    thumbnailAt: unused,
+  })
   registerRunTools(registry, { spend: { estimate: async () => NOTHING } })
   const png = async (background: string) =>
     session.project.putAsset(

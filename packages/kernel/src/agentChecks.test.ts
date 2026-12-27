@@ -99,7 +99,7 @@ it('does not expose free-form inputs, credentials or worker paths even when a re
 it('distinguishes a task status from a delivered preview without counting waits as inspections or claiming acceptance', () => {
   const checks = new Inspections()
   const args = { runs: ['r1', 'j1'] }
-  expect(checks.start('wait_for_run', args)).toContain('等待结果 · 2 项任务')
+  expect(checks.start('wait_for_run', args)).toContain('正在获取任务结果')
   checks.after('wait_for_run', args, { text: 'done' })
   expect(checks.summary).toContain('已查询任务状态')
   expect(checks.summary).not.toMatch(/成图|通过|验收/)

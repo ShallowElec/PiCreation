@@ -272,6 +272,13 @@ body,
   height: calc(11px * var(--t));
 }
 
+.card2d-tag.recommended {
+  background: var(--pia-sun);
+  color: var(--pia-sun-ink);
+  font-weight: 600;
+  text-shadow: none;
+}
+
 .card2d-tag.warn {
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
@@ -2627,6 +2634,11 @@ body,
   font-size: 13px;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* When the prompt pushes an actionable toast to the top, leave the navigation hint readable above it. */
+body:has(.canvas .nav-hint) .toasts.top {
+  top: 102px;
 }
 
 .nav-hint .chip {

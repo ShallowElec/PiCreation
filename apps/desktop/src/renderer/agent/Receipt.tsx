@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
+import { readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
 import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Line } from '../activity/outcome'
@@ -19,6 +20,7 @@ import { SettingsText } from '../chrome/settings/sections'
 import { PageSheet } from '../chrome/PageSheet'
 import * as icon from '../icons'
 import { held } from '../modal'
+import { goTo } from '../pages'
 import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat, Status } from '../ui/labels'
@@ -26,7 +28,7 @@ import { CreationFacts } from './Creation'
 import { agentHue } from './marks'
 import { costsText } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
-import { hasSheet, openQuestion, setResult, turnResult, type TaskResult } from './results'
+import { hasSheet, openQuestion, recommendationOf, setResult, turnResult, type TaskResult } from './results'
 import './receipt.css'
 
 /** How long how a task ended stays in the bar; that of one that failed stays until it was opened. */
@@ -309,7 +311,6 @@ function Result(o: {
       {end.detail && <code className="task-detail">{end.detail}</code>}
       <Waiting store={store} end={end} />
       <WaysOn store={store} end={end} />
-      {end.said && <p className="task-said">{saidText(end)}</p>}
       {lines.length ? (
         <Lines store={store} task={undoIdOf(task)} lines={lines} names={names} own={read.own} />
       ) : (
@@ -337,9 +338,25 @@ function Waiting({ store, end }: { store: Store; end: ActivityView }) {
   )
 }
 
-/** The way on from how a turn of the built-in agent ended, and to each provider plugin an agent wrote that needs repair. */
+/** Only paired, single-line emphasis and code. Links, images and HTML stay text. */
+function inlineReply(text: string) {
+  return text.split(/(\*\*[^*\r\n]+\*\*|`[^`\r\n]+`)/).map((part, i) => {
+    if (i % 2 === 0) return part
+    return part.startsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : <strong key={i}>{part.slice(2, -2)}</strong>
+  })
+}
+
+/** A turn's reply, the way on from how it ended, and each provider plugin an agent wrote that needs repair. */
 function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
-  const receipt = useStore(store, (s) => s.agent?.receipts.find(({ turn }) => turn === end.turn))
+  const receipt = useStore(store, (s) =>
+    end.turn && end.actor.startsWith('agent:') ? s.agent?.receipts.find(({ turn }) => turn === end.turn) : undefined,
+  )
+  // The sheet already gives the counts and a way to the reviewed picture. Keep the full record for other turns.
+  const assessment = end.outcome === 'done' && receipt?.outcome === 'done' ? receipt.assessment : undefined
+  const said = assessment || end.said
+  const pick = useStore(store, (s) => (receipt && s.agentPrompts[0]?.turn === end.turn ? recommendationOf(s) : undefined))
+  const node = useStore(store, (s) => pick && s.doc.nodes[pick.node])
+  const picture = useMemo(() => readImage(node), [node])
   const asked = useStore(store, (s) => s.agentPrompts.find(({ turn }) => turn === end.turn)?.text)
   const busy = useStore(store, (s) => s.agent?.running.some((turn) => turn.client === client) ?? false)
   const plugins = useStore(store, (s) => s.plugins.plugins)
@@ -356,6 +373,12 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   const again = !end.creation && receipt?.outcome === 'error' && receipt.failure !== 'key' ? asked : undefined
   return (
     <>
+      {pick && picture && shownResult(picture)?.asset === pick.asset && (
+        <button type="button" className="btn small task-recommendation" onClick={() => goTo(store, { card: pick.node })}>
+          <icon.Eye />
+          <span>查看推荐「{picture.name}」</span>
+        </button>
+      )}
       {receipt?.outcome === 'capped' && (
         <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
           调整上限
@@ -383,6 +406,12 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
           「{p.name}」需要修复：{p.repair.errors.at(-1)} <RepairLink store={store} plugin={p} />
         </p>
       ))}
+      {said && (
+        <p className="task-said">
+          {saidText({ name: end.name ?? 'Agent' })}
+          {inlineReply(said)}
+        </p>
+      )}
     </>
   )
 }

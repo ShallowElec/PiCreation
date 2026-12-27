@@ -167,13 +167,6 @@ export interface AgentModels {
 }
 
 export function createAgentModels(o: { providers: readonly LoginProvider[]; secrets: AgentSecrets }): AgentModels {
-  const vault = agentVault(o.secrets)
-  const models = createModels({
-    credentials: vault.credentials,
-    // Only a login the person made in the app counts: no ANTHROPIC_API_KEY or the like from the environment, no files.
-    authContext: { env: async () => undefined, fileExists: async () => false },
-    identity: { userAgent: { custom: 'PiCreation' } },
-  })
   const entries = new Map<string, LoginProvider>()
   const skipped: SkippedProvider[] = []
   for (const entry of o.providers) {
@@ -181,6 +174,13 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
     if (reason) skipped.push({ entry, reason })
     else entries.set(entry.id, entry)
   }
+  const vault = agentVault(o.secrets, entries)
+  const models = createModels({
+    credentials: vault.credentials,
+    // Only a login the person made in the app counts: no ANTHROPIC_API_KEY or the like from the environment, no files.
+    authContext: { env: async () => undefined, fileExists: async () => false },
+    identity: { userAgent: { custom: 'PiCreation' } },
+  })
   const find = (id: string) => {
     const entry = entries.get(id)
     if (!entry) throw new Error(`there is no login provider ${id}`)
@@ -239,7 +239,7 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
     async login(id, type, interaction) {
       const entry = find(id)
       await ready(entry)
-      const deviceId = await vault.deviceId()
+      const deviceId = await vault.deviceId(type === 'oauth' ? entry.piProvider : undefined)
       await models.login(entry.piProvider, type, interaction, {
         agentName: entry.agentName ?? 'PiCreation',
         getDeviceId: () => deviceId,

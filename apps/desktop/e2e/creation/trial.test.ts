@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FullConfig, Suite, TestCase, TestResult } from '@playwright/test/reporter'
@@ -11,8 +11,7 @@ import CreationReport from './report'
 import { prepareScenario, Trial } from './trial'
 
 const fixture = vi.hoisted(() => {
-  for (const name of ['KEY', 'PROVIDER', 'AUTH', 'MODEL']) vi.stubEnv(`PICREATION_EVAL_${name}`, undefined)
-  vi.stubEnv('DISPLAY', ':trial')
+  for (const name of ['KEY', 'PROVIDER', 'AUTH', 'MODEL', 'KEEP_LOGIN']) vi.stubEnv(`PICREATION_EVAL_${name}`, undefined)
   return { home: '', id: 'first', project: { name: 'replay' }, retry: 0, start: vi.fn(), signIn: vi.fn() }
 })
 vi.mock('./login', async (load) => ({ ...(await load<typeof Login>()), signIn: fixture.signIn }))
@@ -47,6 +46,9 @@ beforeEach(({ onTestFinished }) => {
   fixture.retry = 0
   fixture.start.mockReset()
   fixture.signIn.mockReset()
+  vi.stubEnv('DISPLAY', ':trial')
+  vi.stubEnv('XDG_STATE_HOME', fixture.home)
+  for (const name of ['KEY', 'PROVIDER', 'AUTH', 'KEEP_LOGIN']) vi.stubEnv(`PICREATION_EVAL_${name}`, undefined)
   onTestFinished(() => rmSync(fixture.home, { force: true, recursive: true }))
 })
 
@@ -195,8 +197,15 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
       waitForResponse: () => Promise.reject(lost),
     }),
   )
+  const firstTrial = new WorkerTrial()
+  const data = join(firstTrial.home, 'user-data')
+  const prefs = () => JSON.parse(readFileSync(join(data, 'prefs.json'), 'utf8'))
+  let previous = ''
   await expect(
-    new WorkerTrial().run(async (t) => {
+    firstTrial.run(async (t) => {
+      previous = prefs().projects
+      writeFileSync(join(data, 'machines.json'), JSON.stringify({ machines: [{ billed: true, confirmedStopped: true }] }))
+      mkdirSync(join(data, 'ssh'))
       await t.turn('text', 'brief', [])
     }),
   ).rejects.toBe(lost)
@@ -212,14 +221,7 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
   expect('live creation.e2e.ts edit').toMatch(new RegExp(second.grep))
   expect('live creation.e2e.ts edits').not.toMatch(new RegExp(second.grep))
 
-  const prefs = () => JSON.parse(readFileSync(join(fixture.home, 'user-data', 'prefs.json'), 'utf8'))
-  const previous = prefs().projects
-  const data = join(fixture.home, 'user-data')
-  const vault = join(data, 'credentials.keychain')
-  writeFileSync(vault, 'sealed')
-  const login = statSync(vault).ino
-  writeFileSync(join(data, 'machines.json'), JSON.stringify({ machines: [{ billed: true, confirmedStopped: true }] }))
-  mkdirSync(join(data, 'ssh'))
+  expect(existsSync(previous)).toBe(false)
   fixture.id = 'second'
   const providers = [{ id: 'studio', auth: ['oauth'], loggedIn: 'oauth', models: ['one'] }]
   fixture.start.mockResolvedValueOnce(
@@ -228,7 +230,6 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
   await new WorkerTrial().run(async (t) => {
     const current = prefs().projects
     expect(current).not.toBe(previous)
-    expect(statSync(vault).ino).toBe(login)
     const file = join(data, 'machines.json')
     expect(existsSync(file)).toBe(false)
     expect(existsSync(join(data, 'ssh'))).toBe(false)
@@ -238,6 +239,7 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
     await t.reopen()
     expect(prefs().projects).toBe(current)
     expect(readFileSync(file, 'utf8')).toBe(rental)
+    writeFileSync(file, JSON.stringify({ machines: [{ billed: true, confirmedStopped: true }] }))
   })
   expect(fixture.signIn).toHaveBeenCalledTimes(1)
   expect(JSON.stringify([summary(), evidence()])).not.toContain(fixture.home)
@@ -248,6 +250,198 @@ it('does not offer an unconfirmed live send again and continues with a fresh pro
   expect(summary().attempts[1]).toMatchObject({ status: 'timedOut', ms: 200 })
   expect(summary().scores[0]).toMatchObject({ passed: 0, attempts: 1, notStarted: 1, allPassed: false })
   expect(summary().resume).toEqual([second])
+})
+
+it('signs in again with the supplied key in every fresh scenario without writing it to the report', async () => {
+  vi.stubEnv('PICREATION_EVAL_KEY', 'offline-test-input')
+  vi.resetModules()
+  const { Trial: WorkerTrial } = await import('./trial')
+  fixture.project.name = 'live'
+  plan(['first', 'edit'], ['second', 'film'])
+  const agent = { provider: 'deepseek', model: 'one' }
+  const target = { ...agent, method: 'api_key' }
+  fixture.signIn.mockResolvedValue(target)
+  for (const id of ['first', 'second']) {
+    fixture.id = id
+    const session = { app: {}, preferences: { agent } }
+    fixture.start.mockResolvedValueOnce(windowWith({ evaluate: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(session) }))
+    await new WorkerTrial().run(vi.fn())
+    expect(JSON.stringify([summary(), evidence()])).not.toContain('offline-test-input')
+  }
+  expect(fixture.signIn).toHaveBeenCalledTimes(2)
+  expect(fixture.signIn.mock.calls[1]?.slice(2)).toEqual([target, 'offline-test-input'])
+})
+
+it.each([
+  [undefined, 'oauth'],
+  ['../personal', 'oauth'],
+  ['studio', undefined],
+  ['studio', 'api_key'],
+])('refuses to keep an evaluation login without a named OAuth destination: %s / %s', (provider, method) => {
+  fixture.project.name = 'live'
+  vi.stubEnv('PICREATION_EVAL_PROVIDER', provider)
+  vi.stubEnv('PICREATION_EVAL_AUTH', method)
+  vi.stubEnv('PICREATION_EVAL_KEEP_LOGIN', '1')
+  expect(() => new Trial()).toThrow(/Saving a login/)
+  expect(fixture.start).not.toHaveBeenCalled()
+})
+
+function keepLogin() {
+  vi.stubEnv('XDG_STATE_HOME', fixture.home)
+  vi.stubEnv('PICREATION_EVAL_PROVIDER', 'studio')
+  vi.stubEnv('PICREATION_EVAL_AUTH', 'oauth')
+  vi.stubEnv('PICREATION_EVAL_KEEP_LOGIN', '1')
+}
+
+it('refuses a concurrent evaluation without removing its active project or login', async () => {
+  keepLogin()
+  fixture.project.name = 'live'
+  plan(['first', 'edit'])
+  const trial = new Trial()
+  mkdirSync(trial.home, { recursive: true })
+  const current = join(trial.home, 'in-progress')
+  writeFileSync(current, 'busy')
+  await expect(trial.run(vi.fn())).rejects.toThrow(/active or interrupted/)
+  expect(readFileSync(current, 'utf8')).toBe('busy')
+  expect(fixture.start).not.toHaveBeenCalled()
+})
+
+it.each(['bin', 'keychain'])('carries only the separate OAuth %s vault into a fresh worker for the same provider', async (kind) => {
+  keepLogin()
+  fixture.project.name = 'live'
+  const agent = { provider: 'studio', model: 'one' }
+  const session = { app: {}, preferences: { agent } }
+  const providers = [{ id: 'studio', auth: ['oauth'], loggedIn: 'oauth', models: ['one'], latest: 'one' }]
+  const window = (available: typeof providers) =>
+    windowWith({
+      evaluate: vi.fn().mockResolvedValueOnce({ providers: available }).mockResolvedValueOnce(undefined).mockResolvedValueOnce(session),
+    })
+  plan(['first', 'edit'], ['second', 'edit again'])
+  fixture.start.mockResolvedValueOnce(window([])).mockResolvedValueOnce(window(providers))
+  fixture.signIn.mockResolvedValueOnce({ ...agent, method: 'oauth' })
+  vi.resetModules()
+  const first = new (await import('./trial')).Trial()
+  const data = join(first.home, 'user-data')
+  const vault = `evaluation-oauth.${kind}`
+  const kept = kind === 'keychain' ? ['Local State', vault] : [vault]
+  const projects = () => JSON.parse(readFileSync(join(data, 'prefs.json'), 'utf8')).projects
+  let previous = ''
+  await first.run(async () => {
+    previous = projects()
+    // The runner moves opaque files. The kernel tests exercise their contents through the encrypted stores.
+    writeFileSync(join(data, vault), 'evaluation only')
+    writeFileSync(join(data, 'Local State'), 'key material')
+    for (const name of ['credentials.bin', 'credentials.keychain', 'servers.json']) writeFileSync(join(data, name), 'scenario only')
+    mkdirSync(join(data, 'colab', 'records'), { recursive: true })
+    writeFileSync(join(data, 'machines.json'), '{"machines":[]}')
+  })
+  expect(existsSync(previous)).toBe(false)
+  expect(readdirSync(join(first.home, '..', 'saved')).sort()).toEqual(kept)
+  fixture.id = 'second'
+  vi.stubEnv('PICREATION_EVAL_KEEP_LOGIN', undefined)
+  vi.stubEnv('DISPLAY', undefined)
+  vi.stubEnv('WAYLAND_DISPLAY', undefined)
+  vi.resetModules()
+  const second = new (await import('./trial')).Trial()
+  await second.run(async () => {
+    expect(readFileSync(join(data, vault), 'utf8')).toBe('evaluation only')
+    expect(readdirSync(data).sort()).toEqual([...kept, 'prefs.json'])
+    expect(existsSync(join(data, 'colab'))).toBe(false)
+    expect(projects()).not.toBe(previous)
+    expect(existsSync(join(data, 'machines.json'))).toBe(false)
+  })
+  expect(fixture.signIn).toHaveBeenCalledTimes(1)
+  expect(fixture.start.mock.calls[1]?.[2]).toBe(process.platform !== 'linux')
+  expect(JSON.stringify([summary(), evidence()])).not.toContain(fixture.home)
+})
+
+it.runIf(process.platform === 'linux')(
+  'stops before interactive authentication when the saved provider needs a new login without a desktop',
+  async () => {
+    keepLogin()
+    vi.stubEnv('DISPLAY', undefined)
+    vi.stubEnv('WAYLAND_DISPLAY', undefined)
+    fixture.project.name = 'live'
+    plan(['first', 'edit'])
+    vi.resetModules()
+    const trial = new (await import('./trial')).Trial()
+    const saved = join(trial.home, '..', 'saved')
+    mkdirSync(saved, { recursive: true })
+    writeFileSync(join(saved, 'evaluation-oauth.bin'), 'evaluation only')
+    fixture.start.mockResolvedValueOnce(
+      windowWith({ evaluate: () => ({ providers: [{ id: 'studio', loggedIn: 'oauth', refused: true }] }) }),
+    )
+    await expect(trial.run(vi.fn())).rejects.toThrow('Interactive Pi login needs a desktop')
+    expect(fixture.signIn).not.toHaveBeenCalled()
+    expect(existsSync(trial.home)).toBe(false)
+    expect(readdirSync(saved)).toEqual(['evaluation-oauth.bin'])
+  },
+)
+
+it.each(['different provider', 'temporary login'])(
+  'does not reuse a saved login after selecting a %s in the same worker',
+  async (change) => {
+    keepLogin()
+    vi.resetModules()
+    const { Trial: WorkerTrial } = await import('./trial')
+    fixture.project.name = 'live'
+    plan(['first', 'edit'], ['second', 'film'])
+    for (const id of ['first', 'second']) {
+      fixture.id = id
+      if (id === 'second') {
+        if (change === 'different provider') vi.stubEnv('PICREATION_EVAL_PROVIDER', 'other')
+        else vi.stubEnv('PICREATION_EVAL_KEEP_LOGIN', '0')
+      }
+      const agent = { provider: process.env['PICREATION_EVAL_PROVIDER']!, model: 'one' }
+      const session = { app: {}, preferences: { agent } }
+      const evaluate = vi.fn()
+      if (id === 'first' || change === 'different provider') evaluate.mockResolvedValueOnce({ providers: [] })
+      fixture.start.mockResolvedValueOnce(
+        windowWith({ evaluate: evaluate.mockResolvedValueOnce(undefined).mockResolvedValueOnce(session) }),
+      )
+      fixture.signIn.mockResolvedValueOnce({ ...agent, method: 'oauth' })
+      await new WorkerTrial().run(vi.fn())
+    }
+    expect(fixture.signIn).toHaveBeenCalledTimes(2)
+    expect(fixture.start.mock.calls[1]?.[0]).not.toBe(fixture.start.mock.calls[0]?.[0])
+  },
+)
+
+it.each([
+  ['a pending job', true, /still be billing/],
+  ['an unreadable record directory', false, /isolate/],
+] as const)('keeps the active profile and refuses another launch when Colab has %s', async (_, pending, reason) => {
+  keepLogin()
+  vi.resetModules()
+  const { Trial: WorkerTrial } = await import('./trial')
+  fixture.project.name = 'live'
+  plan(['first', 'edit'], ['second', 'film'])
+  const agent = { provider: 'studio', model: 'one' }
+  fixture.signIn.mockResolvedValueOnce({ ...agent, method: 'oauth' })
+  const session = { app: {}, preferences: { agent } }
+  fixture.start.mockResolvedValueOnce(
+    windowWith({
+      evaluate: vi.fn().mockResolvedValueOnce({ providers: [] }).mockResolvedValueOnce(undefined).mockResolvedValueOnce(session),
+    }),
+  )
+  const trial = new WorkerTrial()
+  const colab = join(trial.home, 'user-data', 'colab')
+  const records = join(colab, 'records')
+  const record = pending ? join(records, 'job.json') : records
+  const job = join(colab, 'jobs', 'job')
+  const run = trial.run(async () => {
+    mkdirSync(job, { recursive: true })
+    if (pending) mkdirSync(records)
+    writeFileSync(record, 'private damaged record')
+  })
+  await expect(run).rejects.toThrow(reason)
+  await expect(run).rejects.not.toThrow(/private|trial-/)
+  fixture.id = 'second'
+  await expect(new WorkerTrial().run(vi.fn())).rejects.toThrow(/active or interrupted/)
+  expect(fixture.start).toHaveBeenCalledTimes(1)
+  expect(readFileSync(record, 'utf8')).toBe('private damaged record')
+  expect(existsSync(job)).toBe(true)
+  expect(JSON.stringify([summary(), evidence()])).not.toMatch(/private|trial-/)
 })
 
 it('does not archive a previous rental whose release was never confirmed', () => {

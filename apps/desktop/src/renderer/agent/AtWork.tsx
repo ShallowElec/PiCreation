@@ -67,6 +67,7 @@ export function stoppedText(stopped: AgentStopped): string {
 /** The previous edit can outlive a check in the live list. An active card or running job still has its own target. */
 function progressOf({ step, stopped, silent, waiting }: AgentAtWork, turn?: AgentTurn) {
   if (!turn || stopped || silent !== undefined || waiting) return
+  if (turn.activePicture) return turn
   if (step && !step.over && (step.target || step.id === 'downloads' || step.at === 'film')) return
   return turn
 }
@@ -446,6 +447,7 @@ function EndedPill({ store, result: { end, word, tone } }: { store: Store; resul
       open={open}
       set={(on) => (on ? openResult(store, end.id) : store.set({ result: null }))}
       className="home-nav-btn at-work-button"
+      data-result-turn={end.turn}
       aria-label={`任务结果：${spaced(name)}${word}`}
       aria-description={end.outcome === 'failed' ? end.reason : undefined}
     >
@@ -611,7 +613,7 @@ function AgentList({
           const progress = !over && progressOf(agent, running)
           const { at, target } = progress ? {} : (agent.step ?? {})
           const away = !over && !agent.stopped && at && AWAY[at]
-          const card = !over && !agent.stopped && at === 'canvas' ? target : undefined
+          const card = progress ? progress.activePicture : !over && !agent.stopped && at === 'canvas' ? target?.id : undefined
           const text = !here ? '已结束' : over ? agent.step && stepText(agent.step, 0) : doingText(agent, running)
           const spent = here ? (turnCosts(builtin, agent.id) ?? agent.spent) : undefined
           const asked = questions.some(({ id }) => id === agent.waiting)
@@ -626,6 +628,7 @@ function AgentList({
                 {!over && <Stop store={store} agent={agent} stoppedAt={stoppedAt} />}
               </li>
             )
+          const detail = progress && <Progress turn={progress} surface="list" />
           return (
             <li key={agent.id} className={over ? 'over' : agent.waiting ? 'waiting' : undefined}>
               <header>
@@ -672,21 +675,19 @@ function AgentList({
               <div className="at-work-now">
                 {agent.task && !agent.stopped && <p className="at-work-task">{agent.task}</p>}
                 <div>
-                  {progress ? (
-                    <Progress turn={progress} surface="list" />
-                  ) : card ? (
+                  {card ? (
                     <button
                       type="button"
                       className="link"
                       onClick={() => {
                         close()
-                        goTo(store, { card: card.id })
+                        goTo(store, { card })
                       }}
                     >
-                      {text}
+                      {detail || text}
                     </button>
                   ) : (
-                    <p data-tip={agent.stopped && text}>{text}</p>
+                    detail || <p data-tip={agent.stopped && text}>{text}</p>
                   )}
                   {away && (
                     <button type="button" className="link" onClick={() => go(away)}>

@@ -14,7 +14,17 @@ import { Inspections, openingStatus, PictureReview } from './agentChecks'
 import { layoutInput, parseLayout } from './agentLayout'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
-import { CreationTask, briefOf, checking, computeOf, continuesOrder, continuing, downloadOf, pictureLimitOf } from './creationTask'
+import {
+  CreationTask,
+  briefOf,
+  checking,
+  computeOf,
+  continuesOrder,
+  continuing,
+  downloadOf,
+  firstBatchOnly,
+  pictureLimitOf,
+} from './creationTask'
 import type { TurnLimits } from './computeTarget'
 import type { CreationSnapshot } from './shared/creation'
 import type { Offering } from './shared/image'
@@ -119,8 +129,8 @@ interface Conversation {
   running?: Running
   task?: CreationTask
   limits: TurnLimits
-  /** Only the candidate identities survive an approval, never a previous model's visual verdict. */
-  candidates?: readonly string[]
+  /** Only card identities and result counts survive an approval, never a previous model's visual verdict. */
+  comparison?: Pick<PictureReview, 'candidates' | 'pendingVariant'>
 }
 
 /** The most of an agent's last reply that 活动 keeps. */
@@ -430,6 +440,10 @@ export class AgentService {
     const pictures = pictureLimitOf(request)
     if (limits.pictures && /(?:固定种子|种子(?:值)?\s*[:：=为]?\s*\d+|\b(?:fixed seed|seed\s*[:=]?\s*\d+))/i.test(request))
       limits.pictures.fixedSeed = true
+    if (limits.pictures && firstBatchOnly(request)) {
+      limits.pictures.firstBatchOnly = true
+      if (limits.pictures.ordered) limits.pictures.remaining = 0
+    }
     if (pictures !== undefined && limits.pictures) {
       // Count orders, not returned previews: a steer can arrive while the first batch is still in the queue.
       const remaining = Math.max(0, pictures - limits.pictures.ordered)
@@ -521,7 +535,7 @@ export class AgentService {
     const sameRequest = approval || continuesOrder(text)
     const pictures = sameRequest && conversation.limits.pictures
     conversation.limits = { ...conversation.limits, pictures: pictures || { ordered: 0 } }
-    if (sameRequest) running.pictures.candidates = conversation.candidates
+    if (sameRequest && conversation.comparison) Object.assign(running.pictures, conversation.comparison)
     this.#request(running, text, approval)
     running.status = openingStatus('view', approval ? '' : text, running.checksOnly, !!running.task, conversation.limits.compute)
     conversation.running = running
@@ -844,6 +858,7 @@ export class AgentService {
       ...(running.client === undefined ? {} : { client: running.client }),
       label: running.label,
       status: running.status,
+      ...(running.waitingSince === undefined && !running.stop.signal.aborted && running.pictures.progress),
       ...(running.waitingSince !== undefined && { waitingSince: running.waitingSince }),
       ...(running.checks.count && { inspections: running.checks.count }),
       spent: total,
@@ -937,7 +952,11 @@ export class AgentService {
 
   async #run(running: Running, text: string, choice: Choice, approval: boolean): Promise<void> {
     const { turn, session, conversation } = running
+    running.pictures.syncVariant(session)
     const stopWatching = session.watchGenerated(turn, (batch) => running.pictures.added(batch))
+    const stopTracking = session.runs.listen((states) => {
+      if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
+    })
     let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
@@ -972,12 +991,14 @@ export class AgentService {
       const { message, detail } = worded(error)
       ended = { outcome: 'error', reply: '', message, ...(detail && { detail: withoutPaths(detail, []) }) }
     } finally {
+      stopTracking()
       stopWatching()
       session.bus.endTurn(turn)
       this.#turns.delete(turn)
       this.#o.live?.turnEnded(turn)
       if (conversation.running === running) {
-        conversation.candidates = running.pictures.candidates
+        const { candidates, pendingVariant } = running.pictures
+        conversation.comparison = candidates && { candidates, pendingVariant }
         delete conversation.running
       }
     }
@@ -1084,7 +1105,7 @@ export class AgentService {
     if (running.checksOnly) {
       // A write the person never requested is not a failure of the film being inspected.
       if (!read) return { content: [{ type: 'text', text: 'This is a read-only check. Do not start or change anything.' }], isError: true }
-      if (name === 'prepare_compute' && args && typeof args === 'object' && 'waitForHash' in args) args = { ...args, waitForHash: false }
+      if (name === 'prepare_compute' && args && typeof args === 'object' && !Array.isArray(args)) args = { ...args, waitForHash: false }
     }
     const stalled = checks.before(name, args, running.session.bus.rev)
     if (stalled) {

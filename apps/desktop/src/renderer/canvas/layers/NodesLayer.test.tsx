@@ -6,7 +6,7 @@ import { TEXT } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createText, type Arriving } from '../../actions'
-import { api } from '../../bridge'
+import { api, client } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store, useStore } from '../../store'
 import { cardRect } from '../geometry'
@@ -129,6 +129,40 @@ it('draws a picture as a card at a tier', async () => {
   const { page, tier } = layer()
   await page.settle()
   expect(tier()).toBe('full')
+})
+
+it('marks only the reviewed take on its card, until the next prompt, without changing favourites', async () => {
+  const results = [
+    { asset: MADE, width: 4, height: 3 },
+    { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3, liked: true },
+  ]
+  const card = (current: number) => ({ ...IMPORTED, params: { ...IMPORTED.params, results, current } })
+  const { store, page } = layer(card(0), false, [{ ...IMPORTED, id: 'n2' }])
+  const receipt = {
+    turn: 't1',
+    client,
+    label: '海边',
+    at: 1,
+    outcome: 'done' as const,
+    reply: '看过了',
+    recommendation: { node: 'n1', asset: MADE },
+    entries: [],
+    total: [],
+    counts: { created: 2, generated: 2, changed: 0 },
+  }
+  await page.settle(() =>
+    store.set({ agentPrompts: [{ turn: 't1', text: '选一张' }], agent: { providers: [], running: [], receipts: [receipt] } }),
+  )
+  expect(page.text().match(/推荐/g)).toEqual(['推荐'])
+  const change = (current: number) =>
+    page.settle(() => store.set({ doc: { nodes: { ...store.state.doc.nodes, n1: card(current) }, edges: {} } }))
+  await change(1)
+  expect(page.text()).not.toContain('推荐')
+  expect(page.tagged('span').some((el) => el['aria-label'] === '喜欢')).toBe(true)
+  await change(0)
+  expect(page.text()).toContain('推荐')
+  await page.settle(() => store.set({ agentPrompts: [{ turn: 't2', text: '继续' }, ...store.state.agentPrompts] }))
+  expect(page.text()).not.toContain('推荐')
 })
 
 const arriving: Arriving = { key: 'k', name: '雨夜', rect: { x: 0, y: 0, w: 320, h: 160 }, src: 'blob:1' }

@@ -678,6 +678,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     views,
     backends: catalog,
     ...(hasMaterials && { materialResult }),
+    library,
     budget: (account) => preferences(account).budget,
     spend,
     thumbnailAt,
@@ -916,7 +917,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   const { routes: filmHandlers, render } = filmRoutes(parts, processes)
-  registerComputeTools(tools, parts)
+  registerComputeTools(tools, parts, (wake) => common.on('backend', wake))
   registerFilmTools(tools, { views, newId: randomUUID, now: Date.now, catalog, newRecipe, keptSource, routes: filmHandlers, render })
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
