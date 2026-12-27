@@ -28,6 +28,7 @@ import { SpendGate } from '../spend'
 import { Views } from '../views'
 import { Dispatcher } from './dispatcher'
 import { registerReadTools } from './read'
+import { registerReadApp } from './readApp'
 import { readSkill } from './readSkill'
 import { type Audience, ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
@@ -183,6 +184,7 @@ function tools(
   if (view) views.report('tab', view)
   const registry = new ToolRegistry()
   registry.register(readSkill(skills))
+  registerReadApp(registry, unused)
   registerReadTools(registry, {
     views,
     materialResult,
@@ -393,6 +395,30 @@ describe('find_items', () => {
     expect([listed(first.text).length, listed(second.text).length]).toEqual([20, 5])
     expect(first.text).toContain('page: 2')
     expect(listed(second.text).at(-1)).toBe('图0')
+  })
+
+  it('offers one focused read for the missing subjects, excluding replaced and already displayed drafts', async () => {
+    const from = add(TEXT, 0, 0, { name: '清晨风格', text: 'morning mist' })
+    const first = 'A baker pushes open a pair of sky-blue shutters above the cobbled lane in old Rouen, France. Early sunlight.'
+    const second = 'A gardener waters scarlet poppies outside a timbered house on a winding lane in old Rouen, France. Wide shot.'
+    for (const prompt of [first, 'bakery', 'hidden', second]) {
+      const to = add(IMAGE, 400, 0, picture('旧城清晨', recipe(prompt, 'moss-image-sft', 7)))
+      const mode = prompt === 'hidden' ? 'replace' : 'after'
+      session.execute({ command: 'edge.connectText', args: { from, to, mode } }, undefined)
+    }
+    const call = tools()
+    const { text } = await call('find_items', { model: 'moss' })
+    expect(text).not.toContain('hidden')
+    expect(text).toContain(`Own prompt (edit_recipes): "bakery"`)
+    const batch = text.match(/read_app (\{.*\})/u)
+    expect(batch).not.toBeNull()
+    const request = JSON.parse(batch![1]!)
+    const result = await call('read_app', request)
+    expect(JSON.parse(result.text).reads.map((row: { value: string }) => row.value)).toEqual([second, first])
+    const edge = Object.values(session.bus.document.edges)[0]!
+    const args = { from, to: edge.to.node, mode: 'replace', replace: edge.id }
+    expect(session.execute({ command: 'edge.connectText', args }, undefined).ok).toBe(true)
+    await expect(call('read_app', request)).rejects.toThrow(/project changed/i)
   })
 
   it.each(['find_items', 'canvas_view'])('keeps a composed prompt and its editable words when both fit in a %s line', async (tool) => {

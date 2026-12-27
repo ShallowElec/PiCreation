@@ -234,6 +234,7 @@ interface Summary {
   line: string
   fullWords: boolean
   fullSnippet?: boolean
+  missingOwn?: boolean
 }
 
 /** Even a complete inspection can omit a replaced prompt or shorten a name. Keep the old values of undisclosed fields. */
@@ -315,12 +316,16 @@ function brief(
     ...(prompt || from ? [`prompt${follows ? " (its shot's words)" : ''}${from}: ${words || 'empty'}`] : []),
   ].join(' · ')
   const line = excerpt(full, MAX_LINE)
-  if (!p.recipe || prompt == null || words !== prompt || line !== full) return { line, fullWords: false }
+  if (!p.recipe || prompt == null || words !== prompt || line !== full)
+    return { line, fullWords: false, missingOwn: !!p.recipe && !replaced && !follows }
 
   // A template or character setting can keep the effective prompt unchanged across edits to either draft.
   const own = p.recipe.prompt
   if (source && replaced) return { line, fullWords: false, fullSnippet: source.text.text === prompt }
-  if (!source || !source.text.text) return { line, fullWords: follows || own === prompt, fullSnippet: true }
+  if (!source || !source.text.text) {
+    const fullWords = follows || own === prompt
+    return { line, fullWords, fullSnippet: true, missingOwn: !fullWords }
+  }
   if (!follows && line.length + own.length <= MAX_LINE && excerpt(own, MAX_LINE) === own) {
     const detail = ` · Own prompt (edit_recipes): ${JSON.stringify(own)}`
     if (line.length + detail.length <= MAX_LINE) {
@@ -332,7 +337,7 @@ function brief(
       return { line: line + detail, fullWords: true, fullSnippet }
     }
   }
-  return { line, fullWords: false }
+  return { line, fullWords: false, missingOwn: !follows }
 }
 
 /** A text, or a note (`kind` n), in one line: where it is, the pictures it feeds, and its words. */
@@ -826,10 +831,17 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (page > pages) return { text: `Page ${page} is past the end: ${found.length} found, in ${plural(pages, 'page')}.` }
       const shown = found.slice((page - 1) * PAGE, page * PAGE)
       const lines = [`${found.length} found${pages > 1 ? `, page ${page} of ${pages}` : ''}:`]
+      const missing: string[] = []
       for (const hit of shown) {
         const summary = hit.line()
         lines.push(summary.line)
+        if (summary.missingOwn) missing.push(ctx.handles.of('p', hit.id))
         sawLine(ctx.handles, doc, rev, hit.id, summary)
+      }
+      if (missing.length) {
+        // A new connection can hide a draft that was visible when the pictures were listed.
+        const reads = missing.map((handle) => ({ id: 'document', args: { handle, path: 'params.recipe.prompt' }, rev }))
+        lines.push(`For the editable prompts not shown in full, call read_app ${JSON.stringify({ reads })}`)
       }
       if (page < pages) lines.push(`Call find_items again with page: ${page + 1} for more.`)
       return { text: lines.join('\n') }
