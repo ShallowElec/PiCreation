@@ -201,8 +201,8 @@ const withoutDefault = ({ field: { default: _default, ...field }, ...rest }: Mod
 /**
  * `info` as `viewer` is listed it: each model people brought with those of them `viewer` may name (`carriedBy`) and,
  * until the owner approves it, `approval`. A kernel client is listed only those brought by an account it may name, and
- * none pending, in its models, its backends' library rows and their counts; and their fields without defaults, as the
- * defaults are the values in the first one's file.
+ * none pending, in its models, its backends' library rows and their counts; and no field or sampling defaults, as
+ * those are values in the first one's file.
  */
 export function carriedTo(info: WorkerCatalogue, carried: Pick<CarriedModels, 'of' | 'pending'>, viewer: Viewer): BackendInfo {
   if (viewer.admin) {
@@ -221,9 +221,10 @@ export function carriedTo(info: WorkerCatalogue, carried: Pick<CarriedModels, 'o
     const record = carried.of(m.backend, m.id)
     if (hidden.has(key(m.backend, m.id))) return []
     if (!record) return [m]
+    const { samplingDefaults: _sampling, ...model } = m
     const fields = m.fields ? { fields: m.fields.map(withoutDefault) } : {}
     const carriedBy = record.accounts.filter((a) => viewer.names(a))
-    return [{ ...m, carriedBy, ...(record.state === 'approved' ? {} : { approval: record.state }), ...fields }]
+    return [{ ...model, carriedBy, ...(record.state === 'approved' ? {} : { approval: record.state }), ...fields }]
   })
   const backends = info.backends.map((b) => {
     const unlisted = info.models.filter((m) => m.backend === b.id && hidden.has(key(m.backend, m.id))).length

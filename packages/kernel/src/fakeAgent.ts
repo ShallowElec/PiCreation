@@ -48,12 +48,13 @@ const answer: FauxResponseStep = (context, options) => {
   // A plan's answer is not proof a repeat was turned away: report the tool's own verdict.
   if (last?.role === 'toolResult' && last.isError)
     return fauxAssistantMessage(/^The person said no to q\d+ \(/.test(wordsOf(last)) ? '这次调用未获同意。' : '调用失败。')
-  if (last?.role !== 'user') return fauxAssistantMessage('加好了。')
-  const prompt = wordsOf(last)
+  // Hold the final response too, so a test can observe the time between a tool and the model answering it.
+  const request = context.messages.findLast((m) => m.role === 'user')
+  const prompt = request ? wordsOf(request) : ''
   const signal = options?.signal
-  // The faux provider sees the signal stopped as the answer comes and ends the turn as stopped.
   if (prompt.includes(HOLD) && signal)
     return new Promise((resolve) => signal.addEventListener('abort', () => resolve(fauxAssistantMessage('停了。')), { once: true }))
+  if (last?.role !== 'user') return fauxAssistantMessage('加好了。')
   // Layout requests have no tools; a vision answer requires the actual image part in the request.
   if (!tools) {
     const picture = typeof last.content !== 'string' && last.content.some((c) => c.type === 'image')

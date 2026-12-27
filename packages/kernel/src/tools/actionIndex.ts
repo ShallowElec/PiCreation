@@ -480,7 +480,9 @@ function result(query: Query): ToolResult {
   const phrase = keywords(query.words ?? '').trim()
   const found = hits(query, phrase)
   const total = found.length
-  if (!total) return { text: JSON.stringify({ total, hits: [], places: places() }) }
+  const first = found[query.offset]
+  const inspection = { matches: total, action: first?.title === first?.id ? undefined : first?.title }
+  if (!total) return { text: JSON.stringify({ total, hits: [], places: places() }), inspection }
   const full = !!query.ids?.length || total <= 3
   const snippet = full && /\bsnippets?\b|\btext\s+cards?\b|文本(?:片段|卡片)/u.test(phrase)
   const lines: string[] = []
@@ -514,7 +516,7 @@ function result(query: Query): ToolResult {
   }
   const next = offset < total ? { offset, ...(schemaOffset && { schemaOffset }) } : undefined
   const page = JSON.stringify({ total, next })
-  return { text: `${page.slice(0, -1)},"hits":[\n${lines.join(',\n')}\n]}` }
+  return { text: `${page.slice(0, -1)},"hits":[\n${lines.join(',\n')}\n]}`, inspection }
 }
 
 export function registerFindAction(registry: ToolRegistry): void {

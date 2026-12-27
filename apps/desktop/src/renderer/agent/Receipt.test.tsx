@@ -505,6 +505,40 @@ it('shows checks in the bar between calls and gives a waiting question precedenc
   expect(view.store.state.question).toBe(questions[0]!.id)
 })
 
+it('shows an in-flight check before its first count and never links its finding to an earlier card', async () => {
+  const status = '检查生成算力 · 图片 · 远程 A'
+  const turn = { turn: 't2', client, label: '画灯塔', status, spent: [], model: { spent: usd(0)[0]!, cap: usd(1)[0]! } }
+  const step = { id: 'edit', title: '移动', at: 'canvas' as const, target: { id: 'a', name: '此前的卡片' }, over: true as const }
+  const view = await ended([], {}, { agents: [own({ id: 't2', step })], agent: { providers: [], receipts: [], running: [turn] } })
+  const button = () => view.tagged('button').find((b) => b['aria-label'] === 'Agent：Agent')
+  expect(button()?.['aria-description']).toBe(status)
+  await view.click('Agent：Agent')
+  expect(view.text()).not.toContain('此前的卡片')
+  const ready = { ...turn, status: '已收到成图预览 · 1 张' }
+  await view.settle(() => view.store.set({ agent: { ...view.store.state.agent!, running: [ready] } }))
+  expect(button()?.['aria-description']).toBe(ready.status)
+  expect(view.text()).toContain(ready.status)
+  expect(view.said()).not.toContain(ready.status)
+  expect(view.text()).not.toContain(status)
+})
+
+it('keeps the active finding in the film plan until a pending approval takes its place', async () => {
+  const questions = await pending()
+  const status = '上一步：找模型 · 文生图\n远程 A · 模型未索引 · 下一步：检查模型库'
+  const turn = { turn: 't1', client, label: film.title, status, inspections: 2, spent: [], model: { spent: usd(0)[0]!, cap: usd(1)[0]! } }
+  const initial = filming({ ...film, state: 'running', action: '思考中' })
+  const view = await ended([], { turn: 'earlier' }, { ...initial, agent: { ...initial.agent!, running: [turn] }, agents: [own()] })
+  const plan = () => view.tagged('button').find((b) => b['aria-label'] === '创作进度')
+  expect(plan()?.['aria-description']).toContain(`${status} · 连续检查 2 次`)
+  await view.click('创作进度')
+  expect(view.text()).toContain(`当前：${status} · 连续检查 2 次`)
+  await view.settle(() => view.store.set({ questions, agents: [own({ waiting: questions[0]!.id })] }))
+  expect(view.text()).not.toContain('模型未索引')
+  expect(view.text()).toContain('当前：等待授权')
+  await view.click('查看待确认事项')
+  expect(view.store.state.question).toBe(questions[0]!.id)
+})
+
 it('keeps a stopped search’s reason and next step visible without claiming delivery or covering the current edit', async () => {
   const reason = '连续检查模型后仍未找到可运行的位置。请连接远程机器后重试。'
   const view = await ended([], { outcome: 'failed', reason }, { workspace: 'board', focusShot: 's' }, { outcome: 'error', message: reason })

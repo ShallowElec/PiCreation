@@ -31,6 +31,17 @@ it.each([
   expect(readImage(session.bus.document.nodes[card.id])?.recipe).toMatchObject({ model, output })
 })
 
+it('starts a storyboard image with the sampling defaults of the selected compute model', async () => {
+  const catalog = computeCatalog()
+  const remote = catalog.models.find((m) => m.id === 'remote')!
+  remote.takes = ['prompt', 'steps', 'cfg']
+  remote.samplingDefaults = { steps: 11, cfg: 5.5 }
+  const { call, session } = await filmTools(catalog)
+  await call('edit_shots', { operations: [add, picture] }, { compute: 'remote' })
+  const [card] = cardsOf(session.bus.document.nodes, first(session).id)
+  expect(card?.p.recipe).toMatchObject({ model: remote.id, ...remote.samplingDefaults })
+})
+
 it.each([{ output: 'video' }, { model: 'cloud' }, { model: 'unknown' }, { model: 'shared' }, { model: 'oversize' }])(
   'refuses the whole storyboard edit if there is no matching local offer for %j',
   async (choice) => {

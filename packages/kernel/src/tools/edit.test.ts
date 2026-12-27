@@ -611,6 +611,62 @@ describe('edit tools', () => {
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
   })
 
+  it('uses the selected backend’s sampling defaults only for new pictures, keeping overrides on edits and variants', async () => {
+    const available = computeCatalog()
+    const desk = available.backends.find((b) => b.id === 'desk')!
+    desk.offers = { ...offers, samplers: ['euler', 'heun'], schedulers: ['normal', 'karras'] }
+    const model = available.models.find((m) => m.id === 'shared' && m.backend === desk.id)!
+    model.samplingDefaults = { steps: 14, cfg: 6.5 }
+    const { call } = await setup('accept', false, undefined, available)
+    const target = { model: 'shared', runsOn: desk.id }
+    const custom = { steps: 23, cfg: 0, sampler: 'heun', scheduler: 'karras' }
+    const added = await call('create_pictures', {
+      pictures: [
+        { prompt: '港口', model: 'shared' },
+        { prompt: '山路', ...target, ...custom },
+      ],
+    })
+    expect(added.text).toContain('steps 14, cfg 6.5')
+    const [first, second] = pictureIds()
+    expect(picture(first!)?.recipe).toMatchObject(model.samplingDefaults)
+    expect(picture(second!)?.recipe).toMatchObject(custom)
+    const edit = await call('edit_recipes', { items: ['p1'], ...target, ...custom })
+    expect(edit.text).toContain('steps 23, cfg 0')
+    await call('edit_recipes', { items: ['p1'], runsOn: desk.id, prompt: { set: '雪山' } })
+    await call('create_pictures', { pictures: [{ variantOf: 'p1', runsOn: desk.id, cfg: 4.5 }] })
+    expect(picture(first!)?.recipe).toMatchObject({ prompt: '雪山', ...custom })
+    expect(picture(pictureIds()[2]!)?.recipe).toMatchObject({ ...custom, cfg: 4.5 })
+  })
+
+  it.each([{ steps: 1 }, { steps: 10 }, { cfg: 6 }, { sampler: 'euler' }, { scheduler: 'moss' }])(
+    'refuses an unsupported workflow setting %j on create and edit without changing the picture',
+    async (patch) => {
+      const workflow: Offering = {
+        ...offers,
+        capabilities: ['text-to-image'],
+        models: [{ id: 'flow', name: 'Flow', tiers: [], takes: ['prompt', 'steps'], limits: { steps: { min: 2, max: 8 } } }],
+      }
+      const { call } = await setup('accept', false, undefined, workflow)
+      await call('create_pictures', { pictures: [{ prompt: '天空', steps: 5 }] })
+      const [id] = pictureIds()
+      expect(picture(id!)?.recipe?.steps).toBe(5)
+      const before = doc()
+      const refused = { isError: true, text: expect.stringContaining(Object.keys(patch)[0]!) }
+      expect(await call('create_pictures', { pictures: [{ prompt: '灯塔', ...patch }] })).toMatchObject(refused)
+      expect(await call('edit_recipes', { items: ['p1'], ...patch })).toMatchObject(refused)
+      expect(doc()).toBe(before)
+    },
+  )
+
+  it.each([{ sampler: 'not-listed' }, { scheduler: 'not-listed' }, { steps: 1.5 }, { cfg: 31 }])(
+    'does not substitute another value for an invalid sampling choice %j',
+    async (patch) => {
+      const { call } = await setup()
+      expect(await call('create_pictures', { pictures: [{ prompt: '天空', ...patch }] })).toMatchObject({ isError: true })
+      expect(pictureIds()).toEqual([])
+    },
+  )
+
   it('fits only the video length and reports it even when the nearest length is already set', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'fake-video', output: 'video', duration: 2 }] })

@@ -14,7 +14,7 @@ import type { Session } from '../session'
 import { withoutSecrets } from '../said'
 import { readFilm } from '../shared/film'
 import { filmUnderWay } from '../shared/filmExport'
-import { money, readImage, stepChain, type ImageParams } from '../shared/image'
+import { money, readImage, stepChain, type GenerationRecord, type ImageParams } from '../shared/image'
 import { kindOf, stillOf } from '../shared/media'
 import { assetType } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
@@ -48,6 +48,7 @@ interface Made {
   seed?: number
   cost?: Cost
   studio?: string
+  made?: GenerationRecord
 }
 
 /** Whether a run will end without anyone doing anything: a held one waits for the person, however long a wait lasts. */
@@ -68,6 +69,7 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
           width: r.width,
           height: r.height,
           seed: r.made.seed,
+          made: r.made,
           ...(studio && {
             studio: [
               `inspect_item with result:${index + 1}`,
@@ -359,7 +361,8 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     description:
       `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r…) and film jobs (j…), and reports each. ` +
       `Use inspect_item for studio results. Other new pictures include previews (the first ${MAX_IMAGES}) unless images is false. ` +
-      'Those pictures and exported films have picreation://asset links.',
+      'Those pictures and exported films have picreation://asset links. Compare the previews with the brief. ' +
+      'When a picture misses, propose a specific prompt or supported setting change, not another order.',
     effect: 'read',
     maxImages: MAX_IMAGES,
     input: z.object({
@@ -443,22 +446,33 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         const place = session.runs.where(run.node, run.seq)
         if (going(place)) still.push(handle)
         lines.push(`${handle} for ${handles.of('p', run.node)}: ${placeText(place, made.length, session.runs, run.node)}.`)
+        let sampling: string | undefined
         for (const m of made) {
-          lines.push(
-            [
-              `  ${m.studio ?? assetUri(m.asset)}`,
-              `${m.width}×${m.height}`,
-              ...(m.seed === undefined ? [] : [`seed ${m.seed}`]),
-              ...(m.cost ? [`cost ${money(m.cost)}`] : []),
-            ].join(' · '),
-          )
-          if (!images || m.still === undefined) continue
-          if (shown.length < MAX_IMAGES) shown.push(m)
-          else more++
+          const parts = [`  ${m.studio ?? assetUri(m.asset)}`, `${m.width}×${m.height}`]
+          if (m.seed !== undefined) parts.push(`seed ${m.seed}`)
+          if (m.cost) parts.push(`cost ${money(m.cost)}`)
+          if (images && m.still !== undefined) {
+            if (shown.length === MAX_IMAGES) more++
+            else {
+              shown.push(m)
+              // A later edit may have changed the card. Report the saved request, once per distinct setting in this batch.
+              if (m.made?.recipe.output === 'image') {
+                const { steps, cfg, sampler, scheduler } = m.made.recipe
+                const requested = JSON.stringify({ steps, cfg, sampler, scheduler })
+                if (requested !== sampling) parts.push(`Requested sampling: ${requested}`)
+                sampling = requested
+              }
+            }
+          }
+          lines.push(parts.join(' · '))
         }
       }
       if (still.length) lines.push(`Still under way after ${timeout_s} s: ${still.join(' ')}. Call wait_for_run again to keep waiting.`)
       if (more) lines.push(`Images of the first ${MAX_IMAGES} new results are attached; ${more} more are only linked.`)
+      if (shown.length && ctx.limits?.pictures?.remaining === 0)
+        lines.push(
+          'No new picture is authorized. A revision can be suggested in the reply without changing the card or starting another run.',
+        )
       return { text: lines.join('\n'), ...(images && { images: await imagesOf(session, shown) }), ...(links.length && { links }) }
     },
   })

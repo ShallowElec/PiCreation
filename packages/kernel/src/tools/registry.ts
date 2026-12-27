@@ -118,6 +118,14 @@ interface ToolImage {
 
 export interface ToolResult {
   text: string
+  /** Catalogue facts for the running turn, not part of the answer sent to the model. */
+  inspection?: {
+    matches?: number
+    action?: string | undefined
+    location?: string | undefined
+    model?: string | undefined
+    ready?: boolean
+  }
   computeReport?: { ready: boolean; reason?: string; next?: string }
   createdEpisode?: { episode: string; cut: string }
   /** A separate block so a structured reply is still one complete JSON value. */

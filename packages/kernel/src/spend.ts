@@ -441,6 +441,26 @@ interface Hold {
   unpriced: Unpriced[]
 }
 
+/** A second submit can come through a different tool or an approval continuation. Fetching an existing job is not one. */
+function pictureOrder(session: Spending, request: SpendRequest | OutsideSpend, { each, jobs, waiting }: Priced) {
+  if (request.kind !== 'generate' || typeof request.compute !== 'object') return
+  const limit = request.compute.pictures
+  if (!limit) return
+  let count = 0
+  for (const node of each.keys()) {
+    if (waiting.has(node) || (!request.anew && session.lostJob(node, request.account) !== undefined)) continue
+    const job = jobs.get(node) ?? session.job(node, request.account)
+    if (typeof job === 'string') throw new KernelError('refused', job)
+    if (job.recipe.output === 'image') count += job.recipe.count
+  }
+  if (count > limit.remaining)
+    throw new KernelError(
+      'refused',
+      limit.remaining ? '本次只允许生成一张，请只提交一张。' : '不能再生成。请先说明需要调整的地方，等用户明确要求重画。',
+    )
+  return { limit, count }
+}
+
 /** A preview uses these cards and counts earlier runs of the batch without reserving real funds. */
 interface Draft {
   document: ProjectDocument
@@ -602,7 +622,8 @@ export class SpendGate {
     const made = new Set(goingStates(session, request).map((r) => r.node))
     this.#meanwhile.add(made)
     let outside: Promise<void> | undefined
-    const start = (adds: Cost[], { each, jobs, waiting, agreed }: Priced, began?: () => void, given?: Allowance) => {
+    const start = (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => {
+      const { each, jobs, waiting, agreed } = priced
       allowance = given ?? allowance
       // Stopped while it was priced, waited for its turn or was asked about, it orders nothing: this is the last step before.
       request.signal?.throwIfAborted()
@@ -619,7 +640,10 @@ export class SpendGate {
             return said === undefined ? [] : [[node, said]]
           }),
         )
+      // Debit the approved snapshots, not a later edit or a declined quote. No await before the actual submission.
+      const order = pictureOrder(session, request, priced)
       began?.()
+      if (order) order.limit.remaining -= order.count
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'held')
         session.continueRuns(nodes, request.account, each, more, { shown: told(shownOf), prices: told(priceOf) })
@@ -769,6 +793,7 @@ export class SpendGate {
       const w = await this.#weigh(session, left, allowance, waits)
       if (!w.ask) return approved(w.adds, w, before && (await before()))
       check(w)
+      pictureOrder(session, request, w)
       this.#asking.add(w.hold)
       return w
     })

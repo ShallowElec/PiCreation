@@ -131,8 +131,8 @@ export function remoteModelIssue(
         next: '等待 Worker 完成 SHA-256 校验后重新检查算力，无需重复添加文件。若一直未完成，请检查文件是否完整、可读。',
       }
     return {
-      reason: `${prefix}远程引擎发现 ${gap.unindexed} 个文件，Worker 模型库未索引或尚未完成 SHA-256 校验`,
-      next: '把对应的完整文件放入该 Worker 的模型库，确保文件名唯一，再重新检查算力。已放入的文件请等待 SHA-256 校验完成。',
+      reason: `${prefix}远程引擎发现 ${gap.unindexed} 个文件未索引，${awaitingHash ? 'Worker 未报告匹配的 SHA-256 校验任务' : '尚未确认 SHA-256 校验状态'}`,
+      next: '检查完整文件是否在该 Worker 的模型库内、文件名是否唯一，然后重新检查算力。',
     }
   }
   if (incomplete)
@@ -500,8 +500,17 @@ async function prepare(parts: Parts, query: z.infer<typeof input>, ctx: ToolCont
       verify: { tool: 'prepare_compute', args: { capability: step.capability ?? query.capability, machine: query.machine } },
     }),
   }
+  // An image offer and a video offer need not be the same model or run on the same machine.
+  const example = query.capability ? ready[0] : undefined
+  const backend = example && here.find((b) => b.id === example.runsOn)
+  const machine = backend?.machine
+    ? machines.find((m) => m.id === backend.machine)
+    : !local && machines.length === 1
+      ? machines[0]
+      : undefined
   return {
     text: JSON.stringify(report),
+    inspection: { location: machine?.name ?? backend?.name, model: example?.name ?? (canWait ? query.model : undefined) },
     computeReport: { ready: !missing.length, ...(reason && { reason }), ...(suggestion && { next: suggestion }) },
   }
 }
@@ -549,6 +558,9 @@ export function computeScope(ctx: DownloadContext & Pick<ToolContext, 'compute'>
     },
     get downloadLimit() {
       return remaining(ctx)
+    },
+    get pictures() {
+      return ctx.limits?.pictures
     },
     reserveComponent: (bytes) => reserveDownload(ctx, bytes),
   }

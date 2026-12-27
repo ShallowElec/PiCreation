@@ -174,6 +174,9 @@ export const modelRefSchema = z.object({
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 
+const STEP_RANGE = { min: 1, max: 200 }
+const CFG_RANGE = { min: 0, max: 30 }
+
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
   output: z.enum(mediaKinds).default('image'),
@@ -186,8 +189,8 @@ export const recipeSchema = z.object({
   scheduler: z.string(),
   /** The VAE that turns the latent into pixels: one the backend lists, or '' for the model's own. */
   vae: z.string(),
-  steps: z.int().min(1).max(200),
-  cfg: z.number().min(0).max(30),
+  steps: z.int().min(STEP_RANGE.min).max(STEP_RANGE.max),
+  cfg: z.number().min(CFG_RANGE.min).max(CFG_RANGE.max),
   /** How the noise schedule leans toward the start; flow models such as MOSS-Image use about 5. */
   shift: z.number().min(0).max(20),
   /** `null` draws a new seed for every run. */
@@ -1163,6 +1166,38 @@ export function connectBlocker(
   return null
 }
 
+const BASE_SAMPLING = { steps: 30, cfg: 3 }
+
+/** Use the final offer, not the model that supplied the starting recipe. Imports and variants keep their own values. */
+export function initialSampling(recipe: Recipe, info: Offering, patch?: Partial<Recipe>): Recipe {
+  if (recipe.output !== 'image') return recipe
+  const defaults = info.models.find((m) => m.id === recipe.model)?.samplingDefaults
+  if (!defaults) return recipe
+  return { ...recipe, steps: patch?.steps ?? defaults.steps ?? recipe.steps, cfg: patch?.cfg ?? defaults.cfg ?? recipe.cfg }
+}
+
+const fittedSteps = (steps: number, range?: { min: number; max: number }) =>
+  range ? Math.min(range.max, Math.max(range.min, steps)) : steps
+
+/** A draft that changes model keeps hand-set values. Never reapply defaults on an existing card or an imported recipe. */
+export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept?: { steps?: boolean; cfg?: boolean }): Recipe {
+  if ((before.model === next.model && before.output === next.output) || before.source || before.refs.some((r) => r.kind === 'model'))
+    return next
+  const old = info.models.find((m) => m.id === before.model)
+  const model = info.models.find((m) => m.id === next.model)
+  const was = before.output === 'image' ? old?.samplingDefaults : undefined
+  const now = next.output === 'image' ? model?.samplingDefaults : undefined
+  if (!was && !now) return next
+  const range = model?.limits?.steps
+  const steps = !kept?.steps && (was?.steps !== undefined || now?.steps !== undefined)
+  const cfg = !kept?.cfg && (was?.cfg !== undefined || now?.cfg !== undefined)
+  return {
+    ...next,
+    ...(steps && next.steps === fittedSteps(before.steps, range) && { steps: fittedSteps(now?.steps ?? BASE_SAMPLING.steps, range) }),
+    ...(cfg && next.cfg === before.cfg && { cfg: now?.cfg ?? BASE_SAMPLING.cfg }),
+  }
+}
+
 /**
  * The recipe a new picture starts from: the user's defaults where the backend still offers them, else its first
  * choices; the sampling values are MOSS-Image's own (euler with its schedule, CFG 3, shift 5).
@@ -1190,8 +1225,7 @@ export function defaultRecipe(
     loras: [],
     sampler: pick(offers.samplers, 'euler'),
     scheduler: pick(offers.schedulers, 'moss'),
-    steps: 30,
-    cfg: 3,
+    ...BASE_SAMPLING,
     shift: 5,
     seed: null,
     width: settings.width,
@@ -1411,7 +1445,7 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
     tier,
     width: size.width,
     height: size.height,
-    steps: steps ? Math.min(steps.max, Math.max(steps.min, recipe.steps)) : recipe.steps,
+    steps: fittedSteps(recipe.steps, steps),
     duration: nearest(durations, recipe.duration),
     fps: nearest(fps, recipe.fps),
     loras: recipe.loras.filter((l) => offered(offers.loras, l.id)),
@@ -1463,6 +1497,20 @@ export function controlFor(info: Catalog | undefined, id: string, controls: Offe
   return model?.creative?.drawing ? drawingAdapter(model, controls, undefined, kind) : controls[0]
 }
 
+/** Sampling controls for one offer, not another backend's copy of the same model. A workflow keeps its own sampler. */
+export function samplingControls(model: ModelChoice, { samplers, schedulers }: Pick<Offers, 'samplers' | 'schedulers'>) {
+  const choose = !model.takes && samplers.length > 0
+  const range = model.limits?.steps
+  const steps = model.takes?.includes('steps') ?? (choose || !!range)
+  const cfg = model.takes?.includes('cfg') ?? choose
+  return {
+    steps: !steps ? undefined : range ? { min: Math.max(STEP_RANGE.min, range.min), max: Math.min(STEP_RANGE.max, range.max) } : STEP_RANGE,
+    cfg: cfg ? CFG_RANGE : undefined,
+    sampler: choose ? samplers : undefined,
+    scheduler: choose && schedulers.length ? schedulers : undefined,
+  }
+}
+
 /** Which of a recipe's settings its model takes (`takes`); `sampler` is the sampler, the scheduler and the shift. */
 export type Taken = Record<ModelSetting | 'sampler' | 'vae' | 'loras', boolean>
 
@@ -1491,13 +1539,13 @@ export function takes(info: Offering, recipe: Pick<Recipe, 'model' | 'vae' | 'ou
   const picture = recipe.output !== 'video'
   if (!model) return { ...all, vae: picture || recipe.vae !== '', sampler: true, loras: true }
   const offers = offersFor(info, recipe.model)
-  const sampler = offers.samplers.length > 0
+  const sampling = samplingControls(model, offers)
   return {
     ...all,
     vae: (picture && offers.vaes.length > 0) || recipe.vae !== '',
-    sampler,
-    cfg: sampler,
-    steps: sampler || model.limits?.steps !== undefined,
+    sampler: !!sampling.sampler,
+    cfg: !!sampling.cfg,
+    steps: !!sampling.steps,
     loras: true,
   }
 }

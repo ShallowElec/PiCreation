@@ -30,9 +30,11 @@
 
 `pnpm eval:creation` 会把委托和测试项目上下文发给真实模型，**可能产生费用**。未提供密钥时，在评测窗口的「设置 → Agent」中登录一次，成功后自动开始。例如 `PICREATION_EVAL_PROVIDER=openai-codex pnpm eval:creation` 直接进入 Codex 账号登录。`PICREATION_EVAL_AUTH` 可指定提供商支持的 `oauth` 或 `api_key`，`PICREATION_EVAL_MODEL` 可固定模型，不指定则使用匹配的最新模型。
 
-只需填一个密钥时，可通过环境变量 `PICREATION_EVAL_KEY` 无人值守登录，默认用 DeepSeek，另选提供商用 `PICREATION_EVAL_PROVIDER`。账号授权和多步表单请先取消设置 `PICREATION_EVAL_KEY`。每个场景新建项目，同一评测进程只复用临时应用环境，不读取日常登录。评测不会代替用户批准操作，取消登录或首次失败即停止。
+只需填一个密钥时，可通过环境变量 `PICREATION_EVAL_KEY` 无人值守登录，默认用 DeepSeek，另选提供商用 `PICREATION_EVAL_PROVIDER`。账号授权和多步表单请先取消设置 `PICREATION_EVAL_KEY`。每个场景新建项目，同一评测进程只复用临时应用环境，不读取日常登录。评测不会代替用户批准操作。取消登录会停止后续真实评测；单个场景失败后，下一个场景可能需要重新登录。
 
 用 `--grep "off-screen"` 单跑一个场景，或用 `--repeat-each=3` 独立重复三次。比较时固定模型和花费上限。`apps/desktop/playwright-report/creation/<run>/summary.json` 指向每次尝试的耗时、工具结果、窗口状态和检查项，截图或成片在旁边。正确指出受阻不算交付成片。复核时先不看工具日志：能否看懂改了什么、改在哪里、还在等什么？叙事连贯性、文字可读性与自动检查分开评价。
+
+评测中断后，等原进程退出。对汇总里 `resume` 的每一项，保留原命令和模型设置，加上 `--grep '<grep>'`，将 `<grep>` 替换成该项的筛选表达式，只运行一次。不加 `--repeat-each`，不用原运行编号。这样只选中 `not-started`（未开始）的试次。`unfinished`（未收口）要单独核对：`submission: uncertain` 表示可能已发送，`submitted` 表示已提交，均不要自动重发。
 
 ## 改动怎么进入 `main`
 

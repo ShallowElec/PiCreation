@@ -21,9 +21,11 @@ import {
   currentResult,
   fitChange,
   IMAGE,
+  initialSampling,
   inputEdges,
   nameFromPrompt,
   nodeRect,
+  offersFor,
   OUT,
   PROMPT,
   promptOf,
@@ -33,6 +35,7 @@ import {
   replacedLine,
   roles,
   sameShot,
+  samplingControls,
   shotPrompt,
   sockets,
   storedTextMode,
@@ -82,7 +85,7 @@ import { studioDraft, studioFacts, studioInput, studioSelection, studioTargets }
 import { exportStudio } from './studioDownload'
 import { extraOf, requireFile } from './studioMedia'
 import { sendView } from './pageActions'
-import { nodeHandle, promptJoin, shotNames } from './read'
+import { excerpt, nodeHandle, promptJoin, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
 
@@ -233,9 +236,22 @@ function paramsSet(ctx: ToolContext, id: string, params: Record<string, unknown>
   return { table: 'nodes', id, before, after: { ...before, params: { ...before.params, ...params } } }
 }
 
+const samplingKeys = ['steps', 'cfg', 'sampler', 'scheduler'] as const
+const samplingFor = (offering: Offering, id: string) => {
+  const model = offering.models.find((m) => m.id === id)
+  return model && samplingControls(model, offersFor(offering, id))
+}
+
 const describe = (r: Recipe, offering: Offering) => {
-  const length = r.output === 'video' && offering.models.some((m) => m.id === r.model) && takes(offering, r).duration
-  return [r.model, `${r.width}×${r.height}`, ...(length ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
+  const sampling = samplingFor(offering, r.model)
+  const length = r.output === 'video' && sampling && takes(offering, r).duration
+  return [
+    r.model,
+    `${r.width}×${r.height}`,
+    ...(length ? [`${r.duration} s`] : []),
+    `${r.count} per run`,
+    ...samplingKeys.flatMap((key) => (sampling?.[key] ? [`${key} ${excerpt(String(r[key]))}`] : [])),
+  ].join(', ')
 }
 
 /** Where the models of the pictures run from now on, kept for each model as the person's 运行于 is. */
@@ -259,12 +275,24 @@ function onBackend(catalog: Offering, backend: string | undefined): Offering {
   return selected
 }
 
-function checkSelection(catalog: Offering, recipe: Recipe, backend: string | undefined, duration: number | undefined): void {
+function checkSelection(catalog: Offering, recipe: Recipe, backend: string | undefined, patch: Partial<Recipe>): void {
   const { model } = recipe
   if (backend && !catalog.models.some((m) => m.id === model && m.backend === backend))
     throw new KernelError('invalid', `Backend ${backend} does not offer ${model}. Call find_models for where it runs.`)
-  if (duration !== undefined && !takes(catalog, recipe).duration)
+  if (patch.duration !== undefined && !takes(catalog, recipe).duration)
     throw new KernelError('invalid', `Model ${model} does not take a duration. Omit duration or choose another model with find_models.`)
+  if (!samplingKeys.some((key) => patch[key] !== undefined)) return
+  const controls = samplingFor(catalog, model)
+  for (const key of samplingKeys) {
+    const value = patch[key]
+    if (value === undefined) continue
+    const allowed = controls?.[key]
+    if (!allowed) throw new KernelError('invalid', `Model ${model} does not take ${key} here. Check find_models.`)
+    const fits = Array.isArray(allowed)
+      ? typeof value === 'string' && allowed.includes(value)
+      : typeof value === 'number' && value >= allowed.min && value <= allowed.max
+    if (!fits) throw new KernelError('invalid', `Invalid ${key} for ${model} here. See find_models for supported values.`)
+  }
 }
 
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
@@ -282,6 +310,10 @@ const recipeFields = {
       .describe('Video length in seconds, fitted to the nearest duration in find_models. Overrides the storyboard shot’s default.'),
   ),
   count: asked('数量', z.int().optional().describe('Pictures per run, 1–4.')),
+  steps: asked('步数', recipeSchema.shape.steps.optional().describe('Sampling steps within the range in find_models.')),
+  cfg: asked('CFG', recipeSchema.shape.cfg.optional().describe('Guidance scale, if listed in find_models.')),
+  sampler: asked('采样器', z.string().min(1).optional().describe('Sampler name from find_models.')),
+  scheduler: asked('调度器', z.string().min(1).optional().describe('Scheduler name from find_models.')),
   seed: asked('种子', z.int().nullable().optional().describe('null draws a new seed for every run.'), { words: { null: '每次随机' } }),
 }
 
@@ -708,8 +740,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       )
     }
     const recipe = original ? changedRecipe(base, patch, offering) : fitted(base, patch, offering)
-    checkSelection(offering, recipe, runsOn, fields.duration)
-    return withCreation(recipe, changes, ctx)
+    checkSelection(offering, recipe, runsOn, patch)
+    return withCreation(variantOf === undefined ? initialSampling(recipe, offering, patch) : recipe, changes, ctx)
   }
 
   function atPlace(picture: NewPicture, backend: string, available: Offering, ctx: ToolContext) {
@@ -1131,7 +1163,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (model) patch.model = model
       const fit = changedRecipe(recipe, { ...patch, prompt: patched(ctx, id, recipe.prompt, prompt) }, offering)
       if (compute && current) chooseModel(current, compute, fit)
-      checkSelection(offering, fit, runsOn, fields.duration)
+      checkSelection(offering, fit, runsOn, patch)
       const fielded = own ? withFields(fit, own, offering) : fit
       const next = carrying(withCreation(fielded, changes, ctx), kept?.get(fit.model))
       const cast = settings && castFor(ctx, id, p, settings)

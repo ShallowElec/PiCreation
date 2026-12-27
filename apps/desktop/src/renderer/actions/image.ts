@@ -12,9 +12,11 @@ import {
   connectedSockets,
   creativeInputs,
   currentInputs,
+  draftSampling,
   fitChange,
   fitRecipe,
   IMAGE,
+  initialSampling,
   inputEdges,
   inputIssue,
   keptRecipe,
@@ -77,8 +79,12 @@ import { textsMade } from './text'
 
 export { NODE_SIZE }
 
-/** The recipe a new picture starts from, with the user's defaults and a model that can run now, if any can. */
-export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe(store.state.settings, store.state.backend, prompt)
+/** Choose the model before taking its sampling defaults: a different model may have supplied the initial size and tier. */
+export function newRecipe(store: Store, prompt = '', pick?: Pick<Recipe, 'model' | 'output'>): Recipe {
+  const { settings, backend } = store.state
+  const base = newPictureRecipe(settings, backend, prompt)
+  return initialSampling(pick ? fitRecipe({ ...base, ...pick }, backend) : base, backend)
+}
 
 /** The model that redraws a part of a picture made with `recipe`, none for one brought in, while the step names none. */
 export const ownModel = (store: Store, recipe: Recipe | null): string => (recipe ?? newRecipe(store)).model
@@ -107,14 +113,13 @@ export function swapModel(store: Store, ids: readonly string[]): void {
  * another model. One that runs now gets no ref, as it waits for nothing.
  */
 export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe {
-  const { backend, models } = store.state
-  const recipe = newRecipe(store)
+  const { backend, models, settings } = store.state
   if (model !== undefined) {
-    const refs = runnableModels(backend).some((m) => m.id === model) ? [] : [ref]
-    return fitRecipe({ ...recipe, model, output: canMake(backend, model, 'image') ? 'image' : 'video', refs }, backend)
+    const recipe = newRecipe(store, '', { model, output: canMake(backend, model, 'image') ? 'image' : 'video' })
+    return runnableModels(backend).some((m) => m.id === model) ? recipe : { ...recipe, refs: [ref] }
   }
-  if (ref.kind === 'model') return { ...recipe, model: ref.name, refs: [ref] }
-  return applyRefs({ ...recipe, refs: [ref] }, backend, models.models)
+  if (ref.kind === 'model') return { ...newPictureRecipe(settings, backend), model: ref.name, refs: [ref] }
+  return applyRefs({ ...newRecipe(store), refs: [ref] }, backend, models.models)
 }
 
 /** What the control row changes: the recipe of a picture in the project, or of a new picture not made yet. */
@@ -159,6 +164,8 @@ export interface Draft {
   castOut?: ImageParams['castOut']
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
+  /** A copied or hand-set value stays even when it equals the model's default. Only the draft needs this distinction. */
+  keepSampling?: { steps?: boolean; cfg?: boolean }
   /**
    * How the text in `inputs` joins its own prompt, kept from the picture it is made the same as (做同款), as that picture
    * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
@@ -293,7 +300,13 @@ export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: 
   // A draft has no image.setRecipe command to remove an explicitly cleared group.
   if (rest.creation && !Object.keys(rest.creation).length) delete rest.creation
   const next = source?.model === rest.model ? { ...rest, source } : rest
-  return { ...d, recipe: startedAgain(d.recipe, next, startOf) }
+  // A model pick passes the entire fitted recipe. Individual sampling edits pin only the field the person changed.
+  const keepSampling =
+    patch.model === undefined && (patch.steps !== undefined || patch.cfg !== undefined)
+      ? { ...d.keepSampling, ...(patch.steps !== undefined && { steps: true }), ...(patch.cfg !== undefined && { cfg: true }) }
+      : d.keepSampling
+  const recipe = startedAgain(d.recipe, draftSampling(d.recipe, next, backend, keepSampling), startOf)
+  return { ...d, recipe, ...(keepSampling && { keepSampling }) }
 }
 
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */

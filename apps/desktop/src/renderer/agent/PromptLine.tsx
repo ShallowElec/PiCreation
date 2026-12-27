@@ -13,7 +13,8 @@ import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
 import { useStore, type State, type Store } from '../store'
 import { Stat } from '../ui/labels'
-import { spendText, turnText, walk } from './receiptText'
+import { Progress } from './Progress'
+import { spendText, walk } from './receiptText'
 import { hasSheet } from './results'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
@@ -40,7 +41,7 @@ export function PromptLine({
   const gone = useCallback(() => setShown(false), [])
   const [at, setAt] = useState(-1)
   const draft = useStore(store, (s) => s.agentDraft)
-  const running = agent?.running.find((t) => t.client === client)
+  const running = agent?.running.findLast((t) => t.client === client)
   const work = useStore(store, (s) => running && s.agents.find((a) => a.id === running.turn))
   const onPage = useStore(store, hasSheet)
   const issue = useStore(store, issueOf)
@@ -75,13 +76,16 @@ export function PromptLine({
     }
   }
 
-  const status = running && !work?.stopped ? (work?.waiting ? '等待你确认' : turnText(running)) : undefined
+  const status =
+    running &&
+    !work?.stopped &&
+    (work?.waiting ? <span className="agent-status">等待你确认</span> : <Progress turn={running} surface={shown ? 'prompt' : 'glance'} />)
   const note = !running && !text && !proposal ? issue : undefined
   if (!shown)
     return onPage && (status || note) ? (
       <div className="agent-glance">
         <strong>Agent</strong>
-        <span className={note ? 'agent-status agent-issue' : 'agent-status'}>{status ?? note}</span>
+        {status || <span className="agent-status agent-issue">{note}</span>}
       </div>
     ) : null
   return (
@@ -173,11 +177,11 @@ function issueOf(state: State): string | undefined {
 }
 
 /** Never make the current action compete with the steering field or stop button for space. */
-function Running({ turn, status }: { turn: AgentTurn; status: string }) {
+function Running({ turn, status }: { turn: AgentTurn; status: ReactNode }) {
   const { label, tip, text } = spendText(turn)
   return (
     <div className="agent-progress">
-      <span className="agent-status">{status}</span>
+      {status}
       <span className="agent-spend" data-tip={tip}>
         <Stat label={label} mono>
           {text}
@@ -197,13 +201,16 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
   useLayoutEffect(() => {
     const el = line.current
     if (!el) return
-    growing.current = el.animate(
-      [
-        { clipPath: 'inset(0 100% 0 0 round 12px)', transform: 'translateX(-12px)' },
-        { clipPath: 'inset(0 0 0 0 round 12px)', transform: 'none' },
-      ],
-      { ...GROW, duration: duration('unfold', GROW.duration), fill: 'both' },
-    )
+    const ms = duration('unfold', GROW.duration)
+    // A zero-length animation has no distance to reverse and may never signal the fold.
+    if (ms)
+      growing.current = el.animate(
+        [
+          { clipPath: 'inset(0 100% 0 0 round 12px)', transform: 'translateX(-12px)' },
+          { clipPath: 'inset(0 0 0 0 round 12px)', transform: 'none' },
+        ],
+        { ...GROW, duration: ms, fill: 'both' },
+      )
     el.querySelector<HTMLElement>('textarea, button')?.focus({ preventScroll: true })
   }, [])
   useLayoutEffect(() => {

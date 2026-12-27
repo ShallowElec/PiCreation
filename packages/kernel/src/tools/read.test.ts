@@ -570,6 +570,25 @@ describe('find_models', () => {
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
   })
 
+  it('lists adjustable sampling controls and defaults for each offer, not those of another copy of the model', async () => {
+    const models: BackendModel[] = [
+      { ...model('twin', 'moss', ['text-to-image']), samplingDefaults: { steps: 14, cfg: 0 } },
+      { ...model('twin', 'cloudy', ['text-to-image']), takes: ['prompt', 'steps'], limits: { steps: { min: 2, max: 8 } } },
+      { ...model('fixed', 'moss', ['text-to-image']), takes: ['prompt'], fixed: { sampler: 'heun' } },
+    ]
+    const backends = info.backends.map((b) => ({ ...b, offers: { ...offers, samplers: ['euler', 'heun'], schedulers: ['normal'] } }))
+    const { text, inspection } = await tools(undefined, { ...info, backends, models })('find_models')
+    const [local, platform, fixed] = text.split('\n')
+    expect(local).toContain('steps 1–200 (default 14)')
+    expect(local).toContain('cfg 0–30 (default 0)')
+    expect(local).toContain('sampler: euler, heun')
+    expect(local).toContain('scheduler: normal')
+    expect(platform).toContain('steps 2–8')
+    expect(platform).not.toMatch(/cfg|sampler:|scheduler:/)
+    expect(fixed).not.toMatch(/steps|cfg|sampler:|scheduler:/)
+    expect(inspection).toEqual({ matches: 3, model: 'TWIN', location: 'MOSS', ready: true })
+  })
+
   it('identifies the local backend to select for a model also offered on a platform', async () => {
     const { text } = await tools(undefined, computeCatalog(), undefined, 'local')('find_models', { text: 'shared' })
     expect(text).toContain('choose runsOn desk')
@@ -581,6 +600,7 @@ describe('find_models', () => {
     const template = { ...model('template:sky', backend.id, ['text-to-image']), opensInEngine: true as const, lacking: ['节点包 A'] }
     const catalog = { runsOn: {}, backends: [backend], models: [template] }
     const check = await tools(undefined, catalog, undefined, 'remote')('find_models', { text: 'unlisted.safetensors', ready: true })
+    expect(check.inspection).toEqual({ matches: 0 })
     expect(check.computeReport).toMatchObject({
       ready: false,
       reason: expect.stringMatching(/模板.*未索引.*SHA-256/),

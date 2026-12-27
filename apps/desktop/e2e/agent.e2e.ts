@@ -81,6 +81,36 @@ test('a film check leaves the real delivery blocker in view and continuing edits
   }
 })
 
+test('a finished model lookup stays legible while the agent considers the next step, even with its prompt folded', async () => {
+  const { app, window, call } = await beside()
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 860))
+    await call(['find_models', { text: '等到停止', capability: 'text-to-image', ready: true }])
+    const bar = window.locator('[data-agent-progress="bar"]')
+    await expect(bar).toContainText('找模型')
+    await expect(bar).toBeInViewport()
+    await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows()[0]!
+      main.setMinimumSize(360, 600)
+      main.setContentSize(480, 860)
+    })
+    await window.waitForFunction(() => innerWidth === 480)
+    const prompt = window.locator('[data-agent-progress="prompt"]')
+    await expect(prompt).toContainText('文生图')
+    await expect(prompt).toContainText('未找到匹配模型')
+    await expect(prompt).toBeInViewport({ ratio: 1 })
+    await window.getByRole('textbox', { name: '让 Agent 做' }).press('Escape')
+    // The responsive header makes room for Stop. The folded dock must still show the result.
+    const glance = window.locator('[data-agent-progress="glance"]')
+    await expect(glance).toContainText('未找到匹配模型')
+    await expect(glance).toBeInViewport({ ratio: 1 })
+    await window.getByRole('button', { name: '停止「Agent」' }).click()
+    await expect(markOf(window, '已停止')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a stalled model search explains the stop without creating a picture or hiding the next step', async () => {
   const { app, window, call } = await beside()
   try {

@@ -553,6 +553,54 @@ describe('AgentService', () => {
     expect(session.activity!.newest(1)[0]).toMatchObject({ outcome: 'failed', reason: result.message })
   })
 
+  it('shows the active remote check, then the actionable finding, without exposing a tool query', async () => {
+    const checking = Promise.withResolvers<void>()
+    const checked = Promise.withResolvers<void>()
+    const thinking = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const models = fauxAgentModels([
+      calls(['prepare_compute', { capability: 'image', model: '/private/path/model' }]),
+      async () => {
+        thinking.resolve()
+        await finish.promise
+        return fauxAssistantMessage('未找到可用的模型。')
+      },
+    ])
+    const { agent, registry, receipt } = await setup({ models })
+    registry.register({
+      ...registry.get('canvas_view')!,
+      name: 'prepare_compute',
+      title: '检查生成算力',
+      input: z.object({ capability: z.string(), model: z.string() }),
+      run: async () => {
+        checking.resolve()
+        await checked.promise
+        return {
+          text: 'Engine diagnostics from /private/path/model',
+          computeReport: { ready: false, reason: '模型未索引', next: '检查模型库' },
+          inspection: { location: '测试机' },
+        }
+      },
+    })
+    const { turn } = await agent.prompt('只检查远程算力')
+    try {
+      await checking.promise
+      const active = (await agent.state(OWNER)).running[0]!
+      expect(active.status).toMatch(/检查生成算力.*图片.*远程/)
+      expect(active.status).not.toContain('/private')
+      checked.resolve()
+      await thinking.promise
+      const done = (await agent.state(OWNER)).running[0]!
+      expect(done.status).toMatch(/测试机.*模型未索引.*检查模型库/s)
+      expect(done.status).not.toContain('/private')
+      expect(done.inspections).toBe(1)
+    } finally {
+      checked.resolve()
+      finish.resolve()
+    }
+    await receipt(turn)
+  })
+
   it('keeps the last completed check visible between calls and starts a new search after an edit', async () => {
     const reached = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()

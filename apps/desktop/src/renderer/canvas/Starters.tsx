@@ -5,7 +5,7 @@
  * shots, files, or the sample to look at. Presses beside it reach the canvas, so a double-click there still makes a
  * picture.
  */
-import { fitChange, takes, type Recipe } from '@picreation/kernel/shared/image'
+import { draftSampling, fitChange, takes, type Recipe } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../actions'
 import { StartWays, type StartAsk } from '../firstRun/paths'
@@ -63,7 +63,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
   const recipe = start.recipe ?? given
   const change = (update: (recipe: Recipe) => Recipe, picks = false) => {
     const { recipe = given, picked, offer } = store.state.start
-    store.set({ start: { recipe: update(recipe), picked: picked || picks, offer } })
+    store.set({ start: { recipe: draftSampling(recipe, update(recipe), backend), picked: picked || picks, offer } })
   }
   /** The white one of the ways to start, which Enter in the field leads to. */
   const lead = useRef<HTMLButtonElement>(null)

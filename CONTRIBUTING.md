@@ -30,9 +30,11 @@ After `pnpm build`, `pnpm eval:creation:replay` runs the built desktop with scri
 
 `pnpm eval:creation` sends the briefs and test project context to a real model and **can cost money**. Without a key, sign in once in the evaluation window under Settings → Agent. The run starts on successful login. For example, `PICREATION_EVAL_PROVIDER=openai-codex pnpm eval:creation` opens Codex account login. `PICREATION_EVAL_AUTH` selects `oauth` or `api_key` where offered; `PICREATION_EVAL_MODEL` pins the model instead of using the provider's latest match.
 
-For unattended, single-field API key login, supply `PICREATION_EVAL_KEY` in the environment (DeepSeek unless `PICREATION_EVAL_PROVIDER` is set). Unset it for OAuth and multi-step forms. Each scenario has a fresh project; the worker reuses only its temporary app profile, not a personal login. The runner grants no approvals and stops on cancellation or the first failure.
+For unattended, single-field API key login, supply `PICREATION_EVAL_KEY` in the environment (DeepSeek unless `PICREATION_EVAL_PROVIDER` is set). Unset it for OAuth and multi-step forms. Each scenario has a fresh project; the worker reuses only its temporary app profile, not a personal login. The runner grants no approvals. Cancelling login stops the rest of the live run. A failed scenario may require signing in again for the next one.
 
 Use `--grep "off-screen"` for one scenario or `--repeat-each=3` for independent attempts. Compare like models and caps. `apps/desktop/playwright-report/creation/<run>/summary.json` links to each attempt's timings, tool outcomes, window states, checks and adjacent screenshots or movie. A blocked preflight is not a delivered movie. Review the images without the tool log: can you tell what changed, where, and what is waiting? Judge story continuity and legibility separately from the automatic checks.
+
+If interrupted, wait for the runner to exit. For each `resume` entry in that summary, run the same command and model settings once with `--grep '<grep>'` using the entry's pattern. Omit `--repeat-each` and use a new run ID. This selects only `not-started` attempts. Inspect `unfinished` attempts separately: `submission: uncertain` can mean the request was sent, and `submitted` confirms it. Do not resubmit either automatically.
 
 ## How a change gets in
 

@@ -1,6 +1,6 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { draftSampling, fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useId, useState, type ChangeEvent, type ReactNode } from 'react'
@@ -214,6 +214,7 @@ function FromNotes({
   const { notes: saved = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
   const notes = typed ?? saved
   const [base, setBase] = useState(() => act.newRecipe(store))
+  const change = (update: (recipe: Recipe) => Recipe) => setBase((now) => draftSampling(now, update(now), store.state.backend))
   const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
   const wordless = !notes.trim()
   // One ordered before the page was loaded anew, or on another page, is known by its words.
@@ -229,7 +230,7 @@ function FromNotes({
     store,
     recipe,
     inputs: [],
-    change: setBase,
+    change,
     create: (cost) => void makeFor(store, entity, recipe, cost, keep),
   })
   if (run || ordering)
@@ -255,7 +256,7 @@ function FromNotes({
         go={go}
         menu={menu}
         keyless
-        put={(model) => setBase((now) => fitChange(now, { model }, store.state.backend))}
+        put={(model) => change((now) => fitChange(now, { model }, store.state.backend))}
       />
     </span>
   )

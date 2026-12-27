@@ -41,7 +41,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
-import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { choicesOf, isEditor, isRecord, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
@@ -107,7 +107,16 @@ const FREE_WAIT_MS = 25_000
 /** At or under this ComfyUI holds no model, so it counts as freed at once, as one that had nothing loaded never drops. */
 const FREED_BYTES = 256 * 2 ** 20
 
-interface Offers {
+/** Publish no other values from a workflow, such as the prompt or seed of the file it came from. */
+function samplingDefaults(values?: { steps?: unknown; cfg?: unknown }): Pick<ModelChoice, 'samplingDefaults'> {
+  const { steps, cfg } = values ?? {}
+  const defaults: NonNullable<ModelChoice['samplingDefaults']> = {}
+  if (typeof steps === 'number' && Number.isSafeInteger(steps) && steps > 0) defaults.steps = steps
+  if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) defaults.cfg = cfg
+  return defaults.steps === undefined && defaults.cfg === undefined ? {} : { samplingDefaults: defaults }
+}
+
+interface Offers extends Pick<ModelChoice, 'samplingDefaults'> {
   /** ComfyUI's version, as `/system_stats` says it. */
   version: string | undefined
   checkpoints: string[]
@@ -348,6 +357,7 @@ export class ComfyBackend implements Backend {
         name: name.replace(/\.[^.]+$/, ''),
         tiers: [],
         ...file('checkpoints', name),
+        ...(offers?.samplingDefaults && { samplingDefaults: offers.samplingDefaults }),
       })),
       ...(offers?.move && moveOrigin(this.#base, this.#managed, this.#host.credentials.get('url')) ? [offers.move.model] : []),
       ...(offers ? this.#workflows : []).flatMap((w) => {
@@ -371,6 +381,7 @@ export class ComfyBackend implements Backend {
                 ...(imageInputs ? { imageInputs } : {}),
                 ...(w.marks?.fields.length ? { fields: w.marks.fields.map((f) => f.field) } : {}),
                 takes,
+                ...samplingDefaults(w.graph && valuesIn(w.graph, w.marks)),
                 ...(fixed && Object.keys(fixed).length ? { fixed } : {}),
                 // What `edit` opens: the editor's own format, or an App ComfyUI lists already.
                 ...(w.editor || w.saved ? { opensInEngine: true as const } : {}),
@@ -435,19 +446,28 @@ export class ComfyBackend implements Backend {
       managed = address.managed
       comfy = this.#comfy(address.url)
       const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
-      const [[checkpoints], [samplers, schedulers], [loras], [vaes], stats] = await Promise.all([
+      const [[checkpoints], sampler, [loras], [vaes], stats] = await Promise.all([
         comfy.options('CheckpointLoaderSimple', ['ckpt_name'], signal),
-        comfy.options('KSampler', ['sampler_name', 'scheduler'], signal),
+        comfy.objectInfo(signal, ['KSampler']),
         comfy.options('LoraLoader', ['lora_name'], signal),
         comfy.options('VAELoader', ['vae_name'], signal),
         comfy.json<{ system?: { comfyui_version?: unknown } } | null>('/system_stats', undefined, signal),
       ])
       const version = stats?.system?.comfyui_version
+      const inputs = sampler['KSampler']?.input?.required
+      const initial = (name: string) => {
+        const options = inputs?.[name]?.[1]
+        if (!isRecord(options)) return
+        const { default: value, min, max } = options
+        if (typeof value !== 'number' || (typeof min === 'number' && value < min) || (typeof max === 'number' && value > max)) return
+        return value
+      }
       offers = {
         version: typeof version === 'string' ? version : undefined,
         checkpoints: checkpoints!,
-        samplers: samplers!,
-        schedulers: schedulers!,
+        samplers: choicesOf(inputs?.['sampler_name']) ?? [],
+        schedulers: choicesOf(inputs?.['scheduler']) ?? [],
+        ...samplingDefaults({ steps: initial('steps'), cfg: initial('cfg') }),
         loras: loras!,
         vaes: vaes!,
       }

@@ -44,6 +44,17 @@ export function computeOf(text: string): ComputeTarget | undefined {
   if (/(?:改用|只用|允许使用|允许用)(?:云端|云平台)/.test(allowed)) return 'cloud'
 }
 
+/** An explicit total, not “one per shot”, the number of subjects, or the model's own suggested revision. */
+export function pictureLimitOf(text: string): number | undefined {
+  // A count can describe the pictures already on the canvas, not permission for a new order.
+  if (/(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text))
+    return 0
+  const one =
+    /(?:只|仅|最多|就)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(?:一|1)\s*张|\b(?:only|at most)\s+(?:one|1|a single)\s+(?:image|picture)\b/i
+  const scoped = /每(?:一?个|一)?(?:分?镜|张|幅|次)|(?:不要|别|不)只|\b(?:per|each|not only)\b/i
+  if (text.split(/[，,。；;\n]/).some((clause) => one.test(clause) && !scoped.test(clause))) return 1
+}
+
 export function downloadOf(text: string): number | undefined {
   const cap = /下载(?:量|大小)?\s*(?:总计|合计)?\s*(?:不超过|最多|上限(?:为)?|限于|<=|≤)\s*(\d+(?:\.\d+)?)\s*([GM])i?B/i.exec(text)
   if (cap) {

@@ -407,6 +407,7 @@ function serviceFor(
   mode: AgentMode = 'bypass',
 ) {
   registry.register({ ...registry.get('look')!, name: 'canvas_view' })
+  let turns = 0
   return new AgentService({
     open: () => session,
     secrets: () => ({ get: unused, set: unused }),
@@ -418,7 +419,7 @@ function serviceFor(
     mode: () => ({ is: mode }),
     systemPrompt: 'Generate the selected picture.',
     emit: () => undefined,
-    newId: () => 'local-turn',
+    newId: () => `local-turn-${++turns}`,
     warn: unused,
     error: unused,
   })
@@ -534,6 +535,108 @@ it('honours a check-only steer while a generation is still being priced', async 
   await expect.poll(async () => (await service.state(OWNER)).receipts[0]?.turn).toBe(turn)
   expect(queued()).toEqual([])
   expect((await service.state(OWNER)).creation).toMatchObject({ turn, checksOnly: true })
+})
+
+it.each([
+  ['只出一张，放到画布上。', ['local×2'], ['p1']],
+  ['Only one image, please.', ['local', 'local'], ['p1', 'p2']],
+  ['先说修改方案，不要重画。', ['local'], ['p1']],
+  ['只要一张，从已有结果里选，不要再生成。', ['local'], ['p1']],
+] as const)('does not enqueue an over-limit batch in bypass mode: %s', async (brief, models, items) => {
+  const { registry, dispatcher, queued } = await setup([...models])
+  session.runs.hold(true)
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      fauxAssistantMessage(fauxToolCall('generate', { items }), { stopReason: 'toolUse' }),
+      ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.at(-1))),
+    ]),
+  )
+  const { turn } = await agent.prompt(brief)
+  await expect
+    .poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply)
+    .toMatch(/只允许生成一张|不能再生成/)
+  expect(queued()).toEqual([])
+})
+
+it('keeps the first take when the model tries to rerun through the action catalogue after a one-picture request', async () => {
+  const { registry, dispatcher, nodes } = await setup(['local'])
+  registerGeneral(registry, unused)
+  let rejection = ''
+  const models = fauxAgentModels([
+    fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: ['r1'] }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage(fauxToolCall('do_actions', { lines: [{ id: 'run', args: [['p1']], once: 'revision' }] }), {
+      stopReason: 'toolUse',
+    }),
+    ({ messages }) => {
+      rejection = JSON.stringify(messages.at(-1))
+      return fauxAssistantMessage('保持原图。')
+    },
+  ])
+  const agent = serviceFor(registry, dispatcher, models)
+  const { turn } = await agent.prompt('水彩插画，只画一张。')
+  await expect.poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.counts.generated).toBe(1)
+  expect(rejection).toContain('不能再生成')
+  expect(session.runs.states()).toEqual([])
+  expect((session.bus.document.nodes[nodes[0]!]!.params as ImageParams).results).toHaveLength(1)
+})
+
+it('counts a queued picture when the person narrows the brief before it finishes', async () => {
+  const { registry, dispatcher, queued, nodes } = await setup(['local', 'local'])
+  session.runs.hold(true)
+  const resume = Promise.withResolvers<void>()
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      fauxAssistantMessage(fauxToolCall('generate', { items: ['p1'] }), { stopReason: 'toolUse' }),
+      async () => {
+        await resume.promise
+        return fauxAssistantMessage(fauxToolCall('generate', { items: ['p2'] }), { stopReason: 'toolUse' })
+      },
+      fauxAssistantMessage('按新要求停止。'),
+    ]),
+  )
+  const { turn } = await agent.prompt('画两张')
+  await expect.poll(queued).toEqual([nodes[0]])
+  await agent.prompt('改为只生成一张')
+  resume.resolve()
+  await expect.poll(async () => (await agent.state(OWNER)).receipts.some((r) => r.turn === turn)).toBe(true)
+  expect(queued()).toEqual([nodes[0]])
+})
+
+it('a paid approval spends a single-picture order once, not on the question, and a new commission can order again', async () => {
+  const { registry, dispatcher, answer, queued, nodes } = await setup(['cloud', 'cloud'])
+  session.runs.hold(true)
+  const order = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      order('p1'),
+      fauxAssistantMessage('等待授权'),
+      order('p1'),
+      order('p2'),
+      fauxAssistantMessage('已提交'),
+      order('p2'),
+      fauxAssistantMessage('等待另一次授权'),
+    ]),
+    'auto',
+  )
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  const completed = async () => (await agent.state(OWNER)).receipts.length
+  await agent.prompt('只生成一张')
+  await expect.poll(completed).toBe(1)
+  expect(queued()).toEqual([])
+  await answer(true)
+  await expect.poll(completed).toBe(2)
+  expect(queued()).toEqual([nodes[0]])
+  expect(session.questions!.pending()).toEqual([])
+  await agent.prompt('另外画一张')
+  await expect.poll(completed).toBe(3)
+  expect(session.questions!.pending()).toHaveLength(1)
 })
 
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {
@@ -695,6 +798,19 @@ it('checks both outputs but compares the canvas only with the final take after a
 })
 
 describe('wait_for_run across tools', () => {
+  it('pairs the preview with the sampling request that made it, not a later edit to the card', async () => {
+    const { call, nodes } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    const wait = (images: boolean) => call('wait_for_run', { runs: ['r1'], images })
+    const first = await wait(false)
+    expect(first.text).not.toContain('Requested sampling')
+    const args = { id: nodes[0], recipe: { ...recipe('local', 1), steps: 25, cfg: 7 } }
+    expect(session.execute({ command: 'image.setRecipe', args }, undefined)).toMatchObject({ ok: true })
+    const reviewed = await wait(true)
+    expect(reviewed.images).toHaveLength(1)
+    expect(reviewed.text).toContain('Requested sampling: {"steps":4,"cfg":4.5,"sampler":"euler","scheduler":"normal"}')
+  })
+
   it('does not present a previous generation as a new run of up-to-date steps', async () => {
     const { nodes, call } = await setup(['local'])
     const ctx = { session, handles: new Handles() } as ToolContext

@@ -126,6 +126,43 @@ describe('flight', () => {
     expect(view.camera).toEqual(target)
   })
 
+  it('resumes at the pace of the visible frames after a stall near peak speed, without a catch-up jump', async () => {
+    setMotion({ motion: 'normal', still: [] })
+    let gap = 16
+    vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => setTimeout(() => draw(performance.now()), gap))
+    const view = new View()
+    const target = { x: 100, y: 0.1, z: 1.25 }
+    view.setCamera({ x: 0, y: 450, z: 1 })
+    const landed = view.fly(target, 360)
+    vi.advanceTimersByTime(160)
+    gap = 240
+    vi.advanceTimersByTime(16)
+    const before = view.camera.x
+    gap = 16
+    vi.advanceTimersByTime(240)
+    const resumed = view.camera.x
+    expect(resumed).toBeGreaterThan(before)
+    expect(resumed - before).toBeLessThan(26)
+    vi.advanceTimersByTime(16)
+    expect(view.camera.x - resumed).toBeLessThan(14)
+    vi.advanceTimersByTime(200)
+    expect(view.camera).toEqual(target)
+    expect(view.settledZoom).toBe(target.z)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await landed).toBe(true)
+  })
+
+  it('lands on the first paint with glides disabled', async () => {
+    setMotion({ motion: 'normal', still: ['glide'] })
+    const view = new View()
+    const target = { x: 100, y: 50, z: 2 }
+    const landed = view.fly(target, 360)
+    vi.advanceTimersByTime(16)
+    expect(view.camera).toEqual(target)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await landed).toBe(true)
+  })
+
   it('eases at both ends and lands on time when frames arrive regularly', () => {
     setMotion({ motion: 'normal', still: [] })
     const view = new View()

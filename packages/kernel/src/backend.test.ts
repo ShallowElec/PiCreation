@@ -392,6 +392,28 @@ describe('Backends', () => {
       )
     const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
 
+    it('keeps only supported sampling defaults that fit both the recipe and the model', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const bad = { steps: 12.5, cfg: 31, prompt: 'not a default' }
+      backends.catalog('local', {
+        ...offering('m'),
+        samplers: ['euler'],
+        models: [
+          { id: 'ok', name: 'OK', tiers: [], samplingDefaults: { steps: 17, cfg: 0 } },
+          { id: 'fixed', name: 'Fixed', tiers: [], takes: ['steps'], samplingDefaults: { steps: 9, cfg: 5 } },
+          { id: 'short', name: 'Short', tiers: [], limits: { steps: { min: 1, max: 6 } }, samplingDefaults: { steps: 9, cfg: 4.5 } },
+          { id: 'bad', name: 'Bad', tiers: [], samplingDefaults: bad },
+        ],
+      })
+      expect(backends.info(OWNER).models.map((m) => m.samplingDefaults)).toEqual([
+        { steps: 17, cfg: 0 },
+        { steps: 9 },
+        { cfg: 4.5 },
+        undefined,
+      ])
+    })
+
     it('are listed as each backend reports, none waiting for another, and leave with a backend that drops out', () => {
       const backends = make()
       backends.attach(declared, {} as BackendCalls)
