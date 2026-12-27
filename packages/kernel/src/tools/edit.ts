@@ -1438,11 +1438,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const feeds = op.feeds ?? []
         const doc = ctx.session.bus.document
         const params: TextParams = { name: op.name ?? nextTextName(doc), text: op.create }
-        // Left of the pictures it feeds, where their prompt ports are, as the page puts a text made from a port.
         const fed = bounds(feeds.map((id) => nodeRect(doc.nodes[id]!, pictureOf(ctx, id))))
-        const box = textBox(params.text)
-        // Placed on its own, it keeps free the room its words may grow into, as a text the page adds does.
-        const position = fed ? { x: fed.x - box.w - 120, y: fed.y + fed.h / 2 - box.h / 2 } : place(ctx, [TEXT_ROOM], undefined)[0]!
+        // Centre the visible words beside the prompt ports, reserving the room they can grow into below.
+        const middle = fed && {
+          x: fed.x - 120 - TEXT_ROOM.w / 2,
+          y: fed.y + fed.h / 2 + (TEXT_ROOM.h - textBox(params.text).h) / 2,
+        }
+        const position = middle ? placeAround([TEXT_ROOM], middle, cardRects(doc))[0]! : place(ctx, [TEXT_ROOM], undefined)[0]!
         // Each line is checked on the canvas as it will be, with the new text and the lines before it in place.
         let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, new: { id: 'new', type: TEXT, position, params } } }
         const replaced: string[] = []
