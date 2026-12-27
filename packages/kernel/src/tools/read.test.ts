@@ -465,9 +465,12 @@ describe('inspect_item', () => {
     expect(session.questions!.outside(askerOf({ actor: 'agent:a' as Actor, client: 'tab' }), 't1')).toEqual(sources)
   })
 
-  it("gives a picture a text feeds on an old line the text's description, saying where it comes from", async () => {
+  it.each([
+    ['雪中灯塔', 'in place of its own'],
+    ['胶片，{prompt}', 'in place of its own (legacy line: {prompt} is literal)'],
+  ])('reports the literal text %s on an old line without disclosing the prompt it replaces', async (words, placement) => {
     const target = add(IMAGE, 400, 0, picture('灯塔', recipe('雾中灯塔', 'moss-image-sft', 7)))
-    const text = add(TEXT, 0, 0, { name: '文本 1', text: '雪中灯塔' })
+    const text = add(TEXT, 0, 0, { name: '文本 1', text: words })
     session.execute(
       { command: 'edge.connect', args: { from: { node: text, port: TEXT_OUT }, to: { node: target, port: PROMPT } } },
       undefined,
@@ -475,11 +478,10 @@ describe('inspect_item', () => {
     const call = tools(VIEW)
     const line = (await call('canvas_view')).text.split('\n').find((l) => l.includes('「灯塔」')) ?? ''
     const { text: full } = await call('inspect_item', { item: /^(p\d+)/.exec(line)?.[1] })
-    expect([
-      line.includes('prompt from text x1 「文本 1」, in place of its own: 雪中灯塔'),
-      full.includes('"prompt":"雪中灯塔"'),
-      full.includes('雾中灯塔'),
-    ]).toEqual([true, true, false])
+    expect(line).toContain(`prompt from text x1 「文本 1」, ${placement}: ${words}`)
+    expect(full).toContain(`"prompt":"${words}"`)
+    expect(full).toContain(placement)
+    expect(full).not.toContain('雾中灯塔')
   })
 
   it('lists every text with its handle, the pictures it gives their description and its words', async () => {

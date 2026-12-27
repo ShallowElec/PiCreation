@@ -37,7 +37,6 @@ import {
   sockets,
   storedTextMode,
   takes,
-  textModeOf,
   videoOf,
   withLayout,
   type ImageParams,
@@ -83,7 +82,7 @@ import { studioDraft, studioFacts, studioInput, studioSelection, studioTargets }
 import { exportStudio } from './studioDownload'
 import { extraOf, requireFile } from './studioMedia'
 import { sendView } from './pageActions'
-import { JOINED, nodeHandle, shotNames } from './read'
+import { nodeHandle, promptJoin, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
 
@@ -362,7 +361,7 @@ const editInput = z.strictObject({
   prompt: promptPatch
     .optional()
     .describe(
-      "set the whole description, append text to its end as given (with any separator), or replace every occurrence of a phrase. A picture for a storyboard shot follows the shot's words until this changes them, and again once set to an empty string.",
+      "Edit only the picture's own words, without the connected text: set them, append as given (including any separator), or replace every occurrence of a phrase. A picture follows its storyboard shot until this changes its words, and again when set to an empty string.",
     ),
   ...recipeFields,
   ...creationFields,
@@ -433,7 +432,7 @@ const textsInput = z.object({
             pictures
               .optional()
               .describe(
-                "Pictures whose prompt takes its words after their own from now on, by a line into their prompt port; a picture another text feeds takes this one in that one's place.",
+                'Replaces any previous prompt line on these pictures. The new line uses join "after"; each {prompt} in the text inserts the picture’s own words instead.',
               ),
           ),
         }),
@@ -1365,9 +1364,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           if (taken) fed += `, ${replacing(ctx, taken)}`
         }
         if (role === PROMPT) {
-          if (join !== undefined && join !== storedTextMode(ctx.session.bus.document.nodes[link.to]))
-            write(ctx, 'node.setParams', { id: link.to, params: { textMode: join } }, [link.to])
-          return `${fed}, ${JOINED[textModeOf(ctx.session.bus.document.nodes[link.to])]}.`
+          const { text } = textOf(ctx, link.from)
+          const mode = storedTextMode(ctx.session.bus.document.nodes[link.to])
+          if (join !== undefined && join !== mode) write(ctx, 'node.setParams', { id: link.to, params: { textMode: join } }, [link.to])
+          return `${fed}, ${promptJoin(text, join ?? mode)}.`
         }
         if (layout) {
           const { control } = withLayout(pictureOf(ctx, link.to).recipe!, layout)
@@ -1408,7 +1408,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_texts',
     title: '写提示词片段',
     description:
-      "Adds texts, or changes the words or name of texts there are. A text (提示词片段) is words written once on the canvas: each picture it feeds (by a line into its prompt port) has them joined to its own prompt, after it unless the line's join says before or replace, so changing a text changes every picture it feeds. A new text can feed pictures at once, after their own prompts; connect feeds it to more, changes a join or takes a line away. Pictures are not made again until generate.",
+      'Adds or edits a text (提示词片段). Changing its words affects every picture it feeds. To change a shared style for one picture only, connect a separate text to it. Prompt lines join after (default), before or replace. Each {prompt} inserts the picture’s own prompt instead, except on legacy lines without a join. Use connect to change a join or disconnect. Nothing runs until generate.',
     effect: 'edit',
     input: textsInput,
     source: 'builtin',
@@ -1462,7 +1462,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, feeds) as { ids: string[] }
         ctx.handles.saw(ids, ctx.session.bus)
         const made = handleOf(ctx, ids[0]!)
-        const described = feeds.length ? `, after the prompt of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''
+        const described = feeds.length
+          ? `, ${promptJoin(params.text, NEW_TEXT_MODE, `the prompt of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}`)}`
+          : ''
         return `Added ${made} "${params.name}"${described}${replaced.join('')}.`
       })
     },
