@@ -23,8 +23,8 @@ import { decided, questionsIn } from '../fixtures/decided'
 import type { AgentMode } from '../shared/agentMode'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
-import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
-import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
+import { cardRects, defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
+import { CARD_CHROME, cardRect, CONTROL_ROW, intersects, pictureFootprint } from '../shared/layout'
 import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
@@ -788,6 +788,26 @@ describe('edit tools', () => {
     const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
     const [p, t] = [nodeRect(doc().nodes[first!]!, picture(first!)!), cardRect(text!)]
     expect([t.x + t.w + 120, t.y + t.h / 2, t.h]).toEqual([p.x, p.y + p.h / 2, textBox(words).h])
+  })
+
+  it('leaves room for successive texts feeding one picture to grow clear of a note and each other', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const id = pictureIds()[0]!
+    const p = nodeRect(doc().nodes[id]!, picture(id)!)
+    const position = { x: p.x - 440, y: p.y + p.h / 2 }
+    const note = user('node.create', { type: NOTE, position, params: { name: '机位', text: '潮位：3米' } }).id
+    await call('edit_texts', {
+      texts: [
+        { create: '铅笔素描', feeds: ['p1'] },
+        { create: '透明水彩', feeds: ['p1'] },
+      ],
+    })
+    expect(doc().nodes[note]?.position).toEqual(position)
+    expect(runRecipe(doc(), id, picture(id)!.recipe!).prompt).toBe('灯塔，透明水彩')
+    const rooms = cardRects(doc()).map(pictureFootprint)
+    expect(rooms).toHaveLength(4)
+    expect(rooms.some((a, i) => rooms.some((b, j) => j > i && intersects(a, b)))).toBe(false)
   })
 
   it('changes the words and name of a text, which the pictures it feeds are then drawn from', async () => {
