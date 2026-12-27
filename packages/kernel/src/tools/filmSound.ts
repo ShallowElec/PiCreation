@@ -18,6 +18,7 @@ import { followCut } from '../shared/followCut'
 import { KernelError } from '../shared/rpc'
 import { wordsIn } from '../shared/shotLength'
 import { applySoundCaptionImport, prepareSoundCaptionImport, prepareSoundCaptionTranscription } from '../shared/soundSubtitleImport'
+import type { StoryDraft } from '../shared/story'
 import { applyCaptionImport, prepareCaptionImport } from '../shared/subtitleImport'
 import {
   audioTracks,
@@ -30,6 +31,7 @@ import {
   type Caption,
   type Cut,
   type DrawnSound,
+  type PlayedClip,
   type Track,
 } from '../shared/timeline'
 import { asked } from './asked'
@@ -173,14 +175,45 @@ function unlocked(cut: Cut, track: Track): void {
   if (cut.locked.includes(track)) throw new Error(lockText(track))
 }
 
-/** Lay each line over its own shot. A split shot says its lines once, over the pieces that still meet. */
+/** A split shot says its lines once, over the pieces that still meet. */
+function* shotDialogue(story: StoryDraft, pictures: PlayedClip[]) {
+  const shots = new Map(story.shots.map((shot) => [shot.id, shot]))
+  for (let i = 0; i < pictures.length; i++) {
+    const first = pictures[i]!
+    const shot = first.shotId && shots.get(first.shotId)
+    if (!shot) continue
+    let sound = shot.sound
+    let count = wordsIn(sound).length
+    if (!count) {
+      sound = shot.anchor ? story.script.slice(shot.anchor.start, shot.anchor.end) : shot.source
+      count = wordsIn(sound).length
+    }
+    if (!count) continue
+    let end = first.start + first.frames
+    while (pictures[i + 1]?.shotId === shot.id && pictures[i + 1]!.start === end) end += pictures[++i]!.frames
+    yield { sound, count, start: first.start, end }
+  }
+}
+
+/** On a cut with no captions the entire script operation must fit, without falling back to prose. */
+export function canCaptionShots(story: StoryDraft, pictures: PlayedClip[]): boolean {
+  let spoken = false
+  for (const { count, start, end } of shotDialogue(story, pictures)) {
+    const duration = end - start
+    if (count > duration) return false
+    // Rounding the boundaries gives the longest line the ceiling of its share of the joined clips.
+    if (!cutSchema.shape.captions.element.shape.frames.safeParse(Math.ceil(duration / count)).success) return false
+    spoken = true
+  }
+  return spoken
+}
+
 function fromScript({ cut, episode, options }: TimelineEdit, clips: string[] | undefined): Cut {
   unlocked(cut, 'captions')
   const played = playedCut(cut)
   const selected = clips && new Set(clips)
   const pictures = selected ? played.clips.filter(({ id }) => selected.has(id)) : played.clips
   if (!pictures.length || (selected && pictures.length !== selected.size)) throw new Error('请先用 edit_cut 添加或恢复选中的画面')
-  const shots = new Map(episode.story.shots.map((shot) => [shot.id, shot]))
   const captions: Caption[] = []
   const put = (lines: string[], start: number, end: number) => {
     if (end - start < lines.length) throw new Error('对白多于画面帧数，请先用 edit_cut 延长画面')
@@ -188,18 +221,9 @@ function fromScript({ cut, episode, options }: TimelineEdit, clips: string[] | u
     lines.forEach((text, i) => captions.push({ id: options.newId(), text, start: at(i), frames: at(i + 1) - at(i) }))
   }
   let spoken = false
-  for (let i = 0; i < pictures.length; i++) {
-    const first = pictures[i]!
-    const shot = first.shotId && shots.get(first.shotId)
-    if (!shot) continue
-    const { script } = episode.story
-    const passage = shot.anchor ? script.slice(shot.anchor.start, shot.anchor.end) : shot.source
-    const sound = wordsIn(shot.sound).length ? shot.sound : passage
-    if (!wordsIn(sound).length) continue
+  for (const { sound, start, end } of shotDialogue(episode.story, pictures)) {
     spoken = true
-    let end = first.start + first.frames
-    while (pictures[i + 1]?.shotId === shot.id && pictures[i + 1]!.start === end) end += pictures[++i]!.frames
-    put(uncaptioned(sound, played.captions, first.start, end), first.start, end)
+    put(uncaptioned(sound, played.captions, start, end), start, end)
   }
   if (!spoken && !selected) {
     const script = episode.story.script.trim()

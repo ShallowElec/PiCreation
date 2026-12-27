@@ -31,6 +31,7 @@ const offered: Offering = {
 
 interface Options {
   tier?: Tier
+  checksOnly?: boolean
   compute?: ComputeTarget
   actor?: Actor
   mode?: AgentMode
@@ -90,7 +91,7 @@ export async function filmTools(catalog: Offering = offered) {
         progress: unused,
         ...(options.compute && { compute: options.compute }),
       },
-      { audience: actor.startsWith('external:') ? 'mcp' : 'builtin', tier, mode, principal },
+      { audience: actor.startsWith('external:') ? 'mcp' : 'builtin', tier: options.checksOnly ? 'read' : tier, mode, principal },
     )
   }
   return { registry, views, session, call, routes, render, live }

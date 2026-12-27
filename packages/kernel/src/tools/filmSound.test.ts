@@ -4,6 +4,7 @@ import { filmEdit, readFilm, replaceEpisode, type Material } from '../shared/fil
 import { followCut } from '../shared/followCut'
 import { NOTHING_OFFERED } from '../shared/image'
 import { playedCut } from '../shared/timeline'
+import { MAX_TEXT } from './dispatcher'
 
 const tool = 'edit_captions_and_sound'
 const voice = { op: 'sound', source: 'a1', track: 'dialogue', start: 12, inFrame: 24, frames: 48, transcript: '沿着石阶' }
@@ -12,7 +13,7 @@ const cue = '1\n00:00:00,500 --> 00:00:01,000\n听风'
 const music = { op: 'sound', source: 'm2', track: 'music', start: 8, volume: 0.25, fadeIn: 10, fadeOut: 16 }
 const transcribe = { op: 'transcribe', item: 'i2', language: 'zh' }
 
-async function editing() {
+async function editing(sound = '南川：（低声）站稳\n音效：木门\n洛：风停了', held?: true) {
   const tools = await filmTools()
   const { session, call } = tools
   const { nodes } = session.bus.document
@@ -29,8 +30,9 @@ async function editing() {
     id: 'stairs',
     number: '01',
     duration: '6s',
+    ...(held && { held }),
     action: '折起纸灯',
-    sound: '南川：（低声）站稳\n音效：木门\n洛：风停了',
+    sound,
     source: '',
     people: '',
     scene: '',
@@ -98,6 +100,45 @@ it.each([
   expect(session.bus.rev).toBe(rev + 1)
   expect(session.bus.undoTurn('sound', { actor: 'user' })).toMatchObject({ ok: true })
   expect(play()).toEqual(before)
+})
+
+it('identifies the words and frame ranges added from the script so a revision can target just one line', async () => {
+  const { edit, play } = await editing()
+  await edit([caption])
+  const { captions, notes } = JSON.parse((await edit([{ op: 'script' }])).text)
+  const [, first, second] = captions
+  expect(notes.join('\n')).toContain(`${first} [0,72) "站稳"`)
+  expect(notes.join('\n')).toContain(`${second} [72,144) "风停了"`)
+  expect(notes.join('\n')).not.toContain('白鹭归来')
+  await edit([{ op: 'write', item: second, text: '风小了' }])
+  expect(play().captions.map(({ text }) => text)).toEqual(['白鹭归来', '站稳', '风小了'])
+})
+
+it('returns the first script line when the complete receipt exactly fills the text limit', async () => {
+  const script = [{ op: 'script' }]
+  // Fix the shot length so adding dialogue cannot also add digits to its end frame.
+  const short = await editing('南川：海', true)
+  const room = MAX_TEXT - (await short.edit(script)).text.length
+  const words = '海'.repeat(room + 1)
+  const full = await editing(`南川：${words}`, true)
+  const reply = await full.edit(script)
+  expect(JSON.parse(reply.text).notes[0]).toContain(words)
+  expect(reply.text).toHaveLength(MAX_TEXT)
+})
+
+it('keeps a usable receipt when the quoted lines would crowd out the caption handles', async () => {
+  const text = '"潮"'.repeat(6000)
+  const { edit, play } = await editing(`南川：${text}`)
+  const result = await edit([{ op: 'script' }])
+  expect(play().captions[0]?.text).toBe(text)
+  expect(JSON.parse(result.text).captions).toEqual(['i2'])
+})
+
+it('omits script captions replaced later in the same edit', async () => {
+  const { edit, play } = await editing()
+  const reply = await edit([{ op: 'script' }, { op: 'import', mode: 'replace', text: cue }])
+  expect(play().captions.map(({ text }) => text)).toEqual(['听风'])
+  expect(reply.text).not.toContain('站稳')
 })
 
 it('keeps linked words in step with a voice and marks the words for review when its transcript changes', async () => {

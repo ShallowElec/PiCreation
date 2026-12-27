@@ -1,6 +1,7 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { nameIn } from '../plain'
+import { withoutSecrets } from '../said'
 import { changeRate, copyCut, pictureClip, renameCut } from '../shared/assemble'
 import { beforeClip, lengthFrom, lengthTo, transitionTo, withClipProperties, withTrack } from '../shared/clipProperties'
 import { changedLock, editCut, lockText } from '../shared/editCut'
@@ -10,9 +11,10 @@ import { worded } from '../shared/reason'
 import { reviewPlace, withReview, withReviewStatus } from '../shared/reviews'
 import { KernelError } from '../shared/rpc'
 import { shotShows } from '../shared/shots'
-import { clipSchema, cutSchema, framesLeft, pictureLength, settled, tracks, type Cut, type FilmSource } from '../shared/timeline'
+import { clipSchema, cutSchema, framesLeft, laidOut, pictureLength, settled, tracks, type Cut, type FilmSource } from '../shared/timeline'
 import type { Act } from './acts'
 import { asked } from './asked'
+import { MAX_TEXT } from './dispatcher'
 import { filmAt, filmFields, filmSource, saveFilm, sawFilm, shotIn, sourceField, type FilmAt, type FilmToolsOptions } from './filmContext'
 import { filmInstall, renderCaller } from './filmRender'
 import { applySound, itemField, mayTranscribe, mixOperation, soundOperation } from './filmSound'
@@ -367,12 +369,17 @@ async function saveBatch<T extends Operation>(
     },
   }
   work.check()
+  let scripted: Set<string> | undefined
   for (const [i, operation] of operations.entries()) {
     try {
       const pending = apply(work, operation)
       const next = pending instanceof Promise ? await pending : pending
       const locked = changedLock(work.cut, next)
       if (locked) throw new Error(lockText(locked))
+      if (operation.op === 'script') {
+        scripted ??= new Set()
+        for (let j = work.cut.captions.length; j < next.captions.length; j++) scripted.add(next.captions[j]!.id)
+      }
       work.cut = next
     } catch (error) {
       editFailure(error, i, operation.op)
@@ -391,20 +398,33 @@ async function saveBatch<T extends Operation>(
   else sawFilm(ctx, at)
   const version = (id: string) => ctx.handles.of('c', filmId('cut', episode.id, id))
   const item = ({ id }: { id: string }) => ctx.handles.of('i', id)
-  return {
-    text: JSON.stringify({
-      ...(copy && { copiedFrom: version(at.cut.id), message: '已另存版本，原版本未修改。请用返回的 cut 继续编辑副本。' }),
-      cut: version(cut.id),
-      name: nameIn(cut.name),
-      fps: cut.fps,
-      frames: pictureLength(cut),
-      clips: cut.clips.map(item),
-      sounds: cut.sounds.map(item),
-      captions: cut.captions.map(item),
-      reviews: next.reviews.flatMap((review) => (review.cutId === cut.id ? [ctx.handles.of('w', review.id)] : [])),
-      notes,
-    }),
+  const receipt = {
+    ...(copy && { copiedFrom: version(at.cut.id), message: '已另存版本，原版本未修改。请用返回的 cut 继续编辑副本。' }),
+    cut: version(cut.id),
+    name: nameIn(cut.name),
+    fps: cut.fps,
+    frames: pictureLength(cut),
+    clips: cut.clips.map(item),
+    sounds: cut.sounds.map(item),
+    captions: cut.captions.map(item),
+    reviews: next.reviews.flatMap((review) => (review.cutId === cut.id ? [ctx.handles.of('w', review.id)] : [])),
+    notes,
   }
+  const base = JSON.stringify(receipt)
+  if (!scripted) return { text: base }
+
+  // Only report lines that survived the batch, at their final positions. A later import can replace them.
+  let room = MAX_TEXT - base.length
+  for (const { drawn } of laidOut(cut).captions.values()) {
+    if (!scripted.has(drawn.id)) continue
+    const { start, frames, text } = drawn
+    if (text.length > room) return { text: base }
+    const note = `剧本字幕（帧） ${item(drawn)} [${start},${start + frames}) ${JSON.stringify(withoutSecrets(text))}`
+    room -= JSON.stringify(note).length + (notes.length ? 1 : 0)
+    if (room < 0) return { text: base }
+    notes.push(note)
+  }
+  return { text: JSON.stringify(receipt) }
 }
 
 /** Bind the gate and the edit to the same version, even if another page becomes active during the FFmpeg check. */

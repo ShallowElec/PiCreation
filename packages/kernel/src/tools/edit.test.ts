@@ -30,7 +30,7 @@ import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking, undoTask } from '../undo'
 import { Views } from '../views'
-import { Dispatcher, startTask } from './dispatcher'
+import { Dispatcher, MAX_TEXT, startTask } from './dispatcher'
 import { editTools, handleOf } from './edit'
 import { Handles } from './handles'
 import { registerReadTools } from './read'
@@ -205,13 +205,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   let made = 0
   const newId = () => `id-${++made}`
   const placed: [string, string][] = []
+  const runOn = vi.fn(async (model: string, backend: string) => void placed.push([model, backend]))
   const tools = editTools({
     views,
     prepared: { add: unused },
     mediaInfo: unused,
     catalog: () => offering,
     newRecipe: (prompt) => defaultRecipe(settings, offering, prompt),
-    runOn: async (model, backend) => void placed.push([model, backend]),
+    runOn,
     pluginOf: (backend) => (backend === 'local' ? 'acme.flow' : undefined),
     // The person brought the workflow in a file, of which they keep a copy.
     keptSource: async (model) => (model === 'flow' ? FLOW_FILE : undefined),
@@ -275,7 +276,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }
-  return { call, user, views, shown, asked, placed, tools }
+  return { call, user, views, shown, asked, placed, runOn, tools }
 }
 
 const doc = () => session.bus.document
@@ -487,6 +488,62 @@ describe('edit tools', () => {
     const refused = await call(tool, { items: ['p1', 'p2'], ...change })
     for (const p of ['p1', 'p2']) expect(refused.text).toContain(`the person changed ${field} of ${p}`)
     expect(await call(tool, { items: ['p1', 'p2'], ...change })).not.toHaveProperty('isError')
+  })
+
+  it.each([false, true])('keeps drafts left out of a long conflict reply protected (partial success: %s)', async (partial) => {
+    const { call, user } = await setup()
+    const drafts = Array.from({ length: 20 }, (_, i) => `${'雾'.repeat(1800)}结尾${i}`)
+    await call('create_pictures', { pictures: [...drafts.map(() => ({ prompt: '清晨' })), { prompt: '港口' }] })
+    const ids = pictureIds()
+    drafts.forEach((prompt, i) => user('image.setRecipe', { id: ids[i], recipe: { prompt } }))
+    const items = drafts.map((_, i) => `p${i + 1}`)
+    if (partial) items.push('p21')
+    const reply = await call('edit_recipes', { items, prompt: { append: '，暖光' } })
+    expect(reply.isError).toBe(true)
+    expect(picture(ids[20]!)?.recipe?.prompt).toBe(partial ? '港口，暖光' : '港口')
+    expect(reply.text.includes('p21:')).toBe(partial)
+    expect(reply.text.length).toBeLessThanOrEqual(MAX_TEXT)
+    expect(reply.text).toContain('p20')
+    expect(reply.text).toContain('inspect_item')
+    expect(reply.text).not.toContain('结尾19')
+    const retry = await call('edit_recipes', { items: ['p20'], ...storm })
+    expect(picture(ids[19]!)?.recipe?.prompt).toBe(drafts[19])
+    expect(retry.text).toContain('结尾19')
+    expect((await call('edit_recipes', { items: ['p20'], ...storm })).isError).toBeUndefined()
+  })
+
+  it('keeps a newer inspection when a partial edit reports an earlier conflict late', async () => {
+    const { call, user, runOn } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '海' }, { prompt: '山' }] })
+    const [id, other] = pictureIds()
+    user('image.setRecipe', { id, recipe: { prompt: '初稿' } })
+    let inspected = ''
+    runOn.mockImplementationOnce(async () => {
+      user('image.setRecipe', { id, recipe: { prompt: '终稿' } })
+      inspected = (await call('inspect_item', { item: 'p1' })).text
+    })
+    const late = await call('edit_recipes', { items: ['p1', 'p2'], prompt: { append: '，雨' }, runsOn: 'local' })
+    expect(late.text).toContain('初稿')
+    expect(picture(other!)?.recipe?.prompt).toBe('山，雨')
+    expect(inspected).toContain('终稿')
+    await call('edit_recipes', { items: ['p1'], prompt: { append: '，雪' } })
+    expect(picture(id!)?.recipe?.prompt).toBe('终稿，雪')
+  })
+
+  it('asks for a fresh read instead of acknowledging a shortened address in a conflict', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '港口' }] })
+    const [id] = pictureIds()
+    const prompt = '调色参考 https://example.invalid/p?color=violet'
+    user('image.setRecipe', { id, recipe: { prompt } })
+    const edit = () => call('edit_recipes', { items: ['p1'], ...storm })
+    const reply = await edit()
+    expect(reply.text).not.toContain('violet')
+    expect(reply.text).toContain('inspect_item')
+    expect((await edit()).isError).toBe(true)
+    expect(picture(id!)?.recipe?.prompt).toBe(prompt)
+    await call('inspect_item', { item: 'p1' })
+    expect((await edit()).isError).toBeUndefined()
   })
 
   it('aligns pictures though the person wrote on one that already is in its place', async () => {

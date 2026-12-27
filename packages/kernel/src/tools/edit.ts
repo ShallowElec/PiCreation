@@ -52,7 +52,6 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { mediaKinds } from '../shared/media'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
-import { worded } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { cardSettings, withoutSetting } from '../shared/shotPlaces'
 import { shotRecipe } from '../shared/shotRecipe'
@@ -641,8 +640,8 @@ export function write(
   })
   if (!outcome.ok) {
     if (outcome.code !== 'stale' || !over) throw refusal(outcome)
-    over.tell()
-    throw over.error
+    ctx.conflict?.(over)
+    throw new KernelError('conflict', over.error.message)
   }
   handles.wrote(own, outcome.rev)
   return outcome.result
@@ -695,14 +694,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       }
     }
     const [first] = refused
-    if (first && !done.length)
-      throw new KernelError(first.code, first.message, {
-        detail: refused
-          .map((e) => worded(e))
-          .map(({ message, detail }) => detail ?? message)
-          .join('\n'),
-      })
-    return { text: [...done, ...refused.map(told)].join('\n'), ...(first ? { isError: true } : {}) }
+    if (!first) return { text: done.join('\n') }
+    const reasons = new Set(refused.map(told))
+    if (!done.length) {
+      reasons.delete(first.message)
+      throw new KernelError(first.code, first.message, { detail: [...reasons].join('\n') })
+    }
+    return { text: [...done, ...reasons].join('\n'), isError: true }
   }
 
   /**

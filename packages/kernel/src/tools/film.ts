@@ -13,6 +13,7 @@ import { laidOut, pictureLength, type FilmSource } from '../shared/timeline'
 import { filmAt, filmFields, sawFilm, type FilmAt, type FilmToolsOptions } from './filmContext'
 import { registerFilmCut } from './filmCut'
 import { isFilmTarget, registerFilmRender } from './filmRender'
+import { canCaptionShots } from './filmSound'
 import { registerFilmStory } from './filmStory'
 import { registerManga } from './manga'
 import type { Handles } from './handles'
@@ -50,7 +51,8 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
   const { film, episode, cut, doc, offering } = at
   const parts = requested ?? PARTS
   const { handles } = ctx
-  const selection = JSON.stringify([episode.id, cut.id, full, parts, ctx.filmGoal])
+  const canEdit = ctx.canSuggestEdits && ctx.principal?.scopes.includes('edit')
+  const selection = JSON.stringify([episode.id, cut.id, full, parts, ctx.filmGoal, canEdit])
   const prior = pages.get(handles)
   const selections = prior?.rev === at.rev ? prior.selections : undefined
   const page = selections?.get(selection)
@@ -61,6 +63,7 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
   const shownCards = new Set<string>()
   const storyId = filmId('story', episode.id)
   const cutId = (id: string) => filmId('cut', episode.id, id)
+  const cutRecord = cutId(cut.id)
   const item = (id: string) => handles.of('i', id)
   const shot = (id: string) => handles.of('h', id)
   const card = (id: string) => handles.of('p', id)
@@ -77,7 +80,7 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
     rev: at.rev,
     episode: handles.of('e', episode.id),
     name: episode.name,
-    cut: handles.of('c', cutId(cut.id)),
+    cut: handles.of('c', cutRecord),
     episodes: film.episodes.map(({ id, name }) => ({ id: handles.of('e', id), name })),
   }
   const answer: Record<string, unknown> = { ...index, acceptance: status }
@@ -131,9 +134,30 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
     })
   }
   if (parts.includes('cut')) {
-    seen.add(cutId(cut.id))
+    seen.add(cutRecord)
     const view = followCut(doc, episode, cut, offering)
     const { clips, sounds, captions } = laidOut(view)
+    if (
+      offset === undefined &&
+      parts.includes('shots') &&
+      canEdit &&
+      !unreadable.includes(cutRecord) &&
+      !status.reason &&
+      !status.delivered &&
+      !status.job &&
+      !status.captions &&
+      !ctx.filmGoal?.silent &&
+      ctx.filmGoal?.captions !== false &&
+      !cut.locked.includes('captions') &&
+      !cut.muted.includes('captions') &&
+      canCaptionShots(
+        episode.story,
+        [...clips.values()].filter((clip) => !clip.excluded),
+      )
+    ) {
+      const args = JSON.stringify({ cut: index.cut, operations: [{ op: 'script' }] })
+      status.next = `如需字幕，可先用 edit_captions_and_sound ${args} 将镜头对白加入字幕轨；否则可直接${status.next}`
+    }
     const { id, clips: _clips, sounds: _sounds, captions: _captions, board, ...fields } = view
     answer['timeline'] = {
       ...fields,
@@ -218,6 +242,10 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
       source: source(file),
       ...(full && { tags, collection, created }),
     }))
+    if (!film.materials.length && episode.story.shots.some(({ id }) => cardsOf(doc.nodes, id).some(({ p }) => p.results.length > 0)))
+      answer['hint'] =
+        'materials lists only items in the film’s media bin. Shot results don’t need to be in your personal library. ' +
+        'See shots[].versions for all results and timeline.clips[].source for clip sources (read_film parts: ["shots", "cut"], full: true).'
   }
   const { text, next } = scenePage(JSON.stringify(answer), at.rev, offset ?? 0)
   if (next !== undefined) {
