@@ -12,7 +12,6 @@ import { prepareScenario, Trial } from './trial'
 
 const fixture = vi.hoisted(() => {
   for (const name of ['KEY', 'PROVIDER', 'AUTH', 'MODEL', 'KEEP_LOGIN']) vi.stubEnv(`PICREATION_EVAL_${name}`, undefined)
-  vi.stubEnv('DISPLAY', ':trial')
   return { home: '', id: 'first', project: { name: 'replay' }, retry: 0, start: vi.fn(), signIn: vi.fn() }
 })
 vi.mock('./login', async (load) => ({ ...(await load<typeof Login>()), signIn: fixture.signIn }))
@@ -47,6 +46,7 @@ beforeEach(({ onTestFinished }) => {
   fixture.retry = 0
   fixture.start.mockReset()
   fixture.signIn.mockReset()
+  vi.stubEnv('DISPLAY', ':trial')
   vi.stubEnv('XDG_STATE_HOME', fixture.home)
   for (const name of ['KEY', 'PROVIDER', 'AUTH', 'KEEP_LOGIN']) vi.stubEnv(`PICREATION_EVAL_${name}`, undefined)
   onTestFinished(() => rmSync(fixture.home, { force: true, recursive: true }))
@@ -339,6 +339,8 @@ it.each(['bin', 'keychain'])('carries only the separate OAuth %s vault into a fr
   expect(readdirSync(join(first.home, '..', 'saved')).sort()).toEqual(kept)
   fixture.id = 'second'
   vi.stubEnv('PICREATION_EVAL_KEEP_LOGIN', undefined)
+  vi.stubEnv('DISPLAY', undefined)
+  vi.stubEnv('WAYLAND_DISPLAY', undefined)
   vi.resetModules()
   const second = new (await import('./trial')).Trial()
   await second.run(async () => {
@@ -349,8 +351,32 @@ it.each(['bin', 'keychain'])('carries only the separate OAuth %s vault into a fr
     expect(existsSync(join(data, 'machines.json'))).toBe(false)
   })
   expect(fixture.signIn).toHaveBeenCalledTimes(1)
+  expect(fixture.start.mock.calls[1]?.[2]).toBe(process.platform !== 'linux')
   expect(JSON.stringify([summary(), evidence()])).not.toContain(fixture.home)
 })
+
+it.runIf(process.platform === 'linux')(
+  'stops before interactive authentication when the saved provider needs a new login without a desktop',
+  async () => {
+    keepLogin()
+    vi.stubEnv('DISPLAY', undefined)
+    vi.stubEnv('WAYLAND_DISPLAY', undefined)
+    fixture.project.name = 'live'
+    plan(['first', 'edit'])
+    vi.resetModules()
+    const trial = new (await import('./trial')).Trial()
+    const saved = join(trial.home, '..', 'saved')
+    mkdirSync(saved, { recursive: true })
+    writeFileSync(join(saved, 'evaluation-oauth.bin'), 'evaluation only')
+    fixture.start.mockResolvedValueOnce(
+      windowWith({ evaluate: () => ({ providers: [{ id: 'studio', loggedIn: 'oauth', refused: true }] }) }),
+    )
+    await expect(trial.run(vi.fn())).rejects.toThrow('Interactive Pi login needs a desktop')
+    expect(fixture.signIn).not.toHaveBeenCalled()
+    expect(existsSync(trial.home)).toBe(false)
+    expect(readdirSync(saved)).toEqual(['evaluation-oauth.bin'])
+  },
+)
 
 it.each(['different provider', 'temporary login'])(
   'does not reuse a saved login after selecting a %s in the same worker',

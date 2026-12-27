@@ -247,7 +247,8 @@ export class Trial {
   }
 
   private get interactive() {
-    return this.live && !key && this.loginState?.target.method !== 'oauth'
+    const desktop = process.platform !== 'linux' || !!process.env['DISPLAY'] || !!process.env['WAYLAND_DISPLAY']
+    return this.live && !key && desktop && this.loginState?.target.method !== 'oauth'
   }
 
   async reopen() {
@@ -305,6 +306,8 @@ export class Trial {
     if (providers && (reuse || (saved?.loggedIn === 'oauth' && !saved.refused))) {
       target = liveModel(providers, requested)
     } else {
+      if (!key && !this.interactive)
+        throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
       if (!key)
         console.log('请在评测窗口的「设置 › Agent」中登录。成功后将自动开始真实创作评测，可能产生费用。取消登录或关闭窗口即可中止。')
       target = await signIn(this.page, this.rpc.bind(this), requested, key).catch(() => {
@@ -325,8 +328,6 @@ export class Trial {
     this.requireSuccess()
     this.info.attachments.push({ name: 'trial', path: this.path, contentType: 'application/json' })
     try {
-      if (this.interactive && process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY'])
-        throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
       if (this.folder) openProfile(this.folder, this.home)
       prepareScenario(this.home, this.live)
       await this.reopen()
