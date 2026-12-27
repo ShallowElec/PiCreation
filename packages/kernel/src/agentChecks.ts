@@ -1,16 +1,19 @@
 /** Evidence belongs to one turn: another page's edits, an earlier picture and a past approval are not its work. */
+import type { AgentModels } from '@picreation/agent'
 import { assetAvailable } from './filmAcceptance'
 import type { Finished } from './keptRuns'
 import { plain } from './plain'
 import { withoutSecrets } from './said'
+import { KernelError } from './shared/rpc'
 import type { Session } from './session'
 import type { ActivityView } from './shared/activity'
-import type { Receipt } from './shared/agent'
+import type { AgentTurn, Receipt } from './shared/agent'
+import type { RunState } from './shared/api'
 import { MACHINE_ID, SERVER_MACHINE } from './shared/calls/machines'
 import { PLACES } from './shared/catalogue'
 import type { ComputeTarget } from './shared/creation'
 import { needsProjectMedia, sameGeneration } from './shared/delivery'
-import { currentResult, readImage, shownResult, type Result } from './shared/image'
+import { currentResult, nameFromPrompt, readImage, shownResult, type Result } from './shared/image'
 import { stillOf, type MediaAsset } from './shared/media'
 import { actions } from './tools/actionIndex'
 import type { ToolResult } from './tools/registry'
@@ -82,11 +85,15 @@ function operation(name: string, args: unknown, target?: ComputeTarget, info?: T
       )
     }
     case 'wait_for_run':
-      return words('等待结果', countOf(query.runs, '项任务'))
+      return '正在获取任务结果'
     case 'inspect_item':
       return query.images === true ? '核对卡片预览' : '查看卡片'
     case 'create_pictures':
+      if (Array.isArray(query.alternatives)) return `准备候选图 · ${query.alternatives.length + 1} 个方案`
+      if (Array.isArray(query.pictures) && query.pictures.length === 1 && fields(query.pictures[0]).variantOf) return '保留原图，准备变体'
       return words('添加生成卡片', countOf(query.pictures, '张'))
+    case 'show':
+      return query.recommend ? '展示推荐的候选图' : undefined
     case 'generate':
       return words(query.what === 'steps' ? '运行编辑步骤' : '请求生成', countOf(query.items, '张卡片'))
   }
@@ -106,6 +113,36 @@ function finding(name: string, { computeReport: report, inspection: info }: Tool
     const example = words(model, display(info.location), ready)
     return words(`匹配 ${info.matches} 项`, info.matches > 1 && example ? `首项：${example}` : example)
   }
+}
+
+/** Name the request, not a predicted action. Only fixed labels can reach the status, never words from an approval. */
+export function openingStatus(
+  phase: 'view' | 'model' | 'approval' | 'steer',
+  text: string,
+  checksOnly: boolean,
+  film: boolean,
+  compute?: ComputeTarget,
+): string {
+  const stage = {
+    view: '正在获取项目视图',
+    model: '等待模型响应',
+    approval: '已收到答复，等待继续',
+    steer: '已收到补充，等待继续',
+  }[phase]
+  let subject: string | undefined
+  if (film) subject = '短片'
+  else if (phase !== 'approval') {
+    const picture = /图片|图像|出图|生图|配图|插画|海报|照片|绘制|画[一张个幅]|(?:生成|做|出).{0,6}张|\b(?:images?|pictures?|draw)\b/i
+    if (/分镜|\bstoryboards?\b/i.test(text)) subject = '分镜'
+    else if (/剧本|\b(?:screenplay|script)s?\b/i.test(text)) subject = '剧本'
+    else if (/剪辑|时间线|字幕|\btimeline\b/i.test(text)) subject = '剪辑'
+    else if (/视频|动画|\bvideos?\b/i.test(text)) subject = '视频'
+    else if (picture.test(text)) subject = '图片'
+    else if (/画布|卡片|节点|\bcanvas\b/i.test(text)) subject = '画布'
+    else if (/模型|算力|显卡|\b(?:models?|gpu)\b/i.test(text)) subject = '模型与算力'
+  }
+  const goal = words(subject && `${subject}任务`, checksOnly ? '只检查' : undefined, compute && TARGETS[compute])
+  return goal ? `${stage}\n${goal}` : stage
 }
 
 /** Stop unchanged loops, not a search that explores new options or sees a changing catalogue. */
@@ -203,11 +240,79 @@ export class Inspections {
 /** A thumbnail proves nothing about a different take, another card or a whole video. */
 export class PictureReview {
   vision = false
+  /** How many older results to ignore until each card returns a take for this comparison. */
+  candidates?: Map<string, number>
+  /** A draft or declined order has no pixels to compare and must not disqualify the originals. */
+  pendingVariant?: string
+  #pick: Receipt['recommendation']
   readonly #runs = new Map<string, ActivityView>()
   readonly #shown = new Set<string>()
+  readonly #pending: NonNullable<ToolResult['images']> = []
   readonly #files = new Map<string, MediaAsset>()
   readonly #parts = new Set<string>()
   readonly #selected = new Map<string, { preview: string; source?: Result }>()
+  readonly #orders = new Map<string, { seq: number; count: number; made: number; name: string }>()
+  #left = 0
+  progress?: Pick<AgentTurn, 'activePicture' | 'status'>
+
+  /** A revision may finish after the turn watching its results has ended, even while a later turn waits. */
+  syncVariant(session: Session): void {
+    const node = this.pendingVariant
+    if (!node || session.runs.has(node)) return
+    const card = readImage(session.bus.document.nodes[node])
+    if (card && currentResult(card)) this.#includeVariant(node)
+  }
+
+  #includeVariant(node: string): void {
+    if (node !== this.pendingVariant || !this.candidates) return
+    this.candidates.set(node, 0)
+    this.pendingVariant = undefined
+    this.#pick = undefined
+  }
+
+  /** Use the queue's own snapshots. A preview frame is not another result or another camera move. */
+  track(session: Session, turn: string, states: readonly RunState[]): boolean {
+    this.syncVariant(session)
+    let active: string | undefined
+    let left = 0
+    let started = false
+    for (const run of states) {
+      if (run.state === 'failed' || run.kind !== 'generate' || session.runs.origin(run.node)?.turn !== turn) continue
+      const { node } = run
+      const seq = session.runs.latest(node)!
+      let order = this.#orders.get(node)
+      if (order?.seq !== seq) {
+        const p = readImage(session.bus.document.nodes[node])
+        if (p?.recipe?.output !== 'image') continue
+        // An untitled picture defaults to the start of its prompt. Don't echo it in the work bar.
+        const name = p.name === nameFromPrompt(p.recipe.prompt) ? undefined : display(p.name)
+        order = { seq, count: p.recipe.count, made: 0, name: name ?? `第 ${this.#orders.size + 1} 张` }
+        this.#orders.set(node, order)
+        started = true
+      }
+      if (run.state === 'queued' ? run.paused : run.stopping) continue
+      left += Math.max(0, order.count - order.made)
+      if (run.state === 'running' && !run.asking && run.phase !== '排队中' && !run.waits) active ??= node
+    }
+    if (!started && left === this.#left && active === this.progress?.activePicture) return false
+    this.#left = left
+    if (!left) {
+      this.progress = undefined
+      return true
+    }
+    let done = 0
+    let total = 0
+    for (const order of this.#orders.values()) {
+      total += order.count
+      done += order.made
+    }
+    const missing = total - done - left
+    const counts = words(`已完成 ${done}/${total}`, `剩余 ${left} 张`, missing > 0 ? `未出图 ${missing} 张` : undefined)
+    const current = active ? words('正在生成', this.#orders.get(active)?.name) : '等待生成'
+    const status = `${counts}\n${current}`
+    this.progress = { status, ...(active && { activePicture: active }) }
+    return true
+  }
 
   /** A layer, mask or secondary output must survive delivery but is not a separate generation. */
   #part({ asset, poster }: Pick<MediaAsset, 'asset' | 'poster'>): void {
@@ -216,6 +321,10 @@ export class PictureReview {
   }
 
   added({ node, results, shown }: Finished): void {
+    const order = this.#orders.get(node)
+    if (order) order.made += results.length
+    // A repeated seed can return pixels already on the card without growing its result list.
+    if (results.length && this.candidates?.get(node)) this.candidates.set(node, 0)
     for (const result of results) {
       this.#files.set(result.asset, result)
       if (result.layers) for (const layer of result.layers) this.#part(layer)
@@ -223,7 +332,11 @@ export class PictureReview {
       if (result.tracking) this.#part(result.tracking.mask)
     }
     const source = results[0]
-    if (shown && source) this.#selected.set(node, { preview: stillOf(source) ?? source.asset, source })
+    if (shown && source) {
+      this.#includeVariant(node)
+      if (this.#pick && this.candidates?.has(node)) this.#pick = undefined
+      this.#selected.set(node, { preview: stillOf(source) ?? source.asset, source })
+    }
   }
 
   /** A completed edit step may replace the original preview. Only the last selection on each card must still be showing. */
@@ -238,13 +351,55 @@ export class PictureReview {
     }
   }
 
-  shown(images: NonNullable<ToolResult['images']>): void {
-    for (const image of images) if (image.asset) this.#shown.add(image.asset)
+  previews(images: NonNullable<ToolResult['images']>): void {
+    for (const image of images) if (image.asset) this.#pending.push(image)
   }
 
-  async reply(session: Session, turn: string, text: string): Promise<Pick<Receipt, 'outcome' | 'reply' | 'message'>> {
+  /** A tool call planned beside a wait has not seen its result. Count only previews sent in a later vision request. */
+  request(vision: boolean, messages: Parameters<AgentModels['stream']>[1]['messages']): void {
+    this.vision = vision
+    if (!this.#pending.length) return
+    if (vision) {
+      for (let i = messages.length - 1; i >= 0 && this.#pending.length; i--) {
+        const message = messages[i]!
+        if (message.role === 'assistant') break
+        if (message.role !== 'toolResult') continue
+        for (const part of message.content) {
+          if (part.type !== 'image') continue
+          const index = this.#pending.findIndex((image) => image.data === part.data && image.mime === part.mimeType)
+          if (index !== -1) this.#shown.add(this.#pending.splice(index, 1)[0]!.asset!)
+        }
+      }
+    }
+    this.#pending.length = 0
+  }
+
+  /** After an approval the handles can survive, but a new vision request must see the earlier takes again. */
+  requirePreviews(session: Session): void {
+    for (const [id, before] of this.candidates ?? []) {
+      const card = readImage(session.bus.document.nodes[id])
+      const asset = card && card.results.length > before && shownResult(card)?.asset
+      const expected = this.#selected.get(id)
+      if (!this.vision || !asset || (expected && expected.preview !== asset) || !this.#shown.has(asset))
+        throw new KernelError('conflict', 'Review every current candidate with inspect_item and images:true before choosing or refining.')
+      if (!expected) this.#selected.set(id, { preview: asset })
+    }
+  }
+
+  /** A recommendation is about the returned pixels, not the mutable position of a card or a user's favourites. */
+  recommend(session: Session, node: string): void {
+    if (!this.candidates?.has(node)) throw new KernelError('invalid', 'Choose one of this batch’s candidate cards.')
+    this.requirePreviews(session)
+    this.#pick = { node, asset: this.#selected.get(node)!.preview }
+  }
+
+  async reply(
+    session: Session,
+    turn: string,
+    text: string,
+  ): Promise<Pick<Receipt, 'outcome' | 'reply' | 'message' | 'recommendation' | 'assessment'>> {
     const count = session.generated(turn)
-    if (!count && !this.#runs.size) return { outcome: 'done', reply: text }
+    if (!count && !this.#runs.size && !this.#pick) return { outcome: 'done', reply: text }
     const failed = (message: string) => ({ outcome: 'error' as const, reply: '', message })
     for (const entry of this.#runs.values()) {
       if (entry.outcome === 'failed') return failed(`生成未全部完成：${entry.reason ?? '请查看任务详情'}`)
@@ -277,11 +432,20 @@ export class PictureReview {
       if (!this.#shown.has(result.asset)) reviewed = false
     }
     const size = sizes.size === 1 ? `（${[...sizes][0]}）` : ''
-    const facts = count ? `已生成 ${count} 个结果${size}。` : '编辑步骤已结束。'
+    const facts = count ? `已生成 ${count} 个结果${size}。` : this.#runs.size ? '编辑步骤已结束。' : ''
     const review =
       reviewed && text
         ? `\n模型回复（已收到预览）：${text}`
         : `${this.vision ? '未逐一查看成图' : '当前模型不支持看图'}，画面内容尚未核验。`
-    return { outcome: 'done', reply: facts + review }
+    if (this.#pick && this.#selected.get(this.#pick.node)?.preview !== this.#pick.asset)
+      return failed('推荐的画面已更改，请重新比较候选图。')
+    const best = this.#pick && reviewed && readImage(session.bus.document.nodes[this.#pick.node])
+    const choice = best ? `推荐「${best.name}」。` : ''
+    return {
+      outcome: 'done',
+      reply: facts + choice + review,
+      ...(best && this.#pick && { recommendation: this.#pick }),
+      ...(reviewed && text && { assessment: session.activity?.cut(text) ?? withoutSecrets(text) }),
+    }
   }
 }

@@ -57,8 +57,8 @@ interface Planned {
 export interface Need {
   title: string
   facts: string[]
-  /** What it was weighed at, which a yes covers. */
-  price: Estimate
+  /** What it was weighed at, including the paid models' destinations and rates, not just the total. */
+  price: Estimate & { rates?: Listed[] }
   /** The platforms it goes to, by name. */
   platforms: string[]
   /** Whether 自动 asks about it too, as 全部审核 does about every one. */
@@ -73,6 +73,8 @@ export interface Consent {
   readonly mode: AgentMode
   /** It needs a yes for something besides what it costs. */
   readonly asks?: boolean
+  /** A pending decision ends this call immediately, without waiting for a person to reply. */
+  readonly immediate?: boolean
   /** Whether the person let it send to `platform`: a yes to what a task spends is to the platforms it named alone. */
   sends(platform: string): boolean
   /**
@@ -190,6 +192,8 @@ export type Spend = Omit<OutsideSpend, keyof Spender>
  */
 export interface Allowance {
   cap: Cost
+  /** The paid backends and rates covered by an agent task's approvals. */
+  rates?: Listed[]
   /** What the actor has spent of it, as the ledger has it, including what its runs under way have spent so far. */
   used(): Cost[]
 }
@@ -385,6 +389,22 @@ export const unpaid = (costs: Cost[], paid: Cost[]): Cost[] =>
 
 const samePlace = (a: TaskPlace, b: TaskPlace) => a.on === b.on && a.model === b.model
 
+/** A task cap covers other models at the same provider, not a move or a higher tariff hidden by a shorter run. */
+export function ratesCover(agreed: readonly Listed[], now: readonly Listed[]): boolean {
+  return now.every((at) => {
+    if (!agreed.some((a) => samePlace(a, at))) return agreed.some((a) => a.on === at.on)
+    return agreed.some(
+      (a) =>
+        samePlace(a, at) &&
+        (at.prices.length
+          ? at.prices.every((p) =>
+              a.prices.some((old) => old.per === p.per && old.tier === p.tier && old.currency === p.currency && old.amount >= p.amount),
+            )
+          : !a.prices.length),
+    )
+  })
+}
+
 /**
  * What `asked` comes to past what was `agreed` to, and what it leaves of that. As many requests at the same price by
  * the hour were agreed to, whatever one is expected to take by now.
@@ -453,10 +473,14 @@ function pictureOrder(session: Spending, request: SpendRequest | OutsideSpend, {
     if (typeof job === 'string') throw new KernelError('refused', job)
     if (job.recipe.output === 'image') count += job.recipe.count
   }
-  if (count > limit.remaining)
+  if (limit.remaining !== undefined && count > limit.remaining)
     throw new KernelError(
       'refused',
-      limit.remaining ? '本次只允许生成一张，请只提交一张。' : '不能再生成。请先说明需要调整的地方，等用户明确要求重画。',
+      limit.remaining === 1
+        ? '本次只允许生成一张，请只提交一张。'
+        : limit.remaining > 0
+          ? `本次最多还可生成 ${limit.remaining} 张，请调整数量。`
+          : '不能再生成。请先说明需要调整的地方，等用户明确要求重画。',
     )
   return { limit, count }
 }
@@ -643,13 +667,17 @@ export class SpendGate {
       // Debit the approved snapshots, not a later edit or a declined quote. No await before the actual submission.
       const order = pictureOrder(session, request, priced)
       began?.()
-      if (order) order.limit.remaining -= order.count
+      if (order) {
+        order.limit.ordered += order.count
+        if (order.count && order.limit.firstBatchOnly) order.limit.remaining = 0
+        else if (order.limit.remaining !== undefined) order.limit.remaining -= order.count
+      }
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'held')
         session.continueRuns(nodes, request.account, each, more, { shown: told(shownOf), prices: told(priceOf) })
       else if (request.kind === 'steps')
         for (const [node, weighed] of each) session.runSteps(node, origin, { weighed, how: request, shown: shownOf(request, node), more })
-      else {
+      else if (nodes.length) {
         session.generate(nodes, origin, {
           weighed: each,
           jobs,
@@ -782,29 +810,40 @@ export class SpendGate {
       session.checkCompute(target, request, { weighed: each, jobs, waiting })
     }
     const approved = (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => {
+      // A run can start and finish while this decision is waiting, even after its price was checked.
+      if (request.kind === 'generate' && made.size) {
+        for (const node of priced.each.keys()) if (made.has(node)) priced.each.delete(node)
+      }
       check(priced)
       if (request.kind !== 'spend' && request.compute) runCompute.run(request.compute, start, adds, priced, began, given)
       else start(adds, priced, began, given)
       const { more, agreed = false } = priced
       return more.cost.length || more.unpriced.length ? { grant: this.#grant(request.actor, whose(request), more, agreed) } : {}
     }
-    const weighed = await this.#inTurn(async () => {
-      const left = request.kind === 'generate' ? { ...request, nodes: request.nodes.filter((node) => !made.has(node)) } : request
-      const w = await this.#weigh(session, left, allowance, waits)
-      if (!w.ask) return approved(w.adds, w, before && (await before()))
-      check(w)
-      pictureOrder(session, request, w)
-      this.#asking.add(w.hold)
-      return w
-    })
-    if (!('hold' in weighed)) return weighed
-    try {
+    const decide = async (weighed: Extract<Weighed, { hold: Hold }>) => {
       let given: Allowance | undefined
       const ask = async () => {
         given = await weighed.ask()
       }
       await (request.kind === 'spend' && request.aside ? request.aside(ask) : ask())
       return approved(weighed.hold.cost, { ...weighed, agreed: true }, before && (await before()), given)
+    }
+    const weighed = await this.#inTurn(async () => {
+      const left = request.kind === 'generate' ? { ...request, nodes: request.nodes.filter((node) => !made.has(node)) } : request
+      if (left.kind === 'generate' && !left.nodes.length && !left.planned?.length)
+        return approved([], notWeighed(), before && (await before()))
+      const w = await this.#weigh(session, left, allowance, waits)
+      if (!w.ask) return approved(w.adds, w, before && (await before()))
+      check(w)
+      pictureOrder(session, request, w)
+      // Consume a stored yes and submit in the same turn. A concurrent retry must see the order, not a spent yes.
+      if (request.kind === 'generate' && request.consent?.immediate) return decide(w)
+      this.#asking.add(w.hold)
+      return w
+    })
+    if (!('hold' in weighed)) return weighed
+    try {
+      return await decide(weighed)
     } finally {
       this.#asking.delete(weighed.hold)
     }
@@ -858,15 +897,23 @@ export class SpendGate {
     const unweighed = user && !budget ? [] : unpriced
     const free = !adds.length && !unweighed.length && !others.length
     const platforms = consent ? this.#platforms([own, more], unpriced) : []
+    const rates: Listed[] = []
+    if (consent && request.kind === 'generate' && adds.length) {
+      for (const { generation } of each.values()) {
+        const at = generation?.making.cost.length && generation.making.at
+        if (at && !rates.some((old) => samePlace(old, at))) rates.push(at)
+      }
+    }
+    const repriced = !!allowance?.rates && !ratesCover(allowance.rates, rates.length ? rates : hourly)
     /** Whether an agent's spend needs a yes that neither the budget nor its allowance asks for, and in 自动 too. */
-    const always = !!consent && (consent.asks === true || platforms.some((platform) => !consent.sends(platform)))
+    const always = !!consent && (consent.asks === true || repriced || platforms.some((platform) => !consent.sends(platform)))
     const must = always || consent?.mode === 'review'
     const needs = (facts: string[], also: boolean, over: boolean) => async (): Promise<Allowance | undefined> => {
       const sent = platforms.length ? [`图片和提示词会发送到 ${platforms.join('、')}`] : []
       return consent?.ask({
         title: verbOf(request),
-        facts: [...facts.filter(Boolean), ...sent],
-        price: { cost: adds, unpriced: unweighed, hourly },
+        facts: [...facts.filter(Boolean), ...sent, ...(repriced ? ['运行位置或费率已超出上次确认的范围'] : [])],
+        price: { cost: adds, unpriced: unweighed, hourly, ...(rates.length && { rates }) },
         platforms,
         always: always || also,
         past: over,

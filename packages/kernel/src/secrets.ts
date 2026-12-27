@@ -10,6 +10,7 @@ import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises
 import { homedir, hostname, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { AgentSecrets } from '@picreation/agent'
 import { z } from 'zod'
 import { Held, takeLock } from './lock'
 import { KernelError } from './shared/rpc'
@@ -23,6 +24,44 @@ export interface SecretStore {
 }
 
 const secretsSchema = z.record(z.string(), z.record(z.string(), z.string()))
+
+const evaluationSchema = z.strictObject({
+  login: z.strictObject({ provider: z.string(), piProvider: z.string(), credential: z.string(), deviceId: z.uuid() }).optional(),
+})
+const oauth = z.object({ type: z.literal('oauth'), access: z.string(), refresh: z.string(), expires: z.number() })
+
+/** Read once per kernel, not once per request. A damaged or unrelated vault must never become a fresh login. */
+export async function evaluationLogin(provider: string | null, vault: SecretStore): Promise<NonNullable<AgentSecrets['evaluation']>> {
+  const checked = (data: Secrets) => {
+    try {
+      const { login } = evaluationSchema.parse(data)
+      if (!login || ((!provider || login.provider === provider) && oauth.safeParse(JSON.parse(login.credential)).success)) return login
+    } catch {
+      // Parsing errors may quote credentials.
+      throw new KernelError('refused', '无法读取评测登录凭据')
+    }
+    throw new KernelError('refused', '评测登录与指定的提供商或登录方式不符')
+  }
+  const data = await vault.load().catch((error: unknown) => {
+    if (error instanceof KeychainNeeded) throw error
+    throw new KernelError('refused', '无法读取评测登录凭据')
+  })
+  let saved = checked(data)
+  if (saved && !provider) throw new KernelError('refused', '复用评测登录需要指定提供商')
+  return {
+    get provider() {
+      return provider
+    },
+    read: () => saved,
+    async save(login) {
+      const next = checked(login ? { login } : {})
+      if (saved && next && saved.piProvider !== next.piProvider) throw new KernelError('refused', '评测登录提供商已更改')
+      await vault.save(next ? { login: next } : {})
+      saved = next
+      if (next) provider ??= next.provider
+    },
+  }
+}
 
 /** What ties the key to this machine and account: the machine's id where the system has one, the host and the user. */
 async function machine(): Promise<string> {

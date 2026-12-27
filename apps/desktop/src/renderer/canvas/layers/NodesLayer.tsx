@@ -16,6 +16,7 @@ import { kindOf } from '@picreation/kernel/shared/media'
 import { holdsWords, NOTE } from '@picreation/kernel/shared/text'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
+import { recommendationOf } from '../../agent/results'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
@@ -176,6 +177,7 @@ export function NodesLayer({
   picks: Readonly<Record<string, ModelPick[]>>
 }) {
   const openNode = open?.node.id
+  const recommendation = useStore(store, recommendationOf)
   const zones = dropZones(doc, backend, link, dropping)
   const zonesOn = link?.target ?? dropping?.into?.node ?? null
   const entries = useStore(store, (s) => s.contributions.entries)
@@ -266,6 +268,7 @@ export function NodesLayer({
             thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
             selected={selected.has(id)}
             solo={solo === id}
+            recommended={recommendation?.node === id ? recommendation.asset : undefined}
             freshness={freshness(doc, id)}
             drop={zonesOn === id ? zones : null}
             wired={inputs.get(id) ?? ''}

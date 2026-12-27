@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ActivityPage } from '@picreation/kernel/shared/activity'
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { newHome, openCurrentProject, PROBING, start, test, trackUntraced } from '../app'
 import { startAttempt, writeEvidence, type Progress } from './evidence'
@@ -13,14 +15,104 @@ import { measure } from './metrics'
 const key = process.env['PICREATION_EVAL_KEY']
 if (process.env['TEST_WORKER_INDEX'] !== undefined) delete process.env['PICREATION_EVAL_KEY']
 
-// A serial worker can reuse the app's own vault without copying credentials or borrowing a personal profile.
-let signedIn: { home: string; target: LiveModel } | undefined
+// A serial worker remembers the selection, never an API key from the last scenario.
+let signedIn: { folder: string; profile: string | undefined; target: LiveModel } | undefined
+
+/** Only an explicitly named OAuth provider can reuse its own evaluation vault across workers. */
+function loginFolder({ provider, method }: ReturnType<typeof loginTarget>) {
+  const keep = process.env['PICREATION_EVAL_KEEP_LOGIN']
+  if (keep === '0') return
+  if (method !== 'oauth' || !provider || !/^[a-z0-9-]+$/.test(provider)) {
+    if (keep === '1') throw new Error('Saving a login requires PICREATION_EVAL_PROVIDER and PICREATION_EVAL_AUTH=oauth')
+    return
+  }
+  const state = process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state')
+  const folder = join(state, 'picreation', 'creation', provider)
+  if (keep === '1' || existsSync(folder)) return folder
+}
+
+function previousLogin(request: ReturnType<typeof loginTarget>, profile: string | undefined) {
+  if (!signedIn || signedIn.profile !== profile) return
+  const { target } = signedIn
+  if (request.provider && request.provider !== target.provider) return
+  if (request.method && request.method !== target.method) return
+  if (request.model && request.model !== target.model) return
+  return signedIn
+}
+
+// The exclusive directory owns the vault until Electron exits. A crash must not silently start another rental or login.
+function openProfile(folder: string, home: string) {
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    if (!lstatSync(folder).isDirectory()) throw new Error('Not an evaluation folder')
+    mkdirSync(home, { mode: 0o700 })
+    const saved = join(folder, 'saved')
+    if (existsSync(saved)) {
+      if (!lstatSync(saved).isDirectory()) throw new Error('Not an evaluation profile')
+      renameSync(saved, join(home, 'user-data'))
+    }
+  } catch {
+    throw new Error('Could not open the evaluation login. Check for an active or interrupted evaluation and directory permissions.')
+  }
+}
+
+function parkProfile(folder: string, home: string) {
+  const data = join(home, 'user-data')
+  try {
+    if (archiveScenario(home, data)) {
+      renameSync(data, join(folder, 'saved'))
+      rmSync(home, { recursive: true })
+      return
+    }
+  } catch {
+    throw new Error('Could not isolate the evaluation login. Check the previous run and available disk space.')
+  }
+  throw new Error('A previous rental may still be billing. Verify release before reusing this login.')
+}
+
+/** Only the dedicated OAuth vault and, for safeStorage, Chromium's key material can cross scenarios. */
+function archiveScenario(home: string, data: string): boolean {
+  const files = readdirSync(data)
+  if (files.includes('kernel.json')) throw new Error('The previous kernel has not released the profile')
+  // Colab removes the record on confirmed release. Even a damaged record can identify a rental.
+  if (files.includes('colab')) {
+    const colab = join(data, 'colab')
+    if (readdirSync(colab).includes('records') && readdirSync(join(colab, 'records')).length) return false
+  }
+  const keep = ['evaluation-oauth.bin', 'evaluation-oauth.keychain']
+  if (files.includes('evaluation-oauth.keychain')) keep.push('Local State')
+  for (const file of keep)
+    if (files.includes(file) && !lstatSync(join(data, file)).isFile()) throw new Error('Not an evaluation login file')
+  const previous = files.filter((file) => !keep.includes(file))
+  if (!previous.length) return true
+  if (previous.includes('machines.json')) {
+    const { machines } = JSON.parse(readFileSync(join(data, 'machines.json'), 'utf8')) as {
+      machines: Pick<MachineInfo, 'billed' | 'session'>[]
+    }
+    // An explicit decision to quit with a rental running is not permission to forget it.
+    if (machines.some((m) => m.billed && m.session)) return false
+  }
+  // Never put a profile in a project's tree or in the report.
+  const archive = mkdtempSync(join(home, 'previous-'))
+  for (const file of previous) renameSync(join(data, file), join(archive, file))
+  return true
+}
 
 export function prepareScenario(home: string, live: boolean) {
-  mkdirSync(join(home, 'user-data'), { recursive: true })
-  // Without a fresh root the kernel can reopen the default project even when lastProject is absent.
-  const projects = live ? mkdtempSync(join(home, 'scenario-')) : undefined
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING, projects }))
+  const data = join(home, 'user-data')
+  try {
+    mkdirSync(data, { recursive: true })
+    if (!live || archiveScenario(home, data)) {
+      // Without a fresh root the kernel can reopen the default project even when lastProject is absent.
+      const projects = live ? mkdtempSync(join(home, 'scenario-')) : undefined
+      writeFileSync(join(data, 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING, projects }))
+      return
+    }
+  } catch {
+    // Filesystem errors and malformed records can disclose the profile or worker addresses.
+    throw new Error('Could not isolate the temporary evaluation profile. Check the previous run and available disk space.')
+  }
+  throw new Error('A previous rental may still be billing. Verify release with the provider and confirm it in the app before continuing.')
 }
 
 /** Record what the window actually showed, independently of tool events and of the assistant's reply. */
@@ -62,7 +154,13 @@ async function watch(page: Page, since: number) {
 export class Trial {
   private readonly info = test.info()
   readonly live = this.info.project.name === 'live'
-  readonly home = this.live && signedIn ? signedIn.home : newHome()
+  private readonly request = this.live ? loginTarget(process.env, !!key) : undefined
+  private readonly profile = this.request && loginFolder(this.request)
+  private loginState = this.request && previousLogin(this.request, this.profile)
+  private readonly folder = this.live
+    ? (this.profile ?? this.loginState?.folder ?? newHome((dir) => readdirSync(dir).includes('active')))
+    : undefined
+  readonly home = this.folder ? join(this.folder, 'active') : newHome()
   readonly checks: { label: string; ok: boolean }[] = []
   readonly turns: object[] = []
   readonly evidence: Record<string, unknown> = {}
@@ -148,16 +246,24 @@ export class Trial {
     )
   }
 
+  private get interactive() {
+    const desktop = process.platform !== 'linux' || !!process.env['DISPLAY'] || !!process.env['WAYLAND_DISPLAY']
+    return this.live && !key && desktop && this.loginState?.target.method !== 'oauth'
+  }
+
   async reopen() {
     await this.app?.close()
+    const target = this.loginState?.target ?? this.request
     this.app = await start(
       this.home,
       {
         PICREATION_FAKE_BACKEND: '',
         PICREATION_FAKE_AGENT: this.live ? '' : '1',
         PICREATION_AGENT_REPLAY: this.live ? '' : join(this.home, 'actions.json'),
+        // An unnamed, interactive login is confined to this worker's temporary profile.
+        ...(target && target.method !== 'api_key' ? { PICREATION_CREATION_OAUTH: target.provider ?? '*' } : {}),
       },
-      this.live && !key && !signedIn,
+      this.interactive,
     )
     const app = this.app
     const child = app.process()
@@ -192,15 +298,26 @@ export class Trial {
   }
 
   private async login() {
-    const target = signedIn
-      ? liveModel((await this.rpc<AgentState>('agentState')).providers, signedIn.target)
-      : await signIn(this.page, this.rpc.bind(this), loginTarget(process.env, !!key), key).catch(() => {
-          // The provider or browser error can include the account or callback URL.
-          throw new Error('Live login cancelled or failed. Check the provider and model. For multi-step login unset PICREATION_EVAL_KEY.')
-        })
+    const requested = this.loginState?.target ?? this.request!
+    const reuse = this.loginState?.target.method === 'oauth'
+    const providers = reuse || this.profile ? (await this.rpc<AgentState>('agentState')).providers : undefined
+    const saved = providers?.find((p) => p.id === requested.provider)
+    let target: LiveModel
+    if (providers && (reuse || (saved?.loggedIn === 'oauth' && !saved.refused))) {
+      target = liveModel(providers, requested)
+    } else {
+      if (!key && !this.interactive)
+        throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
+      if (!key)
+        console.log('请在评测窗口的「设置 › Agent」中登录。成功后将自动开始真实创作评测，可能产生费用。取消登录或关闭窗口即可中止。')
+      target = await signIn(this.page, this.rpc.bind(this), requested, key).catch(() => {
+        // The provider or browser error can include the account or callback URL.
+        throw new Error('Live login cancelled or failed. Check the provider and model. For multi-step login unset PICREATION_EVAL_KEY.')
+      })
+    }
     const { provider, model, method } = target
     await this.rpc('savePreferences', { agent: { provider, model } })
-    signedIn = { home: this.home, target }
+    this.loginState = signedIn = { folder: this.folder!, profile: this.profile, target }
     this.evidence['login'] = { provider, model, method }
   }
 
@@ -211,16 +328,13 @@ export class Trial {
     this.requireSuccess()
     this.info.attachments.push({ name: 'trial', path: this.path, contentType: 'application/json' })
     try {
-      if (this.live && !key && !signedIn) {
-        if (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY'])
-          throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
-        console.log('请在评测窗口的「设置 › Agent」中登录。成功后将自动开始真实创作评测，可能产生费用。取消登录或关闭窗口即可中止。')
-      }
+      if (this.folder) openProfile(this.folder, this.home)
       prepareScenario(this.home, this.live)
       await this.reopen()
       if (this.live) await this.login()
       const { app, preferences } = await this.rpc<Session>('session')
-      if (this.live && (preferences.agent.provider !== signedIn?.target.provider || preferences.agent.model !== signedIn?.target.model))
+      const target = this.loginState?.target
+      if (this.live && (preferences.agent.provider !== target?.provider || preferences.agent.model !== target?.model))
         throw new Error('The app did not select the requested live provider and model')
       this.evidence['environment'] = { version: app.version, agent: this.live ? preferences.agent : 'scripted', motion: preferences.motion }
       this.ready = true
@@ -234,7 +348,10 @@ export class Trial {
     this.checkpoint()
     if (this.ready && !this.page.isClosed() && !this.finished) await this.collect('screenshot', () => this.capture('failure'))
     const app = this.app
-    if (app) await this.collect('close', () => app.close())
+    await this.collect('close', async () => {
+      await app?.close()
+      if (app && this.folder) parkProfile(this.folder, this.home)
+    })
     this.checkpoint({ status: !this.ready ? 'setup-error' : this.finished && !this.failures.length ? 'passed' : 'failed' })
     this.requireSuccess()
   }

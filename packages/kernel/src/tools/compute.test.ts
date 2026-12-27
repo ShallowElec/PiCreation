@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { API_VERSION, type LibraryItem } from '@picreation/plugin-api'
+import { API_VERSION, type LibraryItem, type ModelEntry } from '@picreation/plugin-api'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { replying } from '../fixtures/decided'
 import { dispatching, unused } from '../fixtures/dispatching'
@@ -9,11 +9,12 @@ import { createKernel } from '../kernel'
 import { agent, modern } from '../mcp/testing'
 import type { BackendInfo, BackendSummary, EnvInfo } from '../shared/api'
 import { ROLES, type Principal } from '../shared/auth'
-import type { MachineInfo } from '../shared/calls/machines'
+import { SERVER_MACHINE, type MachineInfo } from '../shared/calls/machines'
 import { KernelError } from '../shared/rpc'
 import { actionRoutes } from './actionRoutes'
 import { registerComputeTools, reserveSiteDownload } from './compute'
 import { registerGeneral } from './general'
+import { registerReadTools } from './read'
 import type { CallerContext } from './registry'
 import { registerRunTools } from './run'
 
@@ -49,6 +50,9 @@ async function setup(
     scan?: (engines: string[], signal: AbortSignal) => Promise<void>
     hashing?: () => string[]
     catalogueChanged?: (signal: AbortSignal) => Promise<void>
+    entries?: ModelEntry[]
+    verifying?: (entry: ModelEntry) => boolean
+    onBackend?: (wake: () => void) => () => void
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-compute-'))
@@ -72,12 +76,20 @@ async function setup(
     machinePreferences: () => ({ remoteMachines: !options.disabled }),
     gpuMonitor: { devices: () => [{ index: 0, name: 'RTX', vendor: 'nvidia' as const, totalBytes: 8e9, uuid: 'private-gpu-id' }] },
     envs: { list: () => (options.env ? [options.env] : []), installProblem: async () => undefined },
-    library: { dir, list: unused, state: unused },
+    library: { dir, list: () => options.entries ?? [], hashing: options.verifying ?? unused, state: unused },
     downloads: unused,
     components: { list: unused },
     gateway: undefined,
   }
-  registerComputeTools(registry, parts)
+  registerComputeTools(registry, parts, options.onBackend ?? unused)
+  registerReadTools(registry, {
+    views: { of: unused, active: unused },
+    backends: parts.backends.info,
+    library: parts.library,
+    budget: unused,
+    spend: { spent: unused },
+    thumbnailAt: unused,
+  })
   registerRunTools(registry, { spend: { estimate: unused } })
   const starts: unknown[] = []
   registerGeneral(
@@ -140,6 +152,224 @@ it('keeps location, capability, billing and readiness separate, even for the sam
   expect(member.text).not.toMatch(/RTX|totalBytes|machines|private/)
 })
 
+const sft = { ...image, id: `sha256:${'a'.repeat(64)}`, name: 'moss_image_sft_int8_convrot' }
+const base = { ...image, id: 'base', name: 'moss_image_base_int8_convrot' }
+const ncnn = { ...local, id: 'upscale', name: 'NCNN', ready: false, problem: '安装 NCNN', library: { items: [build, weights] } }
+const named = { machine: 'local', model: 'MOSS-Image SFT', capability: 'image', source: 'text' }
+
+it.each(['MOSS-Image SFT', 'moss_image_sft_int8', 'MOSS-Image SFT INT8 ConvRot.SAFETENSORS', sft.id])(
+  'finds the requested local edition by %s and returns its recipe id, not an unrelated engine or paid copy',
+  async (model) => {
+    const { call } = await setup({
+      runsOn: {},
+      backends: [ncnn, remote, cloud, local],
+      models: [
+        { ...sft, id: 'paid', backend: remote.id, name: named.model },
+        { ...sft, id: 'online', backend: cloud.id },
+        base,
+        { ...sft, file: `/private/${sft.name}.safetensors` },
+      ],
+    })
+    const result = await call('prepare_compute', { ...named, model }, { compute: 'local' })
+    expect(JSON.parse(result.text)).toMatchObject({ ready: [{ model: sft.id, runsOn: local.id, mayCost: false }], blockers: [] })
+    expect(result.text).not.toMatch(/NCNN|private|paid|online/)
+  },
+)
+
+it('asks for the exact edition instead of picking a precision, and never resolves an explicit id to a different alias', async () => {
+  const bf16 = { ...sft, id: 'full', name: 'MOSS Image SFT BF16' }
+  const info: BackendInfo = { runsOn: {}, backends: [ncnn, local], models: [base, sft, bf16] }
+  const { call } = await setup(info)
+  const family = await call('prepare_compute', { ...named, model: 'MOSS-Image' })
+  expect(JSON.parse(family.text)).toMatchObject({ ready: [], choices: [{ model: base.id }, { model: sft.id }, { model: 'full' }] })
+  const choices = await call('prepare_compute', named)
+  expect(JSON.parse(choices.text)).toMatchObject({ ready: [], choices: [{ model: sft.id }, { model: 'full' }] })
+  expect(choices.text).not.toMatch(/NCNN|base|"next"/)
+  expect(choices.inspection?.model).toBeUndefined()
+  info.models.push({ ...sft, id: named.model, name: 'Original', unfit: '显存不足' })
+  const blocked = await call('prepare_compute', named)
+  expect(blocked.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('显存不足') })
+  expect(blocked.text).not.toMatch(/NCNN|"next"|convrot/)
+})
+
+it.each(['MOSS-Image SFT BF16', 'MOSS-Image SFT v2', 'MOSS-Image SFT INT8 ConvRot.gguf'])(
+  'does not choose a different edition or suggest an unrelated installation for %s',
+  async (model) => {
+    const { call } = await setup({
+      runsOn: {},
+      backends: [ncnn, local],
+      models: [base, { ...sft, file: `/private/${sft.name}.safetensors` }],
+    })
+    const result = await call('prepare_compute', { ...named, model })
+    expect(JSON.parse(result.text).ready).toEqual([])
+    expect(result.text).not.toMatch(/NCNN|"next"|private/)
+  },
+)
+
+async function localIndex(verifying = true) {
+  const path = `/private/${sft.name}.safetensors`
+  const entry: ModelEntry = {
+    id: `path:${path}`,
+    path,
+    copies: [],
+    kind: 'model',
+    format: 'safetensors',
+    size: 1024,
+    modified: 0,
+    downloaded: false,
+    source: {},
+    card: { name: sft.name },
+  }
+  const entries = [entry]
+  const info: BackendInfo = {
+    runsOn: {},
+    backends: [ncnn, { ...local, modelCount: 1, library: { items: [{ ...weights, name: named.model }] } }],
+    models: [{ ...sft, id: entry.id, file: path }],
+  }
+  const subscribed = Promise.withResolvers<void>()
+  const listeners = new Set<() => void>()
+  const tools = await setup(info, {
+    entries,
+    verifying: (item) => verifying && item === entry,
+    onBackend: (wake) => {
+      listeners.add(wake)
+      subscribed.resolve()
+      return () => listeners.delete(wake)
+    },
+  })
+  return {
+    ...tools,
+    listeners,
+    subscribed: subscribed.promise,
+    publish(removed = false) {
+      entries.splice(0, 1, { ...entry, id: sft.id, sha256: sft.id.slice(7) })
+      info.models = removed ? [{ ...sft, id: 'other' }] : [{ ...sft, file: path }]
+      for (const wake of listeners) wake()
+    },
+  }
+}
+
+it('reports a verifying local model without exposing its path, polling or offering setup on a check', async () => {
+  const { call, starts, listeners } = await localIndex()
+  const found = await call('find_models', { text: named.model, ready: true }, { compute: 'local' })
+  expect(found.text).toContain('prepare_compute')
+  const checked = await call('prepare_compute', { ...named, waitForHash: false })
+  for (const result of [found, checked]) {
+    expect(result.computeReport).toMatchObject({ ready: false, reason: expect.stringMatching(/正在.*SHA-256/) })
+    expect(result.inspection?.model).toBe(sft.name)
+    expect(JSON.stringify(result)).not.toMatch(/path:|private|NCNN|libraryCall|未找到|No runnable/)
+  }
+  expect(listeners.size).toBe(0)
+  expect(starts).toEqual([])
+})
+
+it('automatically waits for the local file to be published by hash and releases its subscription', async () => {
+  const { call, starts, subscribed, publish, listeners } = await localIndex()
+  const progress = vi.fn()
+  const answer = call('prepare_compute', named, { compute: 'local', progress })
+  await subscribed
+  expect(progress).toHaveBeenCalledWith(expect.stringMatching(/本机.*SHA-256/))
+  publish()
+  const result = await answer
+  expect(JSON.parse(result.text)).toMatchObject({ ready: [{ model: sft.id, runsOn: local.id }], blockers: [] })
+  expect(JSON.stringify(result)).not.toMatch(/private|path:|NCNN/)
+  expect(listeners.size).toBe(0)
+  expect(starts).toEqual([])
+})
+
+it('cancels a local verification and unsubscribes without selecting a model', async () => {
+  const { call, stop, subscribed, listeners } = await localIndex()
+  const answer = call('prepare_compute', { ...named, waitForHash: true }, { progress: vi.fn() })
+  await subscribed
+  stop.abort()
+  expect((await answer).isError).toBe(true)
+  expect(listeners.size).toBe(0)
+})
+
+it.each(['removed', 'timeout'] as const)('does not substitute a model after a local verification ends by %s', async (how) => {
+  const { call, subscribed, publish, listeners } = await localIndex()
+  if (how === 'timeout') {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+  }
+  const answer = call('prepare_compute', { ...named, waitForHash: true }, { progress: vi.fn() })
+  await subscribed
+  if (how === 'removed') publish(true)
+  else await vi.advanceTimersByTimeAsync(60_000)
+  const result = await answer
+  expect(JSON.parse(result.text).ready).toEqual([])
+  expect(result.text).not.toMatch(/other|NCNN|"next"|private/)
+  expect(/SHA-256.*超时/.test(result.computeReport?.reason ?? '')).toBe(how === 'timeout')
+  expect(listeners.size).toBe(0)
+})
+
+it('does not wait, offer a new download or claim verification is active for an unreadable file', async () => {
+  const { call, listeners } = await localIndex(false)
+  const result = await call('prepare_compute', named)
+  expect(result.computeReport).toMatchObject({ ready: false, next: expect.stringContaining('可读') })
+  expect(result.text).not.toMatch(/正在|NCNN|private|"next"/)
+  expect(listeners.size).toBe(0)
+})
+
+it('distinguishes text generation from a wordless workflow, a redraw and a workflow needing references', async () => {
+  const flow = { ...image, backend: remote.id, opensInEngine: true as const }
+  const { call } = await setup(
+    {
+      runsOn: {},
+      backends: [remote],
+      models: [
+        { ...flow, id: 'grade', name: '色彩调整蓝图展示', takes: [] },
+        { ...flow, id: 'redraw', capabilities: ['image-to-image'] },
+        { ...flow, id: 'portrait', capabilities: ['text-to-image', 'references'], imageInputs: { references: 1 } },
+      ],
+    },
+    { scan: async () => undefined },
+  )
+  const check = (args: object) => call('prepare_compute', { capability: 'image', machine, ...args }, { compute: 'remote' })
+  const text = await check({})
+  expect(text.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('文生图') })
+  expect(text.inspection?.model).toBeUndefined()
+  expect(JSON.parse(text.text)).toMatchObject({ ready: [], missing: ['image'] })
+  expect(JSON.parse((await check({ source: 'image' })).text).ready).toMatchObject([{ model: 'redraw', fromText: false }])
+  expect(JSON.parse((await check({ model: 'grade' })).text).ready).toMatchObject([{ model: 'grade', fromText: false }])
+  expect((await check({ model: 'grade', source: 'text' })).computeReport?.ready).toBe(false)
+})
+
+it('reports the missing weight of a compatible model, not the availability of an unrelated workflow', async () => {
+  const { call } = await setup(
+    {
+      runsOn: {},
+      backends: [remote],
+      models: [
+        { ...image, backend: remote.id, id: 'grade', opensInEngine: true, takes: [] },
+        { ...image, backend: remote.id, lacking: ['权重 scene'] },
+      ],
+    },
+    { scan: async () => undefined },
+  )
+  const result = await call('prepare_compute', { capability: 'image', machine })
+  expect(result.computeReport).toMatchObject({ ready: false, reason: expect.stringContaining('缺少权重 scene') })
+})
+
+it('offers a prompt workflow with optional references ahead of no-input demos and incomplete models', async () => {
+  const flow = { ...image, opensInEngine: true as const }
+  const { call } = await setup({
+    runsOn: {},
+    backends: [local],
+    models: [
+      { ...flow, id: 'demo', takes: ['size'] },
+      { ...flow, id: 'edit', capabilities: ['text-to-image', 'image-to-image'], imageInputs: { required: ['init'] } },
+      { ...flow, id: 'partial', lacking: ['模型文件 A'] },
+      { ...flow, capabilities: ['text-to-image', 'references'], takes: ['prompt'], imageInputs: { maxReferences: 2 } },
+    ],
+  })
+  const result = await call('prepare_compute', { capability: 'image' }, { compute: 'local' })
+  expect(result.inspection?.model).toBe(image.name)
+  expect(JSON.parse(result.text).ready).toMatchObject([{ model: image.id, fromText: true }])
+})
+
 it('refreshes only the requested machine on a miss, even when a ready catalogue has no index warning', async () => {
   const other = { ...worker, id: 'm-klmnopqrst' }
   const otherEngine = { ...remote, id: `draw@${other.id}`, machine: other.id, noModels: true as const, ready: false }
@@ -185,7 +415,11 @@ it('refreshes a connected worker only once per turn and never treats its unindex
 
 it('does not propose another download on a worker still verifying its model', async () => {
   const { call } = await setup(
-    { runsOn: {}, backends: [{ ...remote, unindexed: 1, library: { items: [weights] } }], models: [] },
+    {
+      runsOn: {},
+      backends: [{ ...remote, unindexed: 1, library: { items: [weights] } }],
+      models: [{ ...image, backend: remote.id, opensInEngine: true, takes: [] }],
+    },
     { scan: async () => undefined, hashing: () => [remote.id] },
   )
   const result = await call('prepare_compute', { machine, capability: 'image' })
@@ -195,8 +429,8 @@ it('does not propose another download on a worker still verifying its model', as
 
 const wait = { machine, model: 'still', capability: 'image', waitForHash: true }
 
-it.each([{ model: undefined }, { machine: undefined }, { machine: 'local' }, { capability: undefined }])(
-  'refuses a hash wait without an exact remote target (%j)',
+it.each([{ model: undefined }, { machine: undefined }, { machine: SERVER_MACHINE }, { capability: undefined }])(
+  'refuses a hash wait without an exact machine and generation target (%j)',
   async (missing) => {
     const { call } = await setup({ runsOn: {}, backends: [remote], models: [] })
     const result = await call('prepare_compute', { ...wait, ...missing })
@@ -360,7 +594,12 @@ it('does not install a sibling backend’s Python environment for a model of the
 })
 
 it('fits a remote setup to the entire allowance and verifies only on the requested machine', async () => {
-  const items = [{ ...weights, id: 'other', size: 500e6 }, { ...weights, id: 'editing', capabilities: ['instruct-edit'] }, weights]
+  const items = [
+    { ...weights, id: 'other', size: 500e6 },
+    { ...weights, id: 'editing', capabilities: ['instruct-edit'] },
+    { ...weights, id: 'redraw', capabilities: ['image-to-image'] },
+    weights,
+  ]
   const { call } = await setup(
     { runsOn: {}, backends: [local, { ...remote, library: { items } }], models: [image] },
     { scan: async () => undefined },
@@ -371,6 +610,17 @@ it('fits a remote setup to the entire allowance and verifies only on the request
     setup: { bytes: 20e6 },
     next: { lines: [{ id: 'libraryCall', args: ['download', [weights.id], remote.id] }] },
     verify: { tool: 'prepare_compute', args: { machine, capability: 'image' } },
+  })
+})
+
+it('retains the source when rechecking a proposed image-to-image download', async () => {
+  const redraw = { ...weights, id: 'redraw', capabilities: ['image-to-image'] }
+  const { call } = await setup({ runsOn: {}, backends: [{ ...local, library: { items: [weights, redraw] } }], models: [] })
+  const args = { machine: 'local', capability: 'image', source: 'image' }
+  const result = await call('prepare_compute', args)
+  expect(JSON.parse(result.text)).toMatchObject({
+    next: { lines: [{ id: 'libraryCall', args: ['download', [redraw.id], local.id] }] },
+    verify: { tool: 'prepare_compute', args },
   })
 })
 

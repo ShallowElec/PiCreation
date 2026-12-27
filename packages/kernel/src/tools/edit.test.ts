@@ -244,7 +244,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  registerReadTools(registry, { views, backends: () => info, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
+  registerReadTools(registry, {
+    views,
+    backends: () => info,
+    library: { list: unused, hashing: unused },
+    budget: () => null,
+    spend: { spent: () => [] },
+    thumbnailAt: unused,
+  })
   const dispatcher = new Dispatcher({
     missing: async () => null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),
@@ -303,6 +310,45 @@ const picture = (id: string) => readImage(doc().nodes[id])
 const pictureIds = () => Object.values(doc().nodes).flatMap((n) => (n.type === IMAGE ? [n.id] : []))
 
 describe('edit tools', () => {
+  it.each([
+    ['an explicit limit', { alternatives: ['雨中', '夜色'] }, 2],
+    ['the same prompt', { alternatives: ['  LIGHT  HOUSE '] }, 3],
+    ['a fixed seed', { alternatives: ['雨中'], seed: 0 }, 3],
+    ['a multiplying count', { alternatives: ['雨中'], count: 2 }, 4],
+    ['a video', { alternatives: ['雨中'], output: 'video' }, 3],
+  ] as const)(
+    'rejects alternatives with %s before asking to move the model or adding anything',
+    async (_, { alternatives, ...fields }, remaining) => {
+      const { call, placed, asked } = await setup()
+      const result = await call(
+        'create_pictures',
+        { pictures: [{ prompt: 'light house', runsOn: 'fake@m-aaaaaaaaaa', ...fields }], alternatives },
+        { limits: { pictures: { remaining, ordered: 0 } } },
+      )
+      expect(result.isError).toBe(true)
+      expect([pictureIds(), placed, asked]).toEqual([[], [], []])
+    },
+  )
+
+  it('uses a single location confirmation for all the prompts, without multiplying the person’s default count', async () => {
+    const { call, asked, placed } = await setup()
+    const result = await call('create_pictures', {
+      pictures: [{ name: '海岸', prompt: '逆光', runsOn: 'fake@m-aaaaaaaaaa' }],
+      alternatives: ['剪影', '俯瞰'],
+    })
+    expect(result.text).toContain('["p1","p2","p3"]')
+    expect(asked).toHaveLength(1)
+    expect(placed).toEqual([['m1', 'fake@m-aaaaaaaaaa']])
+    const recipes = pictureIds().map((id) => picture(id)!.recipe!)
+    expect(recipes.map((r) => [r.prompt, r.count])).toEqual([
+      ['逆光', 1],
+      ['剪影', 1],
+      ['俯瞰', 1],
+    ])
+    expect(new Set(recipes.map((r) => r.seed)).size).toBe(3)
+    expect(recipes.every((r) => Number.isInteger(r.seed))).toBe(true)
+  })
+
   it('uses the permitted location when adding, varying and editing a picture with a platform default', async () => {
     const { call } = await setup('accept', false, undefined, computeCatalog())
     await call('create_pictures', { pictures: [{ prompt: '港口' }] })
@@ -310,6 +356,33 @@ describe('edit tools', () => {
     expect(pictureIds().map((id) => picture(id)?.recipe?.model)).toEqual(['cloud', 'remote', 'remote'])
     await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' } }, { compute: 'owned' })
     expect(picture(pictureIds()[0]!)?.recipe).toMatchObject({ model: 'local', prompt: '港口，夜景' })
+  })
+
+  it('skips wordless workflows for a prompt but keeps a deliberate wordless choice', async () => {
+    const available = computeCatalog()
+    const worker = available.models.find((m) => m.id === 'remote')!
+    available.models.unshift({ ...worker, id: 'grade', takes: [] })
+    const { call } = await setup('accept', false, undefined, available)
+    const remote = { compute: 'remote' as const }
+    await call('create_pictures', { pictures: [{ prompt: '水彩灯塔' }] }, remote)
+    const [id] = pictureIds()
+    expect(picture(id!)?.recipe?.model).toBe('remote')
+    const refused = await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'grade' }] }, remote)
+    expect(refused.isError).toBe(true)
+    expect(pictureIds()).toEqual([id])
+    await call('edit_recipes', { items: ['p1'], model: 'grade', prompt: { set: '' } }, remote)
+    expect(picture(id!)?.recipe).toMatchObject({ model: 'grade', prompt: '' })
+    await call('edit_recipes', { items: ['p1'], prompt: { set: '黄昏灯塔' } }, remote)
+    expect(picture(id!)?.recipe).toMatchObject({ model: 'remote', prompt: '黄昏灯塔' })
+  })
+
+  it('does not put a prompted card on a wordless workflow when no compute location was specified', async () => {
+    const available = computeCatalog()
+    available.models = [{ ...available.models[0]!, id: 'grade', takes: [] }]
+    const { call } = await setup('accept', false, undefined, available)
+    const result = await call('create_pictures', { pictures: [{ prompt: '海上的灯塔' }] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('text-to-image') })
+    expect(pictureIds()).toEqual([])
   })
 
   it('keeps the canvas intact when the only ready model is on a platform', async () => {
@@ -1032,6 +1105,34 @@ describe('edit tools', () => {
     const [first] = pictureIds()
     expect(Object.values(doc().edges).flatMap((e) => (e.to.node === first ? [e.to.port] : []))).toEqual(ports)
     expect(Object.values(doc().edges).some((e) => e.to.node !== first)).toBe(!('disconnect' in links[0]!))
+  })
+
+  it.each<[string, object, RegExp]>([
+    [
+      'a role on a late disconnect',
+      {
+        links: [
+          { from: 'x1', to: 'p2', disconnect: true },
+          { from: 'x1', to: 'p1', role: 'prompt', disconnect: true },
+        ],
+      },
+      /disconnect:true.*links\[1\]/s,
+    ],
+    ['a join on a disconnect', { links: [{ from: 'x2', to: 'p1', disconnect: true, join: 'before' }] }, /join/],
+    ['a misplaced disconnect', { links: [{ from: 'x1', to: 'p1', role: 'prompt' }], disconnect: true }, /disconnect/],
+  ])('rejects %s before asking or changing any lines', async (_, args, reason) => {
+    const { call, asked } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '港口' }] })
+    await call('edit_texts', {
+      texts: [
+        { create: '冷色调', feeds: ['p1', 'p2'] },
+        { create: '暖色调', feeds: ['p1'] },
+      ],
+    })
+    const before = doc()
+    expect(await call('connect', args, {}, 'review')).toMatchObject({ isError: true, text: expect.stringMatching(reason) })
+    expect(asked).toEqual([])
+    expect(doc()).toEqual(before)
   })
 
   it('lets the agent place and revise lettering without baking coordinates into the picture description', async () => {

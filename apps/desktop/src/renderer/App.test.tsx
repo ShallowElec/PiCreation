@@ -107,7 +107,7 @@ function listening() {
     })
   const follow = (id: string) =>
     page.settle(() => store.set({ following: id, agents: [{ id, actor: 'external:one', name: 'Codex', colour: 0, runs: 0 }] }))
-  return { store, page, point, follow }
+  return { store, page, point, follow, receive }
 }
 
 it.each([null, 'external:other', 'external:one'])('opens a page only on request or while following the right agent (%s)', async (id) => {
@@ -120,6 +120,35 @@ it.each([null, 'external:other', 'external:one'])('opens a page only on request 
   if (!follows) await page.click('去看看')
   expect(store.state.place).toMatchObject({ place: 'settings', section: 'keys' })
   expect(page.text()).not.toContain('去看看')
+})
+
+it('offers an unfollowed recommendation until that card is requested, leaving other suggestions alone', async () => {
+  const { store, page, receive } = listening()
+  const command: ViewCommand = {
+    account: 'owner',
+    agent: 'turn',
+    client,
+    manual: false,
+    title: '推荐候选图',
+    target: { kind: 'focus', nodes: ['one'], recommend: true },
+  }
+  await page.settle(() => {
+    store.set({ agentPrompts: [{ turn: 'turn', text: '选一张' }] })
+    receive(command)
+    receive({ ...command, account: 'another', title: '其他账号' })
+    receive({ ...command, title: '展示图片', target: { kind: 'focus', nodes: ['two'] } })
+    store.set({ showNode: 'two' })
+  })
+  expect(page.text()).toContain('Agent 建议：推荐候选图')
+  expect(page.text()).not.toContain('其他账号')
+  await page.settle(() => store.set({ showNode: 'one' }))
+  expect(page.text()).not.toContain('推荐候选图')
+  expect(page.text()).toContain('Agent 建议：展示图片')
+  await page.click('去看看')
+  expect(store.state.canvasHint).toMatchObject({ kind: 'focus', nodes: ['two'] })
+  await page.settle(() => receive(command))
+  await page.click('去看看')
+  expect(store.state.canvasHint).toMatchObject({ kind: 'focus', nodes: ['one'] })
 })
 
 it('opens an attributed prompt draft on request and sends only what the person reviewed, leaving their own words alone', async () => {

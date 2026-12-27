@@ -171,7 +171,7 @@ export class Machines {
     return [...this.#machines.values()].map((machine) => machine.info())
   }
 
-  /** The machines, once read from their file, which this kernel's id is made in the first time. */
+  /** Load every machine, returning only those that should connect automatically on startup or enable. */
   #load(): Promise<Machine[]> {
     return (this.#loading ??= this.#read().finally(() => {
       this.#loading = undefined
@@ -210,7 +210,7 @@ export class Machines {
       // The vault first: a save that fails between the two leaves the tokens in both, not in neither.
       if (inFile) await this.#save()
     }
-    return [...this.#machines.values()]
+    return [...this.#machines.values()].filter((machine) => !machine.record.confirmedStopped)
   }
 
   /** The workers' tokens, by machine. */
@@ -244,24 +244,28 @@ export class Machines {
    * Writes the machines as they are now, their tokens to the vault and the rest to the file, one write after the other;
    * one that fails is logged, the next tries again.
    */
-  #save(): Promise<void> {
-    this.#saving = this.#saving.then(async () => {
+  #save(stop?: { machine: Machine; commit(): Promise<void> }): Promise<void> {
+    const saved = this.#saving.then(async () => {
       if (!this.#file) return
-      const machines = [...this.#machines.values()].map(({ record }) =>
-        record.transport.kind === 'direct' ? { ...record, transport: { kind: record.transport.kind, url: record.transport.url } } : record,
-      )
+      const machines = [...this.#machines.values()].map((machine) => {
+        const { record } = machine
+        const safe =
+          record.transport.kind === 'direct' ? { ...record, transport: { kind: record.transport.kind, url: record.transport.url } } : record
+        return machine === stop?.machine ? { ...safe, session: undefined, confirmedStopped: true } : safe
+      })
       const tokens = this.#tokens()
-      try {
-        if (JSON.stringify(tokens) !== this.#savedTokens) {
-          await this.#d.tokens.set(tokens)
-          this.#savedTokens = JSON.stringify(tokens)
-        }
-        await writeAtomic(this.#d.file, JSON.stringify({ machines }), 0o600)
-      } catch (error) {
-        this.#d.log(`could not save the machines: ${error instanceof Error ? error.message : String(error)}`)
+      if (JSON.stringify(tokens) !== this.#savedTokens) {
+        await this.#d.tokens.set(tokens)
+        this.#savedTokens = JSON.stringify(tokens)
       }
+      await writeAtomic(this.#d.file, JSON.stringify({ machines }), 0o600)
+      // Later saves must see the confirmation, including any edits made while this write was in flight.
+      if (stop) await stop.commit()
     })
-    return this.#saving
+    this.#saving = saved.catch((error: unknown) => {
+      this.#d.log(`could not save the machines: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    return stop ? saved : this.#saving
   }
 
   #enabled(): void {
@@ -418,6 +422,15 @@ export class Machines {
 
   disconnect(id: string): Promise<void> {
     return this.#get(id).stop()
+  }
+
+  async confirmStopped(id: string, startedAt: number): Promise<void> {
+    const machine = this.#get(id)
+    await machine.confirmStopped(startedAt, (commit) =>
+      this.#save({ machine, commit }).catch((cause: unknown) => {
+        throw new KernelError('unavailable', '未能保存停机确认，重启后可能会重新连接。请检查磁盘空间后重试', { cause })
+      }),
+    )
   }
 
   /** Stops every connection as the kernel stops, keeping the runs on them for the next start, and saves. */

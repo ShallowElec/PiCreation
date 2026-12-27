@@ -17,7 +17,7 @@ import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
+import { AWAY, AWAY_SUBMITTING, canConfirmStopped, staysBilling, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT, type Account, type JobEvent, type JobList, type UsageTotal } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -1098,6 +1098,133 @@ it('does not connect a billed machine whose spend gate is answered after the pre
   expect(held.info().state).toEqual({ state: 'disconnected' })
 })
 
+it('only lets the local owner confirm an external stop and never while the worker is connected', async () => {
+  relay = await startRelay(server.port)
+  const folder = await mkdtemp(join(dir, 'client-'))
+  const kernel = await createKernel({
+    dataDir: join(folder, 'data'),
+    projectsDir: join(folder, 'projects'),
+    version: '1.2.3',
+    fakeBackend: true,
+  })
+  try {
+    const { id } = await kernel.machinesAdd({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: true })
+    const current = async () => (await kernel.machinesList()).machines[0]!
+    await vi.waitFor(async () => expect((await current()).state.state).toBe('connected'), WAIT)
+    const { startedAt } = (await current()).session!
+    await expect(kernel.machineConfirmStopped(id, startedAt)).rejects.toMatchObject({ code: 'conflict' })
+    await kernel.machinesDisconnect(id)
+    const owner = { id: OWNER, name: '所有者', createdAt: 0, expiresAt: null }
+    for (const kind of ['owner', 'agent'] as const) {
+      const request = kernel.dispatch('machineConfirmStopped', [id, startedAt], {
+        principal: { ...owner, kind, scopes: ['admin'] },
+        ...(kind === 'owner' && { remote: true }),
+      })
+      await expect(request).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    expect(staysBilling(await current())).toBe(true)
+    await kernel.machineConfirmStopped(id, startedAt)
+    expect(staysBilling(await current())).toBe(false)
+    expect(await current()).toMatchObject({ id, billed: true, state: { state: 'disconnected' } })
+  } finally {
+    await kernel.close()
+  }
+})
+
+it('keeps an unconfirmed rental through disconnect and restart, then waits for a fresh connection after confirmation', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client()
+    const { id } = await billedMachine(first)
+    await reaches(first, id, 'connected')
+    const { startedAt } = first.machines.list()[0]!.session!
+    vi.setSystemTime(60_000)
+    await first.machines.disconnect(id)
+    expect(first.charged.map((s) => s.cost[0]?.amount)).toEqual([expect.closeTo(0.1)])
+    first.refuse = true
+    await expect(first.machines.connect(id)).rejects.toMatchObject({ code: 'refused' })
+    expect(staysBilling(first.machines.list()[0]!)).toBe(true)
+    await first.close()
+
+    vi.setSystemTime(120_000)
+    const again = await client(first.folder)
+    await reaches(again, id, 'connected')
+    expect(again.machines.list()[0]!.session?.startedAt).toBe(startedAt)
+    relay.cut()
+    await reaches(again, id, 'lost')
+    expect(canConfirmStopped(again.machines.list()[0]!)).toBe(true)
+    await again.machines.confirmStopped(id, startedAt)
+    expect(again.told()?.machines[0]).toMatchObject({ id, state: { state: 'disconnected' } })
+    expect(again.told()!.machines[0]!.session).toBeUndefined()
+    expect(again.charged.reduce((sum, s) => sum + s.cost[0]!.amount, 0)).toBeCloseTo(0.1)
+    expect(liar.calls).not.toContain('/rpc/idleShutdown')
+    await again.close()
+
+    relay.restore()
+    const closed = await client(first.folder)
+    expect(closed.weighed).toEqual([])
+    expect(closed.machines.list()).toMatchObject([{ id, billed: true, state: { state: 'disconnected' } }])
+    expect(staysBilling(closed.machines.list()[0]!)).toBe(false)
+    await closed.close()
+    let enabled = false
+    const next = await client(first.folder, () => enabled)
+    await next.machines.enable({ spend: () => Promise.reject(new Error('unexpected connection')) }, async () => {
+      enabled = true
+    })
+    expect(next.machines.list()[0]!.state.state).toBe('disconnected')
+    vi.setSystemTime(180_000)
+    await next.machines.connect(id)
+    await reaches(next, id, 'connected')
+    expect(next.weighed).toHaveLength(1)
+    await next.machines.disconnect(id)
+    await expect(next.machines.confirmStopped(id, startedAt)).rejects.toMatchObject({ code: 'conflict' })
+    expect(next.machines.list()[0]!.session?.startedAt).toBeGreaterThanOrEqual(180_000)
+    await next.close()
+    const reconnected = await client(first.folder)
+    await reaches(reconnected, id, 'connected')
+    expect(staysBilling(reconnected.machines.list()[0]!)).toBe(true)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+it.each(['protocol', 'workerState'])('keeps the old rental at its last known cost when a new boot fails %s validation', async (bad) => {
+  const HOUR = 3_600_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const c = await client()
+    const { id } = await billedMachine(c)
+    await reaches(c, id, 'connected')
+    vi.setSystemTime(60_000)
+    relay.cut()
+    await reaches(c, id, 'lost')
+    const session = c.machines.list()[0]!.session!
+    vi.setSystemTime(5 * HOUR)
+    const hello = liar.answers['/rpc/workerHello'] as object
+    liar.answers['/rpc/workerHello'] = { ...hello, bootedAt: 4 * HOUR, now: Date.now(), ...(bad === 'protocol' && { protocol: -1 }) }
+    if (bad === 'workerState') {
+      const state = liar.answers['/rpc/workerState'] as object
+      liar.answers['/rpc/workerState'] = { ...state, idle: { since: 4 * HOUR, shutdownAt: 5 * HOUR }, unanswered: 'invalid' }
+    }
+    relay.restore()
+    await reaches(c, id, 'failed')
+    const failed = c.machines.list()[0]!
+    expect(staysBilling(failed)).toBe(true)
+    expect(failed.session).toEqual(session)
+    await c.machines.confirmStopped(id, session.startedAt)
+    expect(c.machines.list()[0]!.session).toBeUndefined()
+    expect(c.charged.map((s) => s.cost[0]?.amount)).toEqual([expect.closeTo(0.1)])
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
 it('continues the session of a machine left on while the kernel was stopped, charging the gap to its project', async () => {
   const HOUR = 60 * 60_000
   vi.useFakeTimers({ toFake: ['Date'], now: 0 })
@@ -1127,7 +1254,7 @@ it('continues the session of a machine left on while the kernel was stopped, cha
   }
 })
 
-it('charges what a session ended owing once the next kernel connects the machine, at the price it had', async () => {
+it('charges what a disconnected rental owes once the next kernel connects the machine, at the price it had', async () => {
   const HOUR = 60 * 60_000
   vi.useFakeTimers({ toFake: ['Date'], now: 0 })
   const liar = await lyingWorker([])
@@ -1199,6 +1326,35 @@ it('no longer has what a machine owes in its file while that is charged, as a cr
   resolve()
   await charged
   expect(first.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)])
+})
+
+it('keeps a failed stop confirmation visible for retry without losing a concurrent rename or charging twice', async () => {
+  const { first: c, id } = await owing()
+  const session = c.machines.list()[0]!.session!
+  const file = join(c.folder, 'machines.json')
+  // Drain earlier saves before making the next atomic replacement fail.
+  await c.machines.rename(id, '原机房')
+  await rm(file)
+  await mkdir(file)
+  c.full = false
+  const confirmation = c.machines.confirmStopped(id, session.startedAt)
+  expect(c.machines.list()[0]!.session).toEqual(session)
+  await Promise.all([
+    expect(confirmation).rejects.toMatchObject({ code: 'unavailable' }),
+    expect(c.machines.connect(id)).rejects.toMatchObject({ code: 'conflict' }),
+    c.machines.rename(id, '新机房'),
+  ])
+  const shown = c.told()!.machines[0]!
+  expect(shown).toMatchObject({ name: '新机房', session })
+  expect(canConfirmStopped(shown)).toBe(true)
+
+  await rm(file, { recursive: true })
+  await c.machines.confirmStopped(id, session.startedAt)
+  expect(c.told()!.machines[0]!.session).toBeUndefined()
+  expect(c.charged.map((s) => s.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)])
+  const { machines } = JSON.parse(await readFile(file, 'utf8')) as { machines: MachineRecord[] }
+  expect(machines[0]).toMatchObject({ name: '新机房', confirmedStopped: true })
+  expect(machines[0]?.session).toBeUndefined()
 })
 
 it('charges what a machine that was given back owes as it is removed', async () => {

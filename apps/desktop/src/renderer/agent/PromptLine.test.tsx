@@ -1,5 +1,6 @@
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
@@ -64,6 +65,17 @@ it('keeps the last check and consecutive count visible on each page with the pro
   await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, status: '编辑分镜', inspections: 0 }] } }))
   expect(shown.text()).toBe('Agent编辑分镜')
   await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, client: 'other' }] } }))
+  expect(shown.text()).toBe('')
+})
+
+it('keeps the completed and remaining counts with the current picture when the line folds', async () => {
+  const { store, shown } = line(false)
+  const agent = store.state.agent!
+  const status = '已完成 2/3 · 剩余 1 张\n正在生成 · 借一盏光 · 蓝调时分'
+  const running = { ...checking, status, activePicture: 'third', inspections: 0 }
+  await shown.settle(() => store.set({ agent: { ...agent, running: [running, { ...checking, client: 'other' }] } }))
+  expect(shown.text()).toBe(`Agent${status}`)
+  await shown.settle(() => store.set({ agent }))
   expect(shown.text()).toBe('')
 })
 
@@ -253,6 +265,125 @@ it('shows only the card this page’s turn made, even when the tool and receipt 
   const shownOnce = store.state.agentEdit
   await shown.settle(() => news({ entry: wrote }))
   expect(store.state.agentEdit).toBe(shownOnce)
+})
+
+const asset = `${'a'.repeat(64)}.png`
+const picture = (id: string) => ({
+  id,
+  type: IMAGE,
+  position: { x: -4000, y: 0 },
+  params: { name: id, recipe: null, results: [{ asset, width: 4, height: 3 }], current: 0, size: 320 },
+})
+
+it('waits for this prompt’s running card, not another window, an old turn or a delayed write', async () => {
+  const { store, shown, news } = line()
+  const agent = store.state.agent!
+  const first = picture('first')
+  const other = picture('other')
+  const running = { ...checking, activePicture: other.id }
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: checking.turn })
+  store.set({ workspace: 'script', doc: { nodes: { other }, edges: {} } })
+  await shown.type(FIELD, '画灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() =>
+    store.set({
+      agent: {
+        ...agent,
+        running: [
+          { ...running, client: 'elsewhere' },
+          { ...running, turn: 'previous' },
+        ],
+      },
+    }),
+  )
+  expect(store.state.agentEdit).toBeNull()
+  await shown.settle(() => {
+    news({ entry: wrote })
+    store.set({ agent: { ...agent, running: [{ ...running, activePicture: first.id }] } })
+    store.set({ rev: 2, doc: { nodes: { ...node('n1'), other }, edges: {} } })
+  })
+  expect(store.state.workspace).toBe('script')
+  await shown.settle(() => store.set({ doc: { nodes: { ...node('n1'), other, first }, edges: {} } }))
+  expect(store.state.workspace).toBe('canvas')
+  expect(store.state.agentEdit).toMatchObject({ ids: [first.id] })
+})
+
+it('moves straight to the next run without replaying a finished run or restarting the flight on progress', async () => {
+  const { store, shown, news } = line()
+  const agent = store.state.agent!
+  const first = picture('first')
+  const second = picture('second')
+  const run = (activePicture: string) => store.set({ agent: { ...agent, running: [{ ...checking, activePicture }] } })
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: checking.turn })
+  store.set({ rev: 2, doc: { nodes: { ...node('n1'), first, second }, edges: {} } })
+  await shown.type(FIELD, '画灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => news({ entry: wrote }))
+  expect(store.state.agentEdit).toMatchObject({ ids: ['n1'] })
+  await shown.settle(() => run(first.id))
+  expect(store.state.agentEdit).toMatchObject({ ids: [first.id] })
+  await shown.settle(() => run(second.id))
+  const flight = store.state.agentEdit
+  expect(flight).toMatchObject({ ids: [second.id] })
+  await shown.settle(() => {
+    const targets = [{ id: first.id, name: '灯塔' }]
+    news({ entry: { ...wrote, id: 'done', kind: 'run', targets, changes: [{ node: first.id, field: 'picture' }] } })
+    run(second.id)
+  })
+  expect(store.state.agentEdit).toBe(flight)
+  await shown.settle(() => {
+    store.set({ agent })
+    if (flight?.workspace === 'canvas') {
+      const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementationOnce((draw) => {
+        draw(0)
+        return 1
+      })
+      flight.arrived()
+      frame.mockRestore()
+    }
+  })
+  expect(store.state.agentEdit).toBe(flight)
+})
+
+it.each(['following', 'wheel', 'other tab', 'other result'])('follows only this page’s current reviewed choice: %s', async (when) => {
+  const { store, shown, news } = line()
+  const pick = picture('pick')
+  const last = picture('last')
+  const receipt = {
+    turn: 't1',
+    client: when === 'other tab' ? 'another' : client,
+    label: '灯塔',
+    at: 2,
+    outcome: 'done' as const,
+    reply: '看过了',
+    recommendation: { node: 'pick', asset: when === 'other result' ? `${'b'.repeat(64)}.png` : asset },
+    entries: [],
+    total: [],
+    counts: { created: 3, generated: 3, changed: 0 },
+  }
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  const agent = store.state.agent!
+  store.set({ rev: 2, doc: { nodes: { ...node('n1'), pick, last }, edges: {} } })
+  await shown.type(FIELD, '选一张')
+  await shown.press(FIELD, 'Enter')
+  await shown.settle(() => {
+    news({ entry: wrote })
+    store.set({ agent: { ...agent, running: [{ ...checking, activePicture: last.id }] } })
+  })
+  expect(store.state.agentEdit).toMatchObject({ ids: [last.id] })
+  if (when === 'wheel') await shown.settle(() => void window.dispatchEvent(new Event('wheel')))
+  await shown.settle(() => {
+    news({ entry: { ...wrote, id: 'end', kind: 'end' } })
+    store.set({ agent: { ...agent, running: [{ ...checking, activePicture: pick.id }] } })
+  })
+  const previous = expect.objectContaining({ ids: [last.id] })
+  expect(store.state.agentEdit).toEqual(when === 'wheel' ? null : previous)
+  await shown.settle(() => {
+    store.set({ agent: { ...agent, receipts: [receipt] } })
+    news({ entry: { ...wrote, id: 'last', kind: 'run' } })
+  })
+  const target = expect.objectContaining({ ids: [when === 'following' ? 'pick' : 'last'] })
+  expect(store.state.agentEdit).toEqual(when === 'wheel' ? null : target)
 })
 
 it.each(['document', 'account', 'permission'])('drops an edit awaiting its revision after a change of %s', async (what) => {

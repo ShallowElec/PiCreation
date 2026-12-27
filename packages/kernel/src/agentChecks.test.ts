@@ -2,9 +2,25 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { Inspections } from './agentChecks'
+import { Inspections, openingStatus } from './agentChecks'
 import { dispatching } from './fixtures/dispatching'
 import { registerFindAction } from './tools/actionIndex'
+
+it('names the request and its compute constraint without exposing the prompt or claiming generation', () => {
+  const text = '用本机给我画一张灯塔，模型 private-model，seed 9786'
+  for (const phase of ['view', 'model'] as const) {
+    const status = openingStatus(phase, text, false, false, 'local')
+    expect(status).toContain('图片任务 · 本机')
+    expect(status).not.toMatch(/灯塔|private|9786|已提交|生成中/)
+  }
+  expect(openingStatus('steer', '不要导出', true, true, 'remote')).toContain('短片任务 · 只检查 · 远程机器')
+})
+
+it('does not infer an instruction or a positive decision from an approval payload', () => {
+  const status = openingStatus('approval', '不允许在 private 上生成视频', false, false)
+  expect(status).toContain('已收到答复')
+  expect(status).not.toMatch(/允许|已批准|private|视频/)
+})
 
 it('keeps the reason and a way forward while looking up an action, then replaces them with the verified model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-progress-'))
@@ -83,7 +99,7 @@ it('does not expose free-form inputs, credentials or worker paths even when a re
 it('distinguishes a task status from a delivered preview without counting waits as inspections or claiming acceptance', () => {
   const checks = new Inspections()
   const args = { runs: ['r1', 'j1'] }
-  expect(checks.start('wait_for_run', args)).toContain('等待结果 · 2 项任务')
+  expect(checks.start('wait_for_run', args)).toContain('正在获取任务结果')
   checks.after('wait_for_run', args, { text: 'done' })
   expect(checks.summary).toContain('已查询任务状态')
   expect(checks.summary).not.toMatch(/成图|通过|验收/)

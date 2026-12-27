@@ -77,7 +77,10 @@ function authority({ session, caller, allowance }: Authority, mode: AgentMode) {
   const { turn } = taskOf(caller)
   const given = !allowance && turn !== undefined ? session.questions?.given(askerOf(caller), turn) : undefined
   const cap = given?.cap
-  const task = mode === 'auto' && cap && turn !== undefined ? { cap, used: () => session.ledger.turn(turn).total } : undefined
+  const task =
+    mode === 'auto' && cap && turn !== undefined
+      ? { cap, ...(given?.rates && { rates: given.rates }), used: () => session.ledger.turn(turn).total }
+      : undefined
   return {
     allowance: mode === 'review' ? undefined : (allowance ?? task),
     sends: (platform: string) => allowance !== undefined || !!given?.platforms.includes(platform),
@@ -88,8 +91,9 @@ const asksBesidesPrice = (acts: readonly Judged[]) => acts.some(({ verdict, risk
 
 function termsOf(acts: readonly Judged[], need: Need) {
   const { platforms, past, price } = need
+  const { cost, unpriced, hourly = [], rates } = price
   const terms = [...acts.flatMap((act) => [...act.risks, ...act.facts]), ...(past ? [PAST_BUDGET] : []), ...platforms]
-  return { terms: [...new Set(terms)], price: { cost: price.cost, unpriced: price.unpriced, hourly: price.hourly ?? [] }, platforms }
+  return { terms: [...new Set(terms)], price: { cost, unpriced, hourly, ...(rates && { rates }) }, platforms }
 }
 
 function identified(document: ProjectDocument, nodes: string[], as: Wanted['as']) {
@@ -218,6 +222,7 @@ export class SpendConsent {
         return before !== undefined || asksBesidesPrice(acts(now))
       },
       sends,
+      immediate: !held,
       ask: (need) => this.#ask(request, need, held, mode()),
       stands: () => {
         // Outside spends, such as a billed machine connection, have no job snapshot to recheck against the new location.

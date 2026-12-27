@@ -192,13 +192,15 @@ export const PROBING = [
   'picreation.comfyui',
 ]
 
-const homes: string[] = []
-process.on('exit', () => homes.forEach((home) => rmSync(home, { recursive: true, force: true })))
+const cleanup: (() => void)[] = []
+process.on('exit', () => cleanup.forEach((remove) => remove()))
 
-/** A fresh folder for the app's projects and preferences, so tests never touch the user's own; removed at exit. */
-export function newHome(): string {
+/** A fresh folder, removed at exit unless an interrupted trial still needs it for recovery. */
+export function newHome(keep?: (home: string) => boolean): string {
   const home = mkdtempSync(join(tmpdir(), 'picreation-e2e-'))
-  homes.push(home)
+  cleanup.push(() => {
+    if (!keep?.(home)) rmSync(home, { recursive: true, force: true })
+  })
   return home
 }
 
@@ -240,6 +242,7 @@ export const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog
 async function appEnv(home: string, interactive = false) {
   const base = { ...process.env }
   delete base['PICREATION_EVAL_KEY']
+  delete base['PICREATION_CREATION_OAUTH']
   if (process.platform === 'linux' && !interactive) {
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()

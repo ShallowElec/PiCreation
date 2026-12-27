@@ -20,7 +20,7 @@ import {
   type ColabVm,
   type ColabWait,
 } from '@picreation/kernel/shared/calls/colab'
-import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
+import { canConfirmStopped, type KeyProtection, type MachineInfo, type MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
@@ -243,6 +243,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
         </div>
       </section>
     )
+  if (!mayAdmin) return null
   return (
     <section className="engines-part" aria-label="远程机器" data-setting={REMOTE_MACHINES}>
       <h3 className="machines-title">
@@ -267,7 +268,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
         {machines?.machines.map((m) => (
           <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
         ))}
-        {mayAdmin && own && <ColabCard store={store} />}
+        {own && <ColabCard store={store} />}
         {(machines || (!enabled && fromServers)) && (
           <button className="machine-add" onClick={onAdd}>
             <Plus />
@@ -728,6 +729,7 @@ const hostOf = (t: MachineInfo['transport']) => (t.kind === 'ssh' ? t.host : new
 type Asking = 'remove' | { running: number; queued: number } | null
 
 function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProtection: KeyProtection; now: number; store: Store }) {
+  const localOwner = useStore(store, (s) => s.principal.kind === 'owner')
   const [asking, setAsking] = useState<Asking>(null)
   const look = machineLook(m.state)
   const connected = m.state.state === 'connected'
@@ -783,7 +785,9 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           </button>
         </div>
       )}
-      <MachineSession m={m} now={now} />
+      <MachineSession m={m} now={now} localOwner={localOwner} />
+      {/* A new session, even on the same machine, must never inherit the previous one's confirmation. */}
+      {localOwner && canConfirmStopped(m) && <ConfirmStopped key={m.session.startedAt} id={m.id} startedAt={m.session.startedAt} />}
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (
         <span className="machine-part">
@@ -847,6 +851,35 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         </div>
       )}
     </Card>
+  )
+}
+
+/** Only the machines channel can clear the session. Until then, keep its figures and prevent a second submission. */
+function ConfirmStopped({ id, startedAt }: { id: string; startedAt: number }) {
+  const [step, setStep] = useState<'asking' | 'saving' | Worded | null>(null)
+  const confirm = () => {
+    setStep('saving')
+    void api.machineConfirmStopped(id, startedAt).catch((error: unknown) => setStep(act.wordsOf(error)))
+  }
+  if (step === 'saving') return <span role="status">正在结束本地计时…</span>
+  return (
+    <div className="machine-part">
+      {step === 'asking' ? (
+        <Ask
+          text="请先在云平台核实这台机器已停机或释放。确认后仅结束本地计时并停止自动重连，不会操作云平台。"
+          action="确认结束本地计时"
+          onYes={confirm}
+          onNo={() => setStep(null)}
+        />
+      ) : (
+        <div className="machine-remove">
+          {step && <Problem why={step} />}
+          <button className="pill" onClick={() => setStep('asking')}>
+            已在平台停机/释放
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 

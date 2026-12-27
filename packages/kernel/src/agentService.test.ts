@@ -553,6 +553,36 @@ describe('AgentService', () => {
     expect(session.activity!.newest(1)[0]).toMatchObject({ outcome: 'failed', reason: result.message })
   })
 
+  it('identifies the first wait and a changed request without showing either prompt to observers', async () => {
+    const started = Promise.withResolvers<void>()
+    const done = Promise.withResolvers<void>()
+    const { agent, receipt } = await setup({
+      models: fauxAgentModels([
+        async () => {
+          started.resolve()
+          await done.promise
+          return fauxAssistantMessage('收到')
+        },
+        fauxAssistantMessage('好'),
+      ]),
+    })
+    const { turn } = await agent.prompt('用本机画一张插画，private-name')
+    try {
+      await started.promise
+      const active = (await agent.state(OWNER)).running[0]!
+      expect(active.status).toMatch(/等待模型响应.*图片任务.*本机/s)
+      expect(active.status).not.toContain('private')
+      expect(active.waitingSince).toBeTypeOf('number')
+      await agent.prompt('只检查算力，private-host')
+      const next = (await agent.state(OWNER)).running[0]!
+      expect(next.status).toMatch(/已收到补充.*只检查/s)
+      expect(next.status).not.toContain('private')
+    } finally {
+      done.resolve()
+    }
+    await receipt(turn)
+  })
+
   it('shows the active remote check, then the actionable finding, without exposing a tool query', async () => {
     const checking = Promise.withResolvers<void>()
     const checked = Promise.withResolvers<void>()
@@ -582,12 +612,15 @@ describe('AgentService', () => {
         }
       },
     })
-    const { turn } = await agent.prompt('只检查远程算力')
+    const { turn } = await agent.prompt(
+      '请检查当前项目能否使用名叫 AutoDL-Pi 的远程算力画水彩画。没有连接就明确说明，不要把本机算力当成远程算力。只检查，不安装、不下载、不出图。',
+    )
     try {
       await checking.promise
       const active = (await agent.state(OWNER)).running[0]!
       expect(active.status).toMatch(/检查生成算力.*图片.*远程/)
-      expect(active.status).not.toContain('/private')
+      expect(active.waitingSince).toBeUndefined()
+      expect(active.status).not.toMatch(/本机|AutoDL-Pi|水彩画|\/private/)
       checked.resolve()
       await thinking.promise
       const done = (await agent.state(OWNER)).running[0]!
@@ -705,6 +738,13 @@ describe('AgentService', () => {
     ['之前用远程机器，先看这台机器。别用远程机器。', 'local'],
     ['不用云端平台。', 'owned'],
     ['只用远程机器，不要使用本机或云端平台。', 'remote'],
+    ['检查本机算力，不要把远程算力当成本机算力。', 'local'],
+    ['别将本机视为远程机器。检查我接入的远程 GPU。', 'remote'],
+    ['不要把本机算力当成远程算力。', undefined],
+    ['不要把本机当成远程机器，不用云端平台。', 'owned'],
+    ['本机或远程机器都可以，别把本机当作远程机器。', 'owned'],
+    ['本机和远程都可以。', 'owned'],
+    ['别用本机或云端平台。', 'remote'],
     ['别用远程机器或云端平台，只用本机。', 'local'],
     ['别用远程机器或云端平台。', 'local'],
     ['之前允许本地或远程，现在只用本机。', 'local'],
@@ -760,7 +800,7 @@ describe('AgentService', () => {
     const target = { machine: 'worker', model: 'brush', capability: 'image' }
     const wait = ['prepare_compute', { ...target, waitForHash: true }] as const
     const models = fauxAgentModels([
-      calls([...wait], ['add_note', { name: '不应出现' }]),
+      calls(['prepare_compute', target], [...wait], ['add_note', { name: '不应出现' }]),
       fauxAssistantMessage('检查完毕'),
       calls(['prepare_compute', target], [...wait], ['add_note', { name: '草图' }]),
       fauxAssistantMessage('已添加'),
@@ -770,18 +810,21 @@ describe('AgentService', () => {
     registry.register({
       ...registry.get('canvas_view')!,
       name: 'prepare_compute',
-      input: z.object({ machine: z.string(), model: z.string(), capability: z.string(), waitForHash: z.boolean().default(false) }),
+      input: z.object({ machine: z.string(), model: z.string(), capability: z.string(), waitForHash: z.boolean().optional() }),
       async run({ waitForHash }, { limits }) {
-        checks.push({ ...limits, waitForHash })
+        checks.push({ compute: limits?.compute, downloadLimit: limits?.downloadLimit, waitForHash })
         return { text: '模型正在索引' }
       },
     })
     await receipt((await agent.prompt('我想用 AutoDL-Pi 画一幅水彩。先检查这台机器能否直接出图。只检查，不安装、不下载、不出图。')).turn)
     expect(session.bus.document.nodes).toEqual({})
-    expect(checks).toEqual([{ compute: 'remote', downloadLimit: 0, waitForHash: false }])
+    expect(checks).toEqual([
+      { compute: 'remote', downloadLimit: 0, waitForHash: false },
+      { compute: 'remote', downloadLimit: 0, waitForHash: false },
+    ])
     const next = await agent.prompt('现在准备生成，检查是否就绪，添加便签。')
     expect((await receipt(next.turn)).counts.created).toBe(1)
-    expect(checks.slice(1)).toMatchObject([{ waitForHash: false }, { waitForHash: true }])
+    expect(checks.slice(2)).toMatchObject([{ waitForHash: undefined }, { waitForHash: true }])
   })
 
   it('keeps a running check read-only when the person changes only its compute constraints', async () => {

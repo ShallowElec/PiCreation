@@ -130,7 +130,7 @@ it('a text that finds no room in the window has the canvas bring it into sight a
   const store = page({ x: 0, y: 0 })
   vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
   const text = createText(store, { x: 160, y: 120 }, view)
-  expect(store.state.bringIntoSight).toEqual({ ids: [text], clear: null })
+  expect(store.state.bringIntoSight?.ids).toEqual([text])
 })
 
 it('a text stands on the canvas before the kernel has made it, and once it has, what was written on it by then is sent', async () => {

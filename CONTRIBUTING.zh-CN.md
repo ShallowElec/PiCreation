@@ -28,9 +28,15 @@
 
 `pnpm build` 后，`pnpm eval:creation:replay` 用固定的 Agent 动作操作桌面应用，每个场景新建项目，不接图像生成引擎，实际用 FFmpeg 导出。它验证工作台，不代表模型能力。
 
-`pnpm eval:creation` 会把委托和测试项目上下文发给真实模型，**可能产生费用**。未提供密钥时，在评测窗口的「设置 → Agent」中登录一次，成功后自动开始。例如 `PICREATION_EVAL_PROVIDER=openai-codex pnpm eval:creation` 直接进入 Codex 账号登录。`PICREATION_EVAL_AUTH` 可指定提供商支持的 `oauth` 或 `api_key`，`PICREATION_EVAL_MODEL` 可固定模型，不指定则使用匹配的最新模型。
+`pnpm eval:creation` 会把委托和测试项目上下文发给真实模型，**可能产生费用**。未提供密钥时，在评测窗口的「设置 → Agent」中登录，成功后自动开始。例如 `PICREATION_EVAL_PROVIDER=openai-codex pnpm eval:creation` 直接进入 Codex 账号登录。`PICREATION_EVAL_AUTH` 可指定提供商支持的 `oauth` 或 `api_key`，`PICREATION_EVAL_MODEL` 可固定模型，不指定则使用匹配的最新模型。
 
-只需填一个密钥时，可通过环境变量 `PICREATION_EVAL_KEY` 无人值守登录，默认用 DeepSeek，另选提供商用 `PICREATION_EVAL_PROVIDER`。账号授权和多步表单请先取消设置 `PICREATION_EVAL_KEY`。每个场景新建项目，同一评测进程只复用临时应用环境，不读取日常登录。评测不会代替用户批准操作。取消登录会停止后续真实评测；单个场景失败后，下一个场景可能需要重新登录。
+只需填一个密钥时，可通过环境变量 `PICREATION_EVAL_KEY` 无人值守登录，默认用 DeepSeek，另选提供商用 `PICREATION_EVAL_PROVIDER`。账号授权和多步表单请先取消设置 `PICREATION_EVAL_KEY`。每个场景新建项目，不读取日常登录。评测不会代替用户批准操作。取消登录会停止后续真实评测。
+
+不同场景间只复用所选提供商的 OAuth 登录和设备标识，保存在独立的加密凭据库中。每场需重新输入 API 密钥（设置 `PICREATION_EVAL_KEY` 后自动输入）。插件凭据、SSH 密钥、Worker 令牌和其他登录只在当场有效。
+
+要跨次复用该登录，指定 `PICREATION_EVAL_PROVIDER` 和 `PICREATION_EVAL_AUTH=oauth`，首次加 `PICREATION_EVAL_KEEP_LOGIN=1`。以后指定同一提供商和 OAuth 会复用 `$XDG_STATE_HOME/picreation/creation/<provider>` 下的评测凭据库（默认 `~/.local/state/picreation/creation/<provider>`）。设为 `0` 可临时跳过复用。异常中断、租机未确认释放或 Colab 记录无法读取时，会保留 `active` 目录并阻止复用。恢复前先检查运行中的进程，并到平台确认机器已释放。
+
+租用的远程机器用完后先断开，到平台核实已经停机或释放，再在机器卡上确认结束本地计时，最后关闭场景。仅断开不代表计费已结束。下一场景不会继承临时机器设置。
 
 用 `--grep "off-screen"` 单跑一个场景，或用 `--repeat-each=3` 独立重复三次。比较时固定模型和花费上限。`apps/desktop/playwright-report/creation/<run>/summary.json` 指向每次尝试的耗时、工具结果、窗口状态和检查项，截图或成片在旁边。正确指出受阻不算交付成片。复核时先不看工具日志：能否看懂改了什么、改在哪里、还在等什么？叙事连贯性、文字可读性与自动检查分开评价。
 

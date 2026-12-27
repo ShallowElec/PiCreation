@@ -118,6 +118,38 @@ test('a machine added with remote machines on shows connected with its engine, l
   }
 })
 
+test('an offline machine still bills until its owner confirms the external stop, including across a restart', async () => {
+  const home = newHome()
+  const port = await freePort()
+  const worker = await startWorker(join(home, 'worker'), workerPlugins(home), port)
+  let app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    const place = await engines(window)
+    await addMachine(window, port, { amount: 2, currency: 'CNY' })
+    const card = place.locator('.machine-card', { hasText: '测试机' })
+    await expect(card).toContainText('计费中')
+    const confirm = card.getByRole('button', { name: '已在平台停机/释放' })
+    await expect(confirm).toHaveCount(0)
+    await card.getByRole('button', { name: '断开', exact: true }).click()
+    await confirm.click()
+    await expect(card).toContainText('不会操作云平台')
+    await card.getByRole('button', { name: '确认结束本地计时' }).click()
+    await expect(confirm).toHaveCount(0)
+    await expect(window.locator('.billing-pill', { hasText: '测试机' })).toHaveCount(0)
+    await app.close()
+    // Leave the test worker reachable: any unwanted reconnect would start billing again.
+    app = await launch(home)
+    const reopened = await engines(await app.firstWindow())
+    const saved = reopened.locator('.machine-card', { hasText: '测试机' })
+    await expect(saved.locator('.ui-status')).toHaveText('已断开')
+    await expect(saved).not.toContainText('计费中')
+  } finally {
+    await app.close()
+    await stopWorker(worker)
+  }
+})
+
 test('adding a machine reads a pasted ssh command into its host, port and user', async () => {
   const app = await launch()
   try {

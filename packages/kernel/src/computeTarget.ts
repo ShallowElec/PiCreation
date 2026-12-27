@@ -2,14 +2,14 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BackendInfo, BackendModel, BackendSummary } from './shared/api'
 import type { ComputeTarget, CreationBrief } from './shared/creation'
 import { creativePlan } from './shared/creativePlan'
-import { canMake, inputIssue, placeOf, runnableModels, type Offering, type Recipe, type Role } from './shared/image'
+import { canMake, canMakeFromText, inputIssue, placeOf, runnableModels, type Offering, type Recipe, type Role } from './shared/image'
 import { costsNothing } from './shared/models'
 import { KernelError } from './shared/rpc'
 
 /** The built-in agent can be steered while a tool awaits a price, an approval or a place in the queue. */
 export type TurnLimits = Pick<CreationBrief, 'compute' | 'downloadLimit'> & {
   /** A cap on new orders, shared with continuations of the same request, never with the next commission. */
-  pictures?: { remaining: number }
+  pictures?: { ordered: number; remaining?: number; fixedSeed?: boolean; firstBatchOnly?: boolean }
 }
 export type ComputeScope = ComputeTarget | Readonly<TurnLimits & { reserveComponent?(bytes: number | undefined): void }>
 export const targetOf = (scope: ComputeScope | undefined) => (typeof scope === 'object' ? scope.compute : scope)
@@ -34,7 +34,7 @@ export function computeModels(info: BackendInfo, target: ComputeTarget): Backend
   return runnableModels(info, true).filter((model) => {
     const backend = info.backends.find((b) => b.id === model.backend)
     if (model.capabilities.some((c) => c.startsWith('studio-')) && !localStudio(model, backend)) return false
-    return !backend?.machineOffline && matchesCompute(backend, target)
+    return !backend?.machineOffline && !backend?.library?.unsupported && matchesCompute(backend, target)
   })
 }
 
@@ -62,7 +62,7 @@ export function selectedOffering(
 export function chooseModel(
   info: Offering,
   target: ComputeTarget,
-  requested: Recipe | (Pick<Recipe, 'output'> & { model?: string | undefined }),
+  requested: Recipe | (Pick<Recipe, 'output'> & { model?: string | undefined; prompt?: string }),
   preferred?: string,
   inputs?: readonly Role[],
 ): string {
@@ -72,11 +72,17 @@ export function chooseModel(
     if (problem) throw new KernelError('refused', problem)
     return requested.model
   }
-  const { output, model: explicit } = requested
-  const works = (id: string) => canMake(info, id, output) && (!inputs || !inputIssue(info, id, output, inputs))
+  const { output, model: explicit, prompt } = requested
+  const prompted = output === 'image' && (prompt === undefined ? !inputs?.length : !!prompt.trim())
+  const works = (model: Offering['models'][number]) => {
+    // An empty list means a new card without pictures. An existing recipe's lines are checked at run time.
+    if (prompted && inputs?.length === 0) return canMakeFromText(model, output)
+    if (prompted && model.takes && !model.takes.includes('prompt')) return false
+    return canMake(info, model.id, output) && (!inputs || !inputIssue(info, model.id, output, inputs))
+  }
   const first = explicit ?? preferred
-  if (first !== undefined && info.models.some((m) => m.id === first) && works(first)) return first
-  const other = explicit === undefined && info.models.find((m) => works(m.id))
+  if (first !== undefined && info.models.some((m) => m.id === first && works(m))) return first
+  const other = explicit === undefined && info.models.find(works)
   if (other) return other.id
   throw new KernelError(
     'refused',

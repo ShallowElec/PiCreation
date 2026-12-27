@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { AgentsFrame } from './agent/AtWork'
+import { ProgressClock } from './agent/Progress'
 import { QuestionSheet } from './ask/QuestionSheet'
 import { reconnect } from './bridge'
 import { Canvas } from './canvas/Canvas'
@@ -92,6 +93,8 @@ function Pages({ store }: { store: Store }) {
 /** The whole page. An error that no part of it keeps to itself (`Part`) leaves the way to load it anew, never an empty window. */
 export const App = ({ store }: { store: Store }) => (
   <Boundary id="page" failed={(error) => <PageFailed error={error} />}>
-    <Pages store={store} />
+    <ProgressClock store={store}>
+      <Pages store={store} />
+    </ProgressClock>
   </Boundary>
 )

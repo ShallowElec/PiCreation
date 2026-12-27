@@ -123,21 +123,27 @@
   font-weight: 500;
 }
 
+.agent-elapsed,
 .agent-checks,
 .agent-finding {
   color: var(--sr-t2);
 }
 
+.agent-elapsed,
 .agent-checks {
   white-space: nowrap;
 }
 
-.agent-brief .agent-checks {
+.agent-brief :is(.agent-elapsed, .agent-checks) {
   grid-column: 1 / -1;
 }
 
-.agent-brief .agent-finding + .agent-checks {
+.agent-brief .agent-finding + :is(.agent-elapsed, .agent-checks) {
   grid-column: 2;
+}
+
+.agent-brief .agent-finding + .agent-elapsed {
+  margin-inline-start: 6px;
 }
 
 .agent-brief[data-agent-progress='list'] {
@@ -149,7 +155,7 @@
   grid-column: 1;
 }
 
-.at-work-task + div .agent-brief .agent-checks {
+.at-work-task + div .agent-brief :is(.agent-elapsed, .agent-checks) {
   grid-column: 2;
 }
 

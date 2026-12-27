@@ -1,7 +1,7 @@
 /**
- * What a remote machine costs while this kernel knows it running: a session from its worker first being reached after
- * a connect until it is shut down or lost for good, a lost connection inside its grace window included as far as the
- * machine is known to have been up (`upTo`). Its runs cost
+ * What a remote machine costs while this kernel knows it running: a session from first reaching its worker, counted
+ * only as far as the machine is known to have been up (`upTo`) until the owner confirms it stopped or the worker
+ * reports a different boot. Its runs cost
  * their time on the GPU at the machine's rate, which each run's result records (`Made.cost`). The rest of the session,
  * standing time (starting, idle, installs, downloads), is charged through the spend gate to the project that last ran
  * something there, in increments and at the end, so a crash loses at most one increment of it. A machine without a

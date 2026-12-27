@@ -627,7 +627,7 @@ it.each([
 it('leaves the camera in place when the person releases agent follow on the takeoff paint', async () => {
   const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
   const arrived = vi.fn()
-  act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['p'], clear: null, arrived } }))
+  act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['p'], arrived } }))
   expect(view.heading).not.toEqual(START)
   frames(1)
   await act(async () => store.set({ agentEdit: null }))
@@ -642,7 +642,7 @@ it('a storyboard added above what is in sight, larger than the window, comes int
   const params = { name: '夜航', w: 3000, h: 700, collapsed: false }
   const frame = { id: 'f', type: 'frame', position: { x: 5000, y: -3000 }, params }
   act(() => store.set({ doc: { nodes: { ...store.state.doc.nodes, f: frame }, edges: {} } }))
-  act(() => store.set({ bringIntoSight: { ids: ['f'], clear: null } }))
+  act(() => store.set({ bringIntoSight: { ids: ['f'] } }))
   frames(21)
   const { z } = view.camera
   // The title, 22 px tall before it is scaled, stands on the frame's upper edge.

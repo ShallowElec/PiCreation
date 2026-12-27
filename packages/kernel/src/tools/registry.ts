@@ -13,6 +13,7 @@ import type { Overwrites } from './fresh'
 import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AgentMode } from '../shared/agentMode'
 import type { BackendInfo } from '../shared/api'
+import type { PictureReview } from '../agentChecks'
 import type { TurnLimits } from '../computeTarget'
 import type { CreationBrief, FilmGoal } from '../shared/creation'
 import { KernelError, type CallContext } from '../shared/rpc'
@@ -21,6 +22,9 @@ import { ASKED_KEYWORD, type Words } from './asked'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
 
 export type Audience = 'builtin' | 'mcp'
+
+/** One comparison must fit in a single model response, without silently dropping previews. */
+export const MAX_IMAGES = 8
 
 export type JsonSchema = z.core.JSONSchema.JSONSchema
 
@@ -31,6 +35,8 @@ export interface CallerContext extends TurnLimits {
   actor: Actor
   /** Bound by the kernel, never by tool arguments. Shared across copies even before the first restriction. */
   limits?: Readonly<TurnLimits>
+  /** The built-in model's comparison, never supplied by tool arguments. */
+  comparison?: Pick<PictureReview, 'candidates' | 'pendingVariant' | 'recommend' | 'requirePreviews' | 'vision'>
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void

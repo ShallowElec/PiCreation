@@ -48,8 +48,8 @@ import {
   type Recipe,
 } from './shared/image'
 import { KernelError } from './shared/rpc'
-import { callOf, costSchema, listedSchema, stepsOf, stepsToRun, type StepsRun } from './shared/steps'
-import { beyond, type SpendRequest } from './spend'
+import { callOf, costSchema, listedSchema, stepsOf, stepsToRun, type Listed, type StepsRun } from './shared/steps'
+import { beyond, ratesCover, type SpendRequest } from './spend'
 
 /** How long a yes may wait for its call, after which what was agreed to may be long past what the person has in mind. */
 const YES_MS = 24 * 60 * 60_000
@@ -94,6 +94,7 @@ const lineSchema = questionLineSchema.extend({
       cost: z.array(costSchema),
       unpriced: z.array(z.object({ task: z.string(), on: z.string(), model: z.string(), platform: z.string() })),
       hourly: z.array(listedSchema.extend({ requests: z.number(), each: costSchema })),
+      rates: z.array(listedSchema).optional(),
     })
     .optional(),
   /** The call goes on once it is answered, so it is of no use when that is over. */
@@ -558,7 +559,7 @@ export class Questions {
       ...((price ? price.unpriced.length : planned) ? { unpriced: true as const } : {}),
       ...(changed.length ? { changed } : {}),
     }
-    return { ...read, as: hash([read, now.map(({ is }) => is)]) }
+    return { ...read, as: hash([read, now.map(({ is }) => is), price?.rates ?? price?.hourly]) }
   }
 
   /** The questions waiting, oldest first, as pages have them. */
@@ -582,13 +583,14 @@ export class Questions {
    * What yeses that task `turn` of `who` used let it do more of: spend up to `cap` in all, in place of the caps before, and
    * send to `platforms`. Nothing of one taken back (`withdraw`), or older than a yes may be.
    */
-  given(who: string, turn: string): { cap?: Cost; platforms: string[] } {
+  given(who: string, turn: string): { cap?: Cost; platforms: string[]; rates?: Listed[] } {
     const now = Date.now()
     const lines = this.#questions
       .filter((q) => q.who === who)
-      .flatMap((q) => q.lines.filter(({ by, answer }) => by === turn && answer && now - answer.at < YES_MS))
+      .flatMap((q) => q.lines.filter(({ by, answer, used }) => by === turn && used && answer?.yes && now - answer.at < YES_MS))
     const cap = lines.toSorted((a, b) => a.answer!.at - b.answer!.at).findLast((line) => line.cap)?.cap
-    return { ...(cap ? { cap } : {}), platforms: lines.flatMap(({ platforms = [] }) => platforms) }
+    const rates = lines.flatMap(({ price }) => price?.rates ?? price?.hourly ?? [])
+    return { ...(cap ? { cap } : {}), platforms: lines.flatMap(({ platforms = [] }) => platforms), ...(rates.length && { rates }) }
   }
 
   /** Where the words came from that `who` read in `turn` and that are neither the person's nor the app's, each once. */
@@ -1197,9 +1199,15 @@ const same = (had: Had, is: Comparison) =>
 /** The digest of `wanted` as the lines of `q` have theirs. */
 const digestIn = ({ plan }: Question, { as, line }: Comparison): string => (plan ? as(plan.made) : line.digest)
 
+function repriced(was: Line, is: Pick<Covered, 'price'>): boolean {
+  const rates = was.price?.rates ?? was.price?.hourly
+  return !!is.price && !!rates?.length && !ratesCover(rates, is.price.rates ?? is.price.hourly)
+}
+
 /** Whether `is` costs more than a yes to `was` covers. */
 function dearer(was: Line, is: Pick<Covered, 'price'>): boolean {
   if (!is.price) return false
+  if (repriced(was, is)) return true
   const { cost, unpriced } = beyond(was.price ?? { cost: [], unpriced: [] }, is.price).past
   return cost.length > 0 || unpriced.length > 0
 }
@@ -1207,6 +1215,7 @@ function dearer(was: Line, is: Pick<Covered, 'price'>): boolean {
 /** What the person is told of why what they said or were asked before (`then`) is not this, whose cards `changed`. */
 const since = ({ line }: Had, is: Wanted, changed: string[], then: '上次同意' | '上次询问'): string => {
   if (changed.length) return `${changed.join('、')}在${then}后改过`
+  if (repriced(line, is.line)) return `运行位置或费率与${then}时不同`
   return dearer(line, is.line) && line.cost?.length ? `比${then}的贵，当时是 ${line.cost.map(money).join(' + ')}` : `和${then}的内容不同`
 }
 

@@ -8,14 +8,19 @@ import { worded } from './shared/reason'
 import type { ToolResult } from './tools/registry'
 
 /** Read only the person's constraints, never an action argument, an imported prompt or a provider's answer. */
-export function computeOf(text: string): ComputeTarget | undefined {
+export function computeOf(request: string): ComputeTarget | undefined {
+  // A warning not to mistake one machine for another neither selects nor rules out either location.
+  const text = request.replace(
+    /(?:不要|不能|不得|禁止|别|勿)\s*(?:误?[把将]|拿)[^，,。；;！？!?\n]{1,40}(?:当(?!前)|视为|算作|认作|冒充|混为)[^，,。；;！？!?\n]*/g,
+    '',
+  )
   // An alternative in a prohibition ("别用远程机器或云端平台") is not a choice the person offered.
   const allowed = text.replace(
     /(?:别用|不要用|不要使用|不使用|不允许|不用|禁用|禁止|拒绝|\b(?:no|without|do not use)\b)[^，,。；;\n]*/gi,
     '',
   )
   const local = /本机|本地|这台电脑|我的电脑|(?:改用|换用|换成|切换到)\s*这台机器|\blocal(?:ly)?\b/i
-  const remote = /远程(?:机器|算力|显卡|服务器|\s*GPU)|\bremote\b|AutoDL/i
+  const remote = /远程(?:机器|算力|显卡|服务器|\s*GPU|(?=\s*(?:或|都可以|均可|$)))|\bremote\b|AutoDL/i
   const noCloud = /(?:不|别|禁|拒绝)[^，。；\n]{0,10}(?:云端|云平台|云服务|上云)|\b(?:no|without) (?:paid )?cloud\b/i.test(text)
   let either = false
   for (const clause of allowed.split(/[，,。；;\n]/)) {
@@ -29,6 +34,7 @@ export function computeOf(text: string): ComputeTarget | undefined {
   }
   if (either) return 'owned'
   if (noCloud && remote.test(text) && !remote.test(allowed)) return 'local'
+  if (noCloud && local.test(text) && !local.test(allowed)) return 'remote'
   if (local.test(allowed)) return 'local'
   // “This machine” can refer to the remote named earlier in the same request.
   const destination = allowed.search(remote)
@@ -44,18 +50,32 @@ export function computeOf(text: string): ComputeTarget | undefined {
   if (/(?:改用|只用|允许使用|允许用)(?:云端|云平台)/.test(allowed)) return 'cloud'
 }
 
+/** A batch is one submission, not necessarily one image. */
+export function firstBatchOnly(text: string): boolean {
+  const batch = /(?:只|仅|最多)(?:要|限|允许)?(?:生成|提交|画|出|做|跑)?(?:首|这[一1]?|第?[一1])(?:批|轮)|(?:只|仅)重试/
+  return batch.test(text) || /\b(?:(?:first|one) batch only|only (?:the first|one) batch)\b/i.test(text)
+}
+
 /** An explicit total, not “one per shot”, the number of subjects, or the model's own suggested revision. */
 export function pictureLimitOf(text: string): number | undefined {
   // A count can describe existing pictures. Only a request to make the first take can accompany a ban on rerolls.
+  const noExtras = /(?:不要|别|禁止|不许|不得|不)(?:再|额外)?(?:加画|追加出图|追加生成|重抽)/
   const noMore =
-    /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text)
+    /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text) ||
+    (noExtras.test(text) && !firstBatchOnly(text))
   const order =
     /^\s*(?:请(?:帮我)?|帮我)?(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作)|^\s*(?:please\s+)?(?:generate|draw|create|make|render)\s+(?:only|at most|exactly)\b/i
-  const one =
-    /(?:只|仅|最多|就)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(?:一|1)\s*张|\b(?:only|at most)\s+(?:one|1|a single)\s+(?:image|picture)\b/i
+  const total =
+    /(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(\d+|[零一二两三四五六七八九十])\s*张|\b(?:only|at most|exactly)\s+(\d+|one|two|three|four|a single)\s+(?:images?|pictures?)\b/i
   const scoped = /每(?:一?个|一)?(?:分?镜|张|幅|次)|(?:不要|别|不)只|\b(?:per|each|not only)\b/i
   for (const clause of text.split(/[，,。；;\n]/)) {
-    if (one.test(clause) && !scoped.test(clause) && (!noMore || order.test(clause))) return 1
+    const match = total.exec(clause)
+    if (!match || scoped.test(clause) || (noMore && !order.test(clause))) continue
+    const n = (match[1] ?? match[2]!).toLowerCase()
+    if (/^\d+$/.test(n)) return Number(n)
+    if (n === '两') return 2
+    if (n === 'a single') return 1
+    return n.length === 1 ? '零一二三四五六七八九十'.indexOf(n) : ['', 'one', 'two', 'three', 'four'].indexOf(n)
   }
   if (noMore) return 0
 }

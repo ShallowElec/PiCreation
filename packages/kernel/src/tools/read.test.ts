@@ -187,6 +187,7 @@ function tools(
     views,
     materialResult,
     backends: (of) => (typeof models === 'function' ? models(of) : models),
+    library: { list: () => [], hashing: unused },
     budget: () => null,
     spend: new SpendGate({ session: () => session, budget: () => null, ask: unused, warn: unused }),
     thumbnailAt: unused,
@@ -617,6 +618,62 @@ describe('find_models', () => {
     catalog.models.push({ ...model('partial', 'worker', ['text-to-image']), lacking: ['encoder'] })
     const { text } = await tools(undefined, catalog, undefined, compute)('find_models', { capability: 'text-to-image' })
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
+  })
+
+  it.each(['MOSS-Image SFT', 'MOSS_IMAGE_SFT_INT8_CONVROT.SAFETENSORS', 'moss_image_sft_int8'])(
+    'finds a local checkpoint by %s, preserving its recipe id and excluding other editions and engines',
+    async (text) => {
+      const id = `sha256:${'b'.repeat(64)}`
+      const spec = { ...model(id, 'moss', ['text-to-image']), name: 'moss_image_sft_int8_convrot' }
+      const models = [
+        { ...spec, id: 'base', name: 'moss_image_base_int8_convrot' },
+        { ...spec, file: `/private/${spec.name}.safetensors` },
+      ]
+      const result = await tools(undefined, { ...info, models })('find_models', { text })
+      expect(result.inspection).toMatchObject({ matches: 1, model: spec.name, ready: true })
+      expect(result.text).toContain(id)
+      expect(result.text).not.toMatch(/private|Cloudy|base_int8/)
+    },
+  )
+
+  it('keeps precision choices distinct and ranks exact ids and names above aliases', async () => {
+    const checkpoint = { ...model('small', 'moss', ['text-to-image']), name: 'Aurora_v2_int8_convrot' }
+    const models = [checkpoint, { ...checkpoint, id: 'full', name: 'Aurora-v2-bf16' }]
+    const find = tools(undefined, { ...info, models })
+    const lookup = () => find('find_models', { text: 'Aurora v2' })
+    expect((await lookup()).inspection?.matches).toBe(2)
+    models.push({ ...checkpoint, id: 'plain', name: 'Aurora v2' })
+    expect((await lookup()).text).toMatch(/^plain 「Aurora v2」/)
+    models.push({ ...checkpoint, id: 'Aurora v2', name: 'Original' })
+    const exact = await lookup()
+    expect(exact.inspection).toMatchObject({ matches: 1, model: 'Original' })
+  })
+
+  it('does not disclose a path id even when a local engine considers the model ready', async () => {
+    const models = [{ ...model('path:/private/model.safetensors', 'moss', ['text-to-image']), name: 'Custom' }]
+    const result = await tools(undefined, { ...info, models })('find_models', { ready: true })
+    expect(JSON.stringify(result)).not.toMatch(/path:|private/)
+    expect(result.text).toContain('SHA-256')
+  })
+
+  it('checks prompt and picture inputs per offer before listing models ready for text', async () => {
+    const catalog = computeCatalog()
+    const image = model('shared', 'worker', ['text-to-image'])
+    catalog.models = [
+      { ...image, takes: ['size'] },
+      { ...image, id: 'redraw', capabilities: ['text-to-image', 'image-to-image'], imageInputs: { required: ['init'] } },
+      { ...image, id: 'portrait', capabilities: ['text-to-image', 'references'], imageInputs: { references: 1 } },
+      { ...image, backend: 'desk', takes: ['prompt'] },
+    ]
+    const find = tools(undefined, catalog, undefined, 'owned')
+    for (const args of [{ capability: 'text-to-image' }, { ready: true }]) {
+      const result = await find('find_models', args)
+      expect(result.inspection).toMatchObject({ matches: 1, model: 'SHARED', location: 'Studio', ready: true })
+      expect(result.text).not.toContain('backend worker')
+    }
+    const redraw = await find('find_models', { capability: 'image-to-image', ready: true })
+    expect(redraw.text).toContain('redraw')
+    expect(redraw.text).not.toContain('text-to-image')
   })
 
   it('lists adjustable sampling controls and defaults for each offer, not those of another copy of the model', async () => {

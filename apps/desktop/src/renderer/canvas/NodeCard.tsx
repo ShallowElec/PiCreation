@@ -89,6 +89,8 @@ interface CardProps extends CommonCardProps {
   thumb: ThumbWidth | null
   /** It is the one thing selected: its prompt is a field, and its control row, results and run button show. */
   solo: boolean
+  /** The reviewed asset, not necessarily the result this card still shows. */
+  recommended?: string | undefined
   freshness: Freshness
   /** A line or file being dragged onto it: the port it snaps to, and why each port would refuse it. */
   drop: DropZones | null
@@ -414,6 +416,11 @@ function PictureCardView(props: CardProps) {
         titled={titled}
       >
         <SeenTag by={seenBy} />
+        {!overview && !busy && props.recommended && props.recommended === result?.asset && (
+          <span className="card2d-tag recommended" data-tip="Agent 推荐">
+            推荐
+          </span>
+        )}
         <Badges
           store={store}
           id={id}

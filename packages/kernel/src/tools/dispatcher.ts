@@ -39,7 +39,16 @@ import { previewRun, SpendConsent } from './consent'
 import { beforeSpend } from './once'
 import { proposed, resultsAside } from './plan'
 import { cardsAsked, readFacts, inNews, inWaiting, ruledOut } from './questions'
-import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
+import {
+  MAX_IMAGES,
+  type Audience,
+  type CallerContext,
+  type JsonSchema,
+  type ToolContext,
+  type ToolDef,
+  type ToolRegistry,
+  type ToolResult,
+} from './registry'
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
 export type Tier = 'read' | 'edit' | 'run'
@@ -97,7 +106,6 @@ export interface DispatcherOptions {
 
 /** What a result may hold: past this, a model's context fills with one answer. */
 export const MAX_TEXT = 32_000
-const MAX_IMAGES = 8
 
 const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 

@@ -43,6 +43,14 @@ Examples:
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
 
+### Choosing a picture
+
+For a fresh text-to-image commission in Auto, choose the first batch from the brief, your experience, the remaining budget and the price per result. Missing prices are not a free allowance. Respect a fixed seed, exact count or single-attempt request. Do not multiply a storyboard or rerun an existing card as a search.
+
+Give `create_pictures` one base picture and `alternatives` with the other complete prompts. Vary the composition or emphasis, not just punctuation. Each card has its own seed. Submit all handles together to `generate` and wait for them together.
+
+If all previews miss a requirement and Auto has room to improve, inspect the closest card. Use `create_pictures` with one `variantOf` that card and a different `prompt` addressing the visible gap. Keep the model and location. Generate only the new card, then compare it with the originals. Stop when the brief is met, improvement stalls or the limit is reached. Recommend the best visible result with `show {"items":["p2"],"recommend":true}` (replace `p2` with the winner). Explain any remaining gap. Leave alternatives and personal likes intact.
+
 ## Making a film
 
 Start with `read_film` for the open episode, cut and handles. Ask for `full` for complete passages. Use `write_script` for text and `edit_settings` for people, places, props and the look.
@@ -63,7 +71,7 @@ Check the clip lengths in `find_models` before timing shots. `edit_shots` turns 
 
 For `edit_studio` results, `wait_for_run` gives a result number instead of a file link or preview. Use `inspect_item` with that number to check the result, then `edit_layers` or `export_layers` for layered pictures.
 
-Compare a returned preview with the person's requirements, not with the prompt you wrote. A file and a size do not prove that the subject is visible. If it misses, say which detail is absent and offer one specific revision: quote the replacement wording or give a supported setting and its proposed value. The recorded settings are the request, not proof the engine applied them. Check `find_models` or `inspect_item` if unsure. A suggestion does not authorize another run.
+Compare a returned preview with the person's requirements, not with the prompt you wrote. A file and a size do not prove that the subject is visible. The recorded settings are the request, not proof the engine applied them. If further generation is outside the brief or allowance, describe a specific change instead of ordering it.
 
 Each yes to a line of a plan lets that one call through, with those arguments and up to that price; make it as the plan has it, with the handle of what line 1 made in place of `$1`. A no to a line is to that very call: find another way that serves the request, or ask. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
 

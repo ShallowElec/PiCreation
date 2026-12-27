@@ -14,7 +14,7 @@ import type { Session } from '../session'
 import { withoutSecrets } from '../said'
 import { readFilm } from '../shared/film'
 import { filmUnderWay } from '../shared/filmExport'
-import { money, readImage, stepChain, type GenerationRecord, type ImageParams } from '../shared/image'
+import { money, readImage, runSockets, stepChain, type GenerationRecord, type ImageParams } from '../shared/image'
 import { kindOf, stillOf } from '../shared/media'
 import { assetType } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
@@ -27,7 +27,7 @@ import { handle } from './handles'
 import { jobOf, runHandle, startedIn } from './longWork'
 import { downscale } from './picture'
 import { costText, excerpt, PAUSED, plural, studioEvidence } from './read'
-import type { ToolContext, ToolRegistry, ToolResult } from './registry'
+import { MAX_IMAGES, type ToolContext, type ToolRegistry, type ToolResult } from './registry'
 
 export interface RunToolsOptions {
   spend: Pick<SpendGate, 'estimate'>
@@ -35,8 +35,6 @@ export interface RunToolsOptions {
 
 /** The longest a wait may last: a model call held open longer than this times out at many providers. */
 const MAX_WAIT_S = 60
-/** New results a wait shows as images; the rest it links to. */
-const MAX_IMAGES = 8
 
 /** A result or edit-step output a run made. */
 interface Made {
@@ -120,7 +118,7 @@ function placeText(place: RunPlace, made: number, runs: RunQueue, node: string):
 }
 
 /** Waits until `done` holds after a change, `ms` have passed, or `signal` aborts, whichever comes first. */
-function until(runs: Pick<RunQueue, 'listen'>, done: () => boolean, ms: number, signal: AbortSignal): Promise<void> {
+function until(runs: { listen(check: () => void): () => void }, done: () => boolean, ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (done() || signal.aborted) {
       resolve()
@@ -175,6 +173,20 @@ export async function missingFor({ session, missing }: ToolContext, nodes: strin
 /** A lookup or a wait for an existing paid job makes no new request, even on a platform now outside the target. */
 export function checkGeneration(ctx: ToolContext, nodes: string[], anew = false, document = ctx.session.bus.document): void {
   const { compute, session, account } = ctx
+  const group = ctx.comparison?.candidates
+  const variant = ctx.comparison?.pendingVariant
+  if (variant && nodes.includes(variant) && nodes.some((id) => id !== variant))
+    throw new KernelError('invalid', 'Submit only the revision. Do not order the original pictures again.')
+  if (group && group.size > 1 && nodes.some((id) => group.has(id))) {
+    let complete = nodes.every((id) => group.has(id))
+    for (const [id, before] of group) {
+      if ((readImage(document.nodes[id])?.results.length ?? 0) > before) {
+        if (nodes.includes(id))
+          throw new KernelError('refused', 'This batch has already returned results. Inspect them instead of resubmitting.')
+      } else if (!nodes.includes(id)) complete = false
+    }
+    if (!complete) throw new KernelError('invalid', 'Submit the outstanding candidate cards together, without unrelated cards.')
+  }
   if (!compute) return
   let offering: ReturnType<typeof selectedOffering> | undefined
   for (const node of nodes) {
@@ -182,7 +194,13 @@ export function checkGeneration(ctx: ToolContext, nodes: string[], anew = false,
     const recipe = readImage(document.nodes[node])?.recipe
     if (!recipe) continue
     offering ??= selectedOffering(ctx.offering?.(), compute)
-    chooseModel(offering, compute, recipe)
+    chooseModel(
+      offering,
+      compute,
+      recipe,
+      undefined,
+      runSockets(document, node, recipe, offering).filter((role) => role !== 'prompt'),
+    )
   }
 }
 
@@ -305,7 +323,30 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         throw new KernelError('not-found', `${handles.of('p', gone)} is no longer on the canvas. Find it again with find_items.`)
       await stopped(ctx, nodes)
       const estimate = await options.spend.estimate({ ...asking(ctx), kind: what, nodes })
-      return { text: [`Estimate: ${costText(estimate.cost, estimate.unpriced)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
+      // Existing cards can have older takes. Snapshot before submission, but bind the batch only if it starts.
+      const { comparison } = ctx
+      let batch: Map<string, number> | undefined
+      if (
+        ctx.mode === 'auto' &&
+        comparison &&
+        !comparison.candidates &&
+        !ctx.filmGoal &&
+        what === 'generate' &&
+        nodes.length <= MAX_IMAGES
+      ) {
+        batch = new Map()
+        for (const id of nodes) {
+          const p = readImage(session.bus.document.nodes[id])
+          if (p?.recipe?.output !== 'image' || p.recipe.creation?.studio || p.recipe.count !== 1 || p.shotId || p.steps.length) {
+            batch = undefined
+            break
+          }
+          batch.set(id, p.results.length)
+        }
+      }
+      const lines = await startRuns(ctx, nodes, what)
+      if (batch && comparison) comparison.candidates = batch
+      return { text: [`Estimate: ${costText(estimate.cost, estimate.unpriced)}.`, ...lines].join('\n') }
     },
   })
 
@@ -361,8 +402,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     description:
       `Waits up to ${MAX_WAIT_S} s for pictures, downloads, installs, exports and checks (r…) and film jobs (j…), and reports each. ` +
       `Use inspect_item for studio results. Other new pictures include previews (the first ${MAX_IMAGES}) unless images is false. ` +
-      'Those pictures and exported films have picreation://asset links. Compare the previews with the brief. ' +
-      'When a picture misses, propose a specific prompt or supported setting change, not another order.',
+      'Those pictures and exported films have picreation://asset links. Check visible details against the brief before choosing or refining.',
     effect: 'read',
     maxImages: MAX_IMAGES,
     input: z.object({
@@ -455,6 +495,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
             if (shown.length === MAX_IMAGES) more++
             else {
               shown.push(m)
+              if (ctx.comparison?.candidates?.has(run.node)) parts.push(`preview ${shown.length}`)
               // A later edit may have changed the card. Report the saved request, once per distinct setting in this batch.
               if (m.made?.recipe.output === 'image') {
                 const { steps, cfg, sampler, scheduler } = m.made.recipe
@@ -469,6 +510,27 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       }
       if (still.length) lines.push(`Still under way after ${timeout_s} s: ${still.join(' ')}. Call wait_for_run again to keep waiting.`)
       if (more) lines.push(`Images of the first ${MAX_IMAGES} new results are attached; ${more} more are only linked.`)
+      const group = ctx.comparison?.candidates
+      if (
+        ctx.comparison?.vision &&
+        group &&
+        shown.length &&
+        !still.length &&
+        list.some(({ run }) => run && group.has(run.node)) &&
+        [...group].every(([id, before]) => (readImage(session.bus.document.nodes[id])?.results.length ?? 0) > before)
+      ) {
+        const ids = Array.from(group.keys(), (node) => handles.of('p', node))
+        const limit = ctx.limits?.pictures
+        lines.push(`Compare ${ids.join(', ')} with the brief. Review any missing previews with inspect_item, images:true.`)
+        if (ctx.mode === 'auto' && group.size < MAX_IMAGES && !limit?.fixedSeed && limit?.remaining !== 0)
+          lines.push(
+            'If none qualifies and budget permits, inspect_item on the closest, then create_pictures with one variantOf it and a revised prompt addressing the gap. Generate only the new card and compare again. Stop if no improvement.',
+          )
+        if (group.size > 1)
+          lines.push(
+            'Use show with items:[one winning picture handle], recommend:true. Explain why it works and any gaps. The receipt already names the winner and count.',
+          )
+      }
       if (shown.length && ctx.limits?.pictures?.remaining === 0)
         lines.push(
           'No new picture is authorized. A revision can be suggested in the reply without changing the card or starting another run.',
