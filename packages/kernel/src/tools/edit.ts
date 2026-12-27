@@ -524,7 +524,9 @@ const arrangeInput = z.object({
   move: z
     .object({ x: asked('移到横向', z.number()), y: asked('移到纵向', z.number()) })
     .optional()
-    .describe('Moves the top-left of the combined picture bounds here, not the frame corner. Moving pictures leaves their frame in place.'),
+    .describe(
+      'Moves the top-left of the combined picture bounds here, leaving the frame in place. For separate positions in one call, use do_actions with node.move and a moves array of {id, position: {x, y}}.',
+    ),
   align: asked('对齐', z.enum(ALIGNMENTS).optional(), {
     words: { left: '左', center: '水平居中', right: '右', top: '上', middle: '垂直居中', bottom: '下' },
   }),
