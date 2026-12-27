@@ -59,12 +59,12 @@ export function firstBatchOnly(text: string): boolean {
 /** An explicit total, not “one per shot”, the number of subjects, or the model's own suggested revision. */
 export function pictureLimitOf(text: string): number | undefined {
   // A count can describe existing pictures. Only a request to make the first take can accompany a ban on rerolls.
+  const noExtras = /(?:不要|别|禁止|不许|不得|不)(?:再|额外)?(?:加画|追加出图|追加生成|重抽)/
   const noMore =
-    /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text)
+    /(?:不要|别|禁止|不许|不得|不)(?:再|重)(?:生成|画|出图)|\b(?:no (?:more images|rerolls?)|do not (?:rerun|regenerate))\b/i.test(text) ||
+    (noExtras.test(text) && !firstBatchOnly(text))
   const order =
     /^\s*(?:请(?:帮我)?|帮我)?(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作)|^\s*(?:please\s+)?(?:generate|draw|create|make|render)\s+(?:only|at most|exactly)\b/i
-  const noExtras = /(?:不要|别|禁止|不许|不得|不)(?:再|额外)?(?:加画|追加出图|追加生成|重抽)/
-  if (noExtras.test(text) && !firstBatchOnly(text)) return 0
   const total =
     /(?:只|仅|最多|就|总共|一共)(?:要|能|需|允许)?(?:生成|画|出|做|绘制|制作|给我)?\s*(\d+|[零一二两三四五六七八九十])\s*张|\b(?:only|at most|exactly)\s+(\d+|one|two|three|four|a single)\s+(?:images?|pictures?)\b/i
   const scoped = /每(?:一?个|一)?(?:分?镜|张|幅|次)|(?:不要|别|不)只|\b(?:per|each|not only)\b/i

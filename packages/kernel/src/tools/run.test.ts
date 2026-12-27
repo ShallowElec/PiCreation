@@ -549,6 +549,7 @@ it.each([
   ['只要一张，从已有结果里选，不要再生成。', ['local'], ['p1']],
   ['Pick only one image from the canvas, no rerolls.', ['local'], ['p1']],
   ['只从已有结果里面选，不要加画。', ['local'], ['p1']],
+  ['画布上一共三张灯塔图片，选一张，不要追加生成。', ['local'], ['p1']],
 ] as const)('does not enqueue an over-limit batch in bypass mode: %s', async (brief, models, items) => {
   const { registry, dispatcher, queued } = await setup([...models])
   session.runs.hold(true)
@@ -565,6 +566,23 @@ it.each([
     .poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply)
     .toMatch(/只允许生成一张|最多还可生成 2 张|不能再生成/)
   expect(queued()).toEqual([])
+})
+
+it('allows the requested three pictures but no extra order', async () => {
+  const { registry, dispatcher, queued, nodes } = await setup(['local×3', 'local'])
+  session.runs.hold(true)
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      order('generate', { items: ['p1'] }),
+      order('generate', { items: ['p2'] }),
+      ({ messages }) => fauxAssistantMessage(JSON.stringify(messages.at(-1))),
+    ]),
+  )
+  await agent.prompt('只生成三张灯塔图片，不要追加生成。')
+  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.reply).toContain('不能再生成')
+  expect(queued()).toEqual([nodes[0]])
 })
 
 it('debits a first-batch restriction only at submission and blocks another order through the action catalogue', async () => {
