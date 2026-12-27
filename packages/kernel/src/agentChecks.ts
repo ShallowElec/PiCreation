@@ -305,15 +305,17 @@ export class PictureReview {
     for (const id of this.candidates) {
       const card = readImage(session.bus.document.nodes[id])
       const asset = card && shownResult(card)?.asset
-      if (!this.vision || !asset || this.#selected.get(id)?.preview !== asset || !this.#shown.has(asset))
+      const expected = this.#selected.get(id)
+      if (!this.vision || !asset || (expected && expected.preview !== asset) || !this.#shown.has(asset))
         throw new KernelError('conflict', 'Review every current candidate preview before choosing. Do not order another run.')
+      if (!expected) this.#selected.set(id, { preview: asset })
     }
     this.#pick = { node, asset: this.#selected.get(node)!.preview }
   }
 
   async reply(session: Session, turn: string, text: string): Promise<Pick<Receipt, 'outcome' | 'reply' | 'message'>> {
     const count = session.generated(turn)
-    if (!count && !this.#runs.size) return { outcome: 'done', reply: text }
+    if (!count && !this.#runs.size && !this.#pick) return { outcome: 'done', reply: text }
     const failed = (message: string) => ({ outcome: 'error' as const, reply: '', message })
     for (const entry of this.#runs.values()) {
       if (entry.outcome === 'failed') return failed(`生成未全部完成：${entry.reason ?? '请查看任务详情'}`)
@@ -346,7 +348,7 @@ export class PictureReview {
       if (!this.#shown.has(result.asset)) reviewed = false
     }
     const size = sizes.size === 1 ? `（${[...sizes][0]}）` : ''
-    const facts = count ? `已生成 ${count} 个结果${size}。` : '编辑步骤已结束。'
+    const facts = count ? `已生成 ${count} 个结果${size}。` : this.#runs.size ? '编辑步骤已结束。' : ''
     const review =
       reviewed && text
         ? `\n模型回复（已收到预览）：${text}`

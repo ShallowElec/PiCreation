@@ -39,6 +39,7 @@ import { SpendGate } from '../spend'
 import { Dispatcher } from './dispatcher'
 import { editTools } from './edit'
 import { registerGeneral, type ActionAnswer } from './general'
+import { registerReadTools } from './read'
 import { handle, Handles } from './handles'
 import { longWork } from './longWork'
 import { actions } from './actionIndex'
@@ -406,7 +407,7 @@ function serviceFor(
   models: ReturnType<typeof fauxAgentModels>,
   mode: AgentMode = 'bypass',
 ) {
-  registry.register({ ...registry.get('look')!, name: 'canvas_view' })
+  if (!registry.get('canvas_view')) registry.register({ ...registry.get('look')!, name: 'canvas_view' })
   let turns = 0
   return new AgentService({
     open: () => session,
@@ -687,13 +688,23 @@ it('does not send a local-only request to the billed machine named in a prohibit
 
 function candidateTools(registry: ToolRegistry, catalog: BackendInfo, model: string) {
   const focused: string[][] = []
+  const views = {
+    active: () => ({
+      client: 'tab',
+      view: { viewport: { x: 0, y: 0, width: 1200, height: 800, zoom: 1 }, selection: [], focused: true },
+    }),
+    of: () => undefined,
+  }
+  registerReadTools(registry, {
+    views,
+    backends: () => catalog,
+    budget: () => null,
+    spend: { spent: () => [] },
+    thumbnailAt: unused,
+  })
   for (const tool of editTools({
     views: {
-      active: () => ({
-        client: 'tab',
-        view: { viewport: { x: 0, y: 0, width: 1200, height: 800, zoom: 1 }, selection: [], focused: true },
-      }),
-      of: () => undefined,
+      ...views,
       command: (command) => {
         if (command.target.kind === 'focus') focused.push(command.target.nodes)
         return true
@@ -716,6 +727,35 @@ function candidateTools(registry: ToolRegistry, catalog: BackendInfo, model: str
 
 const order = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
   fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' })
+
+it('resumes a comparison without new orders and requires fresh previews before recommending', async () => {
+  const catalog = computeCatalog()
+  const { registry, dispatcher } = await setup([], { catalog })
+  const focused = candidateTools(registry, catalog, 'local')
+  const pick = () => order('show', { items: ['p2'], recommend: true })
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      order('create_pictures', { pictures: [{ name: '海岸', prompt: '白灯塔' }], alternatives: ['海湾远景'] }),
+      order('generate', { items: ['p1', 'p2'] }),
+      order('wait_for_run', { runs: ['r1', 'r2'] }),
+      fauxAssistantMessage('等待比较。'),
+      pick(),
+      order('inspect_item', { item: 'p1', images: true }),
+      order('inspect_item', { item: 'p2', images: true }),
+      pick(),
+      fauxAssistantMessage('第二张更符合要求。'),
+    ]),
+    'auto',
+  )
+  await agent.prompt('画一组灯塔。')
+  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(2)
+  const { turn } = await agent.prompt('继续按原要求比较。')
+  await expect.poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('推荐「海岸 · 2」')
+  expect(session.generated(turn)).toBe(0)
+  expect(focused).toEqual([[Object.keys(session.bus.document.nodes)[1]]])
+})
 
 it.each([true, false])('submits one paid comparison and recommends only after seeing all previews (vision: %s)', async (vision) => {
   const catalog = computeCatalog()
