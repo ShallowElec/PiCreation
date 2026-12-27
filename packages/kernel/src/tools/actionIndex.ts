@@ -62,6 +62,7 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     if (id === 'node.setParams') entry.synonyms.push(...wordCards, 'rename', 'update', '编辑', '改名', '重命名', '更改')
     if (id === 'node.move') entry.synonyms.push(...wordCards, 'position')
     if (id === 'node.delete') entry.synonyms.push(...wordCards, '移除')
+    if (id === 'canvas.arrange') entry.synonyms.push('move frame', 'resize frames', '移动画框', '调整画框大小')
     if (id === 'edge.connectText') entry.synonyms.push('connect prompt snippet', '连接提示词片段')
     if (id === 'image.setRecipe') entry.synonyms.push('prompt', '修改提示词', '编辑提示词')
     if (source === 'upload') entry.args = upload
@@ -256,6 +257,7 @@ const snippets = cardExamples(TEXT)
 /** Small concrete examples where the shape alone cannot say what a useful value is. */
 const examples: Readonly<Record<string, unknown>> = {
   ...cardExamples(NOTE),
+  'canvas.arrange': { moves: [{ id: 'f1', position: { x: 0, y: 500 } }], frames: [{ id: 'f1', w: 900, h: 420 }] },
   'shot.importManga': { card: 'p1', result: 1 },
   'image.setRecipe': { id: 'p1', recipe: { prompt: 'A lighthouse at dusk' } },
   'edge.connectText': { from: 'x1', to: 'p1', mode: NEW_TEXT_MODE },
@@ -436,6 +438,12 @@ function returns(entry: CatalogueEntry): string {
     return '{rev, ids}. Use find_items to distinguish notes (n…) from prompt snippets (x…) with the same name. Pass only changed fields: params.name to rename, params.text for the full new body. Editing a snippet affects the pictures it feeds.'
   if (id === 'node.delete')
     return '{rev, ids}. Removes entire cards and their connections. Use find_items to verify the handles first. To clear just the words, edit the card instead.'
+  if (id === 'canvas.arrange')
+    return (
+      '{rev, ids}. Use node.move (moves only) to reposition without resizing. Set moves: [] here to resize in place. ' +
+      'canvas_view gives frame handles but shows collapsed frames at card size. For stored params.w and params.h use read_app {"reads":[{"id":"document","args":{"handle":"f1"}}]}. ' +
+      'Neither command moves members unless listed in moves. To carry them automatically, use arrange with tidy:true on multiple frames.'
+    )
   if (id === 'edge.connectText') return '{id} of the new line from a prompt snippet (x…) to a picture (p…). Notes have no ports.'
   if (id === 'image.setRecipe')
     return '{rev, ids}. Inspect the picture with inspect_item first. Use edit_recipes to edit its own prompt, or edit_texts for a connected prompt snippet.'

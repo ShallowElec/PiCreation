@@ -194,6 +194,133 @@ it('copies the chosen version without moving the page, and binds an opinion to t
   expect(copied.timeline.reviews).toMatchObject([{ frame: 7, status: 'approved' }])
 })
 
+it('offers an optional trim of just the full-clip captions that lost alignment on a copy', async () => {
+  const { call, session } = await filmTools()
+  await call('read_film')
+  const shots = Array.from({ length: 6 }, (_, i) => ({
+    op: 'add',
+    number: i + 1,
+    seconds: 6,
+    action: '放风筝',
+    sound: `孩子：风筝飞到第${i + 1}棵树了`,
+  }))
+  await call('edit_shots', { operations: shots })
+  await call('edit_cut', { operations: [{ op: 'settings', fps: 8 }] })
+  await call('edit_captions_and_sound', { operations: [{ op: 'script' }] })
+  const cuts = () => readFilm(session.bus.document.nodes).film.episodes[0]!.cuts
+  const original = cuts()[0]!
+  const copy = await call('edit_cut', {
+    cut: 'c1',
+    copy: '节奏版',
+    operations: [
+      { op: 'trim', item: 'i4', frames: 32 },
+      { op: 'trim', item: 'i3', frames: 64 },
+    ],
+  })
+  const { cut, notes } = JSON.parse(copy.text)
+  expect(cut).toBe('c2')
+  expect(cuts()[1]!.captions).toEqual(original.captions)
+  const note = notes.join('\n')
+  expect(note).toMatch(/i3 64 帧.*i9 48 帧/u)
+  expect(note).toMatch(/i4 32 帧.*i10 48 帧/u)
+  expect(note).not.toContain('风筝')
+  const fix = JSON.parse(note.match(/edit_captions_and_sound (\{.*\})/u)[1])
+  expect(fix.cut).toBe(cut)
+  expect(fix.operations).toHaveLength(2)
+  expect((await call('edit_captions_and_sound', fix)).isError).not.toBe(true)
+  expect(cuts()[0]).toEqual(original)
+  expect(cuts()[1]!.captions).toEqual(original.captions.map((line, i) => ({ ...line, frames: [48, 48, 64, 32, 48, 48][i] })))
+})
+
+it.each([
+  { why: 'the trim was undone', last: { op: 'trim', item: 'i1', frames: 48 } },
+  { why: 'the caption no longer starts with the clip', last: { op: 'trim', item: 'i1', edge: 'start', frames: 36 } },
+  { why: 'the clip was split', last: { op: 'split', item: 'i1', at: 12 } },
+  { why: 'the clip was excluded', last: { op: 'exclude', item: 'i1', excluded: true } },
+  { why: 'the clip was removed', last: { op: 'remove', item: 'i1' } },
+  { why: 'captions are hidden', last: { op: 'track', track: 'captions', muted: true } },
+  { why: 'captions are locked', last: { op: 'track', track: 'captions', locked: true } },
+])('does not offer to trim a caption when $why at the end of the batch', async ({ last }) => {
+  const { call, edit } = await cutting()
+  await call('edit_captions_and_sound', { operations: [{ op: 'caption', start: 0, frames: 48, text: '听风' }] })
+  const result = await edit([{ op: 'trim', item: 'i1', frames: 24 }, last])
+  expect(JSON.parse(result.text).notes).toEqual([])
+})
+
+it('leaves hand-timed lines and captions tied to sound out of picture trim suggestions', async () => {
+  const { call, edit, routes } = await cutting()
+  routes.filmHasSound = () => true
+  const detached = await edit([
+    { op: 'replace', item: 'i1', source: 'a1' },
+    { op: 'detach', item: 'i1' },
+  ])
+  const [sound] = JSON.parse(detached.text).sounds
+  const added = await call('edit_captions_and_sound', {
+    operations: [
+      { op: 'caption', start: 0, frames: 48, text: '说话', sound },
+      { op: 'caption', start: 0, frames: 36, text: '短句' },
+      { op: 'caption', start: 12, frames: 48, text: '晚一点' },
+    ],
+  })
+  expect(added.isError).not.toBe(true)
+  expect(JSON.parse((await edit([{ op: 'trim', item: 'i1', frames: 72 }])).text).notes).toEqual([])
+})
+
+it.each([
+  { others: [[48, 72]], safe: false },
+  { others: [[71, 1]], safe: false },
+  { others: [[72, 48]], safe: true },
+  { others: [[12, 36]], safe: true },
+  {
+    others: [
+      [72, 48],
+      [30, 12],
+      [16, 40],
+    ],
+    safe: false,
+  },
+])('only suggests extending a caption into free frames with other cues at $others', async ({ others, safe }) => {
+  const { call, edit } = await cutting()
+  await call('edit_captions_and_sound', {
+    operations: [
+      { op: 'caption', start: 0, frames: 48, text: '听风' },
+      ...others.map(([start, frames]) => ({ op: 'caption', start, frames, text: '回家' })),
+    ],
+  })
+  const result = await edit([
+    { op: 'track', track: 'captions', sync: false },
+    { op: 'trim', item: 'i1', frames: 72 },
+  ])
+  const note = JSON.parse(result.text).notes.join('\n')
+  expect(note).toMatch(/i1 72 帧.*i3 48 帧/u)
+  expect(note.includes('edit_captions_and_sound')).toBe(safe)
+})
+
+it('keeps imported lines pending review when applying the suggested trims to other captions', async () => {
+  const { call, edit, cut } = await cutting()
+  await call('edit_captions_and_sound', {
+    operations: [
+      { op: 'import', text: '00:00:00,000 --> 00:00:02,000\n听风' },
+      { op: 'caption', start: 48, frames: 72, text: '回家' },
+    ],
+  })
+  const result = await edit([
+    { op: 'trim', item: 'i1', frames: 24 },
+    { op: 'trim', item: 'i2', frames: 36 },
+  ])
+  const note = JSON.parse(result.text).notes.join('\n')
+  await call('edit_captions_and_sound', JSON.parse(note.match(/edit_captions_and_sound (\{.*\})/u)[1]))
+  expect(cut().captions).toMatchObject([{ frames: 48, review: true }, { frames: 36 }])
+})
+
+it('keeps all caption handles in a readable receipt when trim suggestions would exceed the text limit', async () => {
+  const { call, edit } = await cutting()
+  const text = '00:00,000 --> 00:02,000\n风\n\n'.repeat(1100)
+  await call('edit_captions_and_sound', { operations: [{ op: 'import', text }] })
+  const result = await edit([{ op: 'trim', item: 'i1', frames: 24 }])
+  expect(JSON.parse(result.text).captions).toHaveLength(1100)
+})
+
 it('returns to the storyboard only in the selected cut and restores the previous edit on undo', async () => {
   const { edit, call, cut, session } = await cutting()
   await edit([

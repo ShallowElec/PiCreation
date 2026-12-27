@@ -53,7 +53,7 @@ import { keyReason, notApproved } from '../shared/standing'
 import { runsOf } from '../shared/steps'
 import { studioNativeSize, studioSummary, studioTitle, type Studio } from '../shared/studio'
 import { pinRuns } from '../shared/studioReuse'
-import { NOTE, OWN_PROMPT, replacesOwn, TEXT, type TextMode } from '../shared/text'
+import { composePrompt, NOTE, OWN_PROMPT, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
@@ -98,7 +98,7 @@ const MAX_LINE = 360
 const ROOM = MAX_TEXT - 300
 
 const round = Math.round
-const boxText = ({ x, y, w, h }: Box) => `${round(x)},${round(y)} ${round(w)}×${round(h)}`
+export const boxText = ({ x, y, w, h }: Box) => `${round(x)},${round(y)} ${round(w)}×${round(h)}`
 const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 /**
  * `text` from the document or a plugin, made fit for a line of an answer: line breaks, control characters and
@@ -233,6 +233,7 @@ export function shotNames(doc: ProjectDocument): Map<string, string> {
 interface Summary {
   line: string
   fullWords: boolean
+  fullSnippet?: boolean
 }
 
 /** Even a complete inspection can omit a replaced prompt or shorten a name. Keep the old values of undisclosed fields. */
@@ -267,7 +268,7 @@ function sawLine(handles: Handles, doc: ProjectDocument, rev: number, item: stri
     handles.saw([id], { document: doc, rev })
   }
   remember(item, fullWords && !(source && replacesOwn(source.text.text, source.mode)))
-  if (source) remember(source.edge.from.node, fullWords && (!summary || !source.text.text.includes(OWN_PROMPT)))
+  if (source) remember(source.edge.from.node, !summary || !!summary.fullSnippet)
 }
 
 /** A picture in one line: what it is, how it stands, where it is and what it shows; `shots` are what the shots are called. */
@@ -286,11 +287,11 @@ function brief(
   const studio = p.recipe?.creation?.studio
   const model = current?.mesh ? p.current : p.results.findIndex((r) => r.mesh)
   const source = p.recipe && promptSource(doc, s.id)
-  const from = promptFrom(source, handles)
+  const from = promptFrom(source, handles) + (source && !source.text.text ? ' (empty snippet)' : '')
   const replaced = source && replacesOwn(source.text.text, source.mode)
   const follows = !replaced && promptOf(doc, s.id, p.recipe).follows
   const shot = shots.get(p.shotId ?? '')
-  const words = prompt ? excerpt(prompt, 80) : prompt
+  const words = prompt ? excerpt(prompt, MAX_LINE) : prompt
   const full = [
     `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
     ...(shot ? [shot] : []),
@@ -314,16 +315,24 @@ function brief(
     ...(prompt || from ? [`prompt${follows ? " (its shot's words)" : ''}${from}: ${words || 'empty'}`] : []),
   ].join(' · ')
   const line = excerpt(full, MAX_LINE)
-  const fullWords = words === prompt && line === full
-  // The join can drop punctuation. Show the exact editable part, not a guess from the composed words.
-  if (source && !replaced && !follows && p.recipe && fullWords) {
-    const own = p.recipe.prompt
-    if (own !== prompt && own.length <= 80 && excerpt(own, 80) === own) {
-      const detail = ` · Own prompt (edit_recipes): ${JSON.stringify(own)}`
-      if (line.length + detail.length <= MAX_LINE) return { line: line + detail, fullWords }
+  if (!p.recipe || prompt == null || words !== prompt || line !== full) return { line, fullWords: false }
+
+  // A template or character setting can keep the effective prompt unchanged across edits to either draft.
+  const own = p.recipe.prompt
+  if (source && replaced) return { line, fullWords: false, fullSnippet: source.text.text === prompt }
+  if (!source || !source.text.text) return { line, fullWords: follows || own === prompt, fullSnippet: true }
+  if (!follows && line.length + own.length <= MAX_LINE && excerpt(own, MAX_LINE) === own) {
+    const detail = ` · Own prompt (edit_recipes): ${JSON.stringify(own)}`
+    if (line.length + detail.length <= MAX_LINE) {
+      const snippet = source.text.text
+      const fullSnippet =
+        !snippet.includes(OWN_PROMPT) &&
+        (source.mode === 'before' ? prompt.startsWith(snippet) : prompt.endsWith(snippet)) &&
+        composePrompt(own, snippet, source.mode) === prompt
+      return { line: line + detail, fullWords: true, fullSnippet }
     }
   }
-  return { line, fullWords }
+  return { line, fullWords: false }
 }
 
 /** A text, or a note (`kind` n), in one line: where it is, the pictures it feeds, and its words. */

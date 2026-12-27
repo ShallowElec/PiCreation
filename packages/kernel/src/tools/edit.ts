@@ -15,7 +15,7 @@ import { nameIn } from '../plain'
 import type { PreparedDownloads } from '../routes/delivery'
 import type { BackendInfo, Contribution } from '../shared/api'
 import { studioNativeSize, studioSummary, studioTitle, type StudioMedia } from '../shared/studio'
-import { FRAME, readFrame } from '../shared/frame'
+import { FRAME, frameBox, readFrame, type Box } from '../shared/frame'
 import {
   canMakeFromText,
   cardRects,
@@ -51,7 +51,7 @@ import {
   roleName,
   type Socket,
 } from '../shared/image'
-import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
+import { aligned, besides, bounds, distributed, intersects, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { mediaKinds } from '../shared/media'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
@@ -86,7 +86,7 @@ import { studioDraft, studioFacts, studioInput, studioSelection, studioTargets }
 import { exportStudio } from './studioDownload'
 import { extraOf, requireFile } from './studioMedia'
 import { sendView } from './pageActions'
-import { excerpt, nodeHandle, promptJoin, shotNames } from './read'
+import { boxText, excerpt, nodeHandle, promptJoin, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
 import { MAX_IMAGES, type ToolContext, type ToolDef, type ToolResult } from './registry'
 
@@ -524,14 +524,17 @@ const arrangeInput = z.object({
   move: z
     .object({ x: asked('移到横向', z.number()), y: asked('移到纵向', z.number()) })
     .optional()
-    .describe('Moves the items together so the box around them starts here.'),
+    .describe('Moves the top-left of the combined picture bounds here, not the frame corner. Moving pictures leaves their frame in place.'),
   align: asked('对齐', z.enum(ALIGNMENTS).optional(), {
     words: { left: '左', center: '水平居中', right: '右', top: '上', middle: '垂直居中', bottom: '下' },
   }),
   distribute: asked('等距', z.enum(['horizontal', 'vertical']).optional().describe('Equal gaps between three or more items.'), {
     words: { horizontal: '水平', vertical: '垂直' },
   }),
-  frame: asked('放进新画框', z.string().min(1).optional().describe('Groups the items into a new frame of this name.')),
+  frame: asked(
+    '放进新画框',
+    z.string().min(1).optional().describe('Groups the pictures in a new named frame with padding around their titles, ports and controls.'),
+  ),
   rename: asked('改名为', z.string().min(1).optional().describe('Renames the one item.')),
 })
 
@@ -616,6 +619,36 @@ function boxOf(node: NodeRecord): unknown {
   if (p) return nodeRect(node, p)
   const frame = readFrame(node)
   return frame ? { ...node.position, w: frame.w, h: frame.h } : [node.position, node.params]
+}
+
+const encloses = (a: Box, b: Box) => a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h
+
+/** Offer a pair to tidy only if the canvas can separate them without changing any frame's members. */
+function frameHint(ctx: ToolContext, id: string, box: Box): string {
+  const { bus } = ctx.session
+  const { handles } = ctx
+  for (const node of Object.values(bus.document.nodes)) {
+    if (node.id === id) continue
+    const frame = readFrame(node)
+    if (!frame) continue
+    const other = frameBox(node, frame)
+    if (!intersects(box, other) || encloses(box, other) || encloses(other, box)) continue
+    // Try just one pair: tidy checks the members of every frame on the canvas.
+    const ids = [node.id, id]
+    const moves = tidyMoves(bus.document, { ids })
+    if (!moves?.length) return ''
+    // Nested frames may both move but stay together.
+    const after = (key: string, area: Box) => ({ ...area, ...moves.find((m) => m.id === key)?.position })
+    if (intersects(after(id, box), after(node.id, other))) return ''
+    const items = ids.map((key) => handleOf(ctx, key))
+    const overlap = ` ${items[1]} overlaps ${items[0]}.`
+    const at = handles.readAt(ids)
+    const stale =
+      !equal(handles.seen(node.id), node) || moves.some((m) => bus.writtenAt('nodes', m.id) > Math.max(at, handles.readAt([m.id])))
+    const read = stale ? `read_app {"reads":[{"id":"document","args":{"handle":"${items[0]}"}}]}, then ` : ''
+    return `${overlap} To separate them with their contents, call ${read}arrange ${JSON.stringify({ items, tidy: true })}.`
+  }
+  return ''
 }
 
 /** What a tool says of a write that did not happen, with what the model is told of it beside the person's words. */
@@ -1641,6 +1674,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (frames.length && (move || align || distribute || frame))
         throw new KernelError('invalid', `${frames.map((id) => handleOf(ctx, id)).join(', ')}: a frame can only be tidied or renamed here.`)
       const done: string[] = []
+      let hint = ''
       const rects = () =>
         items.flatMap((id) => {
           const node = ctx.session.bus.document.nodes[id]
@@ -1669,7 +1703,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const box = bounds(rects().map((r) => r.rect))!
         moveTo(
           rects().map(({ id, rect }) => ({ id, position: { x: rect.x - box.x + move.x, y: rect.y - box.y + move.y } })),
-          `moved to (${move.x}, ${move.y})`,
+          `picture bounds moved to (${move.x}, ${move.y})`,
         )
       }
       if (align) moveTo(aligned(rects(), align), `aligned ${align}`)
@@ -1681,13 +1715,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         )!
         const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items, { places: true }) as { id: string }
         ctx.handles.saw([id], ctx.session.bus)
-        done.push(`grouped into ${handleOf(ctx, id)} "${frame}"`)
+        const box = frameBox(ctx.session.bus.document.nodes[id]!, around.params)
+        done.push(`grouped into ${handleOf(ctx, id)} "${frame}" at ${boxText(box)}`)
+        hint = frameHint(ctx, id, box)
       }
       if (rename !== undefined) {
         write(ctx, 'node.setParams', { id: items[0], params: { name: rename } }, items)
         done.push(`renamed to "${rename}"`)
       }
-      return { text: `${items.map((id) => handleOf(ctx, id)).join(', ')}: ${done.join(', ')}.` }
+      return { text: `${items.map((id) => handleOf(ctx, id)).join(', ')}: ${done.join(', ')}.${hint}` }
     },
   }
 

@@ -11,7 +11,20 @@ import { worded } from '../shared/reason'
 import { reviewPlace, withReview, withReviewStatus } from '../shared/reviews'
 import { KernelError } from '../shared/rpc'
 import { shotShows } from '../shared/shots'
-import { clipSchema, cutSchema, framesLeft, laidOut, pictureLength, settled, tracks, type Cut, type FilmSource } from '../shared/timeline'
+import {
+  clipAt,
+  clipSchema,
+  cutSchema,
+  endOf,
+  framesLeft,
+  laidOut,
+  pictureLength,
+  settled,
+  tracks,
+  type Cut,
+  type FilmSource,
+  type PlayedCaption,
+} from '../shared/timeline'
 import type { Act } from './acts'
 import { asked } from './asked'
 import { MAX_TEXT } from './dispatcher'
@@ -333,6 +346,63 @@ function targetOf(ctx: ToolContext, options: FilmToolsOptions, args: EditArgs<Op
   return { at, sources }
 }
 
+function captionCoverage(captions: ReturnType<typeof laidOut>['captions']) {
+  const lines: PlayedCaption[] = []
+  for (const { played } of captions.values()) if (played && played.frames > 0 && played.text.trim()) lines.push(played)
+  lines.sort((a, b) => a.start - b.start)
+  // clipAt searches by end. Nested lines cover no extra frames and can put ends out of order.
+  let through = 0
+  return lines.filter((line) => {
+    const end = endOf(line)
+    if (end <= through) return false
+    through = end
+    return true
+  })
+}
+
+function captionTrimNote(before: Cut, cut: Cut, edits: Operation[], version: string, item: (one: { id: string }) => string) {
+  if ([before, cut].some((one) => !one.captions.length || one.muted.includes('captions') || one.locked.includes('captions'))) return
+  const trimmed = new Set<string>()
+  for (const edit of edits) if (edit.op === 'trim') trimmed.add(edit.item)
+  // A split keeps the original id on just the left half. Its caption can still span both halves.
+  for (const edit of edits) if (edit.op === 'split') trimmed.delete(edit.item)
+  if (!trimmed.size) return
+
+  const was = laidOut(before)
+  const now = laidOut(cut)
+  const byStart = new Map<number, Cut['clips'][number]>()
+  for (const id of trimmed) {
+    const clip = was.clips.get(id)
+    if (clip && !clip.excluded) byStart.set(clip.start, clip)
+  }
+  const changes: string[] = []
+  const operations: Operation[] = []
+  let coverage: PlayedCaption[] | undefined
+  for (const { played: line } of was.captions.values()) {
+    if (!line || line.soundId) continue
+    const original = byStart.get(line.start)
+    if (original?.frames !== line.frames) continue
+    const clip = now.clips.get(original.id)
+    const caption = now.captions.get(line.id)?.played
+    if (!clip || clip.excluded || !caption || caption.start !== clip.start || caption.frames === clip.frames) continue
+    const handle = item(caption)
+    // Trimming a caption also marks its words as reviewed.
+    let caution = caption.review ? '（待复核）' : ''
+    if (!caution && caption.frames < clip.frames) {
+      coverage ??= captionCoverage(now.captions)
+      const next = clipAt(coverage, endOf(caption))
+      if (next && next.start < endOf(clip)) caution = '（延长会与其他字幕重叠）'
+    }
+    changes.push(`片段 ${item(clip)} ${clip.frames} 帧，字幕 ${handle} ${caption.frames} 帧${caution}`)
+    if (!caution) operations.push({ op: 'trim', item: handle, frames: clip.frames })
+  }
+  if (!changes.length) return
+  const note = `剪辑 ${version} 的原整镜字幕与画面时长不再一致：${changes.join('；')}`
+  if (!operations.length) return note
+  const args = JSON.stringify({ cut: version, operations })
+  return `${note}。如需对齐，可用 edit_captions_and_sound ${args}`
+}
+
 type Apply<T> = (work: TimelineEdit, op: T) => Cut | Promise<Cut>
 
 async function saveBatch<T extends Operation>(
@@ -411,6 +481,13 @@ async function saveBatch<T extends Operation>(
     notes,
   }
   const base = JSON.stringify(receipt)
+  if (apply === applyCut && operations.some(({ op }) => op === 'trim')) {
+    const note = captionTrimNote(before, cut, operations, receipt.cut, item)
+    if (!note) return { text: base }
+    notes.push(note)
+    const text = JSON.stringify(receipt)
+    return { text: text.length <= MAX_TEXT ? text : base }
+  }
   if (!scripted) return { text: base }
 
   // Only report lines that survived the batch, at their final positions. A later import can replace them.

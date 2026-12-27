@@ -147,6 +147,23 @@ it.each([
   expect(hits[0]).toMatchObject({ id, example })
 })
 
+it.each(['frame', 'resize frame', '移动画框', '调整画框大小'])('finds a usable frame move and resize for %s', async (words) => {
+  const { hits } = await find({ words })
+  expect(hits[0]).toMatchObject({
+    id: 'canvas.arrange',
+    tool: 'do_actions',
+    example: {
+      moves: [{ id: 'f1', position: { x: expect.any(Number), y: expect.any(Number) } }],
+      frames: [{ id: 'f1', w: expect.any(Number), h: expect.any(Number) }],
+    },
+    returns: expect.stringMatching(/members.*moves.*tidy:true.*multiple frames/),
+  })
+  const guide = hits[0]!.returns
+  expect(guide).toMatch(/node\.move.*without resizing/)
+  expect(guide).toMatch(/canvas_view.*collapsed.*params\.w.*params\.h/)
+  expect(guide).toContain('read_app {"reads":[{"id":"document","args":{"handle":"f1"}}]}')
+})
+
 it('offers the default model before a change of where that model runs', async () => {
   const { hits } = await find({ at: '设置', words: '设置默认模型' })
   expect(hits[0]?.id).toBe('setting.model')
