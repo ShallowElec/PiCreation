@@ -5,7 +5,7 @@ import type { Finding } from './finish'
 import { rangeSchema, type FilmRange } from './productionFields'
 import { readSeconds, wordsIn } from './shotLength'
 import { says } from './shotWords'
-import { audible, clipAt, endOf, filmLength, type PlayedCut } from './timeline'
+import { audible, captionLines, clipAt, endOf, filmLength, type PlayedCut } from './timeline'
 
 export const auditProgramSchema = z.strictObject({
   type: z.literal('auditProgram'),
@@ -46,8 +46,8 @@ export function auditStory(episode: Episode, cut: PlayedCut, range: FilmRange, f
     }
   }
   if (!cut.muted.includes('captions')) {
-    for (const cue of cut.captions) {
-      if (cue.lane || !within(cue)) continue
+    for (const cue of captionLines(cut)) {
+      if (!within(cue)) continue
       collect(cue, cue.text)
       const text = plain(cue.text)
       const units = text.length - ((text.match(/\p{Script=Latin}/gu)?.length ?? 0) * 2) / 3

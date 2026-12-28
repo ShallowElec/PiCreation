@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { auditStory } from './auditProgram'
+import { editCut } from './editCut'
 import { emptyEpisode, readFilm, type Entity, type Episode } from './film'
 import { addFindings, localFindings, localRepair, repairPlan, timelineFindings } from './filmReview'
 import type { Finding } from './finish'
@@ -76,6 +77,17 @@ describe('film review', () => {
     const findings: Finding[] = []
     auditStory({ ...episode, story }, playedCut({ ...cut, clips: [{ ...first, frames: 48 }], captions }), range, findings, [])
     expect(findings.some(({ text }) => text.includes('漏句'))).toBe(mismatch)
+  })
+
+  it.each([100, 12])('measures the reading speed of one continued caption across a split at frame one (%i frames)', (frames) => {
+    const picture = { ...first, frames, source: { ...video('a'), duration: 5 } }
+    const value = editCut({ ...cut, clips: [picture] }, { type: 'detachAudio', clip: 'a', nextId: 'dialogue' })
+    value.captions = [{ id: 'line', start: ['dialogue', 0], soundId: 'dialogue', frames, text: '风从远方吹向海边' }]
+    const split = playedCut(editCut(value, { type: 'split', clip: 'a', at: 1, nextId: 'rest' }))
+    const findings: Finding[] = []
+    auditStory(episode, split, { start: 0, end: frames }, findings, [])
+    const warnings = findings.filter(({ code }) => code === 'sync')
+    expect(warnings.map(({ item }) => item)).toEqual(frames === 100 ? [] : ['line'])
   })
 
   it('distinguishes a held video tail from a still, missing media and uncovered frames inside the selected interval', () => {
