@@ -47,7 +47,7 @@ export const animationSchema = z.strictObject({
 export type Animation = z.infer<typeof animationSchema>
 export const retimeSchema = z
   .strictObject({
-    /** Fractional source offset left by splitting a ramp between whole source frames. */
+    /** Fractional source offset left by splitting between whole source frames. */
     phase: unit.lt(1).optional(),
     reverse: z.boolean().optional(),
     freeze: z.boolean().optional(),

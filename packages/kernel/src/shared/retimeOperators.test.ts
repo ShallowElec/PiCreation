@@ -30,6 +30,16 @@ it.each([
   expect(samples.map((_, i) => sourceAt(trimmed, i))).toEqual(samples)
 })
 
+it('keeps half-frame positions across successive one-frame trims at uniform half speed', () => {
+  let clip = { inFrame: 10, frames: 12, speed: 0.5 }
+  const starts = []
+  for (let i = 0; i < 4; i++) {
+    clip = { ...clip, ...sliceRetime(clip, 1, clip.frames - 1), frames: clip.frames - 1 }
+    starts.push(sourceAt(clip, 0))
+  }
+  expect(starts).toEqual([10.5, 11, 11.5, 12])
+})
+
 it('starts reverse playback inside the source and keeps the fractional in-point after a trim', () => {
   const clip = { inFrame: 20, frames: 4, speed: 1.5, retime: { reverse: true } }
   expect(sourceAt(clip, 0)).toBe(24.5)

@@ -74,14 +74,15 @@ export function sourceAt(item: Window, local: number): number {
   return sourceStart(item) + distance
 }
 
-/** Keep the very same source interval after a split, including a sub-frame remainder on a speed ramp. */
+/** Keep the same source interval after a split, including a sub-frame remainder at any speed. */
 export function sliceRetime(item: Window, from: number, frames: number): Pick<Window, 'inFrame' | 'retime'> {
   const { retime } = item
   if (retime?.freeze || (!from && frames === item.frames)) return { inFrame: item.inFrame, ...(retime && { retime }) }
   const end = from + frames
   const source = sourceAt(item, retime?.reverse ? end - 1 : from)
   const inFrame = Math.floor(source + 1e-7)
-  if (!retime) return { inFrame }
+  const phase = source - inFrame
+  if (!retime) return phase > 1e-7 ? { inFrame, retime: { phase } } : { inFrame }
   const { phase: _, ...next } = retime
   if (retime.curve) {
     const curve = [{ frame: 0, speed: Math.abs(rateAt(item, from)) }]
@@ -92,6 +93,5 @@ export function sliceRetime(item: Window, from: number, frames: number): Pick<Wi
     if (curve.length > 16) throw new Error('延长后变速点超过 16 个，请先减少变速点')
     next.curve = curve
   }
-  const phase = source - inFrame
   return { inFrame, retime: phase > 1e-7 ? { ...next, phase } : next }
 }
