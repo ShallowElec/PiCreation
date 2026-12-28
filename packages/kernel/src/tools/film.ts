@@ -160,7 +160,7 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
       status.next = `如需字幕，可先用 edit_captions_and_sound ${args} 将镜头对白加入字幕轨；否则可直接${status.next}`
     }
     const { id, clips: _clips, sounds: _sounds, captions: _captions, board, ...fields } = view
-    answer['timeline'] = {
+    const timeline = {
       ...fields,
       id: handles.of('c', cutId(id)),
       frames: pictureLength(view),
@@ -218,6 +218,8 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
           }
         }),
     }
+    timeline.captions.sort((a, b) => (a.start ?? Number.MAX_SAFE_INTEGER) - (b.start ?? Number.MAX_SAFE_INTEGER))
+    answer['timeline'] = timeline
   }
   if (versions) {
     answer['versions'] = {
