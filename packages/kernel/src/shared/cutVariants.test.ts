@@ -74,6 +74,24 @@ it('keeps protected shots, locked linked dialogue, reviewed words and their abso
   }
 })
 
+it('moves chapter boundaries inside a run even when the next protected shot stays at the same frame', () => {
+  const cut = source()
+  cut.clips[2]!.protected = true
+  cut.chapters = [
+    { id: 'scene', kind: 'chapter', name: '日出', start: 30, frames: 30 },
+    { id: 'bell', kind: 'marker', name: '铃声', start: 30, frames: 1 },
+    { id: 'end', kind: 'marker', name: '远景', start: 60, frames: 1 },
+  ]
+  const [brisk] = variants(cut, [choices[1]!])
+  expect(brisk!.clips.map((clip) => clip.frames)).toEqual([23, 37, 30])
+  expect(brisk!.chapters).toMatchObject([
+    { id: 'scene', start: 23, frames: 37 },
+    { id: 'bell', start: 23, frames: 1 },
+    { id: 'end', start: 60, frames: 1 },
+  ])
+  expect(cut.chapters[0]).toMatchObject({ start: 30, frames: 30 })
+})
+
 it('keeps a spatially animated picture and its last pan in time when pacing the rest of the edit', () => {
   const cut = source()
   cut.clips[1]!.spatial = { pan: 0, distance: 0, keys: [{ frame: 29, pan: 1, distance: 0.5 }] }

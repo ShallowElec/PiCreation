@@ -1,6 +1,7 @@
 import { equal } from '@picreation/core'
 import { finishEdit, lockText } from './editCut'
 import type { Episode } from './film'
+import { rippleChapters } from './filmClocks'
 import { variantSchema, type Variant } from './finish'
 import { storedCut } from './followCut'
 import { setKey } from './motion'
@@ -109,19 +110,26 @@ function camera(clip: FilmClip, pace: Pace): FilmClip {
 
 function alternative(cut: Cut, pace: Pace, lengths: Map<string, number>): Cut {
   let previous: FilmClip | undefined
+  let timed = cut
+  let start = 0
   const clips = cut.clips.map((clip) => {
     if (clip.excluded) return clip
     let next = clip
     if (!clip.protected) {
       const frames = lengths.get(clip.id) ?? clip.frames
-      if (frames !== clip.frames) next = { ...clip, frames }
+      if (frames !== clip.frames) {
+        // Two duration changes can cancel at the next protected shot while moving the cut between them.
+        timed = rippleChapters(timed, start, clip.frames, frames)
+        next = { ...clip, frames }
+      }
       if (previous && !previous.protected) next = { ...next, ...transition(next, previous, cut.fps, pace) }
       next = camera(next, pace)
     }
+    start += next.frames
     previous = next
     return next
   })
-  return finishEdit(cut, { ...cut, clips })
+  return finishEdit(cut, { ...timed, clips })
 }
 
 /** Build each alternative from the same visible edit. Saving the returned episode is a single undoable change. */
