@@ -829,9 +829,12 @@ describe('an edit of a clip', () => {
     for (const lines of linesAcrossSync(editCut(initial, split))) expect(lines).toEqual([[44, 12]])
   })
 
-  it('exports spoken words as one line when the first half of a J-cut changes speed', () => {
-    const changed = editCut(editCut(scene(), split), { type: 'setSpeed', clip: 'b', speed: 2.4 })
-    expect(spokenLines(changed)).toEqual([[43, 9]])
+  it.each([
+    { speed: 2.4, start: 43, frames: 9 },
+    { speed: 6, start: 41, frames: 8 },
+  ])('exports spoken words as one line when the first half of a J-cut plays at $speed times speed', ({ speed, start, frames }) => {
+    const changed = editCut(editCut(scene(), split), { type: 'setSpeed', clip: 'b', speed })
+    expect(spokenLines(changed)).toEqual([[start, frames]])
   })
 
   it('exports spoken words separately on adjacent takes detached from consecutive windows of one file', () => {

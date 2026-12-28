@@ -446,16 +446,19 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
       if (!previous) continue
       const voice = sounds.get(drawn.soundId)!.played!
       const at = position(voice, drawn.start)
+      let closest = Infinity
       let left: PlayedCaption | undefined
       for (const other of previous) {
         const line = other.drawn
         if (!line.soundId || !open.has(line.id) || !goesOn(other, half)) continue
         const sound = sounds.get(line.soundId)!.played!
         if (sound.track !== voice.track || sound.source.asset !== voice.source.asset) continue
-        // Allow one frame of rounding after a speed change, but prefer an exact continuation.
+        // The left clip's duration rounds to the nearest timeline frame, not the nearest source frame.
         const distance = Math.abs(position(sound, drawn.start) - at)
-        if (distance <= 1) left = line
-        if (distance === 0) break
+        if (distance >= closest || distance > Math.ceil(sound.speed / 2)) continue
+        closest = distance
+        left = line
+        if (!distance) break
       }
       if (!left) continue
       open.delete(left.id)
