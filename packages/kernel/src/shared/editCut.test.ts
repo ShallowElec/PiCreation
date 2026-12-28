@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { cutProblems, editCut, nextTimelineId, type EditAction } from './editCut'
 import {
+  captionLines,
   cutSchema,
   emptyCut,
   laidOut,
   pictureLength,
   playedCut,
+  settled,
   shortBy,
   tied,
   type Cut,
@@ -757,6 +759,229 @@ describe('an edit of a clip', () => {
   })
 
   const split: EditAction = { type: 'split', clip: 'b', at: 10, nextId: 'b2' }
+  it.each<[number, ...EditAction[]]>([
+    [2, split],
+    [3, split, { type: 'split', clip: 'b2', at: 3, nextId: 'b3' }],
+  ])('exports spoken words as one line after splitting the shot into %i pieces', (pieces, ...actions) => {
+    const parts = playedCut(actions.reduce(editCut, scene()))
+    const voices = parts.captions.flatMap(({ soundId }) => (soundId ? [soundId] : []))
+    expect(new Set(voices).size).toBe(pieces)
+    expect(captionLines(parts)).toMatchObject([
+      { start: 44, frames: 12, text: '船来了' },
+      { start: 90, frames: 15, text: '三天后' },
+    ])
+  })
+
+  it.each<[string, FilmSource]>([
+    ['different sources', video],
+    ['the same source twice', audio],
+  ])('exports spoken words as two lines when repeated back to back from %s', (_, source) => {
+    const initial = scene()
+    const voice = { ...sound, track: 'dialogue', frames: 6, inFrame: 0 } as const
+    initial.sounds = [
+      { ...voice, id: 'first', start: 44, source: audio },
+      { ...voice, id: 'second', start: 50, source },
+    ]
+    initial.captions = [
+      { id: 'words', start: ['first', 0], frames: 6, text: '船来了', soundId: 'first' },
+      { id: 'reply', start: ['second', 0], frames: 6, text: '船来了', soundId: 'second' },
+    ]
+    expect(captionLines(playedCut(initial))).toMatchObject([
+      { start: 44, frames: 6, text: '船来了' },
+      { start: 50, frames: 6, text: '船来了' },
+    ])
+  })
+
+  const spokenLines = (value: Cut) =>
+    captionLines(playedCut(value))
+      .filter(({ text }) => text === '船来了')
+      .map(({ start, frames }) => [start, frames])
+
+  it('exports spoken words once per voice when a split crosses two identical lines at the same time', () => {
+    const initial = scene()
+    initial.sounds.push({ ...sound, id: 'echo', start: ['b', 0, 'cut'], frames: 40, source: audio, inFrame: 0 })
+    initial.captions.push({ id: 'reply', start: ['echo', 4], frames: 12, text: '船来了', soundId: 'echo' })
+    expect(spokenLines(editCut(initial, split))).toEqual([
+      [44, 12],
+      [44, 12],
+    ])
+  })
+
+  it('exports spoken words as one line when the second of two joined cues is split', () => {
+    const initial = scene()
+    initial.captions.unshift({ id: 'first', start: ['own', 6], frames: 4, text: '船来了', soundId: 'own' })
+    expect(spokenLines(editCut(initial, split))).toEqual([[40, 16]])
+  })
+
+  const withoutCaptionSync = (value: Cut) => settled({ ...value, sync: value.sync.filter((track) => track !== 'captions') })
+  const linesAcrossSync = (value: Cut) => {
+    const free = withoutCaptionSync(value)
+    return [value, free, settled({ ...free, sync: value.sync })].map(spokenLines)
+  }
+
+  it('exports spoken words as one line after turning off caption sync following a split', () => {
+    expect(spokenLines(withoutCaptionSync(editCut(scene(), split)))).toEqual([[44, 12]])
+  })
+
+  it('exports spoken words as one line across a split when a J-cut starts between source frames', () => {
+    const initial = scene()
+    initial.clips[1]!.speed = 1.2
+    for (const lines of linesAcrossSync(editCut(initial, split))) expect(lines).toEqual([[44, 12]])
+  })
+
+  it.each([
+    { clip: 'b', at: 10, speed: 2.4, start: 43, frames: 9 },
+    { clip: 'b', at: 10, speed: 6, start: 41, frames: 8 },
+    { clip: 'b', at: 15, speed: 4, start: 42, frames: 5 },
+    { clip: 'b', at: 15, speed: 6, start: 41, frames: 4 },
+    { clip: 'b2', at: 5, speed: 6, start: 44, frames: 4 },
+  ])('exports spoken words across a split at $at when $clip plays at $speed times speed', ({ clip, at, speed, start, frames }) => {
+    const changed = editCut(editCut(scene(), { ...split, at }), { type: 'setSpeed', clip, speed })
+    expect(spokenLines(changed)).toEqual([[start, frames]])
+  })
+
+  it.each([
+    { clip: 'b', at: 15, speed: 6, start: 44, frames: 13 },
+    { clip: 'b2', at: 5, speed: 6, start: 44, frames: 13 },
+    { clip: 'b', at: 15, speed: 4, start: 45, frames: 12 },
+    { clip: 'b', at: 5, speed: 3, start: 44, frames: 13 },
+  ])('preserves one phrase when restoring $clip from $speed after a split at $at', ({ clip, at, speed, start, frames }) => {
+    const parts = editCut(scene(), { ...split, at })
+    const fast = editCut(parts, { type: 'setSpeed', clip, speed })
+    const restored = editCut(fast, { type: 'setSpeed', clip, speed: 1.5 })
+    expect(spokenLines(restored)).toEqual([[start, frames]])
+    expect(playedCut(restored).captions.filter(({ review }) => review)).toEqual([])
+  })
+
+  it.each([
+    { padding: { trail: 6 }, trim: { frames: 16 } },
+    { padding: { lead: 6 }, trim: { start: 50 } },
+  ])('flags missing words even when $padding keeps the entire caption visible', ({ padding, trim }) => {
+    const initial = scene()
+    Object.assign(initial.captions[0]!, padding)
+    const changed = editCut(initial, { type: 'trimSound', sound: 'own', ...trim })
+    expect(playedCut(changed).captions[0]).toMatchObject({ start: 44, frames: 12, review: true })
+  })
+
+  it.each([
+    { frames: 6, trim: 0 },
+    { frames: 4, trim: 2 },
+  ])('keeps neighbouring calls in one recording separate after trimming $trim frames off the reply', ({ frames, trim }) => {
+    const actions: EditAction[] = [
+      { type: 'detachAudio', clip: 'a', nextId: 'first' },
+      { type: 'detachAudio', clip: 'b', nextId: 'second' },
+      { type: 'addCaption', caption: { id: 'words', start: 30 - frames, frames, text: '船来了', soundId: 'first' } },
+      { type: 'addCaption', caption: { id: 'reply', start: 30, frames, text: '船来了', soundId: 'second' } },
+    ]
+    if (trim) actions.push({ type: 'trimSound', sound: 'second', start: 30 + trim }, { type: 'moveSound', sound: 'second', start: 30 })
+    for (const lines of linesAcrossSync(actions.reduce(editCut, cut()))) {
+      expect(lines).toEqual([
+        [30 - frames, frames],
+        [30, frames - trim],
+      ])
+    }
+  })
+
+  it.each([10, 15])('does not extend an identical overlapping line that ends at split frame %i', (at) => {
+    const initial = scene()
+    initial.captions.unshift({ id: 'first', start: ['own', 6], frames: at, text: '船来了', soundId: 'own' })
+    for (const lines of linesAcrossSync(editCut(initial, { ...split, at }))) {
+      expect(lines).toEqual([
+        [40, at],
+        [44, 12],
+      ])
+    }
+  })
+
+  it('keeps a complete reply separate from a trimmed one-frame call', () => {
+    const initial = scene()
+    const voice = { ...sound, track: 'dialogue', source: audio, frames: 6, inFrame: 0 } as const
+    initial.sounds = [
+      { ...voice, id: 'first', start: 44 },
+      { ...voice, id: 'second', start: 50 },
+    ]
+    initial.captions = initial.sounds.map(({ id }) => ({ id: `${id}-line`, start: [id, 0], frames: 6, soundId: id, text: '船来了' }))
+    const trimmed = editCut(initial, { type: 'trimSound', sound: 'first', frames: 1 })
+    expect(spokenLines(editCut(trimmed, { type: 'moveSound', sound: 'second', start: 45 }))).toEqual([
+      [44, 1],
+      [45, 6],
+    ])
+  })
+
+  it('keeps both shortened voices under review when display padding brings their captions together', () => {
+    const initial = scene()
+    initial.captions[0]!.lead = 2
+    initial.sounds.push({ ...sound, id: 'echo', start: 42, frames: 12, source: audio, inFrame: 0 })
+    initial.captions.unshift({ id: 'first', start: ['echo', 0], frames: 12, text: '船来了', soundId: 'echo' })
+    const trimmed = editCut(initial, { type: 'trimSound', sound: 'echo', frames: 6 })
+    const next = editCut(trimmed, { type: 'trimSound', sound: 'own', start: 50 })
+    expect(
+      playedCut(next)
+        .captions.filter(({ review }) => review)
+        .map(({ id }) => id),
+    ).toEqual(['first', 'words'])
+  })
+
+  const spokenWindows = (value: Cut) => {
+    const owners = new Map(value.sounds.map(({ id, start }) => [id, tied(start)?.[0]]))
+    const words = playedCut(value).captions.filter(({ text }) => text === '船来了')
+    return words.map(({ soundId, start, frames }) => [owners.get(soundId!), start, frames])
+  }
+
+  it('exports spoken words on the longer audible half of a J-cut split out of sync', () => {
+    const initial = scene()
+    initial.clips[1]!.inFrame = 0
+    initial.captions[0]!.start = ['own', 0]
+    const next = editCut(withoutCaptionSync(initial), { ...split, at: 2 })
+    expect(spokenWindows(next)).toEqual([['b2', 40, 6]])
+  })
+
+  it('exports spoken words on the sound retaining most of the visible words after another split out of sync', () => {
+    const parts = editCut(scene(), split)
+    const next = editCut(withoutCaptionSync(parts), { type: 'split', clip: 'b2', at: 2, nextId: 'b3' })
+    expect(spokenWindows(next)).toEqual([
+      ['b', 44, 6],
+      ['b3', 50, 6],
+    ])
+    const synced = settled({ ...next, sync: parts.sync })
+    expect(spokenLines(synced)).toEqual([[44, 12]])
+    expect(playedCut(synced).captions.filter(({ review }) => review)).toEqual([])
+  })
+
+  it.each<[SoundClip['track'], number, FilmSource]>([
+    ['effects', 0, audio],
+    ['dialogue', 100, video],
+    ['dialogue', 36, video],
+  ])('exports spoken words without joining the other %s take at in-point %i', (track, inFrame, source) => {
+    const initial = scene()
+    initial.sounds.push({ ...sound, id: 'echo', track, start: 42, frames: 16, source, inFrame })
+    initial.captions.unshift({ id: 'first', start: ['echo', 0], frames: 16, text: '船来了', soundId: 'echo' })
+    const trimmed = editCut(initial, { type: 'trimSound', sound: 'echo', frames: 8 })
+    expect(spokenLines(editCut(trimmed, split))).toEqual([
+      [42, 8],
+      [44, 12],
+    ])
+  })
+
+  it('exports spoken words across a retimed split even when a later take ends on the same frame', () => {
+    const changed = editCut(editCut(scene(), split), { type: 'setSpeed', clip: 'b', speed: 1.6 })
+    changed.sounds.push({ ...sound, id: 'echo', track: 'dialogue', start: 45, frames: 8, source: video, inFrame: 41 })
+    changed.captions.push({ id: 'reply', start: ['echo', 0], frames: 8, text: '船来了', soundId: 'echo' })
+    const trimmed = editCut(changed, { type: 'trimSound', sound: 'echo', frames: 4 })
+    expect(spokenLines(trimmed)).toEqual([
+      [44, 11],
+      [45, 4],
+    ])
+  })
+
+  it('exports spoken words across a split when a J-cut begins before the first frame', () => {
+    const initial = scene()
+    initial.captions[0]!.start = ['own', 0]
+    const first = editCut(initial, { type: 'moveClip', clip: 'b', to: 0 })
+    const parts = editCut(first, { type: 'split', clip: 'b', at: 3, nextId: 'b2' })
+    for (const lines of linesAcrossSync(parts)) expect(lines).toEqual([[0, 6]])
+  })
+
   /** What is shown of the words after `actions`, and whether it is to be checked. */
   const halvesOf = (initial: Cut, ...actions: EditAction[]) => {
     const { captions } = playedCut(actions.reduce(editCut, initial))

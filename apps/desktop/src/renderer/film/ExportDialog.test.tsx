@@ -366,10 +366,10 @@ it.each([
   }))
   cut.captions = [0, 10, 30].map((start) => ({
     id: `line-${start}`,
-    start,
-    frames: 10,
     text: '船来了',
-    ...(linked && start < 20 && { soundId: `voice-${start}` }),
+    ...(linked && start < 20
+      ? { soundId: `voice-${start}`, start: [`voice-${start}`, -start] as [string, number], frames: 20 }
+      : { start, frames: 10 }),
   }))
   const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
   await page.settle()

@@ -518,18 +518,29 @@ function applied(cut: Cut, action: EditAction): Cut {
     // heard there, so that it is whole again with its sound. On a track that is locked or not in sync it stays as it is, on the half
     // that has more of its words.
     const parted = cut.sync.includes('captions') && !cut.locked.includes('captions')
-    const spoken = settled({ ...cut, sync: [...cut.sync, 'captions'] }).captions
-    const captions = spoken.flatMap((caption, i): Caption | Caption[] => {
+    const free = cut.sync.includes('captions') ? undefined : laidOut(cut)
+    const captions = cut.captions.flatMap((caption): Caption | Caption[] => {
       const half = halves.get(caption.soundId ?? '')
-      const n = half && after(caption, caption.soundId!)
-      if (n === undefined) return cut.captions[i]!
-      const first = cut.sounds.find((sound) => sound.id === caption.soundId)!.frames - half!.frames
+      if (!half) return caption
+      const first = cut.sounds.find((sound) => sound.id === caption.soundId)!.frames - half.frames
+      if (free && typeof caption.start === 'number') {
+        // A prior split or a J-cut can leave some of the phrase outside the audible window.
+        const voice = free.sounds.get(caption.soundId!)
+        const shown = free.captions.get(caption.id)?.drawn
+        if (!voice || !shown) return caption
+        const boundary = voice.start + first
+        const from = Math.max(voice.drawn.start, shown.start)
+        const to = Math.min(endOf(voice.drawn), endOf(shown))
+        return to - boundary > boundary - from ? { ...caption, soundId: half.id } : caption
+      }
+      const n = after(caption, caption.soundId!)
+      if (n === undefined) return caption
       const { lead, trail, ...words } = caption
-      const rest = { ...words, soundId: half!.id, start: [half!.id, n - first] as [string, number], ...(trail && { trail }) }
+      const rest = { ...words, soundId: half.id, start: [half.id, n - first] as [string, number], ...(trail && { trail }) }
       if (n >= first) return { ...rest, ...(lead && { lead }) }
       const [before, over] = [first - n, n + caption.frames - first]
       if (over <= 0) return caption
-      if (!parted && over > before) return { ...rest, start: [half!.id, 0], frames: over, lead: before + (lead ?? 0) }
+      if (!parted && over > before) return { ...rest, start: [half.id, 0], frames: over, lead: before + (lead ?? 0) }
       if (!parted) return { ...caption, frames: before, trail: over + (trail ?? 0) }
       return [
         { ...words, ...(lead && { lead }) },

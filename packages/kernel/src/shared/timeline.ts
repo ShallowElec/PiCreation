@@ -11,7 +11,8 @@ const length = frame.positive()
 /** Frames to either side of something. */
 const offset = z.int().min(-10_000_000).max(10_000_000)
 const gain = z.number().min(0).max(4)
-const speed = z.number().min(0.1).max(8)
+const maxSpeed = 8
+const speed = z.number().min(0.1).max(maxSpeed)
 const { asset, duration, fps, poster, width, height } = mediaAssetSchema.shape
 
 /** A source plays by asset even if its card is gone. A clip's timing and framing belong to the clip alone. */
@@ -115,7 +116,7 @@ const captionSchema = z.strictObject({
   /** On a sound, the place and the length of its words, none when it lies beside the sound. It is shown while they are heard. */
   start: place,
   frames: frame,
-  /** How much sooner than its words it is shown, and how much longer. One of them is negative when it lies beside the sound. */
+  /** How much sooner and longer than its words it is shown. Negative offsets also keep split words clipped while out of sync. */
   lead: offset.optional(),
   trail: offset.optional(),
   text: z.string(),
@@ -330,6 +331,8 @@ export interface PlayedCut extends Omit<Cut, 'clips' | 'sounds' | 'captions' | '
   clips: PlayedClip[]
   sounds: PlayedSound[]
   captions: PlayedCaption[]
+  /** The preceding part of a caption cut with its sound, by caption id. */
+  continues?: ReadonlyMap<string, string>
 }
 
 /** A sound in the timeline. One that is not heard may have nothing to play, as a clip's own has while the clip is a still. */
@@ -393,8 +396,18 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     const drawn = { ...sound, ...from, start: start + first, frames }
     sounds.set(item.id, { item, start, drawn, played: source && !out ? { ...drawn, source } : undefined })
   }
-  /** Of each caption, from which frame to which its words are heard, out of so many. */
-  const spoken: { drawn: PlayedCaption; out: boolean; from: number; to: number; of: number }[] = []
+  /** Display padding can hide a missing word, but cannot restore it for review. */
+  interface Part {
+    drawn: PlayedCaption
+    voice?: PlayedSound
+    origin: number
+    first: number
+    last: number
+    of: number
+    missingStart: boolean
+    missingEnd: boolean
+  }
+  const parts: Part[] = []
   for (const item of cut.captions) {
     const { lead = 0, trail = 0, ...caption } = item
     const place = at(item.start, item.frames)
@@ -407,26 +420,94 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     if ((less && to === from) || start + frames <= 0) continue
     const drawn: PlayedCaption = { ...caption, start: Math.max(0, start), frames: frames + Math.min(0, start) }
     const out = place.out || (item.soundId !== undefined && !sounds.get(item.soundId)?.played)
-    spoken.push({ drawn, out, from: from - place.start, to: to - place.start, of: item.frames })
+    // A split can leave a cue spanning more than one sound. Its part of the original words is the visible interval
+    // inside the phrase, independent of which sound holds it or whether caption sync is on.
+    const first = item.frames ? Math.max(0, start - place.start) : 0
+    const last = item.frames ? Math.min(item.frames, start + frames - place.start) : 0
+    const sound = !out && item.soundId ? sounds.get(item.soundId) : undefined
+    const voice = sound?.played
+    const edge = sound && voice && tied(sound.item.start) && (voice.start === start || (sound.item.cutEnd && endOf(voice) === endOf(drawn)))
+    if (less || first > 0 || last < item.frames || edge) {
+      parts.push({
+        drawn,
+        voice,
+        origin: place.start,
+        first,
+        last,
+        of: item.frames,
+        missingStart: from > place.start,
+        missingEnd: to < place.start + item.frames,
+      })
+    }
     captions.set(item.id, { item, start, drawn, played: out ? undefined : drawn })
   }
-  const short = spoken.filter(({ from, to, of }) => from > 0 || to < of)
-  if (short.length) {
-    // A split leaves a caption on either half of its sound, each with all of its words. Nothing is missing while the two meet and
-    // the second goes on in the words where the first stops, but for a frame that a speed or a frame rate rounds away.
-    const heard = spoken.filter(({ out }) => !out)
-    const begin = Map.groupBy(heard, ({ drawn }) => `${drawn.start} ${drawn.text}`)
-    const end = Map.groupBy(heard, ({ drawn }) => `${endOf(drawn)} ${drawn.text}`)
-    type Spoken = (typeof spoken)[number]
-    const goesOn = (a: Spoken, b: Spoken) => Math.abs(a.to * b.of - b.from * a.of) <= Math.max(a.of, b.of)
-    for (const half of short) {
-      const { drawn, from, to, of } = half
-      const before = from === 0 || end.get(`${drawn.start} ${drawn.text}`)?.some((other) => goesOn(other, half))
-      const after = to === of || begin.get(`${endOf(drawn)} ${drawn.text}`)?.some((other) => goesOn(half, other))
-      if (!before || !after) drawn.review = true
+  let continues: Map<string, string> | undefined
+  if (parts.some((p) => p.missingStart || p.missingEnd || p.first > 0 || p.last < p.of)) {
+    const open = new Map<string, Part[]>()
+    // Project a J-cut from the owning picture, not from its already rounded sound in-point.
+    const position = (sound: PlayedSound, frame: number) => {
+      const { item } = sounds.get(sound.id)!
+      const own = !item.source && tied(item.start)
+      const source = own ? clips.get(own[0])! : sound
+      return inPointAfter(source, frame - source.start)
     }
+    for (const part of parts) {
+      const { drawn, voice, first, last, of } = part
+      if (!voice || !of) continue
+      if (last < of || endOf(voice) === endOf(drawn)) {
+        const key = `${endOf(drawn)} ${drawn.text}`
+        const group = open.get(key)
+        if (group) group.push(part)
+        else open.set(key, [part])
+      }
+      const previous = open.get(`${drawn.start} ${drawn.text}`)
+      if (!previous) continue
+      const at = position(voice, drawn.start)
+      let closest = Infinity
+      let index = -1
+      let intact = false
+      for (const [i, other] of previous.entries()) {
+        const sound = other.voice!
+        if (sound.track !== voice.track || sound.source.asset !== voice.source.asset) continue
+        if (!first && other.last === other.of) continue
+        const meets = Math.abs(other.last * of - first * other.of) <= Math.max(other.of, of)
+        const distance = Math.abs(position(sound, drawn.start) - at)
+        const complementary = first > 0 && other.last < other.of && meets && distance <= Math.ceil(sound.speed / 2)
+        if (!complementary) {
+          // Retiming can round away a hidden end. Compare both ends of the original phrase across an actual sound cut.
+          // Each end can round by half a frame at its own speed. An earlier speed is unknown once restored.
+          if (!sounds.get(sound.id)!.item.cutEnd || voice.start !== drawn.start || endOf(sound) !== drawn.start) continue
+          const tolerance = Math.ceil(Math.max(maxSpeed, sound.speed + voice.speed) / 2)
+          if (distance > tolerance) continue
+          const leftStart = position(sound, other.origin)
+          const rightStart = position(voice, part.origin)
+          if (Math.abs(leftStart - rightStart) > tolerance) continue
+          const leftEnd = position(sound, other.origin + other.of)
+          const rightEnd = position(voice, part.origin + of)
+          // Neighbouring short replies can be within tolerance without sharing any source words.
+          if (leftEnd <= rightStart || rightEnd <= leftStart || Math.abs(leftEnd - rightEnd) > tolerance) continue
+        }
+        // Prefer two complementary parts over a whole cue ending at the same frame.
+        const score = complementary ? distance : maxSpeed + distance
+        if (score >= closest) continue
+        closest = score
+        index = i
+        intact = meets
+        if (!score) break
+      }
+      if (index < 0) continue
+      const left = previous.splice(index, 1)[0]!
+      // One phrase can still need review if the edit cut out some of its words.
+      if (intact) {
+        left.missingEnd = false
+        part.missingStart = false
+      }
+      continues ??= new Map()
+      continues.set(drawn.id, left.drawn.id)
+    }
+    for (const { drawn, missingStart, missingEnd } of parts) if (missingStart || missingEnd) drawn.review = true
   }
-  return { clips, sounds, captions }
+  return { clips, sounds, captions, continues }
 }
 
 /** The sounds that belong to a clip that is seen. They are heard while its media is a video, and that has a sound. */
@@ -441,9 +522,10 @@ export function ownSounds(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'
 /** `cut` as it is played. The monitor, the check and the export all start from this. */
 export function playedCut(cut: Cut): PlayedCut {
   const { locked: _locked, sync: _sync, ...rest } = cut
-  const { clips, sounds, captions } = laidOut(cut)
+  const { clips, sounds, captions, continues } = laidOut(cut)
   return {
     ...rest,
+    ...(continues && { continues }),
     clips: [...clips.values()].filter((clip) => !clip.excluded),
     sounds: [...sounds.values()].flatMap(({ played }) => played ?? []),
     captions: [...captions.values()].flatMap(({ played }) => played ?? []),
@@ -451,16 +533,24 @@ export function playedCut(cut: Cut): PlayedCut {
 }
 
 /** The captions of a cut as a caption file has them. The two halves of one that was split with its sound are read as one. */
-export function captionLines(cut: Pick<PlayedCut, 'captions'>, mode: 'export' | 'legacy' = 'export'): PlayedCaption[] {
+export function captionLines(cut: Pick<PlayedCut, 'captions' | 'continues'>, mode: 'export' | 'legacy' = 'export'): PlayedCaption[] {
   const lines: PlayedCaption[] = []
-  // Only a sound split duplicates a cue. Earlier exports also joined independent repetitions.
-  const joinable = (line: PlayedCaption) => mode === 'legacy' || line.soundId !== undefined
+  let tails: Map<PlayedCaption, PlayedCaption> | undefined
   for (const caption of cut.captions) {
     if (caption.frames <= 0 || !caption.text.trim()) continue
+    const previous = cut.continues?.get(caption.id)
     const before =
-      joinable(caption) && lines.findLast((line) => joinable(line) && endOf(line) === caption.start && line.text === caption.text)
-    if (before) before.frames += caption.frames
-    else lines.push({ ...caption })
+      (mode === 'legacy' || caption.soundId !== undefined) &&
+      lines.findLast((line) => {
+        if (endOf(line) !== caption.start || line.text !== caption.text) return false
+        const last = tails?.get(line) ?? line
+        return mode === 'legacy' || last.soundId === caption.soundId || last.id === previous
+      })
+    if (before) {
+      before.frames += caption.frames
+      tails ??= new Map()
+      tails.set(before, caption)
+    } else lines.push({ ...caption })
   }
   return lines
 }
@@ -497,6 +587,28 @@ export function settled(cut: Cut): Cut {
       const stays = sound && typeof item.start !== 'number' && item.start[0] === sound.item.id
       if (!laid || stays || keeps(laid)) return item
       const { start, frames, ...caption } = laid.drawn
+      // Keep the word span through a sync toggle; flattening it would turn the two halves into independent lines.
+      if (item.soundId && item.frames > 0) {
+        if (typeof item.start === 'number' && ((item.lead ?? 0) < 0 || (item.trail ?? 0) < 0)) {
+          if (!sound) return item
+          const first = within(item.start, sound.drawn)
+          const last = within(item.start + item.frames, sound.drawn)
+          if (first < last) {
+            const lead = first - start
+            const trail = start + frames - last
+            const words: CutPlace = [sound.item.id, item.start - sound.start]
+            return { ...caption, start: words, frames: item.frames, ...(lead && { lead }), ...(trail && { trail }) }
+          }
+        }
+        if (!sound && typeof item.start !== 'number' && item.start[0] === item.soundId) {
+          const origin = sounds.get(item.soundId)!.start + item.start[1]
+          const from = Math.max(0, origin)
+          const to = origin + item.frames
+          if (to > from && frames < item.frames + (item.lead ?? 0) + (item.trail ?? 0)) {
+            return { ...caption, start: from, frames: to - from, lead: from - start, trail: start + frames - to }
+          }
+        }
+      }
       if (!sound) return { ...caption, start: over(start, 'captions'), frames }
       // Its words are what of it is over the sound.
       const [from, to] = [within(start, sound.drawn), within(start + frames, sound.drawn)]
