@@ -146,7 +146,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
   /** The cut 重新跟随分镜 asks about. */
-  const [asking, setAsking] = useState<string>()
+  const [asking, setAsking] = useState<Cut>()
+  if (asking && asking !== cut) setAsking(undefined)
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [height, setHeight] = useState(38)
   const silent = useSilent(cut, mayEdit)
@@ -404,6 +405,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const chosen = cut.clips.find((c) => c.id === selected)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const mayFollow = !readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0
+  const followBlocked = useMemo(() => {
+    if (!mayFollow) return
+    if (cut.locked.length) return '先解锁所有轨道'
+    if (cut.clips.some((clip) => clip.protected) || cut.overlays?.some((clip) => clip.protected))
+      return '无法重新跟随分镜，以免覆盖受保护的镜头'
+    if (cut.overlays?.length) return '无法重新跟随分镜，以免丢失叠加画面'
+    if (cut.adjustments?.length) return '无法重新跟随分镜，以免丢失调整图层'
+    if (cut.chapters?.length) return '无法重新跟随分镜，以免丢失章节或标记'
+    if (cut.templateLinks?.length) return '无法重新跟随分镜，以免丢失模板关联'
+  }, [cut, mayFollow])
   const lost = () => {
     const ofShots = cut.clips.filter(({ shotId }) => shotId !== undefined)
     const deleted = { inserted: cut.clips.length - ofShots.length, sounds: cut.sounds.length, captions: cut.captions.length }
@@ -433,10 +444,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               <MenuAction
                 icon={<icon.Shots />}
                 label="重新跟随分镜"
-                {...(cut.locked.length > 0 && { disabled: '先解锁所有轨道' })}
+                {...(followBlocked && { disabled: followBlocked })}
                 onPick={() => {
                   close()
-                  if (lost()) setAsking(cut.id)
+                  if (lost()) setAsking(cut)
                   else follow()
                 }}
               />
@@ -507,7 +518,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <icon.SidePanel />
         </PanelButton>
       </div>
-      {mayFollow && asking === cut.id && (
+      {mayFollow && !followBlocked && asking === cut && (
         <ConfirmBar
           question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
           onClose={() => setAsking(undefined)}

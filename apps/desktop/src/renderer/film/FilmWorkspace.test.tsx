@@ -495,6 +495,48 @@ it.each<[string, ...Parameters<typeof editedPage>]>([
   expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, now, 2])
 })
 
+const overlay = { ...makePicture(24, picture), source: picture, start: 0, lane: 1 }
+it.each([
+  ['叠加画面', { overlays: [overlay] }],
+  ['调整图层', { adjustments: [{ id: 'grade', name: '暮色', start: 0, frames: 24, effects: [] }] }],
+  ['章节', { chapters: [{ id: 'opening', name: '序幕', kind: 'chapter', start: 0, frames: 72 }] }],
+  [
+    '模板关联',
+    { templateLinks: [{ id: 'title', source: 'template', sourceCut: 'cut', part: 'titles', items: [], stamp: 'a'.repeat(43) }] },
+  ],
+  ['受保护的镜头', { overlays: [{ ...overlay, protected: true }] }],
+] as const)('blocks a return to the storyboard that cannot account for %s', async (reason, fields) => {
+  const { store, shown, follow, execute } = await editedPage({})
+  const { doc } = store.state
+  const cut = doc.nodes['cut/episode/cut-1']!
+  const changed = { ...cut, params: { ...cut.params, ...fields } }
+  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: changed } } }))
+  await follow()
+  const action = shown.tagged('button')[shown.said().indexOf('重新跟随分镜')]
+  expect(action?.['aria-disabled']).toBe('true')
+  expect(action?.['aria-description']).toContain(reason)
+  expect(execute).toHaveBeenCalledOnce()
+})
+
+it('withdraws an open confirmation when a shot becomes protected and does not revive it on unlocking', async () => {
+  const { store, shown, follow, execute } = await editedPage({ source: picture, inFrame: 0 })
+  await follow()
+  expect(shown.said()).toContain('重新跟随分镜')
+  const { doc } = store.state
+  const cut = doc.nodes['cut/episode/cut-1']!
+  const [first, ...rest] = activeCut(readFilm(doc.nodes).film.episodes[0]!).clips
+  const params = { ...cut.params, clips: [{ ...first, protected: true }, ...rest] }
+  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: { ...cut, params } } } }))
+  expect(shown.said()).not.toContain('重新跟随分镜')
+  await follow()
+  const action = shown.tagged('button')[shown.said().indexOf('重新跟随分镜')]
+  expect(action?.['aria-disabled']).toBe('true')
+  await shown.click('更多')
+  await shown.settle(() => store.set({ doc }))
+  expect(shown.said()).not.toContain('重新跟随分镜')
+  expect(execute).toHaveBeenCalledOnce()
+})
+
 it('asks nothing before 重新跟随分镜 where the cut is as the storyboard has it', async () => {
   const { shown, execute, follow } = await editedPage({})
   await follow()

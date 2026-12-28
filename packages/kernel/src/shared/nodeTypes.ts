@@ -14,6 +14,7 @@ export const FILM_TYPES = [
   'cut',
   'entity',
   'material',
+  'preference',
   'episode',
   'shot',
   'review',

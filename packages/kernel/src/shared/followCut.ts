@@ -4,7 +4,7 @@
  * another until somebody edits it. `followCut` leads from what is stored to what is seen, `storedCut` back.
  */
 import { equal, type ProjectDocument } from '@picreation/core'
-import { withoutShots } from './editCut'
+import { changedLock, lockText, withoutShots } from './editCut'
 import { FIRST_CUT, type Episode } from './film'
 import { NOTHING_OFFERED, readImage, type Offering } from './image'
 import { kindOf } from './media'
@@ -29,8 +29,23 @@ import {
  * Whether nobody has edited `cut` yet: it holds nothing but the shots it took. Its name, its size and which tracks are heard
  * may be set all the same. Only the cut an episode starts with follows the storyboard; one saved beside it is a list of its own.
  */
-export function unedited({ id, edited, board = [], clips, sounds, captions, locked }: StoredCut): boolean {
-  if (id !== FIRST_CUT || edited || sounds.length || captions.length || locked.length) return false
+export function unedited({
+  id,
+  edited,
+  board = [],
+  clips,
+  overlays,
+  adjustments,
+  chapters,
+  templateLinks,
+  sounds,
+  captions,
+  locked,
+}: StoredCut): boolean {
+  if (id !== FIRST_CUT || edited || overlays?.length || adjustments?.length || sounds.length || captions.length || locked.length)
+    return false
+  // Frame markers and linked sequences belong to this edit. Casting and direction can precede the first shot.
+  if (chapters?.length || templateLinks?.some((link) => link.part !== 'cast' && link.part !== 'subtitles')) return false
   return equal(clips, boardClips(board))
 }
 
@@ -47,7 +62,7 @@ type Shots = Pick<Episode, 'story' | 'shots'>
 
 /** `clip` as one of the shot its own was joined to since, which goes on playing the card that showed that. */
 function clipNow(doc: ProjectDocument, episode: Shots, clip: StoredClip, fps: number): StoredClip {
-  if (clip.shotId === undefined) return clip
+  if (clip.shotId === undefined || clip.protected) return clip
   const { id: shotId, card } = shotNow(episode, clip.shotId)
   if (shotId === clip.shotId) return clip
   const source = clip.source || card === undefined ? undefined : cardShows(doc.nodes, card)
@@ -56,7 +71,8 @@ function clipNow(doc: ProjectDocument, episode: Shots, clip: StoredClip, fps: nu
 
 function clipOf(doc: ProjectDocument, stored: StoredClip, fps: number): FilmClip {
   const { name, source: kept, inFrame = 0, follows: _, ...clip } = stored
-  if (clip.shotId === undefined) return { ...clip, name: name ?? kept?.name ?? '空镜头', ...(kept && { source: kept }), inFrame }
+  if (clip.shotId === undefined || clip.protected)
+    return { ...clip, name: name ?? kept?.name ?? '空镜头', ...(kept && { source: kept }), inFrame }
   const shot = shotAt(doc.nodes, clip.shotId)?.shot
   const source: FilmSource | undefined = kept ?? shotShows(doc, clip.shotId)?.source
   const plays = { ...clip, name: shot?.action || shot?.source || source?.name || '空镜头', ...(source && { source }) }
@@ -97,8 +113,19 @@ export function storedCut({ follows, ...cut }: Cut): StoredCut {
 }
 
 /** `cut`, the one an episode starts with, as before anybody edited it: it has the storyboard's shots and nothing else. */
-export function followAgain({ board: _board, edited: _edited, ...cut }: StoredCut): StoredCut {
-  return { ...cut, clips: [], sounds: [], captions: [], locked: [] }
+export function followAgain({
+  board: _board,
+  edited: _edited,
+  overlays,
+  adjustments: _adjustments,
+  chapters: _chapters,
+  templateLinks,
+  ...cut
+}: StoredCut): StoredCut {
+  if (cut.clips.some((clip) => clip.protected) || overlays?.some((clip) => clip.protected))
+    throw new Error('请先解除镜头保护，再重新跟随分镜')
+  const presets = templateLinks?.filter((link) => link.part === 'cast' || link.part === 'subtitles')
+  return { ...cut, ...(presets?.length && { templateLinks: presets }), clips: [], sounds: [], captions: [], locked: [] }
 }
 
 function storedClip(seen: FilmClip, fps: number): StoredClip {
@@ -106,7 +133,7 @@ function storedClip(seen: FilmClip, fps: number): StoredClip {
   const had = lookedUp.get(seen)
   // Its shot may be parted again, and it was never said to play anything else than that.
   if (had) return had
-  if (clip.shotId === undefined) return clip
+  if (clip.shotId === undefined || clip.protected) return clip
   const { name: _name, source, inFrame, ...rest } = clip
   if (!follows) return { ...rest, ...(source && { source }), inFrame }
   const trims = trimsOf(clip, fps)
@@ -173,7 +200,9 @@ export function takeShots(
   const { shots } = episode.story
   const order = shots.map(({ id }) => id)
   let { clips, board = [] } = cut
-  const used = new Set([...cut.clips, ...cut.sounds, ...cut.captions].map(({ id }) => id))
+  const used = new Set(
+    [...cut.clips, ...(cut.overlays ?? []), ...(cut.adjustments ?? []), ...cut.sounds, ...cut.captions].map(({ id }) => id),
+  )
   const unused = (id: string) => {
     let free = id
     for (let n = 2; used.has(free); n++) free = `${id}-${n}`
@@ -193,7 +222,10 @@ export function takeShots(
       order,
     )
   }
-  return { ...cut, clips, board }
+  const next = { ...cut, clips, board }
+  const lock = changedLock(cut, next)
+  if (lock) throw new Error(lock === 'picture' ? '添加分镜会移动受保护的镜头' : lockText(lock))
+  return next
 }
 
 type Clips = ReadonlyMap<string, readonly StoredClip[]>

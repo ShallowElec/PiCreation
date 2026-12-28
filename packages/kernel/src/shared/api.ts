@@ -1213,7 +1213,7 @@ export const RPC_CALLS = Object.keys(CALLS) as (keyof typeof CALLS)[]
 export const CHANNELS = Object.keys(EVENTS) as Channel[]
 
 /** The version of the HTTP protocol; a client refuses a kernel that speaks another one. Raise it on any incompatible change. */
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** What `GET /hello` answers, without a token. */
 export interface Hello {

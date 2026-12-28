@@ -804,6 +804,90 @@ it('backs up the model link before flattening its preview and the format 10 file
   expect(await readFile(join(dir, 'project.v10.json'), 'utf8')).toBe(flat)
 })
 
+it.each([9, 11])('rolls unopened experimental cuts back to official format %i without rewriting ordinary projects', async (to) => {
+  const { id, ...cut } = emptyCut('cut-1')
+  const key = `cut/episode-1/${id}`
+  const original = { ...cut, created: 1 }
+  const edit = { ...original, adjustments: [{ id: 'fog', name: '雾', start: 0, frames: 12, effects: [{ type: 'blur', amount: 0.4 }] }] }
+  const save = async (name: string, params: object) => {
+    const dir = await project(join(folder, name), name)
+    const record = { id: key, type: 'cut', position: { x: 0, y: 0 }, params }
+    const text = JSON.stringify({ version: 9, name, document: { nodes: { [key]: record }, edges: {} } })
+    const file = join(dir, 'project.json')
+    await writeFile(file, text)
+    return { dir, file, text }
+  }
+  const normal = await save('正式版', original)
+  const experiment = await save('实验剪辑', edit)
+  const report = [{ dir: experiment.dir, name: '实验剪辑', lost: ['1 个调整图层'] }]
+  expect(await library.downgrade(to, false, root)).toEqual(report)
+  expect(await readFile(experiment.file, 'utf8')).toBe(experiment.text)
+  expect(await library.downgrade(to, true, root)).toEqual(report)
+  expect(await readFile(join(experiment.dir, 'project.v9.json'), 'utf8')).toBe(experiment.text)
+  const converted = JSON.parse(await readFile(experiment.file, 'utf8')) as {
+    version: number
+    document: { nodes: Record<string, NodeRecord> }
+  }
+  expect(converted.version).toBe(to)
+  expect(converted.document.nodes[key]?.params).toEqual({ ...original, edited: true })
+  expect(await readFile(normal.file, 'utf8')).toBe(normal.text)
+  expect(existsSync(join(normal.dir, 'project.v9.json'))).toBe(false)
+  expect(await library.downgrade(to, true, root)).toEqual([])
+})
+
+it.each([
+  ['an unknown field', { overlays: [], unknownLayer: { clips: [] } }],
+  ['a damaged overlay', { overlays: [{ id: 'a', lane: 0 }] }],
+  ['a missing sound anchor', { captions: [{ id: 'words', start: ['gone', 0], text: '海边', frames: 24 }] }],
+])('refuses to rewrite a legacy cut with %s on open, preview or forced rollback', async (_, fields) => {
+  const { id, ...empty } = emptyCut('cut-1')
+  const key = `cut/episode-1/${id}`
+  const cut = { id: key, type: 'cut', position: { x: 0, y: 0 }, params: { ...empty, created: 1, ...fields } }
+  const dir = await project(join(folder, 'Film'))
+  const file = join(dir, 'project.json')
+  const before = JSON.stringify({ version: 8, name: '海边', document: { nodes: { [key]: cut }, edges: {} } })
+  await writeFile(file, before)
+  await expect(Project.open(dir, '海边', '1.2.3')).rejects.toThrow('无法确认项目中的剪辑数据')
+  await expect(Project.downgradeLoss(dir, 11)).rejects.toThrow('无法确认项目中的剪辑数据')
+  await expect(Project.downgrade(dir, 6)).rejects.toThrow('无法确认项目中的剪辑数据')
+  expect(await library.downgrade(6, true, root)).toEqual([])
+  expect(await readFile(file, 'utf8')).toBe(before)
+  expect(existsSync(join(dir, 'project.v8.json'))).toBe(false)
+})
+
+it('leaves a damaged document untouched even when the experimental cut itself is valid', async () => {
+  const { id, ...empty } = emptyCut('cut-1')
+  const key = `cut/episode-1/${id}`
+  const cut = { id: key, type: 'cut', position: { x: 0, y: 0 }, params: { ...empty, created: 1, direction: '远景' } }
+  const dir = await project(join(folder, 'Film'))
+  const file = join(dir, 'project.json')
+  const before = JSON.stringify({ version: 9, name: '海边', document: { nodes: { [key]: cut }, edges: [] } })
+  await writeFile(file, before)
+  await expect(Project.downgradeLoss(dir, 11)).rejects.toThrow('项目文件已损坏')
+  await expect(Project.downgrade(dir, 11)).rejects.toThrow('项目文件已损坏')
+  expect(await readFile(file, 'utf8')).toBe(before)
+  expect(existsSync(join(dir, 'project.v9.json'))).toBe(false)
+})
+
+it('backs up the original experimental number before opening a cut and preserves the new file on re-open', async () => {
+  const { id, ...empty } = emptyCut('cut-1')
+  const key = `cut/episode-1/${id}`
+  const direction = '  黄昏，推进  '
+  const params = { ...empty, created: 1, direction, memory: [{ key: '灯塔', value: '白色' }] }
+  const record = { id: key, type: 'cut', position: { x: 0, y: 0 }, params }
+  const dir = await project(join(folder, 'Old'))
+  const file = join(dir, 'project.json')
+  const before = { version: 10, name: '海边', document: { nodes: { [key]: record }, edges: {} } }
+  await writeFile(file, JSON.stringify(before))
+  await Project.open(dir, '海边', '1.2.3')
+  expect(await readFile(join(dir, 'project.v10.json'), 'utf8')).toBe(JSON.stringify(before))
+  const current = await readFile(file, 'utf8')
+  expect(JSON.parse(current)).toEqual({ ...before, version: 12, app: '1.2.3' })
+  const reopened = await Project.open(dir, '海边', '2.0.0')
+  expect(readFilm(reopened.document.nodes).film.episodes[0]?.cuts[0]).toMatchObject({ direction, memory: params.memory })
+  expect(await readFile(file, 'utf8')).toBe(current)
+})
+
 it('reports what a lossy down step drops and touches no project until forced', async () => {
   const video: NodeRecord = {
     ...picture(2, 1),

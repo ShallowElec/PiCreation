@@ -1,4 +1,5 @@
 import { equal } from '@picreation/core'
+import { protectedChange } from './finish'
 import {
   audioTracks,
   detached,
@@ -340,8 +341,13 @@ export function cutProblems(cut: PlayedCut): CutProblem[] {
   ]
 }
 
-/** The first track locked in `before` on which `after` holds something else, or the same at another time. */
+/** A protected picture blocks the same edits as a locked picture track, including ripples from earlier shots. */
 export function changedLock(before: Cut, after: Cut): Track | undefined {
+  return protectedChange(before, after) ? 'picture' : changedTrack(before, after)
+}
+
+/** The first track locked in `before` on which `after` holds something else, or the same at another time. */
+function changedTrack(before: Cut, after: Cut): Track | undefined {
   if (!before.locked.length) return
   const [was, now] = [before, after].map((cut) => {
     const { clips, sounds, captions } = laidOut(cut)
@@ -352,8 +358,15 @@ export function changedLock(before: Cut, after: Cut): Track | undefined {
       soundId: 'soundId' in drawn && drawn.soundId !== undefined,
       out: !played,
     }))
-    return (track: Track) =>
-      track === 'picture' ? [...clips.values()] : shown.filter((item) => ('track' in item ? item.track : 'captions') === track)
+    return (track: Track) => {
+      if (track === 'picture') return [[...clips.values()], cut.overlays ?? [], cut.adjustments ?? []]
+      const visible = shown.filter((item) => ('track' in item ? item.track : 'captions') === track)
+      if (track === 'captions') {
+        const hidden = cut.captions.filter((caption) => !captions.has(caption.id))
+        return [visible, hidden, cut.captionStyle, cut.captionHeight, cut.captionSize]
+      }
+      return [visible, cut.sounds.filter((sound) => sound.track === track && !sounds.has(sound.id))]
+    }
   })
   return before.locked.find((track) => !equal(was!(track), now!(track)))
 }
