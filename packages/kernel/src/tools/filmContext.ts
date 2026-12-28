@@ -101,13 +101,11 @@ export function filmAt(ctx: ToolContext, options: FilmToolsOptions, args: Select
   const page = view()
   const where = args.cut ? filmPlace(args.cut) : null
   const selected = args.episode ?? where?.episode
-  const film = openFilm(records, {
-    episode: selected ?? page.episode,
-    cuts: where?.episode && where.item ? { ...page.cuts, [where.episode]: where.item } : page.cuts,
-  })
+  const film = openFilm(records, { episode: selected ?? page.episode, cuts: page.cuts })
   const episode = activeEpisode(film)
-  const cut = activeCut(episode)
-  if ((selected && selected !== episode.id) || (args.cut && args.cut !== filmId('cut', episode.id, cut.id)))
+  // Naming a cut targets just this call. It does not switch the page or the next unnamed edit.
+  const cut = where?.item ? episode.cuts.find((one) => one.id === where.item) : activeCut(episode)
+  if (!cut || (selected && selected !== episode.id) || (args.cut && args.cut !== filmId('cut', episode.id, cut.id)))
     throw new KernelError('not-found', 'That episode or cut is no longer here. Call read_film for the versions in this project.')
   return {
     film,

@@ -160,13 +160,13 @@ function indexOf(ctx: ToolContext, episode: Episode) {
   }
 }
 
-/** Even a single shot can hold more notes than a result takes. Keep each page valid JSON and count offsets in the original. */
-export function scenePage(text: string, rev: number, offset: number) {
+/** Count offsets in the original text. A caller with a view-dependent snapshot can issue its own continuation. */
+export function scenePage(text: string, rev: number, offset: number, cursor?: number) {
   if (!offset && text.length <= MAX_TEXT) return { text, next: undefined }
   if (offset >= text.length) throw new KernelError('invalid', 'The offset is outside this selection. Start again without rev or offset.')
   let end = Math.min(text.length, offset + MAX_TEXT - 128)
   for (;;) {
-    const page = JSON.stringify({ rev, chunk: text.slice(offset, end), ...(end < text.length ? { nextOffset: end } : {}) })
+    const page = JSON.stringify({ rev, chunk: text.slice(offset, end), ...(end < text.length ? { nextOffset: cursor ?? end } : {}) })
     if (page.length <= MAX_TEXT) return { text: page, next: end === text.length ? undefined : end }
     end = offset + Math.floor((end - offset) / 2)
   }

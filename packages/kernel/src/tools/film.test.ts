@@ -32,7 +32,7 @@ async function roughCut(sound: string, changes: Partial<StoredCut> = {}, frames 
     const cut = { ...e.cuts[0]!, clips: [clips[0]!, { ...clips[1]!, excluded: true }], ...changes }
     return replaceEpisode(film, { ...e, story: { ...e.story, script: '船驶出港口。', shots }, cuts: [cut] })
   })
-  return { call, readCut: async (args = {}) => JSON.parse((await call('read_film', args)).text) }
+  return { call, session, readCut: async (args = {}) => JSON.parse((await call('read_film', args)).text) }
 }
 
 it('offers optional shot subtitles on the named copy without changing the open cut', async () => {
@@ -243,6 +243,19 @@ it('distinguishes two first cuts and refuses to send an edit to a different epis
   expect([await of(first.cut), await of(other.cut)]).toEqual(['剪辑 1', '落日'])
 })
 
+it('marks the cut an unnamed edit will change even when inspecting a different version', async () => {
+  const { call } = await filmTools()
+  const { cut: original } = JSON.parse((await call('read_film')).text)
+  const { cut: copy } = JSON.parse((await call('edit_cut', { copy: '试映' })).text)
+  const named = JSON.parse((await call('read_film', { cut: copy })).text)
+  expect(named.timeline).toMatchObject({ id: copy, name: '试映' })
+  expect(named.versions.cuts).toMatchObject([
+    { id: original, open: true },
+    { id: copy, open: false },
+  ])
+  expect(JSON.parse((await call('edit_cut', editCut)).text)).toMatchObject({ cut: original, name: '落日' })
+})
+
 it('requires another look when an episode was named but the person changed that episode’s open cut', async () => {
   const { call, views, session } = await filmTools()
   const { episode } = JSON.parse((await call('read_film')).text)
@@ -288,6 +301,48 @@ it('never assembles a page of a different selection even if no document write oc
     film: { episode: 'two', cuts: {} },
   })
   expect(await call('read_film', next)).toMatchObject({ isError: true, text: expect.stringContaining('read_film') })
+})
+
+it('does not issue an unusable continuation if the project changes during a media check', async () => {
+  const { session, call } = await roughCut('船长：靠岸了。')
+  const setScript = (script: string) => person(session, (film, e) => replaceEpisode(film, { ...e, story: { ...e.story, script } }))
+  setScript('海风'.repeat(MAX_TEXT))
+  const peek = session.project.peekAsset.bind(session.project)
+  vi.spyOn(session.project, 'peekAsset').mockImplementationOnce((asset) => {
+    setScript('已改稿')
+    return peek(asset)
+  })
+  const args = { full: true, parts: ['script'] }
+  expect(await call('read_film', args)).toMatchObject({ isError: true, text: expect.stringContaining('read_film') })
+  expect(JSON.parse((await call('read_film', args)).text).script.text).toBe('已改稿')
+})
+
+it('rejects a continuation if switching cuts changed the open flags in a named version list', async () => {
+  const { call, session, views } = await filmTools()
+  const { cut } = JSON.parse((await call('edit_cut', { copy: '副本' })).text)
+  person(session, (film, e) => replaceEpisode(film, { ...e, story: { ...e.story, script: '潮声'.repeat(MAX_TEXT) } }))
+  const args = { cut, parts: ['script', 'versions'], full: true }
+  const current = read(session)
+  const switchTo = (index: number) =>
+    views.report('owner', {
+      focused: true,
+      viewport: { x: 0, y: 0, width: 1, height: 1, zoom: 1 },
+      selection: [],
+      film: { episode: current.id, cuts: { [current.id]: current.cuts[index]!.id } },
+    })
+  const first = async () => {
+    const { rev, nextOffset: offset } = JSON.parse((await call('read_film', args)).text)
+    expect(offset).toBeGreaterThan(0)
+    return { ...args, rev, offset }
+  }
+  const stale = { isError: true, text: expect.stringContaining('read_film') }
+  const original = await first()
+  switchTo(1)
+  const copy = await first()
+  expect(await call('read_film', original)).toMatchObject(stale)
+  expect(JSON.parse((await call('read_film', copy)).text).chunk).toContain('潮声')
+  switchTo(0)
+  expect(await call('read_film', copy)).toMatchObject(stale)
 })
 
 it('reports the visible interval of a shortened voice and its linked caption, alongside their stored timing', async () => {

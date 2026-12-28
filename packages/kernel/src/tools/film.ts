@@ -30,12 +30,12 @@ const request = z.strictObject({
   offset: z.int().positive().optional(),
 })
 
-/** Jobs and files can change without advancing rev. Never splice a new assessment into the middle of an earlier page. */
+/** Jobs and the open cut can change without advancing rev. Equal text offsets need not refer to the same snapshot. */
 interface FilmPage {
-  offsets: Set<number>
+  offsets: Map<number, { start: number; next?: number }>
   acceptance: FilmAssessment & { job?: string }
 }
-const pages = new WeakMap<Handles, { rev: number; selections: Map<string, FilmPage> }>()
+const pages = new WeakMap<Handles, { rev: number; last: number; selections: Map<string, FilmPage> }>()
 
 async function acceptance(ctx: ToolContext, { episode, cut, offering }: FilmAt): Promise<FilmPage['acceptance']> {
   const { session, filmGoal } = ctx
@@ -52,11 +52,12 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
   const parts = requested ?? PARTS
   const { handles } = ctx
   const canEdit = ctx.canSuggestEdits && ctx.principal?.scopes.includes('edit')
-  const selection = JSON.stringify([episode.id, cut.id, full, parts, ctx.filmGoal, canEdit])
-  const prior = pages.get(handles)
-  const selections = prior?.rev === at.rev ? prior.selections : undefined
-  const page = selections?.get(selection)
-  if ((offset === undefined) !== (rev === undefined) || (offset !== undefined && (rev !== at.rev || !page?.offsets.has(offset))))
+  const versions = parts.includes('versions')
+  const selection = JSON.stringify([episode.id, cut.id, full, parts, ctx.filmGoal, canEdit, versions && episode.activeCut])
+  const saved = pages.get(handles)
+  const page = saved?.rev === at.rev ? saved.selections.get(selection) : undefined
+  const cursor = offset === undefined ? undefined : page?.offsets.get(offset)
+  if ((offset === undefined) !== (rev === undefined) || (offset !== undefined && (rev !== at.rev || !cursor)))
     throw new KernelError('conflict', 'Call read_film again without rev or offset. Continue with that rev and its nextOffset together.')
   const status = offset === undefined ? await acceptance(ctx, at) : page!.acceptance
   const seen = new Set<string>()
@@ -218,9 +219,9 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
         }),
     }
   }
-  if (parts.includes('versions')) {
+  if (versions) {
     answer['versions'] = {
-      cuts: episode.cuts.map(({ id, name }) => ({ id: handles.of('c', cutId(id)), name, open: id === cut.id })),
+      cuts: episode.cuts.map(({ id, name }) => ({ id: handles.of('c', cutId(id)), name, open: id === episode.activeCut })),
       scripts: episode.history.map(({ id, name, created, story }) => ({
         id: version(id),
         name,
@@ -247,12 +248,20 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
         'materials lists only items in the film’s media bin. Shot results don’t need to be in your personal library. ' +
         'See shots[].versions for all results and timeline.clips[].source for clip sources (read_film parts: ["shots", "cut"], full: true).'
   }
-  const { text, next } = scenePage(JSON.stringify(answer), at.rev, offset ?? 0)
+  // Allocate only after acceptance has resolved: two first pages can be in flight at once.
+  const prior = pages.get(handles)
+  const nextOffset = cursor?.next ?? (prior?.last ?? 0) + 1
+  const { text, next } = scenePage(JSON.stringify(answer), at.rev, cursor?.start ?? 0, nextOffset)
   if (next !== undefined) {
-    const all = selections ?? new Map<string, FilmPage>()
-    const offsets = offset === undefined ? new Set<number>() : page!.offsets
-    all.set(selection, { acceptance: status, offsets: offsets.add(next) })
-    if (!selections) pages.set(handles, { rev: at.rev, selections: all })
+    if (ctx.session.bus.rev !== at.rev) throw new KernelError('conflict', 'Project changed. Retry read_film without rev or offset.')
+    if (cursor?.next) return { text }
+    const book = prior?.rev === at.rev ? prior : { rev: at.rev, last: 0, selections: new Map<string, FilmPage>() }
+    const snapshot: FilmPage = cursor ? page! : { acceptance: status, offsets: new Map() }
+    if (cursor) cursor.next = nextOffset
+    else book.selections.set(selection, snapshot)
+    snapshot.offsets.set(nextOffset, { start: next })
+    book.last = nextOffset
+    if (book !== prior) pages.set(handles, book)
   } else {
     const script = parts.includes('script')
     const shots = parts.includes('shots')
@@ -275,7 +284,7 @@ export function registerFilmTools(registry: ToolRegistry, options: FilmToolsOpti
     name: 'read_film',
     title: '查看影片',
     description:
-      'Read the open episode and cut, or name their handles. JSON includes acceptance (ready pictures, delivery gaps, next step and job for wait_for_run), script, shots and generation cards, settings, timeline in frames, versions and media. Use full for complete records. edit_studio takes a/m media handles, h shot fields and b setting text or references. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
+      'Read the open episode and cut, or name their handles. Reading a cut does not switch it: versions.cuts[].open marks the default for that episode. Pass cut again to edit a copy. JSON includes acceptance (ready pictures, delivery gaps, next step and job for wait_for_run), script, shots and generation cards, settings, timeline in frames, versions and media. Use full for complete records. edit_studio takes a/m media handles, h shot fields and b setting text or references. For a chunk, repeat the same request with rev and offset=nextOffset and join chunks as JSON. Call again after a conflicting edit.',
     effect: 'read',
     source: 'builtin',
     does: [],
