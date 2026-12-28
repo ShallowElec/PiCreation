@@ -123,7 +123,7 @@ export function editEvents(cut: PlayedCut, episode: Episode): EditEvent[] {
       item,
       pivot,
       speed || '运动关键帧',
-      frames.filter((n) => n >= start && n <= last),
+      clip?.retime?.freeze && !keys.size ? [] : frames.filter((n) => n >= start && n <= last),
       layer === 'main' ? [] : under(item),
       [layer],
     )
@@ -280,7 +280,7 @@ export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, ran
     outgoing = false,
     planned = false
   let moving = clip.source?.kind === 'video' && !clip.retime?.freeze
-  const candidates: { frame: number; priority: number; span: number }[] = []
+  const candidates: { event: EditEvent; frame: number; priority: number; span: number }[] = []
   for (const event of events) {
     if (event.kind === 'cut' || event.kind === 'transition') {
       if (event.item === clip.id && event.frame > range.start) incoming = true
@@ -290,7 +290,7 @@ export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, ran
         if (limit >= 3 && ((event.item === clip.id && event.end >= end) || (event.related[0] === clip.id && event.start <= start))) {
           moving = true
           planned = true
-          candidates.push({ frame: Math.floor((start + end) / 2), priority: 1, span: end - start })
+          candidates.push({ event, frame: Math.floor((start + end) / 2), priority: 1, span: end - start })
         } else {
           if (event.item === clip.id) first = Math.min(last, Math.max(first, event.end))
           if (event.related[0] === clip.id) last = Math.max(first, Math.min(last, event.start - 1))
@@ -304,13 +304,14 @@ export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, ran
       continue
     }
     planned = true
+    if (event.kind === 'motion' && event.item === clip.id && clip.retime?.freeze && event.frames.length === 1) continue
     if (event.kind === 'motion' || event.kind === 'overlay') moving = true
     const priority = priorities[event.kind]
     const span = event.end - event.start
-    if (event.frame >= start && event.frame < end) candidates.push({ frame: event.frame, priority, span })
+    if (event.frame >= start && event.frame < end) candidates.push({ event, frame: event.frame, priority, span })
     for (const frame of event.frames) {
       if (frame !== event.frame && frame >= start && frame < end && frame >= event.start && frame < event.end)
-        candidates.push({ frame, priority: 6 + priority, span })
+        candidates.push({ event, frame, priority: 6 + priority, span })
     }
   }
   candidates.sort((a, b) => a.priority - b.priority || a.span - b.span || a.frame - b.frame)
@@ -319,11 +320,13 @@ export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, ran
     selected.add(first)
     selected.add(last)
   }
-  for (const { frame } of candidates) {
-    if (frame < first || frame > last) continue
+  // A still needs no extra handles, but later cues can change what is on screen.
+  const seen = moving ? undefined : new Set<EditEvent>()
+  for (const { event, frame } of candidates) {
     if (selected.size >= limit) break
+    if (frame < first || frame > last || seen?.has(event)) continue
     selected.add(frame)
-    if (!moving) break
+    seen?.add(event)
   }
   if (!selected.size) selected.add(outgoing && !incoming ? last : first)
   // Imported moving footage without an interior cue still needs a pose between the two handles.

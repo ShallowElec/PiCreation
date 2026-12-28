@@ -150,6 +150,21 @@ it('pins short overlays, titles and markers, while a featureless imported clip a
   expect(eventSamples([], { ...clip, retime: { freeze: true } }, { start: 8, end: 24 }, 3)).toEqual([8])
 })
 
+it.each(['image', 'freeze'])('samples distinct caption events over a static %s without repeating the background', (kind) => {
+  const base = picture('still', 100)
+  const played = cut([kind === 'image' ? { ...base, source: { ...base.source!, kind: 'image' } } : { ...base, retime: { freeze: true } }], {
+    captions: [
+      { id: 'first', start: 10, frames: 1, text: '一' },
+      { id: 'next', start: 70, frames: 1, text: '二' },
+    ],
+  })
+  const events = editEvents(played, episode)
+  const clip = played.clips[0]!
+  expect(eventSamples(events, clip, { start: 0, end: 100 }, 3)).toEqual([10, 70])
+  expect(eventSamples(events, clip, { start: 0, end: 100 }, 1)).toEqual([10])
+  expect(eventSamples(events, clip, { start: 11, end: 71 }, 3)).toEqual([70])
+})
+
 it('keeps long keyed motion bounded and does not invent poses or sounds beyond the programme', () => {
   const played = cut(
     [picture('external', 3000, { keyframes: Array.from({ length: 3000 }, (_, frame) => ({ frame, scale: (frame % 2) + 1 })) })],
