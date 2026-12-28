@@ -14,7 +14,7 @@ import type {
   PluginContext,
 } from '@picreation/plugin-api'
 import { captionProblem, captionVideo } from './audioCaptions.ts'
-import { audioProblem, generateAudio, upgrade } from './audioRun.ts'
+import { audioProblem, generateAudio, upgrade, voiceField, voices } from './audioRun.ts'
 import { checkSamRuntime, samChoices, samModel, samProblem, samSetup, samUpgrade } from './audioSam.ts'
 import { inspectRecording, separateAudio } from './audioSeparate.ts'
 import { checkSpeech, generateSpeech, speechModels, speechProblem } from './audioSpeech.ts'
@@ -309,7 +309,8 @@ export class AudioBackend implements Backend {
           file: entry.path,
           ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
           tiers: ['standard'],
-          takes: [],
+          takes: spec.task === 'text-to-speech' ? ['prompt', 'seed'] : [],
+          ...(spec.task === 'text-to-speech' && { fields: [voiceField(voices[spec.id])] }),
         })
       }
     }

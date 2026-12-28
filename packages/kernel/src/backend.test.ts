@@ -90,6 +90,31 @@ const job = (inputs: Input[], overrides: Partial<Recipe> = {}): Job => ({ node: 
 const files = (asset: string) => `/project/assets/${asset}`
 
 describe('requestFor', () => {
+  it('never turns a queued sound into more expensive speech when its model stops offering sound effects', async () => {
+    const sound = job([], { output: 'audio', prompt: '风声', duration: 4, tier: 'standard', count: 1 })
+    const platform = (amount: number, uses: Record<string, { operation: string }>) =>
+      createProvider({
+        schemaVersion: 1,
+        id: 'sound',
+        baseUrl: 'https://sound.example/v1',
+        auth: { header: 'authorization', value: 'Key {{credentials.apiKey}}' },
+        currency: 'CNY',
+        models: [{ id: 'm', name: 'Sound', uses, price: [{ amount }] }],
+        operations: { make: { submit: { url: '/make' }, outputs: { list: 'audio', url: 'url' } } },
+      })
+    const speech = { 'text-to-speech': { operation: 'make' } }
+    const before = platform(1, { ...speech, 'text-to-audio': { operation: 'make' } })
+    const quoted = requestFor(sound, 0, before.catalog(), files, '/tmp/run')
+    expect(quoted.task).toBeUndefined()
+    expect(quoted.duration).toBe(4)
+    expect(await before.check!(quoted, {})).toMatchObject({ ok: true, cost: { amount: 1, currency: 'CNY' } })
+
+    const after = platform(3, speech)
+    const queued = requestFor(sound, 0, after.catalog(), files, '/tmp/run')
+    expect(await after.check!(queued, {})).toMatchObject({ ok: false })
+    expect(await after.check!({ ...queued, task: 'text-to-speech' }, {})).toMatchObject({ ok: true, cost: { amount: 3, currency: 'CNY' } })
+  })
+
   it('gives each input picture to the backend as a file, in the place its role says', () => {
     const r = requestFor(
       job([input('init', 'a.png'), input('reference', 'b.png'), input('control', 'c.png')]),

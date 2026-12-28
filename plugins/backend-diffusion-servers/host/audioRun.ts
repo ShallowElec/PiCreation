@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { CancelSignal, GenerateRequest, Made, RunError } from '@picreation/plugin-api'
+import type { CancelSignal, GenerateRequest, Made, ModelField, RunError } from '@picreation/plugin-api'
 import type { AudioCheck, AudioId, AudioRun, StudioAudio } from './audioTypes.ts'
 import { AUDIO_VERSION } from './release.ts'
 import { wavDuration } from './wav.ts'
@@ -24,6 +24,16 @@ const kokoro = new Set(
    zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang`.split(/\s+/),
 )
 const qwen = new Set(['aiden', 'dylan', 'eric', 'ono_anna', 'ryan', 'serena', 'sohee', 'uncle_fu', 'vivian'])
+export const voices = { kokoro, 'qwen3-tts': qwen }
+
+export function voiceField(presets: ReadonlySet<string>): ModelField {
+  const options = [{ value: 'auto', title: '自动' }]
+  for (const value of presets) {
+    if (value !== 'auto') options.push({ value, title: value })
+  }
+  return { id: 'voice', title: '音色', field: { type: 'choice', title: '音色', default: 'auto', options } }
+}
+
 const needMedia = (id: AudioId) => (id === 'controlfoley' ? '生成音效需要一个视频' : '请选择一个音频或带原声的视频')
 const tooShort = 'ControlFoley 至少需要 0.64 秒的视频画面'
 
@@ -35,8 +45,7 @@ export function audioProblem(id: AudioId, r: GenerateRequest): string | undefine
   if (id === 'kokoro' || id === 'qwen3-tts') {
     if (r.media?.length) return '配音只接收文字和预设音色，不支持参考音频'
     const voice = r.params?.voice
-    const presets = id === 'kokoro' ? kokoro : qwen
-    if (voice !== undefined && voice !== 'auto' && (typeof voice !== 'string' || !presets.has(voice.toLowerCase())))
+    if (voice !== undefined && voice !== 'auto' && (typeof voice !== 'string' || !voices[id].has(voice.toLowerCase())))
       return '当前配音模型没有这个预设音色，请选择自动或更换音色'
   } else {
     if (r.media && (r.media.length !== 1 || !r.media[0]?.trim() || r.media[0].includes('\0'))) return needMedia(id)
