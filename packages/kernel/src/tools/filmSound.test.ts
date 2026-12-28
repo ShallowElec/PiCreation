@@ -114,6 +114,94 @@ it('identifies the words and frame ranges added from the script so a revision ca
   expect(play().captions.map(({ text }) => text)).toEqual(['白鹭归来', '站稳', '风小了'])
 })
 
+it('reports only the final visible correction to a repeated line on a reordered copy', async () => {
+  const { call } = await filmTools()
+  await call('read_film')
+  const shots = [1, 2, 3, 4].map((number) => ({ op: 'add', number, seconds: 2, action: '等船', sound: '南川：等一下' }))
+  await call('edit_shots', { operations: shots })
+  await call(tool, { operations: [{ op: 'script' }] })
+  const copy = await call('edit_cut', {
+    copy: '换序版',
+    operations: [
+      { op: 'move', item: 'i1', to: 1 },
+      { op: 'exclude', item: 'i3', excluded: true },
+    ],
+  })
+  const result = await call(tool, {
+    cut: JSON.parse(copy.text).cut,
+    operations: [
+      { op: 'write', item: 'i5', text: '等一等' },
+      { op: 'write', item: 'i5', text: '再等一下 https://example.test/?v=1' },
+      { op: 'trim', item: 'i5', start: 72 },
+      { op: 'write', item: 'i7', text: '原地等' },
+    ],
+  })
+  const { cut, captions, notes } = JSON.parse(result.text)
+  expect(cut).toBe('c2')
+  expect(captions).toEqual(['i5', 'i6', 'i7', 'i8'])
+  expect(notes).toEqual(['已修改字幕（帧） i5 [72,96) "再等一下 https://example.test/?…"'])
+})
+
+it.each([
+  { start: 132, notes: ['已修改字幕（帧） i2 [132,144)（超出画面） "看海"'] },
+  { start: 144, notes: [] },
+])('reports just the visible part of a correction moved to frame $start', async ({ start, notes }) => {
+  const { edit } = await editing()
+  await edit([caption])
+  const result = await edit([
+    { op: 'write', item: 'i2', text: '看海' },
+    { op: 'move', item: 'i2', start },
+  ])
+  expect(JSON.parse(result.text).notes).toEqual(notes)
+})
+
+it.each([
+  { oversized: 'text', text: '海'.repeat(MAX_TEXT) },
+  { oversized: 'escaped receipt', text: '"'.repeat(8000) },
+])('keeps script notes intact when a correction has oversized $oversized', async ({ text }) => {
+  const { edit } = await editing()
+  await edit([caption, { ...caption, start: 24 }])
+  const result = await edit([{ op: 'write', item: 'i2', text: '看海' }, { op: 'write', item: 'i3', text }, { op: 'script' }])
+  expect(JSON.parse(result.text).notes).toEqual(['剧本字幕（帧） i4 [0,72) "站稳"', '剧本字幕（帧） i5 [72,144) "风停了"'])
+})
+
+it.each([
+  { after: 'replacement', operations: [{ op: 'import', mode: 'replace', text: cue }] },
+  {
+    after: 'removal',
+    operations: [
+      { op: 'remove', item: 'i2' },
+      { op: 'import', text: cue },
+    ],
+  },
+])('does not report a correction when an imported line reuses its ID after $after', async ({ operations }) => {
+  const { edit } = await editing()
+  await edit([{ op: 'import', text: cue }])
+  const result = await edit([{ op: 'write', item: 'i2', text: '看海' }, ...operations])
+  expect(JSON.parse(result.text).notes).toEqual(['导入 1 条，跳过 0 条'])
+})
+
+it('forgets just the correction deleted with a sound when a new transcript reuses its ID', async () => {
+  const { edit } = await editing()
+  const duplicate = { op: 'duplicate', item: 'i2' }
+  const fromCopy = { op: 'fromTranscript', item: 'i3' }
+  await edit([voice])
+  await edit([duplicate])
+  await edit([fromCopy, { op: 'fromTranscript', item: 'i2' }])
+  const result = await edit([
+    { op: 'write', item: 'i4', text: '下石阶' },
+    { op: 'write', item: 'i5', text: '走小径' },
+    { op: 'trim', item: 'i4', frames: 24 },
+    { op: 'trim', item: 'i3', start: 84 },
+    { op: 'remove', item: 'i3' },
+    duplicate,
+    fromCopy,
+  ])
+  const { captions, notes } = JSON.parse(result.text)
+  expect(captions).toEqual(['i5', 'i4'])
+  expect(notes).toEqual(['已修改字幕（帧） i5 [12,60) "走小径"'])
+})
+
 it('returns the first script line when the complete receipt exactly fills the text limit', async () => {
   const script = [{ op: 'script' }]
   // Fix the shot length so adding dialogue cannot also add digits to its end frame.

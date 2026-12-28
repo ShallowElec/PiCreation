@@ -403,12 +403,16 @@ function captionTrimNote(was: Layout, now: Layout, edits: Operation[], version: 
   return `${note}。如需对齐，可用 edit_captions_and_sound ${args}`
 }
 
+function frameRange(id: string, start: number, end: number, overflow: boolean) {
+  return `${id} [${start},${end})${overflow ? '（超出画面）' : ''}`
+}
+
 function captionMoveNote(was: Layout, now: Layout, frames: number, item: ItemHandle, room: number) {
   // Return null for the read_film hint before sorting if even the shortest possible intervals cannot fit.
   const maxRanges = Math.floor(room / 'i1 [0,1)'.length)
   const range = (one: Pick<PlayedCaption, 'id' | 'start' | 'frames'>) => {
     const end = endOf(one)
-    return `${item(one)} [${one.start},${end})${end > frames ? '（超出画面）' : ''}`
+    return frameRange(item(one), one.start, end, end > frames)
   }
   const clips: string[] = []
   let last = -1
@@ -435,7 +439,7 @@ function captionMoveNote(was: Layout, now: Layout, frames: number, item: ItemHan
   if (!hasCaptions) return
   lines.sort((a, b) => a.start - b.start)
   const captions = lines.length ? `字幕 ${lines.map(range).join('、')}` : '当前可见字幕帧区间未变'
-  return `调序后需核对的帧区间：片段 ${clips.join('、')}；${captions}`
+  return `captions 只列字幕编号，以下帧区间按播放顺序排列：片段 ${clips.join('、')}；${captions}`
 }
 
 type Apply<T> = (work: TimelineEdit, op: T) => Cut | Promise<Cut>
@@ -474,7 +478,7 @@ async function saveBatch<T extends Operation>(
     },
   }
   work.check()
-  let scripted: Set<string> | undefined
+  let captionNotes: Map<string, 'script' | 'write'> | undefined
   for (const [i, operation] of operations.entries()) {
     try {
       const pending = apply(work, operation)
@@ -482,9 +486,22 @@ async function saveBatch<T extends Operation>(
       const locked = changedLock(work.cut, next)
       if (locked) throw new Error(lockText(locked))
       if (operation.op === 'script') {
-        scripted ??= new Set()
-        for (let j = work.cut.captions.length; j < next.captions.length; j++) scripted.add(next.captions[j]!.id)
+        captionNotes ??= new Map()
+        for (let j = work.cut.captions.length; j < next.captions.length; j++) captionNotes.set(next.captions[j]!.id, 'script')
+      } else if (operation.op === 'write') {
+        captionNotes ??= new Map()
+        captionNotes.set(operation.item, 'write')
       }
+      // Removing a sound can also delete hidden captions. Later cues can reuse their IDs.
+      if (operation.op === 'remove' && captionNotes?.size) {
+        if (next.sounds.length === work.cut.sounds.length) captionNotes.delete(operation.item)
+        else if (next.captions.length < work.cut.captions.length) {
+          const kept = new Set<string>()
+          for (const { id } of next.captions) kept.add(id)
+          for (const id of captionNotes.keys()) if (!kept.has(id)) captionNotes.delete(id)
+        }
+      }
+      if (operation.op === 'import' && operation.mode === 'replace') captionNotes = undefined
       work.cut = next
     } catch (error) {
       editFailure(error, i, operation.op)
@@ -544,17 +561,33 @@ async function saveBatch<T extends Operation>(
     }
     return { text: notes.length ? JSON.stringify(receipt) : base }
   }
-  if (!scripted) return { text: base }
+  if (!captionNotes?.size) return { text: base }
 
-  // Only report lines that survived the batch, at their final positions. A later import can replace them.
-  for (const { drawn } of laidOut(cut).captions.values()) {
-    if (!scripted.has(drawn.id)) continue
-    const { start, frames, text } = drawn
-    if (text.length > room) return { text: base }
-    const note = `剧本字幕（帧） ${item(drawn)} [${start},${start + frames}) ${JSON.stringify(withoutSecrets(text))}`
-    if (!addNote(note)) return { text: base }
+  // Keep the script receipt intact even when the corrections do not fit.
+  const { captions } = laidOut(cut)
+  for (const source of ['script', 'write'] as const) {
+    const script = source === 'script'
+    if (!script && cut.muted.includes('captions')) continue
+    const label = script ? '剧本字幕' : '已修改字幕'
+    const keep = notes.length
+    const available = room
+    for (const [id, origin] of captionNotes) {
+      if (origin !== source) continue
+      const laid = captions.get(id)
+      const line = script ? laid?.drawn : laid?.played
+      if (!line) continue
+      const end = endOf(line)
+      const until = script ? end : Math.min(end, receipt.frames)
+      if (until <= line.start) continue
+      const range = frameRange(item(line), line.start, until, until < end)
+      if (line.text.length > room || !addNote(`${label}（帧） ${range} ${JSON.stringify(withoutSecrets(line.text))}`)) {
+        notes.length = keep
+        room = available
+        break
+      }
+    }
   }
-  return { text: JSON.stringify(receipt) }
+  return { text: notes.length ? JSON.stringify(receipt) : base }
 }
 
 /** Bind the gate and the edit to the same version, even if another page becomes active during the FFmpeg check. */
@@ -577,7 +610,7 @@ function register<T extends Operation>(
     effect: 'edit',
     source: 'builtin',
     does: name === 'edit_cut' ? ['film.save'] : ['film.save', 'transcribeFilmSound'],
-    description: `${description} One atomic batch on the open (or named) cut. Times are frames, starting at zero. Use read_film for handles. Sources: asset a, material m or card p. To edit a copy, set copy to its new name and pass the returned cut in later calls.`,
+    description: `${description} One atomic batch on the open (or named) cut. Times are frames, starting at zero. Returned captions are IDs only; use read_film for handles and playback order. Sources: asset a, material m or card p. To edit a copy, set copy to its new name and pass the returned cut in later calls.`,
     input,
     piece({ operations }) {
       for (const edit of operations ?? []) {

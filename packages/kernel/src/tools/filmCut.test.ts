@@ -211,6 +211,7 @@ it('reports changed picture and caption intervals in playback order without reor
   expect(clips).toEqual(['i1', 'i3', 'i2', 'i4'])
   expect(captions).toEqual(['i5', 'i6', 'i7', 'i8'])
   const note = notes.join('\n')
+  expect(note).toMatch(/captions.*播放顺序/u)
   expect(note).toMatch(/片段 i3 \[24,96\).*i2 \[96,144\)/u)
   expect(note).toMatch(/字幕 i7 \[24,96\).*i6 \[96,144\)/u)
   expect(note).not.toMatch(/i[1458]\b|棵树/u)
