@@ -11,7 +11,8 @@ const length = frame.positive()
 /** Frames to either side of something. */
 const offset = z.int().min(-10_000_000).max(10_000_000)
 const gain = z.number().min(0).max(4)
-const speed = z.number().min(0.1).max(8)
+const maxSpeed = 8
+const speed = z.number().min(0.1).max(maxSpeed)
 const { asset, duration, fps, poster, width, height } = mediaAssetSchema.shape
 
 /** A source plays by asset even if its card is gone. A clip's timing and framing belong to the clip alone. */
@@ -464,32 +465,43 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
       const at = position(voice, drawn.start)
       let closest = Infinity
       let index = -1
+      let intact = false
       for (const [i, other] of previous.entries()) {
         const sound = other.voice!
         if (sound.track !== voice.track || sound.source.asset !== voice.source.asset) continue
-        // The two cuts must meet in the same words, allowing a frame of rounding at either rate.
-        if (Math.abs(other.last * of - first * other.of) > Math.max(other.of, of)) continue
-        if (!first || other.last === other.of) {
-          // A fast retime can round one hidden end away. Compare the original phrase in source frames instead of
-          // inventing a word frame that would grow when slowed down. Never join two complete repetitions.
-          if ((!first && other.last === other.of) || index >= 0) continue
-          if (!sounds.get(sound.id)!.item.cutEnd || voice.start !== drawn.start || endOf(sound) !== drawn.start) continue
-          const tolerance = Math.ceil(Math.max(sound.speed, voice.speed) / 2)
-          if (Math.abs(position(sound, other.origin) - position(voice, part.origin)) > tolerance) continue
-          if (Math.abs(position(sound, other.origin + other.of) - position(voice, part.origin + of)) > tolerance) continue
-          index = i
-          continue
-        }
+        if (!first && other.last === other.of) continue
+        const meets = Math.abs(other.last * of - first * other.of) <= Math.max(other.of, of)
         const distance = Math.abs(position(sound, drawn.start) - at)
-        if (distance >= closest || distance > Math.ceil(sound.speed / 2)) continue
-        closest = distance
+        const complementary = first > 0 && other.last < other.of && meets && distance <= Math.ceil(sound.speed / 2)
+        if (!complementary) {
+          // Retiming can round away a hidden end. Compare both ends of the original phrase across an actual sound cut.
+          // Each end can round by half a frame at its own speed. An earlier speed is unknown once restored.
+          if (!sounds.get(sound.id)!.item.cutEnd || voice.start !== drawn.start || endOf(sound) !== drawn.start) continue
+          const tolerance = Math.ceil(Math.max(maxSpeed, sound.speed + voice.speed) / 2)
+          if (distance > tolerance) continue
+          const leftStart = position(sound, other.origin)
+          const rightStart = position(voice, part.origin)
+          if (Math.abs(leftStart - rightStart) > tolerance) continue
+          const leftEnd = position(sound, other.origin + other.of)
+          const rightEnd = position(voice, part.origin + of)
+          // Neighbouring short replies can be within tolerance without sharing any source words.
+          if (leftEnd <= rightStart || rightEnd <= leftStart || Math.abs(leftEnd - rightEnd) > tolerance) continue
+        }
+        // Prefer two complementary parts over a whole cue ending at the same frame.
+        const score = complementary ? distance : maxSpeed + distance
+        if (score >= closest) continue
+        closest = score
         index = i
-        if (!distance) break
+        intact = meets
+        if (!score) break
       }
       if (index < 0) continue
       const left = previous.splice(index, 1)[0]!
-      left.missingEnd = false
-      part.missingStart = false
+      // One phrase can still need review if the edit cut out some of its words.
+      if (intact) {
+        left.missingEnd = false
+        part.missingStart = false
+      }
       continues ??= new Map()
       continues.set(drawn.id, left.drawn.id)
     }

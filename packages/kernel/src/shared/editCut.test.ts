@@ -832,6 +832,7 @@ describe('an edit of a clip', () => {
   it.each([
     { clip: 'b', at: 10, speed: 2.4, start: 43, frames: 9 },
     { clip: 'b', at: 10, speed: 6, start: 41, frames: 8 },
+    { clip: 'b', at: 15, speed: 4, start: 42, frames: 5 },
     { clip: 'b', at: 15, speed: 6, start: 41, frames: 4 },
     { clip: 'b2', at: 5, speed: 6, start: 44, frames: 4 },
   ])('exports spoken words across a split at $at when $clip plays at $speed times speed', ({ clip, at, speed, start, frames }) => {
@@ -840,13 +841,15 @@ describe('an edit of a clip', () => {
   })
 
   it.each([
-    { clip: 'b', at: 15, frames: 13 },
-    { clip: 'b2', at: 5, frames: 13 },
-  ])('preserves one phrase when restoring the speed of $clip after a split at $at', ({ clip, at, frames }) => {
+    { clip: 'b', at: 15, speed: 6, start: 44, frames: 13 },
+    { clip: 'b2', at: 5, speed: 6, start: 44, frames: 13 },
+    { clip: 'b', at: 15, speed: 4, start: 45, frames: 12 },
+    { clip: 'b', at: 5, speed: 3, start: 44, frames: 13 },
+  ])('preserves one phrase when restoring $clip from $speed after a split at $at', ({ clip, at, speed, start, frames }) => {
     const parts = editCut(scene(), { ...split, at })
-    const fast = editCut(parts, { type: 'setSpeed', clip, speed: 6 })
+    const fast = editCut(parts, { type: 'setSpeed', clip, speed })
     const restored = editCut(fast, { type: 'setSpeed', clip, speed: 1.5 })
-    expect(spokenLines(restored)).toEqual([[44, frames]])
+    expect(spokenLines(restored)).toEqual([[start, frames]])
     expect(playedCut(restored).captions.filter(({ review }) => review)).toEqual([])
   })
 
@@ -860,17 +863,21 @@ describe('an edit of a clip', () => {
     expect(playedCut(changed).captions[0]).toMatchObject({ start: 44, frames: 12, review: true })
   })
 
-  it('exports spoken words separately on adjacent takes detached from consecutive windows of one file', () => {
+  it.each([
+    { frames: 6, trim: 0 },
+    { frames: 4, trim: 2 },
+  ])('keeps neighbouring calls in one recording separate after trimming $trim frames off the reply', ({ frames, trim }) => {
     const actions: EditAction[] = [
       { type: 'detachAudio', clip: 'a', nextId: 'first' },
       { type: 'detachAudio', clip: 'b', nextId: 'second' },
-      { type: 'addCaption', caption: { id: 'words', start: 24, frames: 6, text: '船来了', soundId: 'first' } },
-      { type: 'addCaption', caption: { id: 'reply', start: 30, frames: 6, text: '船来了', soundId: 'second' } },
+      { type: 'addCaption', caption: { id: 'words', start: 30 - frames, frames, text: '船来了', soundId: 'first' } },
+      { type: 'addCaption', caption: { id: 'reply', start: 30, frames, text: '船来了', soundId: 'second' } },
     ]
+    if (trim) actions.push({ type: 'trimSound', sound: 'second', start: 30 + trim }, { type: 'moveSound', sound: 'second', start: 30 })
     for (const lines of linesAcrossSync(actions.reduce(editCut, cut()))) {
       expect(lines).toEqual([
-        [24, 6],
-        [30, 6],
+        [30 - frames, frames],
+        [30, frames - trim],
       ])
     }
   })
