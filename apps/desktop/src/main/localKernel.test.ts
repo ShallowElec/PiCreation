@@ -45,10 +45,16 @@ afterEach(() => void vi.useRealTimers())
  * The kernel with the window on a server, or on 本机 once `back` is called, whose starts go as `start` says; what it was
  * told to do.
  */
-function kernel(reliance: Reliance | Error, start: () => Promise<void> = async () => undefined) {
+function kernel(
+  reliance: Reliance | Error,
+  start: () => Promise<void> = async () => undefined,
+  available: () => Promise<number | undefined> = async () => undefined,
+  mayQuit: () => Promise<boolean> = async () => true,
+) {
   const did: string[] = []
   let onServer = true
-  let quitting = false
+  const quitting = new AbortController()
+  let choose!: (choice: 'retry' | 'quit') => void
   const local = new LocalKernel({
     start: () => {
       did.push('start')
@@ -60,11 +66,28 @@ function kernel(reliance: Reliance | Error, start: () => Promise<void> = async (
       if (reliance instanceof Error) throw reliance
       return reliance
     },
-    gaveUp: async (why) => void did.push(`gave up: ${why}`),
-    quitting: () => quitting,
+    available,
+    askToRestart: async (why, signal, low) => {
+      if (low === undefined) {
+        did.push(`gave up: ${why}`)
+        return 'retry'
+      }
+      did.push('waiting')
+      const answer = Promise.withResolvers<'retry' | 'quit'>()
+      choose = answer.resolve
+      signal.addEventListener('abort', () => {
+        did.push('closed')
+        answer.resolve('retry')
+      })
+      return answer.promise
+    },
+    quit: async (signal) => {
+      if ((await mayQuit()) && !signal.aborted) quitting.abort()
+    },
+    quitting: quitting.signal,
     log: (message) => did.push(message),
   })
-  return { local, did, back: () => (onServer = false), quit: () => (quitting = true) }
+  return { local, did, back: () => (onServer = false), quit: () => quitting.abort(), choose: (choice: 'retry' | 'quit') => choose(choice) }
 }
 
 it.each<[string, Reliance | Error, boolean]>([
@@ -103,10 +126,12 @@ it.each<[string, Reliance | Error, boolean]>([
 })
 
 it('starts the kernel it stopped again before the window comes back to 本机, and only once', async () => {
-  const { local, did, back } = kernel(NOTHING)
+  const available = vi.fn(async () => 0)
+  const { local, did, back } = kernel(NOTHING, undefined, available)
   await local.settle()
   back()
   await Promise.all([local.run(), local.run()])
+  expect(available).not.toHaveBeenCalled()
   expect(did).toEqual(['stop', 'start'])
   expect(local.running).toBe(true)
 })
@@ -120,8 +145,10 @@ it('leaves the kernel running when the window came back to 本机 while it was a
     stop: async () => void did.push('stop'),
     onServer: () => onServer,
     reliance: () => new Promise((resolve) => (answer = resolve)),
-    gaveUp: async () => undefined,
-    quitting: () => false,
+    available: async () => undefined,
+    askToRestart: async () => 'retry',
+    quit: async () => undefined,
+    quitting: new AbortController().signal,
     log: (message) => did.push(message),
   })
   const settling = local.settle()
@@ -173,6 +200,111 @@ it('leaves a kernel that ended by itself down once it is not needed', async () =
   expect(did).toEqual(['stop'])
 })
 
+it('ignores an old exit queued behind a stop and a fresh start', async () => {
+  const { local, did } = kernel(NOTHING)
+  await Promise.all([local.stop(), local.run(), local.ended('旧进程已退出')])
+  expect(did).toEqual(['stop', 'start'])
+})
+
+it('does not declare a replacement ready after quitting while it started', async () => {
+  const starting = Promise.withResolvers<void>()
+  const ready = Promise.withResolvers<void>()
+  const { local, quit } = kernel(NOTHING, () => {
+    starting.resolve()
+    return ready.promise
+  })
+  const restarted = local.ended('已退出')
+  await starting.promise
+  quit()
+  ready.resolve()
+  await expect(restarted).rejects.toThrow()
+  expect(local.running).toBe(false)
+})
+
+it('holds a burst of reconnects through low memory and starts only one replacement once there is room', async () => {
+  vi.useFakeTimers()
+  let room = 768 * 2 ** 20 - 1
+  const { local, did } = kernel(NOTHING, undefined, async () => room)
+  const reconnected = Promise.all([local.ended('SIGKILL'), local.run(), local.run()])
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(did.filter((step) => step === 'waiting' || step === 'start')).toEqual(['waiting'])
+  room++
+  await vi.advanceTimersByTimeAsync(999)
+  expect(did).not.toContain('start')
+  await vi.advanceTimersByTimeAsync(1)
+  await reconnected
+  expect(did.filter((step) => step === 'closed' || step === 'start')).toEqual(['closed', 'start'])
+  expect(vi.getTimerCount()).toBe(0)
+  await local.ended('已退出')
+  await local.ended('已退出')
+  expect(did.some((step) => step.startsWith('gave up'))).toBe(false)
+})
+
+it.each(['retry', 'quit', 'update'])('ends the memory wait on %s without a later automatic start', async (action) => {
+  vi.useFakeTimers()
+  const { local, did, choose, quit } = kernel(NOTHING, undefined, async () => 0)
+  const started = local.ended('SIGKILL').then(
+    () => true,
+    () => false,
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  expect(did).toContain('waiting')
+  if (action === 'retry') choose('retry')
+  if (action === 'quit') quit()
+  if (action === 'update') await local.stop()
+  expect(await started).toBe(action === 'retry')
+  expect(vi.getTimerCount()).toBe(0)
+  expect(did.filter((step) => step === 'start')).toHaveLength(action === 'retry' ? 1 : 0)
+})
+
+it.each([true, false])(
+  'waits for the server page to save after choosing quit even if memory recovers (quit confirmed: %s)',
+  async (confirmed) => {
+    vi.useFakeTimers()
+    let room = 0
+    const saving = Promise.withResolvers<boolean>()
+    const { local, did, choose } = kernel(
+      NOTHING,
+      undefined,
+      async () => room,
+      () => saving.promise,
+    )
+    const restarted = local.ended('SIGKILL').then(
+      () => true,
+      () => false,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    choose('quit')
+    await vi.advanceTimersByTimeAsync(0)
+    room = 2 ** 30
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(did).not.toContain('start')
+    saving.resolve(confirmed)
+    expect(await restarted).toBe(!confirmed)
+    expect(did.filter((step) => step === 'start')).toHaveLength(confirmed ? 0 : 1)
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
+it('checks again after an unsuccessful start and stops waiting when the pressure can no longer be measured', async () => {
+  vi.useFakeTimers()
+  const start = vi.fn().mockRejectedValueOnce(new Error('SIGTERM')).mockResolvedValue(undefined)
+  const room = vi
+    .fn()
+    .mockResolvedValueOnce(2 ** 31)
+    .mockResolvedValueOnce(0)
+    .mockResolvedValue(undefined)
+  const { local, did } = kernel(NOTHING, start, room)
+  const started = local.ended('SIGKILL')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(start).toHaveBeenCalledOnce()
+  expect(did).toContain('waiting')
+  await vi.advanceTimersByTimeAsync(2000)
+  await started
+  expect(start).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it.each([
   ['the kernel that ended meanwhile is started again', 1, true],
   ['the page does not load a second time either, which it says', 2, false],
@@ -194,8 +326,28 @@ it.each([
 })
 
 const LOCAL: Shown = { page: 'local', origin: 'http://127.0.0.1:47620' }
-const OVER_SSH = { url: 'http://127.0.0.1:47700', ssh: {} }
-const SERVER: Shown = { page: 'server', origin: OVER_SSH.url }
+const OVER_SSH = { id: 'gpu', url: 'http://127.0.0.1:47700', ssh: {} }
+const SERVER: Shown = { page: 'server', serverId: OVER_SSH.id, origin: OVER_SSH.url }
+
+it.each(['window', 'selection'])('does not reopen an SSH tunnel over a changed %s', async (changed) => {
+  const window = { window: {}, shown: SERVER, blank: false }
+  let current: typeof OVER_SSH | undefined = OVER_SSH
+  const tunnel = Promise.withResolvers<{ url: string }>()
+  const show = vi.fn()
+  const joined = rejoin(false, { window, current: () => current, open: () => tunnel.promise, show })
+  if (changed === 'window') window.window = {}
+  else current = undefined
+  tunnel.resolve({ url: 'http://127.0.0.1:47999' })
+  await joined
+  expect(show).not.toHaveBeenCalled()
+})
+
+it('does not reopen a different SSH server at the same origin as the window', async () => {
+  const window = { window: {}, shown: SERVER, blank: false }
+  const open = vi.fn(async () => OVER_SSH)
+  await rejoin(false, { window, current: () => ({ ...OVER_SSH, id: 'other' }), open, show: vi.fn() })
+  expect(open).not.toHaveBeenCalled()
+})
 
 it.each<[string, { shown: Shown; loaded?: boolean; moved?: boolean; tunnel?: string }, (typeof OVER_SSH | null)[]]>([
   ['stays on the same port', { shown: LOCAL }, []],
@@ -212,6 +364,6 @@ it.each<[string, { shown: Shown; loaded?: boolean; moved?: boolean; tunnel?: str
   if (!loaded) window.notLoaded(opened!)
   const showed: (typeof OVER_SSH | null)[] = []
   const open = async () => ({ url: tunnel ?? '' })
-  await rejoin(moved, { window, current: OVER_SSH, open, show: (server) => void showed.push(server) })
+  await rejoin(moved, { window, current: () => OVER_SSH, open, show: (server) => void showed.push(server) })
   expect(showed).toEqual(expected)
 })

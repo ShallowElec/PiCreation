@@ -9,6 +9,8 @@ const STARTING_MS = 10_000
 
 /** Tells kernel `child` to stop, and kills it when it has not in time; resolves once it exited. `runs` once it listened. */
 export async function endKernel(child: ChildProcess, runs: boolean, log: (message: string) => void): Promise<void> {
+  // A failed spawn never emits exit; one already heard to exit will not emit it again.
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   // One that already lost its channel is on its way out by itself.
   if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)

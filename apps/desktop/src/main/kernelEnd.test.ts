@@ -35,6 +35,17 @@ it.each([
   expect(log).toHaveBeenCalledOnce()
 })
 
+it('finishes quitting when the kernel has already exited before the stop request', async () => {
+  const child = await kernel('process.exit(0)')
+  const exited = once(child, 'exit')
+  child.send('leave')
+  await exited
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const stopped = endKernel(child, true, () => undefined)
+  expect(vi.getTimerCount()).toBe(0)
+  await stopped
+})
+
 it('leaves a kernel that stops to end by itself', async () => {
   const child = await kernel("message.type === 'shutdown' && process.exit(0)")
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

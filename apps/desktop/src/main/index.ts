@@ -43,6 +43,7 @@ import { inFull } from '../shared/failure'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
+import { kernelMemory } from './kernelMemory'
 import { mayLeave, savedToReload, savePage, type LeaveDeps } from './leaveGuard'
 import { LocalKernel, openFirst, rejoin } from './localKernel'
 import { portFree, readLocalPort, saveLocalPort } from './localPort'
@@ -87,7 +88,7 @@ const listened = new WeakSet<ChildProcess>()
 let stopping: ChildProcess | null = null
 /** Whether the app got as far as its first window, after which one can be opened again. */
 let started = false
-let quitting = false
+const quitting = new AbortController()
 let port = 0
 let local: LocalPort
 const token = randomBytes(32).toString('base64url')
@@ -257,7 +258,8 @@ const keychain: Keychain = {
  * above it when that is taken. `over` is the pid the person said is no PiCreation's although the data folder's lock
  * names it.
  */
-async function startKernel(token: string, asked: number, over?: number): Promise<number> {
+async function startKernel(token: string, asked: number, until: AbortSignal, over?: number): Promise<number> {
+  until.throwIfAborted()
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
@@ -295,6 +297,8 @@ async function startKernel(token: string, asked: number, over?: number): Promise
   // the kernel starts shares the kernel's. `fork` hands this on to `spawn`, though its types leave it out.
   const hidden = { windowsHide: true }
   // Its output joins the app's own, so the kernel's and the plugins' logs are where the app's are.
+  // The user can quit while Node or the keychain is being checked, when there is no child to send a shutdown to.
+  until.throwIfAborted()
   const child = fork(kernelEntry(), args, {
     execPath: node,
     env,
@@ -307,16 +311,23 @@ async function startKernel(token: string, asked: number, over?: number): Promise
   kernel = child
   return new Promise((resolve, reject) => {
     const hear = (report: KernelReport) => {
+      if (report.type === 'failed') {
+        const error = report.held ? new FolderInUse(report.message, report.held) : new Error(report.message, { cause: report.detail })
+        // Never start a replacement before the failed CLI exits. Its last report can also arrive after exit.
+        if (child.exitCode !== null || child.signalCode !== null) reject(error)
+        else child.once('exit', () => reject(error))
+        return
+      }
+      if (kernel !== child) return
       if (report.type === 'ready') {
         listened.add(child)
         resolve(report.port)
-      } else if (report.type === 'failed')
-        reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message, { cause: report.detail }))
-      else if (report.type === 'keychain') void answerKeychain(child, report)
+      } else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
     }
-    const exited = (status: string) => `后台服务已退出（${status}）`
+    const exited = (status: string) =>
+      status === 'SIGKILL' ? '后台服务被强制终止（SIGKILL），请查看系统日志了解原因。' : `后台服务已退出（${status}）`
     hearKernel(child, hear, (status) => reject(new Error(exited(status))))
     child.on('error', (error: NodeJS.ErrnoException) => {
       console.error('[kernel]', error)
@@ -326,10 +337,13 @@ async function startKernel(token: string, asked: number, over?: number): Promise
       reject(new Error(`后台服务无法启动（${error.code}）`))
     })
     child.once('exit', (code, signal) => {
-      if (kernel === child) kernel = null
+      if (kernel !== child) return
+      kernel = null
       const problem = exited(String(code ?? signal))
-      if (listened.has(child) && !quitting && child !== stopping)
-        localKernel.ended(problem).catch((error: unknown) => console.error('[kernel] could not start the kernel again:', error))
+      if (listened.has(child) && !until.aborted && child !== stopping)
+        localKernel.ended(problem).catch((error: unknown) => {
+          if (!quitting.signal.aborted && !updates.installing) console.error('[kernel] could not start the kernel again:', error)
+        })
     })
   })
 }
@@ -357,8 +371,8 @@ function hideWindows(): void {
  * stays black.
  */
 function cannotStart(error: unknown): void {
-  // Quitting ended the kernel, or the person was told why there is none already (`gaveUp`).
-  if (quitting) return
+  // Quitting ended the kernel, or the person was told why there is none already (`askToRestart`).
+  if (quitting.signal.aborted || updates.installing) return
   showFailure('PiCreation 无法启动', inFull(error))
   app.quit()
 }
@@ -383,15 +397,15 @@ const listMachines = () =>
 const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(ANSWER_MS))
 
 const localKernel = new LocalKernel({
-  start: async () => {
+  start: async (signal) => {
     // Where it listened before: the address the window and anything outside the app was given this launch.
     const before = local.listening
-    await portFree(before, () => quitting)
-    if (quitting) throw new Error('the app is quitting')
-    port = await startKernel(token, before)
+    await portFree(before, () => signal.aborted)
+    port = await startKernel(token, before, signal)
     local = { ...local, listening: port }
     // Quitting, the window is hidden and goes with this kernel.
-    if (quitting) return
+    if (signal.aborted) return
+    const child = kernel
     if (port !== before && theWindow.window && theWindow.shown.page === 'local')
       void dialog.showMessageBox({
         type: 'warning',
@@ -402,29 +416,57 @@ const localKernel = new LocalKernel({
       })
     await rejoin(port !== before, {
       window: theWindow,
-      current: servers.list.current,
+      current: () => servers.list.current,
       open: (server) => servers.open(server),
-      show: showWindow,
+      show: (to) => {
+        if (!signal.aborted && kernel === child) showWindow(to)
+      },
     })
   },
   stop: stopKernel,
-  gaveUp: async (why) => {
+  available: () =>
+    kernelMemory().catch((error: NodeJS.ErrnoException) => {
+      console.error('[kernel] could not read available memory:', error.code)
+      return undefined
+    }),
+  askToRestart: async (why, signal, low) => {
+    const memory = low === undefined ? '' : `可用内存约 ${Math.floor(low / 2 ** 20)} MiB。请关闭占用内存较多的程序。\n`
+    // A standalone question on macOS blocks the memory check until it is answered.
+    const automatic = process.platform !== 'darwin' || theWindow.window
     const options: Electron.MessageBoxOptions = {
       type: 'error',
       title: 'PiCreation 意外停止',
-      message: '后台服务多次意外停止，可以重新打开。',
-      detail: `原因：${why}\n上次保存之后输入的内容可能丢失。\n日志在 ${logFolder()}`,
-      buttons: ['重新打开', '查看日志', '退出'],
+      message:
+        low === undefined
+          ? '后台服务多次意外停止，可以重新打开。'
+          : automatic
+            ? '后台服务已停止，内存充足后会自动重连。'
+            : '后台服务已停止，请释放内存后重试。',
+      detail: `${why}\n${memory}上次保存后的修改可能丢失。恢复后请先检查项目和任务状态，避免重复提交。\n日志在 ${logFolder()}`,
+      buttons: [low === undefined ? '重新打开' : '立即重试', '查看日志', '退出'],
       defaultId: 0,
       cancelId: 2,
+      signal,
     }
-    let chosen: number
-    while ((chosen = await choice(options)) === 1) await openLogs()
-    if (chosen === 0) return
-    quitting = true
+    // Opening a missing window would itself wait for this restart.
+    while (!signal.aborted) {
+      const parent = theWindow.window
+      const chosen = parent ? (await dialog.showMessageBox(parent, options)).response : await askAlone(options)
+      if (signal.aborted || chosen === 0) return 'retry'
+      if (chosen !== 1) return 'quit'
+      await openLogs()
+    }
+    return 'retry'
+  },
+  quit: async (signal) => {
+    // A server page can still have changes to save even with this machine's kernel gone.
+    if (theWindow.shown.page === 'server' && !(await quitQuestion.ask())) return
+    if (signal.aborted) return
+    quitting.abort()
+    theWindow.stay()
     app.quit()
   },
-  quitting: () => quitting,
+  quitting: quitting.signal,
   // A server reached over SSH is reached through this kernel's tunnel.
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within ANSWER_MS, which fails them all: a kernel that does not answer is kept running.
@@ -453,7 +495,8 @@ function startDrag(sender: Electron.WebContents, file: string, source: string): 
 function shownServer(): ServerEntry {
   const entry = servers.list.current
   const { shown } = theWindow
-  if (shown.page !== 'server' || !entry || entry.url !== shown.origin) throw new Error('the window shows no server')
+  if (shown.page !== 'server' || !entry || entry.id !== shown.serverId || entry.url !== shown.origin)
+    throw new Error('the window shows no server')
   return entry
 }
 
@@ -463,8 +506,10 @@ function shownServer(): ServerEntry {
  */
 async function choose(id: string | null): Promise<boolean> {
   const isThere = () => {
-    const { page, origin } = theWindow.shown
-    return id === null ? page === 'local' : page === 'server' && origin === servers.list.get(id)?.url
+    const { shown } = theWindow
+    return id === null
+      ? shown.page === 'local'
+      : shown.page === 'server' && shown.serverId === id && shown.origin === servers.list.get(id)?.url
   }
   // The local page stays interactive while the server connects. Close admission before checking its outstanding GPUs.
   const local = kernel
@@ -717,7 +762,7 @@ async function openWindow(to: ServerEntry | null, last?: () => Promise<unknown>)
       if (to.ssh) await localKernel.run()
       at = await servers.open(to)
       await last?.()
-      return { page: 'server', origin: at.url }
+      return { page: 'server', serverId: at.id, origin: at.url }
     }
     await localKernel.run()
     await last?.()
@@ -821,7 +866,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   let closing: 'asked' | 'yes' | undefined
   // Without its kernel this machine's page can save nothing more, and the app would go on for good, its window hidden or
   // deaf to its close button.
-  const goes = () => quitting || closing === 'yes' || (!to && !kernel)
+  const goes = () => quitting.signal.aborted || closing === 'yes' || (!to && !kernel)
   // Closing the window quits the app on Linux and Windows, so all that asks before that is asked first, over the window.
   opened.on('close', (event) => {
     if (goes()) return
@@ -896,7 +941,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) showWindow(servers.list.current ?? null)
+  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting.signal.aborted) showWindow(servers.list.current ?? null)
 })
 
 /** Asks natively, on no window. */
@@ -915,8 +960,8 @@ app.on('second-instance', () => {
   const { window } = theWindow
   if (window?.isMinimized()) window.restore()
   if (window) window.focus()
-  else if (started && !quitting) showWindow(servers.list.current ?? null)
-  else if (!quitting) void sayStarting()
+  else if (started && !quitting.signal.aborted) showWindow(servers.list.current ?? null)
+  else if (!quitting.signal.aborted) void sayStarting()
 })
 
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
@@ -1014,10 +1059,14 @@ const quitQuestion = new QuitQuestion({
 // Quitting first has the page save, and asks about what it could not and what quitting would end or leave billing. Then
 // it waits for the kernel, which stops after its last save.
 app.on('before-quit', (event) => {
-  // Without its kernel this machine's page can save nothing more, and staying would leave a window that does nothing.
-  if (!kernel && (quitting || theWindow.shown.page === 'local')) return
-  if (quitting || !quitQuestion.answered()) return event.preventDefault()
-  quitting = true
+  if (quitting.signal.aborted) {
+    if (kernel) event.preventDefault()
+    return
+  }
+  // Without its kernel this machine's page can save nothing more, but a restart may still be waiting to fork.
+  if ((kernel || theWindow.shown.page !== 'local') && !quitQuestion.answered()) return event.preventDefault()
+  quitting.abort()
+  theWindow.stay()
   if (!kernel) return
   event.preventDefault()
   // From now on a new start is not to come to this app's window, which is gone.
@@ -1084,7 +1133,12 @@ if (proxying) {
         })
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
-      const listening = await startOrLeave((over) => startKernel(token, asked, over), askAlone, app.hasSingleInstanceLock())
+      const listening = await startOrLeave(
+        (over) => startKernel(token, asked, quitting.signal, over),
+        askAlone,
+        app.hasSingleInstanceLock(),
+      )
+      if (quitting.signal.aborted) return
       if (listening === null) return app.quit()
       if (!app.hasSingleInstanceLock()) takeStarts(() => app.requestSingleInstanceLock(), app.getPath('userData'))
       port = listening
@@ -1099,6 +1153,7 @@ if (proxying) {
         },
       })
       await servers.list.load()
+      if (quitting.signal.aborted) return
       started = true
       starting.abort()
       const { current } = servers.list

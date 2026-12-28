@@ -5,6 +5,7 @@ import type { WebContents } from 'electron'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { worded } from '@picreation/kernel/shared/reason'
+import { rejoin } from './localKernel'
 import { GESTURE_MS, takeGesture, watchGestures } from './pasteGate'
 import type { ServerEntry } from './serverList'
 import { Servers, type DownloadMarks, type Tunnels } from './servers'
@@ -528,6 +529,25 @@ it('opens the tunnel of a server the window is not on only while asking it', asy
 
   expect(await servers.status(id)).toBe('online')
   expect(open.size).toBe(0)
+})
+
+it('rejoins the same SSH server when the previous kernel moved its tunnel but died during /hello', async () => {
+  const { servers, id } = await sshServer(5001)
+  await servers.choose(id)
+  const shown = { page: 'server' as const, serverId: id, origin: servers.list.current!.url }
+  const served = net.served
+  net.served = { '/hello': new Error('connection reset') }
+  await expect(servers.open(servers.list.current!)).rejects.toThrow('connection reset')
+  net.served = served
+
+  const show = vi.fn()
+  await rejoin<ServerEntry>(false, {
+    window: { window: {}, shown, blank: false },
+    current: () => servers.list.current,
+    open: (server) => servers.open(server),
+    show,
+  })
+  expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, url: 'http://127.0.0.1:5001' }))
 })
 
 it('moves a server reached over SSH to the port its tunnel opened on', async () => {

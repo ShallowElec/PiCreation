@@ -3,7 +3,7 @@ import { AppWindow } from './appWindow'
 import type { Shown } from './senders'
 
 const LOCAL: Shown = { page: 'local', origin: 'http://127.0.0.1:47620' }
-const SERVER: Shown = { page: 'server', origin: 'https://gpu.example.com:47610' }
+const SERVER: Shown = { page: 'server', serverId: 'gpu', origin: 'https://gpu.example.com:47610' }
 
 class FakeWindow {
   readonly webContents = {}
