@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { cutProblems, editCut, nextTimelineId, type EditAction } from './editCut'
+import { changedLock, cutProblems, editCut, finishEdit, nextTimelineId, restoreTiming, type EditAction } from './editCut'
+import { motionAt } from './motion'
 import {
   captionLines,
   cutSchema,
@@ -15,8 +16,8 @@ import {
   type FilmSource,
   type SoundClip,
 } from './timeline'
-import { duplicateSound } from './clipProperties'
 import { sourceAt } from './retime'
+import { duplicateSound } from './clipProperties'
 import { changeRate } from './assemble'
 
 const asset = (ext: 'mp4' | 'wav') => 'a'.repeat(64) + '.' + ext
@@ -105,12 +106,228 @@ describe('editCut', () => {
     expect(() => changeRate(value, 24)).toThrow('多轨变帧率')
   })
 
-  it('refuses a split that would play the reversed source in a different order', () => {
+  it('keeps reversed footage in source order across a split at frame four', () => {
     const value = cut()
     value.clips = [{ ...value.clips[0]!, frames: 10, retime: { reverse: true } }]
     value.sounds = []
     value.captions = []
-    expect(() => editCut(value, { type: 'split', clip: 'a', at: 4, nextId: 'right' })).toThrow('变速剪辑')
+    const split = editCut(value, { type: 'split', clip: 'a', at: 4, nextId: 'right' })
+    const samples = split.clips.flatMap((part) => Array.from({ length: part.frames }, (_, i) => sourceAt(part, i)))
+    expect(samples).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+  })
+
+  it('pins a protected shot and allows only a plain release, not a release combined with another edit', () => {
+    const initial = cut()
+    initial.clips[1] = { ...initial.clips[1]!, shotId: 'shot', follows: true }
+    const { follows: _, ...pinned } = initial.clips[1]!
+    const protect = (clip: FilmClip) => ({ ...initial, clips: initial.clips.toSpliced(1, 1, clip) })
+    const locked = finishEdit(initial, protect({ ...pinned, protected: true }))
+    expect(changedLock(initial, protect({ ...pinned, protected: true, frames: 15 }))).toBe('picture')
+    expect(changedLock(locked, { ...locked, width: 1024 })).toBe('picture')
+    expect(changedLock(locked, { ...locked, fps: 24 })).toBe('picture')
+    expect(changedLock(locked, protect({ ...pinned, excluded: true }))).toBe('picture')
+    expect(() => editCut(locked, { type: 'followShot', clip: 'b', source: video })).toThrow('保护')
+    expect(() => editCut(locked, { type: 'detachAudio', clip: 'b', nextId: 'own' })).toThrow('保护')
+    const unlocked = finishEdit(locked, protect(pinned))
+    expect(editCut(unlocked, { type: 'slip', clip: 'b', frames: 1 }).clips[1]).toMatchObject({ inFrame: 31 })
+  })
+
+  it('keeps the eased fader and mix on detached audio without leaving empty easing keys on the picture', () => {
+    const initial = cut()
+    const clip = initial.clips[1]!
+    clip.master = { enhance: true, denoise: true, gain: 1.5 }
+    clip.keyframes = [
+      { frame: 0, volume: 0, ease: 'in' },
+      { frame: 5, x: 0.1, ease: 'out' },
+      { frame: 20, volume: 2, x: 0.6 },
+    ]
+    const detached = editCut(initial, { type: 'detachAudio', clip: 'b', nextId: 'own' })
+    const sound = playedCut(detached).sounds.at(-1)!
+    expect(sound.master).toEqual(clip.master)
+    expect(motionAt(sound, 10).volume).toBeCloseTo(0.5)
+    const deleted = cutSchema.parse(editCut(detached, { type: 'deleteSound', sound: 'own' }))
+    expect(motionAt(deleted.clips[1]!, 10)).toMatchObject({ volume: 0, x: motionAt(clip, 10).x })
+  })
+
+  it('retimes automatic ducking through speed changes and splits even without manual keys', () => {
+    const initial = cut()
+    initial.clips[1]!.master = {
+      enhance: false,
+      denoise: false,
+      gain: 1,
+      duck: [
+        { frame: 0, volume: 1 },
+        { frame: 20, volume: 0 },
+      ],
+    }
+    const detached = editCut(initial, { type: 'detachAudio', clip: 'b', nextId: 'own' })
+    const fast = editCut(detached, { type: 'setSpeed', clip: 'b', speed: 2 })
+    const split = cutSchema.parse(editCut(fast, { type: 'split', clip: 'b', at: 5, nextId: 'right' }))
+    const right = playedCut(split).sounds.at(-1)!
+    expect(right.master?.duck?.[0]).toEqual({ frame: 0, volume: 0.5 })
+    expect(split.clips[2]!.master?.duck).toEqual(right.master?.duck)
+    expect(motionAt({ volume: 1, keyframes: right.master?.duck }, 3).volume).toBeCloseTo(0.2)
+  })
+
+  it('keeps the local motion and detached gain curve on both sides of an edit', () => {
+    const initial = cut()
+    initial.clips[1]!.keyframes = [
+      { frame: 0, x: 0, volume: 0 },
+      { frame: 20, x: 1, volume: 2 },
+    ]
+    const detached = editCut(initial, { type: 'detachAudio', clip: 'b', nextId: 'own' })
+    const split = editCut(detached, { type: 'split', clip: 'b', at: 10, nextId: 'right' })
+    const played = playedCut(split)
+    expect(motionAt(played.clips[1]!, 9)).toMatchObject({ x: 0.45, volume: 0 })
+    expect(motionAt(played.clips[2]!, 0)).toMatchObject({ x: 0.5, volume: 0 })
+    expect(motionAt(played.sounds[1]!, 9).volume).toBeCloseTo(0.9)
+    expect(motionAt(played.sounds[2]!, 0).volume).toBeCloseTo(1)
+    const short = editCut(split, { type: 'trimStart', clip: 'right', frames: 10 })
+    expect(motionAt(short.clips[2]!, 0).x).toBeCloseTo(0.75)
+    expect(motionAt(short.sounds[2]!, 0).volume).toBeCloseTo(1.5)
+    const deleted = editCut(short, { type: 'deleteSound', sound: 'own' })
+    expect(motionAt(deleted.clips[1]!, 5)).toMatchObject({ x: 0.25, volume: 0 })
+  })
+
+  it('keeps both halves of detached audio and their words together when the picture head is trimmed', () => {
+    const detached = editCut({ ...cut(), sounds: [], captions: [] }, { type: 'detachAudio', clip: 'a', nextId: 'own' })
+    const spoken = editCut(detached, {
+      type: 'addCaption',
+      caption: { id: 'words', start: 8, frames: 6, text: '船来了', soundId: 'own' },
+    })
+    const split = editCut(spoken, { type: 'split', clip: 'own', at: 10, nextId: 'second' })
+    const next = playedCut(editCut(cutSchema.parse(split), { type: 'trimStart', clip: 'a', frames: 25 }))
+    expect(next.sounds).toMatchObject([
+      { id: 'own', start: 0, frames: 5, inFrame: 5 },
+      { id: 'second', start: 5, frames: 20, inFrame: 10 },
+    ])
+    expect(next.captions).toMatchObject([
+      { soundId: 'own', start: 3, frames: 2 },
+      { soundId: 'second', start: 5, frames: 4 },
+    ])
+  })
+
+  it('leaves an unsynchronised cue at its absolute time and associates it with the longer audible half', () => {
+    const initial = cut()
+    initial.sync = []
+    const cue = { ...initial.captions[0]!, start: 50, frames: 40, timings: [{ from: 0, to: 1, start: 3, end: 9 }] }
+    initial.captions = [cue, { id: 'free', start: 60, frames: 12, text: '独立字幕' }]
+    const split = editCut(initial, { type: 'split', clip: 'voice', at: 15, nextId: 'second' })
+    expect(split.captions).toEqual([{ ...cue, soundId: 'second' }, initial.captions[1]])
+  })
+
+  it('splits an independently positioned sound and its words at a visible frame, retaining the trimmed gain', () => {
+    const initial = cut()
+    initial.sounds[0]!.keyframes = [
+      { frame: 0, volume: 0 },
+      { frame: 50, volume: 1 },
+    ]
+    const shorter = editCut(initial, { type: 'trimSound', sound: 'voice', start: 60, frames: 30 })
+    const split = editCut(shorter, { type: 'split', clip: 'voice', at: 10, nextId: 'second' })
+    const { sounds, captions } = playedCut(cutSchema.parse(split))
+    expect(sounds.map(({ start, frames, inFrame }) => [start, frames, inFrame])).toEqual([
+      [60, 10, 5],
+      [70, 20, 15],
+    ])
+    expect(motionAt(sounds[1]!, 0).volume).toBeCloseTo(0.3)
+    expect(motionAt(sounds[1]!, 19).volume).toBeCloseTo(0.68)
+    expect(captions.map(({ soundId, start, frames }) => [soundId, start, frames])).toEqual([
+      ['voice', 60, 10],
+      ['second', 70, 20],
+    ])
+  })
+
+  it('cuts and trims an overlay in place without rippling the main track or losing motion', () => {
+    const initial = cut()
+    initial.overlays = [
+      {
+        ...initial.clips[1]!,
+        source: video,
+        id: 'layer',
+        lane: 3,
+        start: 50,
+        keyframes: [
+          { frame: 0, scale: 1 },
+          { frame: 20, scale: 3 },
+        ],
+      },
+    ]
+    const split = editCut(initial, { type: 'split', clip: 'layer', at: 10, nextId: 'right' })
+    const short = editCut(split, { type: 'trimStart', clip: 'right', frames: 12 })
+    expect(short.overlays?.map(({ start, inFrame, frames }) => [start, inFrame, frames])).toEqual([
+      [50, 30, 10],
+      [63, 43, 12],
+    ])
+    expect(motionAt(short.overlays![1]!, 0).scale).toBeCloseTo(2.3)
+    expect(short.clips).toEqual(initial.clips)
+    expect(() => editCut({ ...short, locked: ['picture'] }, { type: 'exclude', clip: 'layer' })).toThrow('锁定')
+    expect(() => editCut(short, { type: 'split', clip: 'a', at: 5, nextId: 'right' })).toThrow('ID')
+  })
+
+  it('replaces just a source interval in picture and sound, even on the same file', () => {
+    const picture = editCut(cut(), { type: 'replaceTake', clip: 'a', source: video, inFrame: 75, frames: 17 })
+    const next = editCut(picture, { type: 'replaceSound', sound: 'voice', source: audio, inFrame: 30, frames: 20 })
+    expect(playedCut(next).clips[0]).toMatchObject({ inFrame: 75, frames: 17 })
+    expect(playedCut(next).sounds[0]).toMatchObject({ inFrame: 30, frames: 20, start: 42 })
+    expect(playedCut(next).captions[0]).toMatchObject({ start: 42, frames: 20, review: true })
+    expect(() => editCut(next, { type: 'replaceTake', clip: 'a', source: video, inFrame: 198, frames: 4 })).toThrow('余量')
+  })
+
+  it.each([undefined, { preservePitch: true }])('starts an explicit video window at its selected frame with %j', (retime) => {
+    const initial = cut()
+    initial.clips[0] = { ...initial.clips[0]!, speed: 0.5, retime }
+    const trimmed = editCut(initial, { type: 'trimStart', clip: 'a', frames: 29 })
+    const source = { ...video, asset: 'b'.repeat(64) + '.mp4', duration: 1 }
+    const next = editCut(trimmed, { type: 'replaceTake', clip: 'a', source, inFrame: 0, frames: 20 })
+    expect(next.clips[0]).toMatchObject({ inFrame: 0, frames: 20, speed: 0.5 })
+    expect(next.clips[0]!.retime).toEqual(retime)
+    expect(sourceAt(trimmed.clips[0]!, 0)).toBe(0.5)
+  })
+
+  it('uses the entire selected recording after trimming the previous one between frames', () => {
+    const initial = cut()
+    initial.sounds[0]!.speed = 0.5
+    const trimmed = editCut(initial, { type: 'trimSound', sound: 'voice', start: 56 })
+    expect(sourceAt(playedCut(trimmed).sounds[0]!, 0)).toBe(0.5)
+    const source = { ...audio, asset: 'b'.repeat(64) + '.wav', duration: 1 }
+    const next = editCut(trimmed, { type: 'replaceSound', sound: 'voice', source, inFrame: 0, frames: 10 })
+    expect(playedCut(next).sounds[0]).toMatchObject({ inFrame: 0, frames: 10, speed: 1 })
+  })
+
+  it('keeps sound and words beyond the last picture visible when split in the black tail', () => {
+    const next = editCut(cut(), { type: 'split', clip: 'voice', nextId: 'tail', at: 50 })
+    const played = playedCut(cutSchema.parse(next))
+    expect(played.sounds[1]).toMatchObject({ start: 105, frames: 8, inFrame: 50 })
+    expect(played.captions[1]).toMatchObject({ start: 105, frames: 8, soundId: 'tail' })
+  })
+
+  it('splits a styled title in place and keeps both pieces independent of picture ripple', () => {
+    const initial = cut()
+    initial.captions.push({ id: 'title', start: 75, lane: 2, frames: 20, text: '海边', style: { size: 10 } })
+    const split = editCut(initial, { type: 'split', clip: 'title', nextId: 'end', at: 7 })
+    const next = editCut(split, { type: 'rippleDelete', clip: 'a' })
+    expect(playedCut(next).captions.slice(1)).toMatchObject([
+      { id: 'title', start: 75, frames: 7, lane: 2 },
+      { id: 'end', start: 82, frames: 13, lane: 2, text: '海边', style: { size: 10 } },
+    ])
+  })
+
+  it('restores one shot with the requested motion and carries the current sound and captions', () => {
+    const initial = editCut(cut(), { type: 'detachAudio', clip: 'b', nextId: 'own' })
+    initial.clips[1]!.keyframes = [{ frame: 0, x: 0.5 }]
+    const donor = { ...initial.clips[1]!, frames: 12, keyframes: [{ frame: 0, x: -0.5 }] }
+    const next = restoreTiming(initial, 1, donor)
+    expect(next.clips[1]).toEqual(donor)
+    expect(playedCut(next).sounds.at(-1)).toMatchObject({ start: 30, inFrame: 30, frames: 12 })
+    expect(starts(next)).toMatchObject({ voice: 42, caption: 42 })
+  })
+
+  it('detaches to the main audio lane when only an additional lane is occupied', () => {
+    const initial = cut()
+    initial.sounds[0]!.lane = 2
+    const next = editCut(initial, { type: 'detachAudio', clip: 'c', nextId: 'own' })
+    expect(next.sounds.at(-1)?.track).toBe('dialogue')
+    expect(next.sounds.at(-1)?.lane).toBeUndefined()
   })
 
   it('splits a picture without changing the source window or the following timeline', () => {
@@ -184,6 +401,39 @@ describe('editCut', () => {
     const excluded = editCut(initial, { type: 'exclude', clip: 'b' })
     expect(starts(excluded)).toEqual(left)
     expect(editCut(excluded, { type: 'exclude', clip: 'b' })).toEqual(initial)
+  })
+
+  it.each([
+    { kind: 'chapter' as const, start: 30, frames: 25 },
+    { kind: 'marker' as const, start: 32, frames: 1 },
+    { kind: 'chapter' as const, start: 25, frames: 30 },
+    { kind: 'chapter' as const, start: 30, frames: 32 },
+  ])('refuses to exclude a shot if it cannot restore a $kind at $start for $frames frames', (part) => {
+    const initial = cut()
+    initial.chapters = [{ ...part, id: 'fog', name: '起雾' }]
+    expect(() => editCut(initial, { type: 'exclude', clip: 'b' })).toThrow('请先')
+  })
+
+  it('restores chapters spanning an excluded shot and markers touching either edge', () => {
+    const initial = cut()
+    initial.chapters = [
+      { id: 'fog', kind: 'chapter', name: '起雾', start: 20, frames: 40 },
+      { id: 'bell', kind: 'marker', name: '铃声', start: 29, frames: 1 },
+      { id: 'boat', kind: 'marker', name: '靠岸', start: 55, frames: 1 },
+    ]
+    const hidden = editCut(initial, { type: 'exclude', clip: 'b', excluded: true })
+    expect(hidden.chapters).toMatchObject([
+      { start: 20, frames: 15 },
+      { start: 29, frames: 1 },
+      { start: 30, frames: 1 },
+    ])
+    expect(editCut(cutSchema.parse(hidden), { type: 'exclude', clip: 'b' }).chapters).toEqual(initial.chapters)
+  })
+
+  it('protects a marker over the last sound when excluding its picture would remove the black tail', () => {
+    const initial = cut()
+    initial.chapters = [{ id: 'end', kind: 'marker', name: '尾声', start: 110, frames: 1 }]
+    expect(() => editCut(initial, { type: 'exclude', clip: 'c' })).toThrow('标记')
   })
 
   it('does not silently truncate overflow and offers explicit fixes', () => {
@@ -519,6 +769,45 @@ describe('editCut', () => {
     expect(() => detach({ ...initial, clips: [still, ...initial.clips.slice(1)] })).toThrow('镜头没有可分离原声')
     const muted = { ...initial.clips[0]!, volume: 0 }
     expect(() => detach({ ...initial, clips: [muted, ...initial.clips.slice(1)] })).toThrow('镜头已静音')
+  })
+
+  it('keeps half-frame in-points when trimming and extending picture and sound one frame at a time', () => {
+    const initial = cut()
+    const slow = { inFrame: 10, frames: 12, speed: 0.5 }
+    initial.clips = [{ ...initial.clips[0]!, ...slow }]
+    initial.sounds = [{ ...initial.sounds[0]!, ...slow, start: 0 }]
+    initial.captions = []
+    initial.sync = []
+    let next = initial
+    const positions = [1, 2, 3, 4, 3, 2, 1, 0].map((start) => {
+      next = editCut(next, { type: 'trimStart', clip: 'a', frames: 12 - start })
+      next = cutSchema.parse(editCut(next, { type: 'trimSound', sound: 'voice', start }))
+      const { clips, sounds } = playedCut(next)
+      return [sourceAt(clips[0]!, 0), sourceAt(sounds[0]!, 0)]
+    })
+    expect(positions).toEqual([10.5, 11, 11.5, 12, 11.5, 11, 10.5, 10].map((at) => [at, at]))
+    expect(next).toEqual(initial)
+  })
+
+  it('extends a fast recording to its first whole source frame but not past it', () => {
+    const initial = cut()
+    initial.sounds[0] = { ...initial.sounds[0]!, inFrame: 19, frames: 48, speed: 1.5 }
+    const extend = (start: number) => editCut(initial, { type: 'trimSound', sound: 'voice', start })
+    expect(playedCut(extend(42)).sounds[0]).toMatchObject({ start: 42, frames: 61, inFrame: 0 })
+    expect(() => extend(41)).toThrow('素材入点不能小于零')
+  })
+
+  it('advances a linked recording and its words when a trim moves the picture by half a source frame', () => {
+    const initial = cut()
+    initial.clips[2]!.speed = 0.5
+    initial.sounds[0]!.speed = 0.5
+    const trim = { type: 'trimStart', clip: 'c', frames: 44 } as const
+    expect(() => editCut({ ...initial, locked: ['dialogue'] }, trim)).toThrow('轨道已锁定')
+    const next = editCut(initial, trim)
+    const { sounds, captions } = playedCut(next)
+    expect(sourceAt(sounds[0]!, 0)).toBe(0.5)
+    expect(captions[0]).toMatchObject({ start: 55, frames: 57 })
+    expect(editCut(next, { ...trim, frames: 45 })).toEqual(initial)
   })
 
   it('lets a sound go as far into its file as its speed takes it', () => {
@@ -1291,6 +1580,12 @@ describe('a clip of a shot', () => {
     ['for as long as its file goes on', [{ type: 'replaceTake', clip: 'a', source: version('3', 2.5), ripple: true }], [false, '3', 0, 25]],
   ])('plays %s', (_, actions, expected) => {
     expect(window(actions.reduce(editCut, following()))).toEqual(expected)
+  })
+
+  it('keeps a split between source frames in the current and future versions of a shot', () => {
+    const split = cutSchema.parse(editCut(following({ speed: 0.5 }), { type: 'split', clip: 'a', at: 3, nextId: 'a2' }))
+    const replaced = editCut(split, { type: 'replaceTake', clip: 'a2', source: two })
+    expect([split, replaced].map(({ clips }) => sourceAt(clips[1]!, 0))).toEqual([31.5, 1.5])
   })
 
   it('counts a fractional in-point when a split reaches a whole frame in another shot version', () => {

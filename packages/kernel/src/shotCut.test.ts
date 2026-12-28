@@ -426,6 +426,39 @@ describe('the length of a shot', () => {
     expect(film.bus.document).toEqual(before)
   })
 
+  const grouped = (locked = false) => {
+    const film = three()
+    film.editCut((cut) => {
+      const { shotId: _shot, follows: _follows, ...picture } = cut.clips[0]!
+      return {
+        ...cut,
+        name: '粗剪',
+        clips: cut.clips.map((clip) => (clip.id === 's2' ? { ...clip, group: 'scene' } : clip)),
+        overlays: [{ ...picture, id: 'mist', source: picture.source!, lane: 1, start: 84, group: 'scene' }],
+        captions: [{ id: 'title', text: '雾中', lane: 1, start: 80, frames: 12, group: 'scene' }],
+        locked: locked ? ['captions'] : [],
+      }
+    })
+    return film
+  }
+
+  it('carries a grouped overlay and title with the next shot when the storyboard shortens the first', () => {
+    const film = grouped()
+    expect(film.run('shot.setLength', { shot: 's1', seconds: 2 })).toMatchObject({ ok: true })
+    expect(playedCut(film.cut())).toMatchObject({
+      clips: [{ frames: 48 }, { id: 's2', start: 48 }, { start: 120 }],
+      overlays: [{ id: 'mist', start: 60 }],
+      captions: [{ id: 'title', start: 56 }],
+    })
+  })
+
+  it('refuses the storyboard and cut change together if the displaced title is locked', () => {
+    const film = grouped(true)
+    const before = film.bus.document
+    expect(film.run('shot.setLength', { shot: 's1', seconds: 2 })).toMatchObject({ ok: false, message: '剪辑「粗剪」的字幕轨已锁定' })
+    expect(film.bus.document).toEqual(before)
+  })
+
   it('may be more than its video has, whose last picture is held', () => {
     const film = setup([card('video', [file('2', 'mp4')])])
     film.editCut((cut) => ({ ...cut, sounds: [waves] }))

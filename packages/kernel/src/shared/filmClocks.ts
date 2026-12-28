@@ -1,7 +1,7 @@
-import type { Spatial, WordTiming } from './productionFields'
+import type { Chapter, Spatial, WordTiming } from './productionFields'
 import { spatialAt } from './soundSync'
 import { positionAt } from './textAnimation'
-import type { Caption } from './timeline'
+import type { Caption, Cut } from './timeline'
 
 type Clock = (frame: number) => number
 type CaptionKeys = Pick<Caption, 'positions' | 'timings'>
@@ -15,6 +15,10 @@ function rescale<T extends { frame: number }>(keys: T[], frames: number, to: Clo
     result.push({ ...key, frame })
   }
   return result
+}
+
+export function scaleSpatial(spatial: Spatial, frames: number, to: Clock): Spatial {
+  return spatial.keys?.length ? { ...spatial, keys: rescale(spatial.keys, frames, to) } : spatial
 }
 
 /** Pan and distance have an implicit key at zero. A cut through a move must retain its slope at both ends. */
@@ -66,4 +70,68 @@ export function sliceCaption({ positions, timings }: CaptionKeys, from: number, 
     result.positions = kept
   }
   return result
+}
+
+/** Inserts belong to neither neighbour at a shared boundary; a range crossing the insertion includes it. */
+export function rippleChapters(cut: Cut, at: number, removed: number, added: number): Cut {
+  if (!cut.chapters?.length || removed === added) return cut
+  const to = (n: number) => {
+    if (n < at) return n
+    if (n >= at + removed) return n + added - removed
+    return at + Math.round(((n - at) * added) / removed)
+  }
+  if (removed && added) {
+    const end = cut.chapters.reduce((end, chapter) => Math.max(end, chapter.start + chapter.frames), at + removed)
+    return { ...cut, chapters: scaleChapters(cut.chapters, to, to(end)) }
+  }
+  const chapters = cut.chapters.flatMap((chapter) => {
+    const end = chapter.start + chapter.frames
+    if (end <= at) return chapter
+    const start = to(chapter.start)
+    const frames = to(end) - start
+    return frames ? { ...chapter, start, frames } : []
+  })
+  return { ...cut, chapters }
+}
+
+/** Keep a minimum of one output frame even for a marker on the very last input frame. */
+export function scaleChapters(chapters: Chapter[], to: Clock, length: number): Chapter[] {
+  const result = chapters.map((chapter) => {
+    const end = Math.min(length, to(chapter.start + chapter.frames))
+    const start = Math.max(0, Math.min(end - 1, to(chapter.start)))
+    return { ...chapter, start, frames: Math.max(1, end - start) }
+  })
+  const ordered = result.filter((chapter) => chapter.kind === 'chapter').sort((a, b) => a.start - b.start)
+  if (ordered.length > length || (!length && result.length)) throw new Error('新时长不足以保留全部章节或标记，请先调整章节')
+  let end = 0
+  for (const [i, chapter] of ordered.entries()) {
+    const latest = length - (ordered.length - i)
+    const start = Math.max(end, Math.min(chapter.start, latest))
+    const following = ordered[i + 1]?.start ?? length
+    end = Math.max(start + 1, Math.min(following, chapter.start + chapter.frames, latest + 1))
+    chapter.start = start
+    chapter.frames = end - start
+  }
+  return result
+}
+
+/** A moved interval may carry only part of a chapter. Never bridge unrelated material with the old chapter name. */
+export function arrangeChapters(
+  chapters: Chapter[],
+  parts: (chapter: Chapter) => { start: number; frames: number }[],
+  fresh: () => string,
+): Chapter[] {
+  const result: Chapter[] = []
+  for (const chapter of chapters) {
+    let previous: Chapter | undefined
+    for (const { start, frames } of parts(chapter).sort((a, b) => a.start - b.start)) {
+      if (previous && previous.start + previous.frames === start) previous.frames += frames
+      else {
+        if (result.length >= 10_000) throw new Error('剪辑后章节和标记超过 10000 个，请先减少标记')
+        previous = { ...chapter, id: previous ? fresh() : chapter.id, start, frames }
+        result.push(previous)
+      }
+    }
+  }
+  return result.sort((a, b) => a.start - b.start)
 }
