@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { SourceWindow } from '../shared/timeline'
 import { KernelError } from '../shared/rpc'
 import type { FilmRuntime } from './render'
+import { sourceStart } from '../shared/retime'
 
 interface Transcription {
   source: string
@@ -60,7 +61,7 @@ export async function transcribe({ source, sound, fps, language, models, temp, s
         '-v',
         'error',
         '-ss',
-        String(sound.inFrame / fps),
+        String(sourceStart(sound) / fps),
         '-t',
         duration,
         '-i',

@@ -87,6 +87,18 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
   expect(activeCaptions({ ...timeline, solo: ['dialogue'] }, 24)).toEqual(activeCaptions(timeline, 24))
 })
 
+it.each([
+  { phase: 0, at: 1 },
+  { phase: 0.5, at: 0 },
+])('keeps the picture and its detached audio in sync at half speed with a $phase-frame phase', ({ phase, at }) => {
+  const value = stored()
+  value.clips[0] = { ...value.clips[0]!, inFrame: 6, speed: 0.5, ...(phase && { retime: { phase } }) }
+  value.sounds = [{ id: 'voice', start: ['first', at, 'cut', 'own'], frames: 24, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 }]
+  const timeline = playedCut(value)
+  expect(visualSource(activeVisuals(timeline, at)[0]!, at, 24).time).toBe(6.5 / 24)
+  expect(soundSourceTime(timeline.sounds[0]!, at, 24)).toBe(6.5 / 24)
+})
+
 it('keeps cut duration free of excluded clips and clamps browser gain without changing export gain', () => {
   const { clips } = stored()
   const timeline = playedCut({ ...stored(), clips: [...clips, { ...clips[1]!, id: 'excluded', excluded: true, frames: 120 }] })

@@ -3,7 +3,7 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import { changeRate, copyCut, makeSound, uncaptioned } from '@picreation/kernel/shared/assemble'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
-import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
+import { boardOf, followAgain, followCut, storedCut, takeShots, whyNotFollow } from '@picreation/kernel/shared/followCut'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
@@ -405,16 +405,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const chosen = cut.clips.find((c) => c.id === selected)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const mayFollow = !readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0
-  const followBlocked = useMemo(() => {
-    if (!mayFollow) return
-    if (cut.locked.length) return '先解锁所有轨道'
-    if (cut.clips.some((clip) => clip.protected) || cut.overlays?.some((clip) => clip.protected))
-      return '无法重新跟随分镜，以免覆盖受保护的镜头'
-    if (cut.overlays?.length) return '无法重新跟随分镜，以免丢失叠加画面'
-    if (cut.adjustments?.length) return '无法重新跟随分镜，以免丢失调整图层'
-    if (cut.chapters?.length) return '无法重新跟随分镜，以免丢失章节或标记'
-    if (cut.templateLinks?.length) return '无法重新跟随分镜，以免丢失模板关联'
-  }, [cut, mayFollow])
+  const followBlocked = useMemo(() => (mayFollow ? whyNotFollow(cut) : undefined), [cut, mayFollow])
   const lost = () => {
     const ofShots = cut.clips.filter(({ shotId }) => shotId !== undefined)
     const deleted = { inserted: cut.clips.length - ofShots.length, sounds: cut.sounds.length, captions: cut.captions.length }

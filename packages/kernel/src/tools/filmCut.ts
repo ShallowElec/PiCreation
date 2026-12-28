@@ -6,7 +6,7 @@ import { changeRate, copyCut, pictureClip, renameCut } from '../shared/assemble'
 import { beforeClip, lengthFrom, lengthTo, transitionTo, withClipProperties, withTrack } from '../shared/clipProperties'
 import { changedLock, editCut, lockText } from '../shared/editCut'
 import { FIRST_CUT, filmId, filmRecords, replaceEpisode, type Episode } from '../shared/film'
-import { followAgain, followCut, storedCut, takeShots } from '../shared/followCut'
+import { followAgain, followCut, storedCut, takeShots, whyNotFollow } from '../shared/followCut'
 import { worded } from '../shared/reason'
 import { reviewPlace, withReview, withReviewStatus } from '../shared/reviews'
 import { KernelError } from '../shared/rpc'
@@ -236,17 +236,18 @@ function applyCut(work: TimelineEdit, edit: CutOperation): Cut | Promise<Cut> {
     return cut
   }
   if (edit.op === 'mix') return applySound(work, edit)
-  if (cut.locked.includes('picture')) throw new Error(lockText('picture'))
   if (edit.op === 'follow') {
-    if (cut.locked.length) throw new Error('请先解锁所有轨道')
     if (!episode.story.shots.length) throw new Error('请先用 edit_shots 添加镜头')
     if (cut.follows && cut === followCut(at.doc, episode, at.cut, at.offering)) return cut
+    const blocked = whyNotFollow(cut)
+    if (blocked) throw new Error(blocked)
     const reset = followAgain(storedCut(cut))
     const board = followCut(at.doc, episode, { ...reset, id: FIRST_CUT }, at.offering)
     if (cut.id === FIRST_CUT) return board
     work.notes.push('此版本已按当前分镜重新排列，不会自动加入后续新镜头。')
     return copyCut(board, cut.id, cut.name)
   }
+  if (cut.locked.includes('picture')) throw new Error(lockText('picture'))
   if (edit.op === 'take') {
     const ids = edit.shots?.map((shot) => shotIn(episode, String(shot)).id)
     return takeShots(at.doc, episode, cut, at.offering, ids)
@@ -651,7 +652,7 @@ export function registerFilmCut(registry: ToolRegistry, options: FilmToolsOption
     options,
     'edit_cut',
     '编辑剪辑',
-    'Edit picture clips, tracks, transitions, levels, reviews and versions. follow resets clips, sounds and captions to the storyboard (later versions take a snapshot); take adds missing shots or the named shots without resetting. trim changes the duration at the end by default. detach separates original audio. mix fades a sound, not the picture.',
+    'Edit picture clips, tracks, transitions, levels, reviews and versions. follow resets clips, sounds and captions to the storyboard (later versions take a snapshot). It refuses cuts with overlays, adjustment layers, chapters, markers or template links. take adds missing shots or the named shots without resetting. trim changes the duration at the end by default. detach separates original audio. mix fades a sound, not the picture.',
     cutOperation,
     applyCut,
   )

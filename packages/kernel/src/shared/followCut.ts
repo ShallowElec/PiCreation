@@ -112,6 +112,17 @@ export function storedCut({ follows, ...cut }: Cut): StoredCut {
   return returned ? { ...stored, edited: true } : stored
 }
 
+/** Why an edit cannot reset this cut. A storyboard preview does not replace the cut. */
+export function whyNotFollow(cut: Cut): string | undefined {
+  if (cut.locked.length) return '先解锁所有轨道'
+  if (cut.clips.some((clip) => clip.protected) || cut.overlays?.some((clip) => clip.protected))
+    return '无法重新跟随分镜，以免覆盖受保护的镜头'
+  if (cut.overlays?.length) return '无法重新跟随分镜，以免丢失叠加画面'
+  if (cut.adjustments?.length) return '无法重新跟随分镜，以免丢失调整图层'
+  if (cut.chapters?.length) return '无法重新跟随分镜，以免丢失章节或标记'
+  if (cut.templateLinks?.length) return '无法重新跟随分镜，以免丢失模板关联'
+}
+
 /** `cut`, the one an episode starts with, as before anybody edited it: it has the storyboard's shots and nothing else. */
 export function followAgain({
   board: _board,

@@ -1,4 +1,5 @@
 /** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
+import { sourceAt } from '@picreation/kernel/shared/retime'
 import {
   audible,
   fadeFrames,
@@ -67,7 +68,7 @@ export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
 export function visualSource({ clip, start, frozen }: ActiveVisual, frame: number, fps: number): { time: number; held: boolean } {
   const local = frozen ? clip.frames - 1 : frame - start
   const last = Math.max(0, framesLeft(clip, fps) - 1)
-  return { time: (clip.inFrame + Math.min(local, last) * clip.speed) / fps, held: frozen || local > last }
+  return { time: sourceAt(clip, Math.min(local, last)) / fps, held: frozen || local > last }
 }
 
 function fadedVolume(sound: PlayedSound, frame: number): number {
@@ -89,7 +90,7 @@ export function activeSounds(cut: PlayedCut, frame: number): ActiveSound[] {
 
 /** Seconds inside an independent audio source at this timeline frame. */
 export function soundSourceTime(sound: PlayedSound, frame: number, fps: number): number {
-  return (sound.inFrame + (frame - sound.start) * sound.speed) / fps
+  return sourceAt(sound, frame - sound.start) / fps
 }
 
 export function activeCaptions(cut: PlayedCut, frame: number): string[] {

@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest'
 import { replying } from '../fixtures/decided'
 import { filmTools } from '../fixtures/filmTools'
+import { pictureClip } from '../shared/assemble'
 import { filmEdit, readFilm, type Material } from '../shared/film'
 import { followCut } from '../shared/followCut'
 import { IMAGE, NOTHING_OFFERED } from '../shared/image'
 import type { StoryShot } from '../shared/story'
-import { playedCut, type FilmSource } from '../shared/timeline'
+import { playedCut, type FilmSource, type StoredCut } from '../shared/timeline'
 
 const video: FilmSource = { asset: `${'a'.repeat(64)}.mp4`, name: '石阶', kind: 'video', duration: 6 }
 const still: FilmSource = { asset: `${'b'.repeat(64)}.png`, name: '纸灯', kind: 'image' }
@@ -30,13 +31,14 @@ const shot = (id: string, number: string, duration: string): StoryShot => ({
   imageIds: [],
 })
 
-async function cutting(firstId = 'steps') {
+async function cutting(firstId = 'steps', layers?: Partial<StoredCut>) {
   const tools = await filmTools()
   const { session, call } = tools
   const { nodes } = session.bus.document
   const { film } = readFilm(nodes)
   const shots = [shot(firstId, '01', '2s'), shot('door', '02', '3s')]
   const episode = { ...film.episodes[0]!, story: { title: '', script: '', shots } }
+  if (layers) episode.cuts = [{ ...episode.cuts[0]!, ...layers }]
   const args = filmEdit(film, { ...film, episodes: [episode], materials: [video, still].map(material) }, nodes, 1)
   const saved = session.execute({ command: 'film.save', args }, undefined)
   if (!saved.ok) throw new Error(saved.message)
@@ -464,6 +466,24 @@ it('trims beyond either end of the old source window, keeping detached audio and
   }
 })
 
+it('refuses to transcribe the saved audio after a half-frame change to its source in the same batch', async () => {
+  const { call, edit, routes } = await cutting()
+  routes.filmHasSound = () => true
+  const result = await edit([
+    { op: 'replace', item: 'i1', source: 'a1' },
+    { op: 'speed', item: 'i1', speed: 0.5 },
+    { op: 'detach', item: 'i1' },
+  ])
+  const [item] = JSON.parse(result.text).sounds
+  const batch = await call('edit_captions_and_sound', {
+    operations: [
+      { op: 'trim', item, start: 1, frames: 96 },
+      { op: 'transcribe', item },
+    ],
+  })
+  expect(batch).toMatchObject({ isError: true, text: expect.stringContaining('请先单独保存') })
+})
+
 it('keeps a probe on its clip across an unrelated canvas edit', async () => {
   const { edit, cut, routes, session, live } = await cutting()
   let piece: string | undefined
@@ -557,6 +577,11 @@ it('asks before downloading FFmpeg for detachment and leaves ordinary editing ou
   })
 })
 
+const overlay = { ...pictureClip('lamp', 24, still), source: still, start: 0, lane: 1 }
+const adjustment = { id: 'mist', name: '雾', start: 0, frames: 12, effects: [{ type: 'blur' as const, amount: 0.4 }] }
+const marker = { id: 'bell', kind: 'marker' as const, name: '铃声', start: 9, frames: 1 }
+const link = { id: 'intro', part: 'intro' as const, source: 'other', sourceCut: 'rough', stamp: 'x'.repeat(43), items: ['opening'] }
+
 it.each([
   { operation: { op: 'split', item: 'i1', at: 48 }, why: '切点', next: 'read_film' },
   { operation: { op: 'transition', item: 'i1', transition: 'dissolve' }, why: '叠化', next: 'read_film' },
@@ -565,9 +590,13 @@ it.each([
   { operation: { op: 'detach', item: 'i1' }, why: '原声', next: 'read_film' },
   { operation: { op: 'trim', item: 'i1', frames: 12 }, why: '锁定', next: 'edit_cut', lock: 'picture' },
   { operation: { op: 'follow' }, why: '解锁', next: 'edit_cut', lock: 'captions' },
+  { operation: { op: 'follow' }, why: '叠加画面', next: 'read_film', layers: { overlays: [overlay] } },
+  { operation: { op: 'follow' }, why: '调整图层', next: 'read_film', layers: { adjustments: [adjustment] } },
+  { operation: { op: 'follow' }, why: '章节或标记', next: 'read_film', layers: { chapters: [marker] } },
+  { operation: { op: 'follow' }, why: '模板关联', next: 'read_film', layers: { templateLinks: [link] } },
   { operation: { op: 'settings', fps: 30 }, why: '解锁', next: 'edit_cut', lock: 'music' },
-])('refuses $operation.op with a next step and saves none of the batch ($why)', async ({ operation, why, next, lock }) => {
-  const { edit, current, session } = await cutting()
+])('refuses $operation.op with a next step and saves none of the batch ($why)', async ({ operation, why, next, lock, layers }) => {
+  const { edit, current, session } = await cutting('steps', layers)
   const before = current()
   const rev = session.bus.rev
   const result = await edit([{ op: 'rename', name: '不应保留' }, ...(lock ? [{ op: 'track', track: lock, locked: true }] : []), operation])
