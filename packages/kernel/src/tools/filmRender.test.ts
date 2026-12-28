@@ -261,6 +261,50 @@ it('keeps a verified export over a restart, but not across a different take of e
   expect(await acceptance()).toMatchObject({ delivered: true })
 })
 
+async function exportVoice(lines: Cut['captions'], captions: 'srt' | 'embedded') {
+  const asset = await kernel.importMedia(
+    (async function* () {
+      yield Buffer.from('RIFF0000WAVE')
+    })(),
+  )
+  const source = { asset, kind: 'audio' as const, duration: 1, name: '对白' }
+  cut.sounds = [{ id: 'voice', track: 'dialogue', source, start: 0, frames: 12, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }]
+  cut.captions = lines.map((line) => ({ ...line, soundId: 'voice' }))
+  await save(cut)
+  installedEncoder()
+  await call('read_film', {})
+  await call('export_film', { format: 'webm', captions })
+  await call('wait_for_run', { runs: ['j1'] })
+}
+
+const calls = [0, 6].map((start) => ({ id: `cue${start}`, text: 'Hello?', start, frames: 6 }))
+
+it.each(['srt', 'embedded'] as const)('withdraws delivery when repeated words need two cues instead of one in %s', async (captions) => {
+  await exportVoice(calls, captions)
+  expect(await acceptance()).toMatchObject({ delivered: true, captions: 1 })
+  await save({ ...cut, captions: calls })
+  expect(await acceptance()).toMatchObject({ delivered: false, captions: 2 })
+  await save(cut)
+  expect((await acceptance()).delivered).toBe(true)
+})
+
+it('keeps a verified sidecar when detaching an overlapping line leaves the exported cues unchanged', async () => {
+  const echo = { id: 'echo', text: 'Hello?', start: 6, frames: 3 }
+  await exportVoice([...calls, echo], 'srt')
+  expect(await acceptance()).toMatchObject({ delivered: true, captions: 2 })
+  await save({ ...cut, captions: [...cut.captions.slice(0, 2), echo] })
+  expect(await acceptance()).toMatchObject({ delivered: true, captions: 2 })
+})
+
+it('keeps delivery when detaching one of two coincident echoes only changes storage order after grouping', async () => {
+  const first = { id: 'one', text: 'Hello?', start: 0, frames: 4 }
+  const echo = { ...first, id: 'two', start: 4 }
+  await exportVoice([first, echo, { ...first, id: 'three', start: 8, text: 'There!' }, { ...echo, id: 'four' }], 'embedded')
+  expect(await acceptance()).toMatchObject({ delivered: true, captions: 3 })
+  await save({ ...cut, captions: cut.captions.with(1, echo) })
+  expect(await acceptance()).toMatchObject({ delivered: true, captions: 3 })
+})
+
 it('matches the requested format, audio and subtitles against the saved film, not the timeline or a sidecar', async () => {
   installedEncoder()
   await call('export_film', { format: 'webm', captions: 'srt' })

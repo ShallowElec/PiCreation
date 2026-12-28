@@ -345,13 +345,35 @@ it('returns from a completed file to the current preflight when export options c
   expect(page.text()).toContain('字幕0')
 })
 
-it('counts the lines the caption file will have, one for the two halves of a line that was split', async () => {
+it.each([
+  { kind: 'a split voice line', linked: true, count: 2 },
+  { kind: 'independent repetitions', linked: false, count: 3 },
+])('shows the exported cue count for $kind', async ({ linked, count }) => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   const spoken = episode()
-  spoken.cuts[0]!.captions = [0, 10, 30].map((start) => ({ id: `line-${start}`, start, frames: 10, text: '船来了' }))
+  const cut = spoken.cuts[0]!
+  const source = { asset: asset('b', 'wav'), kind: 'audio' as const, name: '对白', duration: 2 }
+  cut.sounds = [0, 10].map((start) => ({
+    id: `voice-${start}`,
+    track: 'dialogue',
+    source,
+    start,
+    inFrame: start,
+    frames: 10,
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+  }))
+  cut.captions = [0, 10, 30].map((start) => ({
+    id: `line-${start}`,
+    start,
+    frames: 10,
+    text: '船来了',
+    ...(linked && start < 20 && { soundId: `voice-${start}` }),
+  }))
   const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
   await page.settle()
-  expect(page.text()).toContain('字幕2')
+  expect(page.text()).toContain(`字幕${count}`)
 })
 
 it('burns the captions in unless the person chose otherwise for this cut, also once it is opened again', async () => {
