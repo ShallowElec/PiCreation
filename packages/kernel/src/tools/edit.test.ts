@@ -1501,14 +1501,14 @@ describe('edit tools', () => {
       'connect feeding a text',
       'connect',
       { links: [{ from: 'x2', to: 'p4', role: 'prompt' }] },
-      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4, after its own.',
+      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4, after its own.\nPrompt links now: x1 → none; x2 → p4.',
       ['p1>p4:init', 'p2>p4:reference', 'x2>p4:prompt'],
     ],
     [
       'edit_texts adding a text',
       'edit_texts',
       { texts: [{ create: '雾中灯塔', feeds: ['p4'] }] },
-      'Added x3 "提示词片段 3", after the prompt of p4, replacing the prompt line from x1 into p4.',
+      'Added x3 "提示词片段 3", after the prompt of p4, replacing the prompt line from x1 into p4.\nPrompt links now: x1 → none; x3 → p4.',
       ['p1>p4:init', 'p2>p4:reference', 'x3>p4:prompt'],
     ],
   ])('%s replaces the line in a socket that takes one, says which, and undoes as one step', async (_, tool, args, answer, after) => {
@@ -1532,6 +1532,76 @@ describe('edit tools', () => {
     expect(lines()).toEqual(after)
     expect(session.bus.undoTurn('turn2', { actor: 'user' })).toMatchObject({ ok: true })
     expect(lines()).toEqual(before)
+  })
+
+  it('shows both sides of a shared style split without reading the other pictures for the caller', async () => {
+    const { call, user } = await setup()
+    const caller: Partial<CallerContext> = { actor: 'external:token', turn: undefined, turnLabel: undefined }
+    await call('create_pictures', { pictures: ['山', '水', '云', '月'].map((prompt) => ({ prompt })) }, caller)
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1', 'p2', 'p3', 'p4'] }, { create: '木刻' }] }, caller)
+    user('image.setRecipe', { id: pictureIds()[0], recipe: { prompt: '人写的新稿' } })
+    const links = ['p2', 'p4'].map((to) => ({ from: 'x2', to, role: 'prompt' }))
+    const split = await call('connect', { links }, caller)
+    expect(split.text).toContain('Prompt links now: x1 → p1, p3; x2 → p2, p4.')
+    expect(split.text).not.toMatch(/人写的新稿|水彩|木刻/)
+    expect((await call('edit_recipes', { items: ['p1'], ...storm }, caller)).isError).toBe(true)
+  })
+
+  it('reports only committed replacements, once per text at the point a batch stopped', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '山' }, { prompt: '水' }] })
+    const result = await call('edit_texts', {
+      texts: [
+        { create: '水彩', feeds: ['p1'] },
+        { create: '木刻', feeds: ['p1'] },
+        { create: '素描', feeds: ['p1'] },
+        { create: '油画', feeds: ['p2'] },
+        { create: '水墨', feeds: ['p2', 'p2'] },
+      ],
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Then stopped: No text added')
+    expect(result.text).toContain('Prompt links now: x1 → none; x2 → none; x3 → p1.')
+  })
+
+  it('keeps the split and the stopping reason when a long success leaves little room for a conflict', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: ['山', '水', '云', '月'].map((prompt) => ({ prompt })) })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1', 'p2', 'p3', 'p4'] }] })
+    const old = Object.values(doc().nodes).find((node) => node.type === TEXT)!
+    user('node.setParams', { id: old.id, params: { text: '改过的水彩' } })
+    const result = await call('edit_texts', {
+      texts: [
+        { create: '木刻', name: '名'.repeat(31_740), feeds: ['p2', 'p4'] },
+        { item: 'x1', text: '素描' },
+      ],
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text.length).toBeLessThanOrEqual(MAX_TEXT)
+    expect(result.text).toContain('Prompt links now: x1 → p1, p3; x2 → p2, p4.')
+    expect(result.text).toContain('Then stopped: 用户刚改了这里')
+    expect(result.text).toContain('The rest was not done.')
+    expect(doc().nodes[old.id]!.params.text).toBe('改过的水彩')
+  })
+
+  it('does not let empty intermediate texts crowd the final source out of the summary', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '山' }] })
+    const texts = Array.from({ length: 12 }, (_, i) => ({ create: `风格 ${i}`, feeds: ['p1'] }))
+    const result = await call('edit_texts', { texts })
+    expect(result.text).toContain('x1 → none')
+    expect(result.text).toContain('x12 → p1')
+    expect(result.text).toContain('2 other texts omitted')
+  })
+
+  it('keeps the new group visible when the old group and the receipt are long', async () => {
+    const { call } = await setup()
+    const feeds = Array.from({ length: 22 }, (_, i) => `p${i + 1}`)
+    await call('create_pictures', { pictures: feeds.map((prompt) => ({ prompt })) })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds }] })
+    const result = await call('edit_texts', { texts: [{ create: '木刻', name: '名'.repeat(MAX_TEXT - 100), feeds: ['p1'] }] })
+    expect(result.text.length).toBeLessThanOrEqual(MAX_TEXT)
+    expect(result.text).toMatch(/x1 → p2, .* and \d+ more \(inspect_item\); x2 → p1\./)
   })
 
   it('gives a new picture the later of two inputs in a role that takes one, and says so', async () => {
