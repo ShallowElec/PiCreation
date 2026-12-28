@@ -345,6 +345,25 @@ it('rejects a continuation if switching cuts changed the open flags in a named v
   expect(await call('read_film', copy)).toMatchObject(stale)
 })
 
+it('lets an editor revise the later of two identical lines in playback order after moving a clip', async () => {
+  const { call, readCut } = await roughCut('船长：开船了')
+  const boat = (await readCut()).timeline.clips[1].id
+  await call('edit_cut', { operations: [{ op: 'exclude', item: boat, excluded: false }] })
+  await call('edit_captions_and_sound', { operations: [{ op: 'script' }] })
+  const [pierLine, boatLine] = (await readCut()).timeline.captions
+  await call('edit_cut', { operations: [{ op: 'move', item: boat, to: 0 }] })
+  const { captions } = (await readCut({ parts: ['cut'] })).timeline
+  expect(captions).toMatchObject([
+    { id: boatLine.id, start: 0, text: '开船了' },
+    { id: pierLine.id, start: 48, text: '开船了' },
+  ])
+  await call('edit_captions_and_sound', { operations: [{ op: 'write', item: captions[1].id, text: '等等' }] })
+  expect((await readCut({ full: true })).timeline.captions).toMatchObject([
+    { id: boatLine.id, text: '开船了' },
+    { id: pierLine.id, text: '等等' },
+  ])
+})
+
 it('reports the visible interval of a shortened voice and its linked caption, alongside their stored timing', async () => {
   const { call, session } = await filmTools()
   person(session, (film, e) =>
