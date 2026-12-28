@@ -1495,7 +1495,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   function eachWithLinks<T>(
     ctx: ToolContext,
     ops: T[],
-    op: (item: T, replacement: (edge: EdgeRecord, from: string) => string) => string,
+    op: (item: T, replacement: (edge: EdgeRecord, from: string) => string, affected: Set<string>) => string,
   ): ToolResult {
     const texts = new Set<string>()
     const replacement = (edge: EdgeRecord, from: string) => {
@@ -1510,7 +1510,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (details.length + now.length + 1 > MAX_TEXT) return `${now}\n[Completed edit details omitted.]`
       return stop ? `${now}\n${details}` : `${details}\n${now}`
     }
-    return each(ops, (item) => op(item, replacement), { report })
+    return each(ops, (item) => op(item, replacement, texts), { report })
   }
 
   /** A later edit can replace the same line again. Read the final groups once, reserving space for those still in use. */
@@ -1658,13 +1658,14 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       }
     },
     async run({ texts }, ctx) {
-      return eachWithLinks(ctx, texts, (op, replacement) => {
+      return eachWithLinks(ctx, texts, (op, replacement, affected) => {
         if ('item' in op) {
           const was = textOf(ctx, op.item)
           const params = given({ text: op.text, name: op.name })
           const changed = Object.keys(params).filter((key) => params[key as keyof typeof params] !== was[key as keyof TextParams])
           if (!changed.length) return `${handleOf(ctx, op.item)}: already so.`
           write(ctx, 'node.setParams', { id: op.item, params }, [op.item])
+          if (changed.includes('text')) affected.add(op.item)
           return `${handleOf(ctx, op.item)}: set ${changed.join(', ')}.`
         }
         const feeds = op.feeds ?? []

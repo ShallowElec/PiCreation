@@ -926,7 +926,9 @@ describe('edit tools', () => {
     expect([result.isError, result.text.includes('文本 1'), picture(first!)?.recipe?.prompt]).toEqual([true, true, '灯塔'])
     expect(result.text).toContain('edit_texts {"texts":[{"item":"x1","text":"…"}]}')
     // The call the refusal suggests goes through: reading the picture read the text its prompt comes from.
-    expect(await call('edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] })).toEqual({ text: 'x1: set text.' })
+    expect(await call('edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] })).toEqual({
+      text: 'x1: set text.\nPrompt links now: x1 → p1.',
+    })
     expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('夜里的灯塔')
   })
 
@@ -1052,7 +1054,7 @@ describe('edit tools', () => {
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p1'] }] })
     const changed = await call('edit_texts', { texts: [{ item: 'x1', text: '雾中灯塔', name: '天气' }] })
-    expect(changed.text).toBe('x1: set text, name.')
+    expect(changed.text).toBe('x1: set text, name.\nPrompt links now: x1 → p1.')
     const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
     const [first] = pictureIds()
     expect([readText(text), runRecipe(doc(), first!, picture(first!)!.recipe!).prompt]).toEqual([
@@ -1544,6 +1546,13 @@ describe('edit tools', () => {
     const split = await call('connect', { links }, caller)
     expect(split.text).toContain('Prompt links now: x1 → p1, p3; x2 → p2, p4.')
     expect(split.text).not.toMatch(/人写的新稿|水彩|木刻/)
+    const texts = [
+      { item: 'x2', text: '木刻', name: '版画' },
+      { item: 'x2', text: '木刻' },
+      { item: 'x1', text: '' },
+    ]
+    const edited = await call('edit_texts', { texts }, caller)
+    expect(edited.text).toBe('x2: set name.\nx2: already so.\nx1: set text.\nPrompt links now: x1 → p1, p3.')
     expect((await call('edit_recipes', { items: ['p1'], ...storm }, caller)).isError).toBe(true)
   })
 
