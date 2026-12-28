@@ -102,7 +102,19 @@ it.skipIf(!build)('installs no weights with the engine and uses a renamed matchi
   entry.sha256 = sha256!
   entry.path = join(library, 'my-voice.gguf')
   change()
-  expect(b.catalog().models.filter((model) => !model.lacking)).toMatchObject([{ file: entry.path, capabilities: ['text-to-speech'] }])
+  expect(b.catalog().models.filter((model) => !model.lacking)).toMatchObject([
+    {
+      file: entry.path,
+      capabilities: ['text-to-speech'],
+      takes: expect.arrayContaining(['prompt']),
+      fields: [{ id: 'voice', field: { options: expect.arrayContaining([expect.objectContaining({ value: 'zm_yunxi' })]) } }],
+    },
+  ])
+  const speech = await requestFor({ model: 'kokoro', kind: 'audio', task: 'text-to-speech', prompt: '你好', params: { voice: 'zm_yunxi' } })
+  onTestFinished(() => rm(speech.dir, { recursive: true, force: true }))
+  expect(await b.check(speech)).toEqual({ ok: true })
+  expect(await b.check({ ...speech, params: { voice: 'ryan' } })).toMatchObject({ ok: false })
+  await expect(runOn(b, { model: 'kokoro', kind: 'audio', prompt: '风声' })).rejects.toMatchObject({ code: 'invalid_input' })
   b.library.download('kokoro')
   expect(queued).toHaveLength(1)
   const request = await requestFor({ model: 'kokoro', kind: 'video', task: 'text-to-speech', prompt: '' })

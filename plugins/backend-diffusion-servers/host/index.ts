@@ -55,7 +55,7 @@ function problem(id: Engine, { card, model }: Listed, r: GenerateRequest): strin
   const { imageInputs, limits } = model
   if (r.vae || r.loras.length || r.control) return '请移除 VAE、LoRA 或 ControlNet，改在服务端配置'
   if (r.media?.length || (r.task && !supports(r.task))) return '当前模型不支持这项操作'
-  if (id === 'multimodal' && isSpeech(card)) return speechProblem(r)
+  if (id === 'multimodal' && isSpeech(card)) return speechProblem(model, r)
   if (imageInputs?.maxImages !== undefined && count > imageInputs.maxImages) return `当前模型最多接收 ${imageInputs.maxImages} 张图片`
   if (imageInputs?.maxReferences !== undefined && references > imageInputs.maxReferences)
     return `当前模型最多接收 ${imageInputs.maxReferences} 张参考图`

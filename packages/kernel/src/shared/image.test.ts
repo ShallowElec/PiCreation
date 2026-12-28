@@ -537,6 +537,25 @@ describe('offersFor', () => {
 })
 
 describe('runnableModels', () => {
+  it('neither makes a speech-only engine a generator nor fits a sound prompt to its voice model', () => {
+    const voice = {
+      id: 'kokoro',
+      name: 'Kokoro',
+      backend: 'local',
+      tiers: [],
+      capabilities: ['text-to-speech'],
+      takes: ['prompt' as const],
+    }
+    const info: BackendInfo = {
+      models: [voice],
+      backends: [{ id: 'local', name: 'Local', plugin: 'p', ready: true, offers: nothingOffered }],
+      runsOn: {},
+    }
+    expect(runnableModels(info)).toEqual([])
+    info.models.push({ ...voice, id: 'foley', capabilities: ['text-to-audio'] })
+    expect(fitRecipe({ ...recipe, output: 'audio', prompt: '风声' }, info).model).toBe('foley')
+  })
+
   const b = (id: string, ready: boolean, missing?: string) => ({ id, ready, ...(missing ? { missing } : {}) })
   const draws = (id: string, backend: string) => ({ id, backend, capabilities: ['text-to-image'] })
   const models = [draws('sft', 'moss'), draws('flux', 'cloud'), { id: 'sam', backend: 'onnx', capabilities: ['segment'] }]

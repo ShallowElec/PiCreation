@@ -32,7 +32,11 @@ const speech = {
   inputs: { text: { types: ['txt'], main: true, server: 'input' } },
   outputs: { formats: ['wav', 'pcm'] },
 }
-const kokoro = { ...speech, id: 'kokoro', params: { voice: { server: 'voice', values: ['af_heart', 'zf_xiaobei'] } } }
+const kokoro = {
+  ...speech,
+  id: 'kokoro',
+  params: { voice: { server: 'voice', values: ['af_heart', null, 'zf_xiaobei', 'auto', 'af_heart', 'bad id', 'local_1'] } },
+}
 const qwen = { ...speech, id: 'qwen3-tts-custom', params: { voice: { server: 'voice', values: ['ryan', 'vivian', 'serena'] } } }
 const installed = {
   kind: 'speech',
@@ -117,7 +121,14 @@ it('only reuses downloaded, compatible speech presets on a local server, after v
   await backend.refresh()
   expect(backend.catalog().models).toMatchObject([
     { id: selector },
-    { id: 'kokoro:f32', capabilities: ['text-to-speech'], processorOnly: true },
+    {
+      id: 'kokoro:f32',
+      capabilities: ['text-to-speech'],
+      processorOnly: true,
+      fields: [
+        { id: 'voice', field: { options: [{ value: 'auto' }, { value: 'af_heart' }, { value: 'zf_xiaobei' }, { value: 'local_1' }] } },
+      ],
+    },
   ])
   expect(backend.library?.state().items.map((i) => i.id)).toEqual([selector, `${image.id}:q4_k`, 'kokoro:f32'])
   expect(calls.filter((url) => url.includes('/models/'))).toEqual([
@@ -135,6 +146,7 @@ it('only reuses downloaded, compatible speech presets on a local server, after v
 it.each([
   ['kokoro', '你好', '', 'zf_xiaobei'],
   ['kokoro', 'Hello', 'auto', 'af_heart'],
+  ['kokoro', 'Hello', 'local_1', 'local_1'],
   ['qwen3-tts-custom', '你好', 'auto', 'vivian'],
   ['qwen3-tts-custom', 'Hello', 'auto', 'ryan'],
   ['qwen3-tts-custom', 'Hello', 'Serena', 'serena'],
@@ -151,7 +163,7 @@ it.each([
     wav.write('52494646a4bb000057415645666d74201000000001000100c05d000080bb0000020010006461746180bb0000', 'hex')
     return new Response(wav)
   })
-  const { made } = await runOn(backend, { ...request, prompt, ...(voice && { params: { voice } }), duration: 4 }, { credentials })
+  const { made } = await runOn(backend, { ...request, prompt, ...(voice && { params: { voice, speed: 2 } }), duration: 4 }, { credentials })
   expect(made.outputs).toMatchObject([{ kind: 'audio', mime: 'audio/wav', duration: 1 }])
   const body = { model: request.model, input: prompt, voice: expected, response_format: 'wav', device: 'cpu' }
   expect(received).toEqual([[`${credentials.multimodalUrl}audio/speech`, 'POST', body]])
@@ -160,9 +172,12 @@ it.each([
 it('refuses missing narration or a voice from another model before submitting the text', async () => {
   const { backend, credentials, calls } = connect([{ ...installed, id: kokoro.id }])
   await backend.refresh()
-  const request = { kind: 'audio' as const, task: 'text-to-speech', model: 'kokoro:f32' }
-  await expect(runOn(backend, { ...request, prompt: ' ' }, { credentials })).rejects.toThrow('朗读')
-  await expect(runOn(backend, { ...request, params: { voice: 'vivian' } }, { credentials })).rejects.toThrow('音色')
+  const sound = { kind: 'audio' as const, model: 'kokoro:f32', prompt: '风声' }
+  await expect(runOn(backend, sound, { credentials })).rejects.toThrow('只支持文字配音')
+  const request = { ...sound, task: 'text-to-speech', params: { voice: 'vivian' } }
+  expect(await backend.check(await requestFor(request), credentials)).toMatchObject({ ok: false, reason: expect.stringContaining('音色') })
+  await expect(runOn(backend, request, { credentials })).rejects.toThrow('音色')
+  await expect(runOn(backend, { ...sound, task: 'text-to-speech', prompt: ' ' }, { credentials })).rejects.toThrow('朗读')
   expect(calls.some((url) => url.includes('/audio/'))).toBe(false)
 })
 

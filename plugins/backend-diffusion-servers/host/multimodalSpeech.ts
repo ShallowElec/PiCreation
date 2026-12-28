@@ -1,6 +1,7 @@
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GenerateRequest, JobContext, Made, ModelChoice } from '@picreation/plugin-api'
+import { voiceField } from './audioRun.ts'
 import { object, type Json, type Server } from './server.ts'
 import { wavDuration } from './wav.ts'
 
@@ -23,17 +24,21 @@ export function speechModel(card: Json, id: string, name: string): ModelChoice |
   const formats = object(card.outputs) && card.outputs.formats
   if (!Array.isArray(card.tasks) || !card.tasks.includes('tts') || !object(text) || text.server !== 'input') return
   if (!Array.isArray(text.types) || !text.types.includes('txt') || !Array.isArray(formats) || !formats.includes('wav')) return
-  const voices = presets(card)
-  if (!voices.includes(defaultVoice(card, false)) || !voices.includes(defaultVoice(card, true))) return
-  return { id, name, tiers: [], capabilities: ['text-to-speech'], takes: ['prompt'] }
+  // The server receives lowercase preset ids, including any it adds beyond audio.cpp's built-in list.
+  const voices = new Set(presets(card).filter((v): v is string => typeof v === 'string' && /^[a-z0-9_]+$/.test(v)))
+  if (!voices.has(defaultVoice(card, false)) || !voices.has(defaultVoice(card, true))) return
+  return { id, name, tiers: [], capabilities: ['text-to-speech'], takes: ['prompt'], fields: [voiceField(voices)] }
 }
 
-export function speechProblem(r: GenerateRequest): string | undefined {
+export function speechProblem(model: ModelChoice, r: GenerateRequest): string | undefined {
   if (r.task !== 'text-to-speech' || (r.kind !== 'video' && r.kind !== 'audio')) return '这个模型只支持文字配音'
   if (r.media?.length || r.init || r.mask || r.references?.length || r.firstFrame || r.lastFrame) return '配音只接收要朗读的文字'
   if (r.prompt.includes('\0')) return '配音文字不能含空字符'
   const voice = r.params?.voice
-  if (voice !== undefined && (typeof voice !== 'string' || !/^[a-z0-9_]+$/i.test(voice))) return '请选择模型支持的预设音色'
+  if (voice === undefined) return
+  const field = model.fields?.find((f) => f.id === 'voice')?.field
+  const selected = typeof voice === 'string' && voice.toLowerCase()
+  if (field?.type !== 'choice' || !field.options.some((o) => o.value === selected)) return '请选择模型支持的预设音色'
 }
 
 export async function speak(server: Server, card: Json & { id: string }, r: GenerateRequest, job: JobContext): Promise<Made> {
@@ -43,7 +48,6 @@ export async function speak(server: Server, card: Json & { id: string }, r: Gene
   const selected = r.params?.voice
   let voice = typeof selected === 'string' ? selected.toLowerCase() : 'auto'
   if (voice === 'auto') voice = defaultVoice(card, /\p{Script=Han}/u.test(input))
-  if (!presets(card).includes(voice)) throw new Error('当前模型不支持所选音色，请更换音色或配音模型')
   const signal = job.signal as AbortSignal
   const body = JSON.stringify({ model: r.model, device: card.device, input, voice, response_format: 'wav' })
   if (Buffer.byteLength(body) > 9 * 1024 ** 2) throw new Error('配音请求超过 9 MiB，请分段朗读')

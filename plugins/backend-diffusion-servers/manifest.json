@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.diffusion-servers",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "license": "Apache-2.0",
   "name": "Tela、SGLang Diffusion、Multimodal.cpp 与 audio.cpp",
   "description": "安装 Tela、Multimodal.cpp 或 audio.cpp，也可以连接已有绘图和视频服务。配音、拟音、字幕和声音修复模型按需下载。",
