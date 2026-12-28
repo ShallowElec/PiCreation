@@ -15,16 +15,13 @@ import { shotAt } from './shared/shotPlaces'
 import { cardOfShot } from './shared/shots'
 import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
 
-/** Skip comparing cue groups unless two like lines touch and at least one is independent of sound. */
+/** Independent voices can repeat the same words without changing the text or the frame ranges. */
 function mayGroupDifferently({ captions }: PlayedCut): boolean {
-  const ends = new Map<string, boolean>()
+  const ends = new Set<string>()
   for (const line of captions) {
     if (!line.frames || !line.text.trim()) continue
-    const independent = !line.soundId
-    const previous = ends.get(`${line.start} ${line.text}`)
-    if (previous !== undefined && (previous || independent)) return true
-    const key = `${endOf(line)} ${line.text}`
-    ends.set(key, independent || ends.get(key) === true)
+    if (ends.has(`${line.start} ${line.text}`)) return true
+    ends.add(`${endOf(line)} ${line.text}`)
   }
   return false
 }
