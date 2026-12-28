@@ -395,8 +395,17 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     const drawn = { ...sound, ...from, start: start + first, frames }
     sounds.set(item.id, { item, start, drawn, played: source && !out ? { ...drawn, source } : undefined })
   }
-  /** Of each caption, from which frame to which its words are heard, out of so many. */
-  const spoken: { drawn: PlayedCaption; out: boolean; from: number; to: number; of: number }[] = []
+  /** Display padding can hide a missing word, but cannot restore it for review. */
+  interface Part {
+    drawn: PlayedCaption
+    voice?: PlayedSound
+    first: number
+    last: number
+    of: number
+    missingStart: boolean
+    missingEnd: boolean
+  }
+  const parts: Part[] = []
   for (const item of cut.captions) {
     const { lead = 0, trail = 0, ...caption } = item
     const place = at(item.start, item.frames)
@@ -413,19 +422,23 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     // inside the phrase, independent of which sound holds it or whether caption sync is on.
     const first = item.frames ? Math.max(0, start - place.start) : 0
     const last = item.frames ? Math.min(item.frames, start + frames - place.start) : 0
-    spoken.push({ drawn, out, from: first, to: last, of: item.frames })
+    if (less || first > 0 || last < item.frames) {
+      const voice = !out && item.soundId ? sounds.get(item.soundId)?.played : undefined
+      parts.push({
+        drawn,
+        voice,
+        first,
+        last,
+        of: item.frames,
+        missingStart: from > place.start,
+        missingEnd: to < place.start + item.frames,
+      })
+    }
     captions.set(item.id, { item, start, drawn, played: out ? undefined : drawn })
   }
-  const short = spoken.filter(({ from, to, of }) => from > 0 || to < of)
   let continues: Map<string, string> | undefined
-  if (short.length) {
-    // A split leaves a caption on either half of its sound, each with all of its words. Nothing is missing while the two meet and
-    // the second goes on in the words where the first stops, but for a frame that a speed or a frame rate rounds away.
-    const heard = spoken.filter(({ out }) => !out)
-    const begin = Map.groupBy(heard, ({ drawn }) => `${drawn.start} ${drawn.text}`)
-    const end = Map.groupBy(heard, ({ drawn }) => `${endOf(drawn)} ${drawn.text}`)
-    type Spoken = (typeof spoken)[number]
-    const goesOn = (a: Spoken, b: Spoken) => Math.abs(a.to * b.of - b.from * a.of) <= Math.max(a.of, b.of)
+  if (parts.length) {
+    const open = new Map<string, Part[]>()
     // Project a J-cut from the owning picture, not from its already rounded sound in-point.
     const position = (sound: PlayedSound, frame: number) => {
       const { item } = sounds.get(sound.id)!
@@ -433,38 +446,40 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
       const source = own ? clips.get(own[0])! : sound
       return inPointAfter(source, frame - source.start)
     }
-    const open = new Set<string>()
-    for (const half of short) {
-      const { drawn, from, to, of } = half
-      const previous = from > 0 ? end.get(`${drawn.start} ${drawn.text}`) : undefined
-      const before = from === 0 || previous?.some((other) => goesOn(other, half))
-      const after = to === of || begin.get(`${endOf(drawn)} ${drawn.text}`)?.some((other) => goesOn(half, other))
-      if (!before || !after) drawn.review = true
-      if (half.out || !drawn.soundId) continue
-      // Each shortened left part can continue once, and only after it has appeared in the output.
-      if (to < of) open.add(drawn.id)
+    for (const part of parts) {
+      const { drawn, voice, first, last, of } = part
+      if (!voice) continue
+      // Match only complementary parts, once per voice. Complete repetitions never enter this index.
+      if (last < of) {
+        const key = `${endOf(drawn)} ${drawn.text}`
+        const group = open.get(key)
+        if (group) group.push(part)
+        else open.set(key, [part])
+      }
+      const previous = first > 0 && open.get(`${drawn.start} ${drawn.text}`)
       if (!previous) continue
-      const voice = sounds.get(drawn.soundId)!.played!
       const at = position(voice, drawn.start)
       let closest = Infinity
-      let left: PlayedCaption | undefined
-      for (const other of previous) {
-        const line = other.drawn
-        if (!line.soundId || !open.has(line.id) || !goesOn(other, half)) continue
-        const sound = sounds.get(line.soundId)!.played!
+      let index = -1
+      for (const [i, other] of previous.entries()) {
+        const sound = other.voice!
         if (sound.track !== voice.track || sound.source.asset !== voice.source.asset) continue
-        // The left clip's duration rounds to the nearest timeline frame, not the nearest source frame.
+        // The two cuts must meet in the same words, allowing a frame of rounding at either rate.
+        if (Math.abs(other.last * of - first * other.of) > Math.max(other.of, of)) continue
         const distance = Math.abs(position(sound, drawn.start) - at)
         if (distance >= closest || distance > Math.ceil(sound.speed / 2)) continue
         closest = distance
-        left = line
+        index = i
         if (!distance) break
       }
-      if (!left) continue
-      open.delete(left.id)
+      if (index < 0) continue
+      const left = previous.splice(index, 1)[0]!
+      left.missingEnd = false
+      part.missingStart = false
       continues ??= new Map()
-      continues.set(drawn.id, left.id)
+      continues.set(drawn.id, left.drawn.id)
     }
+    for (const { drawn, missingStart, missingEnd } of parts) if (missingStart || missingEnd) drawn.review = true
   }
   return { clips, sounds, captions, continues }
 }

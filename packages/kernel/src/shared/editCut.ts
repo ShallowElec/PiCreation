@@ -297,7 +297,13 @@ function carrying(cut: Cut, index: number, next: FilmClip, by: number, others?: 
       // Of what is heard over the picture something is left at any speed. Between a cut and the picture there may be nothing.
       frames: slower !== 1 && sound.frames > 0 && keeps === 'picture' && !cutEnd ? Math.max(1, frames) : frames,
     }
-    return withSound(result, carried, to)
+    if (!own || slower === 1) return withSound(result, carried, to)
+    // A word crossing the cut must still cross it after rounding, even if its hidden part is less than one frame.
+    return withSound(result, carried, (k) => {
+      const at = to(k)
+      if (k < 0 && at === 0) return -1
+      return k > sound.frames && at === carried.frames ? at + 1 : at
+    })
   }, changed)
 }
 
