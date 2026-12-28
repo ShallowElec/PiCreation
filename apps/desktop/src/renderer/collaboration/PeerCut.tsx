@@ -2,7 +2,16 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerItem } from '@picreation/kernel/shared/calls/collaboration'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { audible, cutSchema, filmLength, playedCut, type Cut, type FilmSource, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import {
+  audible,
+  cutSchema,
+  filmLength,
+  needsMultitrack,
+  playedCut,
+  type Cut,
+  type FilmSource,
+  type PlayedCut,
+} from '@picreation/kernel/shared/timeline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
 import { timecode } from '../film/assemble'
@@ -37,7 +46,8 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
     if (!cut) return undefined
     const played = playedCut(cut)
     const length = filmLength(played)
-    return { cut, played, length, unavailable: !played.clips.length && length > 0 && !previewLength(played) }
+    const unavailable = needsMultitrack(played, 'monitor') || previewLength(played) < length
+    return { cut, played, length, unavailable }
   }, [value])
   const [open, setOpen] = useState(false)
   if (!preview) return <p role="alert">无法读取剪辑</p>

@@ -526,6 +526,56 @@ describe('taking back an edit of a film others work in', () => {
     expect(film()).toEqual(trimmed)
   })
 
+  const unlockedAndTrimmed = () => {
+    const work = setup()
+    work.edit(
+      'a',
+      inCut(() => ({ clips: [clip('c1'), clip('c2')], sounds: [{ ...sound, start: ['c2', 0] }], locked: ['picture', 'captions'] })),
+    )
+    work.edit(
+      'b',
+      inCut((cut) => editCut({ ...cut, locked: ['captions'] }, { type: 'rippleTrim', clip: 'c1', frames: 12 })),
+    )
+    return work
+  }
+
+  it('redoes an explicit unlock and trim beside a later rename and can take it back again', async () => {
+    const { edit, film, undo, redo } = unlockedAndTrimmed()
+    expect(await undo('b')).toMatchObject(done)
+    edit(
+      'a',
+      inCut(() => ({ name: '夜航' })),
+    )
+    expect(redo('b')).toMatchObject(done)
+    const cut = () => film().episodes[0]!.cuts[0]!
+    expect(cut()).toMatchObject({ name: '夜航', locked: ['captions'], clips: [{ frames: 12 }, { id: 'c2' }] })
+    expect(await undo('b')).toMatchObject(done)
+    expect(cut()).toMatchObject({ name: '夜航', locked: ['picture', 'captions'], clips: [{ frames: 24 }, { id: 'c2' }] })
+  })
+
+  it.each<[string, Edit]>([
+    ['a later lock on the linked dialogue', inCut(() => ({ locked: ['dialogue', 'captions'] }))],
+    ['a newly protected picture', inCut(({ clips }) => ({ clips: changed(clips, 'c2', { protected: true }) }))],
+  ])('cannot redo the unlock and trim through %s', async (_, protect) => {
+    const { bus, edit, undo, redo } = unlockedAndTrimmed()
+    expect(await undo('b')).toMatchObject(done)
+    edit('a', protect)
+    const protectedEdit = bus.document
+    expect(redo('b')).toMatchObject(refused)
+    expect(bus.document).toBe(protectedEdit)
+  })
+
+  it('cannot undo the unlock and trim through a picture lock someone put back', async () => {
+    const { bus, edit, undo } = unlockedAndTrimmed()
+    edit(
+      'a',
+      inCut(() => ({ name: '夜航', locked: ['picture', 'captions'] })),
+    )
+    const protectedEdit = bus.document
+    expect(await undo('b')).toMatchObject(refused)
+    expect(bus.document).toBe(protectedEdit)
+  })
+
   it('keeps a version that someone protected after it was created', async () => {
     const { bus, edit, undo } = setup()
     edit('a', newCut('other', '另一版'))

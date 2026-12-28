@@ -48,7 +48,11 @@ export function undoCutProblem(changes: readonly Change[], doc: ProjectDocument,
     if (!current || !(current.locked.length || current.clips.some((c) => c.protected) || current.overlays?.some((c) => c.protected)))
       continue
     const next = view(doc)
-    const track = next && changedLock(current, next)
+    if (!next) continue
+    // The step may itself unlock a track or restore its lock. Only locks that survive the merge constrain the edit.
+    const remains = (track: CutRecord['locked'][number]) => next.locked.includes(track)
+    const from = current.locked.every(remains) ? current : { ...current, locked: current.locked.filter(remains) }
+    const track = changedLock(from, next)
     if (track) return lockText(track)
   }
   return null
