@@ -95,6 +95,19 @@ describe('film render', () => {
     ])
   })
 
+  it('keeps two separate calls in the SRT when an edit puts identical dialogue back to back', () => {
+    const source = video(media('mp4', 'a'))
+    const value = cut(source, source, sound(media('wav', 'b')))
+    value.captions = [
+      { id: 'call', start: ['a', 0], frames: 24, text: '听得见吗？' },
+      { id: 'echo', start: ['b', 0], frames: 24, text: '听得见吗？' },
+    ]
+    expect(srtOf(playedCut(value)).trim().split('\n\n')).toEqual([
+      '1\n00:00:00,000 --> 00:00:01,000\n听得见吗？',
+      '2\n00:00:01,000 --> 00:00:02,000\n听得见吗？',
+    ])
+  })
+
   it('preflights missing assets, encoder availability, source windows and audio overflow', async () => {
     const source = video(media('mp4', 'c'))
     const voice = sound(media('wav', 'd'))

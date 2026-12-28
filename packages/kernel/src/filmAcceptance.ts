@@ -1,6 +1,7 @@
 /** Delivery concerns the playing cut, not a conversation, a storyboard count or the fact that an export was requested. */
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
+import { equal } from '@picreation/core'
 import { sha256Of } from './download'
 import { preflightCut } from './film/render'
 import type { Session } from './session'
@@ -14,6 +15,20 @@ import { shotAt } from './shared/shotPlaces'
 import { cardOfShot } from './shared/shots'
 import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
 
+/** Skip comparing cue groups unless two like lines touch and at least one is independent of sound. */
+function mayGroupDifferently({ captions }: PlayedCut): boolean {
+  const ends = new Map<string, boolean>()
+  for (const line of captions) {
+    if (!line.frames || !line.text.trim()) continue
+    const independent = !line.soundId
+    const previous = ends.get(`${line.start} ${line.text}`)
+    if (previous !== undefined && (previous || independent)) return true
+    const key = `${endOf(line)} ${line.text}`
+    ends.set(key, independent || ends.get(key) === true)
+  }
+  return false
+}
+
 /** Bind the renderer's inspection to the actual takes, trims, sound and words, not to their names or a project revision. */
 function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: boolean): string {
   const clips = cut.clips.map((c) => [
@@ -23,7 +38,8 @@ function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: b
   const sounds = cut.sounds
     .filter((s) => audible(cut, s.track))
     .map((s) => [s.track, s.source.asset, s.start, s.frames, s.inFrame, s.speed, s.volume, s.fadeIn, s.fadeOut])
-  const captions = cut.captions.map((c) => [c.start, c.frames, c.text])
+  const cue = (c: PlayedCut['captions'][number]) => [c.start, c.frames, c.text]
+  const captions = cut.captions.map(cue)
   const { video, id, frames, fps, audio, subtitles } = record
   const data = [
     [episode, cut.id, cut.fps, cut.width, cut.height, audible(cut, 'dialogue')],
@@ -33,6 +49,12 @@ function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: b
     [id, record.created, video.asset, video.width, video.height, video.duration, frames, fps, audio, subtitles],
     record.warnings?.map(({ code }) => code),
   ]
+  if ((captioned || subtitles) && captions.length > 1 && mayGroupDifferently(cut)) {
+    // Keep existing proofs where the actual cue boundaries haven't changed, including overlapping lines.
+    const ordered = (lines: PlayedCut['captions']) => lines.sort((a, b) => a.start - b.start).map(cue)
+    const groups = ordered(captionLines(cut))
+    if (!equal(groups, ordered(captionLines(cut, 'legacy')))) data.push(groups)
+  }
   return `${captioned ? 'cc' : 'video'}:${createHash('sha256').update(JSON.stringify(data)).digest('hex')}`
 }
 
