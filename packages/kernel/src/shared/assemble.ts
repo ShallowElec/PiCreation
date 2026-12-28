@@ -46,6 +46,20 @@ export function pictureClip(id: string, fps: number, source?: FilmSource): FilmC
 export function changeRate(cut: Cut, fps: number): Cut {
   if (cut.fps === fps) return cut
   if (cut.locked.length) throw new Error('请先解锁轨道')
+  const timed = ({ keyframes, retime, master, spatial }: FilmClip | SoundClip) =>
+    keyframes?.length || retime?.phase || retime?.curve || master?.duck?.length || spatial?.keys?.length
+  const animated = (effect: NonNullable<FilmClip['effects']>[number]) => effect.mask?.keys?.length
+  if (
+    cut.overlays?.length ||
+    cut.adjustments?.length ||
+    cut.chapters?.length ||
+    cut.templateLinks?.some((link) => link.offset) ||
+    cut.effectPresets?.some((preset) => preset.effects.some(animated)) ||
+    cut.clips.some((clip) => timed(clip) || clip.effects?.some(animated)) ||
+    cut.sounds.some(timed) ||
+    cut.captions.some((cue) => cue.animation?.frames || cue.positions?.length || cue.timings?.length)
+  )
+    throw new Error('此剪辑包含多轨时间数据，请用支持多轨变帧率的版本修改帧率')
   const exact = (n: number) => (n * fps) / cut.fps
   const frames = (n: number) => Math.round(exact(n))
   /** The in-point of what began at the frame `was` and begins at `now`. A half goes down, since it goes up in `frames`. */

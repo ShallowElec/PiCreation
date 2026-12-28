@@ -595,6 +595,9 @@ it.each([
   { operation: { op: 'follow' }, why: '章节或标记', next: 'read_film', layers: { chapters: [marker] } },
   { operation: { op: 'follow' }, why: '模板关联', next: 'read_film', layers: { templateLinks: [link] } },
   { operation: { op: 'settings', fps: 30 }, why: '解锁', next: 'edit_cut', lock: 'music' },
+  { operation: { op: 'settings', fps: 48 }, why: '多轨', next: 'read_film', layers: { overlays: [{ ...overlay, start: 240 }] } },
+  { operation: { op: 'settings', fps: 48 }, why: '多轨', next: 'read_film', layers: { adjustments: [adjustment] } },
+  { operation: { op: 'settings', fps: 48 }, why: '多轨', next: 'read_film', layers: { chapters: [marker] } },
 ])('refuses $operation.op with a next step and saves none of the batch ($why)', async ({ operation, why, next, lock, layers }) => {
   const { edit, current, session } = await cutting('steps', layers)
   const before = current()
