@@ -74,11 +74,8 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   reinvite: 'server',
 }
 
-/** What the window shows: this machine's kernel or a server, at `origin`. */
-export interface Shown {
-  page: Page
-  origin: string
-}
+/** A server's identity survives a tunnel port change; calls still have to come from the origin the window loaded. */
+export type Shown = { page: 'local'; origin: string } | { page: 'server'; serverId: string; origin: string }
 
 /** Which page sent a call from a frame at `origin`, of a window showing `shown`; null for any other. */
 export const pageAt = (origin: string | undefined, shown: Shown): Page | null => (origin === shown.origin ? shown.page : null)

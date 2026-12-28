@@ -43,10 +43,10 @@ function reliedOn({ tokens, remote, machines, colab, unsaved, runs, turns, film,
 }
 
 /** What `rejoin` moves: the window, and the servers it can show. */
-interface Joined<Server extends { url: string; ssh?: unknown }> {
+interface Joined<Server> {
   window: { window: unknown; shown: Shown; blank: boolean }
-  /** The server the window is on, if any. */
-  current: Server | undefined
+  /** The selected server, which can change while the tunnel opens. */
+  current(): Server | undefined
   /** Opens the tunnel to a server again and answers where it is reached now. */
   open(server: Server): Promise<{ url: string }>
   /** Loads the page of a server, or this machine's with null, in a new window. */
@@ -58,18 +58,23 @@ interface Joined<Server extends { url: string; ssh?: unknown }> {
  * finds it by itself on the same port, unless it was still loading as the kernel ended, and a server's page its server
  * once the tunnel there is back on its own.
  */
-export async function rejoin<Server extends { url: string; ssh?: unknown }>(
+export async function rejoin<Server extends { id: string; ssh?: unknown }>(
   moved: boolean,
   { window, current, open, show }: Joined<Server>,
 ): Promise<void> {
-  if (!window.window) return
-  const { page, origin } = window.shown
-  if (page === 'local') {
+  const before = window.window
+  if (!before) return
+  const { shown } = window
+  if (shown.page === 'local') {
     if (moved || window.blank) show(null)
-  } else if (current?.ssh && current.url === origin) {
-    const at = await open(current).catch(() => null)
-    if (at?.url !== origin) show(current)
+    return
   }
+  // A previous kernel can have saved a new tunnel port and died before the window moved there.
+  const server = current()
+  if (!server?.ssh || server.id !== shown.serverId) return
+  const at = await open(server).catch(() => null)
+  const now = current()
+  if (window.window === before && now?.id === server.id && at?.url !== shown.origin) show(now)
 }
 
 /**
@@ -87,25 +92,36 @@ export async function openFirst(open: () => Promise<void>, gone: () => Promise<v
   }
 }
 
+type RestartChoice = 'retry' | 'quit'
+
 export interface KernelDeps {
   /** Starts the kernel; resolves once it listens. */
-  start(): Promise<void>
+  start(signal: AbortSignal): Promise<void>
   /** Stops the kernel after its last save; resolves once it exited. */
   stop(): Promise<void>
-  /** Says that the kernel ended too often, last for `why`, and waits until the person has it started again or quits. */
-  gaveUp(why: string): Promise<void>
-  /** Whether the app is quitting, which starts no kernel. */
-  quitting(): boolean
+  /** Available bytes, unknown when the system cannot say. */
+  available(): Promise<number | undefined>
+  /** Offers a manual restart when the kernel ended too often or memory is low. Closes at `signal`. */
+  askToRestart(why: string, signal: AbortSignal, low?: number): Promise<RestartChoice>
+  /** Saves the server page if needed and quits unless the person stays. */
+  quit(signal: AbortSignal): Promise<void>
+  /** Aborted once the app is quitting, which starts no kernel. */
+  quitting: AbortSignal
   /** Whether the window shows a server now that it reaches without the kernel. */
   onServer(): boolean
   reliance(): Promise<Reliance>
   log(message: string): void
 }
 
+// A local start forks the plugin hosts together with the kernel. This is headroom for that burst, not a minimum to run.
+const START_ROOM = 768 * 2 ** 20
+
 /** Starts and stops the kernel as the window moves, one step after another, so moves asked for quickly never overlap. */
 export class LocalKernel {
   readonly #d: KernelDeps
   #running = true
+  #attempt = 0
+  #untilStop = new AbortController()
   #restarts = new Restarts()
   #steps: Promise<void> = Promise.resolve()
 
@@ -120,41 +136,80 @@ export class LocalKernel {
 
   /** Starts the kernel unless it runs: the window is about to show it. */
   run(): Promise<void> {
-    return this.#step(async () => {
-      if (!this.#running) await this.#start()
+    return this.#step(async (signal) => {
+      signal.throwIfAborted()
+      if (!this.#running) await this.#start(signal)
     })
   }
 
   /** Starts the kernel again, which ended by itself for `why`: the window waits for it, and so may what relies on it. */
   ended(why: string): Promise<void> {
-    return this.#step(async () => {
-      // Stopped meanwhile, it was no longer needed.
-      if (!this.#running) return
+    const attempt = this.#attempt
+    return this.#step(async (signal) => {
+      // A stop or a replacement may have been ahead of this exit in the queue.
+      if (!this.#running || signal.aborted || attempt !== this.#attempt) return
       this.#running = false
-      await this.#start(why)
+      await this.#start(signal, why)
     })
   }
 
+  /** Only a measured shortage holds up a restart. Watch it while the person can retry or quit, not during normal use. */
+  async #waitForRoom(why: string, signal: AbortSignal): Promise<RestartChoice> {
+    const low = await this.#d.available()
+    if (signal.aborted || low === undefined || low >= START_ROOM) return 'retry'
+    this.#d.log(`waiting to restart: ${low} bytes available; ${why}`)
+    const over = new AbortController()
+    const waiting = AbortSignal.any([signal, over.signal])
+    const ready = Promise.withResolvers<'retry'>()
+    waiting.addEventListener('abort', () => ready.resolve('retry'), { once: true })
+    const check = () => {
+      this.#d.available().then((left) => {
+        if (waiting.aborted || left === undefined || left >= START_ROOM) ready.resolve('retry')
+        else timer = setTimeout(check, 1000)
+      }, ready.reject)
+    }
+    let timer = setTimeout(check, 1000)
+    try {
+      return await Promise.race([ready.promise, this.#d.askToRestart(why, waiting, low)])
+    } finally {
+      clearTimeout(timer)
+      over.abort()
+    }
+  }
+
   /** Starts the kernel, after it ended for `why` if given, until it runs or the app quits, which fails. */
-  async #start(why = ''): Promise<void> {
+  async #start(signal: AbortSignal, why = ''): Promise<void> {
     while (!this.#running) {
-      if (why && !this.#d.quitting() && !this.#restarts.again(Date.now())) {
-        await this.#d.gaveUp(why)
-        this.#restarts = new Restarts()
+      if (signal.aborted) throw new Error(why || 'the app is quitting')
+      if (why) {
+        const automatic = this.#restarts.again(Date.now())
+        for (;;) {
+          const choice = automatic ? await this.#waitForRoom(why, signal) : await this.#d.askToRestart(why, signal)
+          signal.throwIfAborted()
+          if (choice === 'retry') break
+          // Once quit is chosen, recovering memory must not race the page's save or the confirmation to leave.
+          await this.#d.quit(signal)
+          signal.throwIfAborted()
+        }
+        if (!automatic) this.#restarts = new Restarts()
+        this.#d.log(`starting the kernel again: ${why}`)
       }
-      if (this.#d.quitting()) throw new Error(why || 'the app is quitting')
-      if (why) this.#d.log(`starting the kernel again: ${why}`)
+      this.#attempt++
       try {
-        await this.#d.start()
-        this.#running = true
+        await this.#d.start(signal)
       } catch (error) {
         why = inFull(error)
+        continue
       }
+      signal.throwIfAborted()
+      this.#running = true
     }
   }
 
   /** Stops the kernel whatever relies on it: the app is about to restart into an update. */
   stop(): Promise<void> {
+    this.#untilStop.abort()
+    this.#untilStop = new AbortController()
     return this.#step(async () => {
       this.#running = false
       await this.#d.stop()
@@ -180,8 +235,9 @@ export class LocalKernel {
     })
   }
 
-  #step(step: () => Promise<void>): Promise<void> {
-    const next = this.#steps.then(step)
+  #step(step: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    const signal = AbortSignal.any([this.#d.quitting, this.#untilStop.signal])
+    const next = this.#steps.then(() => step(signal))
     // The caller hears a step's failure; the steps after it still run.
     this.#steps = next.catch(() => undefined)
     return next

@@ -4,7 +4,7 @@ import { shellChannels } from '../shared/shell'
 import { pageAt, serve, type Shown } from './senders'
 
 const LOCAL: Shown = { page: 'local', origin: 'http://127.0.0.1:47620' }
-const SERVER: Shown = { page: 'server', origin: 'https://gpu.example.com:47610' }
+const SERVER: Shown = { page: 'server', serverId: 'gpu', origin: 'https://gpu.example.com:47610' }
 
 /** The shell's handlers registered for a window showing `shown`, each answering `done`, and a call to one from `origin`. */
 function shellFor(shown: Shown) {
