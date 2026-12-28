@@ -42,6 +42,31 @@ it('splits a caption without dropping text or changing its total time', () => {
   expect(result?.captions.reduce((sum, item) => sum + item.frames, 0)).toBe(caption.frames)
 })
 
+it('uses aligned words at the caret, rebases UTF-16 offsets and follows the same tracked point', () => {
+  const cue = {
+    ...cut.captions[0]!,
+    text: '𠮷来了',
+    frames: 11,
+    positions: [
+      { frame: 0, x: 0, y: 1 },
+      { frame: 10, x: 1, y: 0 },
+    ],
+    timings: [
+      { from: 0, to: 2, start: 0, end: 4 },
+      { from: 2, to: 4, start: 7, end: 11 },
+    ],
+  }
+  const source = { ...cut, captions: [cue] }
+  expect(splitCaption(source, 'caption', 1)).toBeUndefined()
+  const split = splitCaption(source, 'caption', 2)!
+  expect(split.captions).toMatchObject([
+    { text: '𠮷', start: 12, frames: 7, timings: [cue.timings[0]] },
+    { text: '来了', start: 19, frames: 4, timings: [{ from: 0, to: 2, start: 0, end: 4 }] },
+  ])
+  expect(split.captions[0]!.positions!.at(-1)!.x).toBeCloseTo(0.6)
+  expect(split.captions[1]!.positions![0]!.x).toBeCloseTo(0.7)
+})
+
 it('rejects a split at a boundary or when a caption cannot have two frames', () => {
   expect(splitCaption(cut, 'caption', 0)).toBeUndefined()
   expect(splitCaption({ ...cut, captions: [{ ...cut.captions[0]!, frames: 1 }] }, 'caption', 3)).toBeUndefined()

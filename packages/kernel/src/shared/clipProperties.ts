@@ -1,4 +1,5 @@
 import { nextTimelineId, type EditAction } from './editCut'
+import { sliceCaption } from './filmClocks'
 import {
   firstTransition,
   framesLeft,
@@ -136,28 +137,39 @@ export function markCaptionsForReview(cut: Cut, soundId: string): Cut {
   }
 }
 
+const letters = new Intl.Segmenter('zh', { granularity: 'grapheme' })
+
 export function splitCaption(cut: Cut, id: string, at: number): Cut | undefined {
   const laid = laidOut(cut).captions.get(id)
   if (!laid) return undefined
   // Split is what is shown of it. One that is left out keeps its place.
-  const { lead: _lead, trail: _trail, ...caption }: Caption = laid.played ?? laid.item
+  const caption = laid.drawn
   if (!Number.isSafeInteger(at) || at <= 0 || at >= caption.text.length || caption.frames < 2) return undefined
+  if (letters.segment(caption.text).containing(at)?.index !== at) return undefined
   const before = caption.text.slice(0, at)
   const after = caption.text.slice(at)
   if (!before.trim() || !after.trim()) return undefined
-  const leftFrames = Math.max(1, Math.min(caption.frames - 1, Math.round((caption.frames * at) / caption.text.length)))
-  const next: Caption = {
-    ...caption,
-    id: nextTimelineId(cut, `caption-${caption.id}`),
-    start: typeof caption.start === 'number' ? caption.start + leftFrames : [caption.start[0], caption.start[1] + leftFrames],
-    frames: caption.frames - leftFrames,
-    text: after,
-    review: true,
+  const word = caption.timings?.find((word) => word.to > at)
+  const boundary = word
+    ? word.start + (Math.max(0, at - word.from) * (word.end - word.start)) / (word.to - word.from)
+    : (caption.timings?.at(-1)?.end ?? (caption.frames * at) / caption.text.length)
+  const leftFrames = Math.max(1, Math.min(caption.frames - 1, Math.round(boundary)))
+  const piece = (id: string, text: string, index: number, skip: number, frames: number): Caption => {
+    const keys = sliceCaption(caption, skip, frames)
+    if (keys.timings)
+      keys.timings = keys.timings.flatMap((word) => {
+        const from = Math.max(0, word.from - index)
+        const to = Math.min(text.length, word.to - index)
+        return from < to ? { ...word, from, to } : []
+      })
+    const anchor = laid.item.start
+    const start: Caption['start'] =
+      !laid.played && typeof anchor !== 'number'
+        ? [anchor[0], anchor[1] + laid.offset - (laid.item.lead ?? 0) + skip]
+        : caption.start + skip
+    return { ...caption, ...keys, id, start, frames, text, review: true }
   }
-  return {
-    ...cut,
-    captions: cut.captions.flatMap((item) =>
-      item.id === id ? [{ ...caption, text: before, frames: leftFrames, review: true }, next] : item,
-    ),
-  }
+  const left = piece(caption.id, before, 0, 0, leftFrames)
+  const right = piece(nextTimelineId(cut, `caption-${caption.id}`), after, at, leftFrames, caption.frames - leftFrames)
+  return { ...cut, captions: cut.captions.flatMap((item) => (item.id === id ? [left, right] : item)) }
 }

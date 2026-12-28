@@ -38,9 +38,10 @@ export function pictureClip(id: string, fps: number, source?: FilmSource): FilmC
 }
 
 /** A linear timeline edit cannot keep these local clocks aligned with their sources. */
-export function hasLayerClocks(cut: Cut) {
+export function hasLayerClocks(cut: Cut, allowPhase = false) {
+  const blocked = (retime: FilmClip['retime']) => retime && (!allowPhase || Object.keys(retime).some((key) => key !== 'phase'))
   const timed = ({ keyframes, retime, master, spatial, group }: FilmClip | SoundClip) =>
-    group || keyframes?.length || retime || master?.duck?.length || spatial?.keys?.length
+    group || keyframes?.length || blocked(retime) || master?.duck?.length || spatial?.keys?.length
   const animated = (effect: NonNullable<FilmClip['effects']>[number]) => effect.mask?.keys?.length
   return (
     cut.overlays?.length ||
