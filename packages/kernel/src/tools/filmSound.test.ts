@@ -102,6 +102,19 @@ it.each([
   expect(play()).toEqual(before)
 })
 
+it.each([
+  { checked: false, expected: '等一下。' },
+  { checked: true, expected: '站稳。' },
+])('follows a storyboard rewrite only for an unchecked estimate (checked=$checked)', async ({ checked, expected }) => {
+  const { edit, play, call } = await editing('南川：站稳。', true)
+  const result = await edit([{ op: 'script' }])
+  const [item] = JSON.parse(result.text).captions
+  if (checked) await edit([{ op: 'write', item, text: '站稳。' }])
+  const change = await call('edit_shots', { operations: [{ op: 'change', shot: '01', sound: '南川：等一下。' }] })
+  expect(change.isError).not.toBe(true)
+  expect(play().captions.map(({ text }) => text)).toEqual([expected])
+})
+
 it('identifies the words and frame ranges added from the script so a revision can target just one line', async () => {
   const { edit, play } = await editing()
   await edit([caption])

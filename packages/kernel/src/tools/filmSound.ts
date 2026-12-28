@@ -216,15 +216,19 @@ function fromScript({ cut, episode, options }: TimelineEdit, clips: string[] | u
   const pictures = selected ? played.clips.filter(({ id }) => selected.has(id)) : played.clips
   if (!pictures.length || (selected && pictures.length !== selected.size)) throw new Error('请先用 edit_cut 添加或恢复选中的画面')
   const captions: Caption[] = []
-  const put = (lines: string[], start: number, end: number) => {
+  const put = (lines: string[], start: number, end: number, storyboard = false) => {
     if (end - start < lines.length) throw new Error('对白多于画面帧数，请先用 edit_cut 延长画面')
     const at = (i: number) => start + Math.round(((end - start) * i) / lines.length)
-    lines.forEach((text, i) => captions.push({ id: options.newId(), text, start: at(i), frames: at(i + 1) - at(i) }))
+    lines.forEach((text, i) => {
+      const id = options.newId()
+      const origin = storyboard ? { id: `board:${id}`, review: true } : { id }
+      captions.push({ ...origin, text, start: at(i), frames: at(i + 1) - at(i) })
+    })
   }
   let spoken = false
   for (const { sound, start, end } of shotDialogue(episode.story, pictures)) {
     spoken = true
-    put(uncaptioned(sound, played.captions, start, end), start, end)
+    put(uncaptioned(sound, played.captions, start, end), start, end, true)
   }
   if (!spoken && !selected) {
     const script = episode.story.script.trim()

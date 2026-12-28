@@ -7,7 +7,7 @@ import { followCut } from './followCut'
 import type { Offering } from './image'
 import { linesOf } from './shotLength'
 import type { StoryDraft, StoryShot } from './story'
-import { clipAt, endOf, laidOut, type Cut, type PlayedClip } from './timeline'
+import { boardEstimate, clipAt, endOf, laidOut, type Cut, type PlayedClip } from './timeline'
 
 type Span = NonNullable<StoryShot['anchor']>
 
@@ -125,8 +125,7 @@ export function dialogueLayout(cut: Cut, episode: Episode) {
     const generated = !!(
       played &&
       linked &&
-      item.id.startsWith('board:') &&
-      item.review &&
+      boardEstimate(item) &&
       !item.timings &&
       !item.group &&
       !item.template &&

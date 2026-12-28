@@ -177,6 +177,9 @@ const captionSchema = z.strictObject({
 })
 export type Caption = z.infer<typeof captionSchema>
 
+/** A timing adjustment does not confirm the words estimated from a shot. */
+export const boardEstimate = (cue: Pick<Caption, 'id' | 'review'>) => cue.review === true && cue.id.startsWith('board:')
+
 const board = z
   .array(z.strictObject({ id, frames: length }))
   .refine((shots) => new Set(shots.map((shot) => shot.id)).size === shots.length, '镜头重复')
