@@ -89,6 +89,7 @@ import { sendView } from './pageActions'
 import { boxText, excerpt, nodeHandle, promptJoin, shotNames } from './read'
 import { overwrites, type Overwrites } from './fresh'
 import { MAX_IMAGES, type ToolContext, type ToolDef, type ToolResult } from './registry'
+import { MAX_TEXT } from './dispatcher'
 
 type Catalog = Offering & Partial<Pick<BackendInfo, 'runsOn'>>
 
@@ -737,12 +738,17 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     if (problem) throw new KernelError('invalid', `A field of model ${recipe.model} does not take its value: ${problem}`)
     return own.reduce((r, f) => (Object.hasOwn(values, f.id) ? { ...r, ...fieldPatch(r, plugin, model.id, f, values[f.id]!) } : r), recipe)
   }
+  const receipt = (done: string, stop?: string) => (stop ? `${done}\n${stop}` : done)
   /**
    * Runs `ops` one after another, each saying what it did. One that fails stops the rest and the result says what was
    * done before it, which stays done. Where the ops have nothing to do with each other (`apart`), one that someone's change
    * stands in the way of does not, so the model hears of all of those at once.
    */
-  function each<T>(ops: T[], op: (item: T) => string, { apart = false } = {}): ToolResult {
+  function each<T>(
+    ops: T[],
+    op: (item: T) => string,
+    { apart = false, report = receipt }: { apart?: boolean; report?: typeof receipt } = {},
+  ): ToolResult {
     const done: string[] = []
     const refused: KernelError[] = []
     for (const item of ops) {
@@ -754,13 +760,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         else if (!done.length && !refused.length) throw error
         else
           return {
-            text: `${[...done, ...refused.map(told)].join('\n')}\nThen stopped: ${told(error)} The rest was not done.`,
+            text: report([...done, ...refused.map(told)].join('\n'), `Then stopped: ${told(error)} The rest was not done.`),
             isError: true,
           }
       }
     }
     const [first] = refused
-    if (!first) return { text: done.join('\n') }
+    if (!first) return { text: report(done.join('\n')) }
     const reasons = new Set(refused.map(told))
     if (!done.length) {
       reasons.delete(first.message)
@@ -1486,6 +1492,52 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
+  function eachWithLinks<T>(
+    ctx: ToolContext,
+    ops: T[],
+    op: (item: T, replacement: (edge: EdgeRecord, from: string) => string) => string,
+  ): ToolResult {
+    const texts = new Set<string>()
+    const replacement = (edge: EdgeRecord, from: string) => {
+      if (edge.to.port === PROMPT) texts.add(edge.from.node).add(from)
+      return replacing(ctx, edge)
+    }
+    const report = (done: string, stop?: string) => {
+      if (!texts.size) return receipt(done, stop)
+      // The dispatcher may still shorten the tail to make room for a conflict.
+      const now = receipt(promptLinks(ctx, texts), stop)
+      const details = stop ? `Completed before stopping:\n${done}` : done
+      if (details.length + now.length + 1 > MAX_TEXT) return `${now}\n[Completed edit details omitted.]`
+      return stop ? `${now}\n${details}` : `${details}\n${now}`
+    }
+    return each(ops, (item) => op(item, replacement), { report })
+  }
+
+  /** A later edit can replace the same line again. Read the final groups once, reserving space for those still in use. */
+  function promptLinks(ctx: ToolContext, texts: Set<string>): string {
+    const limit = 10
+    const groups = new Map<string, { pictures: string[]; more: number }>()
+    const doc = ctx.session.bus.document
+    for (const { from, to } of Object.values(doc.edges)) {
+      if (to.port !== PROMPT || !texts.has(from.node)) continue
+      let group = groups.get(from.node)
+      if ((!group && groups.size === limit) || !readImage(doc.nodes[to.node])) continue
+      if (!group) groups.set(from.node, (group = { pictures: [], more: 0 }))
+      if (group.pictures.length < 20) group.pictures.push(ctx.handles.of('p', to.node))
+      else group.more++
+    }
+    const lines: string[] = []
+    let empty = limit - groups.size
+    for (const id of texts) {
+      const group = groups.get(id)
+      if (!group && empty-- <= 0) continue
+      const rest = group?.more ? ` and ${group.more} more (inspect_item)` : ''
+      lines.push(`${ctx.handles.of('x', id)} → ${group?.pictures.join(', ') ?? 'none'}${rest}`)
+    }
+    if (lines.length < texts.size) lines.push(`${texts.size - lines.length} other texts omitted`)
+    return `Prompt links now: ${lines.join('; ')}.`
+  }
+
   const connect: ToolDef<z.infer<typeof connectInput>> = {
     name: 'connect',
     title: '连线',
@@ -1508,7 +1560,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         if (!('disconnect' in link) && link.layout && link.role !== 'control')
           throw new KernelError('invalid', `Nothing changed: ${NO_LAYOUT}`)
       }
-      return each(links, (link) => {
+      return eachWithLinks(ctx, links, (link, replacement) => {
         const [from, to] = [handleOf(ctx, link.from), handleOf(ctx, link.to)]
         const doc = ctx.session.bus.document
         const lines = Object.values(doc.edges).flatMap((edge) => {
@@ -1541,7 +1593,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             const ends = { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }
             write(ctx, 'edge.connect', { ...ends, ...replace }, [link.from, link.to], seen)
           }
-          if (taken) fed += `, ${replacing(ctx, taken)}`
+          if (taken) fed += `, ${replacement(taken, link.from)}`
         }
         if (role === PROMPT) {
           const { text } = textOf(ctx, link.from)
@@ -1606,7 +1658,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       }
     },
     async run({ texts }, ctx) {
-      return each(texts, (op) => {
+      return eachWithLinks(ctx, texts, (op, replacement) => {
         if ('item' in op) {
           const was = textOf(ctx, op.item)
           const params = given({ text: op.text, name: op.name })
@@ -1627,7 +1679,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const position = middle ? placeAround([TEXT_ROOM], middle, cardRects(doc))[0]! : place(ctx, [TEXT_ROOM], undefined)[0]!
         // Each line is checked on the canvas as it will be, with the new text and the lines before it in place.
         let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, new: { id: 'new', type: TEXT, position, params } } }
-        const replaced: string[] = []
+        const replaced: EdgeRecord[] = []
         const edges = feeds.map((to) => {
           const blocker = connectBlocker(ahead, 'new', to, PROMPT, catalog(personOf(ctx)))
           if (blocker) throw new KernelError('invalid', `No text added: it cannot feed ${handleOf(ctx, to)}: ${blocker}`)
@@ -1637,7 +1689,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
           const line = { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT, mode: NEW_TEXT_MODE }
           if (!taken) return line
-          replaced.push(`, ${replacing(ctx, taken)}`)
+          replaced.push(taken)
           return { ...line, replace: taken.id }
         })
         const nodes = [{ key: 'new', type: TEXT, position, params }]
@@ -1647,7 +1699,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const described = feeds.length
           ? `, ${promptJoin(params.text, NEW_TEXT_MODE, `the prompt of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}`)}`
           : ''
-        return `Added ${made} "${params.name}"${described}${replaced.join('')}.`
+        const changes = replaced.map((edge) => `, ${replacement(edge, ids[0]!)}`).join('')
+        return `Added ${made} "${params.name}"${described}${changes}.`
       })
     },
   }
