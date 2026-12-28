@@ -165,6 +165,20 @@ it.each(['image', 'freeze'])('samples distinct caption events over a static %s w
   expect(eventSamples(events, clip, { start: 11, end: 71 }, 3)).toEqual([70])
 })
 
+it.each([true, false])('uses extra evidence for changing text positions, not static caption handles (tracked: %s)', (tracked) => {
+  const frozen = picture('still', 100, { retime: { freeze: true } })
+  const positions = [
+    { frame: 0, x: 0.2, y: 0.5 },
+    { frame: 50, x: 0.5, y: 0.5 },
+    { frame: 99, x: 0.8, y: 0.5 },
+  ]
+  const played = cut([frozen], {
+    captions: [{ id: 'title', start: 0, frames: 100, text: '渡口', positions: tracked ? positions : undefined }],
+  })
+  const samples = eventSamples(editEvents(played, episode), played.clips[0]!, { start: 0, end: 100 }, 3)
+  expect(samples).toEqual(tracked ? [0, 50, 99] : [0])
+})
+
 it('keeps long keyed motion bounded and does not invent poses or sounds beyond the programme', () => {
   const played = cut(
     [picture('external', 3000, { keyframes: Array.from({ length: 3000 }, (_, frame) => ({ frame, scale: (frame % 2) + 1 })) })],

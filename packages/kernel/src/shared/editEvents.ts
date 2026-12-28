@@ -16,6 +16,7 @@ export interface EditEvent extends FilmRange {
   related: string[]
   /** Suggested evidence, including context just outside the event or a previous appearance. */
   frames: number[]
+  animated?: boolean
   shotId?: string
   scene?: string
   expected?: string
@@ -239,7 +240,8 @@ export function editEvents(cut: PlayedCut, episode: Episode): EditEvent[] {
         ids.push(cue.id)
         linked.set(soundId, ids)
       }
-      add('caption', cue, frame, cue.lane ? '标题' : '字幕', [start, last - fade, last, ...anchors], related)
+      const event = add('caption', cue, frame, cue.lane ? '标题' : '字幕', [start, last - fade, last, ...anchors], related)
+      if (animation || (cue.positions?.length ?? 0) > 1) event.animated = true
     }
   for (const sound of cut.sounds) {
     if (!audible(cut, sound.track) || sound.master?.gain === 0) continue
@@ -326,7 +328,7 @@ export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, ran
     if (selected.size >= limit) break
     if (frame < first || frame > last || seen?.has(event)) continue
     selected.add(frame)
-    seen?.add(event)
+    if (!event.animated) seen?.add(event)
   }
   if (!selected.size) selected.add(outgoing && !incoming ? last : first)
   // Imported moving footage without an interior cue still needs a pose between the two handles.
