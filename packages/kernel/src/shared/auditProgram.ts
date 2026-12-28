@@ -27,19 +27,20 @@ export function auditStory(episode: Episode, cut: PlayedCut, range: FilmRange, f
   const within = (item: { start: number; frames: number }) => item.start < range.end && endOf(item) > range.start
   const byShot = Map.groupBy(clips, (clip) => clip.shotId)
   const ordered = new Map(shots.map((shot, i) => [shot.id, i]))
-  const lines = new Map<string, string[]>()
+  const lines = new Map<string, { start: number; words: string; voice: boolean }[]>()
   const voiced = new Set<string>()
   function collect(item: { start: number; frames: number }, text: string | undefined, voice = false) {
     if (!within(item)) return
     const words = text && plain(text)
+    const evidence = words && { start: item.start, words, voice }
     for (let at = Math.max(item.start, range.start); at < Math.min(endOf(item), range.end);) {
       const clip = clipAt(clips, at)
       if (!clip) break
       if (clip.shotId && voice) voiced.add(clip.shotId)
-      if (clip.shotId && words) {
-        const row = lines.get(clip.shotId) ?? []
-        row.push(words)
-        lines.set(clip.shotId, row)
+      if (clip.shotId && evidence) {
+        const row = lines.get(clip.shotId)
+        if (!row) lines.set(clip.shotId, [evidence])
+        else if (row.at(-1) !== evidence) row.push(evidence)
       }
       at = endOf(clip)
     }
@@ -129,10 +130,23 @@ export function auditStory(episode: Episode, cut: PlayedCut, range: FilmRange, f
           issues.push(`分镜 ${planned} 帧、剪辑 ${frames} 帧，请核对节奏`)
       }
       const spoken = wordsIn(shot.sound)
-      const recorded = lines.get(shot.id)?.join('')
-      if (recorded && spoken.some((words) => !recorded.includes(plain(words))))
-        issues.push('分镜对白与当前字幕或转写未完全对应，请核对漏句、改词或译文')
-      if (spoken.length && !recorded && !voiced.has(shot.id)) issues.push('分镜有对白，但没有对应的视频原声、对白轨或字幕，请核对配音')
+      const recorded = lines.get(shot.id)
+      if (spoken.length && recorded) {
+        // Storage order follows edits. An overlapping transcript must not interrupt a sentence split across captions.
+        let captions = ''
+        let transcript = ''
+        for (const line of recorded.sort((a, b) => a.start - b.start)) {
+          if (line.voice) transcript += line.words
+          else captions += line.words
+        }
+        if (
+          spoken.some((words) => {
+            const expected = plain(words)
+            return !captions.includes(expected) && !transcript.includes(expected)
+          })
+        )
+          issues.push('分镜对白与当前字幕或转写未完全对应，请核对漏句、改词或译文')
+      } else if (spoken.length && !voiced.has(shot.id)) issues.push('分镜有对白，但没有对应的视频原声、对白轨或字幕，请核对配音')
     }
     if (issues.length)
       findings.push({ code: 'story', frame, ...(clip && { item: clip.id }), text: `第 ${index + 1} 镜：${issues.join('；')}。` })

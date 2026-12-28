@@ -64,6 +64,20 @@ describe('film review', () => {
     expect(findings.some(({ text }) => text.includes('请核对配音'))).toBe(!heard)
   })
 
+  it.each([
+    { early: '你好', late: '世界', mismatch: false },
+    { early: '世界', late: '你好', mismatch: true },
+  ])('checks split dialogue in playback order: $early before $late', ({ early, late, mismatch }) => {
+    const story = { ...episode.story, shots: [{ ...shot('one'), action: '回头', sound: '南川：你好世界' }] }
+    const captions = [
+      { id: 'second', start: 24, frames: 24, text: late },
+      { id: 'first', start: 0, frames: 24, text: early },
+    ]
+    const findings: Finding[] = []
+    auditStory({ ...episode, story }, playedCut({ ...cut, clips: [{ ...first, frames: 48 }], captions }), range, findings, [])
+    expect(findings.some(({ text }) => text.includes('漏句'))).toBe(mismatch)
+  })
+
   it('distinguishes a held video tail from a still, missing media and uncovered frames inside the selected interval', () => {
     const timeline: Cut = {
       ...cut,
