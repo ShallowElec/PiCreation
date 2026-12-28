@@ -44,7 +44,7 @@ import { resolveRefs } from './shared/refs'
 import { mapCalls, type StepCallRecord } from './shared/steps'
 import { keepWordsOnUndo } from './shotCommands'
 import { currentBatch } from './tools/documentActions'
-import { undoTarget, visitTurn } from './undo'
+import { keepProtectedCut, undoCutProblem, undoTarget, visitTurn } from './undo'
 
 /** How long after the project could not be saved it is saved again. */
 const SAVE_AGAIN_MS = 10_000
@@ -152,15 +152,17 @@ export class ProjectEdits {
       onStep,
       batch: currentBatch,
       authorize: authorizer(grants),
-      check: (changes, doc) =>
+      check: (changes, doc, historyFrom) =>
         nodeTypes.check(changes, doc) ??
+        undoCutProblem(changes, doc, historyFrom) ??
         meshProblem(changes, project) ??
         stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
       basis: (node) => nodeTypes.basis(node),
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
-      holds: (node, made, maker) => /^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id)),
+      holds: (node, made, maker) =>
+        keepProtectedCut(node, made) || (/^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id))),
     })
     keepWordsOnUndo(this.bus)
 

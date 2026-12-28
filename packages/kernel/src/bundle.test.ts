@@ -25,6 +25,7 @@ import { readiness } from './shared/readiness'
 import { newScene } from './shared/scene3d'
 import type { StoryDraft } from './shared/story'
 import { emptyEpisode, filmEdit, readFilm } from './shared/film'
+import { emptyCut } from './shared/timeline'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
@@ -390,12 +391,43 @@ describe('a project bundle', () => {
       { ...film.episodes[0]!, story },
       { ...emptyEpisode('e2', '夜航'), story: { ...story, title: '夜航' } },
     ]
-    const args = filmEdit(film, { ...film, episodes, materials: [jetty] }, {}, 1)
+    const preferences = [{ id: 'look', kind: 'look' as const, text: '保留清晨的冷色调' }]
+    const args = filmEdit(film, { ...film, episodes, materials: [jetty], preferences }, {}, 1)
     expect(await kernel.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
     const report = await kernel.importProject({ path: await exported() })
     const { nodes } = (await savedDocument(report.dir)) as { nodes: Record<string, unknown> }
-    expect(readFilm(nodes)).toEqual({ film: { entities: [], materials: [jetty], episodes }, unreadable: [] })
+    expect(readFilm(nodes)).toEqual({ film: { entities: [], materials: [jetty], preferences, episodes }, unreadable: [] })
     expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(1)))
+  })
+
+  it('keeps files pinned only in another cut through cleanup, project reuse and a bundle', async () => {
+    const [a, b] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
+    const first = { asset: a!, name: '海面', kind: 'image' as const }
+    const second = { asset: b!, name: '灯塔', kind: 'image' as const }
+    const picture = { inFrame: 0, frames: 24, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0 } as const
+    const grade = { exposure: 0.25, temperature: 0.1, contrast: 1, saturation: 0.8 }
+    const source = { ...first, nodeId: 'gone' }
+    const clip = { ...picture, id: 'shot', shotId: 'shot', source, volume: 1, grade, protected: true as const }
+    const layer = { ...picture, id: 'layer', source: second, name: second.name, lane: 1, start: 12, volume: 0, excluded: true }
+    const keyframes = [
+      { frame: 0, opacity: 0, ease: 'smooth' as const },
+      { frame: 12, opacity: 1 },
+    ]
+    const cut = { ...emptyCut('other'), clips: [clip], overlays: [{ ...layer, keyframes }] }
+    const { film } = readFilm({})
+    const episode = film.episodes[0]!
+    const review = { id: 'note', cutId: cut.id, created: 1, text: '太暗', time: 0.5, author: '小派', assignee: '', status: 'open' as const }
+    const reviews = [{ ...review, finding: { code: 'light' as const, item: clip.id } }]
+    const episodes = [{ ...episode, cuts: [...episode.cuts, cut], reviews }]
+    const args = filmEdit(film, { ...film, episodes }, {}, 1)
+    expect(await kernel.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
+    expect(await kernel.cleanUnused()).toMatchObject({ count: 0 })
+    const { key } = (await kernel.listProjects()).find((p) => p.open)!
+    const report = await kernel.importProject({ path: await exported() })
+    expect(await kernel.projectMedia(key)).toEqual([first, second])
+    expect((await readdir(join(report.dir, 'assets'))).sort()).toEqual([a, b].sort())
+    const { nodes } = (await savedDocument(report.dir)) as { nodes: Record<string, unknown> }
+    expect(readFilm(nodes).film.episodes).toEqual(episodes)
   })
 
   it('moves what a project spent with its bundle, and opening it does not carry its pictures over again', async () => {

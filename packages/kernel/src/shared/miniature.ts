@@ -11,7 +11,7 @@ import { IMAGE, isVideo, NOTHING_OFFERED, readImage, shownResult } from './image
 import { stillOf } from './media'
 import { isPictureAsset } from './mediaId'
 import { shotShows } from './shots'
-import { pictureLength, type FilmSource } from './timeline'
+import { filmLength, playedCut, type FilmSource } from './timeline'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isPicture = (n: unknown): n is NodeRecord => isObject(n) && n['type'] === IMAGE
@@ -64,21 +64,25 @@ export function filmSummary(doc: ProjectDocument): Pick<ProjectSummary, 'cover' 
       const shown = shotShows(doc, id)
       return shown && stillIn(shown.source)
     })
-  const cuts = episodes.map((episode) => followCut(doc, episode, activeCut(episode), NOTHING_OFFERED))
-  const clips = cuts.flatMap((cut) => cut.clips.filter((clip) => !clip.excluded))
+  const cuts = episodes.map((episode) => playedCut(followCut(doc, episode, activeCut(episode), NOTHING_OFFERED)))
   const exports = episodes.flatMap((episode) => episode.exports.filter((e) => e.cutId === episode.activeCut))
   const cover =
     first(episodes, ofShots) ??
-    first(clips, ({ source }) => source && stillIn(source)) ??
+    first(
+      cuts,
+      (cut) => first(cut.clips, ({ source }) => source && stillIn(source)) ?? first(cut.overlays ?? [], ({ source }) => stillIn(source)),
+    ) ??
     first(exports, ({ stills: [still] }) => still && stillIn(still)) ??
     // Nodes keep the order they were added in, so the last is the newest.
     first(cards.toReversed(), stillOn)
-  const playable = cuts.filter((cut) => cut.clips.some((clip) => !clip.excluded && clip.source))
+  const playable = cuts.filter(
+    (cut) => cut.overlays?.length || cut.sounds.length || cut.captions.length || cut.clips.some((clip) => clip.source),
+  )
   return {
     cover,
     words: cover ? undefined : first(episodes, ({ story }) => story.script.trim().slice(0, WORDS) || undefined),
     shots: written.length ? written.reduce((shots, { story }) => shots + story.shots.length, 0) : undefined,
-    duration: playable.reduce((seconds, cut) => seconds + pictureLength(cut) / cut.fps, 0) || undefined,
+    duration: playable.reduce((seconds, cut) => seconds + filmLength(cut) / cut.fps, 0) || undefined,
     episodes: episodes.length > 1 ? episodes.length : undefined,
   }
 }

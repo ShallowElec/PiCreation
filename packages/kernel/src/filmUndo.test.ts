@@ -15,7 +15,7 @@ import { followCut, storedCut } from './shared/followCut'
 import { NOTHING_OFFERED } from './shared/image'
 import type { StoryDraft } from './shared/story'
 import { emptyCut, playedCut, type Cut, type FilmClip, type StoredCut } from './shared/timeline'
-import { undoAsking } from './undo'
+import { keepProtectedCut, undoAsking, undoCutProblem } from './undo'
 
 type Edit = (film: Film) => Film
 const types = new NodeTypes(APP_NODE_TYPES)
@@ -28,7 +28,8 @@ function setup() {
     onListenerError: (error) => {
       throw error
     },
-    check: (changes, document) => types.check(changes, document),
+    check: (changes, document, historyFrom) => types.check(changes, document) ?? undoCutProblem(changes, document, historyFrom),
+    holds: keepProtectedCut,
     basis: (node) => types.basis(node),
     restate: (node) => types.restate(node),
     prose: (node) => types.prose(node),
@@ -115,6 +116,47 @@ const standing = (cut: Cut) => new Map([...cut.sounds, ...cut.captions].map((ite
 const words = (film: Film) => film.episodes.map((episode) => [episode.name, episode.story.script, episode.cuts[0]!.name])
 
 describe('taking back an edit of a film others work in', () => {
+  it('reopens a production edit and takes it back as one step without losing a later rename', async () => {
+    const { edit, undo, redo, reopened } = setup()
+    const open = async () => seen((await reopened()).episodes[0]!.cuts[0]!)
+    const original = await open()
+    const template = { id: 'intro', part: 'intro' as const, source: 'other' }
+    const spatial = { pan: -0.4, distance: 0.2, keys: [{ frame: 12, pan: 0.7, distance: 1 }] }
+    const production = {
+      direction: '海面逐渐清晰',
+      memory: [{ key: '镜头', value: '手持' }],
+      cast: [{ speaker: '林晚', model: 'speech', voice: 'soft', breath: 0.5, speed: 0.8, pauseMs: 300, emotion: '平静' }],
+      chapters: [{ id: 'fog', name: '雾', start: 0, frames: 24, kind: 'chapter' }],
+      templateLinks: [{ ...template, sourceCut: 'opening', items: ['c1', 'o1', 'w1', 't1'], stamp: 'x'.repeat(43) }],
+      clips: [{ ...clip('c1'), spatial, template }],
+      overlays: [{ ...clip('o1'), lane: 1, source, start: 0, spatial, template }],
+      sounds: [{ ...sound, start: ['c1', 0], spatial, template }],
+      captions: [
+        {
+          ...caption,
+          start: ['c1', 0],
+          template,
+          timings: [{ from: 0, to: 2, start: 2, end: 13 }],
+          positions: [{ frame: 3, x: 0.3, y: 0.7 }],
+        },
+      ],
+    } satisfies Partial<Cut>
+    edit(
+      'a',
+      inCut(() => production),
+    )
+    edit(
+      'b',
+      inCut(() => ({ name: '定剪' })),
+    )
+    const saved = await open()
+    expect(saved).toMatchObject({ ...production, name: '定剪' })
+    expect(await undo('a')).toMatchObject({ ok: true })
+    expect(await open()).toEqual({ ...original, name: '定剪' })
+    expect(redo('a')).toMatchObject({ ok: true })
+    expect(await open()).toEqual(saved)
+  })
+
   it('leaves an episode that someone else has written in, and every episode its own script', async () => {
     const { asked, edit, undo, redo, reopened } = setup()
     edit(
@@ -417,6 +459,85 @@ describe('taking back an edit of a film others work in', () => {
   })
 
   const act = (action: EditAction) => inCut((cut) => editCut(cut, action))
+  it.each<[string, Edit]>([
+    ['protected the next picture', inCut(({ clips }) => ({ clips: changed(clips, 'c2', { protected: true }) }))],
+    ['locked the picture track', inCut(() => ({ locked: ['picture'] }))],
+    ['locked the linked dialogue', inCut(() => ({ locked: ['dialogue'] }))],
+    ['locked the linked captions', inCut(() => ({ locked: ['captions'] }))],
+  ])('leaves an earlier trim alone after someone %s, until they take that back', async (_, protect) => {
+    const { bus, edit, film, undo } = setup()
+    edit(
+      'c',
+      inCut(() => ({
+        clips: [clip('c1'), clip('c2')],
+        sounds: [{ ...sound, start: ['c2', 0] }],
+        captions: [{ ...caption, start: ['c2', 0] }],
+      })),
+    )
+    const original = film()
+    edit('a', act({ type: 'rippleTrim', clip: 'c1', frames: 12 }))
+    edit('b', protect)
+    const protectedEdit = bus.document
+    expect(await undo('a')).toMatchObject(refused)
+    expect(bus.document).toBe(protectedEdit)
+    expect(await undo('b')).toMatchObject(done)
+    expect(await undo('a')).toMatchObject(done)
+    expect(film()).toEqual(original)
+  })
+
+  it('takes back a rename but cannot redo a trim through a later picture lock', async () => {
+    const { bus, edit, film, undo, redo } = setup()
+    edit(
+      'c',
+      inCut(() => ({ clips: [clip('c1')] })),
+    )
+    edit('a', act({ type: 'rippleTrim', clip: 'c1', frames: 12 }))
+    expect(await undo('a')).toMatchObject(done)
+    edit(
+      'c',
+      inCut(() => ({ name: '夜航' })),
+    )
+    edit(
+      'b',
+      inCut(() => ({ locked: ['picture'] })),
+    )
+    expect(await undo('c')).toMatchObject(done)
+    expect(film().episodes[0]!.cuts[0]).toMatchObject({ name: '剪辑 1', locked: ['picture'] })
+    const protectedEdit = bus.document
+    expect(redo('a')).toMatchObject(refused)
+    expect(bus.document).toBe(protectedEdit)
+  })
+
+  it('allows an explicit unlock and trim together and restores that step exactly', async () => {
+    const { edit, film, undo, redo } = setup()
+    edit(
+      'a',
+      inCut(() => ({ clips: [clip('c1')], locked: ['picture'] })),
+    )
+    const locked = film()
+    edit(
+      'b',
+      inCut((cut) => editCut({ ...cut, locked: [] }, { type: 'rippleTrim', clip: 'c1', frames: 12 })),
+    )
+    const trimmed = film()
+    expect(await undo('b')).toMatchObject(done)
+    expect(film()).toEqual(locked)
+    expect(redo('b')).toMatchObject(done)
+    expect(film()).toEqual(trimmed)
+  })
+
+  it('keeps a version that someone protected after it was created', async () => {
+    const { bus, edit, undo } = setup()
+    edit('a', newCut('other', '另一版'))
+    edit(
+      'b',
+      inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'other', { clips: [{ ...loose('c1'), protected: true }] }) })),
+    )
+    const protectedEdit = bus.document
+    expect(await undo('a')).toMatchObject(refused)
+    expect(bus.document).toBe(protectedEdit)
+  })
+
   const named = inEpisode(() => ({ name: '潮声' }))
   const mine: [string, EditAction][] = [
     ['a caption one added', { type: 'addCaption', caption: { ...caption, id: 't2', start: 60 } }],
@@ -492,6 +613,26 @@ describe('taking back an edit of a film others work in', () => {
     expect(film().episodes[0]!.cuts[0]!.captions).toMatchObject([{ start }])
   })
 
+  it('undoes a caption over the same reversed picture after another editor trims the head', async () => {
+    const { edit, undo, reopened } = setup()
+    const picture = { ...clip('c1'), source: video, frames: 48, retime: { reverse: true } }
+    edit(
+      'c',
+      inCut(() => ({ clips: [picture] })),
+    )
+    edit(
+      'a',
+      inCut(() => ({ captions: [{ ...caption, start: 12, animation: { type: 'rise' } }] })),
+    )
+    // Both positions show source frame 35. Only the timeline position changed.
+    edit(
+      'b',
+      inCut(({ captions }) => ({ clips: [{ ...picture, frames: 40 }], captions: [{ ...captions[0]!, start: 4 }] })),
+    )
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
+    expect((await reopened()).episodes[0]!.cuts[0]).toMatchObject({ clips: [{ ...picture, frames: 40 }], captions: [] })
+  })
+
   it('keeps the clip someone has linked a sound to since one moved it', async () => {
     const { edit, film, undo } = setup()
     edit(
@@ -517,6 +658,95 @@ describe('taking back an edit of a film others work in', () => {
     const linked = film().episodes[0]!.cuts[0]!
     expect(await undo('a')).toMatchObject({ ok: false, code: 'conflict' })
     expect(film().episodes[0]!.cuts[0]).toEqual(linked)
+  })
+
+  it('reopens a layered cut and takes back a whole agent turn without losing the subsequent manual trim', async () => {
+    const { edit, undo, reopened } = setup()
+    const agent = { actor: 'external:editor', turn: 't1' } as const
+    const first = { ...clip('c1'), source }
+    edit(
+      'a',
+      inCut(() => ({ clips: [first] })),
+    )
+    const mask = { shape: 'ellipse' as const, x: 0.5, y: 0.3, width: 0.25, height: 0.4, keys: [{ frame: 8, x: 0.4, y: 0.5 }] }
+    const preset = { name: '柔光', effects: [{ type: 'blur' as const, amount: 0.25, mask }] }
+    const adjustment = { ...preset, id: 'glow', start: 5, frames: 10 }
+    const overlay = {
+      ...clip('badge'),
+      source,
+      lane: 1,
+      start: 2,
+      effects: preset.effects,
+      blend: 'screen' as const,
+      transition: 'wipe' as const,
+      transitionFrames: 4,
+      keyframes: [
+        { frame: 0, opacity: 0 },
+        { frame: 10, opacity: 1 },
+      ],
+    }
+    edit(
+      'a',
+      inCut(() => ({ overlays: [overlay], adjustments: [adjustment], effectPresets: [preset] })),
+      agent,
+    )
+    const title = { ...caption, lane: 1, style: { color: '#FFF0BE' }, animation: { type: 'credits' as const } }
+    edit(
+      'a',
+      inCut(() => ({ captions: [title] })),
+      agent,
+    )
+    edit(
+      'a',
+      inCut(() => ({ clips: [{ ...first, frames: 12 }] })),
+    )
+    const saved = async () => (await reopened()).episodes[0]!.cuts[0]!
+    expect(await saved()).toMatchObject({ overlays: [overlay], captions: [title], adjustments: [adjustment], effectPresets: [preset] })
+    expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true })
+    const left = await saved()
+    expect([left.clips[0]?.frames, left.overlays ?? [], left.captions, left.adjustments ?? [], left.effectPresets ?? []]).toEqual([
+      12,
+      [],
+      [],
+      [],
+      [],
+    ])
+  })
+
+  it('keeps direction shared across episodes, lets the author remove it and reopens the graded, protected edit and its review', async () => {
+    const { edit, undo, reopened } = setup()
+    const preferences = [{ id: 'look', kind: 'look' as const, text: '夜景偏冷' }]
+    edit('a', (film) => ({ ...film, preferences }))
+    const grade = { exposure: 0.5, temperature: -0.4, contrast: 1.1, saturation: 0.85 }
+    const picture = {
+      ...clip('c'),
+      source,
+      grade,
+      protected: true as const,
+      keyframes: [{ frame: 0, scale: 1.2, ease: 'smooth' as const }],
+    }
+    const cue = {
+      id: 'cue',
+      text: '过亮',
+      time: 0,
+      created: 1,
+      cutId: 'cut-1',
+      status: 'open' as const,
+      author: '小派',
+      assignee: '',
+      finding: { code: 'light' as const, item: 'c', itemFile: source.asset, ignored: true },
+    }
+    edit('b', added(emptyEpisode('two', '海边')))
+    edit(
+      'b',
+      inEpisode(() => ({ cuts: [storedCut({ ...emptyCut('cut-1'), clips: [picture] })], reviews: [cue] }), 1),
+    )
+    edit('a', (film) => ({ ...film, preferences: [] }))
+    expect((await reopened()).preferences).toBeUndefined()
+    expect(await undo('a')).toMatchObject({ ok: true })
+    const film = await reopened()
+    expect(film.preferences).toEqual(preferences)
+    expect(film.episodes[1]).toMatchObject({ reviews: [cue], cuts: [{ clips: [picture] }] })
   })
 
   it('takes back the captions of an agent’s turn after the person has moved a clip under them', async () => {

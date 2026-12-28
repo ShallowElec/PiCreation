@@ -2,10 +2,11 @@ import type { PeerRoom, PeerUpdate } from '@picreation/kernel/shared/calls/colla
 import type { Session } from '@picreation/kernel/shared/api'
 import type { Api } from '@picreation/kernel/shared/api'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { emptyCut } from '@picreation/kernel/shared/timeline'
+import { emptyCut, playedCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { activeVisuals } from '../film/playback'
 import { covered } from '../modal'
 import { Store } from '../store'
 import { CollaborationButton, CollaborationProvider, CollaborationSettings } from './Collaboration'
@@ -602,10 +603,20 @@ it('keeps a shared view-only project read-only', async () => {
   expect(api.peerDraft).not.toHaveBeenCalled()
 })
 
-it('names missing audio once before preview and clears the warning on receipt without requesting unrelated files', async () => {
+it('names each missing source once and offers a preview only when the monitor can show the overlay', async () => {
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
   const voice = { asset: 'a'.repeat(64) + '.mp3', kind: 'audio' as const, name: '父亲的录音' }
+  const photo = { asset: 'c'.repeat(64) + '.png', kind: 'image' as const, name: '合影' }
   const cut = emptyCut('first')
+  cut.overlays = [
+    {
+      ...{ id: 'photo', lane: 1, start: 24, frames: 48, source: photo, name: photo.name, inFrame: 0, speed: 1 },
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 0,
+    },
+  ]
   for (const start of [0, 24])
     cut.sounds.push({
       id: String(start),
@@ -628,7 +639,7 @@ it('names missing audio once before preview and clears the warning on receipt wi
       document: room.room,
       rev: 1,
       name: '渡轮',
-      media: [voice, { ...voice, asset: 'b'.repeat(64) + '.mp3', name: '备选' }],
+      media: [voice, photo, { ...voice, asset: 'b'.repeat(64) + '.mp3', name: '备选' }],
       items: [{ key: 'cut:first', kind: 'cut', name: cut.name, value: JSON.stringify(cut) }],
     },
   }
@@ -646,10 +657,19 @@ it('names missing audio once before preview and clears the warning on receipt wi
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
+  expect(shown.text()).toContain('00:00:03:00')
+  expect(shown.text()).toContain('缺少 2 个素材')
+  expect(shown.text()).toContain('待获取：合影、父亲的录音')
+  const received = { ...initial, availableMedia: [photo.asset] }
+  await shown.settle(() => receive(received))
   expect(shown.text()).toContain('缺少 1 个素材')
   expect(shown.text()).toContain('待获取：父亲的录音')
-  await shown.settle(() => receive({ ...initial, transfer: { asset: voice.asset, state: 'ready', done: 1, total: 1 } }))
+  await shown.settle(() => receive({ ...received, transfer: { asset: voice.asset, state: 'ready', done: 1, total: 1 } }))
   expect(shown.text()).not.toContain('缺少')
+  const visible = activeVisuals(playedCut(cut), 71).some(({ clip }) => clip.source?.asset === photo.asset)
+  const open = shown.tagged('button').find((button) => button.class === 'peer-open')!
+  expect('disabled' in open).toBe(!visible)
+  expect(shown.text()).toContain(visible ? '查看剪辑' : '当前版本无法预览此剪辑')
 })
 
 it('shows a recovered-draft prompt after rejoining receives a persisted draft', async () => {
