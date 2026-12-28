@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Episode } from './film'
+import { hasGain } from './filmReview'
 import type { Finding } from './finish'
 import { rangeSchema, type FilmRange } from './productionFields'
 import { readSeconds, wordsIn } from './shotLength'
@@ -59,9 +60,8 @@ export function auditStory(episode: Episode, cut: PlayedCut, range: FilmRange, f
     }
   }
   if (audible(cut, 'dialogue')) {
-    for (const sound of cut.sounds)
-      if (sound.track === 'dialogue' && sound.master?.gain !== 0 && (sound.volume || sound.keyframes?.some((key) => key.volume)))
-        collect(sound, sound.transcript, true)
+    for (const clip of clips) if (clip.shotId && within(clip) && clip.source?.kind === 'video' && hasGain(clip)) voiced.add(clip.shotId)
+    for (const sound of cut.sounds) if (sound.track === 'dialogue' && hasGain(sound)) collect(sound, sound.transcript, true)
   }
   if (!shots.length) {
     if (full && script.trim()) findings.push({ code: 'story', frame: 0, text: '已有剧本但没有分镜，请先拆分镜头并核对成片覆盖。' })
@@ -132,8 +132,7 @@ export function auditStory(episode: Episode, cut: PlayedCut, range: FilmRange, f
       const recorded = lines.get(shot.id)?.join('')
       if (recorded && spoken.some((words) => !recorded.includes(plain(words))))
         issues.push('分镜对白与当前字幕或转写未完全对应，请核对漏句、改词或译文')
-      if (spoken.length && !recorded && !voiced.has(shot.id) && !group.some((part) => part.source?.kind === 'video'))
-        issues.push('分镜有对白，但没有对应的视频原声、对白轨或字幕，请核对配音')
+      if (spoken.length && !recorded && !voiced.has(shot.id)) issues.push('分镜有对白，但没有对应的视频原声、对白轨或字幕，请核对配音')
     }
     if (issues.length)
       findings.push({ code: 'story', frame, ...(clip && { item: clip.id }), text: `第 ${index + 1} 镜：${issues.join('；')}。` })

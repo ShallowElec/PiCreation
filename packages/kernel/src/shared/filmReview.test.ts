@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { auditStory } from './auditProgram'
 import { emptyEpisode, readFilm, type Entity, type Episode } from './film'
 import { addFindings, localFindings, localRepair, repairPlan, timelineFindings } from './filmReview'
 import type { Finding } from './finish'
 import { reviewFrame } from './reviews'
-import { cutSchema, emptyCut, type Cut, type FilmClip, type FilmSource } from './timeline'
+import { cutSchema, emptyCut, playedCut, type Cut, type FilmClip, type FilmSource } from './timeline'
 
 const video = (id: string): FilmSource => ({ asset: `${id.repeat(64)}.mp4`, name: id, kind: 'video', duration: 2 })
 const clip = (id: string, patch: Partial<FilmClip> = {}): FilmClip => ({
@@ -47,6 +48,22 @@ const ids = (ep: Episode) => ep.reviews.map((r) => r.id)
 const color: Finding = { code: 'colour', item: 'b', reference: 'a', frame: 30, text: '偏黄' }
 
 describe('film review', () => {
+  it.each<[Partial<FilmClip>, Partial<Cut>, boolean]>([
+    [{}, {}, true],
+    [{ volume: 0 }, {}, false],
+    [{ master: { gain: 0, denoise: false, enhance: false } }, {}, false],
+    [{}, { muted: ['dialogue'] }, false],
+    [{}, { solo: ['music'] }, false],
+    [{ keyframes: [{ frame: 0, volume: 0 }] }, {}, false],
+    [{ volume: 0, keyframes: [{ frame: 0, volume: 1 }] }, {}, true],
+    [{ retime: { freeze: true } }, {}, false],
+  ])('counts video as possible dialogue only when audible: %j %j', (patch, mix, heard) => {
+    const story = { ...episode.story, shots: [{ ...shot('one'), action: '回头', sound: '南川：站稳。' }] }
+    const findings: Finding[] = []
+    auditStory({ ...episode, story }, playedCut({ ...cut, ...mix, clips: [{ ...first, ...patch }] }), { start: 0, end: 24 }, findings, [])
+    expect(findings.some(({ text }) => text.includes('请核对配音'))).toBe(!heard)
+  })
+
   it('distinguishes a held video tail from a still, missing media and uncovered frames inside the selected interval', () => {
     const timeline: Cut = {
       ...cut,

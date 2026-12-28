@@ -13,7 +13,8 @@ type Range = { start: number; end: number }
 type Report = (finding: Finding, evidence?: object) => void
 type Layout = ReturnType<typeof laidOut>
 const during = (item: { start: number; frames: number }, frame: number) => item.start <= frame && frame < endOf(item)
-const hasGain = (item: PlayedClip | PlayedSound) =>
+export const hasGain = (item: PlayedClip | PlayedSound) =>
+  !item.retime?.freeze &&
   item.master?.gain !== 0 &&
   (item.keyframes?.some((key) => key.volume !== undefined) ? item.keyframes.some((key) => !!key.volume) : item.volume > 0)
 
