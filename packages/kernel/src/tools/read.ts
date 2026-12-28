@@ -201,7 +201,7 @@ export function promptJoin(text: string, mode: TextMode | undefined, own = 'its 
   if (text.includes(OWN_PROMPT))
     return mode === undefined
       ? `in place of ${own} (legacy line: ${OWN_PROMPT} is literal)`
-      : `with ${own} at each ${OWN_PROMPT} (saved join: ${mode})`
+      : `with ${own} at each ${OWN_PROMPT} (ignoring saved join: ${mode})`
   return `${mode === 'before' || mode === 'after' ? mode : 'in place of'} ${own}`
 }
 

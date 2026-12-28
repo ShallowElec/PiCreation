@@ -1004,9 +1004,9 @@ describe('edit tools', () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     const added = await call('edit_texts', { texts: [{ create: '胶片，{prompt}，冷色调', feeds: ['p1'] }] })
-    expect(added.text).toContain('the prompt of p1 at each {prompt} (saved join: after)')
+    expect(added.text).toContain('the prompt of p1 at each {prompt} (ignoring saved join: after)')
     const joined = await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join }] })
-    const placement = `at each {prompt} (saved join: ${join})`
+    const placement = `at each {prompt} (ignoring saved join: ${join})`
     expect(joined.text).toContain(placement)
     const found = await call('find_items', { text: '胶片，灯塔，冷色调' })
     expect(found.text).toContain(`${placement}: 胶片，灯塔，冷色调`)

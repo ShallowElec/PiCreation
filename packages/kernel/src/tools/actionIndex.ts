@@ -63,7 +63,8 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     if (id === 'node.move') entry.synonyms.push(...wordCards, 'position')
     if (id === 'node.delete') entry.synonyms.push(...wordCards, '移除')
     if (id === 'canvas.arrange') entry.synonyms.push('move frame', 'resize frames', '移动画框', '调整画框大小')
-    if (id === 'edge.connectText') entry.synonyms.push('connect prompt snippet', '连接提示词片段')
+    if (id === 'edge.connectText') entry.synonyms.push('connect prompt snippets', 'link prompt snippets', '连接提示词片段')
+    if (id === 'edge.disconnect') entry.synonyms.push('detach', 'disconnect', '断线')
     if (id === 'image.setRecipe') entry.synonyms.push('prompt', '修改提示词', '编辑提示词')
     if (id === 'pipeline')
       entry.synonyms.push(
@@ -194,6 +195,9 @@ const keywords = (value: string) =>
     .replace(/\btext\s+nodes?\b/gu, 'text card')
     .replace(/提示词\s*片段/gu, '文本片段')
     .replace(/文本\s*节点/gu, '文本卡片')
+    // Keep snippet words off the disconnect entry: "connect" also occurs in "disconnect".
+    .replace(/\b(?:detach|disconnect|unlink)\s+(?:prompt|snippets?)\b/gu, 'detach')
+    .replace(/(?:断开|解绑|脱离)\s*(?:提示词|文本片段)/gu, '断开连线')
 
 function searchable(entry: CatalogueEntry) {
   const { id, title, note, synonyms, through } = entry
@@ -201,6 +205,7 @@ function searchable(entry: CatalogueEntry) {
   const words = keywords([id, title, ...synonyms].join('\n'))
   // Generated verb alternatives are whole words: "move" must not match "remove".
   const aliases = name.split(' ').flatMap((word) => alternatives[word]?.split(' ') ?? [])
+  if (id === 'edge.disconnect') aliases.push('unlink')
   const place = placesOf(entry)
     .map((at) => `${at} ${lower(PLACES[at])}`)
     .join('\n')
@@ -464,6 +469,14 @@ function returns(entry: CatalogueEntry): string {
       'Neither command moves members unless listed in moves. To carry them automatically, use arrange with tidy:true on multiple frames.'
     )
   if (id === 'edge.connectText') return '{id} of the new line from a prompt snippet (x…) to a picture (p…). Notes have no ports.'
+  if (id === 'edge.disconnect')
+    return (
+      '{rev, ids}. Check inspect_item on p1 first. For “in place of”, do not read, reveal or overwrite the hidden draft. ' +
+      'Detaching does not freeze {prompt}. Only if keeping a mix that uses p1’s own words, compare stored and effective prompts: read_app ' +
+      '{"reads":[{"id":"document","args":{"handle":"p1"},"path":"params.recipe.prompt"},{"id":"pipeline","args":["p1"],"path":"request.prompt"}]}. ' +
+      'Prepare that mix without automatic settings; they apply again. Detach just this link: connect {"links":[{"from":"x1","to":"p1","disconnect":true}]}. ' +
+      'If keeping that mix, write the prepared words separately, e.g. edit_recipes {"items":["p1"],"prompt":{"set":"Watercolor lighthouse"}}. Recheck pipeline.'
+    )
   if (id === 'image.setRecipe')
     return '{rev, ids}. Inspect the picture with inspect_item first. Use edit_recipes to edit its own prompt, or edit_texts for a connected prompt snippet.'
   if (source === 'command') return 'Command result or {rev, ids} of affected records.'
