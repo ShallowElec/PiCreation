@@ -1556,6 +1556,40 @@ describe('edit tools', () => {
     expect((await call('edit_recipes', { items: ['p1'], ...storm }, caller)).isError).toBe(true)
   })
 
+  it('reports the final groups after removing and adding prompt lines without replacing any', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: ['山', '水', '云', '月'].map((prompt) => ({ prompt })) })
+    await call('edit_texts', {
+      texts: [
+        { create: '水彩', feeds: ['p1', 'p2', 'p3'] },
+        { create: '木刻', feeds: ['p4'] },
+      ],
+    })
+    const remove = ['p2', 'p3'].map((to) => ({ from: 'x1', to, disconnect: true }))
+    const add = ['p3', 'p2'].map((to) => ({ from: 'x2', to, role: 'prompt' }))
+    const result = await call('connect', { links: [...remove, ...add] })
+    expect(result.text.split('\n').at(-1)).toBe('Prompt links now: x1 → p1; x2 → p4, p3, p2.')
+  })
+
+  it('reports only the committed disconnect when another picture has changed', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '山' }, { prompt: '水' }] })
+    await call('edit_texts', {
+      texts: [
+        { create: '水彩', feeds: ['p1'] },
+        { create: '木刻', feeds: ['p2'] },
+      ],
+    })
+    user('image.setRecipe', { id: pictureIds()[1], recipe: { prompt: '人写的新稿' } })
+    const links = [
+      { from: 'x1', to: 'p1', disconnect: true },
+      { from: 'x2', to: 'p2', disconnect: true },
+    ]
+    const result = await call('connect', { links })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Prompt links now: x1 → none.\nThen stopped:')
+  })
+
   it('reports only committed replacements, once per text at the point a batch stopped', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '山' }, { prompt: '水' }] })

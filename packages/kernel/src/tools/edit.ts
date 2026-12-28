@@ -1560,7 +1560,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         if (!('disconnect' in link) && link.layout && link.role !== 'control')
           throw new KernelError('invalid', `Nothing changed: ${NO_LAYOUT}`)
       }
-      return eachWithLinks(ctx, links, (link, replacement) => {
+      return eachWithLinks(ctx, links, (link, replacement, affected) => {
         const [from, to] = [handleOf(ctx, link.from), handleOf(ctx, link.to)]
         const doc = ctx.session.bus.document
         const lines = Object.values(doc.edges).flatMap((edge) => {
@@ -1569,7 +1569,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         })
         if ('disconnect' in link) {
           if (!lines.length) throw new KernelError('invalid', `${from} does not feed ${to}.`)
-          for (const { edge } of lines) write(ctx, 'edge.disconnect', { id: edge.id }, [link.from, link.to])
+          for (const { edge, role } of lines) {
+            write(ctx, 'edge.disconnect', { id: edge.id }, [link.from, link.to])
+            if (role === PROMPT) affected.add(link.from)
+          }
           return `${from} no longer feeds ${to}.`
         }
         const { role, strength, join, layout } = link
@@ -1594,6 +1597,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             write(ctx, 'edge.connect', { ...ends, ...replace }, [link.from, link.to], seen)
           }
           if (taken) fed += `, ${replacement(taken, link.from)}`
+          else if (role === PROMPT) affected.add(link.from)
         }
         if (role === PROMPT) {
           const { text } = textOf(ctx, link.from)
