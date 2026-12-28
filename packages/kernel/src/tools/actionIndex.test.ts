@@ -122,8 +122,6 @@ it.each([
   ['移动提示词片段', 'node.move'],
   ['remove sticky note', 'node.delete'],
   ['删除便签', 'node.delete'],
-  ['connect prompt snippet', 'edge.connectText'],
-  ['连接提示词片段', 'edge.connectText'],
 ])('offers the matching canvas operation first for %s', async (words, id) => {
   const { hits } = await find({ words, at: 'canvas' })
   expect(hits[0]?.id).toBe(id)
@@ -145,6 +143,42 @@ it.each(['prompt', 'effective prompt', 'submitted prompt', '生效提示词', '�
 it.each(['edit prompt', '修改提示词'])('keeps %s on the picture rather than changing a note or snippet', async (words) => {
   const { hits } = await find({ words, at: 'canvas' })
   expect(hits[0]).toMatchObject({ id: 'image.setRecipe', example: { recipe: { prompt: expect.any(String) } } })
+})
+
+it.each(['connect prompt snippet', 'connect prompt snippets', 'link prompt snippet', '连接提示词片段', '连线 提示词片段'])(
+  'offers to connect, not disconnect, for %s',
+  async (words) => {
+    const { hits } = await find({ words, at: 'canvas' })
+    expect(hits[0]?.id).toBe('edge.connectText')
+    expect(hits.map(({ id }) => id)).not.toContain('edge.disconnect')
+  },
+)
+
+it.each(['detach', 'disconnect prompt', 'unlink prompt snippet', '断开提示词', '断开提示词片段'])(
+  'finds the single-link disconnect guide for %s',
+  async (words) => {
+    const { hits } = await find({ words })
+    expect(hits[0]).toMatchObject({ id: 'edge.disconnect', returns: expect.stringContaining('connect {') })
+    expect(hits.map(({ id }) => id)).not.toContain('edge.connectText')
+  },
+)
+
+it('checks for a replaced draft before previewing, detaching and setting just one picture’s prompt', async () => {
+  const { hits } = await find({ ids: ['edge.disconnect'] })
+  const guide = hits[0]!.returns!
+  const tools = builtinTools()
+  const examples = Array.from(guide.matchAll(/\b(connect|edit_recipes) (\{.*?\})\./gu), ([, tool, args]) => [
+    tool,
+    tools.get(tool!)!.input.parse(JSON.parse(args!) as unknown),
+  ])
+  expect(examples).toEqual([
+    ['connect', { links: [{ from: 'x1', to: 'p1', disconnect: true }] }],
+    ['edit_recipes', { items: ['p1'], prompt: { set: expect.stringMatching(/\S/) } }],
+  ])
+  expect(guide).toMatch(/inspect_item.*in place of.*not read.*hidden draft.*read_app/i)
+  expect(guide).toMatch(/own words.*read_app .*document.*params\.recipe\.prompt.*pipeline.*request\.prompt.*connect \{/)
+  expect(guide).toMatch(/does not freeze.*\{prompt\}/)
+  expect(guide).toMatch(/settings.*again/)
 })
 
 it.each(['move note', 'move prompt snippet', 'delete prompt', '删除提示词'])('does not offer card deletion for %s', async (words) => {
