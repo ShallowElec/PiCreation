@@ -78,7 +78,7 @@ const directions = [
   ['space', /画面左侧|画面左边|\bscreen left\b/i, /画面右侧|画面右边|\bscreen right\b/i],
 ] as const
 
-function continuity(main: PlayedClip[], episode: Episode, entities: readonly Entity[], report: Report) {
+function continuity(main: PlayedClip[], episode: Episode, entities: readonly Entity[], report: Report, preceding?: PlayedClip) {
   const shots = new Map(episode.story.shots.map((shot) => [shot.id, shot]))
   const pins = new Map(episode.shots.map((record) => [record.id, record.references]))
   const settings = new Map(entities.map((entity) => [entity.id, entity]))
@@ -105,7 +105,7 @@ function continuity(main: PlayedClip[], episode: Episode, entities: readonly Ent
       subject: people.length === 1 ? people[0] : undefined,
     }
   }
-  let previous: ReturnType<typeof describe>
+  let previous = preceding && describe(preceding)
   for (const clip of main) {
     const before = previous
     const now = describe(clip)
@@ -188,27 +188,65 @@ function leavesMargin(box: CaptionBox, range: Range) {
   }
 }
 
+function firstClash(a: CaptionBox, b: CaptionBox, start: number, last: number) {
+  if (!a.positioned && !b.positioned) return
+  let left = placed(a, start)
+  let right = placed(b, start)
+  if (intersects(left, right)) return start
+  if (start >= last || (!a.cue.positions?.length && !b.cue.positions?.length)) return
+
+  const ends = [last]
+  for (const { cue } of [a, b]) {
+    for (const key of cue.positions ?? []) {
+      const frame = cue.start + key.frame
+      if (frame > start && frame < last) ends.push(frame)
+    }
+  }
+  for (const end of ends.sort((x, y) => x - y)) {
+    if (end <= start) continue
+    // On a linear leg each initial gap can close only once. Find when all have closed,
+    // then test the opposite edges too: a crossing between frames is not a collision.
+    const closed = (x: CaptionBox, y: CaptionBox) =>
+      (left.x < right.x + right.w || x.x < y.x + y.w) &&
+      (right.x < left.x + left.w || y.x < x.x + x.w) &&
+      (left.y < right.y + right.h || x.y < y.y + y.h) &&
+      (right.y < left.y + left.h || y.y < x.y + x.h)
+    const nextLeft = placed(a, end)
+    const nextRight = placed(b, end)
+    if (closed(nextLeft, nextRight)) {
+      let lo = start
+      let hi = end
+      while (hi - lo > 1) {
+        const mid = Math.floor((hi + lo) / 2)
+        if (closed(placed(a, mid), placed(b, mid))) hi = mid
+        else lo = mid
+      }
+      if (intersects(placed(a, hi), placed(b, hi))) return hi
+    }
+    start = end
+    left = nextLeft
+    right = nextRight
+  }
+}
+
 function captionRisks(boxes: CaptionBox[], range: Range, report: Report) {
   const active = new Set<CaptionBox>()
   for (const box of boxes.sort((a, b) => a.cue.start - b.cue.start)) {
     const { cue } = box
     const first = Math.max(range.start, cue.start)
-    const at = placed(box, first)
-    let clash = false
+    const outside = leavesMargin(box, range)
+    const end = Math.min(range.end, endOf(cue))
+    let risk = outside ?? end
     for (const other of active) {
-      if (endOf(other.cue) <= first) active.delete(other)
-      else if (overlaps(at, placed(other, first))) clash = true
+      const until = endOf(other.cue)
+      if (until <= first) active.delete(other)
+      else if (risk > first) risk = firstClash(box, other, first, Math.min(risk, until) - 1) ?? risk
     }
     active.add(box)
-    const outside = leavesMargin(box, range)
-    const risk = outside !== undefined ? '可能超出画面边缘 5% 的安全区' : clash ? '可能与同时显示的文字相互遮挡' : undefined
-    if (risk)
-      report({
-        frame: outside ?? first,
-        item: cue.id,
-        code: 'caption',
-        text: `文字${risk}，请核对画面。`,
-      })
+    if (risk < end) {
+      const reason = risk === outside ? '可能超出画面边缘 5% 的安全区' : '可能与同时显示的文字相互遮挡'
+      report({ frame: risk, item: cue.id, code: 'caption', text: `文字${reason}，请核对画面。` })
+    }
   }
 }
 
@@ -262,7 +300,13 @@ export function timelineFindings(cut: Cut, episode: Episode, range: Range, entit
   if (range.start >= range.end) return
   const within = (item: { start: number; frames: number }) => item.start < range.end && endOf(item) > range.start
   const { clips, sounds, captions } = laidOut(cut)
-  const main = [...clips.values()].filter((clip) => !clip.excluded && within(clip))
+  const main: PlayedClip[] = []
+  let preceding: PlayedClip | undefined
+  for (const clip of clips.values()) {
+    if (clip.excluded) continue
+    if (endOf(clip) === range.start) preceding = clip
+    else if (within(clip)) main.push(clip)
+  }
   const shots = new Set(episode.story.shots.map((shot) => shot.id))
   for (const clip of main) {
     if (clip.shotId && !shots.has(clip.shotId))
@@ -276,7 +320,7 @@ export function timelineFindings(cut: Cut, episode: Episode, range: Range, entit
         { code: 'missing-shot', item: clip.id, shotId: clip.shotId },
       )
   }
-  continuity(main, episode, entities, report)
+  continuity(main, episode, entities, report, preceding)
   const overlays = cut.overlays?.filter((clip) => !clip.excluded && within(clip)) ?? []
   const pictures = overlays.length ? [...main, ...overlays].sort((a, b) => a.start - b.start) : main
   let covered = range.start

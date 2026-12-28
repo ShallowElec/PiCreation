@@ -83,6 +83,8 @@ describe('film review', () => {
     const notes = noted(cut, findings, different)
     expect(repairPlan(notes, cut, ids(notes))).toMatchObject([{ action: code === 'light' ? 'grade' : 'generate' }])
     expect(localFindings(cut, different, { start: 0, end: 24 }, entities)).toEqual([])
+    expect(localFindings(cut, different, { start: 24, end: 48 }, entities)).toEqual(findings)
+    expect(localFindings(cut, different, { start: 25, end: 48 }, entities)).toEqual([])
   })
 
   it('leaves ordinary cuts, new scenes and excluded shots out of light warnings', () => {
@@ -150,6 +152,27 @@ describe('film review', () => {
     const locked: Cut = { ...timeline, locked: ['captions'] }
     expect(plan.reduce(localRepair, locked)).toEqual(locked)
     expect(repairPlan(notes, locked, ids(notes)).map((step) => step.action)).toEqual(['manual', 'manual'])
+  })
+
+  it.each([
+    { last: 10, from: 0, end: 24, expected: [5] },
+    { last: 10, from: 0, end: 5, expected: [] },
+    { last: 10, from: 6, end: 24, expected: [] },
+    { last: 9, from: 0, end: 24, expected: [] },
+  ])('checks moving captions on displayed frames in [$from, $end) with the last key at $last', ({ last, from, end, expected }) => {
+    const moving = {
+      id: 'moving',
+      text: '甲',
+      start: 0,
+      frames: 24,
+      positions: [
+        { frame: 0, x: 0.2, y: 0.5 },
+        { frame: last, x: 0.8, y: 0.5 },
+      ],
+    }
+    const fixed = { id: 'fixed', text: '乙', start: 0, frames: 24, style: { x: 50, y: 50 } }
+    const findings = localFindings({ ...cut, captions: [moving, fixed] }, episode, { start: from, end })
+    expect(findings.map(({ frame }) => frame)).toEqual(expected)
   })
 
   it('seeks the first unsafe frame on a moving caption without overwriting its tracking data', () => {
