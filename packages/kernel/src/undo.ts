@@ -4,7 +4,7 @@
  * that loses work, so the person is asked first. Later writes the undo keeps need no question: they survive, and the
  * result counts them for the page to tell.
  */
-import type { Actor, Beside, Change, CommandBus, Conflict, Edited, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
+import type { Actor, Beside, Change, CommandBus, Conflict, Edited, NodeRecord, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
 import { changesOf } from './activityChanges'
 import { plain } from './plain'
 import type { Session } from './session'
@@ -12,9 +12,51 @@ import type { ActivityChange, ActivityEntry } from './shared/activity'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { documentCalls, type EditedSince, type UndoOutcome } from './shared/calls/document'
 import { parseArgs } from './shared/rpc'
-import { filmName, filmPlace } from './shared/film'
-import { readImage, shownResult } from './shared/image'
+import { changedLock, lockText } from './shared/editCut'
+import { filmName, filmPlace, readFilm } from './shared/film'
+import { followCut } from './shared/followCut'
+import { NOTHING_OFFERED, readImage, shownResult } from './shared/image'
 import { stillOf } from './shared/media'
+import type { CutRecord } from './shared/timeline'
+
+/** A step that created a version cannot remove it with someone else's subsequent locks. */
+export function keepProtectedCut(node: NodeRecord, made: NodeRecord | undefined): boolean {
+  if (node.type !== 'cut' || made?.type !== 'cut' || node === made) return false
+  const now = node.params as CutRecord
+  const was = made.params as CutRecord
+  if (now.locked.some((track) => !was.locked.includes(track))) return true
+  for (const track of ['clips', 'overlays'] as const) {
+    if (!now[track]?.some((clip) => clip.protected)) continue
+    const pinned = new Set(was[track]?.filter((clip) => clip.protected).map((clip) => clip.id))
+    if (now[track]?.some((clip) => clip.protected && !pinned.has(clip.id))) return true
+  }
+  return false
+}
+
+/** A field-wise undo can move a protected picture or a locked sound without writing that item at all. */
+export function undoCutProblem(changes: readonly Change[], doc: ProjectDocument, historyFrom?: ProjectDocument): string | null {
+  if (!historyFrom) return null
+  for (const { table, id, before, after } of changes) {
+    if (table !== 'nodes' || !before || !after || !('params' in before) || before.type !== 'cut') continue
+    const place = filmPlace(id)!
+    const view = (document: ProjectDocument) => {
+      const episode = readFilm(document.nodes).film.episodes.find((item) => item.id === place.episode)
+      const cut = episode?.cuts.find((item) => item.id === place.item)
+      return episode && cut && followCut(document, episode, cut, NOTHING_OFFERED)
+    }
+    const current = view(historyFrom)
+    if (!current || !(current.locked.length || current.clips.some((c) => c.protected) || current.overlays?.some((c) => c.protected)))
+      continue
+    const next = view(doc)
+    if (!next) continue
+    // The step may itself unlock a track or restore its lock. Only locks that survive the merge constrain the edit.
+    const remains = (track: CutRecord['locked'][number]) => next.locked.includes(track)
+    const from = current.locked.every(remains) ? current : { ...current, locked: current.locked.filter(remains) }
+    const track = changedLock(from, next)
+    if (track) return lockText(track)
+  }
+  return null
+}
 
 export interface UndoParts {
   /** The open project's bus. It is looked up again after the question, since another project may have opened meanwhile. */

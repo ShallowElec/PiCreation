@@ -25,6 +25,7 @@ function sessionFor(project: Project): Session {
   const session = Object.create(Session.prototype)
   Object.defineProperties(session, {
     project: { value: project },
+    bus: { value: { rev: 0 } },
     documentId: { value: '8be0a2e1-d802-4683-a3e0-9044e7d7f9e0' },
   })
   return session
@@ -92,6 +93,24 @@ describe('PeerFiles', () => {
 
     await expect(guest.request(asset, [])).rejects.toThrow('媒体不在此项目中')
     await expect(host.receive(`media:${JSON.stringify({ type: 'request', asset, offset: 0 })}`)).rejects.toThrow('媒体未获批准')
+  })
+
+  it('stops before sending another batch when a cut switch withdraws the source without a revision', async () => {
+    const asset = await media(10 * 40 * 1024)
+    approved.mockReturnValue([sourceFor(asset)])
+    let cut = 'first'
+    const host = new PeerFiles({ owner: { current: () => owner, opened: () => ({ cuts: { episode: cut } }) } })
+    const guest = new PeerFiles({ member: () => member })
+    await guest.request(asset, [sourceFor(asset)])
+    await deliver(guest, host)
+    await deliver(host, guest)
+    await deliver(guest, host)
+    cut = 'other'
+    approved.mockReturnValue([])
+    await expect(host.poll()).rejects.toThrow('媒体未获批准')
+    expect(await host.poll()).toEqual([])
+    expect(memberProject.peekAsset(asset)).toBeNull()
+    await guest.close()
   })
 
   it('repeats a manual request from the last confirmed batch offset', async () => {

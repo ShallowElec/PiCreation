@@ -3,9 +3,11 @@ import { createReadStream } from 'node:fs'
 import { appendFile, lstat, mkdtemp, open, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { BUNDLE_LIMIT } from '../bundle'
 import type { Session } from '../session'
+import type { Opened } from '../shared/film'
 import { MEDIA_ID } from '../shared/mediaId'
 import { inWords } from '../shared/reason'
 import type { FilmSource } from '../shared/timeline'
@@ -38,6 +40,8 @@ interface OwnerTransfer {
   path: string
   total: number
   session: Session
+  rev: number
+  opened: Opened
   ack: number
   sent: number
 }
@@ -162,20 +166,22 @@ export class PeerFiles {
 
   async #receiveRequest(value: z.infer<typeof requestFrame>) {
     const session = this.#ownerSession()
-    if (!peerMedia(session, this.#owner!.opened()).some((source) => source.asset === value.asset)) throw new Error('媒体未获批准')
+    const opened = this.#owner!.opened()
+    const rev = session.bus.rev
+    if (!peerMedia(session, opened).some((source) => source.asset === value.asset)) throw new Error('媒体未获批准')
     const path = session.project.assetPath(value.asset)
     if (!path) throw new Error('媒体不存在')
     const facts = await lstat(path)
     if (!facts.isFile() || facts.size < 1 || facts.size > BUNDLE_LIMIT) throw new Error('媒体无法传输')
     this.#guardOwnerSession(session)
     if (value.offset > facts.size) throw new Error('媒体续传位置无效')
-    this.#ownerTransfer = { asset: value.asset, path, total: facts.size, session, ack: value.offset, sent: value.offset }
+    this.#ownerTransfer = { asset: value.asset, path, total: facts.size, session, rev, opened, ack: value.offset, sent: value.offset }
   }
 
   async #receiveAck(value: z.infer<typeof ackFrame>) {
     const transfer = this.#ownerTransfer
     if (!transfer || value.asset !== transfer.asset) throw new Error('协作媒体状态不符')
-    this.#guardOwner(transfer)
+    this.#guardOwnerSession(transfer.session)
     if (value.offset < transfer.ack || value.offset > transfer.sent || value.offset > transfer.total) throw new Error('媒体确认位置无效')
     transfer.ack = value.offset
     if (transfer.ack === transfer.total) this.#ownerTransfer = undefined
@@ -214,7 +220,6 @@ export class PeerFiles {
   }
 
   async #sendBatch(transfer: OwnerTransfer) {
-    this.#guardOwner(transfer)
     const total = Math.min(CHUNK * BATCH, transfer.total - transfer.ack)
     if (!total) return
     let at = transfer.ack
@@ -226,7 +231,7 @@ export class PeerFiles {
         const data = Buffer.allocUnsafe(next - at)
         const result = await handle.read(data, 0, data.length, at)
         if (result.bytesRead !== data.length) throw new Error('媒体已更改')
-        this.#guardOwner(transfer)
+        this.#guardOwnerSession(transfer.session)
         this.#queue({
           type: 'chunk',
           asset: transfer.asset,
@@ -241,6 +246,7 @@ export class PeerFiles {
     } finally {
       await handle.close()
     }
+    this.#guardOwner(transfer)
     transfer.sent = end
   }
 
@@ -290,7 +296,18 @@ export class PeerFiles {
   }
 
   #guardOwner(transfer: OwnerTransfer) {
-    this.#guardOwnerSession(transfer.session)
+    const { session, asset } = transfer
+    this.#guardOwnerSession(session)
+    // A page can switch cuts without writing a revision, even while a batch is being read.
+    const opened = this.#owner!.opened()
+    if (transfer.rev === session.bus.rev && equal(transfer.opened, opened)) return
+    if (!peerMedia(session, opened).some((source) => source.asset === asset)) {
+      this.#ownerTransfer = undefined
+      this.#out.length = 0
+      throw new Error('媒体未获批准')
+    }
+    transfer.rev = session.bus.rev
+    transfer.opened = opened
   }
 
   #guardOwnerSession(session: Session) {

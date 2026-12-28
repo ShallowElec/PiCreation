@@ -95,6 +95,15 @@ it.each<[string, NodeRecord[]]>([
   expect(summary(nodes).cover).toBe(asset('a'))
 })
 
+it('shows the overlay as cover and counts the closing title after the last picture', () => {
+  const nodes = film((episode) => {
+    const cut = activeCut(episode)
+    cut.overlays = [{ ...CLIP, id: 'layer', lane: 1, name: '灯塔', start: 0, source: still('a') }]
+    cut.captions = [{ id: 'title', lane: 1, start: 48, frames: 24, text: '尾声' }]
+  })
+  expect(summary(nodes)).toMatchObject({ cover: asset('a'), duration: 3 })
+})
+
 it('gives the first words of the script only while there is no picture to show', () => {
   const script = story(`\n  第一场  码头\n${'海风很大。'.repeat(80)}`)
   const { words } = summary([script])

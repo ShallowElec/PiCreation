@@ -239,8 +239,9 @@ export interface BusOptions {
    * any JSON as params; the host knows what each type of node may hold, and every command, whoever runs it, passes here.
    * Undo and redo put back what was kept before, which is not checked again. A record they would leave with old values
    * beside someone else's later ones was never kept as such: it passes here too, and stays as it is when refused.
+   * Only for that merge, `historyFrom` is the document before the undo or redo.
    */
-  check?: (changes: readonly Change[], document: ProjectDocument) => string | null
+  check?: (changes: readonly Change[], document: ProjectDocument, historyFrom?: ProjectDocument) => string | null
   /**
    * What the values of a node are counted in, as the frames of a cut are at its rate; the same for every version of a
    * node without it. An undo or redo puts a step's old values beside later ones only where all are counted in the same:
@@ -336,7 +337,7 @@ export class CommandBus {
     this.#options = options
     const prose = (record: AnyRecord) => ('params' in record ? options.prose?.(record)?.map((field) => `params.${field}`) : undefined)
     this.#rules = {
-      check: options.check ?? (() => null),
+      check: (changes, document) => options.check?.(changes, document, this.#doc) ?? null,
       basis: (record) => ('params' in record ? options.basis?.(record) : undefined),
       restate: (record) => ('params' in record ? (options.restate?.(record) as Restate | undefined) : undefined),
       prose,
@@ -457,7 +458,7 @@ export class CommandBus {
         return this.#staleOutcome(baseRev, this.#writerSince(changes, baseRev, invocation.actor))
       const unseen = invocation.unseen?.(changes) ?? null
       if (unseen !== null) return this.#fail('stale', unseen)
-      const problem = this.#rules.check(changes, tx.document)
+      const problem = this.#options.check?.(changes, tx.document) ?? null
       if (problem !== null) return this.#fail('invalid_args', problem)
       if (draft) {
         draft.changes = changes

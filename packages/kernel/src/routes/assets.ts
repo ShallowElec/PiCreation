@@ -10,7 +10,7 @@ import type { KernelParts } from '../parts'
 import { Project, PROJECT_FILE, parseProjectFile, sourceId } from '../project'
 import type { RawProject } from '../formats'
 import { readFilm } from '../shared/film'
-import type { FilmSource } from '../shared/timeline'
+import { cutSources, type FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, readImage, type Recipe } from '../shared/image'
 import { mediaOf } from '../shared/media'
@@ -133,6 +133,8 @@ export function assetsRoutes({
           for (const [n, file] of result.extras.entries()) add(mediaOf(`${p.name} · 结果 ${i + 1} · 附件 ${n + 1}`, file))
         }
       }
+      // A cut can be the last owner of a file after its card or library entry is removed.
+      for (const episode of film.episodes) for (const cut of episode.cuts) for (const source of cutSources(cut)) add(source)
       return [...items.values()]
     },
     async adoptAssets(assets, ctx) {
