@@ -132,6 +132,23 @@ it('checks the requested episode and cut, counting only picture and captions tha
   expect(await assessFilm(session, { episode: 'lost' })).toMatchObject({ delivered: false, reason: expect.stringContaining('剧集') })
 })
 
+it('counts a repeated subtitle on either side of a voice as a separate cue', async () => {
+  const { session, goal, cut, save } = await setup()
+  const path = join(session.project.dir, 'voice.wav')
+  await writeFile(path, Buffer.from('RIFF0000WAVE'))
+  const source = { asset: await session.project.putFile(path), kind: 'audio' as const, name: '船长', duration: 2 }
+  save({
+    ...cut,
+    sounds: [{ id: 's', track: 'dialogue', source, start: 0, inFrame: 0, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0 }],
+    captions: [
+      { id: 'a', text: '靠岸。', start: 0, frames: 12 },
+      { id: 'b', text: '靠岸。', start: ['s', 12], frames: 12, soundId: 's' },
+      { id: 'c', text: '靠岸。', start: 24, frames: 12 },
+    ],
+  })
+  expect((await assessFilm(session, goal)).captions).toBe(3)
+})
+
 it('stops counting deleted media and does not count a split as an extra storyboard shot', async () => {
   const { session, goal, cut, asset, save } = await setup()
   const first = { ...cut.clips[0]!, shotId: 'one' }

@@ -451,10 +451,14 @@ export function playedCut(cut: Cut): PlayedCut {
 }
 
 /** The captions of a cut as a caption file has them. The two halves of one that was split with its sound are read as one. */
-export function captionLines(cut: Pick<PlayedCut, 'captions'>): PlayedCaption[] {
+export function captionLines(cut: Pick<PlayedCut, 'captions'>, mode: 'export' | 'legacy' = 'export'): PlayedCaption[] {
   const lines: PlayedCaption[] = []
-  for (const caption of cut.captions.filter(({ frames, text }) => frames > 0 && text.trim())) {
-    const before = lines.findLast((line) => endOf(line) === caption.start && line.text === caption.text)
+  // Only a sound split duplicates a cue. Earlier exports also joined independent repetitions.
+  const joinable = (line: PlayedCaption) => mode === 'legacy' || line.soundId !== undefined
+  for (const caption of cut.captions) {
+    if (caption.frames <= 0 || !caption.text.trim()) continue
+    const before =
+      joinable(caption) && lines.findLast((line) => joinable(line) && endOf(line) === caption.start && line.text === caption.text)
     if (before) before.frames += caption.frames
     else lines.push({ ...caption })
   }
