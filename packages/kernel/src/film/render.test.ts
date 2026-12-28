@@ -79,6 +79,22 @@ describe('film render', () => {
     expect(srtOf(playedCut(halves)).match(/.* --> .*/g)).toEqual(['00:00:00,250 --> 00:00:01,250', '00:00:01,333 --> 00:00:01,833'])
   })
 
+  it('numbers SRT cues in playback order after a clip moves, keeping simultaneous lines in order', () => {
+    const source = video(media('mp4', 'a'))
+    const value = cut(source, source, sound(media('wav', 'b')))
+    value.captions = [
+      { id: 'a1', start: ['a', 0], frames: 24, text: '回去敲门' },
+      { id: 'b1', start: ['b', 0], frames: 24, text: '还有一封信' },
+      { id: 'b2', start: ['b', 0], frames: 12, text: '车铃响' },
+    ]
+    value.clips.reverse()
+    expect(srtOf(playedCut(value)).trim().split('\n\n')).toEqual([
+      '1\n00:00:00,000 --> 00:00:01,000\n还有一封信',
+      '2\n00:00:00,000 --> 00:00:00,500\n车铃响',
+      '3\n00:00:01,000 --> 00:00:02,000\n回去敲门',
+    ])
+  })
+
   it('preflights missing assets, encoder availability, source windows and audio overflow', async () => {
     const source = video(media('mp4', 'c'))
     const voice = sound(media('wav', 'd'))

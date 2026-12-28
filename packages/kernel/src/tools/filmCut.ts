@@ -346,7 +346,10 @@ function targetOf(ctx: ToolContext, options: FilmToolsOptions, args: EditArgs<Op
   return { at, sources }
 }
 
-function captionCoverage(captions: ReturnType<typeof laidOut>['captions']) {
+type Layout = ReturnType<typeof laidOut>
+type ItemHandle = (one: { id: string }) => string
+
+function captionCoverage(captions: Layout['captions']) {
   const lines: PlayedCaption[] = []
   for (const { played } of captions.values()) if (played && played.frames > 0 && played.text.trim()) lines.push(played)
   lines.sort((a, b) => a.start - b.start)
@@ -360,16 +363,13 @@ function captionCoverage(captions: ReturnType<typeof laidOut>['captions']) {
   })
 }
 
-function captionTrimNote(before: Cut, cut: Cut, edits: Operation[], version: string, item: (one: { id: string }) => string) {
-  if ([before, cut].some((one) => !one.captions.length || one.muted.includes('captions') || one.locked.includes('captions'))) return
+function captionTrimNote(was: Layout, now: Layout, edits: Operation[], version: string, item: ItemHandle) {
   const trimmed = new Set<string>()
   for (const edit of edits) if (edit.op === 'trim') trimmed.add(edit.item)
   // A split keeps the original id on just the left half. Its caption can still span both halves.
   for (const edit of edits) if (edit.op === 'split') trimmed.delete(edit.item)
   if (!trimmed.size) return
 
-  const was = laidOut(before)
-  const now = laidOut(cut)
   const byStart = new Map<number, Cut['clips'][number]>()
   for (const id of trimmed) {
     const clip = was.clips.get(id)
@@ -401,6 +401,41 @@ function captionTrimNote(before: Cut, cut: Cut, edits: Operation[], version: str
   if (!operations.length) return note
   const args = JSON.stringify({ cut: version, operations })
   return `${note}。如需对齐，可用 edit_captions_and_sound ${args}`
+}
+
+function captionMoveNote(was: Layout, now: Layout, frames: number, item: ItemHandle, room: number) {
+  // Return null for the read_film hint before sorting if even the shortest possible intervals cannot fit.
+  const maxRanges = Math.floor(room / 'i1 [0,1)'.length)
+  const range = (one: Pick<PlayedCaption, 'id' | 'start' | 'frames'>) => {
+    const end = endOf(one)
+    return `${item(one)} [${one.start},${end})${end > frames ? '（超出画面）' : ''}`
+  }
+  const clips: string[] = []
+  let last = -1
+  let reordered = false
+  // Only a reversal among surviving pictures is a reorder. A trim or exclusion can shift every later start.
+  for (const clip of now.clips.values()) {
+    const old = was.clips.get(clip.id)
+    if (clip.excluded || !old || old.excluded) continue
+    if (old.start < last) reordered = true
+    last = old.start
+    if (clips.length <= maxRanges && (old.start !== clip.start || old.frames !== clip.frames)) clips.push(range(clip))
+  }
+  if (!reordered) return
+
+  const lines: PlayedCaption[] = []
+  let hasCaptions = false
+  for (const { played } of now.captions.values()) {
+    if (!played || played.frames <= 0 || !played.text.trim()) continue
+    hasCaptions = true
+    const old = was.captions.get(played.id)?.played
+    if (!old || old.start !== played.start || old.frames !== played.frames || endOf(played) > frames) lines.push(played)
+    if (clips.length + lines.length > maxRanges) return null
+  }
+  if (!hasCaptions) return
+  lines.sort((a, b) => a.start - b.start)
+  const captions = lines.length ? `字幕 ${lines.map(range).join('、')}` : '当前可见字幕帧区间未变'
+  return `调序后需核对的帧区间：片段 ${clips.join('、')}；${captions}`
 }
 
 type Apply<T> = (work: TimelineEdit, op: T) => Cut | Promise<Cut>
@@ -481,25 +516,43 @@ async function saveBatch<T extends Operation>(
     notes,
   }
   const base = JSON.stringify(receipt)
-  if (apply === applyCut && operations.some(({ op }) => op === 'trim')) {
-    const note = captionTrimNote(before, cut, operations, receipt.cut, item)
-    if (!note) return { text: base }
+  let room = MAX_TEXT - base.length
+  const addNote = (note: string) => {
+    if (note.length > room) return false
+    const size = JSON.stringify(note).length + (notes.length ? 1 : 0)
+    if (size > room) return false
+    room -= size
     notes.push(note)
-    const text = JSON.stringify(receipt)
-    return { text: text.length <= MAX_TEXT ? text : base }
+    return true
+  }
+  if (apply === applyCut && cut.captions.length && !cut.muted.includes('captions')) {
+    const trimmed =
+      operations.some(({ op }) => op === 'trim') &&
+      !before.muted.includes('captions') &&
+      !before.locked.includes('captions') &&
+      !cut.locked.includes('captions')
+    const moved = operations.some(({ op }) => op === 'move')
+    if (!trimmed && !moved) return { text: base }
+    const was = laidOut(before)
+    const now = laidOut(cut)
+    const suggestion = trimmed && captionTrimNote(was, now, operations, receipt.cut, item)
+    if (suggestion) addNote(suggestion)
+    const timing = moved && captionMoveNote(was, now, receipt.frames, item, room)
+    if (timing === null || (timing && !addNote(timing))) {
+      const read = JSON.stringify({ cut: receipt.cut, parts: ['cut'] })
+      addNote(`调序后请用 read_film ${read} 核对片段和字幕时间。`)
+    }
+    return { text: notes.length ? JSON.stringify(receipt) : base }
   }
   if (!scripted) return { text: base }
 
   // Only report lines that survived the batch, at their final positions. A later import can replace them.
-  let room = MAX_TEXT - base.length
   for (const { drawn } of laidOut(cut).captions.values()) {
     if (!scripted.has(drawn.id)) continue
     const { start, frames, text } = drawn
     if (text.length > room) return { text: base }
     const note = `剧本字幕（帧） ${item(drawn)} [${start},${start + frames}) ${JSON.stringify(withoutSecrets(text))}`
-    room -= JSON.stringify(note).length + (notes.length ? 1 : 0)
-    if (room < 0) return { text: base }
-    notes.push(note)
+    if (!addNote(note)) return { text: base }
   }
   return { text: JSON.stringify(receipt) }
 }

@@ -283,15 +283,10 @@ export async function preflightCut(
   if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
     errors.push({ code: 'encoder', message: '没有可用的音频编码器' })
   }
-  if (options?.runtime && options.captions === 'burn' && srtOf(cut)) {
+  const burned = options?.captions === 'burn' && options.runtime ? captionLines(cut) : undefined
+  if (options?.runtime && burned?.length) {
     if (await drawsCaptions(options.runtime, signal)) {
-      const { lacking, most } = await lackingIn(
-        captionLines(cut)
-          .map(({ text }) => text)
-          .join('\n'),
-        options.runtime,
-        signal,
-      )
+      const { lacking, most } = await lackingIn(burned.map(({ text }) => text).join('\n'), options.runtime, signal)
       if (most) errors.push({ code: 'caption-font', message: '没有能显示这些字幕的字体，请安装后重试，或改用「内嵌字幕」' })
       else if (lacking.length) warnings.push({ code: 'caption-font', message: `没有字体能显示「${lacking.slice(0, 6).join('')}」` })
     } else errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
@@ -352,8 +347,12 @@ export async function preflightCut(
   return { durationFrames, ...(encoder ? { codec: encoder.codec } : {}), errors, warnings }
 }
 
-/** Escapes SRT syntax by making each cue a single block; FFmpeg reads this sidecar, never caption text in a filter. */
-export const srtOf = (cut: PlayedCut): string => srtFor(captionLines(cut), cut.fps)
+/** Moving a clip shifts its captions in time without changing their stored order. Keep ties in stacking order. */
+export const srtOf = (cut: PlayedCut): string =>
+  srtFor(
+    captionLines(cut).sort((a, b) => a.start - b.start),
+    cut.fps,
+  )
 
 function srtFor(lines: readonly Pick<PlayedCaption, 'start' | 'frames' | 'text'>[], fps: number): string {
   return lines.map(({ start, frames, text }, i) => srtBlock(i, seconds(start, fps), seconds(start + frames, fps), text)).join('\n')
