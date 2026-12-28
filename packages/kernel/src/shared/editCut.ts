@@ -1,4 +1,5 @@
 import { equal } from '@picreation/core'
+import { hasLayerClocks } from './assemble'
 import { protectedChange } from './finish'
 import {
   audioTracks,
@@ -481,6 +482,7 @@ export function withJoined(cut: Cut, first: string, next: string): Cut {
 
 /** Applies one non-destructive, frame-accurate editorial operation. */
 export function editCut(cut: Cut, action: EditAction): Cut {
+  if (hasLayerClocks(cut)) fail('请用支持多轨与变速剪辑的版本编辑此时间线')
   const before = settled(cut)
   const edited = applied(before, action)
   // A clip whose own sound was put elsewhere, or deleted, stays silent.

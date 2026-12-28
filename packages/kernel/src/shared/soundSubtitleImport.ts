@@ -1,7 +1,7 @@
 import { timelineIds } from './editCut'
 import { laidOut, pictureLength, type Cut, type DrawnSound, type PlayedCaption } from './timeline'
 import { parseSubtitles, placeCues } from './subtitleImport'
-import { sourceStart } from './retime'
+import { sourceStart, travel, untravel } from './retime'
 
 export interface PreparedSoundCaptionImport {
   format: 'srt' | 'vtt'
@@ -45,9 +45,16 @@ function prepareSoundCaptionImportFromCues(
   if (cut.locked.includes('captions')) throw new Error('字幕轨已锁定')
   const pictureFrames = pictureLength(cut)
   if (!pictureFrames) throw new Error('请先添加画面')
+  if (sound.retime?.freeze) throw new Error('定格画面没有可用的声音')
   const offset = trim ? 0 : sourceStart(sound)
-  const frameAt = (seconds: number) => (seconds * cut.fps - offset) / sound.speed
-  const { placed, rounded } = placeCues(parsed.cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
+  const reverse = sound.retime?.reverse
+  const end = reverse ? travel(sound, sound.frames) : 0
+  const frameAt = (seconds: number) => {
+    const delta = seconds * cut.fps - offset
+    return untravel(sound, reverse ? end - delta : delta)
+  }
+  const cues = reverse ? parsed.cues.map(({ start, end, text }) => ({ start: end, end: start, text })).reverse() : parsed.cues
+  const { placed, rounded } = placeCues(cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
   const present = captionsOf(cut)
   const captions: PlayedCaption[] = []
   const nextId = timelineIds(cut, `subtitle-${sound.id}`)

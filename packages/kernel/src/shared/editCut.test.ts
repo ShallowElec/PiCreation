@@ -96,6 +96,14 @@ it('gives something new in the timeline an id that nothing in it has', () => {
 })
 
 describe('editCut', () => {
+  it('refuses a split that would play the reversed source in a different order', () => {
+    const value = cut()
+    value.clips = [{ ...value.clips[0]!, frames: 10, retime: { reverse: true } }]
+    value.sounds = []
+    value.captions = []
+    expect(() => editCut(value, { type: 'split', clip: 'a', at: 4, nextId: 'right' })).toThrow('变速剪辑')
+  })
+
   it('splits a picture without changing the source window or the following timeline', () => {
     const before = {
       ...cut(),
