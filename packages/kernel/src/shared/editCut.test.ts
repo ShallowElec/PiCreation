@@ -441,6 +441,29 @@ describe('editCut', () => {
     expect(() => editCut(next, { type: 'detachAudio', clip: 'b', nextId: 'again' })).toThrow('镜头原声已分离')
   })
 
+  it('rescales word timings and position keys with the picture and its detached recording', () => {
+    const value = cut()
+    value.clips = [{ ...value.clips[0]!, frames: 24 }]
+    const detached = editCut({ ...value, sounds: [], captions: [] }, { type: 'detachAudio', clip: 'a', nextId: 'own' })
+    detached.captions = [
+      {
+        id: 'words',
+        soundId: 'own',
+        start: ['own', 0],
+        frames: 24,
+        text: '归航',
+        timings: [{ from: 1, to: 2, start: 12, end: 24 }],
+        positions: [{ frame: 20, x: 0.8, y: 0.5 }],
+      },
+    ]
+    const next = editCut(detached, { type: 'setSpeed', clip: 'a', speed: 2 })
+    expect(playedCut(next).captions[0]).toMatchObject({
+      frames: 12,
+      timings: [{ from: 1, to: 2, start: 6, end: 12 }],
+      positions: [{ frame: 10, x: 0.8, y: 0.5 }],
+    })
+  })
+
   it('moves, trims and deletes a copy of detached audio starting between source frames', () => {
     const initial = cut()
     initial.clips[0]!.speed = 0.5

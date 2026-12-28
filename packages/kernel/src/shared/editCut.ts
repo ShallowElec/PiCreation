@@ -31,7 +31,7 @@ import type {
   SourceWindow,
   Track,
 } from './timeline'
-import { sliceCaption } from './filmClocks'
+import { captionDuration, scaleCaption, sliceCaption } from './filmClocks'
 import { sliceRetime, sourceStart } from './retime'
 
 /** Every `start` is a frame of the cut. What an item follows from there is worked out. */
@@ -165,7 +165,16 @@ function withSound(cut: Cut, next: SoundClip, to: (n: number) => number): Cut {
     const from = to(n)
     const start: CutPlace = [next.id, from]
     // Of words at another speed something is left, however short they are.
-    return { ...caption, start, frames: caption.frames && Math.max(1, to(n + caption.frames) - from) }
+    const frames = caption.frames && Math.max(1, to(n + caption.frames) - from)
+    if (frames === caption.frames || (!caption.positions?.length && !caption.timings?.length)) return { ...caption, start, frames }
+    const { lead = 0 } = caption
+    // Lead and trail are display padding, not part of the recording being played faster.
+    const retime = (frame: number) => {
+      const local = frame - lead
+      if (local <= 0) return frame
+      return local >= caption.frames ? frame + frames - caption.frames : lead + to(n + local) - from
+    }
+    return { ...caption, start, frames, ...scaleCaption(caption, captionDuration(caption) + frames - caption.frames, retime) }
   })
   return { ...cut, sounds: cut.sounds.map((sound) => (sound.id === next.id ? next : sound)), captions }
 }
