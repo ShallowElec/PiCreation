@@ -7,7 +7,7 @@ import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
 import { playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { fakeFfmpeg } from './fakeFfmpeg'
-import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
+import { preflightCut, renderCut, renderedFrames, renderStills, srtOf, type FilmRuntime } from './render'
 
 vi.mock(import('node:os'), async (original) => ({ ...(await original()), availableParallelism: () => 32 }))
 
@@ -53,6 +53,71 @@ beforeAll(async () => {
 afterAll(() => rm(folder, { recursive: true, force: true }))
 
 describe('film render', () => {
+  it('refuses a main-track-only movie or still when the cut includes another picture', async () => {
+    const source = video(media('mp4', 'a'))
+    const value = cut(source, source, sound(media('wav', 'b')))
+    value.overlays = [{ ...value.clips[0]!, source, id: 'overlay', lane: 1, start: 0 }]
+    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const film = { cut: value, runtime, resolve: () => '/approved/media', dir: folder, format: 'mp4', captions: 'none' } as const
+    const reason = /支持多轨.*版本.*导出/
+    expect((await preflightCut(value, film.resolve, film)).errors[0]?.message).toMatch(reason)
+    await expect(renderCut(film)).rejects.toThrow(reason)
+    await expect(renderStills(film, [0])).rejects.toThrow(reason)
+    expect(runs).toHaveLength(0)
+  })
+
+  it.each([
+    ['cut', { adjustments: [{ id: 'a1', name: '镜像', start: 0, frames: 24, effects: [{ type: 'flipX' }] }] }],
+    ['cut', { captionStyle: { color: '#FF0000' } }],
+    ['clips', { transition: 'push', transitionFrames: 6 }],
+    ['clips', { transform: { x: 0, y: 0, scale: 1, rotation: 90, opacity: 1 } }],
+    ['clips', { grade: { exposure: 1, temperature: 0, contrast: 1, saturation: 1 } }],
+    ['clips', { effects: [{ type: 'flipX' }] }],
+    ['clips', { blend: 'multiply' }],
+    ['clips', { retime: { reverse: true } }],
+    ['clips', { retime: { freeze: true } }],
+    ['sounds', { retime: { curve: [{ frame: 0, speed: 0.5 }] } }],
+    ['sounds', { retime: { preservePitch: false } }],
+    ['sounds', { keyframes: [{ frame: 0, volume: 0 }] }],
+    ['sounds', { spatial: { pan: 1, distance: 0 } }],
+    ['sounds', { master: { gain: 1, enhance: false, denoise: true } }],
+    ['captions', { style: { size: 8 } }],
+    ['captions', { animation: { type: 'rise' } }],
+    ['captions', { positions: [{ frame: 0, x: 0, y: 0 }] }],
+    ['captions', { timings: [{ from: 0, to: 1, start: 0, end: 6 }] }],
+  ] as const)('blocks an export that would ignore edits on %s: %o', async (track, edit) => {
+    const source = video(media('mp4', 'a'))
+    const value = cut(source, source, sound(media('wav', 'b')))
+    Object.assign(track === 'cut' ? value : value[track][0]!, edit)
+    expect((await preflightCut(value, (asset) => asset)).errors[0]?.message).toMatch(/支持多轨/)
+  })
+
+  it('allows editing notes, unused presets and inactive layers on a legacy cut', async () => {
+    const source = video(media('mp4', 'a'))
+    const value = cut(source, source, sound(media('wav', 'b')))
+    value.direction = '保留原声'
+    value.chapters = [{ id: 'opening', name: '序幕', kind: 'chapter', start: 0, frames: 24 }]
+    value.effectPresets = [{ name: '镜像', effects: [{ type: 'flipX' }] }]
+    value.adjustments = [{ ...value.effectPresets[0]!, id: 'a1', disabled: true, start: 0, frames: 24 }]
+    value.overlays = [{ ...value.clips[0]!, source, id: 'overlay', lane: 1, start: 0, excluded: true }]
+    value.clips[0] = { ...value.clips[0]!, protected: true, group: 'pair', blend: 'normal', keyframes: [] }
+    value.captions[0]!.template = { id: 'opening', part: 'titles', source: 'first' }
+    value.captionStyle = {}
+    expect((await preflightCut(value, (asset) => asset)).errors).toEqual([])
+  })
+
+  it('skips muted audio and unrequested subtitles but never drops a title with them', async () => {
+    const source = video(media('mp4', 'a'))
+    const value = cut(source, source, sound(media('wav', 'b')))
+    value.muted = ['dialogue']
+    value.sounds[0]!.spatial = { pan: 1, distance: 0 }
+    value.captions[0]!.animation = { type: 'rise' }
+    const check = () => preflightCut(value, (asset) => asset, { captions: 'none' })
+    expect((await check()).errors).toEqual([])
+    value.captions[0]!.lane = 1
+    expect((await check()).errors[0]?.message).toMatch(/支持多轨/)
+  })
+
   it.each([
     ['names a blank cue it leaves out', 'srt' as const, ['caption']],
     ['does not look at cues that are not exported', 'none' as const, []],
@@ -1031,10 +1096,11 @@ describe('real FFmpeg export', () => {
       frames: 10,
       seen: [36, 42, 47],
     },
+    { what: 'after a half-frame split', file: 'split.mp4', rate: 48, moves: 96, from: 24, phase: 0.5, frames: 3, seen: [49, 51, 53] },
     { what: 'whose times are rounded, as WebM does', file: 'rounded.webm', rate: 24, moves: 48, from: 0, frames: 3, seen: [0, 1, 2] },
     { what: 'that stands still in the clip', file: 'still.mp4', rate: 24, moves: 6, from: 30, frames: 10, seen: [5, 5, 5] },
     { what: 'that ends before the clip', file: 'short.mp4', rate: 24, moves: 48, from: 44, frames: 9, seen: [44, 47, 47] },
-  ])('shows what a player does of a video $what', async ({ file, rate, moves, from, frames, seen }) => {
+  ])('shows what a player does of a video $what', async ({ file, rate, moves, from, phase, frames, seen }) => {
     const path = join(directory, file)
     // Each picture is lighter than the one before it, over and over.
     const drawn = `color=s=64x36:r=${rate}:d=2,format=yuv420p,geq=lum='16+8*mod(N,27)':cb=128:cr=128,select='lt(n,${moves})'`
@@ -1043,6 +1109,7 @@ describe('real FFmpeg export', () => {
     await make(['-loglevel', 'error', '-y', ...inputs, '-fps_mode', 'vfr', ...codec, path])
     const timeline = cut({ ...a, duration: 2 }, b, voice)
     Object.assign(timeline, { clips: [{ ...timeline.clips[0]!, inFrame: from, frames }], sounds: [], captions: [] })
+    if (phase) timeline.clips[0]!.retime = { phase }
     const dir = join(directory, `${file} film`)
     const { inspection } = await renderCut({ cut: timeline, runtime: runtime(), resolve: () => path, dir, format: 'mp4', captions: 'none' })
     expect(inspection.frames).toBe(frames)

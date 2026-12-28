@@ -7,6 +7,7 @@
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
 import { equal, type ProjectDocument } from '@picreation/core'
+import { editingChanges, filmTo11 } from './filmFormat'
 import { APP } from './shared/aiLabel'
 import { migrateCreation, oldCreation } from './shared/creationMigration'
 import { filmTypeNames } from './shared/film'
@@ -18,7 +19,10 @@ import { studioTitle } from './shared/studio'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 11
+export const FORMAT = 12
+
+/** Also used by experimental film editors. Only their records, not the number alone, require translation. */
+export const mayBeExperimental = (version: number) => version >= 7 && version <= 10
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -110,6 +114,8 @@ const steps: Record<number, (file: Json) => Json> = {
   9: (file) => ({ ...file, version: 10 }),
   // Format 11 keeps a reusable model beside a rendered image or video, and freezes it in a scene's inputs.
   10: (file) => ({ ...file, version: 11 }),
+  // Format 12 adds optional editing controls, layers, production records, review evidence and export settings.
+  11: (file) => ({ ...file, version: 12 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -539,8 +545,34 @@ function studioTo(file: Json, version: keyof typeof studioFormats): { file: Json
   return { file: { ...pictures, version }, lost: lost() }
 }
 
+/** Film records started in 6. Only the experimental writers of 7–10 could have saved the newer controls before 12. */
+function experimentalEdits(file: RawProject) {
+  if (file.version >= 12) return
+  const changes = editingChanges(file)
+  if (!changes.records.length) return
+  if (!mayBeExperimental(file.version)) throw new Error('项目格式与剪辑数据不符，已保留原文件。请用保存它的版本检查剪辑或恢复备份')
+  return changes
+}
+
+/** Those editors branched from format 6, before designs moved from plugins onto the recipe. Never replace a newer design. */
+function experimentalDesigns(file: Json): Json {
+  const design = (recipe: Json) => {
+    if (recipe['creation'] !== undefined) return recipe
+    const moved = migrateCreation(recipe)
+    return isObject(moved) && moved['creation'] !== undefined ? moved : recipe
+  }
+  return mapParams(file, (params) => mapRecipes(params, design))
+}
+
+function to11(file: Json, changes = editingChanges(file)): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const document = filmTo11(changes, lose)
+  return { file: { ...file, document, version: 11 }, lost: lost() }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
 const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = {
+  11: to11,
   10: (file) => studioTo(file, 10),
   9: (file) => studioTo(file, 9),
   8: (file) => studioTo(file, 8),
@@ -553,13 +585,19 @@ const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = {
   1: to1,
 }
 
-/** Brings a project file up to the current format, or refuses one written by a later app. */
-export function migrate(file: RawProject): RawProject {
+function formatOf(file: RawProject): number {
+  if (!Number.isInteger(file.version) || file.version < 1) throw new Error('项目文件已损坏，无法读取')
   if (file.version > FORMAT) {
     throw new Error(`这个项目来自${file.app ? ` PiCreation ${file.app}` : '更新的 PiCreation'}：更新应用后再打开`)
   }
-  let current: Json = file
-  for (let version = file.version; version < FORMAT; version++) {
+  return file.version
+}
+
+/** Brings a project file up to the current format, or refuses one written by a later app. */
+export function migrate(file: RawProject): RawProject {
+  const from = formatOf(file)
+  let current: Json = experimentalEdits(file) ? experimentalDesigns(file) : file
+  for (let version = from; version < FORMAT; version++) {
     const step = steps[version]
     if (!step) throw new Error(`no way from project format ${version} to ${version + 1}`)
     current = step(current)
@@ -569,12 +607,22 @@ export function migrate(file: RawProject): RawProject {
 
 /**
  * Takes a project file down to format `to`, for an older app, with what that drops in words for the user. A file at
- * `to` or below comes back as it is.
+ * `to` or below comes back as it is, unless an experimental editor used that number for records the older app cannot read.
  */
 export function downgrade(file: RawProject, to: number): { file: RawProject; lost: string[] } {
   let current: Json = file
+  let from = formatOf(file)
   const lost: string[] = []
-  for (let version = file.version; version > to; version--) {
+  // The library can roll back unopened projects. Convert their edits even when the target number is the same or higher.
+  if (from <= to && !mayBeExperimental(from)) return { file, lost }
+  const changes = to < 12 && experimentalEdits(file)
+  if (changes) {
+    const next = to11(file, changes)
+    current = experimentalDesigns(next.file)
+    lost.push(...next.lost)
+    from = 11
+  }
+  for (let version = from; version > to; version--) {
     const step = down[version - 1]
     if (!step) throw new Error(`no way from project format ${version} to ${version - 1}`)
     const next = step(current)

@@ -15,6 +15,7 @@ import {
   clipAt,
   endOf,
   fadeFrames,
+  needsMultitrack,
   ownSounds,
   pictureLength,
   playedCut,
@@ -35,6 +36,7 @@ import { srtBlock } from '../shared/srt'
 import { captionFont, lettersLacking, type CaptionFont } from './captionFont'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
+import { sourceStart } from '../shared/retime'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -259,6 +261,8 @@ async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRu
   return own.flatMap(({ id, source }) => (silent.has(source?.asset) ? id : []))
 }
 
+const MULTITRACK = '当前版本无法完整渲染此剪辑，请用支持多轨渲染的 PiCreation 版本打开项目后导出'
+
 /** Checks timeline geometry and only resolves opaque asset ids; paths never enter the timeline. */
 export async function preflightCut(
   cutInput: Cut,
@@ -268,11 +272,13 @@ export async function preflightCut(
   const { signal, runtime } = options ?? {}
   checkStop(signal)
   const cut = playedCut(cutSchema.parse(cutInput))
+  const durationFrames = renderedFrames(cut)
+  if (needsMultitrack(cut, options?.captions === 'none' ? 'noCaptions' : 'export'))
+    return { durationFrames, errors: [{ code: 'encoder', message: MULTITRACK }], warnings: [] }
   const errors: FilmIssue[] = []
   const warnings: FilmIssue[] = []
   const { clips } = cut
   const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
-  const durationFrames = renderedFrames(cut)
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
   const format = options?.format ?? 'mp4'
   // Only the encoder trial is shared with other callers; every other process belongs to this check.
@@ -484,7 +490,7 @@ function atempo(speed: number): string[] {
 }
 
 /** The whole second of its file that a clip is read from. */
-const seekOf = (clip: PlayedClip, cut: PlayedCut): number => Math.floor(seconds(clip.inFrame, cut.fps))
+const seekOf = (clip: PlayedClip, cut: PlayedCut): number => Math.floor(seconds(sourceStart(clip), cut.fps))
 
 /** What FFmpeg reads for a clip's pictures: of a video no more than from the last key picture before the clip on. */
 const inputOf = ({ clip, path }: ClipInput, cut: PlayedCut): string[] =>
@@ -498,7 +504,7 @@ const inputOf = ({ clip, path }: ClipInput, cut: PlayedCut): string[] =>
  */
 function videoFrames({ clip, hold }: ClipInput, cut: PlayedCut): string[] {
   // A millisecond early: WebM rounds its times to one, and a picture just too late for its frame would be left out for good.
-  const start = seconds(clip.inFrame, cut.fps) - seekOf(clip, cut) + 0.001
+  const start = seconds(sourceStart(clip), cut.fps) - seekOf(clip, cut) + 0.001
   return [
     'settb=AVTB',
     `tpad=stop_mode=clone:stop_duration=${number(seconds(hold * clip.speed, cut.fps))}`,
@@ -555,10 +561,10 @@ const soundFrom = (start: number, length: number): string[] => [
   'aresample=async=1:first_pts=0',
 ]
 
-const clipSound = ({ inFrame, frames, speed, volume }: PlayedClip | PlayedSound, cut: PlayedCut): string[] => [
-  ...soundFrom(seconds(inFrame, cut.fps), seconds(frames * speed, cut.fps)),
-  ...atempo(speed),
-  `volume=${number(volume)}`,
+const clipSound = (item: PlayedClip | PlayedSound, cut: PlayedCut): string[] => [
+  ...soundFrom(seconds(sourceStart(item), cut.fps), seconds(item.frames * item.speed, cut.fps)),
+  ...atempo(item.speed),
+  `volume=${number(item.volume)}`,
 ]
 
 function trackSound(sound: PlayedSound, cut: PlayedCut): string[] {
@@ -874,8 +880,9 @@ async function readClips(options: RenderFilm, cut: PlayedCut, played: PlayedClip
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
     if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
-    if (seconds(clip.inFrame, cut.fps) >= source.duration) throw new KernelError('invalid', `${clipNamed(clip)}的截取范围在素材之外`)
-    const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
+    const start = seconds(sourceStart(clip), cut.fps)
+    if (start >= source.duration) throw new KernelError('invalid', `${clipNamed(clip)}的截取范围在素材之外`)
+    const own = Math.floor(((source.pictureEnd - start) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
     const hold = Math.max(0, clip.frames - own) + 1
     const { audio, mono } = source
@@ -916,6 +923,7 @@ async function overlays(options: RenderFilm, cut: PlayedCut) {
  */
 export async function renderStills(options: RenderFilm, frames: number[]): Promise<string[]> {
   const cut = playedCut(options.cut)
+  if (needsMultitrack(cut, options.captions === 'none' ? 'noCaptions' : 'export')) throw new KernelError('invalid', MULTITRACK)
   const { burn } = await overlays(options, cut)
   const paths: string[] = []
   const parts = partsOf(cut.clips)

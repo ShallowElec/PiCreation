@@ -26,6 +26,15 @@ const waves = {
   fadeIn: 0,
   fadeOut: 0,
 }
+const preset = { name: '柔光', effects: [{ type: 'blur' as const, amount: 0.4 }] }
+const adjustment = { ...preset, id: 'mist', start: 12, frames: 36 }
+const marker = { id: 'bell', kind: 'marker' as const, name: '铃声', start: 9, frames: 1 }
+const link = { id: 'intro', part: 'intro' as const, source: 'other', sourceCut: 'rough', stamp: 'x'.repeat(43), items: ['opening'] }
+const directions = {
+  direction: '保持长镜头',
+  cast: [{ speaker: '林晚', model: 'speech', voice: 'warm' }],
+  memory: [{ key: '色调', value: '暖色' }],
+}
 const [lin, hall] = [setting('lin', '林晚', 'character'), setting('hall', '候船室', 'place')]
 /** Three shots of three seconds each, the first with a picture. */
 const three = () => setup([card('picture', [file('1')])], { shots: [shot('s1', { action: '起雾' }), shot('s2'), shot('s3')] })
@@ -55,11 +64,34 @@ describe('a cut nobody has edited', () => {
 
   it('goes on following it however it is named, sized and listened to, which anything put in it or locked ends', () => {
     /** Every other field of a cut. Of a new one somebody has to say here which it is. */
-    const kept: Required<Omit<StoredCut, 'id' | 'board' | 'edited' | 'clips' | 'sounds' | 'captions' | 'locked'>> = {
+    type Edits = 'overlays' | 'adjustments' | 'sounds' | 'captions' | 'locked' | 'chapters' | 'templateLinks'
+    const kept: Required<Omit<StoredCut, 'id' | 'board' | 'edited' | 'clips' | Edits>> = {
+      ...directions,
+      effectPresets: [preset],
+      captionStyle: { color: '#FFF0BE' },
       ...{ name: '粗剪', fps: 24, width: 1080, height: 1920, language: '国语', captionSize: 5, captionHeight: 40 },
       ...{ muted: ['music'], solo: ['music'], sync: [] },
     }
-    const edits: Pick<StoredCut, 'sounds' | 'captions' | 'locked'> = {
+    const edits: Pick<StoredCut, Edits> = {
+      chapters: [marker],
+      templateLinks: [link],
+      adjustments: [adjustment],
+      overlays: [
+        {
+          id: 'overlay',
+          name: '雾',
+          start: 3,
+          lane: 1,
+          source: { asset: file('1'), kind: 'image', name: '雾' },
+          inFrame: 0,
+          frames: 20,
+          speed: 1,
+          fit: 'contain',
+          transition: 'cut',
+          transitionFrames: 0,
+          volume: 0,
+        },
+      ],
       sounds: [waves],
       captions: [{ id: 't1', start: 0, frames: 24, text: '起雾了' }],
       locked: ['music'],
@@ -141,11 +173,30 @@ describe('a cut nobody has edited', () => {
 
   it('follows it again when somebody asks for that, which one undo takes back', () => {
     const film = three()
-    film.editCut((cut) => ({ ...cut, name: '粗剪', width: 1080, muted: ['music'], sounds: [waves], clips: cut.clips.slice(1) }))
+    film.editCut((cut) => ({
+      ...cut,
+      ...directions,
+      chapters: [marker],
+      templateLinks: [
+        link,
+        { ...link, id: 'voice', part: 'cast', items: ['林晚'] },
+        { ...link, id: 'style', part: 'subtitles', items: [] },
+      ],
+      name: '粗剪',
+      width: 1080,
+      muted: ['music'],
+      sounds: [waves],
+      clips: cut.clips.slice(1),
+      adjustments: [adjustment],
+      effectPresets: [preset],
+    }))
     says(film, [shot('new'), shot('s1')])
     const before = film.bus.document
     film.edit({ cuts: [followAgain(film.episode().cuts[0]!)] })
-    expect(film.cut()).toMatchObject({ name: '粗剪', width: 1080, muted: ['music'], sounds: [] })
+    expect(film.cut()).toMatchObject({ name: '粗剪', width: 1080, muted: ['music'], sounds: [], effectPresets: [preset] })
+    expect(film.cut().adjustments).toBeUndefined()
+    expect(film.cut().chapters).toBeUndefined()
+    expect(film.cut()).toMatchObject({ ...directions, templateLinks: [{ id: 'voice' }, { id: 'style' }] })
     expect([clips(film), film.cut().follows]).toEqual([['new', 's1'], true])
     film.undo()
     expect(film.bus.document).toEqual(before)
@@ -179,6 +230,34 @@ describe('a cut somebody has edited', () => {
     ])
     film.editCut((cut) => takeShots(film.bus.document, film.episode(), cut, NOTHING_OFFERED, ['s2']))
     expect(clips(film)).toEqual(['s3', 's1', 'new', 's2', 'later'])
+  })
+
+  it('takes shots whose ids are in use by layers without changing those layers', () => {
+    const film = three()
+    const { shotId: _shot, follows: _follows, ...image } = film.cut().clips[0]!
+    const overlay = { ...image, source: image.source!, id: 'extra', start: 0, lane: 1 }
+    film.editCut((cut) => ({ ...cut, overlays: [overlay], adjustments: [adjustment] }))
+    says(film, [shot('s1'), shot('s2'), shot('s3'), shot('extra'), shot('mist')])
+    film.editCut((cut) => takeShots(film.bus.document, film.episode(), cut, NOTHING_OFFERED))
+    const cut = film.cut()
+    expect(cut.clips.slice(-2).map((clip) => clip.shotId)).toEqual(['extra', 'mist'])
+    expect(cut.clips.at(-2)?.id).not.toBe(overlay.id)
+    expect(cut.clips.at(-1)?.id).not.toBe(adjustment.id)
+    expect(cut.overlays).toEqual([overlay])
+    expect(cut.adjustments).toEqual([adjustment])
+  })
+
+  it('keeps a protected picture and its label when the storyboard changes and refuses a reset or an insertion before it', () => {
+    const film = three()
+    const { follows: _, ...pin } = film.cut().clips[0]!
+    const pinned = { ...pin, protected: true } as const
+    film.editCut((cut) => ({ ...cut, clips: cut.clips.toSpliced(0, 1, pinned) }))
+    says(film, [shot('new'), shot('s1', { action: '放晴' }), shot('s2'), shot('s3')])
+    makes(film, 'replacement', file('2', 'mp4'), 5)
+    expect(film.cut().clips[0]).toEqual(pinned)
+    expect(() => followAgain(film.episode().cuts[0]!)).toThrow('保护')
+    expect(() => takeShots(film.bus.document, film.episode(), film.cut(), NOTHING_OFFERED)).toThrow('保护')
+    expect(film.run('shot.delete', { shots: ['s1'] })).toMatchObject({ ok: false })
   })
 
   it('takes no shot while its picture is locked', () => {

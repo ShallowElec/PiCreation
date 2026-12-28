@@ -41,6 +41,7 @@ import { renderCaller } from './filmRender'
 import { handle } from './handles'
 import type { ToolContext } from './registry'
 import { requireFile, resultFields, studioResult } from './studioMedia'
+import { sourceStart } from '../shared/retime'
 export const itemField = asked('片段', handle('i'))
 const start = asked('开始帧', clipSchema.shape.inFrame)
 const frames = asked('时长（帧）', clipSchema.shape.frames)
@@ -250,7 +251,7 @@ async function transcribe(work: TimelineEdit, sound: DrawnSound, language: 'auto
   if (
     !before?.source ||
     before.source.asset !== sound.source?.asset ||
-    before.inFrame !== sound.inFrame ||
+    sourceStart(before) !== sourceStart(sound) ||
     before.speed !== sound.speed ||
     before.frames !== sound.frames
   )

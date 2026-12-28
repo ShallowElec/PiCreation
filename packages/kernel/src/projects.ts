@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
-import { FORMAT, newerStudio, type RawProject } from './formats'
+import { FORMAT, mayBeExperimental, newerStudio, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
@@ -900,8 +900,14 @@ export class Projects {
     // Restoring an older project.json does not restore the independent journal in the data folder.
     const readable = (await this.list(OWNER)).filter((s) => !s.missing && s.problem === undefined)
     await Promise.all(readable.map(checkRuns))
-    const above = readable.filter((s) => s.format > to)
-    const plan = await Promise.all(above.map(async ({ dir, name }) => ({ dir, name, lost: await Project.downgradeLoss(dir, to) })))
+    const candidates = readable.filter((s) => s.format > to || mayBeExperimental(s.format))
+    const checked = await Promise.all(
+      candidates.map(async ({ dir, name }) => {
+        const lost = await Project.downgradeLoss(dir, to)
+        return lost && { dir, name, lost }
+      }),
+    )
+    const plan = checked.filter((entry) => entry !== undefined)
     if (!force && plan.some((p) => p.lost.length > 0)) return plan
     const open = this.#open()
     const closing = plan.find((p) => resolve(p.dir) === open)

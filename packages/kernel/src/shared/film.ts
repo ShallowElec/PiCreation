@@ -4,8 +4,11 @@
  * records together as the `Film` the interface works with, and `filmEdit` takes an edit of one apart again.
  */
 import { equal, type NodeRecord, type Restate } from '@picreation/core'
+import { outputOptions } from './calls/film'
 import { z } from 'zod'
+import { findingSchema, preferenceSchema, type CreativePreference } from './finish'
 import { isFilmType, type FilmType } from './nodeTypes'
+import { rateAt, sourceAt } from './retime'
 import { storySchema, type StoryDraft } from './story'
 import { suggestionSchema, type StorySuggestion } from './storySuggestions'
 import { boardClips, cutRecordSchema, emptyCut, laidOut, sourceSchema, tied } from './timeline'
@@ -57,7 +60,11 @@ export const filmRecords = {
     joined: z.array(z.strictObject({ shot: id, card: id.optional() })).optional(),
   }),
   cut: cutRecordSchema,
+  preference: preferenceSchema,
   review: z.strictObject({
+    finding: findingSchema
+      .extend({ itemFile: sourceSchema.shape.asset.optional(), referenceFile: sourceSchema.shape.asset.optional() })
+      .optional(),
     cutId: id,
     created,
     /**
@@ -83,6 +90,7 @@ export const filmRecords = {
     status: z.enum(['open', 'changed', 'approved']),
   }),
   export: z.strictObject({
+    ...outputOptions.pick({ range: true, quality: true }).shape,
     cutId: id,
     name: title,
     created,
@@ -95,7 +103,19 @@ export const filmRecords = {
     warnings: z
       .array(
         z.strictObject({
-          code: z.enum(['black', 'silence', 'duration-drift', 'encoder', 'incomplete-media', 'caption-size', 'caption-height']),
+          code: z.enum([
+            'black',
+            'silence',
+            'duration-drift',
+            'encoder',
+            'incomplete-media',
+            'caption-size',
+            'caption-height',
+            'black-border',
+            'subject-crop',
+            'caption-cover',
+            'visual-unchecked',
+          ]),
           message: z.string(),
           start: z.number().optional(),
           end: z.number().optional(),
@@ -119,8 +139,9 @@ export const filmRecords = {
 /** The fields of the records that hold prose, in which several people can write at once; see `NodeTypeDef.prose`. */
 export const filmProse: Partial<Record<FilmType, readonly string[]>> = {
   story: ['script', 'shots.action', 'shots.source', 'shots.sound', 'shots.references'],
-  cut: ['captions.text', 'sounds.transcript'],
+  cut: ['direction', 'captions.text', 'sounds.transcript'],
   review: ['text'],
+  preference: ['text'],
   entity: ['revisions.notes', 'revisions.avoid'],
 }
 
@@ -134,6 +155,7 @@ export const filmTypeNames: Record<FilmType, string> = {
   shot: '镜头',
   cut: '剪辑',
   review: '批注',
+  preference: '创作偏好',
   export: '导出记录',
   entity: '设定',
   material: '素材',
@@ -144,6 +166,11 @@ export type Material = Item<'material'>
 export type Entity = Omit<Item<'entity'>, 'created'>
 export type Review = Item<'review'>
 export type FilmExport = Item<'export'>
+export type ExportWarning = NonNullable<FilmExport['warnings']>[number]
+
+export function visualRisk(code: ExportWarning['code']): boolean {
+  return code === 'black-border' || code === 'subject-crop' || code === 'caption-cover' || code === 'visual-unchecked'
+}
 
 export interface Episode {
   id: string
@@ -165,12 +192,13 @@ export interface Film {
   episodes: Episode[]
   entities: Entity[]
   materials: Material[]
+  preferences?: CreativePreference[]
 }
 
 /** The types an episode has one record of, whose id ends with the episode's. */
 const SINGLE: ReadonlySet<FilmType> = new Set(['episode', 'story', 'story-request'])
 /** The types the whole series shares. */
-const SHARED: ReadonlySet<FilmType> = new Set(['entity', 'material'])
+const SHARED: ReadonlySet<FilmType> = new Set(['entity', 'material', 'preference'])
 
 /** The episode a film and the cut an episode start with. Whoever writes to one first gives it the same id. */
 const FIRST_EPISODE = 'episode-1'
@@ -330,10 +358,10 @@ function stayed(was: Standing, now: Standing): boolean {
   if (!a || a.id !== b?.id) return false
   const [first, then] = inPoints(was, now)
   // While its clip stays as it was, another place on it is another picture.
-  if (first === then && a.frames === b.frames && a.speed === b.speed) return false
+  if (first === then && a.frames === b.frames && a.speed === b.speed && equal(a.retime, b.retime)) return false
   // In-points are whole frames of the file, and places whole frames of the cut.
   const off = Math.abs(pictureAt(b, now.frame, then) - pictureAt(a, was.frame, first))
-  return off < 1 || off <= b.speed / 2
+  return off < 1 || off <= Math.abs(rateAt(b, now.frame - b.start)) / 2
 }
 
 /**
@@ -346,12 +374,20 @@ function inPoints(was: Standing, now: Standing): (number | undefined)[] {
     return [was, now].map(({ on }) => (on!.source && on!.source.kind !== 'image' ? on!.inFrame : undefined))
   const at = (clip: PlayedClip, file: string) => clip.trims?.[file] ?? clip.from ?? 0
   const file = Object.keys({ ...a.trims, ...b.trims }).find((file) => at(a, file) !== at(b, file))
-  return [was, now].map(({ on, clip }) => (file === undefined ? undefined : at(clip!, file) + (on!.start - clip!.start) * clip!.speed))
+  if (!file && !a.retime && !b.retime) return [undefined, undefined]
+  return [was, now].map(({ on, clip }) => {
+    // For a ramp or a reverse, laidOut has already sliced a detached sound's source window.
+    const offset = clip!.retime ? on!.inFrame - clip!.inFrame : (on!.start - clip!.start) * clip!.speed
+    return (file === undefined ? (clip!.from ?? 0) : at(clip!, file)) + offset
+  })
 }
 
 /** The frame of its file that `item` shows or plays at a frame of the cut, from its in-point on. A still counts back from its end. */
-const pictureAt = (item: PlayedClip | DrawnSound, frame: number, inPoint: number | undefined) =>
-  inPoint === undefined ? (frame - item.start - item.frames) * item.speed : inPoint + (frame - item.start) * item.speed
+const pictureAt = (item: PlayedClip | DrawnSound, frame: number, inPoint: number | undefined) => {
+  const local = frame - item.start
+  if (inPoint === undefined || item.retime?.freeze) return (local - item.frames) * item.speed
+  return sourceAt(item, local) + (inPoint - item.inFrame)
+}
 
 const placed = new WeakMap<NodeRecord, ReadonlyMap<string, Standing>>()
 
@@ -403,6 +439,7 @@ function assemble(records: readonly Read[]): FilmRead {
     (lists.get(episode === undefined ? type : filmId(type, episode)) ?? []).map((record) => record.value as T)
 
   const entities = list<Entity>('entity')
+  const preferences = list<CreativePreference>('preference')
   const revisions = new Map(entities.map((entity) => [entity.id, new Set(entity.revisions.map((r) => r.id))]))
   const there = (ref: Reference) => revisions.get(ref.entityId)?.has(ref.revisionId) ?? false
 
@@ -438,7 +475,7 @@ function assemble(records: readonly Read[]): FilmRead {
     }
   })
   return {
-    film: { episodes, entities, materials: list('material') },
+    film: { episodes, entities, materials: list('material'), ...(preferences.length && { preferences }) },
     unreadable: records.flatMap((record) => (record.value === undefined ? record.id : [])),
   }
 }
@@ -467,6 +504,20 @@ export function replaceEpisode<F extends Film>(film: F, episode: Episode): F {
   return { ...film, episodes: film.episodes.map((e) => (e.id === episode.id ? episode : e)) }
 }
 
+/** The bin reopens in creation order. Equal timestamps would let random IDs reorder a sequence imported in one tick. */
+export function newMaterials(existing: readonly Material[], incoming: readonly Material[]): Material[] {
+  const seen = new Set(existing.map((item) => item.source.asset))
+  let last = existing.at(-1)?.created ?? -1
+  const added: Material[] = []
+  for (const item of incoming) {
+    if (seen.has(item.source.asset)) continue
+    seen.add(item.source.asset)
+    last = Math.max(last + 1, item.created)
+    added.push(item.created === last ? item : { ...item, created: last })
+  }
+  return added
+}
+
 /** A shot an edit makes one with the shot `to`, whose cards on the canvas it has from then on. */
 export interface JoinedShot {
   shot: string
@@ -480,6 +531,13 @@ export interface FilmEdit {
   joined?: JoinedShot[]
 }
 
+/** A comparison must see exactly the same optional fields as the saved record, even before the person accepts it. */
+export function cutInEdit(edit: FilmEdit, episode: string, item: string): StoredCut | undefined {
+  const id = filmId('cut', episode, item)
+  const record = edit.put.find((entry) => entry.id === id)
+  return record && (valueOf({ type: 'cut', item }, record.params) as StoredCut)
+}
+
 /** What each record of `film` holds, by the record's id, but for when an episode, a cut or an entity was made. */
 function recordsOf(film: Film): Map<string, Params> {
   const records = new Map<string, Params>()
@@ -488,6 +546,7 @@ function recordsOf(film: Film): Map<string, Params> {
   }
   add('entity', [], film.entities)
   add('material', [], film.materials)
+  add('preference', [], film.preferences ?? [])
   for (const episode of film.episodes) {
     records.set(filmId('episode', episode.id), { name: episode.name })
     records.set(filmId('story', episode.id), { ...episode.story })

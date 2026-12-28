@@ -75,6 +75,25 @@ it('puts the cues of a sound at another speed where it plays them', () => {
   expect(prepareSoundCaptionTranscription(value, fast, '1\n00:00:01,000 --> 00:00:02,000\n第一句').captions).toEqual(at)
 })
 
+it.each([
+  { reverse: false, start: 60 },
+  { reverse: true, start: 72 },
+])('places file cues through a double-speed curve (reverse=$reverse)', ({ reverse, start }) => {
+  const ramp = { ...sound, inFrame: 0, retime: { curve: [{ frame: 0, speed: 2 }], reverse } }
+  const value = { ...cut, sounds: [ramp] }
+  const file = prepareSoundCaptionImport(value, ramp, '1\n00:00:01,000 --> 00:00:02,000\n第一句')
+  expect(file.captions).toMatchObject([{ start, frames: 12 }])
+})
+
+it('subtracts a fractional trim from file cues but not from fragment-relative transcription', () => {
+  const slow = { ...sound, speed: 0.5, retime: { phase: 0.5 } }
+  const value = { ...cut, sounds: [slow] }
+  const file = prepareSoundCaptionImport(value, slow, '1\n00:00:03,500 --> 00:00:04,000\n第一句')
+  const fragment = prepareSoundCaptionTranscription(value, slow, '1\n00:00:00,500 --> 00:00:01,000\n第一句')
+  expect(file.captions).toMatchObject([{ start: 71, frames: 24 }])
+  expect(fragment.captions).toMatchObject([{ start: 72, frames: 24 }])
+})
+
 it('preserves hand edits and makes a repeated import a no-op', () => {
   const text = '1\n00:00:03,000 --> 00:00:03,500\n新字幕'
   const first = prepareSoundCaptionImport(cut, sound, text)

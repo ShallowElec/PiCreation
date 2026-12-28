@@ -352,10 +352,11 @@ it('transcribes only saved sounds and requires explicit generation access and a 
   expect(activeEpisode(film).cuts[0]?.captions).toEqual([])
 })
 
-it('has Whisper hear the part of a video that a sound at another speed plays', async () => {
+it.each([0, 0.5])('has Whisper hear the selected half-speed audio with a %s-frame phase', async (phase) => {
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
   const source: FilmSource = { asset, name: '渡轮', kind: 'video', duration: 5 }
   cut.sounds = [{ id: 'voice', start: 0, inFrame: 24, frames: 24, speed: 0.5, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0, source }]
+  if (phase) cut.sounds[0]!.retime = { phase }
   film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
   await save()
   const models = join(root, 'data', 'models', 'whisper')
@@ -371,7 +372,7 @@ it('has Whisper hear the part of a video that a sound at another speed plays', a
   const { documentId, episodeId, cut: saved } = await output()
   const request = { documentId, episodeId, cut: saved, soundId: 'voice', language: 'zh' }
   expect(await kernel.dispatch('transcribeFilmSound', [request, 'asr'], { principal: owner })).toContain('潮声')
-  expect(run.mock.lastCall![2].args.join(' ')).toContain(`-ss 1 -t 0.5 -i ${kernel.assetPath(asset)}`)
+  expect(run.mock.lastCall![2].args.join(' ')).toContain(`-ss ${(24 + phase) / 24} -t 0.5 -i ${kernel.assetPath(asset)}`)
 })
 
 it('requires both project ownership and edit access to export', async () => {

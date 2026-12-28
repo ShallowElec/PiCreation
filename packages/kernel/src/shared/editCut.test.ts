@@ -15,6 +15,9 @@ import {
   type FilmSource,
   type SoundClip,
 } from './timeline'
+import { duplicateSound } from './clipProperties'
+import { sourceAt } from './retime'
+import { changeRate } from './assemble'
 
 const asset = (ext: 'mp4' | 'wav') => 'a'.repeat(64) + '.' + ext
 const video: FilmSource = { asset: asset('mp4'), kind: 'video', duration: 20, name: '画面' }
@@ -96,6 +99,20 @@ it('gives something new in the timeline an id that nothing in it has', () => {
 })
 
 describe('editCut', () => {
+  it('refuses to convert a fractional audio offset as a whole source frame', () => {
+    const value = cut()
+    value.sounds[0]!.retime = { phase: 0.5 }
+    expect(() => changeRate(value, 24)).toThrow('多轨变帧率')
+  })
+
+  it('refuses a split that would play the reversed source in a different order', () => {
+    const value = cut()
+    value.clips = [{ ...value.clips[0]!, frames: 10, retime: { reverse: true } }]
+    value.sounds = []
+    value.captions = []
+    expect(() => editCut(value, { type: 'split', clip: 'a', at: 4, nextId: 'right' })).toThrow('变速剪辑')
+  })
+
   it('splits a picture without changing the source window or the following timeline', () => {
     const before = {
       ...cut(),
@@ -267,6 +284,27 @@ describe('editCut', () => {
     )
   })
 
+  it('trims word times and motion to the visible caption and drops word times only when its text changes', () => {
+    const initial = cut()
+    const cue = initial.captions[0]!
+    cue.timings = [
+      { from: 0, to: 1, start: 0, end: 2 },
+      { from: 1, to: 2, start: 2, end: 9 },
+    ]
+    cue.positions = [
+      { frame: 0, x: 0, y: 0 },
+      { frame: 8, x: 1, y: 1 },
+    ]
+    const trimmed = editCut(initial, { type: 'trimCaption', caption: cue.id, start: 57, frames: 5 })
+    expect(trimmed.captions[0]!.positions?.map(({ frame, x }) => [frame, x])).toEqual([
+      [0, 0.25],
+      [4, 0.75],
+    ])
+    const write = (text: string) => editCut(trimmed, { type: 'writeCaption', caption: cue.id, text }).captions[0]!
+    expect(write(cue.text).timings).toEqual([{ from: 1, to: 2, start: 0, end: 5 }])
+    expect(write('船来了').timings).toBeUndefined()
+  })
+
   it('moves only linked captions with a synchronised sound and keeps manual offsets', () => {
     const initial = {
       ...cut(),
@@ -401,6 +439,43 @@ describe('editCut', () => {
     expect(next.sounds.at(-1)).toEqual({ ...stored, start: ['b', 0, 'cut', 'own'], cutEnd: true })
     expect(playedCut(next).sounds.at(-1)).toEqual({ ...stored, start: 30, source: video, inFrame: 30, speed: 1.5 })
     expect(() => editCut(next, { type: 'detachAudio', clip: 'b', nextId: 'again' })).toThrow('镜头原声已分离')
+  })
+
+  it('rescales word timings and position keys with the picture and its detached recording', () => {
+    const value = cut()
+    value.clips = [{ ...value.clips[0]!, frames: 24 }]
+    const detached = editCut({ ...value, sounds: [], captions: [] }, { type: 'detachAudio', clip: 'a', nextId: 'own' })
+    detached.captions = [
+      {
+        id: 'words',
+        soundId: 'own',
+        start: ['own', 0],
+        frames: 24,
+        text: '归航',
+        timings: [{ from: 1, to: 2, start: 12, end: 24 }],
+        positions: [{ frame: 20, x: 0.8, y: 0.5 }],
+      },
+    ]
+    const next = editCut(detached, { type: 'setSpeed', clip: 'a', speed: 2 })
+    expect(playedCut(next).captions[0]).toMatchObject({
+      frames: 12,
+      timings: [{ from: 1, to: 2, start: 6, end: 12 }],
+      positions: [{ frame: 10, x: 0.8, y: 0.5 }],
+    })
+  })
+
+  it('moves, trims and deletes a copy of detached audio starting between source frames', () => {
+    const initial = cut()
+    initial.clips[0]!.speed = 0.5
+    const detached = editCut({ ...initial, sounds: [], captions: [] }, { type: 'detachAudio', clip: 'a', nextId: 'own' })
+    const offset = editCut(detached, { type: 'trimSound', sound: 'own', start: 1 })
+    const copied = editCut(offset, duplicateSound(offset, playedCut(offset).sounds[0]!)!)
+    const sound = copied.sounds[1]!.id
+    const moved = editCut(copied, { type: 'moveSound', sound, start: 40 })
+    expect(sourceAt(playedCut(moved).sounds[1]!, 0)).toBe(0.5)
+    const trimmed = editCut(moved, { type: 'trimSound', sound, start: 41 })
+    expect(sourceAt(playedCut(trimmed).sounds[1]!, 0)).toBe(1)
+    expect(editCut(trimmed, { type: 'deleteSound', sound })).toEqual(offset)
   })
 
   it('detaches the sound of a clip once, whatever else is linked to the clip', () => {
@@ -1216,6 +1291,12 @@ describe('a clip of a shot', () => {
     ['for as long as its file goes on', [{ type: 'replaceTake', clip: 'a', source: version('3', 2.5), ripple: true }], [false, '3', 0, 25]],
   ])('plays %s', (_, actions, expected) => {
     expect(window(actions.reduce(editCut, following()))).toEqual(expected)
+  })
+
+  it('counts a fractional in-point when a split reaches a whole frame in another shot version', () => {
+    const trimmed = editCut(following({ speed: 0.5 }), { type: 'trimStart', clip: 'a', frames: 39 })
+    const split = editCut(trimmed, { type: 'split', clip: 'a', at: 1, nextId: 'a2' })
+    expect(editCut(split, { type: 'replaceTake', clip: 'a2', source: two }).clips[1]!.inFrame).toBe(1)
   })
 
   it('goes on after a split where its first half ends, in a version still to come too', () => {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { equal } from '@picreation/core'
 import type { Session } from '../session'
-import { peerDocument, type PeerItem } from '../shared/calls/collaboration'
+import { peerDocument, peerItem, type PeerItem } from '../shared/calls/collaboration'
 import {
   activeCut,
   activeEpisode,
@@ -15,11 +15,11 @@ import {
   type Opened,
 } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
-import { peerCut } from '../shared/peerFilm'
+import { peerCut, sharedCut } from '../shared/peerFilm'
 import { IMAGE, NOTHING_OFFERED, readImage, shownResult } from '../shared/image'
 import { filmChange } from '../shared/reviews'
 import { mediaOf } from '../shared/media'
-import type { Cut, FilmSource, StoredCut } from '../shared/timeline'
+import { cutSources, type Cut, type FilmSource, type StoredCut } from '../shared/timeline'
 import { readWords } from '../shared/text'
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -35,22 +35,29 @@ const sourceOf = (image: ReturnType<typeof readImage>): FilmSource | undefined =
 /** `cut` as a peer sees it. An edit is taken while this says what it was made of, so it follows from the document alone. */
 const seen = (session: Session, episode: Episode, cut: StoredCut): Cut => followCut(session.bus.document, episode, cut, NOTHING_OFFERED)
 
-/** Media addresses only. The transfer channel resolves and verifies the content locally. */
-export function peerMedia(session: Session, opened: Opened): FilmSource[] {
-  const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, opened))
-  return unique([
-    ...episode.cuts
-      .map((cut) => seen(session, episode, cut))
-      .flatMap((cut) => [
-        ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
-        ...cut.sounds.flatMap((sound) => (sound.source ? [sound.source] : [])),
-      ]),
+/** Only a readable, projected timeline offers its sources. Episode exports and shown cards are separate offers. */
+function projection(session: Session, opened: Opened) {
+  const { nodes } = session.bus.document
+  const { film, unreadable } = readFilm(nodes)
+  const episode = activeEpisode(openFilm(film, opened))
+  const cut = sharedCut(seen(session, episode, activeCut(episode)))
+  // Tracking keys can put a single cut over the wire limit. Never offer a partial cut for editing.
+  const value = JSON.stringify(cut)
+  const visible = !unreadable.includes(filmId('cut', episode.id, cut.id)) && peerItem.shape.value.safeParse(value).success
+  const media = unique([
+    ...(visible ? cutSources(cut) : []),
     ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
-    ...Object.values(session.bus.document.nodes).flatMap((node) => {
+    ...Object.values(nodes).flatMap((node) => {
       const source = sourceOf(readImage(node))
       return source ? [source] : []
     }),
   ])
+  return { episode, unreadable, cut, value: visible ? value : '', media }
+}
+
+/** Media addresses only. The transfer channel resolves and verifies the content locally. */
+export function peerMedia(session: Session, opened: Opened): FilmSource[] {
+  return projection(session, opened).media
 }
 
 /**
@@ -60,8 +67,7 @@ export function peerMedia(session: Session, opened: Opened): FilmSource[] {
 export function snapshot(session: Session, project: string, opened: Opened) {
   const items: PeerItem[] = []
   const { nodes } = session.bus.document
-  const { film, unreadable } = readFilm(nodes)
-  const episode = activeEpisode(openFilm(film, opened))
+  const { episode, unreadable, cut, value, media } = projection(session, opened)
   // Shown empty, what cannot be read would look as if it were there to be filled in.
   const closed = (id: string) => (unreadable.includes(id) ? { name: filmName(nodes, id).slice(0, 256), value: '', closed: true } : {})
   const { story } = episode
@@ -77,16 +83,19 @@ export function snapshot(session: Session, project: string, opened: Opened) {
     items.push({ key: 'shot:' + episode.id + '/' + shot.id, kind: 'shot', name, value: shot.action })
   }
   // The first episode and cut of a film nobody has started are only there to be filled, and not worth a mention.
-  const started = Object.keys(nodes).some((id) => (filmPlace(id)?.type ?? 'story') !== 'story')
-  const cut = seen(session, episode, activeCut(episode))
-  if (started || cut.clips.length)
+  const started = Object.keys(nodes).some((id) => {
+    const type = filmPlace(id)?.type
+    return type && type !== 'story' && type !== 'preference'
+  })
+  if (started || cut.clips.length || cut.overlays?.length || cut.sounds.length || cut.captions.length) {
+    const name = cut.name.slice(0, 128)
     items.push({
       key: 'cut:' + episode.id + '/' + cut.id,
       kind: 'cut',
-      name: cut.name.slice(0, 256),
-      value: JSON.stringify(cut),
+      ...(value ? { name, value } : { name: `剪辑「${name}」（内容过大，协作只读）`, value: '', closed: true }),
       ...closed(filmId('cut', episode.id, cut.id)),
     })
+  }
   let number = 0
   for (const node of Object.values(nodes)) {
     const words = readWords(node)
@@ -122,7 +131,7 @@ export function snapshot(session: Session, project: string, opened: Opened) {
     rev: session.bus.rev,
     name: session.project.name.slice(0, 256),
     items,
-    media: peerMedia(session, opened),
+    media,
     ...(started ? { episode: episode.name } : {}),
     layout,
     edges,
@@ -164,6 +173,7 @@ function episodeWith(session: Session, episode: Episode, kind: PeerItem['kind'],
 
 /** The caller reselects the item from this revision's local projection immediately before dispatch. */
 export async function writeItem(session: Session, peer: string, item: PeerItem, value: string, opened: Opened) {
+  if (item.closed) throw new Error(`无法读取${item.name}`)
   const change = changeFor(session, item, value, opened)
   const result = session.execute(
     { ...change, documentId: session.documentId, baseRev: session.bus.rev },

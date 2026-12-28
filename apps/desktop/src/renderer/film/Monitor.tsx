@@ -1,7 +1,8 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { audible, CAPTION_HEIGHT, captionFoot, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import { rateAt } from '@picreation/kernel/shared/retime'
+import { audible, CAPTION_HEIGHT, captionFoot, type PlayedClip, type PlayedCut, type PlayedSound } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import { Said } from '../said'
 import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
@@ -96,13 +97,26 @@ export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight 
   const syncMedia = useCallback(
     (at: number, run: boolean) => {
       const layers = activeVisuals(cut, at)
-      const align = (media: Media, time: number, runs = run) => {
+      const sync = (media: Media, item: PlayedClip | PlayedSound, time: number, volume: number, held = false) => {
+        const rate = held ? 0 : rateAt(item, at - item.start)
+        let forward = rate > 0
+        if (forward && media.playbackRate !== rate) {
+          try {
+            media.playbackRate = rate
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'NotSupportedError')) throw error
+            forward = false
+          }
+        }
+        const runs = run && forward
+        const pitch = item.retime?.preservePitch !== false
+        if (media.preservesPitch !== pitch) media.preservesPitch = pitch
+        media.muted = !forward || !volume
+        audio.current.set(media, forward ? volume : 0, runs)
         // A seek interrupts decoding. Let a playing source coast through small paint/decoder offsets.
         const advancing = runs && running.current.has(media)
-        if (advancing && media.seeking) return
-        seekMedia(media, time, advancing ? Math.max(2 / cut.fps, 0.08) * media.playbackRate : 0.001)
-      }
-      const transport = (media: Media, runs = run) => {
+        const decoding = media.seeking && (advancing || (run && !forward))
+        if (!decoding) seekMedia(media, time, advancing ? Math.max(2 / cut.fps, 0.08) * media.playbackRate : 0.001)
         if (!runs) {
           media.pause()
           running.current.delete(media)
@@ -127,13 +141,8 @@ export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight 
           running.current.delete(media)
           continue
         }
-        media.playbackRate = layer.clip.speed
-        audio.current.set(media, layer.frozen ? 0 : layer.clip.volume, run)
-        media.muted = !dialogue || layer.frozen
-        // A video played at its end would begin again.
         const { time, held } = visualSource(layer, at, cut.fps)
-        align(media, time, run && !held)
-        transport(media, run && !held)
+        sync(media, layer.clip, time, dialogue ? layer.clip.volume : 0, held)
       }
 
       const activeSound = new Map(activeSounds(cut, at).map(({ sound, volume }) => [sound.id, { sound, volume }]))
@@ -145,11 +154,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight 
           running.current.delete(media)
           continue
         }
-        media.playbackRate = entry.sound.speed
-        audio.current.set(media, entry.volume, run)
-        media.muted = false
-        align(media, soundSourceTime(entry.sound, at, cut.fps))
-        transport(media)
+        sync(media, entry.sound, soundSourceTime(entry.sound, at, cut.fps), entry.volume)
       }
     },
     [cut, onPause],

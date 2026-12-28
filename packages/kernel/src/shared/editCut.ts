@@ -1,4 +1,6 @@
 import { equal } from '@picreation/core'
+import { hasLayerClocks } from './assemble'
+import { protectedChange } from './finish'
 import {
   audioTracks,
   detached,
@@ -29,6 +31,8 @@ import type {
   SourceWindow,
   Track,
 } from './timeline'
+import { captionDuration, scaleCaption, sliceCaption } from './filmClocks'
+import { sliceRetime, sourceStart } from './retime'
 
 /** Every `start` is a frame of the cut. What an item follows from there is worked out. */
 export type EditAction =
@@ -141,7 +145,15 @@ function moved(cut: Cut, id: string, to: (n: number) => CutPlace): Cut {
 function later<T extends Partial<SourceWindow> & { frames: number }>(cut: Cut, item: T, by: number, frames: number): T {
   const next = { ...item, frames }
   if (!item.source || item.source.kind === 'image') return next
-  const inFrame = (item.inFrame ?? 0) + Math.sign(by) * inPointAfter({ inFrame: 0, speed: item.speed }, Math.abs(by))
+  const { inFrame: start = 0, speed = 1, retime } = item
+  // lengthFrom counts the longest handle in whole source frames.
+  const edge = by < 0 && inPointAfter({ inFrame: 0, speed }, 1 - by) > start
+  if (retime || (!edge && !Number.isInteger(by * speed))) {
+    Object.assign(next, sliceRetime({ inFrame: start, speed, retime, frames: item.frames }, by, frames))
+    if (next.retime && !Object.keys(next.retime).length) delete next.retime
+    return next
+  }
+  const inFrame = start + Math.sign(by) * inPointAfter({ inFrame: 0, speed }, Math.abs(by))
   return { ...next, inFrame: by < 0 && !fitsSource({ ...next, inFrame }, cut.fps) ? inFrame - 1 : inFrame }
 }
 
@@ -153,7 +165,16 @@ function withSound(cut: Cut, next: SoundClip, to: (n: number) => number): Cut {
     const from = to(n)
     const start: CutPlace = [next.id, from]
     // Of words at another speed something is left, however short they are.
-    return { ...caption, start, frames: caption.frames && Math.max(1, to(n + caption.frames) - from) }
+    const frames = caption.frames && Math.max(1, to(n + caption.frames) - from)
+    if (frames === caption.frames || (!caption.positions?.length && !caption.timings?.length)) return { ...caption, start, frames }
+    const { lead = 0 } = caption
+    // Lead and trail are display padding, not part of the recording being played faster.
+    const retime = (frame: number) => {
+      const local = frame - lead
+      if (local <= 0) return frame
+      return local >= caption.frames ? frame + frames - caption.frames : lead + to(n + local) - from
+    }
+    return { ...caption, start, frames, ...scaleCaption(caption, captionDuration(caption) + frames - caption.frames, retime) }
   })
   return { ...cut, sounds: cut.sounds.map((sound) => (sound.id === next.id ? next : sound)), captions }
 }
@@ -276,7 +297,7 @@ function carrying(cut: Cut, index: number, next: FilmClip, by: number, others?: 
   // slips are as good as one.
   const sooner = (speed: number) =>
     clip.source?.kind === 'video'
-      ? nearest((next.inFrame * speed) / clip.speed) - nearest((clip.inFrame * speed) / clip.speed)
+      ? nearest((sourceStart(next) * speed) / clip.speed) - nearest((sourceStart(clip) * speed) / clip.speed)
       : nearest(by * speed)
   const withPicture = (n: number) => nearest((n - sooner(1)) * slower)
   const changed = moved({ ...cut, clips: replaceAt(cut.clips, index, next) }, clip.id, (n) => [clip.id, place(n)])
@@ -290,9 +311,10 @@ function carrying(cut: Cut, index: number, next: FilmClip, by: number, others?: 
     const to = (k: number) => (own || slower === 1 ? withPicture(n + k) - from : k)
     const frames = cutEnd ? n + sound.frames + grown - from : to(sound.frames)
     const passed = own && slower !== 1 ? inPointAfter(next, from) - inPointAfter(clip, n) : keeps === 'cut' ? sooner(speed) : 0
+    const slice = source && by && keeps === 'cut' && slower === 1 && frames > 0 && (sound.retime || !Number.isInteger(by * speed))
     const carried: SoundClip = {
-      ...sound,
-      ...(source && { inFrame: inFrame + passed, speed: own ? next.speed : speed }),
+      ...(slice ? later(cut, sound, by, frames) : sound),
+      ...(source && !slice && { inFrame: inFrame + passed, speed: own ? next.speed : speed }),
       start: tie(sound, id, from, keeps!),
       // Of what is heard over the picture something is left at any speed. Between a cut and the picture there may be nothing.
       frames: slower !== 1 && sound.frames > 0 && keeps === 'picture' && !cutEnd ? Math.max(1, frames) : frames,
@@ -302,9 +324,11 @@ function carrying(cut: Cut, index: number, next: FilmClip, by: number, others?: 
 }
 
 /** Where `clip` is in each version of its shot at its frame `n`, for what begins there and goes on in a version still to come. */
-function versionsFrom({ shotId, from = 0, trims, speed }: FilmClip, n: number): Pick<FilmClip, 'from' | 'trims'> {
+function versionsFrom(clip: FilmClip, n: number): Pick<FilmClip, 'from' | 'trims'> {
+  const { shotId, from = 0, trims } = clip
   if (shotId === undefined) return {}
-  const later = (inFrame: number) => inPointAfter({ inFrame, speed }, n)
+  const shift = sliceRetime(clip, n, clip.frames - n).inFrame - clip.inFrame
+  const later = (inFrame: number) => inFrame + shift
   return {
     from: later(from),
     ...(trims && { trims: Object.fromEntries(Object.entries(trims).map(([file, inFrame]) => [file, later(inFrame)])) }),
@@ -340,8 +364,13 @@ export function cutProblems(cut: PlayedCut): CutProblem[] {
   ]
 }
 
-/** The first track locked in `before` on which `after` holds something else, or the same at another time. */
+/** A protected picture blocks the same edits as a locked picture track, including ripples from earlier shots. */
 export function changedLock(before: Cut, after: Cut): Track | undefined {
+  return protectedChange(before, after) ? 'picture' : changedTrack(before, after)
+}
+
+/** The first track locked in `before` on which `after` holds something else, or the same at another time. */
+function changedTrack(before: Cut, after: Cut): Track | undefined {
   if (!before.locked.length) return
   const [was, now] = [before, after].map((cut) => {
     const { clips, sounds, captions } = laidOut(cut)
@@ -352,8 +381,15 @@ export function changedLock(before: Cut, after: Cut): Track | undefined {
       soundId: 'soundId' in drawn && drawn.soundId !== undefined,
       out: !played,
     }))
-    return (track: Track) =>
-      track === 'picture' ? [...clips.values()] : shown.filter((item) => ('track' in item ? item.track : 'captions') === track)
+    return (track: Track) => {
+      if (track === 'picture') return [[...clips.values()], cut.overlays ?? [], cut.adjustments ?? []]
+      const visible = shown.filter((item) => ('track' in item ? item.track : 'captions') === track)
+      if (track === 'captions') {
+        const hidden = cut.captions.filter((caption) => !captions.has(caption.id))
+        return [visible, hidden, cut.captionStyle, cut.captionHeight, cut.captionSize]
+      }
+      return [visible, cut.sounds.filter((sound) => sound.track === track && !sounds.has(sound.id))]
+    }
   })
   return before.locked.find((track) => !equal(was!(track), now!(track)))
 }
@@ -468,6 +504,7 @@ export function withJoined(cut: Cut, first: string, next: string): Cut {
 
 /** Applies one non-destructive, frame-accurate editorial operation. */
 export function editCut(cut: Cut, action: EditAction): Cut {
+  if (hasLayerClocks(cut, true)) fail('请用支持多轨与变速剪辑的版本编辑此时间线')
   const before = settled(cut)
   const edited = applied(before, action)
   // A clip whose own sound was put elsewhere, or deleted, stays silent.
@@ -661,7 +698,8 @@ function applied(cut: Cut, action: EditAction): Cut {
     if (source.asset === sound.source?.asset) return cut
     const frames = framesLeft({ source, inFrame: 0 }, cut.fps)
     if (frames < 1 || frames === Infinity) fail('素材没有可用时长')
-    const replaced = put(cut, was, { ...sound, source, inFrame: 0, frames, speed: 1 }, shown.start, clip, shown.start - start)
+    const { retime: _, ...original } = sound
+    const replaced = put(cut, was, { ...original, source, inFrame: 0, frames, speed: 1 }, shown.start, clip, shown.start - start)
     const captions = replaced.captions.map((caption) => (caption.soundId === sound.id ? { ...caption, review: true } : caption))
     return { ...replaced, captions }
   }
@@ -679,7 +717,7 @@ function applied(cut: Cut, action: EditAction): Cut {
     sourceWindow(cut, { ...shown, inFrame })
     if (!source && target !== clip?.id) fail('声音缺少素材')
     // A clip's own sound heard at another time is no longer in step with it, and gets what says so.
-    const next = { ...sound, ...(source && { source, inFrame, speed }), frames }
+    const next = { ...sound, ...(source && { source, inFrame, speed }), ...(shown.retime && { retime: shown.retime }), frames }
     const skip = shown.start - start + nearest((inFrame - shown.inFrame) / speed)
     return put(cut, was, next, at, was.laid.clips.get(target ?? ''), skip)
   }
@@ -724,10 +762,14 @@ function applied(cut: Cut, action: EditAction): Cut {
     const write = action.type === 'writeCaption'
     // What a person puts right is what is shown of it. One that is left out keeps its place.
     const { review: _, ...shown } = write && !played ? caption : drawn
-    if (write) return { ...cut, captions: replaceAt(cut.captions, index, { ...shown, text: action.text }) }
+    if (write) {
+      if (shown.text !== action.text) delete shown.timings
+      return { ...cut, captions: replaceAt(cut.captions, index, { ...shown, text: action.text }) }
+    }
     const start = nonnegative(action.start ?? drawn.start)
     const frames = action.type === 'moveCaption' ? drawn.frames : positive(action.frames ?? endOf(drawn) - start)
-    return { ...cut, captions: replaceAt(cut.captions, index, { ...shown, start, frames }) }
+    const keys = action.type === 'trimCaption' ? sliceCaption(drawn, start - drawn.start, frames) : {}
+    return { ...cut, captions: replaceAt(cut.captions, index, { ...shown, ...keys, start, frames }) }
   }
   const { shown, laid } = soundAt(cut, action.sound)
   const picture = pictureLength(cut)

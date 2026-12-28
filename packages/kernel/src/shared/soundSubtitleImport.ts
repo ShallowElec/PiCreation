@@ -1,6 +1,7 @@
 import { timelineIds } from './editCut'
 import { laidOut, pictureLength, type Cut, type DrawnSound, type PlayedCaption } from './timeline'
 import { parseSubtitles, placeCues } from './subtitleImport'
+import { sourceStart, travel, untravel } from './retime'
 
 export interface PreparedSoundCaptionImport {
   format: 'srt' | 'vtt'
@@ -27,29 +28,33 @@ const sameCaption = (left: PlayedCaption, right: PlayedCaption) =>
 
 /** Maps source-relative subtitle clocks through one trimmed audio clip without overwriting its existing captions. */
 export function prepareSoundCaptionImport(cut: Cut, sound: DrawnSound, value: string): PreparedSoundCaptionImport {
-  return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), 0)
+  return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), false)
 }
 
-/**
- * Converts a transcription whose clock starts at the selected sound fragment back to its source clock before mapping
- * it onto the timeline. The recognizer never gets to choose a timeline position.
- */
+/** A transcription's clock already starts at the first sample of the selected fragment. */
 export function prepareSoundCaptionTranscription(cut: Cut, sound: DrawnSound, value: string): PreparedSoundCaptionImport {
-  return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), sound.inFrame)
+  return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), true)
 }
 
 function prepareSoundCaptionImportFromCues(
   cut: Cut,
   sound: DrawnSound,
   parsed: ReturnType<typeof parseSubtitles>,
-  sourceStart: number,
+  trim: boolean,
 ): PreparedSoundCaptionImport {
   if (cut.locked.includes('captions')) throw new Error('字幕轨已锁定')
   const pictureFrames = pictureLength(cut)
   if (!pictureFrames) throw new Error('请先添加画面')
-  /** The frame of the sound at which it plays `seconds` of the cues' clock. */
-  const frameAt = (seconds: number) => (sourceStart + seconds * cut.fps - sound.inFrame) / sound.speed
-  const { placed, rounded } = placeCues(parsed.cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
+  if (sound.retime?.freeze) throw new Error('定格画面没有可用的声音')
+  const offset = trim ? 0 : sourceStart(sound)
+  const reverse = sound.retime?.reverse
+  const end = reverse ? travel(sound, sound.frames) : 0
+  const frameAt = (seconds: number) => {
+    const delta = seconds * cut.fps - offset
+    return untravel(sound, reverse ? end - delta : delta)
+  }
+  const cues = reverse ? parsed.cues.map(({ start, end, text }) => ({ start: end, end: start, text })).reverse() : parsed.cues
+  const { placed, rounded } = placeCues(cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
   const present = captionsOf(cut)
   const captions: PlayedCaption[] = []
   const nextId = timelineIds(cut, `subtitle-${sound.id}`)

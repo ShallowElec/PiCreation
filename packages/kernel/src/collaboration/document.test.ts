@@ -4,12 +4,16 @@ import { APP_NODE_TYPES } from '../appManifest'
 import { appCommands } from '../commands'
 import { card, file, setup, shot } from '../fakeFilm'
 import { NodeTypes } from '../nodeTypes'
+import type { Secrets, Vault } from '../secrets'
 import type { Session } from '../session'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, replaceEpisode, type Episode } from '../shared/film'
 import { editCut } from '../shared/editCut'
 import { IMAGE } from '../shared/image'
 import { emptyCut, type Cut, type FilmSource } from '../shared/timeline'
+import { CollaborationClient } from './client'
 import { peerMedia, snapshot, writeItem } from './document'
+import { PeerFiles } from './peerMedia'
+import { PeerSync } from './sync'
 
 const project = '22222222-2222-4222-8222-222222222222'
 const media = (n: string, name: string) => ({ asset: `${n.repeat(64)}.png`, kind: 'image' as const, name })
@@ -90,6 +94,39 @@ it.each<[string, string, Partial<Episode>]>([
   expect(readFilm(at.bus.document.nodes).film).toEqual(replaceEpisode(film, { ...film.episodes[1]!, ...change }))
 })
 
+it('neither projects private creative preferences nor changes them when a peer writes the script', async () => {
+  const params = { kind: 'character', text: '女主角穿红衣' }
+  const pref = { id: 'preference/costume', type: 'preference', params, position: { x: 0, y: 0 } }
+  const at = host(setup([pref], { shots: [] }).bus)
+  const opened = { cuts: {} }
+  const value = snapshot(at, project, opened)
+  expect(value).toEqual(snapshot(host(setup([], { shots: [] }).bus), project, opened))
+  await writeItem(at, 'bob', value.items[0]!, '开场。', opened)
+  expect(readFilm(at.bus.document.nodes).film.preferences).toEqual([{ id: 'costume', ...params }])
+})
+
+it('shares the editable timeline without sending, replacing or counting private production data against the wire limit', async () => {
+  const film = setup([], { shots: [shot('s1')] })
+  const template = { id: 'private-link', source: 'private-episode', part: 'intro' as const }
+  const production = {
+    direction: 'private-note',
+    memory: Array.from({ length: 60 }, (_, i) => ({ key: `private-${i}`, value: 'x'.repeat(1800) })),
+    cast: [{ speaker: '林晚', model: 'private-model', voice: 'private-voice' }],
+    templateLinks: [{ ...template, sourceCut: 'private-cut', items: ['s1'], stamp: 'x'.repeat(43) }],
+  }
+  const chapters = [{ id: 'bell', name: '铃声', start: 2, frames: 1, kind: 'marker' as const }]
+  film.editCut((cut) => ({ ...cut, ...production, chapters, clips: [{ ...cut.clips[0]!, template }], locked: ['picture'] }))
+  const at = host(film.bus)
+  const opened = { cuts: {} }
+  const view = snapshot(at, project, opened)
+  expect(JSON.stringify(view)).not.toContain('private')
+  const item = view.items.find(({ kind }) => kind === 'cut')!
+  const cut = JSON.parse(item.value) as Cut
+  expect(cut.chapters).toEqual(chapters)
+  await writeItem(at, 'bob', item, JSON.stringify({ ...cut, name: '粗剪' }), opened)
+  expect(film.cut()).toMatchObject({ ...production, clips: [{ template }], chapters, name: '粗剪' })
+})
+
 it('shows a peer what the shots play in a cut nobody has edited, and stores only their trim of it', async () => {
   const film = setup([card('picture', [file('1')])], { shots: [shot('s1'), shot('s2')] })
   const at = host(film.bus)
@@ -102,6 +139,116 @@ it('shows a peer what the shots play in a cut nobody has edited, and stores only
     ...{ id: 's1', shotId: 's1', frames: 24, speed: 1, volume: 1 },
     ...{ fit: 'cover', transition: 'cut', transitionFrames: 0 },
   })
+})
+
+it('shares a source kept only by an overlay and takes back a member’s move without losing the layer', async () => {
+  const film = setup([], { shots: [] })
+  const source = media('3', '片头')
+  const overlay = {
+    ...{ id: 'logo', source, name: source.name, lane: 2, start: 12, inFrame: 0, frames: 48, speed: 1, volume: 0 },
+    ...{ fit: 'contain' as const, transition: 'cut' as const, transitionFrames: 0 },
+    keyframes: [{ frame: 0, opacity: 0.5 }],
+    blend: 'multiply' as const,
+    effects: [{ type: 'mosaic' as const, amount: 0.25 }],
+  }
+  const adjustments = [{ id: 'soft', start: 12, frames: 48, name: '柔光', effects: [{ type: 'blur' as const, amount: 0.4 }] }]
+  const captions = [{ id: 't', text: '海面', lane: 1, start: 0, frames: 12, animation: { type: 'pop' as const } }]
+  film.editCut((cut) => ({ ...cut, overlays: [overlay], adjustments, captions }))
+  const at = host(film.bus)
+  const opened = { cuts: {} }
+  const view = snapshot(at, project, opened)
+  expect(view.media).toEqual([source])
+  const item = view.items.find(({ kind }) => kind === 'cut')!
+  const cut = JSON.parse(item.value) as Cut
+  const overlays = [{ ...cut.overlays![0]!, start: 36 }]
+  await writeItem(at, 'bob', item, JSON.stringify({ ...cut, overlays }), opened)
+  expect(film.episode().cuts[0]).toMatchObject({ overlays: [{ ...overlay, start: 36 }], adjustments, captions })
+})
+
+it('offers only the open cut’s sources for transfers and edits, alongside exports and shown canvas results', async () => {
+  const film = setup([card('poster', [file('4')])], { shots: [] })
+  const layer = {
+    ...episode('opening', '片头', '3').cuts[0]!.clips[0]!,
+    lane: 1,
+    start: 12,
+    excluded: true,
+  }
+  const other = { ...emptyCut('other'), overlays: [layer] }
+  const still = media('5', '剧照')
+  const video = { asset: file('6', 'mp4'), kind: 'video' as const, name: '样片' }
+  const exported = {
+    id: 'sample',
+    cutId: other.id,
+    created: 1,
+    name: video.name,
+    video,
+    frames: 24,
+    fps: 24,
+    stills: [still, still, still],
+    audio: false,
+    black: [],
+  }
+  expect(film.edit({ cuts: [emptyCut('cut-1'), other], exports: [exported] })).toMatchObject({ ok: true })
+  const at = host(film.bus)
+  const opened = { cuts: {} }
+  const view = snapshot(at, project, opened)
+  expect(view.media?.map(({ asset }) => asset)).toEqual([video.asset, still.asset, file('4')])
+  const files = new PeerFiles({ owner: { current: () => at, opened: () => opened } })
+  const request = `media:${JSON.stringify({ type: 'request', asset: layer.source.asset, offset: 0 })}`
+  await expect(files.receive(request)).rejects.toThrow('媒体未获批准')
+  const item = view.items.find(({ kind }) => kind === 'cut')!
+  await expect(writeItem(at, 'bob', item, JSON.stringify({ ...other, id: 'cut-1' }), opened)).rejects.toThrow('未共享素材')
+  const alternate = { cuts: { 'episode-1': 'other' } }
+  expect(peerMedia(at, alternate)).toContainEqual(layer.source)
+  expect(snapshot(at, project, alternate).media).toContainEqual(layer.source)
+})
+
+it('closes an oversized tracked cut without closing the script or accepting a partial replacement', async () => {
+  const film = setup([], { shots: ['a', 'b', 'c', 'd'].map((id) => shot(id)) })
+  const at = host(film.bus)
+  const opened = { cuts: {} }
+  let state: Secrets = {}
+  const vault: Vault = { read: () => state, change: async (update) => (state = update(state)) }
+  const client = new CollaborationClient({ vault })
+  const link = { serviceId: project, room: project, generation: 1, permission: 'edit' as const }
+  const owner = new PeerSync(vault, client, { ...link, self: 'host', peer: 'bob' }, { project, current: () => at, opened: () => opened })
+  const member = new PeerSync(vault, client, { ...link, self: 'bob', peer: 'host' }, undefined, () => at)
+  const refresh = async () => {
+    for (const part of (await owner.poll()).outgoing) await member.receive(part)
+    return member.poll()
+  }
+  const small = (await refresh()).document!.items.find(({ kind }) => kind === 'cut')!
+  const draft = JSON.stringify(emptyCut('cut-1'))
+  await member.draft(small.key, draft)
+
+  const keys = Array.from({ length: 64 }, (_, frame) => ({ frame, x: frame / 64, y: 0.5 }))
+  const mask = { shape: 'ellipse' as const, x: 0.5, y: 0.5, width: 0.2, height: 0.2, keys }
+  const effects = Array.from({ length: 16 }, () => ({ type: 'blur' as const, amount: 0.5, mask }))
+  const source = media('3', '跟踪画面')
+  film.editCut((cut) => ({ ...cut, clips: cut.clips.map(({ follows: _, ...clip }) => ({ ...clip, effects, source })) }))
+  expect(film.episode().cuts[0]!.clips[0]!.source).toEqual(source)
+  const update = await refresh()
+  const { items, rev } = update.document!
+  expect(update.document!.media).toEqual([])
+  expect(peerMedia(at, opened)).toEqual([])
+  const item = items.find(({ kind }) => kind === 'cut')!
+  expect(item).toMatchObject({ closed: true, value: '' })
+  expect(item.name).toContain('只读')
+  expect(update.draft).toMatchObject({ status: 'conflict', value: draft })
+  await expect(member.submit(true, rev)).rejects.toThrow('只读')
+  await member.discard()
+  await expect(member.draft(item.key, draft)).rejects.toThrow('只读')
+  const before = film.episode().cuts
+  await expect(writeItem(at, 'bob', item, draft, opened)).rejects.toThrow('只读')
+  await writeItem(
+    at,
+    'bob',
+    items.find(({ kind }) => kind === 'script')!,
+    '海面上起雾了。',
+    opened,
+  )
+  expect(film.episode().story.script).toBe('海面上起雾了。')
+  expect(film.episode().cuts).toEqual(before)
 })
 
 it('has a comment stay where it was shown last as a peer deletes the clip it is on', async () => {

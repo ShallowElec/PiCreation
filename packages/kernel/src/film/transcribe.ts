@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { SourceWindow } from '../shared/timeline'
 import { KernelError } from '../shared/rpc'
 import type { FilmRuntime } from './render'
+import { sourceStart, travel } from '../shared/retime'
 
 interface Transcription {
   source: string
@@ -48,7 +49,7 @@ export async function transcribe({ source, sound, fps, language, models, temp, s
     await copyFile(model, join(dir, 'model.bin'), constants.COPYFILE_FICLONE)
     signal.throwIfAborted()
     // Whisper hears the file at the file's own speed, at which it recognises speech best, and answers in the file's time.
-    const duration = String((sound.frames * (sound.speed ?? 1)) / fps)
+    const duration = String(travel(sound, sound.frames) / fps)
     const filter = `atrim=duration=${duration},asetpts=PTS-STARTPTS,aresample=16000,whisper=model=model.bin:language=${language}:queue=20:use_gpu=false:destination=captions.srt:format=srt`
     const ended = await tools.process.run({
       name: 'FFmpeg',
@@ -60,7 +61,7 @@ export async function transcribe({ source, sound, fps, language, models, temp, s
         '-v',
         'error',
         '-ss',
-        String(sound.inFrame / fps),
+        String(sourceStart(sound) / fps),
         '-t',
         duration,
         '-i',

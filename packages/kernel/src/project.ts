@@ -158,10 +158,14 @@ export async function readProjectFile(dir: string): Promise<string> {
   }
 }
 
-async function readDown(dir: string, to: number): Promise<{ text: string; from: number; file: RawProject; lost: string[] }> {
+async function readDown(dir: string, to: number) {
   const text = await readProjectFile(dir)
   const raw = JSON.parse(text) as RawProject
-  return { text, from: raw.version, ...downgrade(raw, to) }
+  const result = downgrade(raw, to)
+  if (result.file === raw) return
+  // A direct rollback can bypass the library's check of the original document.
+  if (!fileSchema.safeParse({ ...raw, version: FORMAT }).success) throw new Error('项目文件已损坏，无法读取')
+  return { text, from: raw.version, ...result }
 }
 
 const exists = (path: string) =>
@@ -311,9 +315,9 @@ export class Project {
     this.#trashed = await trashedIn(this.dir)
   }
 
-  /** What taking the project in `dir` down to format `to` would drop, in words for the user; nothing is written. */
-  static async downgradeLoss(dir: string, to: number): Promise<string[]> {
-    return (await readDown(dir, to)).lost
+  /** Undefined if already compatible, an empty list for a lossless conversion. Nothing is written. */
+  static async downgradeLoss(dir: string, to: number): Promise<string[] | undefined> {
+    return (await readDown(dir, to))?.lost
   }
 
   /**
@@ -321,8 +325,9 @@ export class Project {
    * project.v<format>.json; returns what it dropped.
    */
   static async downgrade(dir: string, to: number): Promise<string[]> {
-    const { text, from, file, lost } = await readDown(dir, to)
-    if (from <= to) return lost
+    const result = await readDown(dir, to)
+    if (!result) return []
+    const { text, from, file, lost } = result
     await backup(dir, from, text)
     await writeAtomic(join(dir, PROJECT_FILE), JSON.stringify(file, null, 2))
     return lost

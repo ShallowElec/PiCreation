@@ -1,9 +1,11 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
+import { readFilm } from './shared/film'
 import { freshness, IMAGE, NOTHING_OFFERED, PROMPT, readImage, runBlocker, runRecipe, stepChain, type Recipe } from './shared/image'
 import { studioDefault, studioTitle, type Studio, type StudioMedia } from './shared/studio'
 import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
+import { boardClips, emptyCut } from './shared/timeline'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
 
@@ -177,6 +179,9 @@ it('keeps 3D previews and compatible attachments in format 10 but removes models
   const a = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '船', size: 200, current: 2, recipe: sceneRecipe, results } }
   const draft = { ...a, id: 'draft', params: { ...a.params, current: 0, recipe: modelRecipe, results: [] } }
   const original = { ...plain, document: { nodes: { a, draft }, edges: {} } }
+  const official = { ...original, version: 11 }
+  expect(migrate(official)).toEqual(original)
+  expect(downgrade(original, 11)).toEqual({ file: official, lost: [] })
   const { file, lost } = downgrade(original, 10)
   expect(lost).toEqual([
     `1 张「${studioTitle.scene3d}」卡片的参数和输入素材（旧版无法重跑）`,
@@ -301,18 +306,305 @@ it('strips the new recipe and private recognition records from format 8, not the
   })
 })
 
+const { id: cutId, ...empty } = emptyCut('cut-1')
+const cutKey = `cut/episode-2/${cutId}`
+const source = { asset: asset(1), kind: 'image', name: '灯塔' }
+const clip = { id: 'c', source, inFrame: 0, frames: 72, speed: 1, fit: 'cover', volume: 1, transition: 'cut', transitionFrames: 0 }
+const sound = {
+  id: 's',
+  start: ['c', 2],
+  frames: 24,
+  track: 'dialogue',
+  inFrame: 0,
+  volume: 1,
+  fadeIn: 0,
+  fadeOut: 0,
+  source: { asset: asset(2, 'wav'), kind: 'audio', name: '船笛' },
+}
+const caption = { id: 't', start: ['s', 0], frames: 24, text: '航行', soundId: 's' }
+const base = { ...empty, created: 1, clips: [clip], sounds: [sound], captions: [caption] }
+const review = {
+  cutId,
+  created: 3,
+  time: 1,
+  text: '视线反了',
+  author: '小派',
+  assignee: '',
+  status: 'changed',
+  clip: { id: 'c', time: 1 },
+}
+const output = {
+  cutId,
+  name: '成片',
+  created: 1,
+  frames: 24,
+  fps: 24,
+  audio: true,
+  black: [],
+  video: { asset: asset(3, 'mp4'), kind: 'video', name: '成片', fps: 29.97 },
+  stills: [source, source, source],
+}
+const record = (id: string, params: object) => ({ id, type: id.split('/')[0]!, position: { x: 0, y: 0 }, params })
+const project = (params: object, others: object = {}) => ({
+  ...plain,
+  document: { nodes: { [cutKey]: record(cutKey, params), ...others }, edges: {} },
+})
+
+describe('editing records in format 12', () => {
+  const overlay = { ...clip, id: 'layer', name: '灯塔', lane: 2, start: 10 }
+  const grade = { exposure: 0.5, temperature: 0, contrast: 1, saturation: 1 }
+  const spatial = { pan: 0.2, distance: 0.5 }
+  const effects = [{ type: 'sharpen', amount: 0.5 }]
+  const adjustment = { id: 'a', name: '锐化', start: 2, frames: 12, effects }
+  const marker = { id: 'mark', name: '开始', kind: 'marker', start: 0, frames: 1 }
+
+  it.each([6, 7, 8, 9, 10, 11])('preserves an official format %i cut and leaves a compatible file alone on rollback', (version) => {
+    const old = { ...project(base), version }
+    expect(migrate(old)).toEqual(project(base))
+    expect(downgrade(migrate(old), version)).toEqual({ file: old, lost: [] })
+    expect(downgrade(old, 11)).toEqual({ file: old, lost: [] })
+  })
+
+  it.each([
+    [7, { overlays: [overlay], captionStyle: { size: 5 } }],
+    [8, { clips: [{ ...clip, grade, protected: true }] }],
+    [9, { sounds: [{ ...sound, retime: { reverse: true } }] }],
+    [10, { captions: [{ ...caption, positions: [{ frame: 0, x: 0.2, y: 0.8 }] }] }],
+  ] as const)('recognizes experimental format %i by its editing fields, not the number', (version, additions) => {
+    const current = project({ ...base, ...additions })
+    const old = { ...current, version }
+    expect(migrate(old)).toEqual(current)
+    expect(readFilm(current.document.nodes).unreadable).toEqual([])
+    const rollback = downgrade(current, 11)
+    expect(rollback.file).toEqual({ ...project(base), version: 11 })
+    expect(downgrade(old, 11)).toEqual(rollback)
+  })
+
+  it.each([{ version: 2 }, { id: 'cut/episode-2/other' }, { type: 'image' }])(
+    'refuses ambiguous editing records (%j) rather than replacing them with an older cut',
+    (change) => {
+      const node = { ...record(cutKey, { ...base, overlays: [overlay] }), ...change }
+      const current = { ...plain, document: { nodes: { [cutKey]: node }, edges: {} } }
+      expect(() => migrate({ ...current, version: 7 })).toThrow('无法确认项目中的剪辑数据')
+      expect(() => downgrade(current, 11)).toThrow('无法确认项目中的剪辑数据')
+    },
+  )
+
+  it.each([1, 2, 3, 4, 5])('refuses a cut in format %i before films were introduced', (version) => {
+    expect(() => migrate({ ...project(base), version })).toThrow('项目格式与剪辑数据不符')
+  })
+
+  it.each([6, 11])('refuses to guess when format %i contains records neither writer could have saved there', (version) => {
+    const unknown = { ...project({ ...base, overlays: [overlay] }), version }
+    expect(() => migrate(unknown)).toThrow('项目格式与剪辑数据不符')
+    expect(() => downgrade(unknown, 5)).toThrow('项目格式与剪辑数据不符')
+  })
+
+  it('moves legacy designs on experimental cards and their generations without changing a studio recipe or plugin node', () => {
+    const plugins = { 'picreation.backend-ncnn': { transparent: true, tile: 4 } }
+    const oldRecipe = { ...recipe, plugins }
+    const studio = studioDefault('model3d', { kind: 'image', ...picture(2) })
+    const design = { ...recipe, creation: { studio }, plugins }
+    const a = (r: object) => ({
+      ...record('a', { recipe: r, results: [picture(1, { recipe: r }), picture(2, { recipe: design })] }),
+      type: IMAGE,
+    })
+    const plugin = { ...record('tool', { overlays: 'other', direction: true }), type: 'acme/tool' }
+    const old = project({ ...base, chapters: [marker] }, { a: a(oldRecipe), plugin })
+    const revised = { ...recipe, creation: { transparent: true }, plugins: { 'picreation.backend-ncnn': { tile: 4 } } }
+    expect(migrate({ ...old, version: 10 })).toEqual(project({ ...base, chapters: [marker] }, { a: a(revised), plugin }))
+    const official = project(base, { a: a(oldRecipe), plugin })
+    expect(migrate({ ...official, version: 10 })).toEqual(official)
+  })
+
+  it('keeps fixed media, timing, speed, links and title text, reporting losses on every track separately', () => {
+    const key = { frame: 0, volume: 0.2 }
+    const next = { frame: 12, volume: 1 }
+    const transform = { x: 0.1, y: -0.1, scale: 1, rotation: 0, opacity: 1 }
+    const mask = { shape: 'ellipse', x: 0.5, y: 0.5, width: 1, height: 1, keys: [{ frame: 12, x: 0.3, y: 0.4 }] }
+    const template = { id: 'intro', source: 'other', part: 'intro' }
+    const master = { gain: 2, denoise: true, enhance: false, duck: [key, next] }
+    const picture = { ...clip, source: output.video, inFrame: 5, speed: 1.25, zoom: 2, panX: 0.2 }
+    const linked = { ...sound, speed: 0.75 }
+    const title = { id: 'h', text: '海边', start: 0, frames: 24 }
+    const current = project({
+      ...base,
+      clips: [
+        {
+          ...picture,
+          group: 'all',
+          transform,
+          keyframes: [{ ...key, ease: 'smooth' }, next],
+          protected: true,
+          grade,
+          effects: [{ type: 'mask', mask }],
+          retime: { reverse: true, phase: 0.5 },
+          transition: 'match',
+          transitionFrames: 12,
+          template,
+          spatial,
+        },
+      ],
+      overlays: [{ ...overlay, effects, blend: 'screen', retime: { freeze: true }, template, spatial, source: picture.source }],
+      sounds: [
+        {
+          ...linked,
+          lane: 2,
+          group: 'all',
+          master,
+          keyframes: [{ ...key, curves: { volume: ['in', 0.2, 0.7] } }, next],
+          retime: { curve: [{ frame: 0, speed: 2 }], preservePitch: false },
+          spatial: { pan: 0, distance: 0, keys: [{ frame: 6, ...spatial }] },
+        },
+      ],
+      captions: [
+        { ...caption, animation: { type: 'highlight' }, timings: [{ from: 0, to: 2, start: 0, end: 20 }] },
+        { ...title, lane: 1, style: { color: '#FFF0BE' }, animation: { type: 'credits' }, positions: [{ frame: 0, x: 0.2, y: 0.8 }] },
+      ],
+      chapters: [{ id: 'a', kind: 'chapter', name: '出海', start: 0, frames: 60 }, marker],
+      templateLinks: [{ ...template, sourceCut: 'source', items: ['c', 'layer'], stamp: 'x'.repeat(43) }],
+      direction: '缓慢推进',
+      memory: [{ key: '灯塔', value: '外墙红色' }],
+      cast: [{ speaker: '船长', model: 'speech', voice: 'deep' }],
+      adjustments: [adjustment],
+      effectPresets: [{ name: '锐化', effects }],
+      captionStyle: { font: 'mono' },
+    })
+    const { file, lost } = downgrade(current, 11)
+    expect(file).toEqual({ ...project({ ...base, clips: [picture], sounds: [linked], captions: [caption, title] }), version: 11 })
+    expect(lost.toSorted()).toEqual(
+      [
+        '1 个叠加画面片段',
+        '1 个调整图层',
+        '1 个效果预设',
+        '1 个带遮罩的画面效果',
+        '1 个画面效果',
+        '1 个片段的混合模式',
+        '1 个片段的倒放',
+        '1 个片段的定格',
+        '1 个片段的亚帧偏移',
+        '1 个片段的变调设置',
+        '1 条变速曲线',
+        '1 个转场（改为硬切）',
+        '1 个标题动画',
+        '1 个字幕动画',
+        '1 个章节',
+        '1 个标记',
+        '1 份导演意图',
+        '1 条创作记忆',
+        '1 个角色的配音设置',
+        '1 条跨集模板关联',
+        '2 个片段的模板标记',
+        '3 个片段的空间声像',
+        '1 段文字的逐词时间',
+        '1 段文字的位置关键帧',
+        '1 个片段的保护',
+        '1 个片段的调色',
+        '1 个片段的声音处理',
+        '2 个片段的关键帧缓动',
+        '1 套默认字幕样式',
+        '2 个片段的编组',
+        '1 个片段的画面变换',
+        '2 个片段的关键帧',
+        '1 段声音的独立轨道',
+        '1 个标题的独立轨道（文字保留为字幕）',
+        '1 个字幕样式',
+      ].sort(),
+    )
+    expect(downgrade(current, 7).lost).toEqual([...lost, '1 处影片素材的原始帧率（保留剪辑和导出帧率）'])
+  })
+
+  it('does not count neutral controls as a loss or flatten a supported dissolve', () => {
+    const old = { ...clip, transition: 'dissolve', transitionFrames: 8 }
+    const retime = { reverse: false, freeze: false, preservePitch: true, phase: 0 }
+    const current = project({ ...base, clips: [{ ...old, effects: [], blend: 'normal', retime }], adjustments: [], effectPresets: [] })
+    expect(downgrade(current, 11)).toEqual({ file: { ...project({ ...base, clips: [old] }), version: 11 }, lost: [] })
+  })
+
+  const board = [{ id: 's1', frames: 24 }]
+  const before = { ...empty, created: 0, board, clips: boardClips(board) }
+  const graded = (fields: object) => ({ clips: [{ ...before.clips[0], ...fields }] })
+  const transition = (kind: string) => graded({ transition: kind, transitionFrames: 6 })
+  it.each([
+    ['push', transition('push'), '个推拉转场'],
+    ['pull', transition('pull'), '个推拉转场'],
+    ['wipe', transition('wipe'), '个转场（改为硬切）'],
+    ['zoom', transition('zoom'), '个转场（改为硬切）'],
+    ['blur', transition('blur'), '个转场（改为硬切）'],
+    ['flash', transition('flash'), '个转场（改为硬切）'],
+    ['match', transition('match'), '个转场（改为硬切）'],
+    ['grade', graded({ grade }), '个片段的调色'],
+    ['spatial key', graded({ spatial }), '个片段的空间声像'],
+    ['adjustment', { adjustments: [adjustment] }, '个调整图层'],
+    ['marker', { chapters: [marker] }, '个标记'],
+  ] as const)('does not resume following the storyboard when the only edit lost is a %s', (_, edit, loss) => {
+    const { file, lost } = downgrade(project({ ...before, ...edit }), 11)
+    expect(file).toEqual({ ...project({ ...before, edited: true }), version: 11 })
+    expect(lost).toEqual([`1 ${loss}`])
+  })
+
+  it('keeps overlay-only footage in the bin once, without replacing an existing material or losing the original frame rate', () => {
+    const existing = `material/${output.video.asset}`
+    const card = record(existing, { source, tags: [], collection: '', origin: '导入', created: 1 })
+    const layer = { ...overlay, source: output.video }
+    const current = project({ ...empty, created: 0, overlays: [layer, { ...layer, id: 'second' }] }, { [existing]: card })
+    const { file, lost } = downgrade(current, 11)
+    const { nodes } = file['document'] as ProjectDocument
+    expect(nodes[existing]).toEqual(card)
+    const { film, unreadable } = readFilm(nodes)
+    expect(unreadable).toEqual([])
+    expect(film.episodes.find((episode) => episode.id === 'episode-2')?.cuts[0]).toMatchObject({ edited: true, clips: [] })
+    expect(film.materials.map((m) => m.source)).toEqual([output.video, source])
+    expect(lost).toEqual(['2 个叠加画面片段'])
+  })
+
+  it.each(['wardrobe', 'space', 'anatomy', 'motion', 'flicker', 'story', 'direction', 'gaze'])(
+    'keeps the anchored review but removes its %s finding and the private preferences',
+    (code) => {
+      const key = 'review/episode-2/note'
+      const finding = { code, item: 'c', ignored: true, itemFile: source.asset, referenceFile: asset(8) }
+      const pref = record('preference/a', { kind: 'look', text: '暖色' })
+      const current = project(base, { [key]: record(key, { ...review, finding }), [pref.id]: pref })
+      expect(migrate({ ...current, version: 10 })).toEqual(current)
+      const { file, lost } = downgrade(current, 11)
+      const { nodes } = file['document'] as ProjectDocument
+      expect(nodes[key]).toEqual(record(key, review))
+      expect(nodes[pref.id]).toBeUndefined()
+      expect(readFilm(nodes).film.materials.map((m) => m.source.asset)).toEqual([asset(8)])
+      expect(lost).toEqual(['1 条批注的检查信息', '1 条创作偏好'])
+    },
+  )
+
+  it('keeps exported media, subtitles and compatible warnings, not output settings or new visual checks', () => {
+    const key = 'export/episode-2/movie'
+    const old = { ...output, subtitles: '原文', warnings: [{ code: 'black', message: '黑场' }] }
+    const warnings = [...old.warnings, { code: 'subject-crop', message: '主体裁切' }, { code: 'visual-unchecked', message: '未检查' }]
+    const current = project(base, { [key]: record(key, { ...old, range: { start: 12, end: 36 }, quality: 'high', warnings }) })
+    expect(migrate({ ...current, version: 7 })).toEqual(current)
+    expect(downgrade(current, 11)).toEqual({
+      file: { ...project(base, { [key]: record(key, old) }), version: 11 },
+      lost: ['1 条导出记录的范围或画质设置', '2 条导出画面检查提示'],
+    })
+  })
+})
+
 it('drops only film source frame rates for format 7, leaving the cut, export, picture and plugin rates intact', () => {
   const old = { asset: asset(9, 'mp4'), kind: 'video', name: '画面', duration: 4 }
   const video = { ...old, fps: 29.97 }
   const still = { asset: asset(8), kind: 'image', name: '封面' }
+  const { source: _file, inFrame: _start, ...own } = sound
   const records = (source: typeof old, cover: typeof still & { fps?: number }) => ({
     material: { type: 'material', params: { source } },
     entity: { type: 'entity', params: { revisions: [{ references: [source, still] }, { references: [source] }] } },
-    cut: {
-      type: 'cut',
-      params: { fps: 24, clips: [{ source }, { shotId: 's' }], sounds: [{ source }, { start: ['s', 0, 'picture', 'own'] }] },
-    },
-    export: { type: 'export', params: { fps: 30, video: source, stills: [cover, still, still] } },
+    [cutKey]: record(cutKey, {
+      ...base,
+      clips: [{ ...clip, source }, ...boardClips([{ id: 'shot', frames: 24 }])],
+      sounds: [
+        { ...sound, source },
+        { ...own, id: 'own', start: ['shot', 0, 'picture', 'own'] },
+      ],
+    }),
+    'export/e/x': record('export/e/x', { ...output, fps: 30, video: source, stills: [cover, still, still] }),
     picture: { type: IMAGE, params: { recipe, results: [video] } },
     plugin: { type: 'acme.example/picture', params: { source: video } },
   })
@@ -328,7 +620,9 @@ it('takes away every record of a film on the way to format 5, saying how many of
     ...['cut/episode-1/cut-1', 'shot/episode-1/s1', 'review/episode-1/r1', 'export/episode-1/x1'],
     ...['suggestion/episode-1/g1', 'story-request/episode-1', 'entity/lin', 'material/pier'],
   ]
-  const film = Object.fromEntries(ids.map((id) => [id, { id, type: id.split('/')[0], position: { x: 0, y: 0 }, params: {} }]))
+  const { fps: _fps, ...video } = output.video
+  const params: Record<string, object> = { cut: base, review, export: { ...output, video } }
+  const film = Object.fromEntries(ids.map((id) => [id, record(id, params[id.split('/')[0]!] ?? {})]))
   const { nodes, edges } = plain['document'] as ProjectDocument
   const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, ...film }, edges } }, 5)
   expect(file['document']).toEqual({ nodes, edges })

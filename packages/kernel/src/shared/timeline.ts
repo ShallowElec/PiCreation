@@ -2,12 +2,29 @@
  * A cut and what is in it. As it is stored, a clip of a shot says nothing of what it plays (`StoredCut`); `followCut.ts`
  * works that out, and everything that plays, draws, edits or exports takes the cut it gives (`Cut`).
  */
+import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { mediaAssetSchema, mediaKinds } from './media'
+import { gradeSchema, masterSchema, neutralGrade } from './finish'
+import { adjustmentSchema, animationSchema, blendSchema, effectsSchema, presetSchema, retimeSchema, transitionSchema } from './effects'
+import { identity, keyframesSchema, sliceKeys, textStyleSchema, transformSchema, withoutChannels } from './motion'
+import {
+  chapterSchema,
+  memorySchema,
+  positionsSchema,
+  spatialSchema,
+  templateLinkSchema,
+  templateSchema,
+  timingsSchema,
+  voiceRoleSchema,
+} from './productionFields'
+import { rateAt, sliceRetime, sourceStart, travel, untravel } from './retime'
+import { scaleCaption, sliceCaption, sliceSpatial } from './filmClocks'
 
 const id = z.string().min(1).max(256)
 const frame = z.int().min(0).max(10_000_000)
 const length = frame.positive()
+const lane = z.int().min(1).max(999)
 /** Frames to either side of something. */
 const offset = z.int().min(-10_000_000).max(10_000_000)
 const gain = z.number().min(0).max(4)
@@ -75,12 +92,31 @@ export const clipSchema = z.strictObject({
   zoom: z.number().min(1).max(4).optional(),
   panX: z.number().min(-1).max(1).optional(),
   panY: z.number().min(-1).max(1).optional(),
-  transition: z.enum(['cut', 'fade', 'dissolve']),
+  transform: transformSchema.optional(),
+  keyframes: keyframesSchema.optional(),
+  grade: gradeSchema.optional(),
+  effects: effectsSchema.optional(),
+  blend: blendSchema.optional(),
+  spatial: spatialSchema.optional(),
+  template: templateSchema.optional(),
+  retime: retimeSchema.optional(),
+  master: masterSchema.optional(),
+  protected: z.literal(true).optional(),
+  group: id.optional(),
+  transition: transitionSchema,
   transitionFrames: frame,
   volume: gain,
   excluded: z.boolean().optional(),
 })
 export type FilmClip = z.infer<typeof clipSchema>
+
+/** A second picture has an absolute place and a fixed source, independent of the storyboard. */
+const overlaySchema = clipSchema.omit({ shotId: true, follows: true }).extend({
+  start: frame,
+  lane,
+  source: sourceSchema.refine(({ kind }) => kind !== 'audio', '叠加画面需要图片或视频'),
+})
+export type Overlay = z.infer<typeof overlaySchema>
 
 /**
  * A clip as its cut's record holds it. One of a shot has the shot's name, and without a `source` it follows the shot: what
@@ -97,6 +133,10 @@ const soundSchema = z.strictObject({
   /** Whether its end keeps its distance from where its clip ends, and not to the picture it ends over. */
   cutEnd: z.literal(true).optional(),
   track: z.enum(audioTracks),
+  lane: lane.optional(),
+  group: id.optional(),
+  keyframes: keyframesSchema.optional(),
+  master: masterSchema.optional(),
   /**
    * What it plays, from which frame of that and how fast, 1 when it does not say. A clip's own sound has none of the three:
    * it plays its clip's file in step with the picture. An in-point before the file only means that less is heard.
@@ -104,6 +144,9 @@ const soundSchema = z.strictObject({
   source: sourceSchema.optional(),
   inFrame: offset.optional(),
   speed: speed.optional(),
+  retime: retimeSchema.optional(),
+  spatial: spatialSchema.optional(),
+  template: templateSchema.optional(),
   volume: gain,
   fadeIn: frame,
   fadeOut: frame,
@@ -121,6 +164,14 @@ const captionSchema = z.strictObject({
   trail: offset.optional(),
   text: z.string(),
   soundId: id.optional(),
+  /** A numbered lane is a title, not a dialogue cue. */
+  lane: lane.optional(),
+  style: textStyleSchema.optional(),
+  animation: animationSchema.optional(),
+  timings: timingsSchema.optional(),
+  positions: positionsSchema.optional(),
+  template: templateSchema.optional(),
+  group: id.optional(),
   /** Whether a person has yet to check it. One of whose words a part is not heard is to be checked as well (`laidOut`). */
   review: z.boolean().optional(),
 })
@@ -145,8 +196,37 @@ const cutFields = {
    * again. Any other edit shows in what the cut holds.
    */
   edited: z.literal(true).optional(),
+  overlays: z.array(overlaySchema).optional(),
+  chapters: z
+    .array(chapterSchema)
+    .max(10000)
+    .refine((items) => new Set(items.map((item) => item.id)).size === items.length, '章节或标记 ID 重复')
+    .optional(),
+  cast: z
+    .array(voiceRoleSchema)
+    .max(256)
+    .refine((items) => new Set(items.map((item) => item.speaker)).size === items.length, '同一角色不能重复指定音色')
+    .optional(),
+  direction: z.string().max(4000).optional(),
+  memory: z
+    .array(memorySchema)
+    .max(128)
+    .refine((items) => new Set(items.map((item) => item.key)).size === items.length, '创作记忆重名')
+    .optional(),
+  templateLinks: z.array(templateLinkSchema).max(256).optional(),
+  adjustments: z
+    .array(adjustmentSchema)
+    .max(32)
+    .refine((layers) => new Set(layers.map((layer) => layer.id)).size === layers.length, '调整图层重复')
+    .optional(),
+  effectPresets: z
+    .array(presetSchema)
+    .max(64)
+    .refine((presets) => new Set(presets.map((preset) => preset.name)).size === presets.length, '效果预设重名')
+    .optional(),
   sounds: z.array(soundSchema),
   captions: z.array(captionSchema),
+  captionStyle: textStyleSchema.optional(),
   locked: z.array(trackSchema),
   muted: z.array(trackSchema),
   solo: z.array(trackSchema),
@@ -156,11 +236,11 @@ const cutFields = {
   captionSize: z.number().min(1).max(15).optional(),
   captionHeight: z.number().min(0).max(90).optional(),
 }
-type Items = z.infer<z.ZodObject<Pick<typeof cutFields, 'sounds' | 'captions'>>> & { clips: { id: string }[] }
+type Items = z.infer<z.ZodObject<Pick<typeof cutFields, 'overlays' | 'sounds' | 'captions'>>> & { clips: { id: string }[] }
 const checked = <T extends z.ZodType<Items>>(cut: T): T =>
   cut
-    .refine(({ clips, sounds, captions }) => {
-      const ids = [...clips, ...sounds, ...captions].map((item) => item.id)
+    .refine(({ clips, overlays = [], sounds, captions }) => {
+      const ids = [...clips, ...overlays, ...sounds, ...captions].map((item) => item.id)
       return new Set(ids).size === ids.length
     }, '时间线片段重复')
     .refine(({ clips, sounds, captions }) => {
@@ -172,9 +252,9 @@ const checked = <T extends z.ZodType<Items>>(cut: T): T =>
     }, '找不到所在片段')
     .refine(
       ({ sounds }) =>
-        sounds.every(({ source, inFrame, start, frames }) => {
+        sounds.every(({ source, inFrame, start, frames, retime }) => {
           const [, , keeps, own] = tied(start) ?? []
-          return own ? !source : source && inFrame !== undefined && (keeps || frames > 0)
+          return own ? !source && !retime : source && !retime?.freeze && inFrame !== undefined && (keeps || frames > 0)
         }),
       '声音缺少素材',
     )
@@ -188,6 +268,16 @@ const storedCut = z.strictObject({ id, ...storedFields })
 /** A cut as the project holds it. The compiler lets nobody play one, nor store one that was worked out. */
 export type StoredCut = Omit<z.infer<typeof storedCut>, 'clips'> & { clips: StoredClip[] }
 export const storedCutSchema: z.ZodType<StoredCut, StoredCut> = checked(storedCut)
+
+/** Media the edit can bring back, even on tracks that are muted or excluded at present. */
+export function cutSources({ clips, overlays, sounds }: Cut | StoredCut): FilmSource[] {
+  const sources: FilmSource[] = []
+  for (const items of [clips, overlays, sounds]) {
+    if (items) for (const { source } of items) if (source) sources.push(source)
+  }
+  return sources
+}
+
 /** What a cut's record holds: its id is the record's own, and `created` keeps its place among the episode's cuts. */
 export const cutRecordSchema = checked(z.strictObject({ ...storedFields, created: z.int().nonnegative() }))
 export type CutRecord = Omit<StoredCut, 'id'> & { created: number }
@@ -247,11 +337,12 @@ export interface SourceWindow {
   inFrame: number
   frames: number
   speed?: number
+  retime?: FilmClip['retime']
 }
 
 /** How far into its file a clip or a sound goes. */
-export function sourceEnd({ inFrame, frames, speed = 1 }: SourceWindow): number {
-  return inFrame + frames * speed
+export function sourceEnd(item: SourceWindow): number {
+  return sourceStart(item) + (item.retime?.freeze ? 1 : travel(item, item.frames))
 }
 
 /** How many frames at `fps` a file has, give or take a sample. A still never ends. */
@@ -259,12 +350,18 @@ const framesIn = (source: FilmSource | undefined, fps: number) =>
   source?.duration === undefined || source.kind === 'image' ? Infinity : (source.duration + 1 / 48_000) * fps
 
 /** For how many frames of the cut its file goes on from the in-point. */
-export function framesLeft({ source, inFrame, speed = 1 }: Omit<SourceWindow, 'frames'>, fps: number): number {
-  return Math.floor((framesIn(source, fps) - inFrame) / speed)
+export function framesLeft(item: Omit<SourceWindow, 'frames'>, fps: number): number {
+  const remaining = framesIn(item.source, fps) - sourceStart(item)
+  if (item.retime?.freeze) return remaining > fps / 48_000 ? Infinity : 0
+  return Math.floor(untravel(item, remaining) + 1e-7)
 }
 
-/** How many frames of it have nothing to play, as its file ends before: a clip holds its last picture for as long. */
+/** A reversed ramp is missing frames from its leading edge, which can have a different speed from its tail. */
 export function shortBy(item: SourceWindow, fps: number): number {
+  if (item.retime?.reverse && item.retime.curve) {
+    const excess = sourceEnd(item) - framesIn(item.source, fps)
+    return excess > 0 ? Math.min(item.frames, Math.ceil(untravel(item, excess) - 1e-7)) : 0
+  }
   return Math.max(0, item.frames - Math.max(0, framesLeft(item, fps)))
 }
 
@@ -279,6 +376,7 @@ export function unplayed(cut: Cut): Map<string, number> {
   for (const clip of cut.clips) {
     const { shotId, source, frames } = clip
     if (clip.excluded || shotId === undefined || frames !== taken.get(shotId) || source?.kind !== 'video' || !source.duration) continue
+    if (clip.retime?.freeze) continue
     const left = framesLeft(clip, cut.fps) - frames
     if (left * 10 > cut.fps) lost.set(clip.id, left)
   }
@@ -303,13 +401,15 @@ export function inPointAfter({ inFrame, speed = 1 }: Pick<SourceWindow, 'inFrame
  * trimmed. When the file is too short for the clip from there on, it begins as much sooner as it can.
  */
 export function inPointIn(
-  clip: Pick<FilmClip, 'trims' | 'from' | 'frames' | 'speed'>,
+  clip: Pick<FilmClip, 'trims' | 'from' | 'frames' | 'speed' | 'retime'>,
   source: FilmSource | undefined,
   fps: number,
 ): number {
   if (source?.kind !== 'video') return 0
   const asked = clip.trims?.[source.asset] ?? clip.from ?? 0
-  return Math.max(0, Math.min(asked, Math.floor(framesIn(source, fps) - clip.frames * clip.speed)))
+  const limit = framesIn(source, fps) - (clip.retime?.phase ?? 0)
+  const last = clip.retime?.freeze ? Math.ceil(limit - fps / 48_000) - 1 : Math.floor(limit - travel(clip, clip.frames))
+  return Math.max(0, Math.min(asked, last))
 }
 
 /** The in-points of `clip`, a shot's, in the versions it was trimmed in, that of the one it plays among them. */
@@ -358,11 +458,12 @@ export const detached = (cut: Pick<Cut, 'sounds'>) =>
 export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>) {
   const clips = new Map<string, PlayedClip>()
   const sounds = new Map<string, Laid<SoundClip, PlayedSound, DrawnSound>>()
-  const captions = new Map<string, Laid<Caption, PlayedCaption>>()
+  // Offset is counted from the original display start, including lead, not the first spoken word.
+  const captions = new Map<string, Laid<Caption, PlayedCaption> & { offset: number }>()
   const silent = detached(cut)
   let end = 0
   for (const clip of cut.clips) {
-    clips.set(clip.id, { ...clip, volume: silent.has(clip.id) ? 0 : clip.volume, start: end })
+    clips.set(clip.id, { ...(silent.has(clip.id) || clip.retime?.freeze ? silentClip(clip) : clip), start: end })
     if (!clip.excluded) end += clip.frames
   }
   /** The frame a place asks for, and whether what is there is left out. None on a sound of which nothing is left. */
@@ -385,16 +486,29 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     const [id, after = 0, keeps] = tied(item.start) ?? []
     const clip = id === undefined ? undefined : clips.get(id)
     // What has no file is the clip's own sound, which plays the clip's in step with the picture.
-    const { inFrame = 0, speed = 1, source: file } = item.source || !clip ? item : clip
+    const owner = item.source || !clip ? item : clip
+    const { inFrame = 0, speed = 1, source: file, retime } = owner
     const source = item.source || file?.kind === 'video' ? file : undefined
     const begun = item.source || !clip ? 0 : start - clip.start
-    // Nothing is heard before the cut begins, or before the file does. What keeps to the picture waits for it.
-    const first = Math.max(0, -start, keeps === 'picture' ? -after : 0, Math.ceil((-inFrame - 1e-6) / speed) - begun)
-    const from = { source, inFrame: inPointAfter({ inFrame, speed }, begun + first), speed }
-    const frames = Math.min(item.frames - first, framesLeft(from, cut.fps))
+    // J/L cuts can cross either end of the file. In reverse the upper file boundary constrains the *start*.
+    const clock = { inFrame, speed, retime, frames: owner.frames }
+    const origin = retime?.reverse ? sourceEnd(clock) : sourceStart(clock)
+    const limit = framesIn(source, cut.fps)
+    const before = retime?.reverse ? origin - limit : -origin
+    const afterFile = retime?.reverse ? origin : limit - origin
+    const first = Math.max(0, -start, keeps === 'picture' ? -after : 0, Math.ceil(untravel(clock, before) - 1e-6) - begun)
+    const available = retime
+      ? retime.freeze
+        ? Infinity
+        : Math.floor(untravel(clock, afterFile) + 1e-7) - begun - first
+      : framesLeft({ source, inFrame: inPointAfter(clock, begun + first), speed }, cut.fps)
+    const frames = Math.min(item.frames - first, available)
     if (frames < 1 || (clip && keeps !== 'apart' && after >= clip.frames)) continue
-    const drawn = { ...sound, ...from, start: start + first, frames }
-    sounds.set(item.id, { item, start, drawn, played: source && !out ? { ...drawn, source } : undefined })
+    const drawn = { ...sound, ...sliceRetime(clock, begun + first, frames), source, speed, start: start + first, frames }
+    if (first && sound.keyframes) drawn.keyframes = sliceKeys(sound.keyframes, first, frames)
+    if (first && sound.master?.duck) drawn.master = { ...sound.master, duck: sliceKeys(sound.master.duck, first, frames) }
+    if (sound.spatial?.keys?.length && (first || frames < item.frames)) drawn.spatial = sliceSpatial(sound.spatial, first, frames)
+    sounds.set(item.id, { item, start, drawn, played: source && !out && !retime?.freeze ? { ...drawn, source } : undefined })
   }
   /** Display padding can hide a missing word, but cannot restore it for review. */
   interface Part {
@@ -419,6 +533,9 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     const less = to - from < item.frames
     if ((less && to === from) || start + frames <= 0) continue
     const drawn: PlayedCaption = { ...caption, start: Math.max(0, start), frames: frames + Math.min(0, start) }
+    const offset = drawn.start - (place.start - lead)
+    if ((less || offset) && (caption.positions?.length || caption.timings?.length))
+      Object.assign(drawn, sliceCaption(caption, offset, drawn.frames))
     const out = place.out || (item.soundId !== undefined && !sounds.get(item.soundId)?.played)
     // A split can leave a cue spanning more than one sound. Its part of the original words is the visible interval
     // inside the phrase, independent of which sound holds it or whether caption sync is on.
@@ -439,7 +556,7 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
         missingEnd: to < place.start + item.frames,
       })
     }
-    captions.set(item.id, { item, start, drawn, played: out ? undefined : drawn })
+    captions.set(item.id, { item, start, offset, drawn, played: out ? undefined : drawn })
   }
   let continues: Map<string, string> | undefined
   if (parts.some((p) => p.missingStart || p.missingEnd || p.first > 0 || p.last < p.of)) {
@@ -449,11 +566,14 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
       const { item } = sounds.get(sound.id)!
       const own = !item.source && tied(item.start)
       const source = own ? clips.get(own[0])! : sound
-      return inPointAfter(source, frame - source.start)
+      const local = frame - source.start
+      if (!source.retime) return inPointAfter(source, local)
+      // Negate reverse source positions so both phrase windows increase in playback order.
+      return (source.retime.reverse ? -sourceEnd(source) : sourceStart(source)) + travel(source, local)
     }
     for (const part of parts) {
       const { drawn, voice, first, last, of } = part
-      if (!voice || !of) continue
+      if (!voice || !of || drawn.lane) continue
       if (last < of || endOf(voice) === endOf(drawn)) {
         const key = `${endOf(drawn)} ${drawn.text}`
         const group = open.get(key)
@@ -468,16 +588,18 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
       let intact = false
       for (const [i, other] of previous.entries()) {
         const sound = other.voice!
-        if (sound.track !== voice.track || sound.source.asset !== voice.source.asset) continue
+        if (sound.track !== voice.track || sound.lane !== voice.lane || sound.source.asset !== voice.source.asset) continue
         if (!first && other.last === other.of) continue
+        if (!!sound.retime?.reverse !== !!voice.retime?.reverse || !compatible(other.drawn, drawn)) continue
         const meets = Math.abs(other.last * of - first * other.of) <= Math.max(other.of, of)
         const distance = Math.abs(position(sound, drawn.start) - at)
-        const complementary = first > 0 && other.last < other.of && meets && distance <= Math.ceil(sound.speed / 2)
+        const leftRate = Math.abs(rateAt(sound, drawn.start - sound.start))
+        const complementary = first > 0 && other.last < other.of && meets && distance <= Math.ceil(leftRate / 2)
         if (!complementary) {
           // Retiming can round away a hidden end. Compare both ends of the original phrase across an actual sound cut.
           // Each end can round by half a frame at its own speed. An earlier speed is unknown once restored.
           if (!sounds.get(sound.id)!.item.cutEnd || voice.start !== drawn.start || endOf(sound) !== drawn.start) continue
-          const tolerance = Math.ceil(Math.max(maxSpeed, sound.speed + voice.speed) / 2)
+          const tolerance = Math.ceil(Math.max(maxSpeed, leftRate + Math.abs(rateAt(voice, 0))) / 2)
           if (distance > tolerance) continue
           const leftStart = position(sound, other.origin)
           const rightStart = position(voice, part.origin)
@@ -510,13 +632,51 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
   return { clips, sounds, captions, continues }
 }
 
+/** A gain key would otherwise unmute the original sound while its detached copy plays. */
+export function silentClip<T extends Pick<FilmClip, 'volume' | 'keyframes'>>(clip: T): T {
+  if (!clip.keyframes?.some((key) => key.volume !== undefined)) return { ...clip, volume: 0 }
+  const kept = clip.keyframes.flatMap((key) => withoutChannels(key, ['volume']) ?? [])
+  const picture = { ...clip, volume: 0 }
+  if (kept.length) picture.keyframes = kept
+  else delete picture.keyframes
+  return picture
+}
+
 /** The sounds that belong to a clip that is seen. They are heard while its media is a video, and that has a sound. */
 export function ownSounds(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>): DrawnSound[] {
   const { clips, sounds } = laidOut(cut)
   return [...sounds.values()].flatMap(({ item, drawn }) => {
     const clip = item.source ? undefined : clips.get(tied(item.start)?.[0] ?? '')
-    return clip?.source && !clip.excluded ? drawn : []
+    return clip?.source && !clip.excluded && !clip.retime?.freeze ? drawn : []
   })
+}
+
+/** A single-track player must not present an incomplete composition as the programme. */
+export function needsMultitrack(cut: PlayedCut, mode: 'monitor' | 'export' | 'noCaptions') {
+  const styled = (style: PlayedCaption['style']) => style && Object.keys(style).length
+  const edited = ({ keyframes, master, spatial, retime }: PlayedClip | PlayedSound) =>
+    keyframes?.length ||
+    (master && (master.gain !== 1 || master.denoise || master.enhance || master.duck?.length)) ||
+    (spatial && (spatial.pan || spatial.distance || spatial.keys?.length)) ||
+    (mode !== 'monitor' && retime && (retime.reverse || retime.freeze || retime.curve || retime.preservePitch === false))
+  return (
+    !!cut.overlays?.length ||
+    cut.adjustments?.some((layer) => !layer.disabled && layer.effects.some((effect) => !effect.disabled)) ||
+    cut.clips.some(
+      (clip) =>
+        edited(clip) ||
+        (clip.transform && !equal(clip.transform, identity)) ||
+        (clip.grade && !equal(clip.grade, neutralGrade)) ||
+        clip.effects?.some((effect) => !effect.disabled) ||
+        (clip.blend && clip.blend !== 'normal') ||
+        (clip.transition !== 'cut' && clip.transition !== 'fade' && clip.transition !== 'dissolve'),
+    ) ||
+    cut.sounds.some((sound) => edited(sound) && audible(cut, sound.track)) ||
+    cut.captions.some(
+      ({ lane, style, animation, timings, positions }) =>
+        lane || (mode !== 'noCaptions' && (styled(cut.captionStyle) || styled(style) || animation || timings?.length || positions?.length)),
+    )
+  )
 }
 
 /** `cut` as it is played. The monitor, the check and the export all start from this. */
@@ -527,30 +687,71 @@ export function playedCut(cut: Cut): PlayedCut {
     ...rest,
     ...(continues && { continues }),
     clips: [...clips.values()].filter((clip) => !clip.excluded),
+    ...(cut.overlays && {
+      overlays: cut.overlays
+        .flatMap((clip) => (clip.excluded ? [] : clip.retime?.freeze ? silentClip(clip) : clip))
+        .sort((a, b) => a.lane - b.lane),
+    }),
     sounds: [...sounds.values()].flatMap(({ played }) => played ?? []),
     captions: [...captions.values()].flatMap(({ played }) => played ?? []),
   }
 }
 
+/** A gap after the main picture plays against black. Muting a track does not move the end of the edit. */
+export function filmLength(cut: PlayedCut): number {
+  let end = cut.clips.length ? endOf(cut.clips.at(-1)!) : 0
+  for (const track of [cut.overlays, cut.sounds, cut.captions]) {
+    if (track) for (const item of track) end = Math.max(end, endOf(item))
+  }
+  return end
+}
+
+/** Repeated or reordered words cannot share one ordered list of text offsets. */
+function compatible(line: PlayedCaption, next: PlayedCaption): boolean {
+  if (endOf(line) !== next.start || line.text !== next.text || !equal(line.style, next.style)) return false
+  if (!!line.timings !== !!next.timings || !!line.positions !== !!next.positions) return false
+  if ((line.positions?.length ?? 0) + (next.positions?.length ?? 0) > 128) return false
+  const last = line.timings?.at(-1)
+  const first = next.timings?.[0]
+  return (
+    !last ||
+    !first ||
+    last.to <= first.from ||
+    (last.from === first.from && last.to === first.to && last.end === line.frames && !first.start)
+  )
+}
+
 /** The captions of a cut as a caption file has them. The two halves of one that was split with its sound are read as one. */
 export function captionLines(cut: Pick<PlayedCut, 'captions' | 'continues'>, mode: 'export' | 'legacy' = 'export'): PlayedCaption[] {
   const lines: PlayedCaption[] = []
-  let tails: Map<PlayedCaption, PlayedCaption> | undefined
+  const tails = cut.continues && new Map<PlayedCaption, PlayedCaption>()
   for (const caption of cut.captions) {
-    if (caption.frames <= 0 || !caption.text.trim()) continue
+    if (caption.lane || caption.frames <= 0 || !caption.text.trim()) continue
     const previous = cut.continues?.get(caption.id)
     const before =
       (mode === 'legacy' || caption.soundId !== undefined) &&
       lines.findLast((line) => {
-        if (endOf(line) !== caption.start || line.text !== caption.text) return false
         const last = tails?.get(line) ?? line
-        return mode === 'legacy' || last.soundId === caption.soundId || last.id === previous
+        return (mode === 'legacy' || last.soundId === caption.soundId || last.id === previous) && compatible(line, caption)
       })
-    if (before) {
-      before.frames += caption.frames
-      tails ??= new Map()
-      tails.set(before, caption)
-    } else lines.push({ ...caption })
+    if (!before) {
+      lines.push({ ...caption })
+      continue
+    }
+    tails?.set(before, caption)
+    if (caption.timings) {
+      const timings = [...(before.timings ?? [])]
+      for (const word of caption.timings) {
+        const previous = timings.at(-1)
+        if (previous && previous.from === word.from && previous.to === word.to && previous.end === before.frames && !word.start)
+          timings[timings.length - 1] = { ...previous, end: before.frames + word.end }
+        else timings.push({ ...word, start: before.frames + word.start, end: before.frames + word.end })
+      }
+      before.timings = timings
+    }
+    if (caption.positions?.length)
+      before.positions = [...(before.positions ?? []), ...caption.positions.map((key) => ({ ...key, frame: before.frames + key.frame }))]
+    before.frames += caption.frames
   }
   return lines
 }
@@ -597,6 +798,13 @@ export function settled(cut: Cut): Cut {
             const lead = first - start
             const trail = start + frames - last
             const words: CutPlace = [sound.item.id, item.start - sound.start]
+            // Free cues use the visible clock. Put their keys back on the full phrase before the sound clips them again.
+            const skip = first - item.start
+            if (skip && (caption.timings?.length || caption.positions?.length))
+              Object.assign(
+                caption,
+                scaleCaption(caption, frames + skip, (n) => n + skip),
+              )
             return { ...caption, start: words, frames: item.frames, ...(lead && { lead }), ...(trail && { trail }) }
           }
         }
@@ -609,7 +817,7 @@ export function settled(cut: Cut): Cut {
           }
         }
       }
-      if (!sound) return { ...caption, start: over(start, 'captions'), frames }
+      if (!sound) return { ...caption, start: caption.lane ? start : over(start, 'captions'), frames }
       // Its words are what of it is over the sound.
       const [from, to] = [within(start, sound.drawn), within(start + frames, sound.drawn)]
       const [lead, trail] = [from - start, start + frames - to]
@@ -628,7 +836,7 @@ export function fadeFrames(clip: FilmClip | undefined, previous?: FilmClip): num
 
 /** How long a transition `clip` is given begins with, half a second where it and the clip before it have as much. */
 export function firstTransition(transition: FilmClip['transition'], clip: FilmClip, fps: number, previous?: FilmClip): number {
-  if (transition === 'cut') return 0
+  if (transition === 'cut' || transition === 'match') return 0
   const transitionFrames = Math.max(1, Math.round(fps / 2))
   return transition === 'fade'
     ? fadeFrames({ ...clip, transition, transitionFrames }, previous)

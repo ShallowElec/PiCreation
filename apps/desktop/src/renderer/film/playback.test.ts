@@ -67,6 +67,25 @@ it('keeps picture length while dissolving the next clip over the previous clip f
   expect(visualSource(layers[0]!, 54, 24)).toEqual({ time: 106 / 24, held: true })
 })
 
+it.each([0, 24, 120])('holds a freeze at its in-point at frame %i without playing its detached sound', (frame) => {
+  const value = stored()
+  value.clips[0] = { ...value.clips[0]!, frames: 240, retime: { freeze: true } }
+  value.sounds = [{ id: 'own', start: ['first', 0, 'cut', 'own'], frames: 240, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 }]
+  const timeline = playedCut(value)
+  expect(visualSource(activeVisuals(timeline, frame)[0]!, frame, 24)).toEqual({ time: 0.5, held: true })
+  expect(activeSounds(timeline, frame)).toEqual([])
+})
+
+it('holds a short reversed video at the start of the clip, not the end', () => {
+  const timeline = cut()
+  const clip = timeline.clips[0]!
+  clip.retime = { reverse: true }
+  clip.source!.duration = 2
+  const layer = activeVisuals(timeline, 0)[0]!
+  expect(visualSource(layer, 0, 24)).toEqual({ time: 47 / 24, held: true })
+  expect(visualSource(layer, 47, 24)).toEqual({ time: 0.5, held: false })
+})
+
 it('uses the configured dip-to-black length at the first and later cuts', () => {
   const timeline = cut()
   timeline.clips[0] = { ...timeline.clips[0]!, transition: 'fade', transitionFrames: 12 }
@@ -85,6 +104,18 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
   expect(activeCaptions(timeline, 24)).toEqual(['潮水正在上涨'])
   expect(activeCaptions({ ...timeline, muted: ['captions'] }, 24)).toEqual([])
   expect(activeCaptions({ ...timeline, solo: ['dialogue'] }, 24)).toEqual(activeCaptions(timeline, 24))
+})
+
+it.each([
+  { phase: 0, at: 1 },
+  { phase: 0.5, at: 0 },
+])('keeps the picture and its detached audio in sync at half speed with a $phase-frame phase', ({ phase, at }) => {
+  const value = stored()
+  value.clips[0] = { ...value.clips[0]!, inFrame: 6, speed: 0.5, ...(phase && { retime: { phase } }) }
+  value.sounds = [{ id: 'voice', start: ['first', at, 'cut', 'own'], frames: 24, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 }]
+  const timeline = playedCut(value)
+  expect(visualSource(activeVisuals(timeline, at)[0]!, at, 24).time).toBe(6.5 / 24)
+  expect(soundSourceTime(timeline.sounds[0]!, at, 24)).toBe(6.5 / 24)
 })
 
 it('keeps cut duration free of excluded clips and clamps browser gain without changing export gain', () => {

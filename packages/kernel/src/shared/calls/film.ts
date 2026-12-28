@@ -6,11 +6,20 @@ import { MEDIA_ID } from '../mediaId'
 import type { StudioMedia } from '../studio'
 
 const job = z.string().min(1).max(128)
-const saved = z.strictObject({
+export const saved = z.strictObject({
   documentId: z.string().min(1),
   episodeId: z.string().min(1),
   /** As it is stored, so that it is the one the caller sees; what its clips play is worked out from the document. */
   cut: storedCutSchema,
+})
+const side = z.int().min(16).max(7680).multipleOf(2)
+export const outputOptions = z.strictObject({
+  range: z
+    .strictObject({ start: z.int().nonnegative(), end: z.int().positive() })
+    .refine(({ start, end }) => start < end, '出点必须晚于入点')
+    .optional(),
+  size: z.strictObject({ width: side, height: side }).optional(),
+  quality: z.enum(['draft', 'standard', 'high']).optional(),
 })
 const output = saved.extend({
   format: z.enum(['mp4', 'webm']),
