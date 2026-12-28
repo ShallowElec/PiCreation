@@ -101,6 +101,10 @@ it.each([
   ['search materials', 'materials', 'queryMaterials'],
   ['project results', 'materials', 'queryMaterials'],
   ['生成结果', '素材库', 'addMaterials'],
+  ['提示词', '', 'pipeline'],
+  ['批量预览', '', 'pipeline'],
+  ['批量核对提示词', '', 'pipeline'],
+  ['batch preview prompts', '', 'pipeline'],
   ['node.setParams', '画布', 'node.setParams'],
 ])('finds %s in %s', async (words, at, expected) => {
   const { hits } = await find({ words, at })
@@ -124,6 +128,19 @@ it.each([
   const { hits } = await find({ words, at: 'canvas' })
   expect(hits[0]?.id).toBe(id)
 })
+
+it.each(['prompt', 'effective prompt', 'submitted prompt', '生效提示词', '查看提交词'])(
+  'shows how to check %s across pictures separately from the stored words',
+  async (words) => {
+    const { hits } = await find({ words })
+    const preview = hits.find(({ id }) => id === 'pipeline')
+    expect(preview).toMatchObject({ tool: 'read_app', example: ['p1'] })
+    expect(preview?.returns).toContain(
+      'read_app {"reads":[{"id":"pipeline","args":["p1"],"path":"request.prompt"},{"id":"pipeline","args":["p2"],"path":"request.prompt"}]}',
+    )
+    expect(preview?.returns).toMatch(/document.*params\.recipe\.prompt/)
+  },
+)
 
 it.each(['edit prompt', '修改提示词'])('keeps %s on the picture rather than changing a note or snippet', async (words) => {
   const { hits } = await find({ words, at: 'canvas' })

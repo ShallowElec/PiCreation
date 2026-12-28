@@ -65,6 +65,20 @@ export function actions(): ReadonlyMap<string, CatalogueEntry> {
     if (id === 'canvas.arrange') entry.synonyms.push('move frame', 'resize frames', '移动画框', '调整画框大小')
     if (id === 'edge.connectText') entry.synonyms.push('connect prompt snippet', '连接提示词片段')
     if (id === 'image.setRecipe') entry.synonyms.push('prompt', '修改提示词', '编辑提示词')
+    if (id === 'pipeline')
+      entry.synonyms.push(
+        'prompt',
+        'batch preview effective prompts',
+        'check submitted prompt',
+        'read final prompt',
+        'request.prompt',
+        '提示词',
+        '生效提示词',
+        '批量预览提示词',
+        '核对提交词',
+        '实际提交的提示词',
+        '最终提示词',
+      )
     if (source === 'upload') entry.args = upload
     if (id === 'run') entry.args = z.toJSONSchema(run, { io: 'input' })
     if (id === 'libraryCall') entry.note += '。先用 prepare_compute 核对运行位置、硬件和可下载项；只传该引擎实际列出的项目编号。'
@@ -282,6 +296,7 @@ const examples: Readonly<Record<string, unknown>> = {
   'upload.media': { base64: 'AAAAEGZ0eXBpc29tAAAAAA==' },
   batch: { handle: 'example', chunk: 0 },
   document: { path: 'nodes' },
+  pipeline: ['p1'],
   settings: { handle: 'setting.wheel' },
   projectMedia: ['0123456789abcdef'],
   saveCollection: [{ name: 'References' }],
@@ -373,7 +388,11 @@ const outputs: Readonly<Record<string, string>> = {
   'projects.members': 'Sharing permissions for the project.',
   activity: 'Page of project activity, including changes and turns.',
   ownActivity: 'Page of personal activity, including settings before and after.',
-  pipeline: 'What would be submitted to the engine.',
+  pipeline:
+    'Preview the current generation request for a picture with a recipe, before provider-specific changes. ' +
+    'Check effective prompts after applying shot text, connected snippets and settings in one read_app ' +
+    '{"reads":[{"id":"pipeline","args":["p1"],"path":"request.prompt"},{"id":"pipeline","args":["p2"],"path":"request.prompt"}]}. ' +
+    'For the card’s own stored words only: read_app {"reads":[{"id":"document","args":{"handle":"p1"},"path":"params.recipe.prompt"}]}.',
   saveSettings:
     'Saves new image defaults. Use find_models for model ids and runOn for the default backend. Verify with read_app id "settings", path "settings".',
   runOn:
