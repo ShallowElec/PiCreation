@@ -478,6 +478,62 @@ async function editedPage(change: object, inserted = 0, sounds = 0, captions = 0
   return { ...page, follow }
 }
 
+const protectedShot = { name: picture.name, source: picture, inFrame: 0, protected: true }
+
+it.each([
+  ['适配', 'contain'],
+  ['缩放', '150'],
+  ['分辨率', '1280x720'],
+  ['帧率', '48'],
+] as const)('refuses changes to %s over a protected picture without interrupting playback', async (field, value) => {
+  const { shown, execute } = await editedPage(protectedShot)
+  execute.mockClear()
+  await shown.click('灯塔，72 帧')
+  if (field === '分辨率' || field === '帧率') await shown.click('剪辑设置')
+  for (const key of ['ArrowRight', ' ']) await shown.settle(() => press(key))
+  if (field === '缩放') await shown.type(field, value)
+  else await shown.fire('change', field, {}, { value })
+  expect(toast).toHaveBeenCalledWith('镜头「灯塔」已保护，请先解除保护')
+  expect(execute).not.toHaveBeenCalled()
+  expect(shown.said()).toContain('暂停')
+  expect(shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow']).toBe(1)
+})
+
+it('keeps the selected picture when protection refuses a split', async () => {
+  const { shown, store, execute } = await editedPage(protectedShot)
+  await shown.click('灯塔，72 帧')
+  await shown.settle(() => press('ArrowRight'))
+  await shown.click('分割')
+  expect(toast).toHaveBeenCalledOnce()
+  expect(store.state.focusClip).toBe('s1')
+  expect(execute).toHaveBeenCalledOnce()
+})
+
+it('can still lock and unlock the picture track without lifting a shot’s protection', async () => {
+  const { shown, store } = await editedPage(protectedShot)
+  for (const locked of [['picture'], []]) {
+    await shown.click('V1 画面 锁定')
+    const cut = activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!)
+    expect(cut.locked).toEqual(locked)
+    expect(cut.clips[0]).toMatchObject(protectedShot)
+  }
+})
+
+it('discards a field left as another editor protects its picture', async () => {
+  const [store, edited] = [page(), film()]
+  store.set({ workspace: 'edit' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.type('横移', '0.5')
+  await shown.settle(() => {
+    edited.episodes[0]!.cuts[0]!.clips[0]!.protected = true
+    store.set({ doc: documentOf(edited) })
+    openPanel(store, 'right', false)
+  })
+  expect(toast).toHaveBeenCalledWith('剪辑已变更，请重试')
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it.each<[string, ...Parameters<typeof editedPage>]>([
   ['放弃剪辑中的修改，删除 1 段插入的画面、3 段声音和 2 条字幕', { speed: 2 }, 1, 3, 2],
   ['删除 1 条字幕', {}, 0, 0, 1],

@@ -64,11 +64,17 @@ export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
   return [{ ...current, opacity: Math.min(inOpacity, outOpacity), frozen: false }]
 }
 
-/** Where in its file a layer is, in seconds, and whether it stays there: in a dissolve, or past the end of a file too short. */
+/** A short file runs out at the leading edge of a reversed clip, not the trailing edge. */
 export function visualSource({ clip, start, frozen }: ActiveVisual, frame: number, fps: number): { time: number; held: boolean } {
   const local = frozen ? clip.frames - 1 : frame - start
+  if (clip.retime?.reverse) {
+    const source = sourceAt(clip, local)
+    const end = clip.source?.duration
+    if (end !== undefined && source >= end * fps) return { time: Math.max(0, end - 1 / fps), held: true }
+    return { time: source / fps, held: frozen }
+  }
   const last = Math.max(0, framesLeft(clip, fps) - 1)
-  return { time: sourceAt(clip, Math.min(local, last)) / fps, held: frozen || local > last }
+  return { time: sourceAt(clip, Math.min(local, last)) / fps, held: frozen || !!clip.retime?.freeze || local > last }
 }
 
 function fadedVolume(sound: PlayedSound, frame: number): number {

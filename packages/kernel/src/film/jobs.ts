@@ -1,5 +1,5 @@
 /**
- * What the open project does with FFmpeg for its film, one job at a time. The job is the
+ * What the open project does with FFmpeg for its film: an export or a transcription, one at a time. The job is the
  * project's, not the page's that asked for it: every page follows it, also one opened later, and the person who started
  * it may stop it from any page of theirs.
  */
@@ -12,15 +12,7 @@ import { filmUnderWay, type FilmJob } from '../shared/filmExport'
 import { inWords, UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 
-const NAMES: Record<FilmJob['kind'], string> = {
-  export: '导出',
-  transcribe: '转写',
-  finish: '精修',
-  compose: '剪辑分析',
-  cache: '预览缓存',
-  handoff: '工程交付',
-  production: '影片制作',
-}
+const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写' }
 
 /** What a job's work is given: when to stop, and how to tell how far it is, from 0 to 1. */
 export interface FilmWork {
@@ -70,8 +62,8 @@ interface ExportWork {
 export class FilmJobs {
   #job: FilmJob | null = null
   #controller = new AbortController()
-  /** The terminal snapshot, even when a listener starts the next job immediately. */
-  #ended?: Promise<FilmJob>
+  /** Settles once the last job has ended. */
+  #ended: Promise<unknown> = Promise.resolve()
   #closed = false
   readonly #listeners: ((job: FilmJob) => void)[] = []
   /** Only the current job goes to pages. Agents can also wait for, or cancel, a later export by its own id. */
@@ -155,12 +147,6 @@ export class FilmJobs {
     this.#listeners.push(listener)
   }
 
-  /** Waits for this job only, without leaving a listener on the project. */
-  finished(id: string): Promise<FilmJob> {
-    if (!this.#ended || this.#job?.id !== id) throw new KernelError('not-found', '未找到任务')
-    return this.#ended
-  }
-
   /**
    * Starts `work` as the project's job, or has it wait for its `turn` first. `done` settles as the work does, which the
    * job's state tells everyone else.
@@ -179,8 +165,6 @@ export class FilmJobs {
     tracking?.signal.throwIfAborted()
     const controller = (this.#controller = new AbortController())
     const { signal } = controller
-    const ended = Promise.withResolvers<FilmJob>()
-    this.#ended = ended.promise
     let job: FilmJob = { ...about, state: turn ? 'queued' : 'running', progress: 0 }
     const tell = (change: Partial<FilmJob>) => {
       this.#job = job = { ...job, ...change }
@@ -215,14 +199,13 @@ export class FilmJobs {
         throw signal.aborted ? new KernelError('refused', `已取消${NAMES[job.kind]}`) : error
       },
     )
-    const finish = () => ended.resolve(job)
-    void done.then(finish, finish)
+    this.#ended = done.catch(() => undefined)
     if (tracking) {
       const cancel = () => controller.abort()
       if (tracking.signal.aborted) cancel()
       else {
         tracking.signal.addEventListener('abort', cancel, { once: true })
-        void ended.promise.then(() => tracking.signal.removeEventListener('abort', cancel))
+        void this.#ended.then(() => tracking.signal.removeEventListener('abort', cancel))
       }
       tracking.follow?.(done, () => `${job.state} ${job.progress}%`)
     }
@@ -234,11 +217,6 @@ export class FilmJobs {
     const job = this.get(id)
     if (!filmUnderWay(job) || job.by.id !== accountOf(principal)) throw new KernelError('not-found', '未找到任务')
     if (!this.#unqueue(id)) await this.#stop()
-  }
-
-  /** Cache work is disposable. A foreground export waits for its encoders to release the files and hardware. */
-  async yieldCache(): Promise<void> {
-    if (filmUnderWay(this.#job) && this.#job.kind === 'cache') await this.#stop()
   }
 
   /** Stops the job `account` started. */

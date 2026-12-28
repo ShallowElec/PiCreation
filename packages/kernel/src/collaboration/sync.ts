@@ -136,7 +136,7 @@ export class PeerSync {
       if (last?.status === 'pending') {
         const target = doc.items.find((item) => item.key === last?.key)
         await owner.current().written(doc.rev)
-        const applied = target && hash(target.value) === last.after
+        const applied = target && !target.closed && hash(target.value) === last.after
         last = { ...last, status: applied ? 'committed' : 'rejected' }
         await save(this.#vault, key, last)
       }
@@ -200,7 +200,7 @@ export class PeerSync {
         last.after === hash(draft.value)
       ) {
         await save(this.#vault, key)
-      } else if (!target || hash(target.value) !== draft.before || (draft.sent && (!prev || last?.id === draft.sent))) {
+      } else if (!target || target.closed || hash(target.value) !== draft.before || (draft.sent && (!prev || last?.id === draft.sent))) {
         await save(this.#vault, key, { ...draft, conflict: true })
       }
     }
@@ -246,6 +246,7 @@ export class PeerSync {
       doc.document !== edit.document ||
       doc.rev !== edit.rev ||
       !item ||
+      item.closed ||
       editType(item.kind) !== proof.type ||
       hash(item.value) !== edit.before
     ) {
@@ -261,6 +262,7 @@ export class PeerSync {
     if (!doc || this.#keys.permission !== 'edit') throw new Error('仅查看')
     const target = doc.items.find((item) => item.key === key)
     if (!target) throw new Error('内容已删除')
+    if (target.closed) throw new Error(`无法读取${target.name}`)
     const storage = this.#key(doc.project)
     const old = read(this.#vault, storage, local)
     if (old && (old.key !== key || (old.sent && !old.conflict))) throw new Error('请先处理上一项修改')
@@ -280,6 +282,7 @@ export class PeerSync {
     const draft = read(this.#vault, key, local)
     const item = doc.items.find((i) => i.key === draft?.key)
     if (!draft || !item) throw new Error('找不到修改的内容')
+    if (item.closed) throw new Error(`无法读取${item.name}`)
     if ((draft.sent && !draft.conflict) || this.#out.length) throw new Error('正在同步')
     if ((draft.conflict || draft.before !== hash(item.value)) && !overwrite) throw new Error('请先核对项目版本')
     let value = draft.value

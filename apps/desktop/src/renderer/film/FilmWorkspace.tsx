@@ -1,12 +1,14 @@
 import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { changeRate, copyCut, makeSound, uncaptioned } from '@picreation/kernel/shared/assemble'
-import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
+import { changedLock, editCut, lockText, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
+import { protectedChange } from '@picreation/kernel/shared/finish'
 import { boardOf, followAgain, followCut, storedCut, takeShots, whyNotFollow } from '@picreation/kernel/shared/followCut'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
+  cutSchema,
   ownSounds,
   pictureLength,
   sourceSchema,
@@ -126,6 +128,7 @@ function useSilent(cut: Cut, mayAsk: boolean): string[] {
 }
 
 function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
+  const { documentId } = store.state
   const { film, doc } = editor
   const episode = activeEpisode(film)
   const { story } = episode
@@ -184,13 +187,38 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     return editor.change(replaceEpisode(film, next))
   }
   const update = (next: Cut) => {
-    if (readOnly || equal(next, cut)) return
+    if (equal(next, cut)) return true
+    try {
+      if (readOnly || !holds(store.state, 'edit')) throw new Error('仅查看，不能编辑')
+      void editor.changeEpisode((now, current) => {
+        // A number field can commit as it unmounts, after another editor has protected the picture.
+        const live = activeCut(current)
+        if (
+          store.state.documentId !== documentId ||
+          current.id !== episode.id ||
+          next.id !== cut.id ||
+          (now !== doc && !equal(cut, followCut(now, current, live, store.state.backend)))
+        )
+          throw new Error('剪辑已变更，请重试')
+        if (!cutSchema.safeParse(next).success) throw new Error('片段参数无效，请检查位置和时长')
+        const locked = changedLock(cut, next)
+        if (locked) {
+          const name = locked === 'picture' && protectedChange(cut, next)
+          throw new Error(name ? `镜头「${name}」已保护，请先解除保护` : lockText(locked))
+        }
+        return { episode: { ...current, cuts: current.cuts.map((c) => (c === live ? storedCut(next) : c)) } }
+      })
+    } catch (error) {
+      message(error)
+      return false
+    }
+    pause()
     if (next.fps !== cut.fps) setFrame(Math.round((frame * next.fps) / cut.fps))
-    void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? storedCut(next) : c)) })
+    return true
   }
   const edit = (action: EditAction) => {
     try {
-      update(editCut(cut, action))
+      if (!update(editCut(cut, action))) return false
       if (action.type === 'addSound') {
         select(action.sound.id)
         seek(action.sound.start)
@@ -246,7 +274,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     if (readOnly) return
     if (source.kind === 'audio') {
       try {
-        edit({ type: 'addSound', sound: makeSound(cut, randomId(), source, frame) })
+        if (!edit({ type: 'addSound', sound: makeSound(cut, randomId(), source, frame) })) return
       } catch (error) {
         message(error)
         return
@@ -262,7 +290,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         jump(chosenClip.id)
       } else {
         const clip = makePicture(cut.fps, source)
-        update({ ...cut, clips: [...cut.clips, clip] })
+        if (!update({ ...cut, clips: [...cut.clips, clip] })) return
         select(clip.id)
         setFrame(length)
       }
@@ -305,8 +333,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     if (!(await api.filmHasSound(clip.source!.asset, true))) throw new Error('视频没有原声')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
     const next = editCut(cut, { type: 'detachAudio', clip: clip.id, nextId: randomId() })
-    update(next)
-    select(next.sounds.find(({ source, start }) => !source && tied(start)?.[0] === clip.id)!.id)
+    if (update(next)) select(next.sounds.find(({ source, start }) => !source && tied(start)?.[0] === clip.id)!.id)
   }
   const transcribe = async (sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
     if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
@@ -340,7 +367,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     const sound = story.shots.find(({ id }) => id === clip?.clip.shotId)?.sound ?? ''
     const text = clip ? (uncaptioned(sound, played.captions, clip.start, clip.end)[0] ?? '') : ''
     const caption = { id: randomId(), text, start, frames: end - start, ...(!text && { review: true }) }
-    update({ ...cut, captions: [...cut.captions, caption] })
+    if (!update({ ...cut, captions: [...cut.captions, caption] })) return
     select(caption.id)
     show('inspector')
   }
@@ -350,8 +377,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       return
     }
     const nextId = randomId()
-    edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
-    select(nextId, range.clip.shotId)
+    if (edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })) select(nextId, range.clip.shotId)
   }
   const toBoard = () => {
     pause()
@@ -620,6 +646,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                   <label>
                     分辨率
                     <select
+                      aria-label="分辨率"
                       disabled={readOnly}
                       value={cut.width + 'x' + cut.height}
                       onChange={(e) => {

@@ -17,10 +17,6 @@ function rescale<T extends { frame: number }>(keys: T[], frames: number, to: Clo
   return result
 }
 
-export function scaleSpatial(spatial: Spatial, frames: number, to: Clock): Spatial {
-  return spatial.keys?.length ? { ...spatial, keys: rescale(spatial.keys, frames, to) } : spatial
-}
-
 /** Pan and distance have an implicit key at zero. A cut through a move must retain its slope at both ends. */
 export function sliceSpatial(spatial: Spatial, from: number, frames: number): Spatial {
   const keys = spatial.keys

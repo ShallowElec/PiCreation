@@ -122,7 +122,7 @@ it('keeps Web Audio routes mounted across a monitor render', () => {
   expect(gain.disconnect).not.toHaveBeenCalled()
 })
 
-it('plays a sound at its own speed', () => {
+it('plays picture and sound at their own speeds and follows their local ramps', () => {
   const node = { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 0 } }
   const routed = vi.fn((_media: HTMLMediaElement) => node)
   class Context {
@@ -134,10 +134,23 @@ it('plays a sound at its own speed', () => {
   vi.stubGlobal('AudioContext', Context)
   const edit = cut()
   edit.sounds[0]!.speed = 0.5
-  mount(<Monitor cut={edit} frame={12} playing onSeek={vi.fn()} onPause={vi.fn()} />)
+  const props = { cut: edit, playing: true, onSeek: vi.fn(), onPause: vi.fn() }
+  const page = mount(<Monitor {...props} frame={12} />)
   expect(routed.mock.calls.map(([media]) => [media.tagName, media.playbackRate])).toEqual([
     ['VIDEO', 1],
     ['AUDIO', 0.5],
+  ])
+  const curve = [
+    { frame: 0, speed: 1 },
+    { frame: 24, speed: 3 },
+  ]
+  edit.clips[0]!.retime = { curve, preservePitch: false }
+  edit.sounds[0]!.start = 6
+  edit.sounds[0]!.retime = { curve }
+  page.show(<Monitor {...props} frame={18} />)
+  expect(routed.mock.calls.map(([media]) => [media.playbackRate, media.preservesPitch])).toEqual([
+    [2.5, false],
+    [2, true],
   ])
 })
 
@@ -206,6 +219,24 @@ it('stays on the last picture of a video that ends before its clip, which played
   expect([play.mock.calls.length, new Set(times)]).toEqual([0, new Set([23 / 24])])
   page.show(<Monitor {...props} frame={0} playing />)
   expect(play).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { retime: { freeze: true }, frames: 240, at: [0, 24, 120], expected: [12, 12, 12] },
+  { retime: { reverse: true }, frames: 48, at: [0, 24, 47], expected: [59, 35, 12] },
+])('seeks a $retime picture silently without playing it forwards', async ({ retime, frames, at, expected }) => {
+  const props = { cut: cutOf({ frames, inFrame: 12, retime }), onSeek: vi.fn(), onPause: vi.fn() }
+  const page = mount(<Monitor {...props} frame={0} playing={false} />)
+  const play = vi.fn().mockResolvedValue(undefined)
+  const times: [number, boolean][] = []
+  const pause = function (this: HTMLMediaElement) {
+    times.push([this.currentTime, this.muted])
+  }
+  await page.fire('loadedmetadata', 'film-monitor-picture', {}, { play, pause, currentTime: 0 })
+  for (const frame of at) page.show(<Monitor {...props} frame={frame} playing />)
+  expect(times).toEqual(expected.map((frame) => [frame / 24, true]))
+  expect(play).not.toHaveBeenCalled()
+  expect(props.onPause).not.toHaveBeenCalled()
 })
 
 it('seeks a paused video even when moving just one frame', async () => {
