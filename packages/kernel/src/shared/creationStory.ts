@@ -15,6 +15,7 @@ import {
   playedCut,
   shortBy,
   sourceEnd,
+  type Caption,
   type Cut,
   type Overlay,
   type PlayedClip,
@@ -95,12 +96,27 @@ type TrailerTask = Pick<CreateOf<'trailer'>, 'range' | 'spoilerFrom' | 'frames' 
 
 /** Assistants rank the same viable source windows, but build their own consent-scoped descriptions. */
 export function trailerCandidates(cut: Cut, episode: Episode, task: TrailerTask): Pick<Moment, 'clip' | 'start' | 'end' | 'minimum'>[] {
-  return moments(playedCut(cut), episode, task, trailerRange(cut, task))
+  return moments(cut, episode, task, trailerRange(cut, task))
 }
 
-function moments(played: PlayedCut, episode: Episode, op: TrailerTask, range: Range) {
+function moments(cut: Cut, episode: Episode, op: TrailerTask, range: Range) {
+  const played = playedCut(cut)
   const plot = plotOf(episode)
   const lines = speech(played)
+  // A linked cue guards the recording in place of its transcript. An independent subtitle guards only its visible text.
+  let originals: Map<string, Caption> | undefined
+  for (const cue of cut.captions) {
+    if (cue.soundId && ((cue.lead ?? 0) < 0 || (cue.trail ?? 0) < 0)) (originals ??= new Map()).set(cue.id, cue)
+  }
+  if (originals) {
+    for (const [i, line] of lines.entries()) {
+      const original = originals.get(line.id)
+      if (!original) continue
+      const start = Math.max(0, line.start + Math.min(0, original.lead ?? 0))
+      const end = endOf(line) - Math.min(0, original.trail ?? 0)
+      lines[i] = { ...line, start, frames: end - start }
+    }
+  }
   const protectedLayers = played.overlays?.filter((layer) => layer.protected) ?? []
   const blocks = onPictures(
     played.clips,
@@ -191,7 +207,7 @@ function sequence(choices: Moment[], op: CreateOf<'trailer'>, fps: number) {
 function trailer(cut: Cut, episode: Episode, op: CreateOf<'trailer'>, newId: () => string): Creation {
   if (episode.cuts.some((version) => version.name === op.name)) throw new Error('剪辑名称已使用，请为预告片填写新名称')
   const range = trailerRange(cut, op)
-  const shots = sequence(moments(playedCut(cut), episode, op, range), op, cut.fps)
+  const shots = sequence(moments(cut, episode, op, range), op, cut.fps)
   const id = newId()
   if (!id || id.length > 256 || id === cut.id || episode.cuts.some((version) => version.id === id))
     throw new Error('剪辑版本 ID 无效或已存在')

@@ -60,6 +60,21 @@ const trailer = { type: 'trailer', frames: 45, name: '预告片' } satisfies Cre
 const play = (cut: Cut | undefined) => playedCut(cutSchema.parse(cut))
 
 describe('a trailer is a separate editable cut', () => {
+  it.each([
+    { lead: -10, trail: -10, frames: 10 },
+    { lead: -10, trail: 0, frames: 20 },
+    { lead: 0, trail: -10, frames: 20 },
+  ])('keeps the full spoken line when its caption is shortened by $lead and $trail', ({ lead, trail, frames }) => {
+    const cut = scene(picture('a'))
+    cut.sounds = [{ ...sound('voice', 0, 30), transcript: '门后是谁？' }]
+    cut.captions = [{ id: 'cue', soundId: 'voice', start: ['voice', 0], frames: 30, lead, trail, text: '门后是谁？' }]
+    const original = episode(cut, '寻找灯塔')
+    const op = { ...trailer, spoilerFrom: 30, frames, picks: ['a'] }
+    expect(() => storyCut(cut, original, [], op, ids())).toThrow('完整保留对白')
+    const result = storyCut(cut, original, [], { ...op, frames: 30 }, ids())
+    expect(play(result.cut).sounds[0]).toMatchObject({ start: 0, frames: 30 })
+  })
+
   it('starts with danger, builds the motive and leaves a question open without showing a reveal or the final fifth', () => {
     const cut = scene(picture('a'), picture('b'), picture('c'), picture('d'), { ...picture('e'), protected: true })
     cut.locked = ['picture']
