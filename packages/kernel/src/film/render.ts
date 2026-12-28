@@ -15,6 +15,7 @@ import {
   clipAt,
   endOf,
   fadeFrames,
+  needsMultitrack,
   ownSounds,
   pictureLength,
   playedCut,
@@ -35,9 +36,6 @@ import { srtBlock } from '../shared/srt'
 import { captionFont, lettersLacking, type CaptionFont } from './captionFont'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
-import { equal } from '@picreation/core'
-import { identity } from '../shared/motion'
-import { neutralGrade } from '../shared/finish'
 import { sourceStart } from '../shared/retime'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
@@ -265,33 +263,6 @@ async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRu
 
 const MULTITRACK = '当前版本无法完整渲染此剪辑，请用支持多轨渲染的 PiCreation 版本打开项目后导出'
 
-function needsMultitrack(cut: PlayedCut, captions?: CaptionExport) {
-  const styled = (style: PlayedCaption['style']) => style && Object.keys(style).length
-  const edited = ({ keyframes, master, spatial, retime }: PlayedClip | PlayedSound) =>
-    keyframes?.length ||
-    (master && (master.gain !== 1 || master.denoise || master.enhance || master.duck?.length)) ||
-    (spatial && (spatial.pan || spatial.distance || spatial.keys?.length)) ||
-    (retime && (retime.reverse || retime.freeze || retime.curve || retime.preservePitch === false))
-  return (
-    !!cut.overlays?.length ||
-    cut.adjustments?.some((layer) => !layer.disabled && layer.effects.some((effect) => !effect.disabled)) ||
-    cut.clips.some(
-      (clip) =>
-        edited(clip) ||
-        (clip.transform && !equal(clip.transform, identity)) ||
-        (clip.grade && !equal(clip.grade, neutralGrade)) ||
-        clip.effects?.some((effect) => !effect.disabled) ||
-        (clip.blend && clip.blend !== 'normal') ||
-        (clip.transition !== 'cut' && clip.transition !== 'fade' && clip.transition !== 'dissolve'),
-    ) ||
-    cut.sounds.some((sound) => edited(sound) && audible(cut, sound.track)) ||
-    cut.captions.some(
-      ({ lane, style, animation, timings, positions }) =>
-        lane || (captions !== 'none' && (styled(cut.captionStyle) || styled(style) || animation || timings?.length || positions?.length)),
-    )
-  )
-}
-
 /** Checks timeline geometry and only resolves opaque asset ids; paths never enter the timeline. */
 export async function preflightCut(
   cutInput: Cut,
@@ -302,7 +273,8 @@ export async function preflightCut(
   checkStop(signal)
   const cut = playedCut(cutSchema.parse(cutInput))
   const durationFrames = renderedFrames(cut)
-  if (needsMultitrack(cut, options?.captions)) return { durationFrames, errors: [{ code: 'encoder', message: MULTITRACK }], warnings: [] }
+  if (needsMultitrack(cut, options?.captions === 'none' ? 'noCaptions' : 'export'))
+    return { durationFrames, errors: [{ code: 'encoder', message: MULTITRACK }], warnings: [] }
   const errors: FilmIssue[] = []
   const warnings: FilmIssue[] = []
   const { clips } = cut
@@ -951,7 +923,7 @@ async function overlays(options: RenderFilm, cut: PlayedCut) {
  */
 export async function renderStills(options: RenderFilm, frames: number[]): Promise<string[]> {
   const cut = playedCut(options.cut)
-  if (needsMultitrack(cut, options.captions)) throw new KernelError('invalid', MULTITRACK)
+  if (needsMultitrack(cut, options.captions === 'none' ? 'noCaptions' : 'export')) throw new KernelError('invalid', MULTITRACK)
   const { burn } = await overlays(options, cut)
   const paths: string[] = []
   const parts = partsOf(cut.clips)

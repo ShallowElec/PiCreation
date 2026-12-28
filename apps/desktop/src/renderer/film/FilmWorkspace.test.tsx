@@ -553,6 +553,35 @@ it.each<[string, ...Parameters<typeof editedPage>]>([
 
 const overlay = { ...makePicture(24, picture), source: picture, start: 0, lane: 1 }
 it.each([
+  ['over a main picture', true],
+  ['on its own', false],
+] as const)('stops playback when an overlay arrives %s and lets another version play', async (_, main) => {
+  const [store, edited] = [page(), film()]
+  const episode = edited.episodes[0]!
+  const cut = activeCut(episode)
+  episode.cuts.push({ ...cut, id: 'plain', name: '单轨' })
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  const shown = mount(<FilmWorkspace store={store} />)
+  const monitor = () => shown.tagged('section').some((section) => section['aria-label'] === '节目监视器')
+  await shown.click('播放')
+  expect(store.state.filmPlays).toBe(true)
+  episode.cuts[0] = { ...cut, clips: main ? cut.clips : [], overlays: [overlay] }
+  await shown.settle(() => store.set({ doc: documentOf(edited) }))
+  expect(shown.text()).toContain('请用支持多轨预览的版本打开此剪辑')
+  expect(monitor()).toBe(false)
+  expect(shown.said()).not.toContain('播放')
+  expect(store.state.filmPlays).toBe(false)
+  for (const key of [' ', 'j', 'l']) {
+    await shown.settle(() => press(key))
+    expect(store.state.filmPlays).toBe(false)
+  }
+  await shown.fire('change', '剪辑版本', {}, { value: 'plain' })
+  expect(monitor()).toBe(true)
+  await shown.click('播放')
+  expect(store.state.filmPlays).toBe(true)
+})
+
+it.each([
   ['叠加画面', { overlays: [overlay] }],
   ['调整图层', { adjustments: [{ id: 'grade', name: '暮色', start: 0, frames: 24, effects: [] }] }],
   ['章节', { chapters: [{ id: 'opening', name: '序幕', kind: 'chapter', start: 0, frames: 72 }] }],
