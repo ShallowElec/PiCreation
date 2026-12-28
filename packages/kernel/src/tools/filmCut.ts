@@ -12,6 +12,7 @@ import { reviewPlace, withReview, withReviewStatus } from '../shared/reviews'
 import { KernelError } from '../shared/rpc'
 import { shotShows } from '../shared/shots'
 import {
+  boardEstimate,
   clipAt,
   clipSchema,
   cutSchema,
@@ -387,8 +388,8 @@ function captionTrimNote(was: Layout, now: Layout, edits: Operation[], version: 
     const caption = now.captions.get(line.id)?.played
     if (!clip || clip.excluded || !caption || caption.start !== clip.start || caption.frames === clip.frames) continue
     const handle = item(caption)
-    // Trimming a caption also marks its words as reviewed.
-    let caution = caption.review ? '（待复核）' : ''
+    // Only storyboard estimates can be trimmed without clearing their review flag.
+    let caution = caption.review && !boardEstimate(caption) ? '（待复核）' : ''
     if (!caution && caption.frames < clip.frames) {
       coverage ??= captionCoverage(now.captions)
       const next = clipAt(coverage, endOf(caption))

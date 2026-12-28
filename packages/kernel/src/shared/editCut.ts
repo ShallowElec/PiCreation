@@ -6,6 +6,7 @@ import { mergeKey, sliceKeys, withoutChannels, type Keyframe } from './motion'
 import { sliceRetime, sourceStart, untravel } from './retime'
 import {
   audioTracks,
+  boardEstimate,
   clipAt,
   detached,
   endOf,
@@ -1129,7 +1130,8 @@ function applied(cut: Cut, action: EditAction): Cut {
     const start = nonnegative(action.start ?? drawn.start)
     const frames = action.type === 'moveCaption' ? drawn.frames : positive(action.frames ?? endOf(drawn) - start)
     const keys = action.type === 'trimCaption' ? sliceCaption(drawn, start - drawn.start, frames) : {}
-    return { ...cut, captions: replaceAt(cut.captions, index, { ...shown, ...keys, start, frames }) }
+    const cue = boardEstimate(caption) ? drawn : shown
+    return { ...cut, captions: replaceAt(cut.captions, index, { ...cue, ...keys, start, frames }) }
   }
   const { shown, laid } = soundAt(cut, action.sound)
   const picture = pictureLength(cut)

@@ -4,6 +4,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { filmEdit, type Episode, type Film, type FilmEdit, type Review } from './film'
+import { syncDialogue } from './filmDependencies'
 import { followCut } from './followCut'
 import { NOTHING_OFFERED, type Offering } from './image'
 import { withNamesFound } from './shotNames'
@@ -103,7 +104,7 @@ function reviewsKept(doc: ProjectDocument, was: Episode, episode: Episode, offer
  * that leaves them and the settings that the words of its shots name (`withNamesFound`).
  */
 export function filmChange(doc: ProjectDocument, from: Film, to: Film, offering: Offering, now: number): FilmEdit {
-  const next = withNamesFound(from, to)
+  const next = withNamesFound(from, syncDialogue(doc, from, to, offering))
   const episodes = next.episodes.map((episode) => {
     const was = from.episodes.find(({ id }) => id === episode.id)
     return was ? { ...episode, reviews: reviewsKept(doc, was, episode, offering) } : episode
