@@ -399,6 +399,7 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
   interface Part {
     drawn: PlayedCaption
     voice?: PlayedSound
+    origin: number
     first: number
     last: number
     of: number
@@ -422,11 +423,14 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     // inside the phrase, independent of which sound holds it or whether caption sync is on.
     const first = item.frames ? Math.max(0, start - place.start) : 0
     const last = item.frames ? Math.min(item.frames, start + frames - place.start) : 0
-    if (less || first > 0 || last < item.frames) {
-      const voice = !out && item.soundId ? sounds.get(item.soundId)?.played : undefined
+    const sound = !out && item.soundId ? sounds.get(item.soundId) : undefined
+    const voice = sound?.played
+    const edge = sound && voice && tied(sound.item.start) && (voice.start === start || (sound.item.cutEnd && endOf(voice) === endOf(drawn)))
+    if (less || first > 0 || last < item.frames || edge) {
       parts.push({
         drawn,
         voice,
+        origin: place.start,
         first,
         last,
         of: item.frames,
@@ -437,7 +441,7 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     captions.set(item.id, { item, start, drawn, played: out ? undefined : drawn })
   }
   let continues: Map<string, string> | undefined
-  if (parts.length) {
+  if (parts.some((p) => p.missingStart || p.missingEnd || p.first > 0 || p.last < p.of)) {
     const open = new Map<string, Part[]>()
     // Project a J-cut from the owning picture, not from its already rounded sound in-point.
     const position = (sound: PlayedSound, frame: number) => {
@@ -448,15 +452,14 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     }
     for (const part of parts) {
       const { drawn, voice, first, last, of } = part
-      if (!voice) continue
-      // Match only complementary parts, once per voice. Complete repetitions never enter this index.
-      if (last < of) {
+      if (!voice || !of) continue
+      if (last < of || endOf(voice) === endOf(drawn)) {
         const key = `${endOf(drawn)} ${drawn.text}`
         const group = open.get(key)
         if (group) group.push(part)
         else open.set(key, [part])
       }
-      const previous = first > 0 && open.get(`${drawn.start} ${drawn.text}`)
+      const previous = open.get(`${drawn.start} ${drawn.text}`)
       if (!previous) continue
       const at = position(voice, drawn.start)
       let closest = Infinity
@@ -466,6 +469,17 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
         if (sound.track !== voice.track || sound.source.asset !== voice.source.asset) continue
         // The two cuts must meet in the same words, allowing a frame of rounding at either rate.
         if (Math.abs(other.last * of - first * other.of) > Math.max(other.of, of)) continue
+        if (!first || other.last === other.of) {
+          // A fast retime can round one hidden end away. Compare the original phrase in source frames instead of
+          // inventing a word frame that would grow when slowed down. Never join two complete repetitions.
+          if ((!first && other.last === other.of) || index >= 0) continue
+          if (!sounds.get(sound.id)!.item.cutEnd || voice.start !== drawn.start || endOf(sound) !== drawn.start) continue
+          const tolerance = Math.ceil(Math.max(sound.speed, voice.speed) / 2)
+          if (Math.abs(position(sound, other.origin) - position(voice, part.origin)) > tolerance) continue
+          if (Math.abs(position(sound, other.origin + other.of) - position(voice, part.origin + of)) > tolerance) continue
+          index = i
+          continue
+        }
         const distance = Math.abs(position(sound, drawn.start) - at)
         if (distance >= closest || distance > Math.ceil(sound.speed / 2)) continue
         closest = distance

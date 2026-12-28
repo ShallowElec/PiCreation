@@ -840,6 +840,17 @@ describe('an edit of a clip', () => {
   })
 
   it.each([
+    { clip: 'b', at: 15, frames: 13 },
+    { clip: 'b2', at: 5, frames: 13 },
+  ])('preserves one phrase when restoring the speed of $clip after a split at $at', ({ clip, at, frames }) => {
+    const parts = editCut(scene(), { ...split, at })
+    const fast = editCut(parts, { type: 'setSpeed', clip, speed: 6 })
+    const restored = editCut(fast, { type: 'setSpeed', clip, speed: 1.5 })
+    expect(spokenLines(restored)).toEqual([[44, frames]])
+    expect(playedCut(restored).captions.filter(({ review }) => review)).toEqual([])
+  })
+
+  it.each([
     { padding: { trail: 6 }, trim: { frames: 16 } },
     { padding: { lead: 6 }, trim: { start: 50 } },
   ])('flags missing words even when $padding keeps the entire caption visible', ({ padding, trim }) => {
