@@ -320,7 +320,7 @@ export class SpendConsent {
   async #held(questions: Questions, asks: () => Wanted, stop?: AbortSignal): Promise<Ruling> {
     const { caller, record } = this.#p
     const signal = stop ? AbortSignal.any([caller.signal, stop]) : caller.signal
-    const { who, line } = asks()
+    const who = askerOf(caller)
     let answered: (() => void) | undefined
     try {
       for (;;) {
@@ -334,7 +334,8 @@ export class SpendConsent {
       }
     } finally {
       answered?.()
-      await questions.withdraw((_, { digest, answer }) => digest === line.digest && !answer, 'gone')
+      // Two conversations can be waiting for the same run. Only this call's unused approval expires with it.
+      await questions.withdraw((q, line) => q.who === who && line.call === record.id && !line.used && line.answer?.yes !== false, 'gone')
     }
   }
 
