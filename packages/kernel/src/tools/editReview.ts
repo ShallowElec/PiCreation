@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { reviewWithin } from '../film/editReview'
-import { cutStamp } from '../filmAcceptance'
+import { reviewStamp } from '../filmAcceptance'
 import type { KernelParts } from '../parts'
 import type { productionRoutes } from '../routes/production'
 import { privateText } from '../shared/creationMedia'
 import { KernelError } from '../shared/rpc'
+import { playedCut } from '../shared/timeline'
 import { activeCutFor, checkCutTarget, cutRange, cutScope, cutTarget, reportPage } from './cut'
 import { cutOwner, withStop } from './cutDelivery'
 import type { ToolContext, ToolRegistry } from './registry'
@@ -47,9 +48,9 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
           if (parts.current() !== ctx.session) throw new KernelError('conflict', '项目已切换，请重新读取剪辑')
           const before = activeCutFor(ctx, options)
           checkCutTarget(before, target)
-          return before
+          return before.cut
         }
-        const { cut, stored } = current()
+        const cut = current()
         if (offset !== undefined) {
           const saved = pages.get(ctx.handles)
           if (!saved || saved.turn !== ctx.turn || saved.client !== ctx.client || !equal(saved.target, target))
@@ -61,7 +62,7 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
         const job = scan ? randomUUID() : undefined
         if (scan) ctx.progress('剪辑 · 复查改动及相邻剪点', { rev, episodeId, cutId, frame: range?.start ?? 0 })
         const result = job ? await withStop(ctx, by, job, review({ ...target, job, range }, by, ctx)) : await review(target, by, ctx)
-        if (!equal(cut, current().cut)) throw new KernelError('conflict', '画面或配音已改变，请重新读取剪辑')
+        if (!equal(cut, current())) throw new KernelError('conflict', '画面或配音已改变，请重新读取剪辑')
         const { events, findings, ...summary } = result
         const selected = events.filter((e) => (!args.pendingOnly || e.pending) && (!range || (e.start < range.end && range.start < e.end)))
         const visible = range ? reviewWithin(findings, range) : findings
@@ -74,7 +75,11 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
               ? '复查范围内还有未实测的画面，请检查素材和本地运行环境。'
               : undefined
           const scope = JSON.stringify(['program', episodeId, cutId, ...(range ? [range.start, range.end] : [])])
-          ctx.inspection?.({ scope, program: { episodeId, cutId, whole: !range, stamp: cutStamp(stored) }, ...(issue && { issue }) })
+          ctx.inspection?.({
+            scope,
+            program: { episodeId, cutId, whole: !range, stamp: reviewStamp(episodeId, playedCut(cut)) },
+            ...(issue && { issue }),
+          })
         }
         const point = visible[0] ?? selected[0]
         if (point)

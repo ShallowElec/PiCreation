@@ -1031,7 +1031,8 @@ it('opens the saved movie for review without claiming a flagged caption passed, 
   kernel = await start([inspect, render, fauxAssistantMessage('已导出')])
   const source = await seaAtNight(12)
   const cut = { ...source, clips: source.clips.slice(0, 1) }
-  await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 1, y: 50 } }] })
+  const flagged = { ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 1, y: 50 } }] }
+  await save(flagged)
   const run = async () => {
     kernel.connect(page.client, owner)
     const { turn } = (await kernel.dispatch('agentPrompt', ['核对字幕，导出完整短片 WebM，烧录中文字幕。'], page)) as { turn: string }
@@ -1044,6 +1045,8 @@ it('opens the saved movie for review without claiming a flagged caption passed, 
   const pending = { state: 'partial', reason: expect.stringContaining('安全区') }
   expect(state.creation).toMatchObject(pending)
   expect(state.creation?.steps.at(-1)).toMatchObject({ done: false, delivery: { exportId: record.id } })
+  await save({ ...flagged, name: '重新命名，字幕没改' })
+  expect((await kernel.agentState()).creation).toMatchObject(pending)
   await kernel.close()
   kernel = await start([useTool('read_film'), fauxAssistantMessage('只读了工程。'), inspect, render, fauxAssistantMessage('已导出')])
   expect((await kernel.agentState()).creation).toMatchObject(pending)
