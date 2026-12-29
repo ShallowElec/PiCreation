@@ -89,7 +89,7 @@ const controls: Partial<Record<SettingId, Control>> = {
   mirrors: {
     names: (s) => [...bringing(s, 'mirrors'), ...s.downloads.upstreams.flatMap((u) => [u.name, ...u.sources.map((x) => x.name)])],
   },
-  agentProvider: { names: (s) => agentProviders(s).map((p) => p.name) },
+  agentProvider: { names: (s) => ['模型提供商', ...agentProviders(s).map((p) => p.name)] },
   // Choosing a model pins its provider; resetting just the model keeps that provider and takes its newest model.
   agentModel: { ...agent('model'), names: (s) => agentProviders(s).flatMap((p) => [p.name, ...p.models]) },
 }
@@ -117,6 +117,7 @@ export const SETTINGS = Object.fromEntries(
 
 /** Words beyond its name and intro that find a section, most of them for what moved out of settings to other places. */
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
+  agent: ['小派', '记忆与技能', '学习', '新对话'],
   models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '数据', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
   sites: ['令牌', '访问令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
@@ -177,6 +178,12 @@ interface Section {
   intro: string
 }
 
+/** An editor can open Agent for this project's private notebook, not the account preferences indexed under it. */
+function showsRow(state: State, row: SettingDef): boolean {
+  const scope = row.section === 'agent' ? 'own' : row.scope
+  return !scope || holds(state, scope)
+}
+
 /**
  * What `query` finds, every word of it, across the settings, the sections of every place and the plugins' own fields,
  * whose names match first. Only what `sections`, the page's, holds is found, so a page that may not change something
@@ -196,7 +203,7 @@ export function search(query: string, state: State, sections: readonly Section[]
   }
   const found: [Hit, (string | undefined)[]][] = [
     ...Object.entries(SETTINGS as Record<string, SettingDef>).flatMap(([id, d]): [Hit, (string | undefined)[]][] =>
-      byId.has(d.section) && (!d.scope || holds(state, d.scope))
+      byId.has(d.section) && showsRow(state, d)
         ? [
             [
               { key: id, label: d.label, at: at(d.section), where: { ...placeAt(d.section), setting: id } },
@@ -236,6 +243,8 @@ export function search(query: string, state: State, sections: readonly Section[]
 /** How many settings `sections` holds differ from their defaults, the shortcuts the user gave their own chords among them. */
 export function modifiedCount(state: State, sections: readonly { id: string }[]): number {
   const held = new Set(sections.map((s) => s.id))
-  const settings = Object.values(SETTINGS as Record<string, SettingDef>).filter((d) => held.has(d.section) && d.modified?.(state))
+  const settings = Object.values(SETTINGS as Record<string, SettingDef>).filter(
+    (d) => held.has(d.section) && showsRow(state, d) && d.modified?.(state),
+  )
   return settings.length + (held.has('keys') ? Object.keys(state.preferences.keys).length : 0)
 }

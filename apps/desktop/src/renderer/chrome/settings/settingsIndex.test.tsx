@@ -103,6 +103,7 @@ it.each<[string, string, string, Where]>([
   ['where projects are kept, by 数据', '数据', '通用', { place: 'settings', section: 'general', setting: 'projects' }],
   ['where projects are kept, by 文件夹', '文件夹', '通用', { place: 'settings', section: 'general', setting: 'projects' }],
   ['the log, by its name', '日志', '引擎与平台', { place: 'engines', section: 'engine', setting: 'logs' }],
+  ['where to manage private learning', '小派 记忆', 'Agent', { place: 'settings', section: 'agent' }],
   ['the agent section rather than token creation', '移除 Codex', '外部 Agent', { place: 'settings', section: 'external-agents' }],
   ['where to disconnect Claude Code', 'Claude Code 断开', '外部 Agent', { place: 'settings', section: 'external-agents' }],
 ])('search finds %s', (_, query, at, where) => {
@@ -115,6 +116,16 @@ it.each<[string, string, string, Where]>([
 it.each(['代理', '分享'])('search leads a page that that may not change settings only to what it may open: %s', (query) => {
   const store = storeWith({}, ['view'])
   expect(search(query, store.state, sectionsOf([], [...ROLES.editor]))).toEqual([])
+})
+
+it('offers editors private learning without indexing or counting the account’s model settings', () => {
+  const agent = { ...defaultPreferences('1.0.0').agent, provider: 'personal' }
+  const store = storeWith({ preferences: { agent } }, [...ROLES.editor])
+  const sections = sectionsOf([], ROLES.editor)
+  expect(search('记忆', store.state, sections)[0]?.where.section).toBe('agent')
+  expect(search('提供商', store.state, sections)).toEqual([])
+  expect(search('思考强度', store.state, sections)).toEqual([])
+  expect(modifiedCount(store.state, sections)).toBe(0)
 })
 
 it('search leads a member of a server, whose 引擎与平台 holds their own platforms, not to the log, which is the machine’s', () => {

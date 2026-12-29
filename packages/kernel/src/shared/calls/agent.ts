@@ -8,6 +8,7 @@ import { deskActionSchema, type CutDesk, type CutPreview, type DeskResult } from
 import { directionRefs, maxDirectionCalls, type DirectionResult } from '../directionEvidence'
 import type { Finding } from '../finish'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
+import { learningChangeSchema, type LearningState } from '../learning'
 import { PICTURE_ID } from '../mediaId'
 import type { Region } from '../regions'
 import { call, type CallTable } from '../rpc'
@@ -141,6 +142,14 @@ export const agentCalls = {
     risks: [],
     undo: 'again',
   }),
+  agentLearning: call('edit', id).returns<LearningState>({ plumbing: 'Private memories and skills of this token holder and project' }),
+  agentLearn: call('edit', id, z.int().nonnegative(), learningChangeSchema).returns<LearningState>({
+    title: '管理小派的记忆与技能',
+    at: 'agent',
+    risks: ['send', 'overwrite', 'purge'],
+    undo: 'none',
+    note: '开启后，对话时会把相关内容发给所选模型。删除后无法恢复',
+  }),
   agentRecoveries: call('edit', id).returns<AgentRecovery[]>({ plumbing: 'Interrupted tasks of this token holder and project' }),
   agentResume: call({ scope: 'edit', spending: '发送' }, id, id).returns<{ turn: string }>({
     title: '继续中断的任务',
@@ -191,7 +200,7 @@ export const agentCalls = {
     at: 'agent',
     risks: ['interrupt'],
     undo: 'none',
-    note: '正在进行的一轮会停止；界面上还没有这个按钮',
+    note: '正在进行的一轮会停止，已保存的记忆与技能会保留',
   }),
   /**
    * Starts a turn on the calling page's conversation and answers at once with its id; while the page's turn runs, the

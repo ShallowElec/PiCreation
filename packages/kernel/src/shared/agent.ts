@@ -123,6 +123,8 @@ export interface Receipt {
   desk?: CutDeskHint
   /** The reply shown to the person, grounded in the turn's results when it made pictures or checked a film. */
   reply: string
+  /** A non-blocking notice for the person who asked, independent of any later review decision. */
+  warning?: string
   /** A reviewed take, not a star on every version of the card. */
   recommendation?: { node: string; asset: string }
   /** The model's own words, without repeating the kernel's verified facts in the result panel. */

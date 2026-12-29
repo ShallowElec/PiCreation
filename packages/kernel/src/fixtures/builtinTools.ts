@@ -7,6 +7,7 @@ import { editTools } from '../tools/edit'
 import { editPicture } from '../tools/editPicture'
 import { registerFilmTools } from '../tools/film'
 import { registerGeneral } from '../tools/general'
+import { learn } from '../tools/learn'
 import { checkQuestion } from '../tools/questions'
 import { Drafts, providerTools } from '../tools/provider'
 import { providerTrialTools } from '../tools/providerTrial'
@@ -47,6 +48,7 @@ export function builtinTools() {
   })
   registry.register(readDocs)
   registry.register(readSkill({ pages: unused, file: unused }))
+  registry.register(learn)
   registry.register(draftProvider)
   registry.register(trialProvider)
   registry.register(proposeProviderInstall)

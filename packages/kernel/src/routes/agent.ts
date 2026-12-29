@@ -61,9 +61,11 @@ export function agentRoutes(
     agentNew: (ctx) => agent.reset(ctx),
     agentPrompt: (text, turn, review, ctx) => agent.prompt(text, ctx, turn ?? undefined, review ?? undefined),
     agentExportDecision: (input, ctx) => agent.exportDecision(input, ctx),
+    agentLearning: (documentId, ctx) => agent.learning(documentId, ctx),
+    agentLearn: (documentId, revision, change, ctx) => agent.learn(documentId, revision, change, ctx),
     agentRecoveries: (documentId, ctx) => agent.recoveries(documentId, ctx),
     agentResume: (documentId, id, ctx) => agent.resume(documentId, id, ctx),
     agentDiscard: (documentId, id, ctx) => agent.discard(documentId, id, ctx),
-    agentState: (ctx) => agent.state(accountOf(ctx.principal)),
+    agentState: (ctx) => agent.state(accountOf(ctx.principal), ctx),
   }
 }

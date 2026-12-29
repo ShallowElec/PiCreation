@@ -51,6 +51,7 @@ export function PromptLine({
   if (open && !shown) setShown(true)
   const gone = useCallback(() => setShown(false), [])
   const [at, setAt] = useState(-1)
+  if (at >= prompts.length) setAt(-1)
   const draft = useStore(store, (s) => s.agentDraft)
   const running = pageTurn(store.state)
   const workspace = useStore(store, (s) => s.workspace)

@@ -4,7 +4,7 @@
  * another window or by the CLI shows at once. A login's questions are asked under its provider's row, where it was
  * started, rather than in the corner.
  */
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
 import { BUILTIN } from '@picreation/kernel/shared/agentMode'
@@ -16,10 +16,13 @@ import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
+import { stayed } from '../../modal'
 import { jump, placeAt } from '../../places/places'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
+import { toast } from '../../toast'
 import { SearchField } from '../../ui/inputs'
 import { Status, Chip as Tag } from '../../ui/labels'
+import { Learning } from './Learning'
 import { Group, Row, Setting, usePreferences } from './primitives'
 import { SETTINGS } from './settingsIndex'
 
@@ -174,13 +177,32 @@ function ProviderMenu({ providers, picked, pick }: { providers: readonly AgentPr
 /** Looking at a login must not change which provider or model a turn uses. */
 function ProviderLogins({ store, providers }: { store: Store; providers: readonly AgentProvider[] }) {
   const [picked, setPicked] = useState<string>()
+  const canConnect = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
   const p = providers.find((item) => item.id === picked) ?? providers.find((item) => item.loggedIn !== null) ?? providers[0]
   if (!p) return <Row label="没有可用的提供商" note="提供登录的插件均已停用，可在「插件」中启用。" />
   // Keep the same card and its draft when choosing another provider. The selected one's question goes first, under its controls.
   const pending = providers.filter((item) => item.login !== undefined).sort((a, b) => Number(b === p) - Number(a === p))
   return (
     <>
-      <Row label="登录" className="provider-login">
+      <Row
+        label="登录"
+        className="provider-login"
+        note={
+          p.id === 'openai-codex' && (
+            <>
+              此登录供小派对话。用 Codex 套餐生图请
+              {canConnect ? (
+                <button className="link" onClick={() => stayed() || jump(store, placeAt('external-agents'))}>
+                  连接外部 Agent
+                </button>
+              ) : (
+                '连接外部 Agent'
+              )}
+              ；在工作台调用 OpenAI 图像 API 另计费。
+            </>
+          )
+        }
+      >
         <Chip name="选择登录提供商" label={p.name} title={p.name} menuClass="picker provider-menu">
           {(close) => (
             <ProviderMenu
@@ -224,7 +246,103 @@ function ProviderLogins({ store, providers }: { store: Store; providers: readonl
   )
 }
 
+/** A reset can stop a turn. Reserve the same slot as sending and check again before discarding the conversation. */
+function NewConversation({ store }: { store: Store }) {
+  const [confirm, setConfirm] = useState(false)
+  const online = useStore(store, (s) => s.online)
+  const busy = useStore(store, (s) => !!s.agentSending || !!s.agent?.running.length)
+  if (confirm && (busy || !online)) setConfirm(false)
+  const start = async () => {
+    const { current, here } = store.operation()
+    const { principal } = store.state
+    if (!store.state.online || store.state.agentSending || store.state.agent?.running.length) return
+    const request = Symbol()
+    const pending = () => current() && store.state.principal === principal && store.state.agentSending === request
+    store.set({ agentSending: request })
+    try {
+      await store.takeAgent()
+      if (!pending() || !here() || !store.state.online) return
+      if (store.state.agent?.running.length !== 0) return toast('请先停止小派或等当前任务完成')
+      await api.agentNew()
+      if (!pending()) return
+      // Keep receipts available in the bar, but don't reopen a previous turn's sheet on returning to the workspace.
+      const { results, result, agentPrompts } = store.state
+      const previous = (turn?: string) => turn && agentPrompts.some((prompt) => prompt.turn === turn)
+      store.set({
+        ...(results.some(({ end }) => end.id === result && previous(end.turn)) && { result: null }),
+        results: results.map((r) => (!r.offered && previous(r.end.turn) ? { ...r, offered: true } : r)),
+        agentPrompts: [],
+        followPrompt: null,
+        agentEdit: null,
+        agentManual: null,
+        agentSeek: null,
+        agentVisit: null,
+        agentDesk: null,
+      })
+      toast('已开始新对话')
+      await store.takeAgent()
+    } catch (error) {
+      if (pending()) act.failed(error)
+    } finally {
+      if (store.state.agentSending === request) store.set({ agentSending: null })
+    }
+  }
+  return (
+    <Row
+      label="当前对话"
+      note={
+        !online
+          ? '重新连接后可开始新对话。'
+          : busy
+            ? '请先停止小派或等当前任务完成。'
+            : confirm
+              ? '将清空本窗口的对话上下文和输入历史，保留草稿、任务回执和记忆与技能。已发给模型的内容无法撤回。'
+              : '新对话不沿用上文，仍会使用已开启的记忆与技能。'
+      }
+    >
+      {confirm ? (
+        <>
+          <button className="link quiet-link" onClick={() => setConfirm(false)}>
+            取消
+          </button>
+          <button className="link" onClick={() => void start()}>
+            确认开始新对话
+          </button>
+        </>
+      ) : (
+        <button className="link" disabled={busy || !online} onClick={() => setConfirm(true)}>
+          开始新对话
+        </button>
+      )}
+    </Row>
+  )
+}
+
 export function Agent({ store }: { store: Store }) {
+  const documentId = useStore(store, (s) => (s.home || s.closed || s.paused || s.signedOut ? '' : s.documentId))
+  const principal = useStore(store, (s) => s.principal)
+  const own = holds(store.state, 'own')
+  const allowed = principal.kind !== 'agent' && holds(store.state, 'edit')
+  if (!own && !allowed) return null
+  const owner = JSON.stringify([documentId, principal.account, principal.kind, principal.id])
+  const conversation = documentId && allowed && <NewConversation key={owner} store={store} />
+  return (
+    <>
+      {own ? <Personal store={store}>{conversation}</Personal> : conversation && <Group title="对话">{conversation}</Group>}
+      <Group title="记忆与技能">
+        {!documentId ? (
+          <Row label="打开项目后，可在这里管理小派的记忆与技能。" />
+        ) : !allowed ? (
+          <Row label="需要项目编辑权限才能管理自己的记忆与技能。" />
+        ) : (
+          <Learning key={owner} store={store} documentId={documentId} />
+        )}
+      </Group>
+    </>
+  )
+}
+
+function Personal({ store, children }: { store: Store; children: ReactNode }) {
   useClaimAsks(providerLogin)
   const [preferences, save] = usePreferences(store)
   const prefs = preferences.agent
@@ -258,7 +376,7 @@ export function Agent({ store }: { store: Store }) {
         {/* One cap for all agents, which is set where they all are. */}
         <Row label={SETTINGS.turnCap.label}>
           <span className="ui-mono">{money(prefs.turnCap)}</span>
-          <button className="link" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
+          <button className="link" onClick={() => stayed() || jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
             更改
           </button>
         </Row>
@@ -318,6 +436,7 @@ export function Agent({ store }: { store: Store }) {
             onChange={(effort) => saveAgent({ effort: effort as AgentPreferences['effort'] })}
           />
         </Setting>
+        {children}
       </Group>
     </>
   )

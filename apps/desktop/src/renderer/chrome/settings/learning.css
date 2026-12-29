@@ -1,0 +1,48 @@
+.learning-entry .pref-label,
+.learning-editor {
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ui-ink);
+}
+
+.learning-entry summary {
+  width: fit-content;
+  color: var(--pia-sun);
+  cursor: pointer;
+}
+
+.learning-entry code,
+.learning-editor small {
+  font-size: 13px;
+  color: var(--ui-dim);
+}
+
+.learning-body {
+  white-space: pre-wrap;
+  max-height: 16em;
+  overflow: auto;
+}
+
+.pref.learning-editor,
+.learning-editor label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.learning-editor :is(input, textarea) {
+  min-width: 0;
+  padding: 8px 12px;
+  font: inherit;
+  color: inherit;
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-hair);
+  border-radius: 7px;
+  resize: vertical;
+}
+
+.learning-editor :is(input, textarea):focus {
+  border-color: var(--pia-sun);
+}

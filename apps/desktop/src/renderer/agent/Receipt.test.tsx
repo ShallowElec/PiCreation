@@ -181,6 +181,34 @@ it.each<[string, Partial<ActivityView>, boolean]>([
   expect(view.said()).toContain('任务结果：Agent 失败 1')
 })
 
+const warning = '本轮未使用记忆与技能。请在「设置 › Agent」检查本机记录。'
+
+it('shows the private reply when its receipt arrives and never keeps it in the activity entry', async () => {
+  const reply = '记住了**铜铃**。\n\n| 声音 | 来源 |\n| --- | --- |\n| `叮` | 船头 |'
+  const view = await ended([wrote('a')], { task: '私人对话' }, {}, { outcome: 'done', reply, warning })
+  const agent = view.store.state.agent!
+  await view.settle(() => view.store.set({ agent: { ...agent, receipts: [] } }))
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).not.toContain('铜铃')
+  await view.settle(() => view.store.set({ agent }))
+  expect(view.text()).toContain('Agent 说：记住了铜铃。\n\n| 声音 | 来源 |\n| --- | --- |\n| 叮 | 船头 |')
+  expect(view.text()).toContain(warning)
+  await view.settle(() => view.store.set({ agent: { ...agent, receipts: [] } }))
+  expect(view.text()).not.toContain('铜铃')
+  expect(view.store.state.results[0]?.end.said).toBeUndefined()
+})
+
+it.each(['done', 'unverified'] as const)('does not display a private %s reply from another page of this account', async (outcome) => {
+  const view = await ended(
+    [picture],
+    { task: '私人对话' },
+    {},
+    { client: 'elsewhere', outcome, reply: '私人正文', assessment: '私人评价', warning },
+  )
+  expect(view.isOpen()).toBe(true)
+  expect(view.text()).not.toMatch(/私人正文|私人评价|本轮未使用记忆/)
+})
+
 it('shows the reviewed choice once as an action and gives the full assessment without repeating the summary', async () => {
   const asset = `${'a'.repeat(64)}.png`
   const params = { name: '临海 · 2', recipe: null, results: [{ asset, width: 512, height: 512 }], current: 0, size: 320 }
@@ -192,8 +220,9 @@ it('shows the reviewed choice once as an action and gives the full assessment wi
     [picture],
     { said },
     { doc: { nodes: { a }, edges: {} } },
-    { client, outcome: 'done', reply: said, assessment, recommendation: { node: 'a', asset } },
+    { client, outcome: 'done', reply: said, assessment, recommendation: { node: 'a', asset }, warning },
   )
+  expect(view.text()).toContain(warning)
   expect(view.said()).toContain('查看推荐「临海 · 2」')
   expect(view.text().match(/推荐「临海 · 2」/g)).toHaveLength(1)
   expect(view.text()).toContain('操作完成1 项')
@@ -319,8 +348,9 @@ it('never offers to replay a resumed task as an ordinary retry', async () => {
 it('puts the inspection ahead of an unverified delivery claim in the existing result sheet', async () => {
   const reply = '成片已完成。'
   const message = '第三镜还没有画面'
-  const view = await ended([], { outcome: 'failed', reason: message, said: reply }, {}, { outcome: 'unverified', message, reply })
+  const view = await ended([], { outcome: 'failed', reason: message, said: reply }, {}, { outcome: 'unverified', message, reply, warning })
   expect(marks(view)).toContain('任务结果：Agent 未通过验收')
+  expect(view.text()).toContain(warning)
   expect(view.text().split(message)).toHaveLength(2)
   expect(view.text()).not.toContain(reply)
   await view.click('明细')

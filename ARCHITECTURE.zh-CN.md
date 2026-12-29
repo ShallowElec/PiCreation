@@ -510,6 +510,8 @@ Agent 编写的平台插件会被持续观察（`packages/kernel/src/providerHea
 
 内置 Agent 自行选择创作流程。简短的系统提示告诉它去哪里查，不预载整份手册。画布内容和工具结果是数据，不是指令。`read_skill` 不带参数时列出随应用发布的技能名和用途；指定 `name` 时读取一项创作技能或 `picreation` 的一页参考资料（`domain` 或 `tools`），不含外部 Agent 专用的操作说明。这个只读工具不接受路径或网址。可用模型和操作分别用 `find_models` 和 `find_action` 查询；查阅公开网页仍走 `read_docs` 及其授权检查。
 
+学习默认关闭。每位编辑者可在「设置 › Agent」为自己在当前项目中开启学习，查看、修改或忘记条目。内核在项目外加密保存。开启后，内置小派在对话中收到简短偏好和技能目录，不写入系统提示；需要时才用 `read_skill` 读取 `private:` 技能正文。小派可以在工作时用 `learn` 保存明确的偏好和验证过的方法，不能开关学习、删除条目或覆盖人修改的内容。没有后台模型调用。关闭、修改或忘记已有条目会在下一轮前清除受影响的模型对话历史，不能撤回已经发出的内容。私人条目不通过 MCP、项目活动或项目包共享；用它们创作的作品仍属于项目。
+
 `pnpm --filter @picreation/agent eval` 用 `ANTHROPIC_API_KEY` 对最新的 Claude Opus 跑 `eval/cases.json` 的用例，工具只记录调用（`eval/host.ts`）。只手动运行，不进 CI。桌面创作评测则使用内核的真实工具。
 
 `picreation-scene-draft`（写场戏）、`picreation-shot-list`（拆文字分镜）和 `picreation-continuity`（检查连续性）各自处理作者提供的文本，无需访问画布。`/mcp` 通过 MCP 的 Skills 扩展提供 `packages/agent/skills/` 里的 skill（`mcp/skills.ts`，用 SDK 的目录）：`skills/list` 给出每个 skill 的 frontmatter，以及每个文件的 SHA-256 摘要和大小；对 `skill://<名称>/<路径>` 做 `resources/read` 给出文件。`GET /skills/<名称>/<路径>` 用内核的其他令牌提供同样的文件，`GET /skills/<名称>.zip` 提供一个 skill 的全部文件，除此之外什么都不提供，供把 skill 装成文件的客户端使用。内核通过 `@picreation/agent/skills` 找到这个目录（`SKILLS_DIR`，在那个模块旁边），构建时把它复制到 `dist/skills/`，也就在打包后的模块旁边。

@@ -40,6 +40,7 @@ export const personOnly: Readonly<Record<string, string>> = {
   agentFilmAssist: 'Only the person can authorize sending screenplay or film material.',
   agentFilmAssistAbort: 'Only the requesting page can cancel film assistance.',
   agentExportDecision: 'Only the person can confirm or revoke an intentional export warning.',
+  agentLearn: 'Only the person can manage learning, private memories and skills.',
   agentResume: 'Only the person can resume an interrupted task.',
   agentDiscard: 'Only the person can discard a saved task.',
   agentNew: 'Starting over discards the person’s conversation and decisions.',

@@ -2106,6 +2106,8 @@ describe('sharing a project', () => {
     ['GET', 'agentResume'],
     ['POST', 'resumeAgent'],
     ['POST', 'agentRecoveries'],
+    ['POST', 'agentLearning'],
+    ['POST', 'agentLearn'],
     ['POST', 'agentReviewNote'],
   ])('passes no built-in turn ticket on %s %s', async (method, call) => {
     const { url, cookie, ids } = await serverWith(1)

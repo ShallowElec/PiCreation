@@ -95,7 +95,8 @@ it.each<[string, string, string | null, Where, string?]>([
 })
 
 it.each([
-  ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, {}, ['general', 'keys']],
+  ['a viewer, only those that change nothing', ROLES.viewer, {}, ['general', 'keys']],
+  ['an editor, the project’s Agent section too, but not personal or admin settings', ROLES.editor, {}, ['general', 'keys', 'agent']],
   [
     'a member, with own and not admin, their own settings and cloud keys too, and no section of the machine’s or a plugin’s',
     ROLES.member,

@@ -1,10 +1,13 @@
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
+import type { LearningEntry, LearningState } from '@picreation/kernel/shared/learning'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { api } from '../../bridge'
+import { api, client } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { stayed } from '../../modal'
 import { Store } from '../../store'
 import { Agent, listedProviders, loginButtons, loginState, modelLabel, modelNote, providerInUse } from './Agent'
 import { typedAmount } from './primitives'
@@ -146,6 +149,7 @@ it.each<[string, number | null | undefined]>([
 
 async function settings(providers: AgentProvider[], agent = prefs(), asks: PendingAsk[] = []) {
   vi.spyOn(api, 'agentState').mockResolvedValue({ providers, running: [], receipts: [] })
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
   const subscriptions = vi.spyOn(api, 'on').mockReturnValue(() => undefined)
   const session = {
     runs: [],
@@ -153,7 +157,7 @@ async function settings(providers: AgentProvider[], agent = prefs(), asks: Pendi
     questions: [],
     app: { version: '1.0.0' },
     agents: [],
-    principal: { scopes: [] },
+    principal: { scopes: ['own'] },
     preferences: { agent },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -183,6 +187,17 @@ it.each([
   await page.click(button)
   expect(login).toHaveBeenCalledExactlyOnceWith('kimi-coding', method)
   expect(store.state.preferences.agent).toEqual(agent)
+})
+
+it('distinguishes Codex conversation login from image billing only when it is selected, with a route to external agents', async () => {
+  const { page, store } = await settings([provider('a'), provider('openai-codex', { name: 'Codex', auth: ['oauth'] })])
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['own', 'admin'] } }))
+  expect(page.text()).not.toContain('图像 API 另计费')
+  await page.click('选择登录提供商')
+  await page.click('Codex')
+  expect(page.text()).toContain('此登录供小派对话。用 Codex 套餐生图请连接外部 Agent；在工作台调用 OpenAI 图像 API 另计费。')
+  await page.click('连接外部 Agent')
+  expect(store.state.place.section).toBe('external-agents')
 })
 
 it('falls back to a signed-in provider when the selected plugin disappears and can log that provider out', async () => {
@@ -234,4 +249,224 @@ it('asks a login’s question under the row of the provider it is for', async ()
 
 it('says once what a login’s question is about, as its caption and title are the same', async () => {
   expect((await loggingIn()).text().split('登录 OpenAI')).toHaveLength(2)
+})
+
+const principal: Session['principal'] = { kind: 'device', id: 'here', account: 'me', name: '本机', scopes: ['edit'] }
+const empty: LearningState = { enabled: false, revision: 0, entries: [] }
+const memory: LearningEntry = { id: 'entry', source: 'agent', updatedAt: 123, kind: 'memory', text: '分镜用铅笔稿' }
+const saved: LearningState = { enabled: true, revision: 2, entries: [memory] }
+const ended: AgentState = {
+  providers: [],
+  running: [],
+  receipts: [
+    {
+      turn: 'done',
+      client,
+      label: '分镜',
+      at: 100,
+      outcome: 'done',
+      reply: '已画好',
+      entries: [],
+      total: [],
+      counts: { created: 1, changed: 0, generated: 0 },
+    },
+  ],
+}
+
+async function learning(initial = empty) {
+  const read = vi.spyOn(api, 'agentLearning').mockReset().mockResolvedValue(initial)
+  const write = vi.spyOn(api, 'agentLearn').mockReset().mockResolvedValue(initial)
+  const { store, page } = await settings([])
+  await page.settle(() => store.set({ documentId: 'project', principal }))
+  return { store, page, read, write }
+}
+
+it('mounts project learning and conversation for an editor without loading logins or showing account controls', async () => {
+  const providers = vi.spyOn(api, 'agentState').mockClear()
+  vi.spyOn(api, 'agentLearning').mockResolvedValue(saved)
+  const session = { runs: [], documentId: 'project', principal }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const page = mount(createElement(Agent, { store }))
+  await page.settle()
+  expect(page.text()).toContain(memory.text)
+  expect(page.said()).toContain('开始新对话')
+  expect(page.text()).not.toMatch(/提供商|思考强度|模式|登录/)
+  expect(providers).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ principal: { ...principal, scopes: ['view'] } }))
+  expect(page.text()).not.toContain(memory.text)
+  expect(page.said()).not.toContain('允许小派学习')
+})
+
+it('does not open a private list at home and ignores old project and same-account device responses', async () => {
+  const old = Promise.withResolvers<LearningState>()
+  const other = Promise.withResolvers<LearningState>()
+  const read = vi.spyOn(api, 'agentLearning').mockReset().mockReturnValueOnce(old.promise).mockReturnValueOnce(other.promise)
+  const { store, page } = await settings([])
+  await page.settle(() => store.set({ documentId: 'a', home: true, principal }))
+  expect(page.text()).toContain('打开项目后')
+  expect(read).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ home: false }))
+  expect(page.text()).toContain('正在读取记忆与技能')
+  await page.settle(() => store.set({ documentId: 'b' }))
+  read.mockResolvedValue(empty)
+  await page.settle(() => store.set({ principal: { ...principal, id: 'different' } }))
+  await page.settle(() => old.resolve(saved))
+  await page.settle(() => other.resolve(saved))
+  expect(read.mock.calls).toEqual([['a'], ['b'], ['b']])
+  expect(page.text()).toContain('还没有记忆或技能')
+  expect(page.text()).not.toContain(memory.text)
+})
+
+it('does not present a failed read as learning being off, and allows retry', async () => {
+  vi.spyOn(api, 'agentLearning').mockReset().mockRejectedValueOnce(new Error('设备未就绪')).mockResolvedValue(saved)
+  const { store, page } = await settings([])
+  await page.settle(() => store.set({ documentId: 'project', principal }))
+  expect(page.text()).toContain('设备未就绪')
+  expect(page.said()).not.toContain('允许小派学习')
+  await page.click('重新读取')
+  expect(page.text()).toContain(memory.text)
+})
+
+it('explains model disclosure before opting in and reflects only a successful change', async () => {
+  const { page, write } = await learning()
+  const checked = () => String(page.tagged('button').find((b) => b.role === 'switch')?.['aria-checked'])
+  expect(checked()).toBe('false')
+  expect(page.text()).toContain('对话时会把相关内容发给所选模型')
+  expect(page.text()).toContain('不会撤回已发给模型的内容')
+  write.mockResolvedValueOnce(saved).mockRejectedValueOnce(new KernelError('refused', '请先停止小派'))
+  await page.click('允许小派学习')
+  await page.click('允许小派学习')
+  expect(write.mock.calls).toEqual([
+    ['project', 0, { op: 'enable', enabled: true }],
+    ['project', 2, { op: 'enable', enabled: false }],
+  ])
+  expect(checked()).toBe('true')
+  expect(page.text()).toContain('未能保存')
+})
+
+it('keeps manual editing available while off and forgets only after explicit confirmation', async () => {
+  const { page, write } = await learning()
+  const revised = { ...memory, text: '分镜用水彩', source: 'user' as const }
+  write
+    .mockResolvedValueOnce({ ...empty, revision: 1, entries: [memory] })
+    .mockResolvedValueOnce({ ...empty, revision: 2, entries: [revised] })
+    .mockResolvedValueOnce({ ...empty, revision: 3 })
+  await page.click('添加记忆')
+  await page.type('记忆内容', '一行\n第二行')
+  await page.click('保存记忆')
+  expect(write).not.toHaveBeenCalled()
+  await page.type('记忆内容', memory.text)
+  await page.press('记忆内容', 'Enter')
+  await page.click('修改')
+  expect(page.valueOf('记忆内容')).toBe(memory.text)
+  await page.type('记忆内容', revised.text)
+  await page.click('保存记忆')
+  await page.click('忘记')
+  expect(page.text()).toContain('忘记后无法恢复')
+  await page.click('取消')
+  expect(page.text()).toContain(revised.text)
+  expect(write.mock.calls).toEqual([
+    ['project', 0, { op: 'save', item: { kind: 'memory', text: memory.text } }],
+    ['project', 1, { op: 'save', id: memory.id, item: { kind: 'memory', text: revised.text } }],
+  ])
+  await page.click('忘记')
+  await page.click('确认忘记')
+  expect(write).toHaveBeenLastCalledWith('project', 2, { op: 'forget', id: memory.id })
+  expect(page.text()).not.toContain(revised.text)
+})
+
+it('keeps a skill draft while a turn finishes, validates the name and saves the multiline body at the new revision', async () => {
+  const { page, read, store, write } = await learning()
+  const item = { kind: 'skill' as const, name: '分镜_检查', description: '核对镜头时', text: '检查轴线\n检查光线' }
+  await page.click('添加技能')
+  await page.type('技能名称', '不合法 名称')
+  await page.type('使用场景', item.description)
+  await page.type('技能正文', item.text)
+  await page.click('保存技能')
+  expect(write).not.toHaveBeenCalled()
+  expect(stayed()).toBe(true)
+  read.mockResolvedValue(saved)
+  await page.settle(() => store.set({ agent: ended }))
+  expect(page.text()).toContain(memory.text)
+  expect(page.valueOf('技能正文')).toBe(item.text)
+  await page.type('技能名称', item.name)
+  write.mockResolvedValueOnce({ ...saved, revision: 3, entries: [memory, { ...item, id: 'skill', source: 'user', updatedAt: 456 }] })
+  await page.click('保存技能')
+  expect(write).toHaveBeenCalledExactlyOnceWith('project', 2, { op: 'save', item })
+  expect(page.text()).toContain(`private:${item.name}`)
+  expect(page.text()).toContain(item.text)
+})
+
+it('keeps conflicting edits separate and requires a fresh decision before overwriting a newer entry', async () => {
+  const { page, read, write } = await learning(saved)
+  await page.click('修改')
+  await page.type('记忆内容', '我的修改')
+  read.mockResolvedValue({ ...saved, revision: 3, entries: [{ ...memory, text: '另一设备的修改' }] })
+  write.mockRejectedValueOnce(new KernelError('conflict', '记忆已更改'))
+  await page.click('保存记忆')
+  expect(page.valueOf('记忆内容')).toBe('我的修改')
+  expect(page.text()).toContain('另一设备的修改')
+  await page.press('记忆内容', 'Enter')
+  expect(write).toHaveBeenCalledTimes(1)
+  await page.click('确认覆盖')
+  expect(write).toHaveBeenLastCalledWith('project', 3, { op: 'save', id: memory.id, item: { kind: 'memory', text: '我的修改' } })
+})
+
+it('never replaces a completed turn’s new memory with the older reply of a pending save', async () => {
+  const { page, store, read, write } = await learning()
+  const earlier = Promise.withResolvers<LearningState>()
+  write.mockReturnValueOnce(earlier.promise)
+  await page.click('允许小派学习')
+  read.mockResolvedValue(saved)
+  await page.settle(() => store.set({ agent: ended }))
+  await page.settle(() => earlier.resolve({ ...empty, enabled: true, revision: 1 }))
+  expect(page.text()).toContain(memory.text)
+})
+
+it('retires the original confirmation when another device changes the entry to forget', async () => {
+  const { page, store, read, write } = await learning(saved)
+  await page.click('忘记')
+  read.mockResolvedValue({ ...saved, revision: 3, entries: [{ ...memory, text: '新偏好' }] })
+  await page.settle(() => store.set({ agent: ended }))
+  expect(page.said()).not.toContain('确认忘记')
+  expect(page.text()).toContain('新偏好')
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('does not reset a turn that started before confirmation reached the kernel', async () => {
+  const { store, page } = await learning()
+  const reset = vi.spyOn(api, 'agentNew').mockReset().mockResolvedValue(undefined)
+  const cost = { amount: 1, currency: 'USD' }
+  const turn = { turn: 'live', client, label: '剪辑', status: '工作中', spent: [], model: { spent: cost, cap: cost } }
+  await page.click('开始新对话')
+  vi.spyOn(api, 'agentState').mockResolvedValueOnce({ ...ended, running: [turn] })
+  await page.click('确认开始新对话')
+  expect(page.text()).toContain('请先停止小派或等当前任务完成')
+  expect(reset).not.toHaveBeenCalled()
+  expect(store.state.agentSending).toBeNull()
+})
+
+it('starts over only on confirmation, keeping the draft and receipt but retiring the previous prompt', async () => {
+  const { store, page } = await learning()
+  vi.spyOn(api, 'agentState').mockResolvedValue(ended)
+  const reset = vi.spyOn(api, 'agentNew').mockReset().mockResolvedValue(undefined)
+  const end = { id: 'result', kind: 'end', actor: 'agent:a', title: '分镜', turn: 'done', at: 100, outcome: 'done' } as const
+  await page.settle(() =>
+    store.set({
+      agent: ended,
+      agentDraft: '未发',
+      agentPrompts: [{ turn: 'done', text: '已发' }],
+      results: [{ end, word: '本轮结束', tone: 'neutral' }],
+      result: end.id,
+    }),
+  )
+  await page.click('开始新对话')
+  expect(reset).not.toHaveBeenCalled()
+  expect(page.text()).toContain('已发给模型的内容无法撤回')
+  await page.click('确认开始新对话')
+  expect(reset).toHaveBeenCalledTimes(1)
+  expect(store.state.agentPrompts).toEqual([])
+  expect(store.state.agentDraft).toBe('未发')
+  expect(store.state.result).toBeNull()
+  expect(store.state.agent?.receipts).toEqual(ended.receipts)
 })

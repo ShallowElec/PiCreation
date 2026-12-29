@@ -30,7 +30,7 @@ import { Dispatcher } from './dispatcher'
 import { registerReadTools } from './read'
 import { registerReadApp } from './readApp'
 import { readSkill } from './readSkill'
-import { type Audience, ToolRegistry } from './registry'
+import { type Audience, type CallerContext, ToolRegistry } from './registry'
 import { LOCAL_LANE } from '../runs'
 
 const unused = () => {
@@ -213,8 +213,13 @@ function tools(
     ...(account === undefined ? {} : { account }),
     ...(compute && { compute }),
   }
-  return async (name: string, args: unknown = {}, scope: { audience?: Audience; principal?: Principal } = {}) => {
-    const out = await dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'read', ...scope })
+  return async (
+    name: string,
+    args: unknown = {},
+    { learning, ...scope }: { audience?: Audience; principal?: Principal; learning?: CallerContext['learning'] } = {},
+  ) => {
+    const by = learning ? { ...caller, learning } : caller
+    const out = await dispatcher.call(name, args, by, { audience: 'builtin', tier: 'read', ...scope })
     if (out.isError) throw new Error(out.text)
     return out
   }
@@ -261,6 +266,32 @@ describe('read_skill', () => {
       await expect(tools()('read_skill', { name })).rejects.toThrow(/No such skill/)
     },
   )
+
+  it('lists private skill summaries only and reads an exact private name without shadowing a built-in', async () => {
+    const call = tools()
+    const learning: NonNullable<CallerContext['learning']> = {
+      state: {
+        enabled: true,
+        revision: 2,
+        entries: [
+          { kind: 'memory', id: 'm', source: 'user', updatedAt: 1, text: '喜欢纸张纹理' },
+          { kind: 'skill', id: 's', source: 'agent', updatedAt: 2, name: 'tools', description: '画水彩时', text: '先铺底色' },
+        ],
+      },
+      save: unused,
+    }
+    const publicList = await call('read_skill')
+    const list = await call('read_skill', {}, { learning })
+    expect(list.text).toBe(`${publicList.text}\nprivate:tools: 画水彩时`)
+    expect((await call('read_skill', { name: 'tools' }, { learning })).text).toContain('# PiCreation tools')
+    expect((await call('read_skill', { name: 'private:tools' }, { learning })).text).toBe('先铺底色')
+    await expect(call('read_skill', { name: 'private:Tools' }, { learning })).rejects.toThrow(/No such skill/)
+    const disabled = { ...learning, state: { ...learning.state, enabled: false } }
+    for (const scope of [{ learning, principal: agent(['view']) }, { learning: disabled }]) {
+      expect((await call('read_skill', {}, scope)).text).toEqual(publicList.text)
+      await expect(call('read_skill', { name: 'private:tools' }, scope)).rejects.toThrow(/No such skill/)
+    }
+  })
 
   it('does not accept a path alongside a skill name', async () => {
     await expect(tools()('read_skill', { name: 'tools', path: 'picreation/SKILL.md' })).rejects.toThrow(/Wrong arguments/)
