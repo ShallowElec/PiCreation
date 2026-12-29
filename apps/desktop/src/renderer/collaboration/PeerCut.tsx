@@ -2,16 +2,7 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerItem } from '@picreation/kernel/shared/calls/collaboration'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import {
-  audible,
-  cutSchema,
-  filmLength,
-  needsMultitrack,
-  playedCut,
-  type Cut,
-  type FilmSource,
-  type PlayedCut,
-} from '@picreation/kernel/shared/timeline'
+import { audible, cutSchema, playedCut, type Cut, type FilmSource, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
 import { timecode } from '../film/assemble'
@@ -45,13 +36,11 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
     const cut = cutSchema.safeParse(raw).data
     if (!cut) return undefined
     const played = playedCut(cut)
-    const length = filmLength(played)
-    const unavailable = needsMultitrack(played, 'monitor') || previewLength(played) < length
-    return { cut, played, length, unavailable }
+    return { cut, played, length: previewLength(played) }
   }, [value])
   const [open, setOpen] = useState(false)
   if (!preview) return <p role="alert">无法读取剪辑</p>
-  const { cut, played, length, unavailable } = preview
+  const { cut, played, length } = preview
   const missing = new Map<string, string>()
   const requireSource = (source: FilmSource) => {
     if (!ready.has(source.asset)) missing.set(source.asset, source.name || '未命名素材')
@@ -65,7 +54,6 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
       <button
         type="button"
         className="peer-open"
-        disabled={unavailable}
         onClick={() => {
           onFocus()
           setOpen(true)
@@ -75,7 +63,7 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
         <span>
           {cut.clips.length + (cut.overlays?.length ?? 0) + cut.sounds.length + cut.captions.length} 个片段 · {timecode(length, cut.fps)}
         </span>
-        <span>{unavailable ? '当前版本无法预览此剪辑' : '查看剪辑'}</span>
+        <span>查看剪辑</span>
       </button>
       {warning && (
         <div className="peer-missing">
@@ -98,9 +86,7 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
           )}
         </div>
       )}
-      {open && !unavailable && (
-        <SharedTimeline {...preview} warning={warning} editable={editable} onChange={onChange} onClose={() => setOpen(false)} />
-      )}
+      {open && <SharedTimeline {...preview} warning={warning} editable={editable} onChange={onChange} onClose={() => setOpen(false)} />}
     </>
   )
 }

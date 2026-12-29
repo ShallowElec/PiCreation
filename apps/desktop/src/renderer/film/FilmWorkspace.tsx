@@ -9,7 +9,6 @@ import { reviewFrame } from '@picreation/kernel/shared/reviews'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   cutSchema,
-  needsMultitrack,
   ownSounds,
   pictureLength,
   sourceSchema,
@@ -157,7 +156,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [height, setHeight] = useState(38)
   const silent = useSilent(cut, mayEdit)
   const head = usePlayhead(store, episode.id, cut)
-  const { frame, setFrame, markers, length, played, range, selected, select, pause, seek } = head
+  const { frame, setFrame, markers, loop, length, played, range, selected, select, pause, seek } = head
   const selectedIds = useMemo(() => (selected ? [selected] : []), [selected])
   const marked = useMemo(() => {
     if (markers.start === undefined && markers.end === undefined) return
@@ -167,8 +166,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }, [markers, length])
   const displayFrame = Math.min(frame, Math.max(0, length - 1))
   useCutFollow(store, cut, seek, readOnly ? undefined : { episodeId: episode.id, frame: displayFrame, selectedIds, range: marked })
-  const previewBlocked = useMemo(() => needsMultitrack(played, 'monitor'), [played])
-  if (previewBlocked && head.direction !== 'paused') pause()
   // With nothing selected it shows the settings of the cut itself.
   const panel = side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
   // A caption nothing was written in goes as another is chosen or the page is left, from whatever the film holds by then.
@@ -422,7 +419,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       )
         return
       const key = e.key.toLowerCase()
-      if (previewBlocked && (key === ' ' || key === 'j' || key === 'l')) return
       if (e.ctrlKey || e.metaKey) {
         if (key === 's' && e.shiftKey) saveAs()
         else return
@@ -432,7 +428,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       else if ((key === '[' || key === ']') && !readOnly && range && frame > range.start) {
         if (key === ']') edit({ type: 'rippleTrim', clip: range.clip.id, frames: frame - range.start })
         else if (edit({ type: 'trimStart', clip: range.clip.id, frames: range.end - frame })) seek(range.start)
-      } else if (!head.handleKey(key)) return
+      } else if (!head.handleKey(key, e.shiftKey)) return
       e.preventDefault()
       e.stopPropagation()
     }
@@ -575,15 +571,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             {dropTarget && (
               <span className="film-drop">{dropTarget === 'append' ? '追加到末尾' : ripple ? '波纹替换' : '替换画面 · 保持时长'}</span>
             )}
-            {previewBlocked ? (
-              <output className="film-start">请用支持多轨预览的版本打开此剪辑</output>
-            ) : length ? (
+            {length ? (
               <Monitor
                 cut={played}
                 frame={Math.min(frame, length - 1)}
                 playing={head.direction === 'forward'}
                 onSeek={setFrame}
                 onPause={pause}
+                {...(loop && { loop })}
                 {...(!readOnly &&
                   !cut.locked.includes('captions') && {
                     onCaptionHeight: (captionHeight: number) => update({ ...cut, captionHeight }),
@@ -612,7 +607,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               </div>
             )}
           </div>
-          {!previewBlocked && head.transport}
+          <div className="film-transport">{head.transport}</div>
         </section>
         {panel === 'inspector' && selected && (
           <SidePart id="panel inspector" label="检视器" at={selected} close={closeSide}>

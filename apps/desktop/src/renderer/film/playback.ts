@@ -1,10 +1,14 @@
-/** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
+/** Timeline-to-preview mapping: transitions change the pictures, not the length of the cut. */
+import { motionAt, type Transform } from '@picreation/kernel/shared/motion'
 import { sourceAt } from '@picreation/kernel/shared/retime'
 import {
   audible,
+  clipAt,
+  endOf,
   fadeFrames,
+  filmLength,
   framesLeft,
-  pictureLength,
+  type PlayedCaption,
   type PlayedClip,
   type PlayedCut,
   type PlayedSound,
@@ -17,9 +21,14 @@ export interface VisualSlice {
 }
 
 export interface ActiveVisual extends VisualSlice {
+  transform: Transform
+  volume: number
+  /** The transition applies after the clip's own transform. */
   opacity: number
-  /** During a dissolve this freezes the previous clip on its last source frame. */
-  frozen: boolean
+  slide: number
+  dissolving: boolean
+  /** Applied to the placed picture, not to the source or the tracks above it. */
+  reveal?: { type: 'wipe' | 'zoom' | 'blur' | 'flash'; progress: number }
 }
 
 export interface ActiveSound {
@@ -29,7 +38,7 @@ export interface ActiveSound {
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value))
 
-/** HTMLMediaElement accepts a normalized volume while the export keeps the full 0–4 gain range. */
+/** Only the fallback without Web Audio is limited to unity gain. */
 export const mediaVolume = (gain: number) => clamp(gain)
 
 /** Sequential cut ranges; a dissolve overlays picture only and never changes cut time. */
@@ -37,61 +46,99 @@ export function visualSlices(cut: PlayedCut): VisualSlice[] {
   return cut.clips.map((clip) => ({ clip, start: clip.start, end: clip.start + clip.frames }))
 }
 
-export const previewLength = pictureLength
+export const previewLength = filmLength
 
 // The first paint timestamp may predate the key or click that started transport.
 export const elapsedFrames = (start: number, now: number, fps: number) => Math.floor((Math.max(0, now - start) * fps) / 1000)
 
-/** Visible picture layers at `frame`, in paint order. */
-export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
-  const slices = visualSlices(cut)
-  const index = slices.findIndex((slice) => frame >= slice.start && frame < slice.end)
-  if (index < 0) return []
-  const current = slices[index]!
-  const dissolve = index && current.clip.transition === 'dissolve' ? Math.min(current.clip.transitionFrames, current.clip.frames) : 0
-  if (dissolve && frame < current.start + dissolve) {
-    const previous = slices[index - 1]!
-    const progress = clamp((frame - current.start) / dissolve)
-    return [
-      { ...previous, opacity: 1 - progress, frozen: true },
-      { ...current, opacity: progress, frozen: false },
-    ]
-  }
-  const fadeIn = fadeFrames(current.clip, slices[index - 1]?.clip)
-  const fadeOut = fadeFrames(slices[index + 1]?.clip, current.clip)
-  const inOpacity = fadeIn ? clamp((frame - current.start) / fadeIn) : 1
-  const outOpacity = fadeOut && frame >= current.end - fadeOut ? clamp((current.end - frame) / fadeOut) : 1
-  return [{ ...current, opacity: Math.min(inOpacity, outOpacity), frozen: false }]
+function duckAt({ master }: PlayedClip | PlayedSound, local: number) {
+  return master?.duck ? motionAt({ keyframes: master.duck, volume: 1 }, local).volume : 1
 }
 
-/** A short file runs out at the leading edge of a reversed clip, not the trailing edge. */
-export function visualSource({ clip, start, frozen }: ActiveVisual, frame: number, fps: number): { time: number; held: boolean } {
-  const local = frozen ? clip.frames - 1 : frame - start
+function layer(clip: PlayedClip, frame: number, opacity = 1, slide = 0, dissolving = false): ActiveVisual {
+  const local = Math.min(clip.frames - 1, frame - clip.start)
+  const { volume, ...transform } = motionAt(clip, local)
+  const end = endOf(clip)
+  return { clip, start: clip.start, end, transform, volume: frame < end ? volume * duckAt(clip, local) : 0, opacity, slide, dissolving }
+}
+
+function progress(clip: PlayedClip, frame: number) {
+  const duration = clip.transition === 'fade' ? fadeFrames(clip) : Math.min(clip.transitionFrames, clip.frames)
+  return duration ? clamp((frame - clip.start) / duration) : 1
+}
+
+function enter(layers: ActiveVisual[], clip: PlayedClip, frame: number, previous?: PlayedClip, opacity = 1) {
+  const type = clip.transition
+  const t = progress(clip, frame)
+  const slide = type === 'push' ? 1 : type === 'pull' ? -1 : 0
+  const cross = type === 'dissolve' || type === 'zoom' || type === 'blur' || type === 'flash'
+  const paired = !!previous && t < 1 && cross
+  if (previous && t < 1) {
+    if (cross) layers.push(layer(previous, frame, 1 - t, 0, true))
+    else if (slide) layers.push(layer(previous, frame, 1, -slide * t))
+    else if (type === 'wipe') layers.push(layer(previous, frame))
+  }
+  const current = layer(clip, frame, (cross || type === 'fade' ? t : 1) * opacity, slide * (1 - t), paired)
+  if (t < 1 && (type === 'wipe' || type === 'zoom' || type === 'blur' || type === 'flash')) {
+    current.reveal = { type, progress: t }
+  }
+  layers.push(current)
+}
+
+/** Main transitions are over by the time overlays are composited, even if they share a start frame. */
+export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
+  const layers: ActiveVisual[] = []
+  const clip = clipAt(cut.clips, frame)
+  if (clip && frame >= clip.start) {
+    const previous = clip.start ? clipAt(cut.clips, clip.start - 1) : undefined
+    const fadeIn = fadeFrames(clip, previous)
+    const fadeOut = fadeFrames(clipAt(cut.clips, endOf(clip)), clip)
+    const incoming = fadeIn ? clamp((frame - clip.start) / fadeIn) : 1
+    const outgoing = fadeOut ? clamp((endOf(clip) - frame) / fadeOut) : 1
+    if (previous && clip.transition !== 'fade') enter(layers, clip, frame, previous, outgoing)
+    else layers.push(layer(clip, frame, Math.min(incoming, outgoing)))
+  }
+  for (const overlay of cut.overlays ?? []) {
+    if (frame < overlay.start || frame >= endOf(overlay)) continue
+    enter(layers, overlay, frame)
+  }
+  return layers
+}
+
+/** An outgoing picture uses any spare source frames after its trim. Hold only once its media runs out. */
+export function visualSource(
+  { clip, start }: ActiveVisual,
+  frame: number,
+  fps: number,
+  duration?: number,
+): { time: number; held: boolean } {
+  const local = frame - start
+  const media =
+    clip.source && clip.source.duration === undefined && duration && Number.isFinite(duration)
+      ? { ...clip, source: { ...clip.source, duration } }
+      : clip
   if (clip.retime?.reverse) {
     const source = sourceAt(clip, local)
-    const end = clip.source?.duration
+    const end = media.source?.duration
     if (end !== undefined && source >= end * fps) return { time: Math.max(0, end - 1 / fps), held: true }
-    return { time: source / fps, held: frozen }
+    return { time: Math.max(0, source / fps), held: source < 0 }
   }
-  const last = Math.max(0, framesLeft(clip, fps) - 1)
-  return { time: sourceAt(clip, Math.min(local, last)) / fps, held: frozen || !!clip.retime?.freeze || local > last }
+  const last = Math.max(0, framesLeft(media, fps) - 1)
+  return { time: sourceAt(clip, Math.min(local, last)) / fps, held: !!clip.retime?.freeze || local > last }
 }
 
-function fadedVolume(sound: PlayedSound, frame: number): number {
-  const local = frame - sound.start
-  if (local < 0 || local >= sound.frames) return 0
-  const fadeIn = sound.fadeIn ? clamp(local / Math.min(sound.fadeIn, sound.frames)) : 1
-  const fadeOut = sound.fadeOut ? clamp((sound.frames - local) / Math.min(sound.fadeOut, sound.frames)) : 1
-  return sound.volume * Math.min(fadeIn, fadeOut)
-}
-
-/** All explicit audio clips which the export graph would mix at this frame, including fade gain. */
+/** Keep a silent first frame mounted, so a fade or gain key can bring the sound in without starting a new decoder. */
 export function activeSounds(cut: PlayedCut, frame: number): ActiveSound[] {
-  return cut.sounds.flatMap((sound) => {
-    if (!audible(cut, sound.track)) return []
-    const volume = fadedVolume(sound, frame)
-    return volume > 0 ? [{ sound, volume }] : []
-  })
+  const active: ActiveSound[] = []
+  for (const sound of cut.sounds) {
+    const local = frame - sound.start
+    if (local < 0 || local >= sound.frames || !audible(cut, sound.track)) continue
+    const fadeIn = sound.fadeIn ? clamp(local / Math.min(sound.fadeIn, sound.frames)) : 1
+    const fadeOut = sound.fadeOut ? clamp((sound.frames - local) / Math.min(sound.fadeOut, sound.frames)) : 1
+    const gain = sound.keyframes ? motionAt(sound, local).volume : sound.volume
+    active.push({ sound, volume: gain * duckAt(sound, local) * fadeIn * fadeOut })
+  }
+  return active
 }
 
 /** Seconds inside an independent audio source at this timeline frame. */
@@ -99,7 +146,7 @@ export function soundSourceTime(sound: PlayedSound, frame: number, fps: number):
   return sourceAt(sound, frame - sound.start) / fps
 }
 
-export function activeCaptions(cut: PlayedCut, frame: number): string[] {
+export function activeCaptions(cut: PlayedCut, frame: number): PlayedCaption[] {
   if (cut.muted.includes('captions')) return []
-  return cut.captions.filter((caption) => frame >= caption.start && frame < caption.start + caption.frames).map((caption) => caption.text)
+  return cut.captions.filter((caption) => frame >= caption.start && frame < endOf(caption) && caption.text.trim())
 }

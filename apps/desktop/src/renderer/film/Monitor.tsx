@@ -1,12 +1,29 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
+import type { Box } from '@picreation/kernel/shared/finish'
+import type { Transform } from '@picreation/kernel/shared/motion'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { rateAt } from '@picreation/kernel/shared/retime'
-import { audible, CAPTION_HEIGHT, captionFoot, type PlayedClip, type PlayedCut, type PlayedSound } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
+import { audible, type PlayedClip, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import type { CacheStatus } from '@picreation/kernel/shared/workprint'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { Said } from '../said'
-import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
+import { activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
 import { MonitorAudio } from './monitorAudio'
+import { MonitorBox } from './MonitorBox'
+import { MonitorCaptions } from './MonitorCaptions'
+import { MonitorPicture, MonitorPictures } from './MonitorPicture'
 import './monitor.css'
 
 export interface MonitorProps {
@@ -15,8 +32,38 @@ export interface MonitorProps {
   playing: boolean
   onSeek(frame: number): void
   onPause(): void
-  /** Takes how high the captions were dragged, for who may change it. */
+  loop?: { start: number; end: number }
+  resolution?: number
+  /** Frame, loop and seek follow this cut even when the other version supplies the soundtrack. */
+  timebase?: PlayedCut
+  /** The other monitor advances the timeline and plays sound. */
+  passive?: boolean
+  boxing?: boolean
+  box?: Box
+  onBox?(box: Box | undefined): void
+  selected?: string
+  onSelect?(id: string): void
+  onTransform?(id: string, transform: Transform): void
   onCaptionHeight?(height: number): void
+  onCaptionPosition?(id: string, y: number, x: number, delta?: { x: number; y: number }): void
+}
+
+/** Only the editor's programme monitor has a cache. Exports, auditions and comparisons use the project assets. */
+export const MonitorCache = createContext<{
+  cutId: string
+  proxies: ReadonlyMap<string, string> | undefined
+  renders: CacheStatus['renders'] | undefined
+  failed: ReadonlySet<string>
+  fail(url: string): void
+  controls(cut: PlayedCut, length: number, showing: '原片' | '代理' | '预渲染'): ReactNode
+} | null>(null)
+
+/** A still preview has no transport for the monitor to drive. */
+type PreviewProps = Omit<MonitorProps, 'onSeek' | 'onPause'> & {
+  passive: true
+  label: string
+  onSeek?: never
+  onPause?: never
 }
 
 type Media = HTMLMediaElement
@@ -36,287 +83,281 @@ const stopMedia = (media: Media) => {
   media.muted = true
 }
 
+/** HTML decoders cannot run backwards, and some reject very slow positive rates. Seek those pictures on the cut clock. */
+function followRate(media: Media, item: Pick<PlayedClip, 'speed' | 'start' | 'retime'>, frame: number) {
+  const rate = rateAt(item, frame - item.start)
+  if (rate <= 0) return false
+  const pitch = item.retime?.preservePitch !== false
+  if (media.preservesPitch !== pitch) media.preservesPitch = pitch
+  if (media.playbackRate !== rate) {
+    try {
+      media.playbackRate = rate
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotSupportedError') return false
+      throw error
+    }
+  }
+  return true
+}
+
 /** A real-time programme monitor. Parent owns transport UI; this owns HTML media synchronization and cleanup. */
-export function Monitor({ cut, frame, playing, onSeek, onPause, onCaptionHeight }: MonitorProps) {
-  const [dragged, setDragged] = useState<{ y: number; from: number; to: number } | null>(null)
-  const visual = useMemo(() => activeVisuals(cut, frame), [cut, frame])
-  const sounds = useMemo(() => activeSounds(cut, frame), [cut, frame])
-  const captions = useMemo(() => activeCaptions(cut, frame), [cut, frame])
-  const length = useMemo(() => previewLength(cut), [cut])
-  const visualMedia = useRef(new Map<string, Media>())
-  const soundMedia = useRef(new Map<string, Media>())
-  const visualRefs = useRef(new Map<string, (element: Media | null) => void>())
-  const soundRefs = useRef(new Map<string, (element: Media | null) => void>())
-  const audio = useRef(new MonitorAudio())
-  const currentFrame = useRef(frame)
-  const running = useRef(new Map<Media, Promise<void>>())
+export function Monitor(props: MonitorProps | PreviewProps) {
+  const { cut, frame, playing, passive, onSeek, onPause, loop } = props
+  const { onCaptionHeight, onCaptionPosition, onSelect, boxing, box, onBox } = props
+  const clock = props.timebase ?? cut
+  const length = useMemo(() => previewLength(clock), [clock])
+  const start = Math.max(0, loop?.start ?? 0)
+  const end = Math.min(length, loop?.end ?? length)
+  const looping = !!loop && end > start
+  const position = !passive && playing && looping && (frame < start || frame >= end) ? start : frame
+  const at = clock === cut ? position : Math.floor((position * cut.fps) / clock.fps)
+  const context = useContext(MonitorCache)
+  const cache = !passive && context?.cutId === cut.id ? context : null
+  const fail = cache?.fail
+  // A render already contains the whole mix and titles. Pausing restores the individual, editable layers.
+  const hit = playing ? cache?.renders?.find(({ range }) => at >= range.start && at < range.end) : undefined
+  const broken = hit && cache?.failed.has(hit.url)
+  const render = broken ? undefined : hit
+  const proxies = broken ? undefined : cache?.proxies
+  const visual = useMemo(() => (render ? [] : activeVisuals(cut, at)), [cut, at, render])
+  const sounds = useMemo(() => (passive || render ? [] : activeSounds(cut, at)), [cut, at, passive, render])
+  const [audioWarning, setAudioWarning] = useState<string>()
+  const [{ audio, media, callbacks, running }] = useState(() => ({
+    audio: new MonitorAudio(),
+    media: new Map<string, Media>(),
+    callbacks: new Map<string, (element: Media | null) => void>(),
+    running: new Map<Media, Promise<void>>(),
+  }))
+  const currentFrame = useRef(position)
+  const currentCut = useRef(cut)
+  // Even a one-frame loop must rewind the decoder, although the parent sees no change to its frame.
+  const [cycle, setCycle] = useState(0)
+  const previousCycle = useRef(cycle)
   const [mediaErrors, setMediaErrors] = useState<Record<string, Worded>>({})
 
-  const stableMediaRef = useCallback(
-    (
-      id: string,
-      media: MutableRefObject<Map<string, Media>>,
-      callbacks: MutableRefObject<Map<string, (element: Media | null) => void>>,
-    ) => {
-      const cached = callbacks.current.get(id)
-      if (cached) return cached
-      const callback = (element: Media | null) => {
-        if (element) {
-          callbacks.current.set(id, callback)
-          media.current.set(id, element)
-          return
-        }
-        const mounted = media.current.get(id)
-        if (!mounted) return
-        stopMedia(mounted)
-        // React may immediately reattach the same element. Web Audio can bind that element only once.
-        queueMicrotask(() => {
-          if (media.current.get(id) !== mounted) audio.current.release(mounted)
-        })
-        running.current.delete(mounted)
-        media.current.delete(id)
-        callbacks.current.delete(id)
+  const stableMediaRef = (id: string) => {
+    const cached = callbacks.get(id)
+    if (cached) return cached
+    const callback = (element: Media | null) => {
+      if (element) {
+        callbacks.set(id, callback)
+        media.set(id, element)
+        return
       }
-      return callback
-    },
-    [],
-  )
+      const mounted = media.get(id)
+      if (!mounted) return
+      stopMedia(mounted)
+      // React may immediately reattach the same element. Web Audio can bind that element only once.
+      queueMicrotask(() => {
+        if (media.get(id) !== mounted) audio.release(mounted)
+      })
+      running.delete(mounted)
+      media.delete(id)
+      callbacks.delete(id)
+    }
+    return callback
+  }
 
   const stopAll = useCallback(() => {
-    for (const media of visualMedia.current.values()) stopMedia(media)
-    for (const media of soundMedia.current.values()) stopMedia(media)
-    running.current.clear()
-  }, [])
+    for (const element of media.values()) stopMedia(element)
+    running.clear()
+  }, [media, running])
 
-  const showMediaError = useCallback((id: string, name: string, message?: string) => {
-    setMediaErrors((current) => ({ ...current, [id]: { message: `「${name}」无法播放`, ...(message && { detail: message }) } }))
-  }, [])
-
-  useEffect(() => setMediaErrors({}), [cut])
-
-  const syncMedia = useCallback(
-    (at: number, run: boolean) => {
-      const layers = activeVisuals(cut, at)
-      const sync = (media: Media, item: PlayedClip | PlayedSound, time: number, volume: number, held = false) => {
-        const rate = held ? 0 : rateAt(item, at - item.start)
-        let forward = rate > 0
-        if (forward && media.playbackRate !== rate) {
-          try {
-            media.playbackRate = rate
-          } catch (error) {
-            if (!(error instanceof DOMException && error.name === 'NotSupportedError')) throw error
-            forward = false
-          }
-        }
-        const runs = run && forward
-        const pitch = item.retime?.preservePitch !== false
-        if (media.preservesPitch !== pitch) media.preservesPitch = pitch
-        media.muted = !forward || !volume
-        audio.current.set(media, forward ? volume : 0, runs)
-        // A seek interrupts decoding. Let a playing source coast through small paint/decoder offsets.
-        const advancing = runs && running.current.has(media)
-        const decoding = media.seeking && (advancing || (run && !forward))
-        if (!decoding) seekMedia(media, time, advancing ? Math.max(2 / cut.fps, 0.08) * media.playbackRate : 0.001)
-        if (!runs) {
-          media.pause()
-          running.current.delete(media)
-          return
-        }
-        if (running.current.has(media)) return
-        const play = media.play()
-        running.current.set(media, play)
-        void play.catch(() => {
-          // Removing a clip can reject its pending play after the next clip started.
-          if (running.current.get(media) !== play) return
-          running.current.delete(media)
-          onPause()
-        })
-      }
-      const dialogue = audible(cut, 'dialogue')
-      for (const [id, media] of visualMedia.current) {
-        const layer = layers.find((value) => value.clip.id === id)
-        if (!layer || layer.clip.source?.kind !== 'video') {
-          stopMedia(media)
-          audio.current.silence(media)
-          running.current.delete(media)
-          continue
-        }
-        const { time, held } = visualSource(layer, at, cut.fps)
-        sync(media, layer.clip, time, dialogue ? layer.clip.volume : 0, held)
-      }
-
-      const activeSound = new Map(activeSounds(cut, at).map(({ sound, volume }) => [sound.id, { sound, volume }]))
-      for (const [id, media] of soundMedia.current) {
-        const entry = activeSound.get(id)
-        if (!entry) {
-          stopMedia(media)
-          audio.current.silence(media)
-          running.current.delete(media)
-          continue
-        }
-        sync(media, entry.sound, soundSourceTime(entry.sound, at, cut.fps), entry.volume)
-      }
+  const showMediaError = useCallback(
+    (id: string, name: string, message?: string, proxy?: string) => {
+      if (proxy && fail) return fail(proxy)
+      setMediaErrors((current) => ({ ...current, [id]: { message: `「${name}」无法播放`, ...(message && { detail: message }) } }))
     },
-    [cut, onPause],
+    [fail],
   )
+
+  useEffect(() => setMediaErrors({}), [cut, proxies])
 
   useEffect(
     () => () => {
       queueMicrotask(() => {
-        if (!visualMedia.current.size && !soundMedia.current.size) audio.current.close()
+        if (!media.size) audio.close()
       })
     },
-    [],
+    [audio, media],
   )
 
-  useEffect(() => {
-    currentFrame.current = frame
-    syncMedia(frame, playing)
-  }, [frame, playing, syncMedia])
+  // Stop the old mix before the other monitor's layout effect can start the new one.
+  useLayoutEffect(() => (passive ? undefined : stopAll), [passive, stopAll])
+
+  useLayoutEffect(() => {
+    if (passive) return
+    // A/B can change a trim by only one frame without moving the playhead. Do not swallow it as decoder drift.
+    const rewind =
+      cycle !== previousCycle.current ||
+      position < currentFrame.current ||
+      (position === currentFrame.current && cut !== currentCut.current)
+    currentCut.current = cut
+    previousCycle.current = cycle
+    currentFrame.current = position
+    const sync = (element: Media, time: number, run: boolean, cached?: string) => {
+      if (element.ended) running.delete(element)
+      // A seek interrupts decoding. Let a playing source coast through small paint/decoder offsets, but never past a loop.
+      const advancing = run && !rewind && running.has(element)
+      const decoding = element.seeking && (advancing || (playing && !run && !rewind))
+      if (!decoding) seekMedia(element, time, advancing ? Math.max(2 / cut.fps, 0.08) * element.playbackRate : 0.001)
+      if (!run) {
+        element.pause()
+        running.delete(element)
+        return
+      }
+      if (running.has(element)) return
+      const play = element.play()
+      running.set(element, play)
+      void play.catch(() => {
+        // Removing a clip can reject its pending play after the next clip started.
+        if (running.get(element) !== play) return
+        running.delete(element)
+        if (cached && fail) fail(cached)
+        else onPause()
+      })
+    }
+    if (render) {
+      const element = media.get(render.url)
+      if (element) {
+        element.muted = false
+        sync(element, (at - render.range.start) / cut.fps, true, render.url)
+      }
+      return
+    }
+    const dialogue = audible(cut, 'dialogue')
+    let silent = false
+    let flat = false
+    for (const layer of visual) {
+      const element = media.get(layer.clip.id)
+      if (!element) continue
+      const { time, held } = visualSource(layer, at, cut.fps, element.duration)
+      const forward = followRate(element, layer.clip, at)
+      if (!forward && !held && dialogue && layer.volume > 0) silent = true
+      const { master, spatial, start } = layer.clip
+      const routed = audio.set(element, held || !forward ? 0 : layer.volume, playing && forward, master, spatial, at - start)
+      element.muted = !dialogue || held || !forward || at >= layer.end
+      if (!routed && spatial && playing && !element.muted && layer.volume > 0) flat = true
+      sync(element, time, playing && forward && !held, layer.clip.source && proxies?.get(layer.clip.source.asset))
+    }
+    for (const { sound, volume } of sounds) {
+      const element = media.get(sound.id)
+      if (!element) continue
+      const forward = followRate(element, sound, at)
+      if (!forward && !sound.retime?.freeze && volume > 0) silent = true
+      const routed = audio.set(element, forward ? volume : 0, playing && forward, sound.master, sound.spatial, at - sound.start)
+      if (!routed && sound.spatial && playing && forward && volume > 0) flat = true
+      element.muted = !forward
+      sync(element, soundSourceTime(sound, at, cut.fps), playing && forward, proxies?.get(sound.source.asset))
+    }
+    const warning = silent ? '倒放或极慢速片段需预渲染才能试听' : flat ? '当前设备需预渲染才能试听声像' : undefined
+    if (warning !== audioWarning) setAudioWarning(warning)
+  }, [at, audio, audioWarning, cut, cycle, fail, media, onPause, passive, playing, position, proxies, render, running, sounds, visual])
 
   useEffect(() => {
+    if (passive) return
     if (!playing) {
       stopAll()
       return
     }
     const anchor = { frame: currentFrame.current, at: performance.now() }
     let animation = 0
+    let turn = 0
     const tick = (now: number) => {
-      const next = Math.min(length, anchor.frame + elapsedFrames(anchor.at, now, cut.fps))
-      onSeek(next)
-      if (next >= length) {
-        stopAll()
-        onPause()
-        return
+      const elapsed = anchor.frame + elapsedFrames(anchor.at, now, clock.fps)
+      if (looping) {
+        // Keep any overshoot and the original clock, including when a slow paint spans several loops.
+        const nextTurn = Math.floor((elapsed - start) / (end - start))
+        if (nextTurn !== turn) {
+          turn = nextTurn
+          setCycle((value) => value + 1)
+        }
+        onSeek(start + ((elapsed - start) % (end - start)))
+      } else {
+        onSeek(Math.min(length, elapsed))
+        if (elapsed >= length) {
+          stopAll()
+          onPause()
+          return
+        }
       }
       animation = requestAnimationFrame(tick)
     }
     animation = requestAnimationFrame(tick)
-    return () => {
-      cancelAnimationFrame(animation)
-      stopAll()
-    }
-  }, [cut.fps, length, onPause, onSeek, playing, stopAll])
+    return () => cancelAnimationFrame(animation)
+  }, [clock.fps, end, length, looping, onPause, onSeek, passive, playing, start, stopAll])
 
-  const aspect = `${cut.width} / ${cut.height}`
-  // Their box, and with it the pointer, is gone where no caption is shown.
-  if (dragged && !captions.length) setDragged(null)
-  const captionBox = useRef<HTMLDivElement>(null)
-  const [block, setBlock] = useState(0)
-  // Only the page knows into how many lines they break.
-  useLayoutEffect(() => {
-    const box = captionBox.current
-    if (box) setBlock((100 * box.offsetHeight) / (box.offsetParent?.clientHeight || Infinity))
-  }, [captions, cut.captionSize, cut.width, cut.height])
-  const height = captionFoot(cut.captionHeight ?? CAPTION_HEIGHT, block)
-  const screenStyle = { '--film-aspect': aspect } as CSSProperties
+  const usingProxy =
+    proxies?.size &&
+    (visual.some(({ clip }) => clip.source && proxies.has(clip.source.asset)) ||
+      sounds.some(({ sound }) => proxies.has(sound.source.asset)))
+  const screenStyle = { '--film-aspect': `${cut.width} / ${cut.height}` } as CSSProperties
   return (
-    <section className="film-monitor" aria-label="节目监视器">
+    <section className="film-monitor" aria-label={'label' in props ? props.label : passive ? '对比监视器' : '节目监视器'}>
       <div className="film-monitor-screen" style={screenStyle}>
-        {visual.length ? (
-          visual.map((layer) => {
-            const source = layer.clip.source
-            const cover = layer.clip.fit === 'cover'
-            const anchor = cover ? `${50 + (layer.clip.panX ?? 0) * 50}% ${50 + (layer.clip.panY ?? 0) * 50}%` : '50% 50%'
-            const style = {
-              opacity: layer.opacity,
-              objectFit: layer.clip.fit,
-              objectPosition: anchor,
-              transformOrigin: anchor,
-              transform: cover && layer.clip.zoom ? `scale(${layer.clip.zoom})` : undefined,
-            } as CSSProperties
-            const shotIndex = cut.clips.findIndex((clip) => clip.id === layer.clip.id) + 1
-            if (!source)
-              return (
-                <div key={layer.clip.id} className="film-monitor-animatic" style={{ opacity: layer.opacity }}>
-                  <span>镜头 {String(shotIndex).padStart(2, '0')}</span>
-                  <p>{layer.clip.name}</p>
-                  <small>待补画面</small>
-                </div>
-              )
-            if (source.kind === 'image')
-              return (
-                <img
-                  key={layer.clip.id}
-                  className="film-monitor-picture"
-                  src={assetUrl(source.asset)}
-                  alt=""
-                  draggable={false}
-                  style={style}
-                />
-              )
-            if (source.kind === 'video') {
-              return (
-                <video
-                  key={layer.clip.id}
-                  ref={stableMediaRef(layer.clip.id, visualMedia, visualRefs)}
-                  className="film-monitor-picture"
-                  src={assetUrl(source.asset)}
-                  muted={!audible(cut, 'dialogue') || layer.frozen}
-                  playsInline
-                  preload="auto"
-                  onError={(event) => showMediaError(layer.clip.id, source.name, event.currentTarget.error?.message)}
-                  style={style}
-                />
-              )
-            }
-            return (
-              <div key={layer.clip.id} className="film-monitor-animatic" style={{ opacity: layer.opacity }}>
-                <span>镜头 {String(shotIndex).padStart(2, '0')}</span>
-                <p>{layer.clip.name}</p>
-                <small>待补画面</small>
-              </div>
-            )
-          })
-        ) : (
-          <div className="film-monitor-empty">没有画面</div>
-        )}
-        {sounds.map(({ sound }) => (
-          <audio
-            key={sound.id}
-            ref={stableMediaRef(sound.id, soundMedia, soundRefs)}
-            src={assetUrl(sound.source.asset)}
+        {render ? (
+          <video
+            className="film-monitor-picture film-monitor-render"
+            key={render.url}
+            ref={stableMediaRef(render.url)}
+            src={render.url}
+            playsInline
             preload="auto"
-            onError={(event) => showMediaError(sound.id, sound.source.name, event.currentTarget.error?.message)}
+            onError={() => fail?.(render.url)}
           />
-        ))}
-        {Object.entries(mediaErrors).map(([id, { message, detail }]) => (
-          <div key={id} className="film-monitor-error" role="alert">
-            {message}
-            <Said text={detail} />
-          </div>
-        ))}
-        {captions.length > 0 && (
-          <div
-            ref={captionBox}
-            className={`film-monitor-captions${onCaptionHeight ? ' movable' : ''}`}
-            style={{ '--caption-size': `${cut.captionSize ?? 4.4}cqh`, bottom: `${dragged?.to ?? height}%` } as CSSProperties}
-            onPointerDown={(event) => {
-              if (!onCaptionHeight || event.button) return
-              event.preventDefault()
-              event.currentTarget.setPointerCapture(event.pointerId)
-              setDragged({ y: event.clientY, from: height, to: height })
-            }}
-            onPointerMove={(event) => {
-              if (!dragged) return
-              if (!event.buttons) return setDragged(null)
-              const { offsetParent, offsetHeight } = event.currentTarget
-              const share = 100 / (offsetParent?.clientHeight || 1)
-              const to = Math.round(dragged.from + (dragged.y - event.clientY) * share)
-              setDragged({ ...dragged, to: Math.max(0, Math.min(90, Math.floor(100 - offsetHeight * share), to)) })
-            }}
-            onPointerUp={() => {
-              if (dragged && dragged.to !== dragged.from) onCaptionHeight?.(dragged.to)
-              setDragged(null)
-            }}
-            onPointerCancel={() => setDragged(null)}
-          >
-            {captions.map((text, index) => (
-              <p key={`${index}:${text}`}>{text}</p>
+        ) : (
+          <>
+            <MonitorPictures cut={cut} frame={at} resolution={props.resolution ?? 1} visual={visual}>
+              {visual.map((layer) => {
+                const proxy = layer.clip.source && proxies?.get(layer.clip.source.asset)
+                return (
+                  <MonitorPicture
+                    key={layer.clip.id}
+                    {...props}
+                    {...(proxy && { proxy })}
+                    frame={at}
+                    layer={layer}
+                    // Keep a comparison's Web Audio binding across switches. An element can be bound only once.
+                    mediaRef={onSeek ? stableMediaRef(layer.clip.id) : undefined}
+                    report={showMediaError}
+                  />
+                )
+              })}
+            </MonitorPictures>
+            {sounds.map(({ sound }) => {
+              const proxy = proxies?.get(sound.source.asset)
+              return (
+                <audio
+                  key={`${sound.id}:${proxy ?? sound.source.asset}`}
+                  ref={stableMediaRef(sound.id)}
+                  src={proxy ?? assetUrl(sound.source.asset)}
+                  preload="auto"
+                  onError={(event) => showMediaError(sound.id, sound.source.name, event.currentTarget.error?.message, proxy)}
+                />
+              )
+            })}
+            {Object.entries(mediaErrors).map(([id, { message, detail }]) => (
+              <div key={id} className="film-monitor-error" role="alert">
+                {message}
+                <Said text={detail} />
+              </div>
             ))}
-          </div>
+            <MonitorCaptions cut={cut} frame={at} {...(!passive && !boxing && { onCaptionHeight, onCaptionPosition, onSelect })} />
+          </>
         )}
+        {!passive &&
+          !playing &&
+          (box || (boxing && onBox)) &&
+          visual.some(({ clip }) => !mediaErrors[clip.id] && (clip.source?.kind === 'image' || clip.source?.kind === 'video')) && (
+            <MonitorBox key={`${cut.id}:${at}`} active={!!boxing} box={box} onBox={onBox} />
+          )}
       </div>
+      {!passive && playing && !render && audioWarning && (
+        <span className="film-monitor-mute" role="status">
+          {audioWarning}
+        </span>
+      )}
+      {!boxing && cache?.controls(cut, length, render ? '预渲染' : usingProxy ? '代理' : '原片')}
     </section>
   )
 }

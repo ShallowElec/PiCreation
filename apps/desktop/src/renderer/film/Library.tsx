@@ -1,6 +1,7 @@
 import { assetUrl, libraryThumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import {
   activeEpisode,
+  newMaterials,
   replaceEpisode,
   type Entity,
   type EntityRevision,
@@ -11,7 +12,7 @@ import { shotsNaming, withNamedShots } from '@picreation/kernel/shared/shotNames
 import { withBinding } from '@picreation/kernel/shared/storyboard'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { failureOf } from '../../shared/failure'
 import * as act from '../actions'
 import { AgentMark } from '../agent/AgentMark'
@@ -50,12 +51,14 @@ export interface LibraryProps {
   onChange(next: OpenFilm | ((film: OpenFilm) => OpenFilm)): Promise<boolean>
   readOnly: boolean
   onUse(source: FilmSource): void
+  onPreview?(source: FilmSource): void
+  preview?: ReactNode
   onClose(): void
   shotId?: string
   useLabel?: string
 }
 
-type Tab = 'materials' | 'entities'
+type Tab = 'materials' | 'entities' | 'source'
 type MaterialDraft = Pick<Material, 'collection' | 'origin'> & { name: string; tags: string }
 const kinds: readonly Entity['kind'][] = ['character', 'place', 'prop', 'voice', 'world', 'style']
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
@@ -83,30 +86,38 @@ function tags(value: string): string[] {
   ]
 }
 
-async function mediaInfo(file: File): Promise<Pick<FilmSource, 'kind' | 'duration' | 'width' | 'height'> | null> {
+/** Import only the chosen file; the caller adds it to the project with the edit that uses it. */
+export async function importMaterial(file: File, signal?: AbortSignal): Promise<Material> {
+  signal?.throwIfAborted()
+  const name = file.name.replace(/\.[^.]+$/, '') || '导入媒体'
+  if (file.type.startsWith('image/')) {
+    const asset = await api.importImage(new Uint8Array(await file.arrayBuffer()), signal)
+    return materialOf({ asset, kind: 'image', name })
+  }
   const kind = file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : null
-  if (!kind) return null
+  if (!kind) throw new Error('无法读取媒体信息')
   const url = URL.createObjectURL(file)
-  const element = document.createElement(kind === 'video' ? 'video' : 'audio')
-  try {
-    const metadata = await new Promise<{ duration: number; width?: number; height?: number } | null>((resolve) => {
-      element.onloadedmetadata = () =>
-        resolve(
-          Number.isFinite(element.duration) && element.duration > 0
-            ? {
-                duration: element.duration,
-                ...('videoWidth' in element && element.videoWidth > 0 ? { width: element.videoWidth, height: element.videoHeight } : {}),
-              }
-            : null,
-        )
-      element.onerror = () => resolve(null)
-      element.src = url
-    })
-    return metadata ? { kind, ...metadata } : null
-  } finally {
+  const element = document.createElement(kind)
+  const loaded = Promise.withResolvers<{ duration: number; width?: number; height?: number }>()
+  const abort = () => loaded.reject(signal?.reason)
+  const failed = () => loaded.reject(new Error('无法读取媒体信息'))
+  signal?.addEventListener('abort', abort, { once: true })
+  element.onloadedmetadata = () => {
+    const { duration } = element
+    if (!Number.isFinite(duration) || duration <= 0) return failed()
+    const size = 'videoWidth' in element && element.videoWidth > 0 ? { width: element.videoWidth, height: element.videoHeight } : {}
+    loaded.resolve({ duration, ...size })
+  }
+  element.onerror = failed
+  element.preload = 'metadata'
+  element.src = url
+  const info = await loaded.promise.finally(() => {
+    signal?.removeEventListener('abort', abort)
     element.removeAttribute('src')
     URL.revokeObjectURL(url)
-  }
+  })
+  const asset = await api.importMedia(file, signal)
+  return materialOf({ asset, name, kind, ...info })
 }
 
 function VideoPreview({ source }: { source: FilmSource }) {
@@ -147,8 +158,9 @@ function MediaPreview({ source }: { source: FilmSource }) {
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => !compatibleReference(entity, source))
 
-export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel }: LibraryProps) {
-  const [tab, setTab] = useState<Tab>('materials')
+export function Library({ store, film, onChange, readOnly, onUse, onPreview, preview, onClose, shotId, useLabel }: LibraryProps) {
+  const [asked, setTab] = useState<Tab>('materials')
+  const tab = asked === 'source' && !preview ? 'materials' : asked
   const [expanded, setExpanded] = useState(false)
   useEscapeBack('library', () => setExpanded(false), expanded)
   const [query, setQuery] = useState('')
@@ -230,13 +242,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     if (!materials.length) return [] as Material[]
     let added: Material[] = []
     const saved = await commit((current) => {
-      const seen = new Set(current.materials.map((material) => material.source.asset))
-      added = materials.filter((material) => {
-        if (seen.has(material.source.asset)) return false
-        seen.add(material.source.asset)
-        return true
-      })
-      return { ...current, materials: [...current.materials, ...added] }
+      added = newMaterials(current.materials, materials)
+      return added.length ? { ...current, materials: [...current.materials, ...added] } : current
     })
     if (saved && added.length) setFocusMaterial(added[0]?.id ?? null)
     return saved ? added : []
@@ -280,17 +287,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const failures: Worded[] = []
     for (let index = 0; index < files.length; index++) {
       const file = files[index]!
-      const name = file.name.replace(/\.[^.]+$/, '') || '导入媒体'
       try {
-        if (file.type.startsWith('image/')) {
-          const asset = await api.importImage(new Uint8Array(await file.arrayBuffer()))
-          added.push(materialOf({ asset, kind: 'image', name }))
-        } else {
-          const info = await mediaInfo(file)
-          if (!info) throw new Error('无法读取媒体信息')
-          const asset = await api.importMedia(file)
-          added.push(materialOf({ asset, name, ...info }))
-        }
+        added.push(await importMaterial(file))
       } catch (reason) {
         const { message, ...said } = act.wordsOf(reason, '无法导入，请重试')
         failures.push({ ...said, message: `${file.name}：${message}` })
@@ -393,16 +391,25 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
           <button type="button" aria-pressed={tab === 'entities'} onClick={() => setTab('entities')}>
             设定
           </button>
+          {preview && !expanded && (
+            <button type="button" aria-pressed={tab === 'source'} onClick={() => setTab('source')}>
+              源片
+            </button>
+          )}
         </nav>
-        <button type="button" aria-label={expanded ? '收起管理器' : '展开管理器'} onClick={() => setExpanded((value) => !value)}>
-          {expanded ? '收起' : '管理'}
-        </button>
+        {tab !== 'source' && (
+          <button type="button" aria-label={expanded ? '收起管理器' : '展开管理器'} onClick={() => setExpanded((value) => !value)}>
+            {expanded ? '收起' : '管理'}
+          </button>
+        )}
         {/* A press by a key counts no clicks. */}
         <button type="button" aria-label="关闭素材与设定" onClick={(event) => shut(event.detail === 0)}>
           ×
         </button>
       </header>
-      {tab === 'materials' ? (
+      {tab === 'source' ? (
+        preview
+      ) : tab === 'materials' ? (
         <section className="film-library-section" aria-label="素材">
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索素材" aria-label="搜索素材" />
           {expanded && (
@@ -530,6 +537,20 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                   {!readOnly && (
                     <button type="button" onClick={() => onUse(material.source)}>
                       {material.source.kind === 'audio' ? '添加音频' : (useLabel ?? '使用')}
+                    </button>
+                  )}
+                  {onPreview && !expanded && (
+                    <button
+                      type="button"
+                      className="film-library-preview"
+                      aria-label={`选段 ${material.source.name}`}
+                      data-tip="在源监视器设置出入点"
+                      onClick={() => {
+                        onPreview(material.source)
+                        setTab('source')
+                      }}
+                    >
+                      选段
                     </button>
                   )}
                   {expanded && !readOnly && (
