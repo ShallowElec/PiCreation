@@ -571,7 +571,11 @@ export function registerCutDelivery(
       const { errors, warnings, codec, durationFrames } = await routes.checkFilm(params, by)
       const findings: object[] = [...errors.map((error) => ({ ...error, blocking: true })), ...warnings]
       active(ctx, args)
-      ctx.inspection?.({ scope: preflight(before, params.range), ...(errors.length && { issue: `导出预检未通过：${errors[0]!.message}` }) })
+      ctx.inspection?.({
+        scope: preflight(before, params.range),
+        ...(errors.length && { issue: `导出预检未通过：${errors[0]!.message}` }),
+        ...(errors.length && !params.range && { blockedCut: { episode: before.episode.id, cut: before.cut.id } }),
+      })
       timelineFindings(before.cut, before.episode, range, before.film.entities, (finding, evidence) => findings.push(evidence ?? finding))
       return report(
         {

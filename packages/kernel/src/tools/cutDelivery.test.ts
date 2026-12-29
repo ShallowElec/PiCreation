@@ -648,6 +648,24 @@ it('honors the page’s real ownership, run scope and remote flag and does not i
   expect((await saved()).cuts[0]!.captions).toEqual([])
 })
 
+it('completes a read-only export check with an actionable blocker instead of reporting a failed delivery', async () => {
+  const { documentId, rev } = await kernel.session()
+  request = { name: 'audit_cut', args: { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1' } }
+  const { turn } = await kernel.agentPrompt('只检查短片《白帆》能不能导出 MP4，只用本机 GPU，不要下载。')
+  await expect
+    .poll(async () => (await kernel.agentState()).receipts[0])
+    .toMatchObject({
+      turn,
+      outcome: 'done',
+      reply: '时间线没有画面。下一步：添加分镜或放入已有画面',
+    })
+  expect((await kernel.agentState()).creation).toMatchObject({ state: 'blocked', checksOnly: true, reason: '时间线没有画面' })
+  expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({
+    outcome: 'done',
+  })
+  expect((await kernel.session()).rev).toBe(rev)
+})
+
 it('pinpoints a shared-file clock slip and uncovered tail without claiming to have decoded missing media', async () => {
   const source: FilmSource = { asset: 'a'.repeat(64) + '.mp4', name: '画面', kind: 'video', duration: 3 }
   const cut: Cut = {

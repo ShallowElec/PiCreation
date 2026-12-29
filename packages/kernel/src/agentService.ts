@@ -1500,6 +1500,15 @@ export class AgentService {
             return !compared || (name !== 'create_pictures' && name !== 'show')
           })
         : summary.tools
+    // Finding a blocker completes a read-only export check. A range, a failed probe or a missing file review does not.
+    const blocked = inspections?.size === 1 ? inspections.values().next().value?.blockedCut : undefined
+    if (running.checksOnly && running.task && blocked && !tools.some((tool) => tool.isError)) {
+      const { goal } = running.task.brief
+      if (blocked.episode === goal.episode && blocked.cut === goal.cut) {
+        const film = await running.task.assess(session, () => this.#o.catalog?.(running.account))
+        if (film.reason && !film.exporting) return { outcome: 'done', reply: `${film.reason}。下一步：${film.next}` }
+      }
+    }
     const answer = { text: summary.text, tools }
     const result = taskResult(
       answer,

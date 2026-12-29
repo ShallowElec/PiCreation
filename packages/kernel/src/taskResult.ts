@@ -17,6 +17,8 @@ export interface Inspection {
   exportId?: string
   /** A failed check, not a creative choice. */
   issue?: string
+  /** A conclusive result for the whole timeline, not an unavailable probe or a review of an export. */
+  blockedCut?: { episode: string; cut: string }
   name?: string
   findings?: Finding[]
 }

@@ -160,9 +160,12 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
                 登录模型提供商后继续
               </button>
             ) : draft === undefined ? (
-              <button type="button" className="btn primary" onClick={() => setDraft(CONTINUE)}>
-                继续创作
-              </button>
+              <footer>
+                <span>不会自动发送</span>
+                <button type="button" className="btn primary" onClick={() => setDraft(CONTINUE)}>
+                  编辑续作指令
+                </button>
+              </footer>
             ) : (
               <>
                 <textarea
