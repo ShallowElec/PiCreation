@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { changeRate, pictureClip } from './assemble'
+import { lengthTo } from './clipProperties'
 import { changedLock, editCut } from './editCut'
 import { maskAt, retimeSchema } from './effects'
 import { motionAt } from './motion'
@@ -33,6 +35,83 @@ const cut = (): Cut => ({ ...emptyCut('edit'), fps: 10, clips: [clip] })
 const detached = () => editCut(cut(), { type: 'detachAudio', clip: 'a', nextId: 'own' })
 
 describe('timeline retiming', () => {
+  it('keeps layers on the actual cut boundaries without slipping the overlay source when whole takes lose a frame', () => {
+    const clips = ['a', 'b', 'c'].map((id) => pictureClip(id, 24, { ...source, duration: 47 / 24 }))
+    const spatial = { pan: 0, distance: 0, keys: [{ frame: 47, pan: 1, distance: 1 }] }
+    const before: Cut = {
+      ...emptyCut('edit'),
+      clips,
+      overlays: [{ ...pictureClip('layer', 24, source), source, start: 47, frames: 94, inFrame: 1, lane: 1, spatial }],
+      adjustments: [{ id: 'grade', name: '漏光', start: 94, frames: 47, effects: [{ type: 'blur', amount: 0.5 }] }],
+    }
+    const next = playedCut(changeRate(before, 25))
+    expect(next.overlays).toMatchObject([{ start: 48, frames: 96, inFrame: 1, spatial: { keys: [{ frame: 48 }] } }])
+    expect(next.adjustments).toMatchObject([{ start: 96, frames: 48 }])
+  })
+
+  it('keeps a late reveal and the final mask position visible across a cut of shortened takes', () => {
+    const clips = Array.from({ length: 24 }, (_, i) => pictureClip(String(i), 24, { ...source, duration: 47 / 24 }))
+    const take = { ...source, asset: 'b'.repeat(64) + '.mp4', duration: 47 }
+    const layer = { ...pictureClip('layer', 24, take), source: take, start: 0, lane: 1 }
+    const keys = [
+      { frame: 1110, x: 0, y: 0 },
+      { frame: 1111, x: 1, y: 0 },
+      { frame: 1127, x: 1, y: 1 },
+    ]
+    const mask = { ...clip.effects![0]!.mask!, keys }
+    const keyframes = keys.map((key) => ({ ...key, opacity: key.x }))
+    const before: Cut = {
+      ...emptyCut('edit'),
+      clips,
+      overlays: [{ ...layer, keyframes, effects: [{ type: 'mask', mask }] }],
+      adjustments: [{ id: 'grade', name: '漏光', start: 0, frames: layer.frames, effects: [{ type: 'blur', amount: 1, mask }] }],
+    }
+    const next = playedCut(changeRate(before, 25))
+    const overlay = next.overlays![0]!
+    expect(overlay.frames).toBe(1152)
+    for (const [frame, x, y] of [
+      [1134, 0, 0],
+      [1135, 1, 0],
+      [1151, 1, 1],
+    ] as const) {
+      expect(motionAt(overlay, frame)).toMatchObject({ x, y, opacity: x })
+      expect(maskAt(overlay.effects![0]!.mask!, frame)).toMatchObject({ x, y })
+      expect(maskAt(next.adjustments![0]!.effects[0]!.mask!, frame)).toMatchObject({ x, y })
+    }
+  })
+
+  it.each([
+    [60, 189, 9, 75],
+    [25, 78.75, 3.75, 30.75],
+  ])('keeps split in-points in new and previously trimmed shot versions at %i fps', (fps, current, fresh, saved) => {
+    const take = { ...source, duration: 20 }
+    const other = { ...take, asset: 'b'.repeat(64) + '.mp4' }
+    const trims = { [take.asset]: 30, [other.asset]: 11 }
+    const shot = { ...pictureClip('a', 10, take), shotId: 'shot', inFrame: 30, speed: 0.5, frames: 40, trims }
+    const split = editCut({ ...cut(), clips: [shot] }, { type: 'split', clip: 'a', at: 3, nextId: 'b' })
+    const next = changeRate(split, fps)
+    const replace = (source: typeof take) => editCut(next, { type: 'replaceTake', clip: 'b', source })
+    const versions = [next, replace({ ...take, asset: 'c'.repeat(64) + '.mp4' }), replace(other)]
+    expect(versions.map(({ clips }) => sourceAt(clips[1]!, 0))).toEqual([current, fresh, saved])
+  })
+
+  it.each([
+    [10, 10],
+    [29, 19],
+    [40, 23],
+  ])('trims a speed ramp to source frame %i in whole timeline frames within the file', (end, expected) => {
+    const curve = [
+      { frame: 0, speed: 1 },
+      { frame: 10, speed: 1 },
+      { frame: 20, speed: 3 },
+    ]
+    const picture = { ...pictureClip('a', 10, source), frames: 20, retime: { curve } }
+    const before = { ...cut(), clips: [picture] }
+    const frames = lengthTo(picture, end, before.fps)
+    const next = editCut(before, { type: 'rippleTrim', clip: 'a', frames })
+    expect(next.clips[0]).toMatchObject({ inFrame: 0, frames: expected })
+  })
+
   it('integrates the absolute speed and inverts it for the source limit, including a cut through a ramp', () => {
     expect(rateAt(clip, 8)).toBe(-1)
     expect(sourceEnd(clip)).toBe(24)
