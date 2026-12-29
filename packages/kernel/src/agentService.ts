@@ -1897,7 +1897,7 @@ export class AgentService {
           }
         }
         checks.set(evidence.scope, evidence)
-        if (program) running.task?.reviewed(running.session, program, checks)
+        if (program) running.task?.reviewed(running.session, evidence)
       },
       cardProgress: (text, node, reason) => progress(text, { node, rev: running.session.bus.rev, reason }),
     }

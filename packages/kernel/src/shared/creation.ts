@@ -21,8 +21,15 @@ const filmGoal = z.object({
   music: z.boolean().optional(),
   orientation: z.enum(['landscape', 'portrait']).optional(),
   silent: z.boolean().optional(),
-  /** Keep the local finding with its edit, even if the render finishes after the turn. */
-  review: z.object({ episodeId: z.string(), cutId: z.string(), scope: z.string(), stamp: z.string(), reason: z.string() }).optional(),
+  /** Keep each unresolved range with its edit, even if the render finishes after the turn. */
+  review: z
+    .object({
+      episodeId: z.string(),
+      cutId: z.string(),
+      stamp: z.string(),
+      findings: z.array(z.object({ scope: z.string(), reason: z.string() })).nonempty(),
+    })
+    .optional(),
 })
 export type FilmGoal = z.infer<typeof filmGoal>
 

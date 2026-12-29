@@ -274,6 +274,6 @@ export async function assessFilm(
   const delivery = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
   const finding = goal.review
   if (finding?.episodeId === episode.id && finding.cutId === cut.id && finding.stamp === reviewStamp(episode.id, played))
-    return { ...needs(finding.reason, '查看成片并核对剪辑提示'), delivery }
+    return { ...needs(finding.findings[0]!.reason, '查看成片并核对剪辑提示'), delivery }
   return { ...facts, delivered: true, delivery, next: `可交付成片；${review}` }
 }

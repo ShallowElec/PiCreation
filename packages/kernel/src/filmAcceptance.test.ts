@@ -2,11 +2,13 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { briefOf, CreationTask } from './creationTask'
-import { assessFilm } from './filmAcceptance'
+import { assessFilm, reviewStamp } from './filmAcceptance'
 import { filmTools } from './fixtures/filmTools'
 import { emptyEpisode, filmEdit, filmId, readFilm, type Episode } from './shared/film'
+import { followCut } from './shared/followCut'
+import { NOTHING_OFFERED } from './shared/image'
 import { KernelError } from './shared/rpc'
-import { emptyCut, type StoredCut } from './shared/timeline'
+import { emptyCut, playedCut, type StoredCut } from './shared/timeline'
 import { registerGeneral } from './tools/general'
 
 async function setup() {
@@ -155,7 +157,7 @@ it('checks the requested episode and cut, counting only picture and captions tha
   expect(await assessFilm(session, { episode: 'lost' })).toMatchObject({ delivered: false, reason: expect.stringContaining('剧集') })
 })
 
-it('accepts a saved proof from before picture layers for an unchanged basic film', async () => {
+async function archived() {
   const { session, goal, cut, asset } = await setup()
   const file = join(session.project.dir, 'archive.webm')
   await writeFile(file, Buffer.from('1a45dfa3', 'hex'))
@@ -183,7 +185,28 @@ it('accepts a saved proof from before picture layers for an unchanged basic film
     outcome: 'done',
     filmProof: 'cc:1615dc22d26f3aa22658bf903c6f2859ba5484be04f0a763c04d815c5acb8c05',
   })
+  return { session, goal, cut }
+}
+
+it('accepts a saved proof from before picture layers for an unchanged basic film', async () => {
+  const { session, goal } = await archived()
   expect(await assessFilm(session, { ...goal, captions: true })).toMatchObject({ delivered: true, shots: 1, captions: 1 })
+})
+
+it('keeps the second range pending when a continuation clears only the first', async () => {
+  const { session, goal, cut } = await archived()
+  const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === goal.episode)!
+  const stamp = reviewStamp(episode.id, playedCut(followCut(session.bus.document, episode, cut, NOTHING_OFFERED)))
+  const program = { episodeId: episode.id, cutId: cut.id, whole: false, stamp }
+  const task = new CreationTask('review', { title: '海港', goal }, false)
+  task.reviewed(session, { program, scope: '0–10', issue: '未实测' })
+  task.reviewed(session, { program, scope: '20–30', issue: '字幕超出安全区' })
+  const next = briefOf('继续上次的创作。', task.brief, () => ({ cuts: {} }), session)!
+  const resumed = new CreationTask('continued', next, false)
+  resumed.reviewed(session, { program, scope: '0–10' })
+  expect(await resumed.assess(session, () => undefined)).toMatchObject({ delivered: false, reason: '字幕超出安全区' })
+  resumed.reviewed(session, { program, scope: '20–30' })
+  expect((await resumed.assess(session, () => undefined)).delivered).toBe(true)
 })
 
 it('counts a repeated subtitle on either side of a voice as a separate cue', async () => {

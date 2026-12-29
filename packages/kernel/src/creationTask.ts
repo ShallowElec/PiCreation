@@ -432,21 +432,19 @@ export class CreationTask {
     }
   }
 
-  reviewed(session: Session, program: NonNullable<Inspection['program']>, checks: ReadonlyMap<string, Inspection>): void {
+  reviewed(session: Session, { program, scope, issue }: Inspection): void {
     const { goal } = this.brief
-    const { episodeId, cutId, stamp } = program
-    if (goal.episode !== episodeId || (goal.awaitingCopy?.cut ?? goal.cut) !== cutId) return
-    for (const { scope, issue, program: target } of checks.values()) {
-      if (issue && target?.episodeId === episodeId && target.cutId === cutId && target.stamp === stamp) {
-        goal.review = { episodeId, cutId, stamp, scope, reason: issue }
-        this.#saveTarget(session)
-        return
-      }
-    }
-    if (goal.review && (program.whole || checks.has(goal.review.scope))) {
-      delete goal.review
-      this.#saveTarget(session)
-    }
+    if (!program || goal.episode !== program.episodeId || (goal.awaitingCopy?.cut ?? goal.cut) !== program.cutId) return
+    const { episodeId, cutId, stamp, whole } = program
+    const prior = goal.review?.stamp === stamp ? goal.review.findings : undefined
+    if (!issue && !prior) return
+    // A continuation starts with an empty tool log, not an empty list of outstanding checks.
+    const findings = prior && !whole ? prior.filter((item) => item.scope !== scope) : []
+    if (issue) findings.push({ scope, reason: issue })
+    else if (findings.length === prior?.length) return
+    if (findings.length) goal.review = { episodeId, cutId, stamp, findings }
+    else delete goal.review
+    this.#saveTarget(session)
   }
 
   reviewChanged(): void {
