@@ -1678,7 +1678,9 @@ export class AgentService {
         false,
         accepted,
       )
-      notes.push(`Film: ${JSON.stringify({ ...task.brief, current: { shots, ready, seconds, captions, delivered, reason } })}`)
+      // Keep the checkpoint's local review ledger out of the prompt. The current blocker is enough.
+      const { review: _review, ...goal } = task.brief.goal
+      notes.push(`Film: ${JSON.stringify({ ...task.brief, goal, current: { shots, ready, seconds, captions, delivered, reason } })}`)
     }
     return notes.join('\n')
   }

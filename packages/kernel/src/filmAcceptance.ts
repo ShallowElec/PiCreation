@@ -274,7 +274,30 @@ export async function assessFilm(
   const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
   const delivery = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
   const finding = goal.review
-  if (finding?.episodeId === episode.id && finding.cutId === cut.id && finding.stamp === reviewStamp(episode.id, played))
-    return { ...needs(finding.findings[0]!.reason, '查看成片并核对剪辑提示'), delivery }
+  if (finding?.episodeId === episode.id && finding.cutId === cut.id && finding.stamp === reviewStamp(episode.id, played)) {
+    // Titles remain in the picture even when dialogue subtitles were omitted from the file.
+    const omitted = !captioned && new Set(played.captions.filter((cue) => !cue.lane).map((cue) => cue.id))
+    const reviewPoints = []
+    const seen = new Set<string>()
+    let unlocated: string | undefined
+    for (const issue of finding.findings) {
+      if (!issue.points?.length) unlocated ??= issue.reason
+      for (const { frame, reason, caption } of issue.points ?? []) {
+        if (omitted && caption && omitted.has(caption)) continue
+        if (frame >= record.frames) {
+          unlocated ??= issue.reason
+          continue
+        }
+        const key = `${frame}:${reason}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        reviewPoints.push({ frame, reason })
+      }
+    }
+    reviewPoints.sort((a, b) => a.frame - b.frame)
+    const first = reviewPoints[0]
+    const reason = first ? `第 ${first.frame + 1} 帧：${first.reason}` : unlocated
+    if (reason) return { ...needs(reason, '查看成片并核对剪辑提示'), delivery: first ? { ...delivery, reviewPoints } : delivery }
+  }
   return { ...facts, delivered: true, delivery, next: `可交付成片；${review}` }
 }

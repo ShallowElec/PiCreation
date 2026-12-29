@@ -13,7 +13,7 @@ import { liveDesk } from './useCutDesk'
 export type Delivery = NonNullable<CreationProgress['steps'][number]['delivery']>
 
 /** A receipt names an export; a verified plan also pins its episode and file. */
-export function useDelivery(store: Store, target: string | Delivery | undefined) {
+export function useDelivery(store: Store, target: string | Delivery | undefined, review = false) {
   const doc = useStore(store, (s) => (target ? s.doc : null))
   return useMemo(() => {
     if (!doc || !target) return
@@ -22,10 +22,16 @@ export function useDelivery(store: Store, target: string | Delivery | undefined)
     const { episode, record } = delivery
     const { current } = store.operation()
     const open = () => {
-      if (current() && store.state.doc === doc) store.set({ exportDialog: { record }, result: null })
+      if (!current() || store.state.doc !== doc) return
+      const start = record.range?.start ?? 0
+      const reviewPoints =
+        review && typeof target !== 'string'
+          ? target.reviewPoints?.filter(({ frame }) => frame >= start && frame < start + record.frames)
+          : undefined
+      store.set({ exportDialog: { record, reviewPoints }, result: null })
     }
     return { episode, record, open }
-  }, [store, doc, target])
+  }, [store, doc, target, review])
 }
 
 /** The sheet owns the ledger, undo and costs. Keep an unfinished edit actionable even when the sheet stayed closed. */
