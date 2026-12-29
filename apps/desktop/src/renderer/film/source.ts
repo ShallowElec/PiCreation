@@ -1,6 +1,7 @@
 import { makeSound } from '@picreation/kernel/shared/assemble'
 import { editCut } from '@picreation/kernel/shared/editCut'
 import { placeClip } from '@picreation/kernel/shared/montage'
+import { untravel } from '@picreation/kernel/shared/retime'
 import { audioTracks, endOf, framesLeft, playedCut, type Cut, type FilmSource, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
 import { makePicture } from './assemble'
@@ -48,9 +49,9 @@ export function placeSource(
   if (target.kind === 'replace') {
     const { id, ripple } = target
     if (source.kind === 'audio') return { cut: editCut(cut, { type: 'replaceSound', sound: id, source, ...take }), id }
-    // replaceTake keeps the clip speed, so a source interval lasts fewer timeline frames on a sped-up shot.
-    const speed = source.kind === 'video' && take && (cut.clips.find((c) => c.id === id) ?? cut.overlays?.find((c) => c.id === id))?.speed
-    const window = speed && take ? { inFrame: take.inFrame, frames: Math.floor((take.frames + 1e-6) / speed) } : take
+    // The new in-point resets the source phase, but the shot keeps its speed ramp.
+    const clip = source.kind === 'video' && take && (cut.clips.find((c) => c.id === id) ?? cut.overlays?.find((c) => c.id === id))
+    const window = clip && take ? { inFrame: take.inFrame, frames: Math.floor(untravel(clip, take.frames) + 1e-7) } : take
     return { cut: editCut(cut, { type: 'replaceTake', clip: id, source, ...window, ...(ripple && { ripple }) }), id }
   }
   if (target.kind === 'audio') {

@@ -642,6 +642,38 @@ it('reuses an inclusive source selection for an overlay and a main-track inserti
   expect(playhead()).toBe(1)
 })
 
+it.each([
+  ['picture', 24],
+  ['picture', 132],
+  ['overlay', 24],
+  ['overlay', 132],
+] as const)('fits a ramped %s to the 60 source frames marked from frame %i', async (track, inFrame) => {
+  const edited = film()
+  const current = edited.episodes[0]!.cuts[0]!
+  const original = { ...record.video, asset: asset('c', 'mp4'), name: '涨潮', duration: 5 }
+  const curve = [
+    { frame: 0, speed: 1 },
+    { frame: 60, speed: 3 },
+  ]
+  const clip = { ...current.clips[1]!, id: 'tide', name: original.name, source: original, inFrame: 0, frames: 60, retime: { curve } }
+  if (track === 'overlay') current.overlays = [{ ...clip, start: 8, lane: 1 }]
+  else current.clips[1] = clip
+  const source = { ...record.video, asset: asset('d', 'mp4'), name: '海面', duration: 8 }
+  edited.materials = [{ id: 'sea', source, tags: [], collection: '', origin: '', created: 1 }]
+  const { store, shown, cut } = editing(edited)
+  await shown.click('涨潮，60 帧')
+  await shown.settle(() => openPanel(store, 'left', true))
+  await shown.click('选段 海面')
+  await shown.type('源播放头', String(inFrame))
+  await shown.click('设置源入点')
+  await shown.type('源播放头', String(inFrame + 59))
+  await shown.click('设置源出点')
+  await shown.click('替换所选')
+  await act(() => saveAll())
+  const replaced = track === 'overlay' ? cut().overlays?.[0] : cut().clips[1]
+  expect(replaced).toMatchObject({ source, inFrame, frames: 37, retime: { curve } })
+})
+
 it.each(['小派改动', '导演审片'])('keeps the source and %s preview mutually exclusive without moving the programme', async (panel) => {
   const edited = film()
   const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 2 }
