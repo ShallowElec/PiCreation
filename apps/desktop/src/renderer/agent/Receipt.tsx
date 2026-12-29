@@ -25,10 +25,12 @@ import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat, Status } from '../ui/labels'
 import { CreationFacts } from './Creation'
+import { CutReceipt } from './CutReceipt'
+import { editingStep } from './follow'
 import { agentHue } from './marks'
-import { costsText } from './receiptText'
+import { canRetry, costsText, cutOutcome } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
-import { hasSheet, openQuestion, recommendationOf, setResult, turnResult, type TaskResult } from './results'
+import { hasSheet, openQuestion, receiptOf, recommendationOf, resultReason, setResult, turnResult, type TaskResult } from './results'
 import './receipt.css'
 
 /** How long how a task ended stays in the bar; that of one that failed stays until it was opened. */
@@ -134,6 +136,10 @@ function standing(
   return turnResult(end)
 }
 
+function useReceipt(store: Store, end: ActivityView) {
+  return useStore(store, (s) => receiptOf(s, end))
+}
+
 /** Has the bar say how the task of `result` stands, opens its sheet when it may by itself, and draws it while it is open. */
 function Ended({
   store,
@@ -155,7 +161,10 @@ function Ended({
   const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
   // An agent can finish before the pictures or background jobs it started.
   const settled = !task || hasSettled(task.entries)
-  const { word, tone } = standing(end, task, lines, settled)
+  const receipt = useReceipt(store, end)
+  const edit = settled && receipt && cutOutcome(receipt.outcome)
+  const accepted = receipt?.exportId && receipt.outcome === 'done' && end.outcome === 'failed'
+  const { word, tone } = edit || standing(accepted ? { ...end, outcome: 'done' } : end, task, lines, settled)
   useEffect(() => setResult(store, id, { word, tone, background: !settled }), [store, id, word, tone, settled])
 
   const ready = !offered && !!task && isWhole && settled
@@ -182,7 +191,7 @@ function Ended({
     if (isRead) setResult(store, id, { seen: true, until: undefined })
   }, [store, id, isRead])
   // One that failed stays until it was opened.
-  const stays = isRead || !settled || (tone === 'danger' && !seen)
+  const stays = isRead || !settled || ((tone === 'danger' || !!edit) && !seen)
   useEffect(() => {
     if (stays) return
     if (until === undefined) return setResult(store, id, { until: Date.now() + MARK_MS })
@@ -257,6 +266,8 @@ function Result(o: {
   const { store, end, task, lines, read } = o
   const names = useNames(store)
   const requests = useStore(store, (s) => s.openRequests)
+  const receipt = useReceipt(store, end)
+  const reason = useStore(store, (s) => resultReason(s, end))
   if (!task)
     return read.again ? (
       <p>
@@ -302,10 +313,10 @@ function Result(o: {
         </div>
       )}
       {end.creation && <CreationFacts progress={end.creation} historical />}
-      {end.outcome === 'failed' && end.reason && (
+      {reason && !(receipt && cutOutcome(receipt.outcome) && receipt.message === reason) && (
         <p className="task-reason">
           {/* It names where it is mended, such as 「设置 › Agent」 for a key refused, which leads there. */}
-          <SettingsText store={store} text={end.reason} />
+          <SettingsText store={store} text={reason} />
         </p>
       )}
       {end.detail && <code className="task-detail">{end.detail}</code>}
@@ -348,16 +359,16 @@ function inlineReply(text: string) {
 
 /** A turn's reply, the way on from how it ended, and each provider plugin an agent wrote that needs repair. */
 function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
-  const receipt = useStore(store, (s) =>
-    end.turn && end.actor.startsWith('agent:') ? s.agent?.receipts.find(({ turn }) => turn === end.turn) : undefined,
-  )
+  const receipt = useReceipt(store, end)
+  const edit = receipt && cutOutcome(receipt.outcome)
   // The sheet already gives the counts and a way to the reviewed picture. Keep the full record for other turns.
   const assessment = end.outcome === 'done' && receipt?.outcome === 'done' ? receipt.assessment : undefined
-  const said = assessment || end.said
+  const said = edit ? undefined : assessment || end.said
   const pick = useStore(store, (s) => (receipt && s.agentPrompts[0]?.turn === end.turn ? recommendationOf(s) : undefined))
   const node = useStore(store, (s) => pick && s.doc.nodes[pick.node])
   const picture = useMemo(() => readImage(node), [node])
   const asked = useStore(store, (s) => s.agentPrompts.find(({ turn }) => turn === end.turn)?.text)
+  const recovered = useStore(store, (s) => s.agentPrompts.some((prompt) => prompt.turn === end.turn && prompt.resumed))
   const busy = useStore(store, (s) => s.agent?.running.some((turn) => turn.client === client) ?? false)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const [resumed, setResumed] = useState(false)
@@ -369,8 +380,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
     )
   })
   const failing = receipt ? plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : [])) : []
-  // A login refused fails again until it is changed where the message leads.
-  const again = !end.creation && receipt?.outcome === 'error' && receipt.failure !== 'key' ? asked : undefined
+  const again = !end.creation && !recovered && receipt && canRetry(receipt) ? asked : undefined
   return (
     <>
       {pick && picture && shownResult(picture)?.asset === pick.asset && (
@@ -379,6 +389,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
           <span>查看推荐「{picture.name}」</span>
         </button>
       )}
+      {receipt && (edit || receipt.exportId || editingStep(receipt.step)) && <CutReceipt store={store} receipt={receipt} inSheet />}
       {receipt?.outcome === 'capped' && (
         <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
           调整上限

@@ -1,4 +1,6 @@
 import type { Actor } from '@picreation/core'
+import type { CutTarget } from '@picreation/kernel/shared/agent'
+import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
@@ -72,6 +74,8 @@ export interface PictureAsked {
 export interface SentPrompt {
   turn: string
   text: string
+  /** Shows the receipt but cannot replay the original work as an ordinary prompt. */
+  resumed?: true
 }
 
 export interface Focus {
@@ -160,6 +164,18 @@ interface PersonalWorkspace {
   openAgent: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
   agentLine: boolean
+  /** The turn the person chose to watch without it moving their view. */
+  agentManual: string | null
+  /** One visit to a timeline item, consumed once its episode and cut are mounted. */
+  agentSeek: CutTarget | null
+  /** A script location to reveal once its editor mounts. */
+  scriptJump: { shot: string } | { start: number; end: number; text: string } | null
+  /** Applies only to new turns, never to a steer. */
+  agentReview: boolean
+  /** The prompt and editor share one request per desk revision, including its failure until retried. */
+  agentDesk:
+    (Pick<CutDesk, 'documentId' | 'turn' | 'version'> & { connection: number; desk?: CutDesk; refreshing?: CutDesk; error?: string }) | null
+  agentVisit: { turn: string; visit: string } | null
   /**
    * The height of the text whose field holds words not in the document yet: its card follows them as they are written
    * (`textBox`), while nothing is sent until the field is left; null when no field does.
@@ -241,6 +257,12 @@ export function personalWorkspace(): PersonalWorkspace {
     agentSending: null,
     openAgent: false,
     agentLine: false,
+    agentManual: null,
+    agentSeek: null,
+    scriptJump: null,
+    agentReview: false,
+    agentDesk: null,
+    agentVisit: null,
     growing: null,
     awaitingStart: null,
     drafts: [],

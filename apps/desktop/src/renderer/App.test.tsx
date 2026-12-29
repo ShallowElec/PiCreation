@@ -42,7 +42,7 @@ const drawn = vi.hoisted(() => (what: string) => {
   return `${what} works`
 })
 // It asks the browser whether the window has the focus, for the kernel, neither of which there is here.
-vi.mock('./canvas/viewReport', () => ({ useViewReport: () => undefined }))
+vi.mock('./canvas/viewReport', () => ({ useViewReport: () => undefined, reportBeforePrompt: () => undefined }))
 vi.mock('./film/FilmWorkspace', () => ({ FilmWorkspace: () => <p>{drawn('edit')}</p> }))
 vi.mock('./storyboard/StoryEditor', () => ({ StoryEditor: ({ mode }: { mode: string }) => <p>{drawn(mode)}</p> }))
 vi.mock('./canvas/Canvas', () => ({ Canvas: () => <p>{drawn('canvas')}</p> }))
@@ -91,6 +91,19 @@ function app(workspace: 'canvas' | 'script' | 'board' | 'edit') {
   return { store, logged, page: mount(<App store={store} />) }
 }
 
+it('opens the built-in prompt from the film header and keeps one unsent draft across the project pages', async () => {
+  const { page, store } = app('edit')
+  await page.click('问小派')
+  await page.type('让 Agent 做', '剪一版 30 秒的预告片')
+  await page.click('分镜')
+  await page.click('画布')
+  expect(page.valueOf('让 Agent 做')).toBe('剪一版 30 秒的预告片')
+  await page.click('剪辑')
+  await page.click('收起小派')
+  expect(store.state.agentLine).toBe(false)
+  await page.click('问小派')
+  expect(page.valueOf('让 Agent 做')).toBe('剪一版 30 秒的预告片')
+})
 const entries = new Map(catalogue({ shell: SHELL_ACTIONS }).map((entry) => [entry.id, entry]))
 
 /** Drive the real view listener with what a tool actually sent, from a workspace where the canvas is not mounted. */

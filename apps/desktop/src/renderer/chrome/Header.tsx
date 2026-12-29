@@ -19,6 +19,7 @@ import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { lacksPicture } from '@picreation/kernel/shared/settingPictures'
 import { useFilm, type FilmEditor } from '../film/project'
+import companion from '../home/companion.png'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { isTyping } from '../keys'
@@ -456,6 +457,26 @@ function useSpend(store: Store): ReactNode {
   )
 }
 
+/** The film pages have no canvas rail. Open the same line, draft and running conversation from the header. */
+function AskAgent({ store }: { store: Store }) {
+  const available = useStore(store, (s) => s.workspace !== 'canvas' && holds(s, 'edit'))
+  const open = useStore(store, (s) => s.agentLine)
+  const keyOf = useKeyOf(store)
+  if (!available) return null
+  return (
+    <button
+      type="button"
+      className={`home-nav-btn ask-agent${open ? ' lit' : ''}`}
+      aria-expanded={open}
+      aria-label="问小派"
+      data-tip={open ? '收起小派' : `问小派 ${keyOf('agent')}`}
+      onClick={() => store.set(open ? { agentLine: false } : { openAgent: true })}
+    >
+      <img className="agent-companion" src={companion} alt="" draggable={false} />
+      <span className="wide-word">问小派</span>
+    </button>
+  )
+}
 function PeopleSide({
   store,
   film,
@@ -474,6 +495,7 @@ function PeopleSide({
   const lacking = film.entities.filter(lacksPicture).length
   return (
     <div className="header-right" ref={half}>
+      <AskAgent store={store} />
       {usePeople(store)}
       {mayOwn && !project.owner && <CollaborationButton />}
       {useSpend(store)}

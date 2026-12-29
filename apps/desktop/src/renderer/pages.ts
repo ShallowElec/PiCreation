@@ -10,6 +10,8 @@ export interface Target {
   home?: boolean
   /** The shot selected there (`chooseShot`); left out, the one selected now stays so. */
   shot?: string | null
+  /** A passage to select in the current draft, only if the same words are still there. */
+  passage?: Extract<State['scriptJump'], { text: string }>
   /** A particular clip of the shot, retained on the way back from the board. */
   clip?: string
   /** Where a script begun on the canvas puts its cards. */
@@ -56,6 +58,8 @@ function open(store: Store, target: Target, action?: Shortcut): void {
     homeAction: action === 'agent' || action === 'edit' ? null : (action ?? null),
     ...(action && { openAgent: action === 'agent' }),
     exportDialog: null,
+    scriptJump: !home && workspace === 'script' ? (target.passage ?? (shot ? { shot } : null)) : null,
+    ...((home || workspace !== 'edit') && { agentSeek: null }),
     storyAt: target.storyAt ?? (turns ? store.state.storyAt : null),
     firstShot: target.firstShot ?? false,
     showNode: card ?? null,

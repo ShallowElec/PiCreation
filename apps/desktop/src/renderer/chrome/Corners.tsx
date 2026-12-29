@@ -21,6 +21,8 @@ import { runnableModels } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { client } from '../bridge'
 import * as act from '../actions'
+import { pageTurn } from '../agent/follow'
+import { turnText } from '../agent/receiptText'
 import { PromptLine } from '../agent/PromptLine'
 import { useFollowEdits } from '../agent/followEdits'
 import { usePageHints } from '../agent/pageHints'
@@ -151,12 +153,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const go = (section: string) => store.set({ place: placeAt(section) })
   const again = (to: Away) => openPlace(store, to)
   const close = () => setPanel(null)
-  // Fold the line when leaving the canvas, keeping its draft for the next time it opens on any page of the film.
+  // The line moves with the project; a place or the project page hides it, but going from canvas to film does not.
   useEffect(() => {
-    if (!away && !home && !inStory) return
-    setPanel(null)
-    setAgentOpen(false)
-  }, [away, home, inStory, setAgentOpen])
+    if (away || home || inStory) setPanel(null)
+    if (away || home || !mayEdit) setAgentOpen(false)
+  }, [away, home, inStory, mayEdit, setAgentOpen])
   // The row is a way out of the canvas, taken once a place or the project page is left or a picture's page is open; left
   // unfolded, it would wait over the canvas for a choice already made.
   const editing = edited !== null
@@ -179,7 +180,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   useEffect(() => {
-    if (away || home || !inStory) return
+    if (away || home || !inStory || !mayEdit) return
     const down = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.keyCode === 229 || held() || isTyping(event.target)) return
       const binding = matchKey(event, context, keymap)
@@ -189,7 +190,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
-  }, [store, away, home, inStory, keymap, context])
+  }, [store, away, home, inStory, mayEdit, keymap, context])
   const openLine = useCallback(() => {
     // The line is what is open then: the places fold back and the rail's panel closes.
     setUnfolded(false)
@@ -204,6 +205,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     store.set({ openAgent: false })
   }, [openAgent, openLine, store])
   // What this page's running turn does; undefined while none runs.
+  const unseen = useStore(store, (s) => {
+    const turn = pageTurn(s)
+    if (!turn || s.agentLine) return
+    const work = s.agents.find((a) => a.id === turn.turn)
+    if (!work?.stopped) return work?.waiting ? '等待你确认' : turnText(turn)
+  })
   const searchField = useRef<HTMLInputElement>(null)
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
@@ -237,7 +244,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: {
-      label: `问小派 ${keyOf('agent')}`,
+      label: unseen ? `小派正在做：${unseen}` : `问小派 ${keyOf('agent')}`,
+      busy: !!unseen,
       icon: <img className="agent-companion" src={companion} alt="" draggable={false} />,
       onClick: openLine,
       on: agentOpen,
@@ -410,7 +418,18 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       )}
     </>
   )
-  const prompt = <PromptLine store={store} open={agentOpen} close={closeAgent} field={agentField} />
+  // Leave the entire timeline visible, including when a long prompt wraps or controls take another row.
+  const dock = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = dock.current
+    if (!element || !inStory) return
+    const measure = () => document.documentElement.style.setProperty('--agent-height', `${element.offsetHeight}px`)
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(element)
+    return () => watch.disconnect()
+  }, [inStory, home, mayEdit])
+  const exporting = useStore(store, (s) => !!s.exportDialog)
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
     // A picture's page takes no new node.
@@ -495,7 +514,17 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           )}
         </>
       )}
-      {!home && mayEdit && <div className="agent-dock">{prompt}</div>}
+      {!home && mayEdit && (
+        <div ref={dock} className={`agent-dock${inStory ? ' on-film' : ''}`} hidden={away || exporting}>
+          <PromptLine
+            store={store}
+            open={agentOpen}
+            close={closeAgent}
+            field={agentField}
+            covered={carded || panel !== null || away || exporting}
+          />
+        </div>
+      )}
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>

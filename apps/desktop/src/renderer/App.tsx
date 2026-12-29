@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { AgentsFrame } from './agent/AtWork'
+import { useAgentFollow } from './agent/follow'
 import { ProgressClock } from './agent/Progress'
 import { QuestionSheet } from './ask/QuestionSheet'
 import { reconnect } from './bridge'
@@ -33,6 +34,11 @@ function Beside({ store, view, children }: { store: Store; view: View; children:
   return children
 }
 
+/** A precise edit can arrive while the page that will show it is still unmounted. */
+function Follow({ store }: { store: Store }) {
+  useAgentFollow(store)
+  return null
+}
 function Pages({ store }: { store: Store }) {
   const [view] = useState(() => new View())
   const [navigation] = useState(() => new Navigation(view, () => store.settled()))
@@ -49,6 +55,7 @@ function Pages({ store }: { store: Store }) {
   return (
     <OnServer value={server}>
       <CollaborationProvider store={store}>
+        <Follow store={store} />
         <AgentsFrame store={store}>
           <Stage store={store}>
             {home ? (

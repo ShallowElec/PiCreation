@@ -7,7 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import * as icon from '../icons'
 import { useStore, type Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
@@ -32,6 +32,19 @@ export interface StoryRequestAgent {
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || '空白镜头'
 
+/** The paper scrolls, not its expanding text field. Measure the wrapped lines before the quote at the editor's actual width. */
+function revealQuote(shell: HTMLElement, editor: HTMLTextAreaElement, start: number) {
+  if (!(editor.clientHeight > shell.clientHeight)) return editor.scrollIntoView({ block: 'nearest' })
+  const lines = document.createElement('textarea')
+  lines.className = editor.className
+  lines.style.cssText = `position:absolute;visibility:hidden;overflow:hidden;min-height:0;height:0;width:${editor.clientWidth}px`
+  lines.value = editor.value.slice(0, start) + '\u200b'
+  shell.appendChild(lines)
+  const offset = lines.scrollHeight
+  lines.remove()
+  shell.scrollTop += editor.getBoundingClientRect().top - shell.getBoundingClientRect().top + offset - shell.clientHeight / 2
+}
+
 export function ScriptWorkspace({
   store,
   doc,
@@ -44,7 +57,6 @@ export function ScriptWorkspace({
   showAnchors,
   tools,
   litShotId,
-  locateShotId,
   importOpen,
   importedText,
   linked,
@@ -72,7 +84,6 @@ export function ScriptWorkspace({
   onManageAgents,
   onExtract,
   onLitShot,
-  onLocated,
   onMissingSource,
   onOpenBoard,
 }: {
@@ -90,7 +101,6 @@ export function ScriptWorkspace({
   /** What stands last in the page's head. */
   tools: ReactNode
   litShotId: string | null
-  locateShotId: string | null
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
@@ -118,7 +128,6 @@ export function ScriptWorkspace({
   onManageAgents(): void
   onExtract(text: string, start: number, end: number, openBoard: boolean): void
   onLitShot(shotId: string | null): void
-  onLocated(): void
   onMissingSource(message: string): void
   onOpenBoard(): void
 }) {
@@ -128,6 +137,8 @@ export function ScriptWorkspace({
   const litRef = useRef<HTMLButtonElement>(null)
   const savedScrollRef = useRef<number | null>(null)
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
+  const jump = useStore(store, (s) => s.scriptJump)
+  const lastVisit = useRef<SelectionSpan | null>(null)
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
   const [agentId, setAgentId] = useState('')
 
@@ -191,21 +202,29 @@ export function ScriptWorkspace({
     setSelection({ start, end, text: raw })
   }
 
+  const selectQuote = useCallback(
+    (range: { start: number; end: number } | null, visit = false) => {
+      if (!range) {
+        setSelection(EMPTY_SELECTION)
+        onMissingSource('原文已修改或删除，未能定位到原段')
+        return
+      }
+      onMissingSource('')
+      const editor = editorRef.current
+      if (!editor) return
+      editor.focus({ preventScroll: true })
+      editor.setSelectionRange(range.start, range.end)
+      if (shellRef.current) revealQuote(shellRef.current, editor, range.start)
+      const span = { ...range, text: plan.script.slice(range.start, range.end) }
+      lastVisit.current = visit ? span : null
+      setSelection(span)
+    },
+    [onMissingSource, plan.script],
+  )
+
   const locateQuote = (shot: StoryShot) => {
     onLitShot(shot.id)
-    if (!shot.source) return
-    const range = findSourceRange(plan.script, shot)
-    if (!range) {
-      setSelection(EMPTY_SELECTION)
-      onMissingSource('原文已修改或删除，未能定位到原段')
-      return
-    }
-    onMissingSource('')
-    const editor = editorRef.current
-    if (!editor) return
-    editor.focus()
-    editor.setSelectionRange?.(range.start, range.end)
-    setSelection({ start: range.start, end: range.end, text: plan.script.slice(range.start, range.end) })
+    if (shot.source) selectQuote(findSourceRange(plan.script, shot))
   }
 
   useEffect(() => {
@@ -217,12 +236,19 @@ export function ScriptWorkspace({
   }, [writing])
 
   useEffect(() => {
-    if (!locateShotId) return
-    const target = plan.shots.find((shot) => shot.id === locateShotId)
-    onLocated()
-    if (target) locateQuote(target)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- locate once when arriving from board
-  }, [locateShotId])
+    if (!jump || store.state.scriptJump !== jump) return
+    store.set({ scriptJump: null })
+    const active = document.activeElement
+    // A subsequent visit may move our own highlight, never a writer's caret or the prompt's focus.
+    if (active === editorRef.current) {
+      const last = lastVisit.current
+      if (!last || last.start !== selection.start || last.end !== selection.end || last.text !== selection.text) return
+    } else if (active?.closest('input,textarea,select,[contenteditable=true]')) return
+    if ('shot' in jump) {
+      const target = plan.shots.find((shot) => shot.id === jump.shot)
+      if (target?.source) selectQuote(findSourceRange(plan.script, target), true)
+    } else selectQuote(plan.script.slice(jump.start, jump.end) === jump.text ? jump : null, true)
+  }, [jump, store, plan.shots, plan.script, selectQuote, selection])
 
   const clearSelection = () => {
     const editor = editorRef.current

@@ -453,7 +453,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const history = useMemo(() => episode.exports.filter((record) => record.cutId === cut.id), [cut.id, episode.exports])
   // One of another cut, as when the cut was switched while it was made, is found in the film.
   const shown = useMemo(
-    () => (at === null ? undefined : (history.find((record) => record.id === at) ?? exportRecord(doc, at))),
+    () => (at === null ? undefined : (history.find((record) => record.id === at) ?? exportRecord(doc, at)?.record)),
     [at, doc, history],
   )
   const records = shown && !history.includes(shown) ? [shown, ...history] : history

@@ -1,10 +1,35 @@
 /** The agents' costs in words, a running turn's spend against its caps, and the walk through earlier prompts with ↑ and ↓. */
-import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
+import type { AgentState, AgentTurn, Receipt } from '@picreation/kernel/shared/agent'
 import { money } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 
+export function activity({ status, pause, stopping }: AgentTurn): string {
+  if (stopping) return '正在停止'
+  if (pause === 'paused') return '已暂停'
+  return pause === 'requested' ? `这一步后暂停 · ${status}` : status
+}
+
 /** A count of consecutive checks, not steps towards a known total. */
-export const turnText = ({ status, inspections }: AgentTurn): string => (inspections ? `${status} · 连续检查 ${inspections} 次` : status)
+export const turnText = (turn: AgentTurn): string =>
+  turn.inspections && turn.pause !== 'paused' && !turn.stopping ? `${activity(turn)} · 连续检查 ${turn.inspections} 次` : activity(turn)
+
+export function cutOutcome(outcome: Receipt['outcome']) {
+  if (outcome === 'waiting') return { word: '待补充', tone: 'info', next: '补充信息' } as const
+  if (outcome === 'partial') return { word: '部分完成', tone: 'warn', next: '继续处理' } as const
+  if (outcome === 'unverified') return { word: '未通过验收', tone: 'warn', next: '处理验片问题' } as const
+}
+
+/** Retry starts the entire task again, not just the failed model call. Never replay committed work or a paid submission. */
+export const canRetry = (receipt: Receipt) =>
+  receipt.outcome === 'error' &&
+  receipt.failure !== 'key' &&
+  !receipt.wrote &&
+  !receipt.exportId &&
+  !receipt.counts.created &&
+  !receipt.counts.changed &&
+  !receipt.counts.generated &&
+  !receipt.total.some((c) => c.amount > 0) &&
+  !receipt.entries.some((e) => e.kind === 'run' || (e.kind === 'tool' && e.targets?.length) || e.cost.some((c) => c.amount > 0))
 
 /** The live list can still have the preceding bill. Use only the matching turn's ledger, never the project's total. */
 export function turnCosts(agent: AgentState | null, id: string): Cost[] | undefined {

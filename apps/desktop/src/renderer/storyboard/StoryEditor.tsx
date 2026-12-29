@@ -94,7 +94,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const [scriptFocus, setScriptFocus] = useState(false)
   const [showAnchors, setShowAnchors] = useState(false)
-  const [locateShotId, setLocateShotId] = useState<string | null>(null)
   const [boardLayout, setBoardLayout] = useState<BoardLayout>('read')
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
@@ -556,11 +555,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const chooseVersion = (shot: string, { card, result }: Version) => editShots('shot.use', { shot, card, asset: result.asset }, '未选用')
 
-  const locateShotInScript = (shot: string) => {
-    setLocateShotId(shot)
-    goTo(store, { workspace: 'script', shot })
-  }
-
   const question =
     pendingConfirm && 'request' in pendingConfirm
       ? { text: pendingConfirm.text, actionLabel: '确认替换', danger: true, run: () => void replaceShots(pendingConfirm.request) }
@@ -611,7 +605,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             showAnchors={showAnchors}
             tools={tools}
             litShotId={shotId}
-            locateShotId={locateShotId}
             importOpen={entry === 'table'}
             importedText={entryText}
             linked={linked}
@@ -639,7 +632,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onManageAgents={openAgentSettings}
             onExtract={extractSelection}
             onLitShot={(id) => chooseShot(store, id)}
-            onLocated={() => setLocateShotId(null)}
             onMissingSource={setLocalError}
             onOpenBoard={() => !busy && goTo(store, { workspace: 'board' })}
           />
@@ -691,7 +683,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onApply={() => void applyToCanvas()}
             onLocateCanvas={(card) => goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
-            onLocateScript={locateShotInScript}
+            onLocateScript={(shot) => goTo(store, { workspace: 'script', shot })}
             onBackToScript={() => !busy && goTo(store, { workspace: 'script' })}
           />
         )}

@@ -48,6 +48,7 @@ import { Monitor } from './Monitor'
 import { alsoDeleted } from './names'
 import { useFilm, type FilmEditor } from './project'
 import { Timeline } from './Timeline'
+import { useCutFollow } from './useCutFollow'
 import { usePlayhead } from './usePlayhead'
 import { Versions } from './Versions'
 import './workspace.css'
@@ -157,6 +158,15 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const silent = useSilent(cut, mayEdit)
   const head = usePlayhead(store, episode.id, cut)
   const { frame, setFrame, markers, length, played, range, selected, select, pause, seek } = head
+  const selectedIds = useMemo(() => (selected ? [selected] : []), [selected])
+  const marked = useMemo(() => {
+    if (markers.start === undefined && markers.end === undefined) return
+    const start = markers.start ?? 0
+    const end = Math.min(markers.end ?? length, length)
+    if (start < end) return { start, end }
+  }, [markers, length])
+  const displayFrame = Math.min(frame, Math.max(0, length - 1))
+  useCutFollow(store, cut, seek, readOnly ? undefined : { episodeId: episode.id, frame: displayFrame, selectedIds, range: marked })
   const previewBlocked = useMemo(() => needsMultitrack(played, 'monitor'), [played])
   if (previewBlocked && head.direction !== 'paused') pause()
   // With nothing selected it shows the settings of the cut itself.

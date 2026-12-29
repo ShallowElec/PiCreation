@@ -4,25 +4,43 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
-import { readFilm, type FilmExport } from '@picreation/kernel/shared/film'
+import { readFilm } from '@picreation/kernel/shared/film'
 import { filmUnderWay, type FilmJob } from '@picreation/kernel/shared/filmExport'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
+import { saveHere, serverSaves } from '../shell'
 import { projectKey, type State, type Store } from '../store'
 import { keep, toast, type ToastAction } from '../toast'
 
 /** The export under way, whoever started it, or waiting for others on its server. */
 export const exportUnderWay = ({ filmJob }: State): FilmJob | null => (filmJob?.kind === 'export' && filmUnderWay(filmJob) ? filmJob : null)
 
+export function hearHandoffs() {
+  api.on('handoff', ({ download, name }) => {
+    keep(
+      toast(`小派已打包「${name}」，请在 10 分钟内保存`, 10 * 60_000, {
+        label: '保存交付包',
+        run: () => {
+          if (serverSaves) void saveHere(download, false).catch(act.failed)
+          else act.download(download, name)
+        },
+      }),
+    )
+  })
+}
+
 /** Whether the page's person started `job`, on whichever page: they alone may stop it. */
 export const mayCancel = ({ principal }: State, job: FilmJob): boolean => job.by.id === (principal.account ?? OWNER.id)
 
-/** The record export `id` left, of whichever episode; none while it runs, or once that episode is deleted. */
-export const exportRecord = (doc: ProjectDocument, id: string): FilmExport | undefined =>
-  readFilm(doc.nodes)
-    .film.episodes.flatMap((episode) => episode.exports)
-    .find((record) => record.id === id)
+/** Resolve the saved file and its episode together: different episodes can have the same cut id. */
+export function exportRecord(doc: ProjectDocument, id: string) {
+  const { film } = readFilm(doc.nodes)
+  for (const episode of film.episodes) {
+    const record = episode.exports.find((item) => item.id === id)
+    if (record) return { film, episode, record }
+  }
+}
 
 /** Starts an export again as `job` was asked for, of its cut as the project has it by now. */
 async function again(store: Store, { output }: FilmJob): Promise<void> {
@@ -31,8 +49,8 @@ async function again(store: Store, { output }: FilmJob): Promise<void> {
   const cut = episode?.cuts.find(({ id }) => id === output?.cutId)
   if (!output || !cut) toast('剪辑已删除')
   else {
-    const { episodeId, format, captions, mark } = output
-    await api.exportFilm({ documentId, episodeId, cut, format, captions, mark }).catch(act.failed)
+    const { cutId: _cutId, ...request } = output
+    await api.exportFilm({ documentId, cut, ...request }).catch(act.failed)
   }
 }
 
@@ -57,7 +75,7 @@ export function followExports(store: Store, storage: Pick<Storage, 'getItem' | '
       say(`已导出「${job.cut}」`, {
         label: '查看',
         run: () => {
-          const record = exportRecord(store.state.doc, job.id)
+          const record = exportRecord(store.state.doc, job.id)?.record
           if (record) store.set({ exportDialog: { record } })
           else toast('导出记录已删除')
         },

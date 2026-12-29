@@ -1,8 +1,17 @@
 import { expect, it } from 'vitest'
-import { spendText, walk } from './receiptText'
+import { spendText, turnText, walk } from './receiptText'
 
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 const cny = (amount: number) => ({ amount, currency: 'CNY' })
+
+it.each([
+  [{ pause: 'requested' }, '这一步后暂停 · 检查剪辑 · 连续检查 3 次'],
+  [{ pause: 'paused' }, '已暂停'],
+  [{ pause: 'paused', stopping: true }, '正在停止'],
+] as const)('keeps the current check visible only while it is still running: %s', (state, expected) => {
+  const turn = { turn: 't', label: '灯塔', status: '检查剪辑', inspections: 3, model: { spent: usd(0), cap: usd(1) }, spent: [] }
+  expect(turnText({ ...turn, ...state })).toBe(expected)
+})
 
 it.each([
   ['the model calls against the turn cap', {}, ['模型', 'US$0.42 / US$1.00', '这一轮模型的花费 / 每轮上限']],

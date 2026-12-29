@@ -2,7 +2,7 @@ import type { AgentTurn } from '@picreation/kernel/shared/agent'
 import { createContext, useContext, type ReactNode } from 'react'
 import { useNow } from '../chrome/settings/Machines'
 import { useStore, type Store } from '../store'
-import { turnText } from './receiptText'
+import { activity, turnText } from './receiptText'
 
 type Surface = 'prompt' | 'glance' | 'bar' | 'list' | 'creation'
 
@@ -27,7 +27,9 @@ function Elapsed({ since, compact }: { since: number; compact: boolean }) {
 
 /** The check count belongs to its turn, not to the last tool reported by the project's live list. */
 export function Progress({ turn, surface }: { turn: AgentTurn; surface: Surface }) {
-  const { status, inspections = 0 } = turn
+  const status = activity(turn)
+  const paused = turn.pause === 'paused' || turn.stopping
+  const inspections = paused ? 0 : (turn.inspections ?? 0)
   const split = status.indexOf('\n')
   const operation = split < 0 ? status : status.slice(0, split)
   const compact = surface === 'bar' || surface === 'creation' || surface === 'list'
@@ -41,7 +43,7 @@ export function Progress({ turn, surface }: { turn: AgentTurn; surface: Surface 
     >
       <span className="agent-operation">{turn.activePicture ? <strong>{operation}</strong> : operation}</span>
       {split >= 0 && <span className="agent-finding">{status.slice(split)}</span>}
-      {turn.waitingSince !== undefined && <Elapsed since={turn.waitingSince} compact={compact} />}
+      {!paused && turn.waitingSince !== undefined && <Elapsed since={turn.waitingSince} compact={compact} />}
       {inspections > 0 && (
         <span className="agent-checks">
           {compact && split < 0 ? '' : ' · '}连续检查 {inspections} 次
