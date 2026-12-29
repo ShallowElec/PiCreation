@@ -624,17 +624,63 @@ it.each([
   expect(view.camera.y - before).toBe(dy)
 })
 
-it('leaves the camera in place when the person releases agent follow on the takeoff paint', async () => {
+it.each([
+  ['on the takeoff paint', 1],
+  ['in mid-flight', 4],
+] as const)('leaves the camera in place when the person releases agent follow %s', async (_, paints) => {
   const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
   const arrived = vi.fn()
   act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['p'], arrived } }))
   expect(view.heading).not.toEqual(START)
-  frames(1)
+  frames(paints)
+  const at = view.camera
+  if (paints === 1) expect(at).toEqual(START)
+  else expect(at).not.toEqual(START)
+  expect(at).not.toEqual(view.heading)
   await act(async () => store.set({ agentEdit: null }))
   frames(20)
-  expect(view.camera).toEqual(START)
+  expect(view.camera).toEqual(at)
   expect(view.pulsed).toBeNull()
   expect(arrived).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['after the flight', false, 12],
+  ['on the first paint with reduced motion', true, 1],
+] as const)('waits for the edited card to be drawn and marks its arrival above the dock %s', async (_, reduced, paints) => {
+  const { store, view, add, item } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
+  const before = { ...START, x: -5200, y: 1800 }
+  view.setCamera(before)
+  vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
+  const landings: Camera[] = []
+  const arrived = () => landings.push(view.camera)
+  act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['late'], arrived } }))
+  frames(12)
+  await act(async () => undefined)
+  expect(view.camera).toEqual(before)
+  expect(landings).toEqual([])
+
+  // The dock has grown by the time the card is drawn.
+  const top = 500
+  const dock = Object.assign(document.createElement('div'), {
+    getBoundingClientRect: () => ({ left: 0, top, width: view.viewport.w, height: view.viewport.h - top }),
+  })
+  vi.spyOn(document, 'querySelector').mockImplementation((selector) => (selector === '.agent-dock' ? dock : null))
+  add('late')
+  frames(paints)
+  await act(async () => undefined)
+  const { x, y } = toScreen(view.camera, item.rect)
+  expect(x).toBeGreaterThan(0)
+  expect(x + item.rect.w * view.camera.z).toBeLessThan(view.viewport.w)
+  expect(y).toBeGreaterThan(0)
+  expect(y + item.rect.h * view.camera.z).toBeLessThan(top)
+  expect(landings).toEqual([view.camera])
+  expect(view.pulsed).toMatchObject({ id: 'late', still: reduced })
+  expect([...store.state.selected]).toEqual([])
+  add('other')
+  frames(12)
+  await act(async () => undefined)
+  expect(landings).toHaveLength(1)
 })
 
 it('a storyboard added above what is in sight, larger than the window, comes into it whole, its title clear of the bars along the top', () => {
