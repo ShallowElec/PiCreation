@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import { laidOut, type Cut, type DrawnSound, type FilmClip, type StoredCut } from '@picreation/kernel/shared/timeline'
+import { useMemo, useState } from 'react'
+import { makeVariants } from '@picreation/kernel/shared/cutVariants'
+import { lockText } from '@picreation/kernel/shared/editCut'
+import type { Variant } from '@picreation/kernel/shared/finish'
+import { filmLength, playedCut, type Cut, type StoredCut } from '@picreation/kernel/shared/timeline'
 import type { Episode, Review } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
@@ -10,89 +13,42 @@ import { SidePanel } from '../chrome/SidePanel'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import type { Store } from '../store'
+import { changeRate, copyCut, renameCut } from '@picreation/kernel/shared/assemble'
 import { timecode } from './assemble'
-import { copyCut, renameCut } from '@picreation/kernel/shared/assemble'
-import { soundName } from '@picreation/kernel/shared/clipProperties'
+import { restored, versionDifferences, type Difference } from './restoreVersion'
 import './versions.css'
 
-type Difference = { kind: '剪辑' | '画面' | '声音' | '字幕'; frame: number; text: string }
 type ReviewScope = 'current' | 'all'
 
-type Change = { kind: Difference['kind']; text: string }
+export interface Comparison {
+  left: string
+  right: string
+  mode: 'split' | 'wipe'
+}
 
-const sameItems = (left: readonly string[], right: readonly string[]) =>
-  left.length === right.length && left.every((item) => right.includes(item))
-
-const clipChanges = (left: FilmClip, right: FilmClip): Change[] => [
-  ...(left.source?.asset !== right.source?.asset ? [{ kind: '画面' as const, text: '素材不同' }] : []),
-  ...(left.inFrame !== right.inFrame || left.frames !== right.frames || left.speed !== right.speed
-    ? [{ kind: '剪辑' as const, text: '剪辑点不同' }]
-    : []),
-  ...(left.fit !== right.fit || (left.zoom ?? 1) !== (right.zoom ?? 1) || left.panX !== right.panX || left.panY !== right.panY
-    ? [{ kind: '画面' as const, text: '适配或构图不同' }]
-    : []),
-  ...(left.volume !== right.volume ? [{ kind: '声音' as const, text: '源音量不同' }] : []),
-  ...(left.excluded !== right.excluded ? [{ kind: '剪辑' as const, text: left.excluded ? 'A 已排除' : 'B 已排除' }] : []),
-  ...(left.transition !== right.transition || left.transitionFrames !== right.transitionFrames
-    ? [{ kind: '剪辑' as const, text: '转场不同' }]
-    : []),
+const styles: Variant[] = [
+  { pace: 'calm', name: '舒缓版' },
+  { pace: 'brisk', name: '紧凑版' },
+  { pace: 'commercial', name: '广告版' },
 ]
 
-const soundChanges = (left: DrawnSound, right: DrawnSound) => [
-  ...(left.source?.asset !== right.source?.asset ? ['素材不同'] : []),
-  ...(left.start !== right.start || left.inFrame !== right.inFrame || left.frames !== right.frames || left.speed !== right.speed
-    ? ['时间不同']
-    : []),
-  ...(left.track !== right.track || left.volume !== right.volume || left.fadeIn !== right.fadeIn || left.fadeOut !== right.fadeOut
-    ? ['混音不同']
-    : []),
-]
+function namedVariants(episode: Episode, cut: Cut, paces: Variant['pace'][]): Variant[] {
+  const used = new Set(episode.cuts.map(({ name }) => name))
+  return styles
+    .filter(({ pace }) => paces.includes(pace))
+    .map(({ name, pace }) => {
+      let title = `${name} · ${cut.name}`.slice(0, 128)
+      for (let n = 2; used.has(title); n++) title = `${name} ${n} · ${cut.name}`.slice(0, 128)
+      return { name: title, pace }
+    })
+}
 
-const atRate = (frame: number, from: number, to: number) => Math.round((frame * to) / from)
-
-/** Compares stable clip ids first, then falls back to their visible order for independently assembled cuts. */
+/** Compare on A's timebase. Converting a read-only copy of B neither edits nor unlocks the source version. */
 export function compareCuts(left: Cut, right: Cut): Difference[] {
-  const differences: Difference[] = []
-  if (left.width !== right.width || left.height !== right.height) differences.push({ kind: '画面', frame: 0, text: '画幅不同' })
-  if (left.fps !== right.fps) differences.push({ kind: '剪辑', frame: 0, text: '帧率不同' })
-  if (left.captionSize !== right.captionSize || left.captionHeight !== right.captionHeight)
-    differences.push({ kind: '字幕', frame: 0, text: '字幕样式不同' })
-  if (!sameItems(left.muted, right.muted)) differences.push({ kind: '声音', frame: 0, text: '静音不同' })
-  const [mine, theirs] = [laidOut(left), laidOut(right)]
-  const starts = [...mine.clips.values()].map((clip) => clip.start)
-  const max = Math.max(left.clips.length, right.clips.length)
-  for (let index = 0; index < max; index++) {
-    const a = left.clips[index],
-      b = right.clips[index]
-    const frame = starts[index] ?? starts.at(-1) ?? 0
-    if (!a || !b) differences.push({ kind: '剪辑', frame, text: a ? 'A 多出镜头' : 'B 多出镜头' })
-    else for (const change of clipChanges(a, b)) differences.push({ kind: change.kind, frame, text: `${a.name}：${change.text}` })
-  }
-  const { sounds, captions } = theirs
-  for (const { drawn: sound } of mine.sounds.values()) {
-    const match = sounds.get(sound.id)?.drawn
-    if (!match) differences.push({ kind: '声音', frame: sound.start, text: `${soundName(sound)}：B 缺少声音` })
-    else {
-      for (const change of soundChanges(sound, match))
-        differences.push({ kind: '声音', frame: sound.start, text: `${soundName(sound)}：${change}` })
-      sounds.delete(sound.id)
-    }
-  }
-  for (const { drawn: sound } of sounds.values())
-    differences.push({ kind: '声音', frame: atRate(sound.start, right.fps, left.fps), text: `${soundName(sound)}：B 新增声音` })
-  for (const { drawn: caption } of mine.captions.values()) {
-    const match = captions.get(caption.id)?.drawn
-    if (!match || match.start !== caption.start || match.frames !== caption.frames || match.text !== caption.text)
-      differences.push({
-        kind: '字幕',
-        frame: caption.start,
-        text: `${caption.text || '字幕'}：${match ? '文字或时间不同' : 'B 缺少字幕'}`,
-      })
-    captions.delete(caption.id)
-  }
-  for (const { drawn: caption } of captions.values())
-    differences.push({ kind: '字幕', frame: atRate(caption.start, right.fps, left.fps), text: `${caption.text || '字幕'}：B 新增字幕` })
-  return differences.sort((a, b) => a.frame - b.frame)
+  if (left.fps === right.fps) return versionDifferences(left, right)
+  const differences = versionDifferences(left, changeRate({ ...right, locked: [] }, left.fps))
+  differences.unshift({ kind: '剪辑', frame: 0, text: '帧率不同', locked: left.locked[0], restore: () => changeRate(left, right.fps) })
+  return differences
 }
 
 const formatDate = (value: number) =>
@@ -110,6 +66,8 @@ export function Versions({
   readOnly,
   onChange,
   onSeek,
+  compare,
+  onCompare,
   onReview,
   onClose,
 }: {
@@ -122,35 +80,44 @@ export function Versions({
   readOnly: boolean
   onChange(episode: Episode): Promise<boolean>
   onSeek(frame: number): void
+  compare?: Comparison
+  onCompare?(comparison: Comparison | undefined): void
   /** Lets the editor open the version the review is of before it seeks to the review's time. */
   onReview?(review: Review, cut: Cut): void
   onClose(): void
 }) {
   const active = episode.cuts.find((cut) => cut.id === episode.activeCut)!
   const names = useForms<{ name: string; language: string }>(store, `cut names ${episode.id}`)
-  const [compareId, setCompareId] = useState(() => episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
+  const [compareId, setCompareId] = useState(compare?.right)
+  const [paces, setPaces] = useState<Variant['pace'][]>(['calm', 'brisk'])
   const [scope, setScope] = useState<ReviewScope>('current')
   /** A comment stays at the picture its words were begun at, wherever the playhead goes while they are written. */
   const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, NO_COMMENT)
   const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [saving, setSaving] = useState(false)
+  const [removing, setRemoving] = useState<Difference>()
   const [error, setProblem] = useState<Worded | null>(null)
   const setError = (message: string) => setProblem(message ? { message } : null)
   const named = { name: active.name, language: active.language ?? '' }
   const draft = names.filled(active.id, named)
   const cuts = useMemo(() => new Map(episode.cuts.map((cut) => [cut.id, seen(cut)])), [seen, episode.cuts])
   const shown = cuts.get(active.id)!
-  const here = reviewPlace(shown, frame)
-  const at = comment.text ? reviewFrame(comment, shown, episode) : frame
-
-  useEffect(() => {
-    if (!episode.cuts.some((cut) => cut.id === compareId)) setCompareId(episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
-  }, [active.id, compareId, episode.cuts])
+  const at = useMemo(() => (comment.text ? reviewFrame(comment, shown, episode) : undefined), [comment, shown, episode]) ?? frame
+  const others = useMemo(() => episode.cuts.filter((cut) => cut.id !== active.id), [episode.cuts, active.id])
+  const watching = compare?.left === active.id ? compare : undefined
+  const donor = others.find((cut) => cut.id === (watching?.right ?? compareId)) ?? others[0]
+  const mode = watching?.right === donor?.id ? watching?.mode : undefined
+  const right = donor && cuts.get(donor.id)
+  const longer = useMemo(() => right && filmLength(playedCut(right)) * shown.fps > filmLength(playedCut(shown)) * right.fps, [shown, right])
+  const selectB = (id: string, display = mode) => {
+    setCompareId(id)
+    if (display) onCompare?.({ left: active.id, right: id, mode: display })
+  }
 
   const changeDraft = (next: Partial<typeof named>) => names.fill(active.id, named, next)
 
-  const save = async (next: Episode) => {
-    if (readOnly || saving) return false
+  const change = async (next: Episode) => {
+    if (saving) return false
     setSaving(true)
     try {
       const done = await onChange(next)
@@ -164,10 +131,11 @@ export function Versions({
       setSaving(false)
     }
   }
+  const save = (next: Episode) => !readOnly && change(next)
   const switchCut = async (id: string) => {
     if (id === active.id || !episode.cuts.some((cut) => cut.id === id)) return false
     const previous = active.id
-    const changed = await onChange({ ...episode, activeCut: id })
+    const changed = await change({ ...episode, activeCut: id })
     if (changed) setCompareId(previous)
     return changed
   }
@@ -191,9 +159,42 @@ export function Versions({
     )
       names.drop(active.id)
   }
-  const compare = episode.cuts.find((cut) => cut.id === compareId) ?? active
-  const differences = useMemo(() => compareCuts(cuts.get(active.id)!, cuts.get(compare.id)!), [cuts, active, compare])
-  const reviews = episode.reviews.filter((review) => scope === 'all' || review.cutId === active.id)
+  const generate = async () => {
+    if (readOnly || saving || !paces.length) return
+    try {
+      const next = makeVariants(episode, shown, namedVariants(episode, shown, paces), randomId)
+      if (await save(next)) selectB(next.cuts[episode.cuts.length]!.id, mode ?? 'split')
+    } catch (reason) {
+      setProblem(wordsOf(reason, '无法生成备选剪辑，请检查画面和素材时长'))
+    }
+  }
+  const { differences, problem } = useMemo(() => {
+    try {
+      return { differences: right && compareCuts(shown, right) }
+    } catch (reason) {
+      return { problem: wordsOf(reason, '无法对比，请检查两个版本的帧率和时长') }
+    }
+  }, [shown, right])
+  const restore = async (item: Difference) => {
+    if (readOnly || saving || item.locked || item.protected) return
+    try {
+      const next = storedCut(restored(shown, item))
+      if (await save({ ...episode, cuts: episode.cuts.map((cut) => (cut.id === active.id ? next : cut)) })) setRemoving(undefined)
+    } catch (reason) {
+      setProblem(wordsOf(reason, '无法恢复，请检查关联片段'))
+    }
+  }
+  const reviews = useMemo(
+    () =>
+      episode.reviews
+        .filter((review) => scope === 'all' || review.cutId === active.id)
+        .map((review) => {
+          const cut = cuts.get(review.cutId)
+          const time = cut && timecode(reviewFrame(review, cut, episode), cut.fps)
+          return { review, time, label: cut ? `${cut.name} · ${time}` : '原版本已删除' }
+        }),
+    [active.id, cuts, episode, scope],
+  )
   const addReview = async () => {
     const { text: words, ...place } = comment
     const text = words.trim()
@@ -202,6 +203,7 @@ export function Versions({
     if (await save(next)) setComment(NO_COMMENT)
   }
   const updateReview = async (review: Review, status: Review['status']) => {
+    if (review.finding) return
     await save(withReviewStatus(episode, review.id, status))
   }
   const openReview = async (review: Review) => {
@@ -259,6 +261,27 @@ export function Versions({
           </div>
         </section>
         <section className="film-versions-section">
+          {!readOnly && (
+            <div className="film-versions-variants">
+              <h3>备选剪辑 · 可多选</h3>
+              <div className="film-versions-actions" role="group" aria-label="剪辑节奏">
+                {styles.map(({ pace, name }) => (
+                  <button
+                    key={pace}
+                    type="button"
+                    aria-pressed={paces.includes(pace)}
+                    disabled={saving}
+                    onClick={() => setPaces(paces.includes(pace) ? paces.filter((item) => item !== pace) : [...paces, pace])}
+                  >
+                    {name}
+                  </button>
+                ))}
+                <button type="button" aria-label="生成备选剪辑" disabled={saving || !paces.length} onClick={() => void generate()}>
+                  {paces.length ? `生成 ${paces.length} 版` : '生成备选'}
+                </button>
+              </div>
+            </div>
+          )}
           <h3>对比</h3>
           <label>
             A
@@ -274,37 +297,104 @@ export function Versions({
             B
             <select
               aria-label="B 版本"
-              value={compare.id}
-              disabled={episode.cuts.length < 2}
-              onChange={(event) => setCompareId(event.currentTarget.value)}
+              value={donor?.id ?? ''}
+              disabled={saving || !donor}
+              onChange={(event) => selectB(event.currentTarget.value)}
             >
-              {episode.cuts.map((cut) => (
+              {!donor && <option value="">尚无其他版本</option>}
+              {others.map((cut) => (
                 <option value={cut.id} key={cut.id}>
                   {cut.name}
                 </option>
               ))}
             </select>
           </label>
-          <div className="film-versions-switch">
-            <button type="button" disabled={saving || compare.id === active.id} onClick={() => void switchCut(compare.id)}>
-              切到 B
-            </button>
-            <span>播放头保持 {timecode(frame, active.fps)}</span>
-          </div>
-          {differences.length === 0 ? (
+          {donor && (
+            <div className="film-versions-switch">
+              {onCompare && (
+                <>
+                  <button type="button" aria-pressed={mode === 'split'} disabled={saving} onClick={() => selectB(donor.id, 'split')}>
+                    分屏对比
+                  </button>
+                  <button type="button" aria-pressed={mode === 'wipe'} disabled={saving} onClick={() => selectB(donor.id, 'wipe')}>
+                    滑动对比
+                  </button>
+                  {mode && (
+                    <button type="button" onClick={() => onCompare(undefined)}>
+                      退出对比
+                    </button>
+                  )}
+                </>
+              )}
+              <button type="button" disabled={saving} onClick={() => void switchCut(donor.id)}>
+                切到 B
+              </button>
+              <span>
+                {mode ? '在画面下方切换 A / B 声音' : `播放头保持 ${timecode(frame, active.fps)}`}
+                {longer && ' · 切到 B 查看较长的尾段'}
+              </span>
+            </div>
+          )}
+          {!donor ? (
+            <p className="film-versions-empty">{readOnly ? '还没有可对比的版本' : '复制或生成新版本后即可对比'}</p>
+          ) : problem ? (
+            <p className="film-versions-error" role="alert">
+              {problem.message}
+              <Said text={problem.detail} />
+            </p>
+          ) : !differences?.length ? (
             <p className="film-versions-empty">没有差异</p>
           ) : (
-            <ol className="film-versions-differences">
-              {differences.map((item, index) => (
-                <li key={`${item.kind}-${item.frame}-${index}`}>
-                  <button type="button" aria-label={`定位 ${timecode(item.frame, active.fps)}`} onClick={() => onSeek(item.frame)}>
-                    <time>{timecode(item.frame, active.fps)}</time>
-                    <b>{item.kind}</b>
-                    <span>{item.text}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
+            <>
+              {!readOnly && <p className="film-versions-empty">从 B 恢复单项或采用整段，关联片段随时间调整。</p>}
+              <ol className="film-versions-differences">
+                {differences.map((item, index) => (
+                  <li key={`${item.kind}-${item.frame}-${index}`}>
+                    <button type="button" aria-label={`定位 ${timecode(item.frame, active.fps)}`} onClick={() => onSeek(item.frame)}>
+                      <time>{timecode(item.frame, active.fps)}</time>
+                      <b>{item.kind}</b>
+                      <span>{item.text}</span>
+                    </button>
+                    {!readOnly && (
+                      <div className="film-versions-take">
+                        <button
+                          type="button"
+                          className="film-versions-restore"
+                          disabled={saving || !!item.locked || item.protected}
+                          data-tip={item.protected ? '请先在检视器中解除镜头保护' : item.locked && lockText(item.locked)}
+                          aria-label={`${item.remove ? '从 A 移除' : '从 B 恢复'} ${item.text}`}
+                          onClick={() => (item.remove ? setRemoving(item) : void restore(item))}
+                        >
+                          {item.protected ? '已保护' : item.locked ? '已锁定' : item.remove ? '移除' : '恢复'}
+                        </button>
+                        {item.whole && !item.locked && (
+                          <button
+                            type="button"
+                            className="film-versions-restore"
+                            disabled={saving}
+                            aria-label={`从 B 采用整段 ${item.whole.name}`}
+                            onClick={() => void restore({ ...item, restore: item.whole!.restore })}
+                          >
+                            采用整段
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {!readOnly && removing === item && (
+                      <div className="film-versions-actions">
+                        <span>从 A 移除此片段及依附内容？</span>
+                        <button type="button" disabled={saving} onClick={() => void restore(item)}>
+                          确认移除
+                        </button>
+                        <button type="button" disabled={saving} onClick={() => setRemoving(undefined)}>
+                          取消
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </>
           )}
         </section>
         <section className="film-versions-section">
@@ -322,7 +412,7 @@ export function Versions({
             placeholder={`在 ${timecode(frame, active.fps)} 添加意见`}
             onChange={(event) => {
               const text = event.currentTarget.value
-              setComment(text ? { ...(comment.text ? comment : here), text } : NO_COMMENT)
+              setComment(text ? { ...(comment.text ? comment : reviewPlace(shown, frame)), text } : NO_COMMENT)
             }}
           />
           <label>
@@ -340,7 +430,11 @@ export function Versions({
               在 {timecode(at, active.fps)} 请求修改
             </button>
             {at !== frame && (
-              <button type="button" disabled={readOnly || saving} onClick={() => setComment({ text: comment.text, ...here })}>
+              <button
+                type="button"
+                disabled={readOnly || saving}
+                onClick={() => setComment({ text: comment.text, ...reviewPlace(shown, frame) })}
+              >
                 改到 {timecode(frame, active.fps)}
               </button>
             )}
@@ -349,10 +443,8 @@ export function Versions({
             <p className="film-versions-empty">还没有审阅意见</p>
           ) : (
             <ol className="film-versions-reviews">
-              {reviews.map((review) => {
-                const cut = cuts.get(review.cutId)
-                const time = cut && timecode(reviewFrame(review, cut, episode), cut.fps)
-                const label = cut ? `${cut.name} · ${time}` : '原版本已删除'
+              {reviews.map(({ review, time, label }) => {
+                const manual = !readOnly && !review.finding
                 return (
                   <li key={review.id}>
                     <button
@@ -369,23 +461,31 @@ export function Versions({
                       {review.assignee ? ` → ${review.assignee}` : ''} · {formatDate(review.created)}
                     </small>
                     <div>
-                      <b data-status={review.status}>{reviewLabel[review.status]}</b>
-                      {!readOnly && review.status === 'open' && (
+                      <b data-status={review.status}>{review.finding?.ignored ? '已忽略' : reviewLabel[review.status]}</b>
+                      {review.finding &&
+                        (onReview && time ? (
+                          <button type="button" disabled={saving} onClick={() => void openReview(review)}>
+                            在精修中查看
+                          </button>
+                        ) : (
+                          <span>精修检查</span>
+                        ))}
+                      {manual && review.status === 'open' && (
                         <button type="button" onClick={() => void updateReview(review, 'changed')}>
                           已修改
                         </button>
                       )}
-                      {!readOnly && review.status === 'changed' && (
+                      {manual && review.status === 'changed' && (
                         <button type="button" onClick={() => void updateReview(review, 'open')}>
                           复核
                         </button>
                       )}
-                      {!readOnly && review.status !== 'approved' && (
+                      {manual && review.status !== 'approved' && (
                         <button type="button" onClick={() => void updateReview(review, 'approved')}>
                           通过
                         </button>
                       )}
-                      {!readOnly && review.status === 'approved' && (
+                      {manual && review.status === 'approved' && (
                         <button type="button" onClick={() => void updateReview(review, 'open')}>
                           重开
                         </button>

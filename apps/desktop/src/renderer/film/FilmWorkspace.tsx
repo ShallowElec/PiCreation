@@ -1,10 +1,10 @@
 import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { changeRate, copyCut, makeSound, uncaptioned } from '@picreation/kernel/shared/assemble'
+import { changeRate, copyCut, uncaptioned } from '@picreation/kernel/shared/assemble'
 import { changedLock, editCut, lockText, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { protectedChange } from '@picreation/kernel/shared/finish'
-import { boardOf, followAgain, followCut, storedCut, takeShots, whyNotFollow } from '@picreation/kernel/shared/followCut'
+import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
@@ -37,7 +37,6 @@ import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
 import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
-import { makePicture } from './assemble'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
 import { AllCaptions, Inspector } from './Inspector'
@@ -46,6 +45,7 @@ import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { alsoDeleted } from './names'
 import { useFilm, type FilmEditor } from './project'
+import { placeSource, type Destination } from './source'
 import { Timeline } from './Timeline'
 import { useCutFollow } from './useCutFollow'
 import { usePlayhead } from './usePlayhead'
@@ -156,7 +156,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [height, setHeight] = useState(38)
   const silent = useSilent(cut, mayEdit)
   const head = usePlayhead(store, episode.id, cut)
-  const { frame, setFrame, markers, loop, length, played, range, selected, select, pause, seek } = head
+  const { frame, setFrame, markers, loop, length, played, range, selected, pictures, select, pause, seek } = head
+  const protectedPicture = useMemo(() => pictures.find((clip) => clip.protected), [pictures])
+  const chosen = pictures.find((c) => c.id === selected)
   const selectedIds = useMemo(() => (selected ? [selected] : []), [selected])
   const marked = useMemo(() => {
     if (markers.start === undefined && markers.end === undefined) return
@@ -188,43 +190,54 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
   }, [store, captionId, episode.id])
 
-  const changeEpisode = (next: Episode) => {
+  const changeClock = (active: StoredCut) => {
     pause()
-    if (next.activeCut !== episode.activeCut) {
-      const to = seen(activeCut(next))
+    if (active.id !== cut.id) {
+      const to = seen(active)
       setFrame(Math.min(pictureLength(to), Math.round((frame * to.fps) / cut.fps)))
-    }
+    } else if (active.fps !== cut.fps) setFrame(Math.round((frame * active.fps) / cut.fps))
+  }
+  const changeEpisode = (next: Episode) => {
+    changeClock(activeCut(next))
     return editor.change(replaceEpisode(film, next))
+  }
+  const changeCut = (next: Cut, record?: StoredCut) => {
+    if (readOnly || !holds(store.state, 'edit')) throw new Error('仅查看，不能编辑')
+    return editor.changeEpisode((now, open) => {
+      // A number field can commit as it unmounts, after another editor has protected the picture.
+      const live = activeCut(open)
+      if (
+        store.state.documentId !== documentId ||
+        open.id !== episode.id ||
+        next.id !== cut.id ||
+        (now !== doc && !equal(cut, followCut(now, open, live, store.state.backend)))
+      )
+        throw new Error('剪辑已变更，请重试')
+      if (!cutSchema.safeParse(next).success) throw new Error('片段参数无效，请检查位置和时长')
+      const locked = changedLock(cut, next)
+      if (locked) {
+        const name = locked === 'picture' && protectedChange(cut, next)
+        throw new Error(name ? `镜头「${name}」已保护，请先解除保护` : lockText(locked))
+      }
+      const changed = record ?? storedCut(next)
+      changeClock(changed)
+      return { episode: { ...open, cuts: open.cuts.map((c) => (c === live ? changed : c)) } }
+    })
+  }
+  const changeVersions = (next: Episode) => {
+    // Switching A is navigation, not a replacement of the protected pictures in the previous version.
+    const edited = next.cuts.find((version) => version.id === cut.id)
+    return edited && edited !== stored ? changeCut(seen(edited), edited) : changeEpisode(next)
   }
   const update = (next: Cut) => {
     if (equal(next, cut)) return true
     try {
-      if (readOnly || !holds(store.state, 'edit')) throw new Error('仅查看，不能编辑')
-      void editor.changeEpisode((now, current) => {
-        // A number field can commit as it unmounts, after another editor has protected the picture.
-        const live = activeCut(current)
-        if (
-          store.state.documentId !== documentId ||
-          current.id !== episode.id ||
-          next.id !== cut.id ||
-          (now !== doc && !equal(cut, followCut(now, current, live, store.state.backend)))
-        )
-          throw new Error('剪辑已变更，请重试')
-        if (!cutSchema.safeParse(next).success) throw new Error('片段参数无效，请检查位置和时长')
-        const locked = changedLock(cut, next)
-        if (locked) {
-          const name = locked === 'picture' && protectedChange(cut, next)
-          throw new Error(name ? `镜头「${name}」已保护，请先解除保护` : lockText(locked))
-        }
-        return { episode: { ...current, cuts: current.cuts.map((c) => (c === live ? storedCut(next) : c)) } }
-      })
+      void changeCut(next)
+      return true
     } catch (error) {
       message(error)
       return false
     }
-    pause()
-    if (next.fps !== cut.fps) setFrame(Math.round((frame * next.fps) / cut.fps))
-    return true
   }
   const edit = (action: EditAction) => {
     try {
@@ -239,10 +252,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       return false
     }
   }
-  const jump = (id: string | undefined) => {
-    select(id)
+  const jump = (id: string | undefined, next = cut) => {
+    select(id, next.clips.find((c) => c.id === id)?.shotId)
     setAsked('inspector')
-    if (id) head.locate(id)
+    if (id) head.locate(id, next)
   }
   const show = (section: Panel) => {
     setAsked(section)
@@ -280,32 +293,22 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       message(error)
     }
   }
-  const add = (source: FilmSource, target = selected, useDuration = ripple) => {
+  const place = (file: FilmSource, at: number, destination: Destination) => {
     if (readOnly) return
-    if (source.kind === 'audio') {
-      try {
-        if (!edit({ type: 'addSound', sound: makeSound(cut, randomId(), source, frame) })) return
-      } catch (error) {
-        message(error)
-        return
-      }
-    } else {
-      if (cut.locked.includes('picture')) {
-        toast('画面轨已锁定')
-        return
-      }
-      const chosenClip = cut.clips.find((c) => c.id === target)
-      if (chosenClip) {
-        if (!edit({ type: 'replaceTake', clip: chosenClip.id, source, ...(useDuration ? { ripple: true } : {}) })) return
-        jump(chosenClip.id)
-      } else {
-        const clip = makePicture(cut.fps, source)
-        if (!update({ ...cut, clips: [...cut.clips, clip] })) return
-        select(clip.id)
-        setFrame(length)
-      }
+    if (destination.kind !== 'audio' && cut.locked.includes('picture')) {
+      toast('画面轨已锁定')
+      return
     }
-    setAsked('inspector')
+    try {
+      const result = placeSource(cut, file, at, destination)
+      if (update(result.cut)) jump(result.id, result.cut)
+    } catch (error) {
+      message(error)
+    }
+  }
+  const add = (file: FilmSource, id = chosen?.id, useDuration = ripple) => {
+    if (file.kind === 'audio') place(file, frame, { kind: 'audio' })
+    else place(file, frame, id ? { kind: 'replace', id, ripple: useDuration } : { kind: 'append' })
   }
   const next = (clips: readonly FilmClip[]) => {
     const at = clips.findIndex((c) => c.id === selected)
@@ -321,6 +324,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       monitor ? range?.clip.id : (e.target as Element).closest<HTMLElement>('[data-film-clip]')?.dataset.filmClip
     return {
       onDragOver(e: DragEvent<HTMLElement>) {
+        if (e.defaultPrevented) return setDropTarget(undefined)
         if (readOnly || !e.dataTransfer.types.includes('application/x-picreation-media')) return
         e.preventDefault()
         setDropTarget(target(e) ?? 'append')
@@ -330,6 +334,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       },
       onDrop(e: DragEvent<HTMLElement>) {
         setDropTarget(undefined)
+        if (e.defaultPrevented || readOnly) return
         const data = e.dataTransfer.getData('application/x-picreation-media')
         if (!data) return
         e.preventDefault()
@@ -438,14 +443,27 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const resize = (event: PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId)
   }
-  const chosen = cut.clips.find((c) => c.id === selected)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const mayFollow = !readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0
-  const followBlocked = useMemo(() => (mayFollow ? whyNotFollow(cut) : undefined), [cut, mayFollow])
+  const followBlocked = cut.locked.length ? '先解锁所有轨道' : protectedPicture ? '先解除镜头保护' : undefined
   const lost = () => {
     const ofShots = cut.clips.filter(({ shotId }) => shotId !== undefined)
-    const deleted = { inserted: cut.clips.length - ofShots.length, sounds: cut.sounds.length, captions: cut.captions.length }
-    return alsoDeleted(deleted, !equal(ofShots, seen(followAgain(stored)).clips))
+    const titles = cut.captions.filter((caption) => caption.lane).length
+    const deleted = {
+      inserted: cut.clips.length - ofShots.length,
+      overlays: cut.overlays?.length ?? 0,
+      adjustments: cut.adjustments?.length ?? 0,
+      sounds: cut.sounds.length,
+      captions: cut.captions.length - titles,
+      titles,
+    }
+    const resumed = followAgain(stored)
+    const unlinked = (cut.templateLinks?.length ?? 0) - (resumed.templateLinks?.length ?? 0)
+    return (
+      alsoDeleted(deleted, !equal(ofShots, seen(resumed).clips)) +
+      (cut.chapters?.length ? `，删除 ${cut.chapters.length} 个章节或标记` : '') +
+      (unlinked ? `，解除 ${unlinked} 个模板关联` : '')
+    )
   }
   const follow = () => void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? followAgain(c) : c)) })
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
@@ -615,6 +633,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               cut={cut}
               selected={selected}
               showWords={edited?.piece === selected}
+              frame={frame}
+              onSeek={seek}
               onChange={update}
               onEdit={edit}
               readOnly={readOnly}
@@ -637,7 +657,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               frame={frame}
               author={author}
               readOnly={readOnly}
-              onChange={changeEpisode}
+              onChange={changeVersions}
               onSeek={seek}
               onReview={(review, target) => {
                 const at = reviewFrame(review, target, episode)
@@ -654,11 +674,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             {() => (
               <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
                 <div className="film-settings">
-                  <label>
+                  <label data-tip={protectedPicture && '先解除镜头保护'}>
                     分辨率
                     <select
                       aria-label="分辨率"
-                      disabled={readOnly}
+                      disabled={readOnly || !!protectedPicture}
                       value={cut.width + 'x' + cut.height}
                       onChange={(e) => {
                         const [width, height] = e.target.value.split('x').map(Number)
@@ -672,12 +692,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                       ))}
                     </select>
                   </label>
-                  <label>
+                  <label data-tip={protectedPicture && '先解除镜头保护'}>
                     帧率
                     <select
                       aria-label="帧率"
                       value={cut.fps}
-                      disabled={readOnly || cut.locked.length > 0}
+                      disabled={readOnly || cut.locked.length > 0 || !!protectedPicture}
                       onChange={(e) => {
                         try {
                           update(changeRate(cut, Number(e.target.value)))
@@ -757,6 +777,18 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           frame={frame}
           {...(selected ? { selected } : {})}
           onSelect={jump}
+          onDropSource={(file, at, destination) => {
+            setDropTarget(undefined)
+            const material = film.materials.find((m) => equal(m.source, file))
+            if (!material) {
+              toast('请先将素材加入当前项目')
+              return
+            }
+            if (destination.kind === 'picture') place(material.source, at, { kind: 'insert' })
+            else if (destination.kind === 'overlay') place(material.source, at, { kind: 'overlay', lane: destination.lane })
+            else
+              place(material.source, at, { kind: 'audio', lane: destination.lane, ...(destination.track && { track: destination.track }) })
+          }}
           onSeek={seek}
           onEdit={edit}
           onChange={update}

@@ -1,0 +1,146 @@
+.film-chapter-strip,
+.film-findings {
+  position: relative;
+  flex: none;
+  height: 24px;
+  border-bottom: 1px solid var(--ui-hair);
+  font-variant-numeric: tabular-nums;
+}
+.film-chapter-head,
+.film-findings > b {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: block;
+  box-sizing: border-box;
+  width: var(--film-gutter);
+  padding-left: 26px;
+  background: var(--ui-pane);
+  color: var(--ui-dim);
+  font-weight: 500;
+  line-height: 23px;
+}
+.film-chapter-head {
+  display: flex;
+  align-items: center;
+  padding-right: 5px;
+}
+.film-chapter-head b {
+  margin-right: auto;
+  font-weight: 500;
+}
+.film-chapter-head button {
+  width: 24px;
+  border-radius: 4px;
+  font: 17px/21px system-ui;
+}
+.film-chapter-head button:disabled {
+  color: var(--ui-quiet);
+}
+.film-chapter,
+.film-marker {
+  position: absolute;
+  inset-block: 1px;
+  color: var(--sr-t2);
+}
+.film-chapter {
+  padding-right: 1px;
+  box-sizing: border-box;
+}
+.film-chapter button,
+.film-marker button,
+.film-chapter .icon-menu,
+.film-marker .icon-menu {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+.film-chapter button,
+.film-marker button {
+  padding: 0 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: inherit;
+}
+.film-chapter button {
+  background: var(--ui-pane);
+  box-shadow: inset 2px 0 var(--ui-dim);
+}
+.film-marker button {
+  padding: 0;
+  text-align: center;
+}
+.film-marker > button::before {
+  content: '';
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin-left: 2px;
+  transform: rotate(45deg);
+  border-radius: 2px;
+  background: currentColor;
+}
+.film-marker > i {
+  position: absolute;
+  bottom: 1px;
+  height: 2px;
+  background: currentColor;
+  pointer-events: none;
+}
+.film-chapter[data-selected],
+.film-marker[data-selected] {
+  color: var(--pia-sun);
+}
+.film-chapter-strip button:enabled:is(:hover, :focus-visible, [aria-expanded='true']),
+.film-chapter-strip [data-selected] button {
+  background: var(--film-selected);
+  box-shadow: inset 2px 0 currentColor;
+}
+.film-chapter-strip button:focus-visible {
+  outline: 2px solid var(--pia-sun);
+  outline-offset: -2px;
+}
+.film-finding {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+}
+.film-finding > .icon-menu {
+  display: block;
+}
+.film-finding button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 23px;
+  padding: 0;
+  color: var(--pia-sun);
+  border-radius: 4px;
+  font-size: 11px;
+}
+.film-finding button::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 2px 0;
+  width: 2px;
+  background: currentColor;
+}
+.film-finding > button::after {
+  content: '';
+  position: absolute;
+  inset: 4px auto auto 2px;
+  border: 5px solid transparent;
+  border-left: 10px solid currentColor;
+}
+.film-finding button:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--film-selected);
+}
+.film-finding-menu .menu-action-name {
+  max-width: min(290px, 75vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}

@@ -145,7 +145,7 @@ export async function filmEdits(t: Trial) {
     isDeepStrictEqual(saved.episode.story, edited.episode.story) && isDeepStrictEqual(clips, edited.cut.clips),
   )
   const editor = page.getByRole('main', { name: '剪辑' })
-  const words = editor.getByRole('textbox', { name: '字幕文字' })
+  const words = editor.getByRole('textbox', { name: '字幕文字', exact: true })
   await expect(editor.locator('.film-caption.selected')).toContainText(caption)
   await expect(words).toHaveValue(caption)
   const preview = editor.locator('.film-monitor-captions p')

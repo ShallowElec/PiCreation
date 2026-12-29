@@ -1,22 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SyntheticEvent } from 'react'
-import type { EditAction } from '@picreation/kernel/shared/editCut'
+import { changedLock, lockText, type EditAction } from '@picreation/kernel/shared/editCut'
+import { styleCut, type StyleOp } from '@picreation/kernel/shared/editEffects'
+import { neutralGrade, type Grade, type Master } from '@picreation/kernel/shared/finish'
+import { moveItems } from '@picreation/kernel/shared/montage'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import type { Version } from '@picreation/kernel/shared/shots'
 import {
   detached,
-  CAPTION_HEIGHT,
   firstTransition,
   laidOut,
   playedCut,
   shortBy,
   sourceEnd,
   unplayed,
+  type Caption,
   type Cut,
   type DrawnSound,
   type FilmClip,
   type FilmSource,
+  type Overlay,
   type PlayedCaption,
+  type PlayedClip,
   type SoundClip,
   tied,
   type Track,
@@ -27,6 +32,7 @@ import {
   fadeProblem,
   lengthFrom,
   lengthTo,
+  patched,
   reviewCaption,
   selectedTimelineItem,
   soundName,
@@ -47,7 +53,12 @@ import {
 import { wordsOf } from '../../shared/failure'
 import { SidePanel } from '../chrome/SidePanel'
 import { Said } from '../said'
+import { EffectFields } from './EffectFields'
 import { CaptionFigures } from './ImportCaptions'
+import { Field, LaneField, NumberField } from './InspectorFields'
+import { MotionFields } from './MotionFields'
+import { RetimeFields } from './RetimeFields'
+import { TextFields } from './TextFields'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -55,6 +66,12 @@ export interface InspectorProps {
   selected: string
   /** Bring a followed caption's words into the visible part of a short inspector, without taking the keyboard. */
   showWords?: boolean
+  selectedIds?: readonly string[]
+  range?: { start: number; end: number }
+  frame?: number
+  onSeek?(frame: number): void
+  onTrackMask?(id: string, index: number): void
+  onMatchCut?(id: string): void
   onChange(cut: Cut): void
   onEdit(action: EditAction): void
   readOnly: boolean
@@ -77,88 +94,7 @@ const soundTrackName: Record<SoundClip['track'], string> = { dialogue: '对白',
 const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} 秒`
 const range = (start: number, frames: number, fps: number) => `${seconds(start, fps)}–${seconds(start + frames, fps)}`
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <label className="film-inspector-field">
-      <span>{label}</span>
-      {children}
-      {hint && <small>{hint}</small>}
-    </label>
-  )
-}
-
-/**
- * A number. What is typed counts on Enter or on leaving the field, so that 96 over 120 is one edit and not also one to 9;
- * a step of the arrows counts at once. Escape puts the value back. With `why` it is greyed and says that, which `disabled`
- * would keep from the pointer and the keyboard.
- */
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  disabled,
-  why,
-  unit,
-  onValue,
-}: {
-  label: string
-  value: number
-  min?: number
-  max?: number
-  step?: number
-  disabled: boolean
-  why?: string | undefined
-  unit?: string
-  onValue(value: number): void
-}) {
-  const [typed, setTyped] = useState<string>()
-  const input = useRef<HTMLInputElement>(null)
-  const latest = useRef<(text: string) => void>(undefined)
-  latest.current = (text) => {
-    setTyped(undefined)
-    if (text.trim() && Number(text) !== value) onValue(Number(text))
-  }
-  // The browser's own `change` comes at just those times; React's `onChange` is its `input`, which comes with every digit.
-  // A field that goes away, as when another clip is selected, is left as well: that is told here before it is taken from the
-  // page, where Chromium would send a `change` too.
-  useLayoutEffect(() => {
-    const field = input.current!
-    const send = () => latest.current?.(field.value)
-    field.addEventListener('change', send)
-    return () => {
-      field.removeEventListener('change', send)
-      send()
-    }
-  }, [])
-  return (
-    <Field label={label} hint={unit}>
-      <input
-        ref={input}
-        type="number"
-        aria-label={label}
-        value={typed ?? value}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        readOnly={!!why}
-        aria-disabled={why ? 'true' : undefined}
-        aria-description={why}
-        data-tip={why}
-        onChange={(event) => setTyped(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || typed === undefined) return
-          event.stopPropagation()
-          setTyped(undefined)
-        }}
-      />
-    </Field>
-  )
-}
-
-const KIND = { clip: '画面', sound: '声音', caption: '字幕' } as const
+const KIND = { clip: '画面', overlay: '叠加画面', sound: '声音', caption: '字幕', title: '标题' } as const
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -185,6 +121,98 @@ function ActionRow({ children }: { children: ReactNode }) {
   return <div className="film-inspector-actions">{children}</div>
 }
 
+function GradeFields({
+  grade,
+  disabled,
+  change,
+  fail,
+}: {
+  grade: Grade | undefined
+  disabled: boolean
+  change(grade?: Grade): void
+  fail(message: string): void
+}) {
+  const values = grade ?? neutralGrade
+  const field = (key: keyof Grade, label: string, min: number, max: number) => {
+    const ev = key === 'exposure'
+    const factor = ev ? 1 : 100
+    return (
+      <NumberField
+        label={label}
+        unit={ev ? 'EV' : '%'}
+        value={Number((values[key] * factor).toFixed(2))}
+        min={min}
+        max={max}
+        step={ev ? 0.05 : 1}
+        disabled={disabled}
+        onValue={(value) =>
+          value >= min && value <= max ? change({ ...values, [key]: value / factor }) : fail(`${label}范围为 ${min} 到 ${max}`)
+        }
+      />
+    )
+  }
+  return (
+    <Section title="调色">
+      <div className="film-inspector-grid film-text-grid">
+        {field('exposure', '曝光', -2, 2)}
+        {field('contrast', '对比度', 0, 200)}
+        {field('temperature', '冷暖', -100, 100)}
+        {field('saturation', '饱和度', 0, 200)}
+      </div>
+      <ActionRow>
+        <button type="button" disabled={disabled || !grade} onClick={() => change()}>
+          重置调色
+        </button>
+      </ActionRow>
+    </Section>
+  )
+}
+
+function MasterFields({
+  master,
+  disabled,
+  change,
+  fail,
+}: {
+  master: Master | undefined
+  disabled: boolean
+  change(master?: Master): void
+  fail(message: string): void
+}) {
+  const values = master ?? { gain: 1, enhance: false, denoise: false }
+  const toggle = (key: 'denoise' | 'enhance', label: string) => (
+    <button type="button" disabled={disabled} aria-pressed={values[key]} onClick={() => change({ ...values, [key]: !values[key] })}>
+      {label}
+    </button>
+  )
+  return (
+    <Section title="智能混音">
+      <NumberField
+        label="增益"
+        unit="倍"
+        value={Number(values.gain.toFixed(3))}
+        min={0}
+        max={8}
+        step={0.05}
+        disabled={disabled}
+        onValue={(gain) => (gain >= 0 && gain <= 8 ? change({ ...values, gain }) : fail('增益范围为 0 到 8'))}
+      />
+      <ActionRow>
+        {toggle('denoise', '降噪')}
+        {toggle('enhance', '人声增强')}
+        {master?.duck?.length ? (
+          <button type="button" disabled={disabled} onClick={() => change(patched(master, { duck: undefined }))}>
+            关闭对白避让
+          </button>
+        ) : null}
+        <button type="button" disabled={disabled || !master} onClick={() => change()} data-tip="保留音量和手动关键帧">
+          关闭智能混音
+        </button>
+      </ActionRow>
+    </Section>
+  )
+}
+
 /** What goes for every caption of `cut`. */
 export function AllCaptions({
   cut,
@@ -199,31 +227,7 @@ export function AllCaptions({
 }) {
   return (
     <Section title="全部字幕">
-      <div className="film-inspector-grid">
-        <NumberField
-          label="字幕大小"
-          unit="%"
-          value={cut.captionSize ?? 4.4}
-          min={1}
-          max={12}
-          step={0.1}
-          disabled={disabled}
-          onValue={(captionSize) =>
-            captionSize < 1 || captionSize > 12 ? fail('字幕大小范围为 1 到 12') : change({ ...cut, captionSize })
-          }
-        />
-        <NumberField
-          label="字幕高度"
-          unit="%"
-          value={cut.captionHeight ?? CAPTION_HEIGHT}
-          min={0}
-          max={90}
-          disabled={disabled}
-          onValue={(captionHeight) =>
-            captionHeight < 0 || captionHeight > 90 ? fail('字幕高度范围为 0 到 90') : change({ ...cut, captionHeight })
-          }
-        />
-      </div>
+      <TextFields cut={cut} disabled={disabled} change={change} fail={fail} />
     </Section>
   )
 }
@@ -232,6 +236,12 @@ export function Inspector({
   cut,
   selected,
   showWords,
+  selectedIds,
+  range: selectionRange,
+  frame,
+  onSeek,
+  onTrackMask,
+  onMatchCut,
   onChange,
   onEdit,
   readOnly,
@@ -300,18 +310,40 @@ export function Inspector({
   const applyChange = (next: Cut, tracks: readonly Track[]) => {
     if (locked(...tracks)) return fail(readOnly ? '仅查看，不能编辑' : '轨道已锁定')
     try {
+      const blocked = changedLock(cut, next)
+      if (blocked) return fail(lockText(blocked))
       onChange(next)
       setError('')
     } catch (reason) {
       setProblem(wordsOf(reason, '无法编辑片段，请重试'))
     }
   }
-  const updateClip = (clip: FilmClip, patch: Partial<FilmClip>) => applyChange(withClipProperties(cut, clip.id, patch), clipTracks)
+  const style = (op: StyleOp) => {
+    if (readOnly) return
+    try {
+      onChange(styleCut(cut, op))
+      setError('')
+    } catch (reason) {
+      setProblem(wordsOf(reason, '无法应用效果，请检查片段和参数'))
+    }
+  }
+  const updateClip = (clip: FilmClip, patch: Partial<FilmClip> & { lane?: number }) =>
+    applyChange(withClipProperties(cut, clip.id, patch), clipTracks)
+  const moveOverlay = (clip: Overlay, start: number) => {
+    if (!Number.isInteger(start) || start < 0) return fail('时间线入必须是非负帧')
+    try {
+      applyChange(moveItems(cut, [clip.id], start - clip.start), clipTracks)
+    } catch (reason) {
+      setProblem(wordsOf(reason, '无法移动叠加画面'))
+    }
+  }
   const updateSound = (sound: DrawnSound, patch: Partial<SoundClip>, extraTracks: Track[] = []) => {
     const problem = fadeProblem(sound.frames, patch)
     if (problem) return fail(problem)
     applyChange(withSoundProperties(cut, sound.id, patch), [...soundTracks(sound), ...extraTracks])
   }
+  const updateCaption = (caption: PlayedCaption, patch: Partial<Caption>) =>
+    applyChange({ ...cut, captions: cut.captions.map((item) => (item.id === caption.id ? patched(item, patch) : item)) }, captionTracks)
   const writeCaption = (caption: PlayedCaption, text: string) =>
     applyEdit({ type: 'writeCaption', caption: caption.id, text }, captionTracks)
   const importSoundCaptions = async (sound: DrawnSound, event: ChangeEvent<HTMLInputElement>) => {
@@ -364,18 +396,41 @@ export function Inspector({
       }
     }
   }
-  const renderClip = (clip: FilmClip) => {
-    const unavailable = locked(...clipTracks)
+  const renderClip = (clip: PlayedClip | Overlay, raw: FilmClip) => {
+    const overlay = 'lane' in clip
+    const trackLocked = locked(...clipTracks)
+    const unavailable = trackLocked || !!raw.protected
     const rangeless = unavailable || clip.source?.kind !== 'video'
+    const { reverse, freeze, curve } = clip.retime ?? {}
+    const trimmedByTime = !!(reverse || curve)
     const sourceOut = Math.floor(sourceEnd(clip) + 1e-6)
     const version = versions.findIndex(({ source }) => source.asset === clip.source?.asset)
     const inUse = versions.findIndex(({ inUse }) => inUse)
     const short = shortBy(clip, cut.fps)
     const lost = cutOff.get(clip.id) ?? 0
-    const before = beforeClip(cut, clip.id)
-    const transition = clip.transitionFrames ? clip.transition : 'cut'
+    const before = overlay ? undefined : beforeClip(cut, clip.id)
+    const silent =
+      !overlay && detached(cut).has(clip.id)
+        ? detached({ sounds: [...laidOut(cut).sounds.values()].map(({ item }) => item) }).has(clip.id)
+          ? '声音在自己的轨道上，在那里调音量'
+          : '原声已被剪掉，点「分离音频」恢复'
+        : undefined
+    const transition = clip.transitionFrames || clip.transition === 'match' ? clip.transition : 'cut'
+    const timed = transition !== 'cut' && transition !== 'match'
+    const canMatch =
+      onMatchCut &&
+      !overlay &&
+      !clip.excluded &&
+      !rangeless &&
+      !trimmedByTime &&
+      !freeze &&
+      before?.source &&
+      before.source.kind !== 'audio'
+    const setTransition = (transition: FilmClip['transition'], transitionFrames: number) =>
+      style({ action: 'set', ids: [clip.id], transition, transitionFrames })
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
+      if (freeze) return applyEdit({ type: 'slip', clip: clip.id, frames: value - clip.inFrame }, clipTracks)
       applyEdit({ type: 'trimStart', clip: clip.id, frames: lengthFrom(clip, value, cut.fps) }, clipTracks)
     }
     const setSourceEnd = (value: number) => {
@@ -385,18 +440,74 @@ export function Inspector({
     return (
       <>
         <section className="film-inspector-section">
-          <Source kind="clip" name={clip.name}>
-            {clip.shotId && onShot && (
+          <Source kind={overlay ? 'overlay' : 'clip'} name={clip.name}>
+            {overlay && <span className="film-inspector-timing">{range(clip.start, clip.frames, cut.fps)}</span>}
+            {!overlay && clip.shotId && onShot && (
               <button type="button" className="film-inspector-link" onClick={() => onShot(clip.shotId!)}>
                 回到分镜
               </button>
             )}
           </Source>
           {clip.excluded && <p className="film-inspector-note">已从成片排除</p>}
+          <ActionRow>
+            <button
+              type="button"
+              disabled={trackLocked || (!raw.protected && !raw.source)}
+              onClick={() => updateClip(clip, raw.protected ? { protected: undefined } : { follows: undefined, protected: true })}
+            >
+              {raw.protected ? '解除保护' : '保护镜头'}
+            </button>
+          </ActionRow>
+          <p className="film-inspector-note">
+            {raw.protected
+              ? '镜头已保护，不能移动或修改。解除后仍保留当前版本。'
+              : !raw.source
+                ? '有画面素材后才能保护镜头。'
+                : '保护会固定当前版本，并禁止移动和修改。'}
+          </p>
         </section>
+        <EffectFields
+          cut={cut}
+          clip={clip}
+          selectedIds={selectedIds}
+          range={selectionRange}
+          frame={frame}
+          onSeek={onSeek}
+          onTrackMask={onTrackMask}
+          disabled={unavailable}
+          styleCut={style}
+          fail={fail}
+        />
         <Section title={`素材 · 帧 · ${cut.fps} fps`}>
-          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={rangeless} onValue={setSourceIn} />
-          <NumberField label="源出" unit="帧" value={sourceOut} min={clip.inFrame + 1} disabled={rangeless} onValue={setSourceEnd} />
+          {overlay && (
+            <>
+              <NumberField
+                label="时间线入"
+                unit="帧"
+                value={clip.start}
+                min={0}
+                disabled={unavailable}
+                onValue={(start) => moveOverlay(clip, start)}
+              />
+              <LaneField
+                label="叠加轨"
+                lane={clip.lane}
+                min={1}
+                disabled={unavailable}
+                change={(lane) => updateClip(clip, { lane })}
+                fail={fail}
+              />
+            </>
+          )}
+          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={rangeless || trimmedByTime} onValue={setSourceIn} />
+          <NumberField
+            label="源出"
+            unit="帧"
+            value={sourceOut}
+            min={clip.inFrame + 1}
+            disabled={rangeless || !!reverse || !!freeze}
+            onValue={setSourceEnd}
+          />
           <NumberField
             label="时长"
             unit="帧"
@@ -406,14 +517,25 @@ export function Inspector({
             onValue={(frames) => applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)}
           />
           <NumberField
-            label="速度"
+            label={curve || freeze ? '恒定速度' : '速度'}
             value={clip.speed}
             min={0.1}
             max={8}
             step={0.1}
-            disabled={rangeless}
+            disabled={rangeless || !!curve || !!freeze}
             onValue={(speed) => applyEdit({ type: 'setSpeed', clip: clip.id, speed }, clipTracks)}
           />
+          {clip.source?.kind === 'video' && (
+            <RetimeFields
+              item={raw}
+              start={clip.start}
+              frame={frame}
+              onSeek={onSeek}
+              disabled={unavailable}
+              change={(retime) => style({ action: 'set', ids: [raw.id], retime: retime ?? null })}
+              fail={fail}
+            />
+          )}
           {short > 0 && (
             <>
               <p className="film-inspector-warning" role="status">
@@ -443,6 +565,23 @@ export function Inspector({
             </>
           )}
         </Section>
+        <Section title={clip.source?.kind === 'image' ? '自动运镜与关键帧' : '变换与关键帧'}>
+          <MotionFields
+            item={raw}
+            start={clip.start}
+            visible={clip}
+            frame={frame}
+            onSeek={onSeek}
+            disabled={unavailable}
+            silent={silent}
+            change={(patch) => updateClip(clip, patch)}
+            fail={fail}
+          />
+        </Section>
+        <GradeFields grade={raw.grade} disabled={unavailable} change={(grade) => updateClip(clip, { grade })} fail={fail} />
+        {!silent && (clip.source?.kind === 'video' || raw.master) && (
+          <MasterFields master={raw.master} disabled={unavailable} change={(master) => updateClip(clip, { master })} fail={fail} />
+        )}
         <Section title="画面调整">
           <Field label="适配">
             <select
@@ -490,36 +629,6 @@ export function Inspector({
               </div>
             </>
           )}
-          <div className="film-inspector-grid">
-            <NumberField
-              label="音量"
-              value={clip.volume}
-              min={0}
-              max={4}
-              step={0.05}
-              disabled={unavailable}
-              why={
-                !detached(cut).has(clip.id)
-                  ? undefined
-                  : detached({ sounds: [...laidOut(cut).sounds.values()].map(({ item }) => item) }).has(clip.id)
-                    ? '声音在自己的轨道上，在那里调音量'
-                    : '原声已被剪掉，点「分离音频」恢复'
-              }
-              onValue={(volume) => (volume < 0 || volume > 4 ? fail('音量范围为 0 到 4') : updateClip(clip, { volume }))}
-            />
-            <NumberField
-              label="转场帧"
-              unit="帧"
-              value={transition === 'cut' ? 0 : clip.transitionFrames}
-              min={0}
-              disabled={unavailable || transition === 'cut'}
-              onValue={(transitionFrames) =>
-                Number.isInteger(transitionFrames) && transitionFrames >= 0
-                  ? updateClip(clip, { transitionFrames, ...(!transitionFrames && { transition: 'cut' }) })
-                  : fail('转场帧必须是非负整数')
-              }
-            />
-          </div>
           <Field label="转场">
             <select
               aria-label="转场"
@@ -527,7 +636,12 @@ export function Inspector({
               disabled={unavailable}
               onChange={(event) => {
                 const next = event.currentTarget.value as FilmClip['transition']
-                updateClip(clip, transitionTo(clip, before, cut.fps, next))
+                if (next === 'match') {
+                  if (canMatch) onMatchCut(clip.id)
+                  return
+                }
+                const value = transitionTo(clip, before, cut.fps, next)
+                setTransition(value.transition, value.transitionFrames)
               }}
             >
               <option value="cut">切</option>
@@ -535,13 +649,50 @@ export function Inspector({
                 淡入淡出
               </option>
               {/* The first picture has none before it to dissolve from. */}
-              <option value="dissolve" disabled={!before}>
-                叠化
-              </option>
+              {Object.entries({
+                dissolve: '叠化',
+                push: '左推',
+                pull: '右拉',
+                wipe: '擦除',
+                zoom: '缩放',
+                blur: '模糊',
+                flash: '闪白',
+              }).map(([value, label]) => (
+                <option key={value} value={value} disabled={!overlay && !before}>
+                  {label}
+                </option>
+              ))}
+              {((!overlay && onMatchCut) || transition === 'match') && (
+                <option value="match" disabled={!canMatch}>
+                  匹配切换
+                </option>
+              )}
             </select>
           </Field>
+          <NumberField
+            label="转场帧"
+            unit="帧"
+            value={timed ? clip.transitionFrames : 0}
+            min={0}
+            disabled={unavailable || !timed}
+            onValue={(transitionFrames) =>
+              Number.isInteger(transitionFrames) && transitionFrames >= 0
+                ? setTransition(transitionFrames ? transition : 'cut', transitionFrames)
+                : fail('转场帧必须是非负整数')
+            }
+          />
+          {transition === 'match' && (
+            <p className="film-inspector-note">
+              匹配入点后直接切换
+              {canMatch && (
+                <button type="button" className="film-inspector-link" onClick={() => onMatchCut(clip.id)}>
+                  重新匹配
+                </button>
+              )}
+            </p>
+          )}
         </Section>
-        {versions.length > 0 && (
+        {!overlay && versions.length > 0 && (
           <Section title="版本">
             <Field label={clip.follows ? '跟随镜头' : '锁定版本'}>
               <select
@@ -568,7 +719,7 @@ export function Inspector({
         )}
         <Section title="编辑">
           <ActionRow>
-            {clip.source?.kind === 'video' && onDetachAudio && (
+            {!overlay && clip.source?.kind === 'video' && onDetachAudio && (
               <button
                 type="button"
                 disabled={unavailable || detaching}
@@ -586,48 +737,60 @@ export function Inspector({
                 {detaching ? '分离中' : '分离音频'}
               </button>
             )}
-            <button
-              type="button"
-              disabled={unavailable || Boolean(clip.excluded)}
-              onClick={() => applyEdit({ type: 'roll', left: clip.id, frames: -1 }, clipTracks)}
-            >
-              滚动 −1
-            </button>
-            <button
-              type="button"
-              disabled={unavailable || Boolean(clip.excluded)}
-              onClick={() => applyEdit({ type: 'roll', left: clip.id, frames: 1 }, clipTracks)}
-            >
-              滚动 +1
-            </button>
-            <button
-              type="button"
-              disabled={unavailable || Boolean(clip.excluded)}
-              onClick={() => applyEdit({ type: 'slip', clip: clip.id, frames: -1 }, clipTracks)}
-            >
-              滑移 −1
-            </button>
-            <button
-              type="button"
-              disabled={unavailable || Boolean(clip.excluded)}
-              onClick={() => applyEdit({ type: 'slip', clip: clip.id, frames: 1 }, clipTracks)}
-            >
-              滑移 +1
-            </button>
-            <button
-              type="button"
-              disabled={unavailable || Boolean(clip.excluded)}
-              onClick={() => applyEdit({ type: 'slide', clip: clip.id, frames: -1 }, clipTracks)}
-            >
-              滑动 −1
-            </button>
-            <button
-              type="button"
-              disabled={unavailable || Boolean(clip.excluded)}
-              onClick={() => applyEdit({ type: 'slide', clip: clip.id, frames: 1 }, clipTracks)}
-            >
-              滑动 +1
-            </button>
+            {!overlay && (
+              <>
+                <button
+                  type="button"
+                  disabled={unavailable || Boolean(clip.excluded)}
+                  onClick={() => applyEdit({ type: 'roll', left: clip.id, frames: -1 }, clipTracks)}
+                >
+                  滚动 −1
+                </button>
+                <button
+                  type="button"
+                  disabled={unavailable || Boolean(clip.excluded)}
+                  onClick={() => applyEdit({ type: 'roll', left: clip.id, frames: 1 }, clipTracks)}
+                >
+                  滚动 +1
+                </button>
+              </>
+            )}
+            {(!overlay || clip.source.kind === 'video') && (
+              <>
+                <button
+                  type="button"
+                  disabled={unavailable || Boolean(clip.excluded)}
+                  onClick={() => applyEdit({ type: 'slip', clip: clip.id, frames: -1 }, clipTracks)}
+                >
+                  滑移 −1
+                </button>
+                <button
+                  type="button"
+                  disabled={unavailable || Boolean(clip.excluded)}
+                  onClick={() => applyEdit({ type: 'slip', clip: clip.id, frames: 1 }, clipTracks)}
+                >
+                  滑移 +1
+                </button>
+              </>
+            )}
+            {!overlay && (
+              <>
+                <button
+                  type="button"
+                  disabled={unavailable || Boolean(clip.excluded)}
+                  onClick={() => applyEdit({ type: 'slide', clip: clip.id, frames: -1 }, clipTracks)}
+                >
+                  滑动 −1
+                </button>
+                <button
+                  type="button"
+                  disabled={unavailable || Boolean(clip.excluded)}
+                  onClick={() => applyEdit({ type: 'slide', clip: clip.id, frames: 1 }, clipTracks)}
+                >
+                  滑动 +1
+                </button>
+              </>
+            )}
           </ActionRow>
           <ActionRow>
             <button
@@ -651,8 +814,8 @@ export function Inspector({
     )
   }
 
-  const renderSound = (sound: DrawnSound) => {
-    const linkedTo = tied(cut.sounds.find((item) => item.id === sound.id)!.start)?.[0] ?? ''
+  const renderSound = (sound: DrawnSound, raw: SoundClip, start: number) => {
+    const linkedTo = tied(raw.start)?.[0] ?? ''
     const captionLinks = cut.captions.filter((caption) => caption.soundId === sound.id)
     const unavailable = locked(...soundTracks(sound))
     const transcriptTracks = [...soundTracks(sound), ...(captionLinks.length ? captionTracks : [])]
@@ -768,7 +931,7 @@ export function Inspector({
             unit="帧"
             value={Math.floor(sourceEnd(sound) + 1e-6)}
             min={sound.inFrame + 1}
-            disabled={unavailable}
+            disabled={unavailable || !sound.source || !!sound.retime?.reverse || !!sound.retime?.freeze}
             onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: lengthTo(sound, end, cut.fps) }, soundTracks(sound))}
           />
           <NumberField
@@ -779,7 +942,33 @@ export function Inspector({
             disabled={unavailable}
             onValue={(frames) => applyEdit({ type: 'trimSound', sound: sound.id, frames }, soundTracks(sound))}
           />
+          {raw.source && (
+            <RetimeFields
+              item={raw}
+              start={start}
+              frame={frame}
+              onSeek={onSeek}
+              disabled={unavailable}
+              change={(retime) => style({ action: 'set', ids: [raw.id], retime: retime ?? null })}
+              fail={fail}
+            />
+          )}
         </Section>
+        <Section title="音量与关键帧">
+          <MotionFields
+            item={raw}
+            start={start}
+            visible={sound}
+            frame={frame}
+            onSeek={onSeek}
+            disabled={unavailable}
+            change={(patch) => updateSound(sound, patch)}
+            fail={fail}
+          />
+        </Section>
+        {(sound.source || raw.master) && (
+          <MasterFields master={raw.master} disabled={unavailable} change={(master) => updateSound(sound, { master })} fail={fail} />
+        )}
         <Section title="混音">
           <div className="film-inspector-grid">
             <NumberField
@@ -801,15 +990,6 @@ export function Inspector({
               onValue={(fadeOut) => updateSound(sound, { fadeOut })}
             />
           </div>
-          <NumberField
-            label="音量"
-            value={sound.volume}
-            min={0}
-            max={4}
-            step={0.05}
-            disabled={unavailable}
-            onValue={(volume) => (volume >= 0 && volume <= 4 ? updateSound(sound, { volume }) : fail('音量范围为 0 到 4'))}
-          />
           <Field label="轨道">
             <select
               aria-label="轨道"
@@ -817,7 +997,9 @@ export function Inspector({
               disabled={unavailable}
               onChange={(event) => setTrack(event.currentTarget.value as SoundClip['track'])}
             >
-              <option value="dialogue">对白</option>
+              <option value="dialogue" disabled={cut.locked.includes('dialogue')}>
+                对白
+              </option>
               <option value="ambience" disabled={cut.locked.includes('ambience')}>
                 环境
               </option>
@@ -829,6 +1011,13 @@ export function Inspector({
               </option>
             </select>
           </Field>
+          <LaneField
+            label="音轨编号"
+            lane={sound.lane}
+            disabled={unavailable}
+            change={(lane) => updateSound(sound, { lane: lane || undefined })}
+            fail={fail}
+          />
           <Field label="关联画面">
             <select
               aria-label="关联画面"
@@ -972,11 +1161,21 @@ export function Inspector({
     return (
       <>
         <section className="film-inspector-section">
-          <Source kind="caption" name={caption.soundId ? '关联对白' : '独立字幕'}>
+          <Source
+            kind={caption.lane ? 'title' : 'caption'}
+            name={caption.lane ? `文字轨 ${caption.lane}` : caption.soundId ? '关联对白' : '独立字幕'}
+          >
             <span className="film-inspector-timing">时间线 {range(caption.start, caption.frames, cut.fps)}</span>
           </Source>
         </section>
         <Section title={`时间 · 帧 · ${cut.fps} fps`}>
+          <LaneField
+            label="文字轨"
+            lane={caption.lane}
+            disabled={unavailable}
+            change={(lane) => updateCaption(caption, { lane: lane || undefined })}
+            fail={fail}
+          />
           <NumberField
             label="开始"
             unit="帧"
@@ -997,7 +1196,8 @@ export function Inspector({
         <Section title="文字">
           <textarea
             ref={words}
-            aria-label="字幕文字"
+            aria-label={caption.lane ? '标题文字' : '字幕文字'}
+            autoFocus={!showWords && !unavailable && !caption.text}
             value={caption.text}
             readOnly={unavailable}
             onChange={(event) => writeCaption(caption, event.currentTarget.value)}
@@ -1006,7 +1206,7 @@ export function Inspector({
           />
           <ActionRow>
             <button type="button" disabled={unavailable} onClick={split}>
-              拆分字幕
+              {caption.lane ? '拆分标题' : '拆分字幕'}
             </button>
             <label className="film-inspector-check">
               <input
@@ -1031,16 +1231,31 @@ export function Inspector({
             </button>
           </ActionRow>
         </Section>
-        <AllCaptions cut={cut} disabled={unavailable} change={(next) => applyChange(next, captionTracks)} fail={fail} />
+        <Section title={caption.lane ? '标题样式' : '当前字幕样式'}>
+          <TextFields cut={cut} caption={caption} disabled={unavailable} change={(next) => applyChange(next, captionTracks)} fail={fail} />
+        </Section>
+        {!caption.lane && <AllCaptions cut={cut} disabled={unavailable} change={(next) => applyChange(next, captionTracks)} fail={fail} />}
       </>
     )
   }
 
   return (
-    <SidePanel label="检视器" name={selectedItem ? KIND[selectedItem.kind] : '检视器'} close={onClose}>
-      <div className="film-inspector" key={selected}>
-        {selectedItem?.kind === 'clip' && renderClip(selectedItem.item)}
-        {selectedItem?.kind === 'sound' && renderSound(selectedItem.item)}
+    <SidePanel
+      label="检视器"
+      name={
+        selectedItem?.kind === 'caption' && selectedItem.item.lane
+          ? KIND.title
+          : selectedItem?.kind === 'clip' && 'lane' in selectedItem.item
+            ? KIND.overlay
+            : selectedItem
+              ? KIND[selectedItem.kind]
+              : '检视器'
+      }
+      close={onClose}
+    >
+      <div className="film-inspector" key={`${cut.id}:${selected}`}>
+        {selectedItem?.kind === 'clip' && renderClip(selectedItem.item, selectedItem.raw)}
+        {selectedItem?.kind === 'sound' && renderSound(selectedItem.item, selectedItem.raw, selectedItem.start)}
         {selectedItem?.kind === 'caption' && renderCaption(selectedItem.item)}
         {!selectedItem && <p className="film-inspector-note">未找到片段</p>}
         {error && (
