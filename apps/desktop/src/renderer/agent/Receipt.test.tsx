@@ -95,17 +95,18 @@ async function ended(
     } as never,
     ...on,
   })
-  const view = mount(
+  const scene = (open: boolean) => (
     <ProgressClock store={store}>
       <AgentsFrame store={store}>
         <AgentsSlot />
       </AgentsFrame>
-      <PromptLine store={store} open={false} close={() => undefined} field={{ current: null }} />
-    </ProgressClock>,
+      <PromptLine store={store} open={open} close={() => undefined} field={{ current: null }} />
+    </ProgressClock>
   )
+  const view = mount(scene(false))
   Object.assign(document, { hasFocus: () => true })
   await view.settle(() => hear({ entry: over }))
-  return { ...view, store, isOpen: () => view.text().includes('每一步') }
+  return { ...view, store, isOpen: () => view.text().includes('每一步'), openPrompt: () => view.show(scene(true)) }
 }
 const picture = entry('run', {
   kind: 'run',
@@ -162,6 +163,59 @@ it.each<[string, string[], Partial<ActivityView>]>([
   expect(view.said().filter((name) => name.startsWith('任务结果'))).toHaveLength(1)
   await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
   expect(view.said().filter((name) => name.startsWith('任务结果'))).toEqual(marks)
+})
+
+async function expired(end: Partial<ActivityView>, receipt: Partial<Receipt>) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const view = await ended([], end, {}, { outcome: 'done', ...receipt })
+  await view.settle(() => void vi.advanceTimersByTime(MARK_MS + 1))
+  expect(marks(view)).toEqual([])
+  const agent = view.store.state.agent!
+  await view.settle(() =>
+    view.store.set({
+      agent: {
+        ...agent,
+        providers: [{ id: 'p', name: 'P', auth: ['api_key'], billing: 'metered', loggedIn: 'api_key', models: [], latest: null }],
+      },
+    }),
+  )
+  view.openPrompt()
+  return view
+}
+
+it('reopens an expired private reply from the latest turn and from its recalled prompt without resending', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockClear()
+  const view = await expired({ task: '私人对话' }, { reply: '建议用**铜铃**。' })
+  await view.click('查看上轮回复')
+  expect(view.text()).toContain('Agent 说：建议用铜铃。')
+  await view.click('关闭任务结果')
+  await view.settle(() =>
+    view.store.set({ agentPrompts: [{ turn: 't2', text: '新问题' }, ...view.store.state.agentPrompts], agentDraft: '还没写完' }),
+  )
+  await view.press('让 Agent 做', 'ArrowUp')
+  expect(view.said()).not.toContain('查看回复')
+  await view.press('让 Agent 做', 'ArrowUp')
+  expect(view.valueOf('让 Agent 做')).toBe('换成夜景')
+  await view.click('查看回复')
+  expect(view.text()).toContain('Agent 说：建议用铜铃。')
+  expect(view.store.state.agentDraft).toBe('还没写完')
+  expect(view.store.state.results[0]?.end.said).toBeUndefined()
+  expect(prompt).not.toHaveBeenCalled()
+  await view.click('关闭任务结果')
+  await view.settle(() => view.store.set({ agent: { ...view.store.state.agent!, receipts: [] } }))
+  expect(view.said()).not.toContain('查看回复')
+})
+
+it.each<[string, Partial<ActivityView>, Partial<Receipt>]>([
+  ['a public reply', { said: '公开内容' }, { reply: '公开内容' }],
+  ['a different page', {}, { client: 'elsewhere', reply: '其他页面的回复' }],
+  ['a different turn', {}, { turn: 't2', reply: '不同轮次的回复' }],
+  ['an external task', { actor: 'external:other' }, { reply: '小派的回复' }],
+])('does not revive an expired mark for %s in the prompt line', async (_, end, receipt) => {
+  const view = await expired(end, receipt)
+  expect(view.said()).not.toContain('查看上轮回复')
+  await view.press('让 Agent 做', 'ArrowUp')
+  expect(view.said()).not.toContain('查看回复')
 })
 
 it.each<[string, Partial<ActivityView>, boolean]>([

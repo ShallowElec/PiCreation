@@ -46,7 +46,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
   const { ctx, questions, asks, audience, outside } = parts
   const read: Read[] = []
   // Plan prose goes to other devices on the account and can repeat a private entry verbatim.
-  const privatePlan = lines.some((line) => line.tool === 'learn')
+  const privatePlan = ctx.learning !== undefined
   for (const [i, line] of lines.entries()) {
     try {
       const one = await readLine(line, i + 1, parts)
@@ -69,7 +69,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
       account: ctx.account ?? OWNER,
       ...(read.some(({ admin }) => admin) ? { scope: 'admin' as const } : {}),
       ...(nodes[0] === undefined ? {} : { node: nodes[0] }),
-      plan: { summary: privatePlan ? '计划包含保存私人记忆或技能' : summary, made: {} },
+      plan: { summary: privatePlan ? '私人对话的操作计划' : summary, made: {} },
     },
     // What the agent read is of the whole plan, so it is told once.
     read.map(({ line }, i) => (i ? line : { ...line, facts: [...line.facts, ...readFacts(outside)] })),

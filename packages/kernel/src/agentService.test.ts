@@ -501,6 +501,32 @@ describe('private project learning', () => {
     expect(JSON.stringify(session.activityFor(OWNER, { limit: 50 }))).not.toContain(preference)
   })
 
+  it('keeps a preference out of shared plan prose even when the plan has no learning step', async () => {
+    const plan = { summary: preference, lines: [{ tool: 'remove', args: { id: 'node-1' }, why: preference }] }
+    const models = fauxAgentModels([calls(['propose_plan', plan]), fauxAssistantMessage('等你决定')])
+    const { agent, registry, receipt, session } = await setup({ models, mode: 'review' })
+    registry.unregister('generate')
+    registerRunTools(registry, { spend: { estimate: unused } })
+    const id = session.documentId
+    await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await agent.learn(id, 1, { op: 'save', item: { kind: 'memory', text: preference } }, {})
+    await receipt((await agent.prompt('按偏好清理便签')).turn)
+    const pending = session.questions!.pending()
+    expect(pending[0]?.lines[0]?.title).toBe('删除')
+    expect(JSON.stringify(pending)).not.toContain(preference)
+  })
+
+  it('withdraws pending approvals on the other page when the owner clears the private context', async () => {
+    const models = fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定')])
+    const { agent, receipt, session } = await setup({ models })
+    const id = session.documentId
+    const { revision } = await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await receipt((await agent.prompt(PROMPT, { client: 'work' })).turn)
+    expect(session.questions!.pending()).toHaveLength(1)
+    await agent.learn(id, revision, { op: 'enable', enabled: false }, { client: 'settings' })
+    expect(session.questions!.pending()).toEqual([])
+  })
+
   it('keeps ordinary conversation available without leaking stale notes when the sealed notebook becomes unreadable', async () => {
     const { agent, session, receipt } = await setup({ models: fauxAgentModels([replySeeing(preference), replySeeing(preference)]) })
     const id = session.documentId

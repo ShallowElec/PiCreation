@@ -20,7 +20,7 @@ import { editingStep, pageTurn } from './follow'
 import { Progress } from './Progress'
 import { refersToClip, restoreFor, usePromptScope } from './promptScope'
 import { cutOutcome, spendText, walk } from './receiptText'
-import { hasSheet, resultReason } from './results'
+import { hasSheet, openResult, receiptOf, resultReason } from './results'
 import { TaskActions } from './TaskActions'
 import { useCutDesk } from './useCutDesk'
 import './presence.css'
@@ -142,6 +142,12 @@ export function PromptLine({
   const turn = prompts[open && at >= 0 ? at : 0]?.turn
   const inSheet = useStore(store, (s) => !!s.result || !!s.question)
   const receipt = !running && !inSheet && !covered && !reviewing && agent?.receipts.find((r) => r.client === client && r.turn === turn)
+  // Private answers have no copy in 活动. Link back to the matching sheet while this page still holds the reply.
+  const reply = useStore(store, (s) => {
+    if (!open || !onPage || !receipt || receipt.outcome !== 'done' || receipt.exportId || !receipt.reply) return
+    const previous = s.results.findLast(({ end }) => end.turn === turn && receiptOf(s, end) === receipt)
+    if (previous && !previous.end.said && (previous.gone || at >= 0)) return previous.end.id
+  })
   const [dismissed, setDismissed] = useState<string>()
   const result = receipt && ((open && at >= 0) || dismissed !== turn) && (cutOutcome(receipt.outcome) || (open && receipt.exportId)) && (
     <CutReceipt
@@ -243,6 +249,11 @@ export function PromptLine({
       )}
       {status && running && !editing && <Running turn={running} status={status} />}
       {result}
+      {reply && (
+        <button type="button" className="agent-changes-link" data-pending="false" onClick={() => openResult(store, reply)}>
+          {at >= 0 ? '查看回复' : '查看上轮回复'}
+        </button>
+      )}
       {note && <span className="agent-status agent-issue">{note}</span>}
       {signedOut ? (
         <p className="agent-note">

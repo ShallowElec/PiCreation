@@ -680,15 +680,23 @@ export class AgentService {
     if (revoke && [...this.#turns.values()].some((r) => r.session === session && holderOf(r.caller.principal) === owner))
       throw new KernelError('conflict', '请先等小派完成任务或停止本轮，再修改记忆与技能')
     const state = await this.#learning.change(session, caller, revision, change, 'user')
-    if (revoke && state.revision !== revision) this.#forgetHistory(session, owner)
+    if (revoke && state.revision !== revision) await this.#forgetHistory(session, owner)
     return state
   }
 
-  #forgetHistory(session: Session, owner: string) {
+  async #forgetHistory(session: Session, owner: string) {
     // A previous answer or tool call may repeat the old text even after removing the hint itself.
-    for (const page of this.#conversations.get(session)?.values() ?? []) {
-      if ((page.indexed !== undefined || page.running?.learning) && holderOf(page.caller.principal) === owner) page.forgetHistory = true
+    const pages = this.#conversations.get(session)
+    if (!pages) return
+    const forgotten = new Set<string>()
+    for (const [who, page] of pages) {
+      if ((page.indexed !== undefined || page.running?.learning) && holderOf(page.caller.principal) === owner) {
+        page.forgetHistory = true
+        forgotten.add(who)
+      }
     }
+    // A yes would start a paid turn with just the answer, without the plan it referred to.
+    if (forgotten.size) await session.questions?.withdraw(({ who }, line) => forgotten.has(who) && !isNo(line), 'gone')
   }
 
   #reviewSession(target: ReviewTarget, caller: CallContext) {
@@ -1412,7 +1420,7 @@ export class AgentService {
             keep = !!running.interrupted
             return stopped('')
           }
-          const viewNote = await this.#viewNote(running, title)
+          const viewNote = await this.#viewNote(running, title, approval)
           if (session !== this.#o.open()) this.#stop(running, true)
           if (running.stop.signal.aborted) {
             keep = !!running.interrupted
@@ -1575,7 +1583,7 @@ export class AgentService {
    * The canvas as the page sees it, read with `canvas_view` as the turn's own first call, so the handles it names are
    * the agent's and the pictures in it count as seen.
    */
-  async #viewNote(running: Running, title: string): Promise<string> {
+  async #viewNote(running: Running, title: string, approval: boolean): Promise<string> {
     const { task, session, account, conversation } = running
     if (running.caller.principal?.kind !== 'agent' && !running.caller.agent && !running.caller.principal?.acting) {
       try {
@@ -1584,12 +1592,13 @@ export class AgentService {
       } catch (error) {
         if (!(error instanceof KernelError) || error.code !== 'unavailable') throw error
         running.learningUnavailable = true
-        this.#forgetHistory(session, holderOf(running.caller.principal))
+        await this.#forgetHistory(session, holderOf(running.caller.principal))
       }
       if (conversation.forgetHistory) {
         conversation.agent.forgetHistory()
         delete conversation.indexed
         delete conversation.forgetHistory
+        if (approval) throw new KernelError('conflict', '私人记录已变更，原计划无法继续。请重新说明任务。')
       }
     }
     running.label =
@@ -1693,7 +1702,7 @@ export class AgentService {
           const { session, caller } = running
           if (this.#o.open() !== session || running.ended || running.checksOnly) throw new KernelError('refused', '本轮已停止或只允许检查')
           const saved = await this.#learning.change(session, caller, state.revision, change, 'agent', signal)
-          if (id && saved.revision !== state.revision) this.#forgetHistory(session, holderOf(caller.principal))
+          if (id && saved.revision !== state.revision) await this.#forgetHistory(session, holderOf(caller.principal))
           running.learning = saved
           return saved
         },
