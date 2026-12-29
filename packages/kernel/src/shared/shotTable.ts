@@ -222,22 +222,22 @@ function shotsOf(columns: readonly Column[]): ShotTable {
   return { shots, leftOut }
 }
 
-function manualShots(text: string): Shot[] {
+function manualShots(text: string, literal = false): Shot[] {
   let scene = ''
   let people = ''
   let actionSinceScene = false
   const shots: Shot[] = []
-  for (const raw of text.split(/\n\s*\n|\r?\n/)) {
+  for (const raw of text.split(literal ? /\r\n?|\n/ : /\n\s*\n|\r?\n/)) {
     const line = raw.trim()
     if (!line) continue
-    const setting = /^(场景|scene)\s*[:：]\s*(.+)$/i.exec(line)
+    const setting = !literal && /^(场景|scene)\s*[:：]\s*(.+)$/i.exec(line)
     if (setting) {
       if (actionSinceScene) people = ''
       scene = setting[2]?.trim() ?? ''
       actionSinceScene = false
       continue
     }
-    const cast = /^(角色|人物|people)\s*[:：]\s*(.+)$/i.exec(line)
+    const cast = !literal && /^(角色|人物|people)\s*[:：]\s*(.+)$/i.exec(line)
     if (cast) {
       people = cast[2]?.trim() ?? ''
       continue
@@ -271,7 +271,9 @@ const joinQuoted = (text: string): string =>
   )
 
 /** Reads an editable external-Agent table or turns source lines into a conservative first pass. */
-export function readShots(text: string): ShotTable {
+export function readShots(text: string, format: 'auto' | 'lines' = 'auto'): ShotTable {
+  // One shot per line includes table headings, scene names and cast lists in the manuscript.
+  if (format === 'lines') return { shots: manualShots(text, true), leftOut: [] }
   // Count lines before removing Markdown separators, titles and blank lines.
   const rows: TableRow[] = []
   for (const [index, line] of joinQuoted(text.replace(/\r\n?/g, '\n')).split('\n').entries()) {

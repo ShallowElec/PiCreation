@@ -71,7 +71,8 @@ const operation = z.discriminatedUnion('op', [
     op: op('replace'),
     shots: asked('新分镜', z.array(row).optional()),
     text: asked('分镜表或原文', z.string().optional().describe('Markdown, TSV, or one shot per line.')),
-    script: asked('按剧本拆分', z.literal(true).optional()),
+    script: asked('按剧本逐行拆分', z.literal(true).optional().describe('Copy nonblank script lines to an empty storyboard.')),
+    rev: asked('剧本修订号', z.int().nonnegative().optional().describe('With script only: the rev from write_script or read_film.')),
   }),
   z.strictObject({
     op: op('bind'),
@@ -113,15 +114,33 @@ function withWords(shot: StoryShot, fields: z.infer<typeof row>, doc: ProjectDoc
 function rows(
   edit: Extract<Operation, { op: 'replace' }>,
   episode: Episode,
+  at: FilmAt,
+  ctx: ToolContext,
   add: (fields: z.infer<typeof row>) => StoryShot,
   newId: () => string,
 ) {
   if ([edit.shots, edit.text, edit.script].filter((value) => value !== undefined).length !== 1)
     throw invalid('For replace give exactly one of shots, text (shot table or lines), or script: true.')
+  if (edit.rev !== undefined && !edit.script) throw invalid('Give rev only with script: true.')
   if (edit.shots) return edit.shots.map(add)
+  const { script, shots } = episode.story
+  if (edit.script) {
+    if (!script.trim()) throw invalid('No script to split. Call read_film to check the episode or pass structured shots to replace.')
+    if (shots.length || at.episode.story.shots.length)
+      throw invalid('This storyboard already has shots. Call read_film and edit them individually to keep existing work.')
+    // The script is an input, not a field we write, so the ordinary overwrite check cannot guard it.
+    const id = filmId('story', episode.id)
+    const written = ctx.session.bus.writtenAt('nodes', id)
+    const known = ctx.handles.seen(id)?.params['script']
+    if (
+      (edit.rev !== undefined && (edit.rev < written || edit.rev > at.rev)) ||
+      (known === undefined ? written > ctx.handles.readAt([id]) : known !== script)
+    )
+      throw new KernelError('conflict', 'The script changed. Call read_film for the current script and shots before splitting.')
+  }
   let parsed: { shots: Shot[]; leftOut: string[] }
   try {
-    parsed = readShots(edit.text ?? episode.story.script)
+    parsed = readShots(edit.text ?? script, edit.script ? 'lines' : 'auto')
   } catch (error) {
     if (!(error instanceof Error)) throw error
     throw invalid(`${error.message}. Check the table or pass structured shots to replace.`)
@@ -244,7 +263,7 @@ function plan(args: Input, ctx: ToolContext, options: FilmToolsOptions) {
       continue
     }
     if (edit.op === 'replace') {
-      const shots = rows(edit, now, add, options.newId)
+      const shots = rows(edit, now, at, ctx, add, options.newId)
       step({ replace: { episode, shots } })
       for (const shot of shots) {
         affected.add(shot.id)
@@ -373,7 +392,8 @@ export function registerFilmShots(registry: ToolRegistry, options: FilmToolsOpti
     name: 'edit_shots',
     title: '编辑分镜',
     description:
-      'Edit shots in order in one undo step. Refer to a shot by handle or unique number. Join merges the next shot; delete and replace take linked cards and clips too. Bind one setting at a time. Card adds an unrun picture or video for the final shot, optionally from a still. Pass its p handle to generate. Use selects a generated result.',
+      'For one shot per script line on an empty board, call directly with {"operations":[{"op":"replace","script":true}]} and include the supplied rev. Each nonblank line becomes action and source in order, punctuation intact. ' +
+      'Edit in one undo step by handle or unique number. Join merges the next shot; delete and replace take linked cards and clips too. Bind one setting at a time. Card adds an unrun picture or video, optionally from a still. Pass its p handle to generate. Use selects a generated result.',
     source: 'builtin',
     effect: 'edit',
     does: [...new Set([editShots.id, ...Object.values(action)])],
