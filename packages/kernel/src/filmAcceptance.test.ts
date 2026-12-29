@@ -82,6 +82,60 @@ it.each([
   expect(film).toMatchObject({ shots: 1, ready: 1, delivered: false, next: expect.stringContaining('另存') })
 })
 
+it.each([
+  '继续修改已有的「潮声寄远版」，只把第 7 镜到第 8 镜的硬切改为 12 帧叠化，别另存，不动其他剪辑，保持总时长 36 秒，导出「潮声寄远版」完整无声 MP4，烧录中文字幕。',
+  '不要导出原版，只改副本，导出「潮声寄远版」完整 MP4。',
+  '不要导出原版而是导出「潮声寄远版」完整 MP4。',
+  '不要重新导出「灯下回信版」，只导出「潮声寄远版」完整 MP4。',
+  '重新导出原版「潮声寄远版」完整 MP4。',
+  '修改已有的「潮声寄远版」，不要另存，导出「样片.mp4」。',
+])('targets the named existing cut in the commissioned episode, not the page: %s', async (text) => {
+  const { session, goal, cut, save } = await setup()
+  const name = '潮声寄远版'
+  save({ ...cut, name }, { ...emptyEpisode('episode-1', '渡口'), cuts: [emptyCut('cut-1', name)] })
+  const previous = { title: '《海港》', goal: { episode: goal.episode, cut: 'cut-1', seconds: 36 } }
+  const next = briefOf(text, previous, () => ({ episode: 'episode-1', cuts: {} }), session)!
+  expect(next.goal).toMatchObject({ ...goal, seconds: 36, format: 'mp4' })
+  expect(next.goal.awaitingCopy).toBeUndefined()
+  expect((await assessFilm(session, next.goal)).reason).toContain('需要 36 秒')
+})
+
+it.each([
+  ['导出「潮声寄远版」完整 MP4。', '潮声寄远版'],
+  ['导出《海港》的「未保存版」完整 MP4。', '未保存版'],
+  ['导出《渡口》的「潮声寄远版」完整 MP4。', '其他版本'],
+])('refuses to substitute the open cut when a named cut is ambiguous or absent: %s', async (text, firstName) => {
+  const { session, cut, save } = await setup()
+  save({ ...cut, name: '潮声寄远版' }, { ...emptyEpisode('episode-1', '渡口'), cuts: [emptyCut('cut-1', firstName)] })
+  const brief = briefOf(text, undefined, () => ({ episode: 'harbour', cuts: { harbour: cut.id } }), session)!
+  expect(await assessFilm(session, brief.goal)).toMatchObject({ delivered: false, reason: expect.stringContaining('唯一') })
+  const corrected = briefOf('导出《海港》的「潮声寄远版」完整 MP4。', brief, () => ({ cuts: {} }), session)!
+  expect(await assessFilm(session, corrected.goal)).toMatchObject({ shots: 1, ready: 1, next: expect.stringContaining('导出') })
+})
+
+it.each(['继续导出《海港》完整 MP4。', '不要导出「潮声寄远版」，导出「样片.mp4」。', '只检查能否导出「潮声寄远版」MP4。'])(
+  'keeps the previous cut for a film title, filename, exclusion or inspection: %s',
+  async (text) => {
+    const { session, goal, cut, save } = await setup()
+    save({ ...cut, name: '潮声寄远版' })
+    const previous = { title: '《海港》', goal: { episode: goal.episode, cut: 'cut-1', format: 'mp4' as const } }
+    const brief = briefOf(text, previous, () => ({ episode: goal.episode, cuts: { harbour: cut.id } }), session)!
+    expect(brief.goal).toEqual(previous.goal)
+  },
+)
+
+it('does not carry a pending copy or its original across episodes with identical version names and IDs', async () => {
+  const { session, goal, cut, save } = await setup()
+  const name = '潮声寄远版'
+  save({ ...cut, name }, { ...emptyEpisode('episode-1', '渡口'), cuts: [emptyCut('cut-1'), emptyCut(cut.id, name)] })
+  const previous = {
+    title: '《海港》',
+    goal: { episode: goal.episode, cut: 'cut-1', original: { cut: 'cut-1' }, awaitingCopy: { name, cut: cut.id } },
+  }
+  const next = briefOf('继续导出《渡口》的「潮声寄远版」完整 MP4。', previous, () => ({ cuts: {} }), session)!
+  expect(next.goal).toEqual({ episode: 'episode-1', cut: cut.id, format: 'mp4' })
+})
+
 it.each(['将成片另存为 MP4。', '将成片另存为「样片.mp4」。'])('asks for an export, not a new cut, for %s', async (text) => {
   const { session, goal } = await setup()
   const brief = briefOf(text, undefined, () => ({ episode: goal.episode, cuts: { [goal.episode]: goal.cut } }), session)!

@@ -177,6 +177,7 @@ export async function assessFilm(
   offering: Offering = NOTHING_OFFERED,
   accepted?: ReadonlySet<string>,
 ): Promise<FilmAssessment> {
+  if (goal.unresolvedCut) return { ...absent, reason: '无法唯一确定指定的剪辑版本' }
   if (goal.awaitingCopy && !goal.cut) return { ...absent, reason: '无法唯一确定要另存的原版剪辑' }
   const { document } = session.bus
   const { episodes } = readFilm(document.nodes).film
