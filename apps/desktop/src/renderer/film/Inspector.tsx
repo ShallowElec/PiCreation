@@ -7,10 +7,10 @@ import {
   detached,
   CAPTION_HEIGHT,
   firstTransition,
-  inPointAfter,
   laidOut,
   playedCut,
   shortBy,
+  sourceEnd,
   unplayed,
   type Cut,
   type DrawnSound,
@@ -367,7 +367,7 @@ export function Inspector({
   const renderClip = (clip: FilmClip) => {
     const unavailable = locked(...clipTracks)
     const rangeless = unavailable || clip.source?.kind !== 'video'
-    const sourceOut = inPointAfter(clip, clip.frames)
+    const sourceOut = Math.floor(sourceEnd(clip) + 1e-6)
     const version = versions.findIndex(({ source }) => source.asset === clip.source?.asset)
     const inUse = versions.findIndex(({ inUse }) => inUse)
     const short = shortBy(clip, cut.fps)
@@ -766,7 +766,7 @@ export function Inspector({
           <NumberField
             label="源出"
             unit="帧"
-            value={inPointAfter(sound, sound.frames)}
+            value={Math.floor(sourceEnd(sound) + 1e-6)}
             min={sound.inFrame + 1}
             disabled={unavailable}
             onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: lengthTo(sound, end, cut.fps) }, soundTracks(sound))}

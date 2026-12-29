@@ -1,8 +1,12 @@
+import type { Effect } from './effects'
+import { scaleCaption, scaleChapters, scaleSpatial } from './filmClocks'
+import { mergeKey, type Keyframe } from './motion'
 import { wordsIn } from './shotLength'
 import {
   audioTracks,
   clipAt,
   cutSchema,
+  filmLength,
   fitsSource,
   framesLeft,
   laidOut,
@@ -46,22 +50,50 @@ export function pictureClip(id: string, fps: number, source?: FilmSource): FilmC
 export function changeRate(cut: Cut, fps: number): Cut {
   if (cut.fps === fps) return cut
   if (cut.locked.length) throw new Error('请先解锁轨道')
-  const timed = ({ keyframes, retime, master, spatial }: FilmClip | SoundClip) =>
-    keyframes?.length || retime?.phase || retime?.curve || master?.duck?.length || spatial?.keys?.length
-  const animated = (effect: NonNullable<FilmClip['effects']>[number]) => effect.mask?.keys?.length
-  if (
-    cut.overlays?.length ||
-    cut.adjustments?.length ||
-    cut.chapters?.length ||
-    cut.templateLinks?.some((link) => link.offset) ||
-    cut.effectPresets?.some((preset) => preset.effects.some(animated)) ||
-    cut.clips.some((clip) => timed(clip) || clip.effects?.some(animated)) ||
-    cut.sounds.some(timed) ||
-    cut.captions.some((cue) => cue.animation?.frames || cue.positions?.length || cue.timings?.length)
-  )
-    throw new Error('此剪辑包含多轨时间数据，请用支持多轨变帧率的版本修改帧率')
   const exact = (n: number) => (n * fps) / cut.fps
   const frames = (n: number) => Math.round(exact(n))
+  // At a lower rate several keys can fall on one frame. Retain the last value of each individual channel.
+  const retime = (keyframes: Keyframe[], clock: typeof frames) => {
+    const scaled: Keyframe[] = []
+    for (const key of keyframes) {
+      const frame = clock(key.frame)
+      const previous = scaled.at(-1)
+      if (previous?.frame === frame) scaled[scaled.length - 1] = mergeKey(previous, key)
+      else scaled.push({ ...key, frame })
+    }
+    return scaled
+  }
+  const rescale = <T extends { frame: number }>(items: T[], clock = frames) => {
+    const byFrame = new Map<number, T>()
+    for (const item of items) {
+      const frame = clock(item.frame)
+      byFrame.set(frame, { ...item, frame })
+    }
+    return [...byFrame.values()]
+  }
+  const effects = (stack: Effect[], clock = frames) =>
+    stack.map((effect) => (effect.mask?.keys ? { ...effect, mask: { ...effect.mask, keys: rescale(effect.mask.keys, clock) } } : effect))
+  const playback = ({ retime, inFrame }: FilmClip | SoundClip) => {
+    if (!retime || inFrame === undefined) return {}
+    const { phase = 0, curve, ...options } = retime
+    const source = exact(inFrame + phase)
+    const start = Math.floor(source + 1e-7)
+    return {
+      inFrame: start,
+      retime: { ...options, ...(source - start > 1e-7 && { phase: source - start }), ...(curve && { curve: rescale(curve) }) },
+    }
+  }
+  type Animated = Pick<FilmClip, 'keyframes' | 'master' | 'effects' | 'spatial'>
+  const motion = ({ keyframes, master, effects: stack, spatial }: Animated, length: number, local: typeof frames) => {
+    // The cut can lose whole frames to source limits. Keep automation on the same clock, including the last visible frame.
+    const clock = (n: number) => Math.min(length > 0 ? length - 1 : Infinity, local(n))
+    return {
+      ...(keyframes && { keyframes: retime(keyframes, clock) }),
+      ...(master?.duck && { master: { ...master, duck: retime(master.duck, clock) } }),
+      ...(stack && { effects: effects(stack, clock) }),
+      ...(spatial?.keys?.length && { spatial: scaleSpatial(spatial, length, local) }),
+    }
+  }
   /** The in-point of what began at the frame `was` and begins at `now`. A half goes down, since it goes up in `frames`. */
   const inPoint = ({ inFrame, speed = 1 }: { inFrame: number; speed?: number }, was: number, now: number) =>
     Math.ceil(exact(inFrame - was * speed) + now * speed - 0.5)
@@ -73,13 +105,19 @@ export function changeRate(cut: Cut, fps: number): Cut {
   const changed = new Map<string, PlayedClip>()
   let end = 0
   for (const clip of clips.values()) {
-    const from = (inFrame: number) => Math.max(0, inPoint({ inFrame, speed: clip.speed }, clip.start, frames(clip.start)))
-    const { trims } = clip
+    const { inFrame, retime } = playback(clip)
+    const from = (n: number) => {
+      // Versions share the active take's phase. Scale the distance back from it so half frames still round down.
+      if (inFrame !== undefined) return Math.max(0, inFrame - frames(clip.inFrame - n))
+      return Math.max(0, inPoint({ inFrame: n, speed: clip.speed }, clip.start, frames(clip.start)))
+    }
+    const { trims, from: other = clip.shotId && clip.retime?.phase ? 0 : undefined } = clip
     const next = {
       ...clip,
       start: end,
-      inFrame: from(clip.inFrame),
-      ...(clip.from !== undefined && { from: from(clip.from) }),
+      inFrame: inFrame ?? from(clip.inFrame),
+      ...(retime && { retime }),
+      ...(other !== undefined && { from: from(other) }),
       ...(trims && { trims: Object.fromEntries(Object.entries(trims).map(([file, inFrame]) => [file, from(inFrame)])) }),
       frames: Math.max(1, frames(clip.start + clip.frames) - frames(clip.start)),
       transitionFrames: frames(clip.transitionFrames),
@@ -113,8 +151,12 @@ export function changeRate(cut: Cut, fps: number): Cut {
     if (!clip.excluded || after < 0) return to(clip.start + after) - next.start - now
     return (after < clip.frames ? within(clip, after) : next.frames + to(clip.start + after - clip.frames) - next.start) - now
   }
-  const moved = ({ start, frames }: SoundClip | Caption) => {
-    const now = at(start)
+  const layerTime = (layer: Animated & { start: number; frames: number }) => {
+    const start = to(layer.start)
+    const length = Math.max(1, to(layer.start + layer.frames) - start)
+    return { start, frames: length, ...motion(layer, length, (n) => to(layer.start + n) - start) }
+  }
+  const moved = ({ start, frames }: SoundClip | Caption, now = at(start)) => {
     const length = at(start, frames) - now
     const [id, , ...keeps] = typeof start === 'number' ? [] : start
     return { start: id === undefined ? now : [id, now, ...keeps], frames: frames > 0 ? Math.max(1, length) : length }
@@ -127,12 +169,39 @@ export function changeRate(cut: Cut, fps: number): Cut {
     const next = inPoint({ inFrame, speed }, typeof start === 'number' ? start : start[1], at(start) + later)
     return { inFrame: clip || inFrame < 0 ? next : Math.max(0, next) }
   }
-  return cutSchema.parse({
-    ...cut,
+  const { chapters, ...tracks } = cut
+  const result = cutSchema.parse({
+    ...tracks,
     fps,
     clips: cut.clips.map((clip) => {
-      const { inFrame, from, trims, frames, transitionFrames } = changed.get(clip.id)!
-      return { ...clip, inFrame, ...(from !== undefined && { from }), ...(trims && { trims }), frames, transitionFrames }
+      const { inFrame, from, trims, frames, transitionFrames, retime } = changed.get(clip.id)!
+      return {
+        ...clip,
+        ...motion(clip, frames, (n) => within(clips.get(clip.id)!, n)),
+        inFrame,
+        ...(from !== undefined && { from }),
+        ...(trims && { trims }),
+        frames,
+        transitionFrames,
+        ...(retime && { retime }),
+      }
+    }),
+    ...(cut.overlays && {
+      overlays: cut.overlays.map((overlay) => ({
+        ...overlay,
+        ...layerTime(overlay),
+        // A shorter preceding take moves the layer, not its source in-point.
+        inFrame: Math.max(0, inPoint(overlay, overlay.start, frames(overlay.start))),
+        ...playback(overlay),
+        transitionFrames: frames(overlay.transitionFrames),
+      })),
+    }),
+    ...(cut.adjustments && {
+      adjustments: cut.adjustments.map((layer) => ({ ...layer, ...layerTime(layer) })),
+    }),
+    ...(cut.effectPresets && { effectPresets: cut.effectPresets.map((preset) => ({ ...preset, effects: effects(preset.effects) })) }),
+    ...(cut.templateLinks && {
+      templateLinks: cut.templateLinks.map((link) => (link.offset === undefined ? link : { ...link, offset: to(link.offset) })),
     }),
     // A shot nobody has touched in the cut stays as it was taken.
     ...(cut.board && {
@@ -141,21 +210,36 @@ export function changeRate(cut: Cut, fps: number): Cut {
         return { ...shot, frames: clip?.frames === shot.frames ? changed.get(shot.id)!.frames : Math.max(1, frames(shot.frames)) }
       }),
     }),
-    sounds: cut.sounds.map((sound) => ({
-      ...sound,
-      ...moved(sound),
-      ...heard(sound),
-      fadeIn: frames(sound.fadeIn),
-      fadeOut: frames(sound.fadeOut),
-    })),
+    sounds: cut.sounds.map((sound) => {
+      const start = at(sound.start)
+      const next = moved(sound, start)
+      return {
+        ...sound,
+        ...motion(sound, next.frames, (n) => at(sound.start, n) - start),
+        ...next,
+        ...heard(sound),
+        ...playback(sound),
+        fadeIn: frames(sound.fadeIn),
+        fadeOut: frames(sound.fadeOut),
+      }
+    }),
     captions: cut.captions.map(({ lead = 0, trail = 0, ...caption }) => {
-      const next = { ...caption, ...moved(caption) }
+      const next = {
+        ...caption,
+        ...moved(caption),
+        ...(caption.animation?.frames && { animation: { ...caption.animation, frames: Math.max(1, frames(caption.animation.frames)) } }),
+      }
       const [from, until] = [at(caption.start, -lead), at(caption.start, caption.frames + trail)]
       const sooner = at(caption.start) - from
-      const longer = Math.max(1, until - from) - sooner - next.frames
-      return { ...next, ...(sooner && { lead: sooner }), ...(longer && { trail: longer }) }
+      const length = Math.max(1, until - from)
+      const longer = length - sooner - next.frames
+      const keys = scaleCaption(caption, length, (n) => at(caption.start, n - lead) - from)
+      return { ...next, ...keys, ...(sooner && { lead: sooner }), ...(longer && { trail: longer }) }
     }),
   })
+  if (chapters)
+    result.chapters = chapters.length ? cutSchema.shape.chapters.parse(scaleChapters(chapters, to, filmLength(playedCut(result)))) : []
+  return result
 }
 
 /** A new sound, on the first free track unless a track was chosen. */
@@ -173,7 +257,7 @@ export function makeSound(
     const played = playedCut(cut)
     const end = start + (frames ?? source.duration * cut.fps - inFrame)
     track = audioTracks.find(
-      (t) => !cut.locked.includes(t) && !played.sounds.some((s) => s.track === t && s.start < end && s.start + s.frames > start),
+      (t) => !cut.locked.includes(t) && !played.sounds.some((s) => s.track === t && !s.lane && s.start < end && s.start + s.frames > start),
     )
   }
   if (!track) throw new Error('当前时间没有可用音轨')
@@ -182,7 +266,7 @@ export function makeSound(
 
 /** The shot's lines not already captioned over these pictures, without the speaker or stage directions. */
 export function uncaptioned(sound: string, captions: readonly PlayedCaption[], start: number, end: number): string[] {
-  const over = captions.filter((one) => one.start < end && one.start + one.frames > start)
+  const over = captions.filter((one) => !one.lane && one.start < end && one.start + one.frames > start)
   const said = over.map(({ text }) => text.replace(/\s/gu, '')).join('')
   return wordsIn(sound).filter((line) => !said.includes(line.replace(/\s/gu, '')))
 }

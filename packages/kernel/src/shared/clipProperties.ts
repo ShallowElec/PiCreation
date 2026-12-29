@@ -1,15 +1,17 @@
 import { nextTimelineId, type EditAction } from './editCut'
 import { sliceCaption } from './filmClocks'
+import { sourceStart, untravel } from './retime'
 import {
   firstTransition,
   framesLeft,
-  inPointAfter,
   laidOut,
   playedCut,
+  sourceEnd,
   type Caption,
   type Cut,
   type DrawnSound,
   type FilmClip,
+  type Overlay,
   type PlayedCaption,
   type PlayedClip,
   type SoundClip,
@@ -18,15 +20,20 @@ import {
 } from './timeline'
 
 export type SelectedTimelineItem =
-  { kind: 'clip'; item: PlayedClip } | { kind: 'sound'; item: DrawnSound } | { kind: 'caption'; item: PlayedCaption }
+  | { kind: 'clip'; item: PlayedClip | Overlay; raw: FilmClip }
+  | { kind: 'sound'; item: DrawnSound; raw: SoundClip; start: number }
+  | { kind: 'caption'; item: PlayedCaption }
 
 /** An item as the timeline shows it. */
 export function selectedTimelineItem(cut: Cut, id: string): SelectedTimelineItem | undefined {
+  const overlay = cut.overlays?.find((item) => item.id === id)
+  if (overlay) return { kind: 'clip', item: overlay, raw: overlay }
   const { clips, sounds, captions } = laidOut(cut)
   const clip = clips.get(id)
-  if (clip) return { kind: 'clip', item: clip }
-  const sound = sounds.get(id)?.drawn
-  if (sound) return { kind: 'sound', item: sound }
+  // The editor needs the original curves as well as the visible span, even when a sound's beginning was cut off.
+  if (clip) return { kind: 'clip', item: clip, raw: cut.clips.find((item) => item.id === id)! }
+  const sound = sounds.get(id)
+  if (sound) return { kind: 'sound', item: sound.drawn, raw: sound.item, start: sound.start }
   const caption = captions.get(id)?.drawn
   return caption ? { kind: 'caption', item: caption } : undefined
 }
@@ -44,13 +51,23 @@ export function withTrack(cut: Cut, track: Track, field: 'locked' | 'muted' | 's
   return { ...cut, [field]: on ? [...values, track] : values.filter((value) => value !== track) }
 }
 
-export const withClipProperties = (cut: Cut, id: string, patch: Partial<FilmClip>): Cut => ({
-  ...cut,
-  clips: cut.clips.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-})
+export function patched<T extends object>(item: T, patch: Partial<T>): T {
+  const next = { ...item, ...patch }
+  for (const field in patch) if (patch[field] === undefined) delete next[field]
+  return next
+}
+
+export function withClipProperties(cut: Cut, id: string, patch: Partial<FilmClip> & { lane?: number }): Cut {
+  if (cut.overlays?.some((clip) => clip.id === id)) {
+    const overlays = cut.overlays.map((item) => (item.id === id ? patched(item, patch) : item))
+    if (patch.lane !== undefined) overlays.sort((a, b) => a.lane - b.lane)
+    return { ...cut, overlays }
+  }
+  return { ...cut, clips: cut.clips.map((item) => (item.id === id ? patched(item, patch) : item)) }
+}
 
 export function withSoundProperties(cut: Cut, id: string, patch: Partial<SoundClip>): Cut {
-  const sounds = cut.sounds.map((item) => (item.id === id ? { ...item, ...patch } : item))
+  const sounds = cut.sounds.map((item) => (item.id === id ? patched(item, patch) : item))
   const next = { ...cut, sounds }
   return patch.transcript !== undefined && patch.transcript !== (cut.sounds.find((s) => s.id === id)?.transcript ?? '')
     ? markCaptionsForReview(next, id)
@@ -85,17 +102,23 @@ export const lengthFrom = (item: SourceWindow & { speed: number }, start: number
 }
 /** The same when it ends at the frame `end` of its file. */
 export const lengthTo = (item: SourceWindow & { speed: number }, end: number, fps: number) => {
-  const frames = item.frames + lasting(end - inPointAfter(item, item.frames), item.speed)
-  const inFile = end - item.inFrame <= framesLeft({ ...item, speed: 1 }, fps)
+  const delta = end - Math.floor(sourceEnd(item) + 1e-6)
+  let frames = item.frames
+  if (delta && item.retime?.curve) {
+    // Invert the entire interval, then round in the direction of the edit as for a uniform speed.
+    const local = untravel(item, end - sourceStart(item))
+    frames = delta > 0 ? Math.ceil(local - 1e-6) : Math.max(1, Math.floor(local + 1e-6))
+  } else frames += lasting(delta, item.speed)
+  const inFile = end <= framesLeft({ source: item.source, inFrame: 0 }, fps)
   return inFile ? Math.min(frames, framesLeft(item, fps)) : frames
 }
 
 /** A copy on the next free stretch of the same track, not tied to the picture or the captions. */
 export function duplicateSound(cut: Cut, sound: DrawnSound): EditAction | undefined {
-  const { source, ...copy } = sound
+  const { source, group: _, ...copy } = sound
   if (!source) return
   const track = playedCut(cut)
-    .sounds.filter((s) => s.track === sound.track)
+    .sounds.filter((s) => s.track === sound.track && s.lane === sound.lane)
     .sort((a, b) => a.start - b.start)
   let start = sound.start + sound.frames
   for (const item of track) {

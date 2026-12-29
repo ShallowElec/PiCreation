@@ -582,6 +582,21 @@ const adjustment = { id: 'mist', name: '雾', start: 0, frames: 12, effects: [{ 
 const marker = { id: 'bell', kind: 'marker' as const, name: '铃声', start: 9, frames: 1 }
 const link = { id: 'intro', part: 'intro' as const, source: 'other', sourceCut: 'rough', stamp: 'x'.repeat(43), items: ['opening'] }
 
+it('keeps the positions of overlays, adjustment layers and markers when changing the project clock', async () => {
+  const { edit, cut } = await cutting('steps', {
+    overlays: [{ ...overlay, start: 240 }],
+    adjustments: [adjustment],
+    chapters: [marker],
+  })
+  expect((await edit([{ op: 'settings', fps: 48 }])).isError).not.toBe(true)
+  expect(cut()).toMatchObject({
+    fps: 48,
+    overlays: [{ start: 480, frames: overlay.frames * 2 }],
+    adjustments: [{ frames: 24 }],
+    chapters: [{ start: 18 }],
+  })
+})
+
 it.each([
   { operation: { op: 'split', item: 'i1', at: 48 }, why: '切点', next: 'read_film' },
   { operation: { op: 'transition', item: 'i1', transition: 'dissolve' }, why: '叠化', next: 'read_film' },
@@ -595,9 +610,7 @@ it.each([
   { operation: { op: 'follow' }, why: '章节或标记', next: 'read_film', layers: { chapters: [marker] } },
   { operation: { op: 'follow' }, why: '模板关联', next: 'read_film', layers: { templateLinks: [link] } },
   { operation: { op: 'settings', fps: 30 }, why: '解锁', next: 'edit_cut', lock: 'music' },
-  { operation: { op: 'settings', fps: 48 }, why: '多轨', next: 'read_film', layers: { overlays: [{ ...overlay, start: 240 }] } },
-  { operation: { op: 'settings', fps: 48 }, why: '多轨', next: 'read_film', layers: { adjustments: [adjustment] } },
-  { operation: { op: 'settings', fps: 48 }, why: '多轨', next: 'read_film', layers: { chapters: [marker] } },
+  { operation: { op: 'settings', fps: 48 }, why: '章节或标记', next: 'read_film', layers: { chapters: [marker] } },
 ])('refuses $operation.op with a next step and saves none of the batch ($why)', async ({ operation, why, next, lock, layers }) => {
   const { edit, current, session } = await cutting('steps', layers)
   const before = current()

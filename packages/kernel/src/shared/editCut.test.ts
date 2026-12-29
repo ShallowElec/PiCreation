@@ -100,10 +100,11 @@ it('gives something new in the timeline an id that nothing in it has', () => {
 })
 
 describe('editCut', () => {
-  it('refuses to convert a fractional audio offset as a whole source frame', () => {
+  it('keeps a fractional audio offset at the same time when changing frame rate', () => {
     const value = cut()
     value.sounds[0]!.retime = { phase: 0.5 }
-    expect(() => changeRate(value, 24)).toThrow('多轨变帧率')
+    const sound = playedCut(changeRate(value, 24)).sounds[0]!
+    expect(sourceAt(sound, 0)).toBeCloseTo(1.2)
   })
 
   it('keeps reversed footage in source order across a split at frame four', () => {
