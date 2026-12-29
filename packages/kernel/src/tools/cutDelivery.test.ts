@@ -945,7 +945,8 @@ it('does not present a delivered copy as the original after the person switches 
   await expect.poll(async () => (await kernel.agentState()).creation).toMatchObject({ turn, state: 'partial' })
 })
 
-it.each([false, true])('checks the revised named copy after returning to the original (exported: %s)', async (exported) => {
+// Four turns, a kernel restart and up to four real encodes share this deadline.
+it.each([false, true])('checks the named copy after exporting the original (exported: %s)', { timeout: 15_000 }, async (exported) => {
   const { creation, episode, original } = await copyAndExport(
     '把「归途慢推版」另存为「潮声寄远版」，只改副本，分成两段并导出 WebM。',
     [

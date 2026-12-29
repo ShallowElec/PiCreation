@@ -233,6 +233,7 @@ export function briefOf(
   } else if (copy && !(goal.awaitingCopy && CONTINUE.test(text) && !copy.name && !copy.source)) {
     goal.awaitingCopy = copy
     delete goal.original
+    delete goal.unresolvedCut
   }
   const protect =
     !existing &&

@@ -124,6 +124,16 @@ it.each(['继续导出《海港》完整 MP4。', '不要导出「潮声寄远�
   },
 )
 
+it('can save a replacement copy from the original after an intervening version was not found', async () => {
+  const { session, goal } = await setup()
+  const page = () => ({ episode: goal.episode, cuts: { [goal.episode]: goal.cut } })
+  const pending = briefOf('另存为「初版」并导出 MP4。', undefined, page, session)!
+  const missing = briefOf('导出「未保存版」完整 MP4。', pending, page, session)!
+  expect((await assessFilm(session, missing.goal)).reason).toContain('唯一')
+  const next = briefOf('继续把当前剪辑另存为「定稿」，只改副本，导出完整 MP4。', missing, page, session)!
+  expect(await assessFilm(session, next.goal)).toMatchObject({ ready: 1, delivered: false, next: expect.stringContaining('另存') })
+})
+
 it('does not carry a pending copy or its original across episodes with identical version names and IDs', async () => {
   const { session, goal, cut, save } = await setup()
   const name = '潮声寄远版'
