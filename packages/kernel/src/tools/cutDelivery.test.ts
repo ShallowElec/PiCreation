@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Components } from '../components'
 import { shot as boardShot } from '../fakeFilm'
 import { FilmJobs } from '../film/jobs'
 import { createKernel, type Kernel } from '../kernel'
@@ -646,6 +647,55 @@ it('honors the page’s real ownership, run scope and remote flag and does not i
   expect(await transcribe({ principal: owner, remote: true })).toMatchObject({ isError: true, text: expect.stringContaining('本机') })
   expect(await transcribe()).toMatchObject({ isError: true, text: expect.stringContaining('ggml-base.bin') })
   expect((await saved()).cuts[0]!.captions).toEqual([])
+})
+
+it('completes a read-only export check with an actionable blocker instead of reporting a failed delivery', async () => {
+  const { documentId, rev } = await kernel.session()
+  request = { name: 'audit_cut', args: { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1' } }
+  const { turn } = await kernel.agentPrompt('只检查短片《白帆》能不能导出 MP4，只用本机 GPU，不要下载。')
+  await expect
+    .poll(async () => (await kernel.agentState()).receipts[0])
+    .toMatchObject({
+      turn,
+      outcome: 'done',
+      reply: '时间线没有画面。下一步：添加分镜或放入已有画面',
+    })
+  expect((await kernel.agentState()).creation).toMatchObject({ state: 'blocked', checksOnly: true, reason: '时间线没有画面' })
+  expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({
+    outcome: 'done',
+  })
+  expect((await kernel.session()).rev).toBe(rev)
+})
+
+it('keeps a missing FFmpeg and its remedy ahead of a duration mismatch, including after reopening', async () => {
+  await save(await seaAtNight(12))
+  const { documentId, rev } = await kernel.session()
+  request = { name: 'audit_cut', args: { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1' } }
+  const present = vi.spyOn(Components.prototype, 'present').mockResolvedValue(null)
+  const reason = '导出预检未通过：没有可用的 FFmpeg'
+  const next = '安装或修复 FFmpeg 后重新检查'
+  const creation = { state: 'blocked', checksOnly: true, title: expect.stringContaining('30 秒'), reason, next }
+  try {
+    const { turn } = await kernel.agentPrompt('只检查 30 秒短片能否导出 MP4。')
+    await expect
+      .poll(async () => (await kernel.agentState()).receipts[0])
+      .toMatchObject({
+        turn,
+        outcome: 'unverified',
+        message: reason,
+        reply: `${reason}。下一步：${next}`,
+      })
+    expect((await kernel.agentState()).creation).toMatchObject(creation)
+    expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({
+      reason,
+      creation,
+    })
+  } finally {
+    present.mockRestore()
+  }
+  await kernel.close()
+  kernel = await start()
+  expect((await kernel.agentState()).creation).toMatchObject(creation)
 })
 
 it('pinpoints a shared-file clock slip and uncovered tail without claiming to have decoded missing media', async () => {

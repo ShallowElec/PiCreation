@@ -203,6 +203,7 @@ export class CreationTask {
   reads = 0
   last = ''
   failure: string | undefined
+  failureNext: string | undefined
   computeReport: ToolResult['computeReport']
   #checkFailure: string | undefined
   checkpoint: string | undefined
@@ -223,7 +224,10 @@ export class CreationTask {
     task.interrupted = !entry.creation || entry.creation.state === 'interrupted'
     task.reads = entry.creation?.reads ?? 0
     // A completed check describes the old cut. Reassess it, keeping only a failure of the turn itself.
-    if (entry.creation?.state === 'blocked') task.failure = task.checksOnly ? entry.reason : entry.creation.reason
+    if (entry.creation?.state === 'blocked') {
+      task.failure = task.checksOnly ? entry.reason : entry.creation.reason
+      if (task.checksOnly && task.failure && task.failure === entry.creation.reason) task.failureNext = entry.creation.next
+    }
     return task
   }
 
@@ -339,7 +343,7 @@ export class CreationTask {
       seconds,
       captions,
       reads: this.reads,
-      next: waiting ? '查看需要确认的操作' : (setup?.next ?? film.next),
+      next: waiting ? '查看需要确认的操作' : (reason && this.failureNext) || setup?.next || film.next,
       ...(reason && { reason }),
       ...(compute && { compute }),
       ...(this.checksOnly && { checksOnly: true }),

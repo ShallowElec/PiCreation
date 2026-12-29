@@ -2,6 +2,7 @@ import type { TurnSummary } from '@picreation/agent'
 import type { Receipt } from './shared/agent'
 import { exportIntentKey, exportIntentWarnings, exportWarningRange } from './shared/exportIntent'
 import { visualRisk, type ExportWarning, type FilmExport } from './shared/film'
+import type { FilmIssue } from './shared/filmExport'
 
 interface Finding {
   code: ExportWarning['code']
@@ -17,6 +18,8 @@ export interface Inspection {
   exportId?: string
   /** A failed check, not a creative choice. */
   issue?: string
+  /** The first blocker from a whole-timeline preflight, never a review of an export. */
+  blockedCut?: { episode: string; cut: string; error: FilmIssue }
   name?: string
   findings?: Finding[]
 }
