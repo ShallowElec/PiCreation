@@ -72,18 +72,18 @@ const provider: AgentProvider = {
   billing: 'metered',
 }
 
-async function open(findings: Finding[] = []) {
+async function open(findings: Finding[] = [], cut = original) {
   // Each project writer listens for composition events for the lifetime of its page.
   resetWindow()
-  const episode = { ...emptyEpisode('ep', '第一集'), cuts: [storedCut(original)], activeCut: original.id }
-  episode.story.shots = original.clips.map(({ shotId, name }, index) => ({
+  const episode = { ...emptyEpisode('ep', '第一集'), cuts: [storedCut(cut)], activeCut: cut.id }
+  episode.story.shots = cut.clips.map(({ shotId, name }, index) => ({
     ...emptyShot(String(index + 1)),
     id: shotId!,
     action: name,
     imageIds: [],
   }))
   const { film } = readFilm({})
-  const { put } = filmEdit(film, { ...film, episodes: [addFindings(episode, original, findings, () => 'review', 1)] }, {}, 1)
+  const { put } = filmEdit(film, { ...film, episodes: [addFindings(episode, cut, findings, () => 'review', 1)] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
   const { store, saves } = openProject(
     [saveFilm],
@@ -156,6 +156,33 @@ it('auditions just the kept groups, locates the shot without losing the selectio
   expect(current().cuts).toEqual([storedCut({ ...original, clips: proposal.clips })])
   expect(produce).toHaveBeenCalledOnce()
   expect(saves).toHaveBeenCalledOnce()
+})
+
+it('updates the preview timecode and seek point when an earlier extension is skipped', async () => {
+  const cut = { ...original, clips: original.clips.map((clip) => ({ ...clip, frames: 120 })) }
+  const { page, produce, playhead } = await open([], cut)
+  produce.mockResolvedValue({
+    cut: {
+      ...cut,
+      clips: [
+        { ...cut.clips[0]!, frames: 240 },
+        { ...cut.clips[1]!, volume: 0.5 },
+      ],
+    },
+    notices: [],
+    points: [],
+  })
+  await page.click('预览导演剪辑')
+  await page.click('定位预览 00:00:10:00 渔船')
+  expect(page.valueOf('预览播放头')).toBe('240')
+  expect(playhead()).toBe(120)
+  const extension = page.tagged('input').find((input) => input['aria-label']?.startsWith('保留第') && input['aria-label'].includes('栈桥'))!
+  await page.fire('click', extension['aria-label']!, {}, { type: 'checkbox', checked: false })
+  expect(page.text()).toContain('保留 1 / 2 组')
+  expect(page.said()).toContain('定位预览 00:00:05:00 渔船')
+  await page.click('定位预览 00:00:05:00 渔船')
+  expect(page.valueOf('预览播放头')).toBe('120')
+  expect(playhead()).toBe(120)
 })
 
 it('reviews reordered shots together and seeks each timeline at the matching shot', async () => {

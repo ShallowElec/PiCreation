@@ -9,7 +9,7 @@ import { money } from '@picreation/kernel/shared/image'
 import { productionLabel } from '@picreation/kernel/shared/production'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
-import { filmLength, playedCut, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import { filmLength, playedCut, type Cut, type FilmSource, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import type { HandoffResult } from '@picreation/kernel/shared/workprint'
 import { wordsOf } from '../../shared/failure'
 import { download } from '../actions'
@@ -212,8 +212,7 @@ function Material({ source, playing, onPause }: { source: FilmSource } & Transpo
 }
 
 /** An alternate or a new mix can run longer than the original. Its clock must not move the editor's playhead. */
-function Screening({ candidate, position, playing, onPause }: { candidate: Cut; position: { frame: number; fps: number } } & Transport) {
-  const cut = useMemo(() => playedCut(candidate), [candidate])
+function Screening({ cut, position, playing, onPause }: { cut: PlayedCut; position: { frame: number; fps: number } } & Transport) {
   const length = useMemo(() => filmLength(cut), [cut])
   const [frame, seek] = useState(0)
   const [running, play] = useState(false)
@@ -222,7 +221,7 @@ function Screening({ candidate, position, playing, onPause }: { candidate: Cut; 
     stop()
     seek(Math.min(Math.floor((position.frame * cut.fps) / position.fps), Math.max(0, length - 1)))
   }, [position, cut.fps, length, stop])
-  useLayoutEffect(stop, [candidate, stop])
+  useLayoutEffect(stop, [cut, stop])
   if (playing && running) stop()
   if (!length) return <p>此版本的时间线为空。</p>
   return (
@@ -335,17 +334,26 @@ function ReportRows<T>({
 
 function Changes({
   preview,
+  kept,
   choose,
   locate,
 }: {
   preview: Preview
+  kept: PlayedCut
   choose(keep: ReadonlySet<string>): void
-  locate(mark: CutMark, original: boolean): void
+  locate(mark: CutMark, previewFrame?: number): void
 }) {
   const { review, atomic, result, target } = preview
   const evidence = useMemo(() => Map.groupBy(result.points, ({ item }) => item), [result.points])
+  const starts = useMemo(() => {
+    const starts = new Map<string, number>()
+    for (const track of [kept.clips, kept.overlays ?? [], kept.sounds, kept.captions]) {
+      for (const item of track) starts.set(item.id, item.start)
+    }
+    return starts
+  }, [kept])
   if (!review) return null
-  const { groups, keep, full } = review
+  const { groups, keep } = review
   const tools = !atomic && (
     <div className="studio-row">
       <strong role="status">
@@ -390,7 +398,8 @@ function Changes({
             )}
             {linked && <p className="studio-warning">{linked}</p>}
             {marks.map((mark, i) => {
-              const { before, after, name, detail } = mark
+              const { before, name, detail } = mark
+              const after = checked ? (mark.track === 'cut' ? mark.after?.start : starts.get(mark.item)) : undefined
               const reason = evidence.get(mark.item)?.[0]?.label
               return (
                 <div className="studio-change-mark" key={i}>
@@ -399,24 +408,24 @@ function Changes({
                     {detail}
                   </div>
                   {reason && reason !== detail && <p>{reason}</p>}
-                  {(before || (checked && after)) && (
+                  {(before || after !== undefined) && (
                     <div className="studio-row">
                       {before && (
                         <button
                           type="button"
                           aria-label={`定位原版 ${timecode(before.start, target.view.cut.fps)} ${name}`}
-                          onClick={() => locate(mark, true)}
+                          onClick={() => locate(mark)}
                         >
                           原版 <time>{timecode(before.start, target.view.cut.fps)}</time>
                         </button>
                       )}
-                      {checked && after && (
+                      {after !== undefined && (
                         <button
                           type="button"
-                          aria-label={`定位预览 ${timecode(after.start, full.fps)} ${name}`}
-                          onClick={() => locate(mark, false)}
+                          aria-label={`定位预览 ${timecode(after, kept.fps)} ${name}`}
+                          onClick={() => locate(mark, after)}
                         >
-                          预览 <time>{timecode(after.start, full.fps)}</time>
+                          预览 <time>{timecode(after, kept.fps)}</time>
                         </button>
                       )}
                     </div>
@@ -468,8 +477,9 @@ function Report({ preview, view, choose }: { preview: Preview; view: Props; choo
     for (const source of materials ?? []) choices.push({ label: `素材 · ${source.name}`, source })
     return choices
   }, [cut, editor.film, result.cut, versions, otherCuts, materials])
-  const locate = (mark: CutMark, original: boolean) => {
-    const frame = (original ? mark.before : mark.after)!.start
+  const locate = (mark: CutMark, previewFrame?: number) => {
+    const original = previewFrame === undefined
+    const frame = previewFrame ?? mark.before!.start
     const fps = original ? cut.fps : result.cut!.fps
     // Inspecting the item would leave this panel and change the selection that authorises this preview.
     view.onSeek(mark.before?.start ?? Math.round((frame * cut.fps) / fps))
@@ -478,6 +488,9 @@ function Report({ preview, view, choose }: { preview: Preview; view: Props; choo
     screen.current?.scrollIntoView({ block: 'nearest' })
   }
   const item = options[selected]
+  const kept = useMemo(() => result.cut && playedCut(result.cut), [result.cut])
+  const alternate = item && 'candidate' in item && item.candidate !== result.cut ? item.candidate : undefined
+  const screening = useMemo(() => (alternate ? playedCut(alternate) : kept), [alternate, kept])
   const comparison = comparisons?.[pair]
   return (
     <>
@@ -532,16 +545,17 @@ function Report({ preview, view, choose }: { preview: Preview; view: Props; choo
           ) : (
             <strong>{item.label}</strong>
           )}
-          {'candidate' in item ? (
-            <Screening key={selected} candidate={item.candidate} position={position} {...transport} />
-          ) : (
+          {'source' in item ? (
             <Material key={selected} source={item.source} {...transport} />
+          ) : (
+            screening && <Screening key={selected} cut={screening} position={position} {...transport} />
           )}
         </div>
       )}
-      {review && (
+      {review && kept && (
         <Changes
           preview={preview}
+          kept={kept}
           choose={(keep) => {
             choose(keep)
             select(0)
