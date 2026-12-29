@@ -413,7 +413,6 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
     const el = line.current
     if (!el) return
     const ms = duration('unfold', GROW.duration)
-    // A zero-length animation has no distance to reverse and may never signal the fold.
     if (ms)
       growing.current = el.animate(
         [
@@ -426,7 +425,8 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
   }, [])
   useLayoutEffect(() => {
     const animation = growing.current
-    if (!animation) {
+    // Before the first frame (or with motion off) there is nothing to play backwards.
+    if (!animation || (closing && !animation.currentTime)) {
       if (closing) onGone()
       return
     }
