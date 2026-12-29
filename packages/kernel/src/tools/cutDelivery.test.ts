@@ -1045,10 +1045,35 @@ it('opens the saved movie for review without claiming a flagged caption passed, 
   expect(state.creation).toMatchObject(pending)
   expect(state.creation?.steps.at(-1)).toMatchObject({ done: false, delivery: { exportId: record.id } })
   await kernel.close()
-  kernel = await start([inspect, render, fauxAssistantMessage('已导出')])
+  kernel = await start([useTool('read_film'), fauxAssistantMessage('只读了工程。'), inspect, render, fauxAssistantMessage('已导出')])
+  expect((await kernel.agentState()).creation).toMatchObject(pending)
+  const { turn } = await kernel.agentPrompt('继续上次的创作，保留我的修改。')
+  await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn).toBe(turn)
   expect((await kernel.agentState()).creation).toMatchObject(pending)
   await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 50, y: 50 } }] })
   expect((await run()).creation).toMatchObject({ state: 'delivered' })
+}, 15_000)
+
+it('clears an earlier range finding after a clean review of the updated programme', async () => {
+  const inspect = (range?: { start: number; end: number }) => async () => {
+    const { documentId, rev } = await kernel.session()
+    return useTool('review_edit_events', { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', ...(range && { range }) })
+  }
+  const source = await seaAtNight(12)
+  const cut = { ...source, clips: source.clips.slice(0, 1) }
+  await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 1, y: 50 } }] })
+  await kernel.close()
+  kernel = await start([
+    inspect({ start: 0, end: 12 }),
+    async () => {
+      await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 50, y: 50 } }] })
+      return inspect()()
+    },
+    fauxAssistantMessage('已重新核对。'),
+  ])
+  kernel.connect(page.client, owner)
+  const { turn } = (await kernel.dispatch('agentPrompt', ['复查剪辑字幕'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).receipts[0], { timeout: 8000 }).toMatchObject({ turn, outcome: 'done' })
 }, 15_000)
 
 it('keeps a copy’s measured warning until the person confirms it and reopens it on revocation', async () => {

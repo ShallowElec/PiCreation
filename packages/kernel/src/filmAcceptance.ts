@@ -264,5 +264,8 @@ export async function assessFilm(
   }
   const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
   const delivery = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
+  const finding = goal.review
+  if (finding?.episodeId === episode.id && finding.cutId === cut.id && finding.stamp === cutStamp(stored))
+    return { ...needs(finding.reason, '查看成片并核对剪辑提示'), delivery }
   return { ...facts, delivered: true, delivery, next: `可交付成片；${review}` }
 }

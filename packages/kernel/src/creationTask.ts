@@ -1,4 +1,3 @@
-import { equal } from '@picreation/core'
 import { renderedFrames } from './film/render'
 import { assessFilm, cutStamp, fullExport } from './filmAcceptance'
 import type { Session } from './session'
@@ -8,6 +7,7 @@ import { NOTHING_OFFERED, type Offering } from './shared/image'
 import { activeCut, activeEpisode, filmId, openFilm, readFilm, type Opened } from './shared/film'
 import { followCut } from './shared/followCut'
 import { worded } from './shared/reason'
+import type { Inspection } from './taskResult'
 import type { ToolResult } from './tools/registry'
 
 /** Read only the person's constraints, never an action argument, an imported prompt or a provider's answer. */
@@ -275,7 +275,6 @@ export class CreationTask {
   last = ''
   failure: string | undefined
   failureNext: string | undefined
-  review?: { delivery: NonNullable<FilmAssessment['delivery']>; reason: string }
   computeReport: ToolResult['computeReport']
   #checkFailure: string | undefined
   #bound: { call: string; request: NonNullable<FilmGoal['awaitingCopy']> } | undefined
@@ -299,10 +298,6 @@ export class CreationTask {
     const task = new CreationTask(entry.turn, entry.brief, entry.creation?.checksOnly ?? false)
     task.interrupted = !entry.creation || entry.creation.state === 'interrupted'
     task.reads = entry.creation?.reads ?? 0
-    if (entry.creation?.state === 'partial' && entry.creation.reason) {
-      const delivery = entry.creation.steps.find((step) => !step.done && step.delivery)?.delivery
-      if (delivery) task.review = { delivery, reason: entry.creation.reason }
-    }
     // A completed check describes the old cut. Reassess it, keeping only a failure of the turn itself.
     if (entry.creation?.state === 'blocked') {
       task.failure = task.checksOnly ? entry.reason : entry.creation.reason
@@ -437,6 +432,23 @@ export class CreationTask {
     }
   }
 
+  reviewed(session: Session, program: NonNullable<Inspection['program']>, checks: ReadonlyMap<string, Inspection>): void {
+    const { goal } = this.brief
+    const { episodeId, cutId, stamp } = program
+    if (goal.episode !== episodeId || (goal.awaitingCopy?.cut ?? goal.cut) !== cutId) return
+    for (const { scope, issue, program: target } of checks.values()) {
+      if (issue && target?.episodeId === episodeId && target.cutId === cutId && target.stamp === stamp) {
+        goal.review = { episodeId, cutId, stamp, scope, reason: issue }
+        this.#saveTarget(session)
+        return
+      }
+    }
+    if (goal.review && (program.whole || checks.has(goal.review.scope))) {
+      delete goal.review
+      this.#saveTarget(session)
+    }
+  }
+
   reviewChanged(): void {
     this.#assessment = undefined
   }
@@ -505,9 +517,8 @@ export class CreationTask {
               : state === 'interrupted'
                 ? '创作已中断'
                 : '本轮已结束'
-    // A file can match the cut exactly and still contain a problem found while reviewing the timeline.
-    const review = state === 'delivered' && this.review && equal(this.review.delivery, film.delivery) ? this.review : undefined
-    const reason = state === 'interrupted' ? '没有自动重发未完成的任务' : !delivered ? blocker : review?.reason
+    const review = state === 'blocked' && film.delivery
+    const reason = state === 'interrupted' ? '没有自动重发未完成的任务' : !delivered ? blocker : undefined
     const wanted = goal.shots ?? shots
     const footage = ready > 0 && ready === shots && shots === wanted
     const timed = seconds > 0 && (goal.seconds === undefined || Math.abs(seconds - goal.seconds) < 0.001)
@@ -521,7 +532,7 @@ export class CreationTask {
       seconds,
       captions,
       reads: this.reads,
-      next: review ? '查看成片并核对剪辑提示' : waiting ? '查看需要确认的操作' : (reason && this.failureNext) || setup?.next || film.next,
+      next: waiting ? '查看需要确认的操作' : (reason && this.failureNext) || setup?.next || film.next,
       ...(reason && { reason }),
       ...(compute && { compute }),
       ...(this.checksOnly && { checksOnly: true }),
@@ -535,7 +546,7 @@ export class CreationTask {
           at: 'cut',
           done: footage && timed && (!goal.captions || captions > 0),
         },
-        { label: '验收成片', at: 'cut', done: delivered && !review, ...(state === 'delivered' && { delivery: film.delivery }) },
+        { label: '验收成片', at: 'cut', done: delivered, ...((state === 'delivered' || review) && { delivery: film.delivery }) },
       ],
     }
   }

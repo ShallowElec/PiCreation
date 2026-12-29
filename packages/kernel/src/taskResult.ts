@@ -19,7 +19,7 @@ export interface Inspection {
   /** A failed check, not a creative choice. */
   issue?: string
   /** A local event review of this cut, not a finding about another version or a historical file. */
-  program?: { episodeId: string; cutId: string }
+  program?: { episodeId: string; cutId: string; whole: boolean; stamp: string }
   /** The first blocker from a whole-timeline preflight, never a review of an export. */
   blockedCut?: { episode: string; cut: string; error: FilmIssue }
   name?: string

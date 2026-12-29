@@ -1255,18 +1255,9 @@ export class AgentService {
     task: CreationTask,
     accepted: ReadonlySet<string>,
     refresh: boolean,
-    inspections?: ReadonlyMap<string, Inspection>,
   ): Promise<CreationSnapshot> {
     this.#listen(session)
     const film = await task.assess(session, () => this.#o.catalog?.(account), refresh, accepted)
-    if (film.delivery && inspections) {
-      for (const { program, issue } of inspections.values()) {
-        if (issue && program?.episodeId === film.delivery.episodeId && program.cutId === task.brief.goal.cut) {
-          task.review = { delivery: film.delivery, reason: issue }
-          break
-        }
-      }
-    }
     const running = this.#turns.get(task.turn)
     const waiting = session.questions?.waitingForTurn(account, task.turn) ?? false
     const active = session.runs.states().find((r) => r.state !== 'failed' && session.runs.origin(r.node)?.turn === task.turn)
@@ -1517,11 +1508,8 @@ export class AgentService {
       task.interrupted = ended.outcome === 'aborted'
       task.failure = ended.message
     }
-    const inspections = ended.outcome === 'unverified' ? running.inspections : undefined
     const creation =
-      task && !session.closed
-        ? await this.#snapshot(session, account, task, await this.#intents.keys(session, account), true, inspections)
-        : undefined
+      task && !session.closed ? await this.#snapshot(session, account, task, await this.#intents.keys(session, account), true) : undefined
     const reported = running.inspections?.values().next().value?.blockedCut
     if (ended.outcome === 'done' && !reported && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
       ended.reply = `${creation.reason}。下一步：${creation.next}`
@@ -1901,7 +1889,15 @@ export class AgentService {
       ...(running.recipient?.visual && { recipient: running.recipient.name }),
       inspection: (evidence) => {
         const checks = (running.inspections ??= new Map())
+        const { program } = evidence
+        if (program?.whole) {
+          // A new scan of the entire programme supersedes its ranges, never other cuts or file inspections.
+          for (const [scope, prior] of checks) {
+            if (prior.program?.episodeId === program.episodeId && prior.program.cutId === program.cutId) checks.delete(scope)
+          }
+        }
         checks.set(evidence.scope, evidence)
+        if (program) running.task?.reviewed(running.session, program, checks)
       },
       cardProgress: (text, node, reason) => progress(text, { node, rev: running.session.bus.rev, reason }),
     }
