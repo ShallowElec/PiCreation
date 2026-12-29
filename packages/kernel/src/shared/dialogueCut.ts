@@ -3,7 +3,7 @@ import { makeSound, pictureClip } from './assemble'
 import { changedLock, editCut, lockText, timelineIds } from './editCut'
 import type { Result } from './image'
 import { mediaOf } from './media'
-import { placeCues } from './subtitleImport'
+import { placeCues } from './subtitles'
 import { framesLeft, pictureLength, settled, type Cut } from './timeline'
 
 type Words = NonNullable<StudioData['words']>

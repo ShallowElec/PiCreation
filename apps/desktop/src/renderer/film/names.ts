@@ -45,6 +45,29 @@ const PARTS: Record<string, string> = {
   fadeIn: '淡入',
   fadeOut: '淡出',
   track: '轨道',
+  lane: '层',
+  group: '编组',
+  transform: '画面变换',
+  effects: '效果',
+  effectPresets: '效果预设',
+  adjustments: '调整图层',
+  blend: '混合模式',
+  retime: '变速',
+  mask: '遮罩',
+  animation: '文字动画',
+  keyframes: '关键帧',
+  scale: '缩放',
+  rotation: '旋转',
+  opacity: '不透明度',
+  x: '水平位置',
+  y: '垂直位置',
+  captionStyle: '字幕样式',
+  style: '文字样式',
+  font: '字体',
+  color: '文字颜色',
+  outline: '描边颜色',
+  stroke: '描边宽度',
+  background: '文字背景',
   linkedClip: '关联画面',
   transcript: '转写',
   text: '文字',
@@ -61,13 +84,31 @@ const PARTS: Record<string, string> = {
 }
 /** The same of a card, but for its recipe (`RECIPE_TITLES`). */
 const CARD_PARTS: Record<string, string> = { name: '名称', text: '文字', textMode: '连接方式', steps: '编辑步骤', w: '宽度', h: '高度' }
-const ITEMS: Record<string, string> = { shots: '镜头', clips: '片段', sounds: '声音', captions: '字幕', revisions: '版本' }
+const ITEMS: Record<string, string> = {
+  shots: '镜头',
+  clips: '片段',
+  overlays: '叠加画面',
+  sounds: '声音',
+  captions: '字幕',
+  revisions: '版本',
+}
 const VALUES: Record<string, string> = {
   contain: '适配',
   cover: '裁切',
   cut: '切',
   fade: '淡入淡出',
   dissolve: '叠化',
+  push: '左推',
+  pull: '右拉',
+  wipe: '擦除',
+  zoom: '缩放',
+  blur: '模糊',
+  flash: '闪白',
+  match: '匹配切换',
+  sans: '无衬线',
+  serif: '衬线',
+  mono: '等宽',
+  none: '无',
   picture: '画面',
   captions: '字幕',
   dialogue: '对白',
@@ -84,7 +125,7 @@ const WORDS = new Set(
 /** What the app keeps of a story, made of what stands in it too. */
 const COPIES = new Set(['story-version', 'suggestion', 'story-request'])
 const FRAMES = new Set(['frames', 'start', 'inFrame', 'from', 'transitionFrames', 'fadeIn', 'fadeOut'])
-const SHARES = new Set(['volume', 'zoom'])
+const SHARES = new Set(['volume', 'zoom', 'scale', 'opacity'])
 
 /** A record as a message names it, with its episode only where there are several; of a card's part, the card. */
 export function recordName(nodes: Nodes, id: string): string {
@@ -133,7 +174,8 @@ function placeName(nodes: Nodes, id: string, path: readonly string[], value?: un
   const [list = '', item, ...inner] = path
   if (!list) return type === 'story' ? record.replace('剧本', filmTypeNames.story) : record
   // Where a clip begins in each video of its shot is kept by the video's file.
-  const part = PARTS[inner[0] === 'trims' ? 'trims' : (inner.at(-1) ?? item ?? list)] ?? '设置'
+  const field = inner[0] === 'trims' ? 'trims' : (inner.at(-1) ?? item ?? list)
+  const part = field === 'size' && type === 'cut' ? '字号' : (PARTS[field] ?? '设置')
   if (!(list in ITEMS)) return type === 'story' ? record.replace('剧本', part) : `${record}的${part}`
   if (!item) return type === 'story' ? record.replace('剧本', '镜头顺序') : `${record}的${ITEMS[list]}顺序`
   const word = itemWord(nodes, episode!, itemsOf(nodes, id, list).find((one) => one.id === item) ?? value)
@@ -171,6 +213,8 @@ export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | '
     return typeof one === 'boolean' ? (one ? '开' : '关') : wordOf(one)
   }
   if (field === 'imageIds') return `${(value as unknown[]).length} 张`
+  if (field === 'keyframes' && Array.isArray(value)) return `${value.length} 个关键帧`
+  if (field === 'group') return '已编组'
   // A place on a clip is the clip and the frame of it.
   if (field === 'start' && Array.isArray(value)) return say(value[1])
   return (Array.isArray(value) ? value.map(say).filter(Boolean).join('、') : say(value)) || (isPlainObject(value) ? '已修改' : '空')
@@ -217,14 +261,23 @@ export function writtenIn(nodes: Nodes, id: string, base: Held, mine: Held): str
  * 「，同时删除 3 段声音和 2 条字幕」. Nothing when neither is so.
  */
 export function alsoDeleted(count: Partial<Record<Deleted, number>>, changed = false): string {
-  const { cards = 0, clips = 0, inserted = 0, sounds = 0, captions = 0 } = count
-  const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段插入的画面: inserted, 段声音: sounds, 条字幕: captions })
+  const { cards = 0, clips = 0, inserted = 0, overlays = 0, titles = 0, sounds = 0, captions = 0 } = count
+  const gone = Object.entries({
+    张卡片: cards,
+    个剪辑片段: clips,
+    段插入的画面: inserted,
+    段叠加画面: overlays,
+    个调整图层: count.adjustments ?? 0,
+    条标题: titles,
+    段声音: sounds,
+    条字幕: captions,
+  })
   const said = gone.flatMap(([what, count]) => (count ? `${count} ${what}` : []))
   const deleted = said.length ? `删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : []
   const lost = [changed ? '放弃剪辑中的修改' : [], deleted].flat()
   return lost.length ? `，同时${lost.join('，')}` : ''
 }
-type Deleted = 'cards' | 'clips' | 'inserted' | 'sounds' | 'captions'
+type Deleted = 'cards' | 'clips' | 'inserted' | 'overlays' | 'adjustments' | 'titles' | 'sounds' | 'captions'
 
 /** The other side of `asked` as whose it is, 「Gemini 的」, where that is one whose name `nameOf` knows by the record. */
 export function theirsOf(nameOf: (id: string) => string | undefined, asked: readonly Asked[]): string {

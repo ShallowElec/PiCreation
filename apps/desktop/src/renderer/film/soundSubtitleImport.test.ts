@@ -50,18 +50,33 @@ it('maps source-clocked SRT cues into a trimmed sound without silently clipping 
   expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice', review: true })])
 })
 
+it('places the source interval on the correct side of a reversed speed ramp', () => {
+  const ramp = {
+    ...sound,
+    retime: {
+      reverse: true,
+      curve: [
+        { frame: 0, speed: 0.5 },
+        { frame: 24, speed: 1.5 },
+      ],
+    },
+  }
+  const prepared = prepareSoundCaptionImport(cut, ramp, '1\n00:00:04,500 --> 00:00:05,500\n第二句')
+  expect(prepared.captions).toMatchObject([{ text: '第二句', start: 48, frames: 24 }])
+})
+
 it('maps fragment-relative transcription cues from zero through the selected source trim', () => {
   const prepared = prepareSoundCaptionTranscription(cut, sound, '1\n00:00:00,500 --> 00:00:01,000\n第一句')
   expect(prepared).toMatchObject({ format: 'srt', outside: 0, rounded: 0 })
   expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice' })])
 })
 
-it('shortens a line that goes on after its sound or after the picture', () => {
+it('ends a line with its sound, even when the dialogue continues after the main picture', () => {
   const text = '1\n00:00:01,500 --> 00:00:02,040\n第一句'
   expect(prepareSoundCaptionTranscription(cut, sound, text)).toMatchObject({ captions: [{ start: 84, frames: 12 }], outside: 0 })
   const late = { ...sound, start: 78, frames: 72 }
   expect(prepareSoundCaptionTranscription({ ...cut, sounds: [late] }, late, text)).toMatchObject({
-    captions: [{ start: 114, frames: 6 }],
+    captions: [{ start: 114, frames: 13 }],
     outside: 0,
   })
 })
