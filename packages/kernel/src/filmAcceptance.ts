@@ -14,6 +14,7 @@ import { mediaKindOf } from './shared/mediaId'
 import { shotAt } from './shared/shotPlaces'
 import { cardOfShot } from './shared/shots'
 import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
+import { exportCheck, inspectionIssue } from './taskResult'
 
 /** Independent voices can repeat the same words without changing the text or the frame ranges. */
 function mayGroupDifferently({ captions }: PlayedCut): boolean {
@@ -133,6 +134,8 @@ export function latestFilm(episode: Episode, cut: string, format?: FilmGoal['for
   return episode.exports.find((record) => record.cutId === cut && (!format || record.video.asset.endsWith(`.${format}`)))
 }
 
+export const fullExport = ({ range }: FilmExport, frames: number) => !range || (range.start === 0 && range.end === frames)
+
 const exportAgain = '按目标设置重新导出，等待文件保存后再核验'
 const checkCut = '检查目标剧集和剪辑，再继续制作'
 const absent = { shots: 0, ready: 0, captions: 0, seconds: 0, script: false, delivered: false, next: checkCut }
@@ -165,7 +168,13 @@ export function filmPlan(goal: FilmGoal, cut: PlayedCut, frames: number) {
   return { ...facts, gap: undefined }
 }
 
-export async function assessFilm(session: Session, goal: FilmGoal, offering: Offering = NOTHING_OFFERED): Promise<FilmAssessment> {
+export async function assessFilm(
+  session: Session,
+  goal: FilmGoal,
+  offering: Offering = NOTHING_OFFERED,
+  accepted?: ReadonlySet<string>,
+): Promise<FilmAssessment> {
+  if (goal.awaitingCopy && !goal.cut) return { ...absent, reason: '无法唯一确定要另存的原版剪辑' }
   const { document } = session.bus
   const { episodes } = readFilm(document.nodes).film
   const episode = episodes.find((e) => goal.episode === undefined || goal.episode === e.id)
@@ -203,6 +212,7 @@ export async function assessFilm(session: Session, goal: FilmGoal, offering: Off
     next,
     ...(preflight && { preflight }),
   })
+  if (goal.preserveSource?.changed) return needs('要求只改副本，但本次任务也修改了原版', '请核对并还原原版的改动，再验收副本')
   if (session.films.exporting(episode.id, cut.id)) return { ...needs('成片仍在排队或导出', '等待导出并核对保存的文件'), exporting: true }
   if (!shots) return needs('时间线没有画面', episode.story.shots.length ? '把分镜放入当前剪辑' : '添加分镜或放入已有画面', 'empty-picture')
   if (generating) return needs('镜头画面仍在生成', '等待生成结束，再检查剪辑采用的版本')
@@ -214,6 +224,8 @@ export async function assessFilm(session: Session, goal: FilmGoal, offering: Off
     return needs(issue.message, '调整声音或字幕，确保素材可用且不超出画面', issue.code)
   }
   if (gap) return needs(gap.reason, gap.next)
+  if (goal.awaitingCopy)
+    return { ...facts, delivered: false, next: goal.awaitingCopy.cut ? '核对副本并导出完整剪辑' : '将目标剪辑另存为指定副本' }
   if (!record) {
     const last = session.films.job
     if (last?.output?.episodeId === episode.id && last.output.cutId === cut.id && (!goal.format || last.output.format === goal.format))
@@ -232,11 +244,16 @@ export async function assessFilm(session: Session, goal: FilmGoal, offering: Off
   if ((goal.silent === false || goal.music) && !record.audio) return needs('成片没有音轨', '检查原声或添加声音后重新导出')
   const { width, height, duration } = record.video
   if (width !== cut.width || height !== cut.height || record.fps !== cut.fps) return needs('成片尺寸或帧率不符', exportAgain)
+  if (!fullExport(record, durationFrames)) return needs('只导出了部分剪辑', exportAgain)
   if (Math.abs(record.frames - durationFrames) > 1 || !duration || Math.abs(duration - seconds) > 1 / cut.fps + 0.001)
     return needs('成片时长与剪辑不一致', exportAgain)
   if (record.warnings?.some(({ code }) => code === 'incomplete-media')) return needs('导出检测到素材不完整', '替换损坏的素材后重新导出')
   if (!(await filmAvailable(session, record))) return needs('成片文件缺失、已更改或无法读取', exportAgain)
   if (document !== session.bus.document || session.films.exporting(episode.id, cut.id)) return needs('核验期间项目已更改', checkCut)
+  if (accepted && (record.black.length || record.warnings?.length)) {
+    const issue = inspectionIssue(exportCheck(episode.id, record), accepted)
+    if (issue) return needs(issue, '请核对成片提示，确认创作意图或修改后重新导出')
+  }
   const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
   return { ...facts, delivered: true, next: `可交付成片；${review}` }
 }

@@ -9,6 +9,9 @@ export type ComputeTarget = z.infer<typeof compute>
 const filmGoal = z.object({
   episode: z.string().optional(),
   cut: z.string().optional(),
+  /** The requested version is not a delivery until the saved copy itself has been exported. */
+  awaitingCopy: z.object({ source: z.string().optional(), name: z.string().optional(), cut: z.string().optional() }).optional(),
+  preserveSource: z.object({ cut: z.string(), changed: z.literal(true).optional() }).optional(),
   format: z.enum(['mp4', 'webm']).optional(),
   shots: z.int().positive().optional(),
   seconds: z.number().positive().optional(),

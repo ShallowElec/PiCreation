@@ -503,7 +503,14 @@ export class AgentService {
     const { session, account, conversation, client } = running
     // An approval contains provider and tool data. It cannot relax a restriction or add an instruction.
     const request = approval ? '' : text
-    const previous = conversation.task ?? (continuing(request) ? this.#latest(session, account) : undefined)
+    // A recovery claims one private task. Another page may have saved a newer, even identically worded, brief.
+    const resume = !running.task && running.recovery?.resumed
+    let previous = conversation.task
+    if (resume) {
+      const turn = running.recovery?.previousTurn
+      const last = this.#films.get(session)?.get(account)
+      if (turn) previous = last?.turn === turn ? last : CreationTask.restore(session, account, turn)
+    } else if (!previous && continuing(request)) previous = this.#latest(session, account) ?? undefined
     const { limits } = conversation
     const previousPlace = limits.compute ?? previous?.brief.compute
     const requested = computeOf(request)
@@ -525,7 +532,7 @@ export class AgentService {
     if (place) limits.compute = place
     if (requestedLimit !== undefined) limits.downloadLimit = requestedLimit
     const brief = briefOf(
-      request,
+      resume && previous ? '' : request,
       previous?.brief,
       () => {
         const view = client ? this.#o.views?.of(client) : this.#o.views?.active(account)
@@ -567,6 +574,8 @@ export class AgentService {
     if (limits.downloadLimit !== undefined) brief.downloadLimit = limits.downloadLimit
     else if (brief.downloadLimit !== undefined) limits.downloadLimit = brief.downloadLimit
     const task = new CreationTask(running.turn, brief, running.checksOnly)
+    if (previous?.jobs.size && (previous.turn === running.turn || approval || resume || continuesOrder(request)))
+      task.inheritExports(session, previous)
     if (previous?.turn === running.turn) {
       task.reads = previous.reads
       task.checkpoint = previous.checkpoint
@@ -739,6 +748,7 @@ export class AgentService {
     if (caller.client && this.#o.present?.(caller.client, accountOf(caller.principal), caller.principal?.id) === false)
       throw new KernelError('unavailable', '验片页面已断开，请重新确认')
     await this.#intents.decide(session, caller, input)
+    this.#films.get(session)?.get(accountOf(caller.principal))?.reviewChanged()
     this.#changed()
   }
 
@@ -1177,8 +1187,8 @@ export class AgentService {
     if (!session) return { providers, running: [], receipts: [] }
     const theirs = <T extends { account: string }>(list: T[]) => list.filter((t) => t.account === account)
     const task = this.#latest(session, account)
-    const creation = task && (await this.#snapshot(session, account, task, refresh))
     const accepted = await this.#intents.keys(session, account)
+    const creation = task && (await this.#snapshot(session, account, task, accepted, refresh))
     if (session !== this.#o.open()) return { providers, running: [], receipts: [] }
     return {
       providers,
@@ -1214,9 +1224,15 @@ export class AgentService {
     }
   }
 
-  async #snapshot(session: Session, account: string, task: CreationTask, refresh = false): Promise<CreationSnapshot> {
+  async #snapshot(
+    session: Session,
+    account: string,
+    task: CreationTask,
+    accepted: ReadonlySet<string>,
+    refresh: boolean,
+  ): Promise<CreationSnapshot> {
     this.#listen(session)
-    const film = await task.assess(session, () => this.#o.catalog?.(account), refresh)
+    const film = await task.assess(session, () => this.#o.catalog?.(account), refresh, accepted)
     const running = this.#turns.get(task.turn)
     const waiting = session.questions?.waitingForTurn(account, task.turn) ?? false
     const active = session.runs.states().find((r) => r.state !== 'failed' && session.runs.origin(r.node)?.turn === task.turn)
@@ -1383,7 +1399,7 @@ export class AgentService {
           }
           const task = running.recovery
           const instruction = task.resumed ? task.continuation() : text
-          await task.start()
+          await task.start(turn)
           if (running.stop.signal.aborted) {
             keep = !!running.interrupted
             return stopped('')
@@ -1453,7 +1469,8 @@ export class AgentService {
       task.interrupted = ended.outcome === 'aborted'
       task.failure = ended.message
     }
-    const creation = task && !session.closed ? await this.#snapshot(session, account, task, true) : undefined
+    const creation =
+      task && !session.closed ? await this.#snapshot(session, account, task, await this.#intents.keys(session, account), true) : undefined
     const reported = running.inspections?.values().next().value?.blockedCut
     if (ended.outcome === 'done' && !reported && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
       ended.reply = `${creation.reason}。下一步：${creation.next}`
@@ -1576,7 +1593,13 @@ export class AgentService {
     if (result.isError) this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
     const notes = result.isError ? [] : [result.text]
     if (task) {
-      const { shots, ready, seconds, captions, delivered, reason } = await task.assess(session, () => this.#o.catalog?.(account))
+      const accepted = await this.#intents.keys(session, account)
+      const { shots, ready, seconds, captions, delivered, reason } = await task.assess(
+        session,
+        () => this.#o.catalog?.(account),
+        false,
+        accepted,
+      )
       notes.push(`Film: ${JSON.stringify({ ...task.brief, current: { shots, ready, seconds, captions, delivered, reason } })}`)
     }
     return notes.join('\n')
@@ -1620,8 +1643,13 @@ export class AgentService {
     } finally {
       delete running.pendingWork
     }
-    if (task && task === running.task && name === 'write_script' && !result.isError && result.createdEpisode)
-      task.bindEpisode(running.session, result.createdEpisode)
+    if (task && !result.isError) {
+      if (task === running.task && name === 'write_script' && result.createdEpisode)
+        task.bindEpisode(running.session, result.createdEpisode)
+      // An approval with instructions can replace the brief before the approved edit returns.
+      if (task.brief.goal.awaitingCopy && (name === 'edit_cut' || name === 'edit_captions_and_sound') && result.createdCut)
+        running.task?.bindCopy(running.session, result.createdCut)
+    }
     if (task && name === 'prepare_compute' && args && typeof args === 'object' && 'capability' in args && args.capability === 'video')
       task.computeReport = result.computeReport
     const images = result.images ?? []
@@ -1725,7 +1753,7 @@ export class AgentService {
     }
     const result = await this.#o.dispatcher.call(name, args, caller, this.#scope(running))
     if (executed) await task.after(executed, !result.isError, changed, running.step, running.inspections)
-    return reviewed && !result.isError ? { text: reviewed } : result
+    return reviewed && !result.isError ? { text: reviewed, ...(result.createdCut && { createdCut: result.createdCut }) } : result
   }
 
   #caller(running: Running, signal: AbortSignal): CallerContext {
@@ -1825,9 +1853,9 @@ export class AgentService {
         if (!entry.outside && entry.targets?.length) running.pictures.observe(entry)
         if (entry.outside && entry.outcome === 'done' && (entry.filmProof || entry.targets?.length)) running.delivered = true
       }
-      const task = this.#films.get(session)?.get(entry.account)
-      if (task?.turn !== entry.turn) return
-      task.observe(entry)
+      const task = running?.task ?? this.#films.get(session)?.get(entry.account)
+      if (!task || (task.turn !== entry.turn && !task.jobs.has(entry.id))) return
+      task.observe(session, entry, this.#o.catalog)
       if (entry.kind === 'run') refresh()
     })
     session.bus.subscribe(refresh)

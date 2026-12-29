@@ -33,11 +33,11 @@ async function setup() {
   }
   const goal = { episode: 'harbour', cut: cut.id }
   const episode = emptyEpisode(goal.episode, '海港')
-  const save = (selected: StoredCut) => {
+  const save = (selected: StoredCut, first?: Episode) => {
     const { nodes } = session.bus.document
     const { film } = readFilm(nodes)
     const other: Episode = { ...episode, story: { ...episode.story, script: '回家' }, cuts: [...episode.cuts, selected] }
-    const args = filmEdit(film, { ...film, episodes: [film.episodes[0]!, other] }, nodes, 1)
+    const args = filmEdit(film, { ...film, episodes: [first ?? film.episodes[0]!, other] }, nodes, 1)
     const result = session.execute({ command: 'film.save', args }, undefined)
     if (!result.ok) throw new Error(result.message)
   }
@@ -65,11 +65,34 @@ it('applies a caption change to the original film without mistaking one shot for
   expect(updated.goal).toEqual({ episode: start.goal.episode, cut: start.goal.cut, shots: 8, seconds: 24, captions: false })
 })
 
+it.each([
+  { episode: 'harbour', text: '请把《蓝信》的「灯下回信版」另存为「潮声寄远版」，只改副本，导出新副本完整的无声 MP4。' },
+  {
+    episode: 'episode-1',
+    first: { ...emptyEpisode('episode-1', '渡口'), cuts: [emptyCut('cut-1', '灯下回信版')] },
+    text: '请把《海港》的「灯下回信版」另存为「潮声寄远版」，只改副本，导出完整 MP4。',
+  },
+  { episode: 'harbour', text: '把「灯下回信版」另存为「潮声寄远版」，并导出『潮声寄远版.mp4』。' },
+])('starts a save-as commission on the named source rather than the open cut: $text', async ({ episode, first, text }) => {
+  const { session, cut, save } = await setup()
+  save({ ...cut, name: '灯下回信版' }, first)
+  const brief = briefOf(text, undefined, () => ({ episode, cuts: {} }), session)!
+  const task = new CreationTask('commission', brief, false)
+  const film = await task.assess(session, () => undefined)
+  expect(film).toMatchObject({ shots: 1, ready: 1, delivered: false, next: expect.stringContaining('另存') })
+})
+
+it.each(['将成片另存为 MP4。', '将成片另存为「样片.mp4」。'])('asks for an export, not a new cut, for %s', async (text) => {
+  const { session, goal } = await setup()
+  const brief = briefOf(text, undefined, () => ({ episode: goal.episode, cuts: { [goal.episode]: goal.cut } }), session)!
+  expect((await assessFilm(session, brief.goal)).next).toContain('导出')
+})
+
 it('reports the current empty timeline despite a stale background check and unavailable generation', async () => {
   const { session, call, registry } = await filmTools()
   const { rev } = session.bus
   const task = new CreationTask('film', { title: '《白帆》', goal: { format: 'mp4' }, compute: 'local', downloadLimit: 0 }, true)
-  session.activity!.listen((entry) => entry && task.observe(entry))
+  session.activity!.listen((entry) => entry && task.observe(session, entry))
   registerGeneral(registry, async () => {
     throw new KernelError('conflict', '剪辑已更改，请重新检查')
   })

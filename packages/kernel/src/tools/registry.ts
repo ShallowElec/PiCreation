@@ -158,6 +158,7 @@ export interface ToolResult {
   }
   computeReport?: { ready: boolean; reason?: string; next?: string }
   createdEpisode?: { episode: string; cut: string }
+  createdCut?: { episode: string; source: string; cut: string }
   /** A separate block so a structured reply is still one complete JSON value. */
   news?: string
   images?: ToolImage[]

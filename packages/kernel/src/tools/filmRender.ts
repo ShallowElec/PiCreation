@@ -162,7 +162,7 @@ export function exportVersion({ handles }: ToolContext, job: FilmJob | undefined
 }
 
 export const isFilmTarget = (goal: FilmGoal | undefined, episode: string, cut: string) =>
-  (!goal?.episode || goal.episode === episode) && (!goal?.cut || goal.cut === cut)
+  (!goal?.episode || goal.episode === episode) && (!goal?.cut || (goal.awaitingCopy?.cut ?? goal.cut) === cut)
 
 /** An older export can still be downloaded. That does not make it the requested delivery. */
 export async function checkFilmExport(ctx: ToolContext, episodeId: string, record: FilmExport) {
@@ -173,19 +173,20 @@ export async function checkFilmExport(ctx: ToolContext, episodeId: string, recor
     return { available: false, note: 'File missing or changed. Check read_film and export_film again.' }
   if (!isFilmTarget(filmGoal, episodeId, cutId) || latestFilm(episode, cutId, filmGoal?.format)?.id !== record.id)
     return { available: true, note: 'Not the latest requested output. Check read_film before delivery.' }
-  const status = await assessFilm(session, { ...filmGoal, episode: episodeId, cut: cutId }, ctx.offering?.())
-  const note = status.delivered ? `已核对成片文件与当前剪辑。${status.next}` : `尚未通过交付核验：${status.reason}。${status.next}。`
+  const status = await assessFilm(session, { ...filmGoal, episode: episodeId, cut: cutId }, ctx.offering?.(), ctx.exportIntents)
+  const note = status.delivered
+    ? `已核对成片文件与当前剪辑。${status.next}`
+    : `尚未通过交付核验：${status.reason ? `${status.reason}。` : ''}${status.next}。`
   return { available: true, note }
 }
 
-/** The call only queued these films. Each has its own result, even if nobody calls wait_for_run. */
-function followExports(jobs: FilmJob[], { session, actor, handles }: ToolContext): void {
+/** Both export tools keep the renderer's proof on the job, even if nobody calls wait_for_run. */
+export function followExports(jobs: FilmJob[], { session, handles }: ToolContext): Set<string> {
   const ids = new Set(jobs.map(({ id }) => id))
-  own.set(session, { actor, ids })
   const { activity, films } = session
   const record = callUnderWay.getStore()
   const call = record && activity?.get(record.id)
-  if (!activity || !call) return
+  if (!activity || !call) return ids
   const at = Date.now()
   const finish = (job: FilmJob) => {
     const { id, state, error } = job
@@ -215,6 +216,7 @@ function followExports(jobs: FilmJob[], { session, actor, handles }: ToolContext
     // The first job can already have ended by the time the caller receives the batch.
     finish(films.get(id)!)
   }
+  return ids
 }
 
 function requests(args: Export) {
@@ -406,7 +408,7 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
       if (!checked.every(({ stillOpen }) => stillOpen()))
         throw new KernelError('conflict', 'The open cut changed. Use read_film and name the cut to export.')
       const jobs = await options.render.export(checked, caller)
-      followExports(jobs, ctx)
+      own.set(ctx.session, { actor: ctx.actor, ids: followExports(jobs, ctx) })
       const lines = jobs.map((job) => `${ctx.handles.of('j', job.id)}: ${job.state} (${job.output!.format}).${exportVersion(ctx, job)}`)
       return {
         text: [
