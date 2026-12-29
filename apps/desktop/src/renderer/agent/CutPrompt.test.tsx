@@ -371,6 +371,71 @@ it.each([
   },
 )
 
+it('returns to the latest unfinished receipt when folded while reading an earlier success', async () => {
+  const { store, shown } = line({ outcome: 'waiting', at: 1, reply: '请提供灯塔的参考图。' })
+  const agent = store.state.agent!
+  const earlier: Receipt = {
+    ...agent.receipts[0]!,
+    turn: 't0',
+    label: 'Agent：导出',
+    at: 0,
+    outcome: 'done',
+    exportId: 'film',
+    reply: '已导出。',
+  }
+  await shown.settle(() =>
+    store.set({
+      agent: { ...agent, receipts: [...agent.receipts, earlier] },
+      agentPrompts: [...store.state.agentPrompts, { turn: earlier.turn, text: '导出' }],
+    }),
+  )
+  await shown.press(FIELD, 'ArrowUp')
+  await shown.press(FIELD, 'ArrowUp')
+  expect(shown.valueOf(FIELD)).toBe('导出')
+  expect(shown.text()).toContain(earlier.reply)
+  shown.show(<PromptLine store={store} open={false} close={() => undefined} field={createRef()} />)
+  expect(shown.tagged('textarea')).toEqual([])
+  expect(shown.text()).toContain('请提供灯塔的参考图。')
+  expect(shown.said()).toContain('补充信息')
+})
+
+it('folds immediately before the first frame but keeps the field when a moving fold is interrupted', async () => {
+  const { store, shown } = line()
+  shown.show(null)
+  const motion = {
+    currentTime: 0,
+    playbackRate: 1,
+    onfinish: null as (() => void) | null,
+    reverse() {
+      this.playbackRate *= -1
+    },
+  }
+  const create = document.createElement
+  vi.spyOn(document, 'createElement').mockImplementation((tag) => {
+    const element = create(tag)
+    return tag === 'div' ? Object.assign(element, { animate: () => motion }) : element
+  })
+  const field = createRef<HTMLTextAreaElement>()
+  const show = (open: boolean) => shown.show(<PromptLine store={store} open={open} close={() => undefined} field={field} />)
+  show(true)
+  show(false)
+  expect(field.current).toBeNull()
+  show(true)
+  const reopened = field.current
+  expect(reopened).not.toBeNull()
+  motion.currentTime = 50
+  show(false)
+  expect(field.current).toBe(reopened)
+  show(true)
+  motion.currentTime += 50 * motion.playbackRate
+  show(false)
+  expect(field.current).toBe(reopened)
+  await shown.settle(() => {
+    if (motion.playbackRate < 0) motion.onfinish?.()
+  })
+  expect(field.current).toBeNull()
+})
+
 it('leaves history for the unsent draft when continuing a receipt', async () => {
   const { shown } = line({ outcome: 'waiting', reply: '请提供第三镜台词。' })
   await shown.type(FIELD, '我的新台词')
