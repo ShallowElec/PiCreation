@@ -625,17 +625,16 @@ it.each([
 })
 
 it.each([
-  ['on the takeoff paint', 1],
-  ['in mid-flight', 4],
-] as const)('leaves the camera in place when the person releases agent follow %s', async (_, paints) => {
+  ['on the takeoff paint', 1, START],
+  ['in mid-flight', 4, expect.not.objectContaining(START)],
+] as const)('leaves the camera in place when the person releases agent follow %s', async (_, paints, position) => {
   const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
   const arrived = vi.fn()
   act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['p'], arrived } }))
   expect(view.heading).not.toEqual(START)
   frames(paints)
   const at = view.camera
-  if (paints === 1) expect(at).toEqual(START)
-  else expect(at).not.toEqual(START)
+  expect(at).toEqual(position)
   expect(at).not.toEqual(view.heading)
   await act(async () => store.set({ agentEdit: null }))
   frames(20)
