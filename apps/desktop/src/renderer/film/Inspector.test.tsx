@@ -170,6 +170,22 @@ it('trims a video and changes its speed by the edits that take along what is lin
   expect(slow.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 36 })
 })
 
+it.each(['picture', 'voice'])('extends the %s when its source out is increased by one frame on a speed ramp', async (selected) => {
+  const curve = [
+    { frame: 0, speed: 1 },
+    { frame: 10, speed: 1 },
+    { frame: 20, speed: 3 },
+  ]
+  const part = { frames: 20, speed: 1, retime: { curve } }
+  const clips = [{ ...taken(20, 3).clips[0]!, ...part }]
+  const sounds = [{ ...cut.sounds[0]!, ...part, start: 0 }]
+  let next: Cut = { ...cut, clips, sounds }
+  const { page, set } = render({ cut: next, selected, onEdit: (action) => (next = editCut(next, action)) })
+  expect(page.valueOf('源出')).toBe('30')
+  await set('源出', '31')
+  expect((selected === 'picture' ? next.clips : next.sounds)[0]!.frames).toBe(21)
+})
+
 it.each([
   ['源入', 'picture', 20, '0', [1, 92]],
   ['源入', 'picture', 19, '0', [0, 91]],
