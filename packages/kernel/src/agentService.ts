@@ -36,6 +36,7 @@ import {
 } from './creationTask'
 import type { TurnLimits } from './computeTarget'
 import type { CreationSnapshot } from './shared/creation'
+import type { FilmIssue } from './shared/filmExport'
 import type { Offering } from './shared/image'
 import type { Views } from './views'
 import { agentKey } from './agentModes'
@@ -168,6 +169,12 @@ interface Conversation {
 
 /** The most of an agent's last reply that 活动 keeps. */
 const MAX_REPLY = 2_000
+const PREFLIGHT_NEXT: Partial<Record<FilmIssue['code'], string>> = {
+  uninstalled: '安装或修复 FFmpeg 后重新检查',
+  disconnected: '重新连接服务器后再检查',
+  room: '清理项目所在磁盘的空间后重新检查',
+  encoder: '检查编码器和导出设置后重试',
+}
 
 interface Running {
   turn: string
@@ -1447,7 +1454,8 @@ export class AgentService {
       task.failure = ended.message
     }
     const creation = task && !session.closed ? await this.#snapshot(session, account, task, true) : undefined
-    if (ended.outcome === 'done' && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
+    const reported = running.inspections?.values().next().value?.blockedCut
+    if (ended.outcome === 'done' && !reported && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
       ended.reply = `${creation.reason}。下一步：${creation.next}`
     session.activity?.add({
       id: randomUUID(),
@@ -1501,12 +1509,18 @@ export class AgentService {
           })
         : summary.tools
     // Finding a blocker completes a read-only export check. A range, a failed probe or a missing file review does not.
-    const blocked = inspections?.size === 1 ? inspections.values().next().value?.blockedCut : undefined
-    if (running.checksOnly && running.task && blocked && !tools.some((tool) => tool.isError)) {
+    const check = inspections?.size === 1 ? inspections.values().next().value : undefined
+    if (running.checksOnly && running.task && check?.blockedCut && check.issue && !tools.some((tool) => tool.isError)) {
       const { goal } = running.task.brief
-      if (blocked.episode === goal.episode && blocked.cut === goal.cut) {
+      const { episode, cut, error } = check.blockedCut
+      if (episode === goal.episode && cut === goal.cut) {
         const film = await running.task.assess(session, () => this.#o.catalog?.(running.account))
-        if (film.reason && !film.exporting) return { outcome: 'done', reply: `${film.reason}。下一步：${film.next}` }
+        if (film.reason && film.preflight === error.code && (error.code === 'empty-picture' || film.reason.endsWith(error.message)))
+          return { outcome: 'done', reply: `${film.reason}。下一步：${film.next}` }
+        // The delivery assessment checks the brief and files, not the export runtime.
+        const next = PREFLIGHT_NEXT[error.code] ?? '根据提示检查素材和导出设置后重试'
+        running.task.failureNext = next
+        return { outcome: 'unverified', message: check.issue, reply: `${check.issue}。下一步：${next}` }
       }
     }
     const answer = { text: summary.text, tools }

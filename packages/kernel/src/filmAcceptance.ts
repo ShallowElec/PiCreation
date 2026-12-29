@@ -196,15 +196,22 @@ export async function assessFilm(session: Session, goal: FilmGoal, offering: Off
   }
   const { gap, shots, captions, seconds } = filmPlan(goal, played, durationFrames)
   const facts = { shots, ready: shots - missing.size, seconds, captions, script: !!episode.story.script.trim() }
-  const needs = (reason: string, next: string): FilmAssessment => ({ ...facts, delivered: false, reason, next })
+  const needs = (reason: string, next: string, preflight?: FilmAssessment['preflight']): FilmAssessment => ({
+    ...facts,
+    delivered: false,
+    reason,
+    next,
+    ...(preflight && { preflight }),
+  })
   if (session.films.exporting(episode.id, cut.id)) return { ...needs('成片仍在排队或导出', '等待导出并核对保存的文件'), exporting: true }
-  if (!shots) return needs('时间线没有画面', episode.story.shots.length ? '把分镜放入当前剪辑' : '添加分镜或放入已有画面')
+  if (!shots) return needs('时间线没有画面', episode.story.shots.length ? '把分镜放入当前剪辑' : '添加分镜或放入已有画面', 'empty-picture')
   if (generating) return needs('镜头画面仍在生成', '等待生成结束，再检查剪辑采用的版本')
   if (errors.length) {
     const issue = errors[0]!
-    if (missing.size) return needs(`${missing.size} 个镜头未就绪：${issue.message}`, '生成或替换缺失的画面，并检查截取范围')
-    if (played.overlays?.some((clip) => clip.id === issue.item)) return needs(issue.message, '替换缺失的叠加画面，并检查截取范围')
-    return needs(issue.message, '调整声音或字幕，确保素材可用且不超出画面')
+    if (missing.size) return needs(`${missing.size} 个镜头未就绪：${issue.message}`, '生成或替换缺失的画面，并检查截取范围', issue.code)
+    if (played.overlays?.some((clip) => clip.id === issue.item))
+      return needs(issue.message, '替换缺失的叠加画面，并检查截取范围', issue.code)
+    return needs(issue.message, '调整声音或字幕，确保素材可用且不超出画面', issue.code)
   }
   if (gap) return needs(gap.reason, gap.next)
   if (!record) {

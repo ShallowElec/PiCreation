@@ -574,7 +574,7 @@ export function registerCutDelivery(
       ctx.inspection?.({
         scope: preflight(before, params.range),
         ...(errors.length && { issue: `导出预检未通过：${errors[0]!.message}` }),
-        ...(errors.length && !params.range && { blockedCut: { episode: before.episode.id, cut: before.cut.id } }),
+        ...(errors.length && !params.range && { blockedCut: { episode: before.episode.id, cut: before.cut.id, error: errors[0]! } }),
       })
       timelineFindings(before.cut, before.episode, range, before.film.entities, (finding, evidence) => findings.push(evidence ?? finding))
       return report(

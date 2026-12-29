@@ -1,5 +1,6 @@
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { FilmIssue } from './filmExport'
 
 /** A rented machine is still the person's GPU, not a generation provider. */
 const compute = z.enum(['local', 'remote', 'owned', 'cloud'])
@@ -37,6 +38,7 @@ export interface FilmAssessment {
   script: boolean
   delivered: boolean
   exporting?: boolean
+  preflight?: FilmIssue['code']
   reason?: string
   next: string
 }
