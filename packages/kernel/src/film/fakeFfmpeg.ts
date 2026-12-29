@@ -1,7 +1,7 @@
 /** FFmpeg and ffprobe without either, for the tests of what runs them. */
 import { writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import { pictureLength, type Cut } from '../shared/timeline'
+import { filmLength, playedCut, type Cut } from '../shared/timeline'
 import type { FilmRuntime } from './render'
 
 /** How a file of each kind starts, by which a project knows it. */
@@ -40,13 +40,15 @@ export function fakeFfmpeg(
 ) {
   const runs: string[][] = []
   const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
+  const length = filmLength(playedCut(film))
   const picture = {
     codec_type: 'video',
     width: film.width,
     height: film.height,
     avg_frame_rate: `${film.fps}/1`,
-    nb_read_frames: `${pictureLength(film)}`,
+    nb_read_frames: `${length}`,
   }
+  let delivered = picture
   const process: FilmRuntime['process'] = {
     async run({ command, args, cwd, onLine }) {
       runs.push(args)
@@ -54,9 +56,10 @@ export function fakeFfmpeg(
       if (basename(command).startsWith('ffprobe')) {
         if (states.includes('of no known kind')) return { code: 1, tail: ['Invalid data found when processing input'] }
         if (states.includes('warned about')) onLine?.('stderr', '[h264] co located POCs unavailable')
-        const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
+        const output = basename(args.at(-1)!).startsWith('film.')
+        const duration = output ? Number(delivered.nb_read_frames) / film.fps : 10
         const streams = [
-          { ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) },
+          { ...(output ? delivered : picture), ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) },
           {
             codec_type: 'audio',
             channels: states.includes('in mono') ? 1 : 6,
@@ -84,13 +87,26 @@ export function fakeFfmpeg(
         if (state[input] === 'broken off') onLine?.('stderr', `[in#${n}/matroska,webm @ 0x55] File ended prematurely`)
         if (state[input] === 'broken off, says FFmpeg 8.0') onLine?.('stderr', '[matroska,webm @ 0x55] File ended prematurely')
       }
-      // Every picture is trimmed to its frames, so they add up to what the run writes.
-      const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
-      const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)
+      // Simultaneous layers and transitions can read more frames than are delivered.
+      if (args.at(-1)?.startsWith('part-')) {
+        const size = /(?:scale=|color=black:s=)(\d+)[:x](\d+)/.exec(value(args, '-filter_complex'))
+        if (size) delivered = { ...picture, width: Number(size[1]), height: Number(size[2]) }
+      }
+      if (args.includes('-t') && args.includes('parts.txt'))
+        delivered = { ...delivered, nb_read_frames: String(Math.round(Number(value(args, '-t')) * film.fps)) }
+      const frames = args.includes('-frames:v')
+        ? Number(value(args, '-frames:v'))
+        : Number(/end_frame=(\d+)/.exec(args.join(' '))?.[1] ?? 0)
       onLine?.('stdout', `frame=${states.includes('cut off') ? frames - 9 : frames}`)
+      const raw = args.at(-2) === 'rawvideo'
+      if (raw) {
+        const grid = /scale=(\d+):(\d+):flags=area[^,]*,format=(rgb24|rgba)/.exec(args[args.lastIndexOf('-vf') + 1]!)
+        if (grid)
+          await writeFile(args.at(-1)!, Buffer.alloc(frames * Number(grid[1]) * Number(grid[2]) * (grid[3] === 'rgba' ? 4 : 3), 128))
+      }
       const still = args.find((arg) => arg.endsWith('frame-%d.png'))
       if (still) await Promise.all([0, 1, 2].map((n) => write(still.replace('%d', `${n}`))))
-      else if (cwd && args.at(-1) !== '-') await write(join(cwd, args.at(-1)!))
+      else if (!raw && cwd && args.at(-1) !== '-') await write(join(cwd, args.at(-1)!))
       return { code: 0, tail: [] }
     },
   }

@@ -57,7 +57,15 @@ const captionOptions: readonly { value: CaptionExport; label: string }[] = [
   { value: 'burn', label: '烧录字幕' },
 ]
 
-const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写' }
+const underWay: Record<FilmJob['kind'], string> = {
+  export: '正在导出',
+  transcribe: '正在转写',
+  finish: '正在精修',
+  compose: '正在分析剪辑',
+  cache: '正在生成预览缓存',
+  handoff: '正在打包交接文件',
+  production: '正在制作影片',
+}
 /** What a job under way is at. */
 const stateOf = ({ state, kind }: FilmJob) => (state === 'queued' ? '排队中' : underWay[kind])
 /** What an export in the queue waits for. */
