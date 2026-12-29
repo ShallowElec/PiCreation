@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { dispatching, unused } from '../fixtures/dispatching'
+import { STOPPED } from '../live'
 import { agent } from '../mcp/testing'
 import { ROLES } from '../shared/auth'
 import { MAX_TEXT } from './dispatcher'
@@ -15,7 +16,7 @@ const missing = { id: 'unknown', args: [] }
 
 async function project() {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-batch-pages-'))
-  const { registry, dispatcher, session, stop } = await dispatching(dir)
+  const { registry, dispatcher, session, stop, live, a } = await dispatching(dir)
   onTestFinished(async () => {
     await session.close()
     await rm(dir, { recursive: true, force: true })
@@ -28,7 +29,7 @@ async function project() {
   })
   const call = (tool: string, args: object, actor: Actor = 'external:a1', principal = agent([...ROLES.owner])) =>
     dispatcher.call(tool, args, { actor, signal: stop.signal, progress: unused }, { audience: 'mcp', tier: 'run', principal, admin: true })
-  return { call, session, requests: () => requests }
+  return { call, session, live, card: a, requests: () => requests }
 }
 
 const page = (handle: string, chunk = 0) => ({ reads: [{ id: 'batch', args: { handle }, chunk }] })
@@ -69,6 +70,62 @@ it('keeps the failure and every line status in view and pages the complete redac
   ])
   expect(requests()).toBe(1)
   expect(Object.values(session.bus.document.nodes).filter((node) => node.params.name === 'Once')).toHaveLength(1)
+})
+
+it('protects a newer draft until the caller gets the whole conflict, not just its summary', async () => {
+  const { call, session, card: id } = await project()
+  await call('read_app', { reads: [{ id: 'document', args: { path: ['nodes', id] } }] })
+  const text = '人工稿'.repeat(300) + '保留结尾'
+  session.execute({ command: 'node.setParams', args: { id, params: { text } } }, undefined)
+  const write = { id: 'node.setParams', args: { id, params: { text: '替换稿' } } }
+  const conflict = await call('do_actions', { lines: [list, write] })
+  expect(JSON.parse(conflict.text)).toMatchObject({ failedLine: 2, reason: expect.stringContaining('read_app') })
+  expect(conflict.text).not.toContain('保留结尾')
+  const retry = await call('do_actions', { lines: [write] })
+  expect(session.bus.document.nodes[id]?.params['text']).toBe(text)
+  expect(retry.text).toContain('保留结尾')
+  expect((await call('do_actions', { lines: [write] })).isError).toBeUndefined()
+  expect(session.bus.document.nodes[id]?.params['text']).toBe('替换稿')
+})
+
+it('does not count a redacted conflict as seeing the original text', async () => {
+  const { call, session, card: id } = await project()
+  const read = { reads: [{ id: 'document', args: { path: ['nodes', id] } }] }
+  await call('read_app', read)
+  const text = 'Palette: https://example.invalid/image?color=violet'
+  session.execute({ command: 'node.setParams', args: { id, params: { text } } }, undefined)
+  const edit = () => call('do_actions', { lines: [{ id: 'node.setParams', args: { id, params: { text: '替换稿' } } }] })
+  const refusal = await edit()
+  expect(refusal.text).not.toContain('violet')
+  expect(refusal.text).toContain('read_app')
+  expect((await edit()).isError).toBe(true)
+  expect(session.bus.document.nodes[id]?.params['text']).toBe(text)
+  const visible = 'Palette: indigo'
+  session.execute({ command: 'node.setParams', args: { id, params: { text: visible } } }, undefined)
+  expect((await call('read_app', read)).text).toContain(visible)
+  expect((await edit()).isError).toBeUndefined()
+})
+
+it('keeps an unseen conflict protected when a stop during rollback replaces the reply', async () => {
+  const { call, session, live, card: id } = await project()
+  await call('read_app', { reads: [{ id: 'document', args: { path: ['nodes', id] } }] })
+  const text = '保留这份人工稿'
+  session.execute({ command: 'node.setParams', args: { id, params: { text } } }, undefined)
+  const before = session.bus.document.nodes[id]
+  const rename = { id: 'node.setParams', args: { id, params: { name: '临时名字' } } }
+  const write = { id: 'node.setParams', args: { id, params: { text: '替换稿' } } }
+  let stopping: Promise<void> | undefined
+  const off = session.bus.subscribe(({ command, actor }) => {
+    if (command === 'undo') stopping = live.stop(actor, { actor: 'user' })
+  })
+  const reply = await call('do_actions', { lines: [rename, write], all: true }).finally(off)
+  await stopping
+  expect(reply).toMatchObject({ isError: true, text: STOPPED })
+  expect(session.bus.document.nodes[id]).toEqual(before)
+  await live.resume('external:a1', { actor: 'user' })
+  const retry = await call('do_actions', { lines: [write] })
+  expect(retry).toMatchObject({ isError: true, text: expect.stringContaining(text) })
+  expect(session.bus.document.nodes[id]?.params['text']).toBe(text)
 })
 
 it('does not hand out saved pages across actors, projects or withdrawn rights, or treat the handle as an action', async () => {

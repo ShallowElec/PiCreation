@@ -7,6 +7,7 @@ import { sourceRefusal, withKeptSources } from '../keptSources'
 import type { CatalogueEntry } from '../shared/catalogue'
 import { KernelError } from '../shared/rpc'
 import { overwrites, type Overwrites } from './fresh'
+import type { Handles } from './handles'
 import type { ToolContext } from './registry'
 
 interface Preview {
@@ -14,13 +15,23 @@ interface Preview {
   changes: Change[]
 }
 
+interface Batch {
+  mark: symbol
+  since: number
+  previews: WeakMap<object, Preview>
+  conflict?: Overwrites
+}
+
 /** The same call can also write through a page's handler. Its turn alone cannot tell two simultaneous calls apart. */
-const active = new AsyncLocalStorage<{ mark: symbol; since: number; previews: WeakMap<object, Preview> }>()
+const active = new AsyncLocalStorage<Batch>()
 export const currentBatch = (): symbol | undefined => active.getStore()?.mark
 
-export function withDocumentActions<T>(ctx: ToolContext, work: (mark: symbol) => Promise<T>): Promise<T> {
+export function withDocumentActions<T>(ctx: ToolContext, work: (batch: Batch) => Promise<T>): Promise<T> {
   const { bus } = ctx.session
-  return bus.inBatch(ctx.actor, (mark) => active.run({ mark, since: bus.rev, previews: new WeakMap() }, work, mark))
+  return bus.inBatch(ctx.actor, (mark) => {
+    const batch: Batch = { mark, since: bus.rev, previews: new WeakMap() }
+    return active.run(batch, work, batch)
+  })
 }
 
 function refused({ code, message }: Extract<Outcome, { ok: false }>): KernelError {
@@ -156,17 +167,33 @@ function invocation(entry: CatalogueEntry, args: unknown, ctx: ToolContext, prev
   }
 }
 
+function remember(handles: Handles, changes: readonly Change[], rev: number, state: { document: ProjectDocument; rev: number }): void {
+  handles.wrote(changes, rev)
+  const made = changes.flatMap(({ table, id, before }) => (table === 'nodes' && !before ? [id] : []))
+  if (made.length) handles.saw(made, state)
+}
+
 export function previewCommand(
   entry: CatalogueEntry,
   args: unknown,
   ctx: ToolContext,
-  sequence?: { document: ProjectDocument; newId: () => string; result?: unknown },
+  sequence?: { document: ProjectDocument; since?: number; reads?: Handles; newId: () => string; result?: unknown },
 ): Change[] {
   const { bus } = ctx.session
-  const outcome = bus.preview(invocation(entry, args, ctx, sequence?.document ?? bus.document), sequence)
+  const request = invocation(entry, args, ctx, sequence?.document ?? bus.document)
+  const handles = sequence ? (sequence.reads ??= ctx.handles.previewReads()) : ctx.handles
+  if (sequence) {
+    request.unseen = (changes) => {
+      const over = overwrites(bus, ctx.actor, handles, changes, (id) => id)
+      return over || unseen(ctx, changes, sequence.since ?? bus.rev, handles, sequence.document) ? 'record changed' : null
+    }
+  }
+  const outcome = bus.preview(request, sequence)
   if (!outcome.ok) throw refused(outcome)
-  if (sequence) sequence.result = outcome.result ?? { rev: outcome.rev, ids: outcome.changes.map(({ id }) => id) }
-  if (isPlainObject(args)) active.getStore()?.previews.set(args, outcome)
+  if (sequence) {
+    remember(handles, outcome.changes, outcome.rev, { document: sequence.document, rev: outcome.rev })
+    sequence.result = outcome.result ?? { rev: outcome.rev, ids: outcome.changes.map(({ id }) => id) }
+  } else if (isPlainObject(args)) active.getStore()?.previews.set(args, outcome)
   return outcome.changes
 }
 
@@ -183,11 +210,16 @@ function differs(preview: Preview, changes: readonly Change[]): boolean {
 }
 
 /** A line is seen with its destination card. For a new line both ends must still be as the agent read them. */
-function unseen(ctx: ToolContext, changes: readonly Change[], since: number): boolean {
-  const { handles, session } = ctx
-  const { bus } = session
+function unseen(
+  ctx: ToolContext,
+  changes: readonly Change[],
+  since: number,
+  handles = ctx.handles,
+  document = ctx.session.bus.document,
+): boolean {
+  const { bus } = ctx.session
   const stale = (id: string) => {
-    const node = bus.document.nodes[id]
+    const node = document.nodes[id]
     if (!node) return false
     if (handles.seen(id)) return !handles.knows(id, node, bus.writtenAt('nodes', id))
     return bus.writtenAt('nodes', id) > Math.max(since, handles.readAt([id]))
@@ -235,14 +267,14 @@ export async function documentAction(entry: CatalogueEntry, args: unknown, ctx: 
   })
   if (!outcome.ok) {
     if (over) {
-      over.tell()
+      // Only the final batch reply knows whether the caller gets the whole refusal.
+      if (batch) batch.conflict = over
+      else over.tell()
       throw over.error
     }
     throw refused(outcome)
   }
-  handles.wrote(own, outcome.rev)
-  const made = own.flatMap(({ table, id, before }) => (table === 'nodes' && !before ? [id] : []))
-  if (made.length) handles.saw(made, bus)
+  remember(handles, own, outcome.rev, bus)
   if (entry.id === 'film.save') await session.written(outcome.rev)
   return outcome.result ?? { rev: outcome.rev, ids: own.map(({ id }) => id) }
 }

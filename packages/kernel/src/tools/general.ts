@@ -29,6 +29,7 @@ import { batchResults } from './batchResults'
 import { asked, ASKED_KEYWORD } from './asked'
 import { Waits } from './consent'
 import { commandArgs, documentAction, previewCommand, rollbackActions, suppliesStudioFiles, withDocumentActions } from './documentActions'
+import type { Overwrites } from './fresh'
 import { longWork } from './longWork'
 import { once } from './once'
 import { pageInputs } from './pageActions'
@@ -209,6 +210,7 @@ function validated(entry: CatalogueEntry, args: unknown, ctx: ToolContext, docum
 
 interface Draft {
   document: ProjectDocument
+  since: number
   newId: () => string
   spent: Cost[]
   result?: unknown
@@ -462,7 +464,7 @@ async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Inv
   const named = new Map<string, ActionAnswer>()
   // Neither a deleted card's $ reference nor a literal id copied from another preview can name a new card.
   const draft: Draft | undefined = check
-    ? { document: ctx.session.bus.document, newId: () => `preview-${randomUUID()}`, spent: [] }
+    ? { document: ctx.session.bus.document, since: ctx.session.bus.rev, newId: () => `preview-${randomUUID()}`, spent: [] }
     : undefined
   const answers: (ActionAnswer & { id: string })[] = []
   const mixed = new Set<number>()
@@ -504,9 +506,11 @@ async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Inv
       answers.push({ id, ...answer })
     }
   }
+  let conflict: Overwrites | undefined
   if (check) await execute()
   else
-    await withDocumentActions(ctx, async (mark) => {
+    await withDocumentActions(ctx, async (group) => {
+      const { mark } = group
       try {
         await execute()
       } catch (error) {
@@ -534,8 +538,9 @@ async function batch({ lines, check, all }: Batch, ctx: ToolContext, invoke: Inv
           }
         }
       }
+      conflict = group.conflict
     })
-  return batchResults(ctx, answers, failed)
+  return batchResults(ctx, answers, failed, conflict)
 }
 
 export function registerGeneral(registry: ToolRegistry, invoke: Invoke): void {
