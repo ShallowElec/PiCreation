@@ -14,13 +14,17 @@ export function computeOf(request: string): ComputeTarget | undefined {
     /(?:不要|不能|不得|禁止|别|勿)\s*(?:误?[把将]|拿)[^，,。；;！？!?\n]{1,40}(?:当(?!前)|视为|算作|认作|冒充|混为)[^，,。；;！？!?\n]*/g,
     '',
   )
-  // An alternative in a prohibition ("别用远程机器或云端平台") is not a choice the person offered.
-  const allowed = text.replace(
-    /(?:别用|不要用|不要使用|不使用|不允许|不用|禁用|禁止|拒绝|\b(?:no|without|do not use)\b)[^，,。；;\n]*/gi,
-    '',
-  )
   const local = /本机|本地|这台电脑|我的电脑|(?:改用|换用|换成|切换到)\s*这台机器|\blocal(?:ly)?\b/i
   const remote = /远程(?:机器|算力|显卡|服务器|\s*GPU|(?=\s*(?:或|都可以|均可|$)))|\bremote\b|AutoDL/i
+  // An alternative in a prohibition ("别用远程机器或云端平台") is not a choice the person offered.
+  let remoteDenied = false
+  const allowed = text.replace(
+    /(?:别用|不要用|不要使用|不使用|不允许|不用|禁用|禁止|拒绝|\b(?:no|without|do not use)\b)[^，,。；;\n]*/gi,
+    (clause) => {
+      remoteDenied ||= remote.test(clause)
+      return ''
+    },
+  )
   const noCloud = /(?:不|别|禁|拒绝)[^，。；\n]{0,10}(?:云端|云平台|云服务|上云)|\b(?:no|without) (?:paid )?cloud\b/i.test(text)
   let either = false
   for (const clause of allowed.split(/[，,。；;\n]/)) {
@@ -33,7 +37,7 @@ export function computeOf(request: string): ComputeTarget | undefined {
     }
   }
   if (either) return 'owned'
-  if (noCloud && remote.test(text) && !remote.test(allowed)) return 'local'
+  if (noCloud && remoteDenied && !remote.test(allowed)) return 'local'
   if (noCloud && local.test(text) && !local.test(allowed)) return 'remote'
   if (local.test(allowed)) return 'local'
   // “This machine” can refer to the remote named earlier in the same request.
@@ -41,7 +45,7 @@ export function computeOf(request: string): ComputeTarget | undefined {
   const machine = allowed.indexOf('这台机器')
   if (
     destination >= 0 &&
-    (machine < 0 || destination < machine) &&
+    (machine < 0 || (!remoteDenied && destination < machine)) &&
     !/(?:没|未|不|别).{0,4}(?:接入|接进|远程|AutoDL)|(?:AutoDL|远程机器).{0,5}(?:未|没|不可用)/i.test(text)
   )
     return 'remote'
