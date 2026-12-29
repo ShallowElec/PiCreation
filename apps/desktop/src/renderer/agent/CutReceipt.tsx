@@ -1,4 +1,5 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
+import type { CreationProgress } from '@picreation/kernel/shared/creation'
 import { filmPlace } from '@picreation/kernel/shared/film'
 import { useMemo, useState } from 'react'
 import { exportRecord } from '../film/exports'
@@ -8,6 +9,24 @@ import { Status } from '../ui/labels'
 import { editingStep, pageTurn, showAgentNode, showCutStep } from './follow'
 import { cutOutcome } from './receiptText'
 import { liveDesk } from './useCutDesk'
+
+export type Delivery = NonNullable<CreationProgress['steps'][number]['delivery']>
+
+/** A receipt names an export; a verified plan also pins its episode and file. */
+export function useDelivery(store: Store, target: string | Delivery | undefined) {
+  const doc = useStore(store, (s) => (target ? s.doc : null))
+  return useMemo(() => {
+    if (!doc || !target) return
+    const delivery = typeof target === 'string' ? exportRecord(doc, target) : exportRecord(doc, target.exportId, target.episodeId)
+    if (!delivery || (typeof target !== 'string' && delivery.record.video.asset !== target.asset)) return
+    const { episode, record } = delivery
+    const { current } = store.operation()
+    const open = () => {
+      if (current() && store.state.doc === doc) store.set({ exportDialog: { record }, result: null })
+    }
+    return { episode, record, open }
+  }, [store, doc, target])
+}
 
 /** The sheet owns the ledger, undo and costs. Keep an unfinished edit actionable even when the sheet stayed closed. */
 export function CutReceipt({
@@ -26,8 +45,8 @@ export function CutReceipt({
   const step = receipt.undone ? undefined : editingStep(receipt.step)
   const place = step && 'node' in step ? filmPlace(step.node) : null
   const status = cutOutcome(outcome)
-  const doc = useStore(store, (s) => s.doc)
-  const delivery = useMemo(() => (exportId ? exportRecord(doc, exportId) : undefined), [doc, exportId])
+  const node = useStore(store, (s) => step && 'node' in step && s.doc.nodes[step.node])
+  const delivery = useDelivery(store, exportId)
   const canContinue = useStore(
     store,
     (s) => s.online && !s.agentSending && !pageTurn(s) && holds(s, 'edit') && s.agentPrompts.some((p) => p.turn === turn),
@@ -37,7 +56,7 @@ export function CutReceipt({
   const visit = () => {
     if (step) {
       if ('node' in step) {
-        if (doc.nodes[step.node]) showAgentNode(store, step.node)
+        if (node) showAgentNode(store, step.node)
       } else showCutStep(store, step)
     } else if (delivery) {
       // A declined inspection need not have an editing step. Find its actual source, not a namesake in another episode.
@@ -60,7 +79,7 @@ export function CutReceipt({
             type="button"
             className="link"
             data-tip="前往查看"
-            disabled={'node' in step && !doc.nodes[step.node]}
+            disabled={'node' in step && !node}
             onClick={() => {
               visit()
               if (inSheet) store.set({ result: null })
@@ -83,12 +102,7 @@ export function CutReceipt({
         </button>
       )}
       {exportId && (
-        <button
-          type="button"
-          className="link"
-          disabled={!delivery}
-          onClick={() => delivery && store.set({ exportDialog: { record: delivery.record }, result: null })}
-        >
+        <button type="button" className="link" disabled={!delivery} onClick={delivery?.open}>
           {delivery ? '查看成片' : '成片记录不可用'}
         </button>
       )}

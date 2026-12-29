@@ -33,13 +33,19 @@ export function hearHandoffs() {
 /** Whether the page's person started `job`, on whichever page: they alone may stop it. */
 export const mayCancel = ({ principal }: State, job: FilmJob): boolean => job.by.id === (principal.account ?? OWNER.id)
 
-/** Resolve the saved file and its episode together: different episodes can have the same cut id. */
-export function exportRecord(doc: ProjectDocument, id: string) {
+/** Export ids belong to an episode. Without that episode, never guess between matching records. */
+export function exportRecord(doc: ProjectDocument, id: string, episodeId?: string) {
   const { film } = readFilm(doc.nodes)
+  let match
   for (const episode of film.episodes) {
+    if (episodeId !== undefined && episode.id !== episodeId) continue
     const record = episode.exports.find((item) => item.id === id)
-    if (record) return { film, episode, record }
+    if (!record) continue
+    if (match) return
+    match = { film, episode, record }
+    if (episodeId !== undefined) break
   }
+  return match
 }
 
 /** Starts an export again as `job` was asked for, of its cut as the project has it by now. */

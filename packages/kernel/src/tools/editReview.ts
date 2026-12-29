@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { reviewWithin } from '../film/editReview'
+import { reviewStamp } from '../filmAcceptance'
 import type { KernelParts } from '../parts'
 import type { productionRoutes } from '../routes/production'
 import { privateText } from '../shared/creationMedia'
 import { KernelError } from '../shared/rpc'
+import { playedCut } from '../shared/timeline'
 import { activeCutFor, checkCutTarget, cutRange, cutScope, cutTarget, reportPage } from './cut'
 import { cutOwner, withStop } from './cutDelivery'
 import type { ToolContext, ToolRegistry } from './registry'
@@ -73,7 +75,11 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
               ? '复查范围内还有未实测的画面，请检查素材和本地运行环境。'
               : undefined
           const scope = JSON.stringify(['program', episodeId, cutId, ...(range ? [range.start, range.end] : [])])
-          ctx.inspection?.({ scope, ...(issue && { issue }) })
+          ctx.inspection?.({
+            scope,
+            program: { episodeId, cutId, whole: !range, stamp: reviewStamp(episodeId, playedCut(cut)) },
+            ...(issue && { issue }),
+          })
         }
         const point = visible[0] ?? selected[0]
         if (point)

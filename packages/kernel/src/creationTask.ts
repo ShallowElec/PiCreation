@@ -7,6 +7,7 @@ import { NOTHING_OFFERED, type Offering } from './shared/image'
 import { activeCut, activeEpisode, filmId, openFilm, readFilm, type Opened } from './shared/film'
 import { followCut } from './shared/followCut'
 import { worded } from './shared/reason'
+import type { Inspection } from './taskResult'
 import type { ToolResult } from './tools/registry'
 
 /** Read only the person's constraints, never an action argument, an imported prompt or a provider's answer. */
@@ -486,6 +487,21 @@ export class CreationTask {
     }
   }
 
+  reviewed(session: Session, { program, scope, issue }: Inspection): void {
+    const { goal } = this.brief
+    if (!program || goal.episode !== program.episodeId || (goal.awaitingCopy?.cut ?? goal.cut) !== program.cutId) return
+    const { episodeId, cutId, stamp, whole } = program
+    const prior = goal.review?.stamp === stamp ? goal.review.findings : undefined
+    if (!issue && !prior) return
+    // A continuation starts with an empty tool log, not an empty list of outstanding checks.
+    const findings = prior && !whole ? prior.filter((item) => item.scope !== scope) : []
+    if (issue) findings.push({ scope, reason: issue })
+    else if (findings.length === prior?.length) return
+    if (findings.length) goal.review = { episodeId, cutId, stamp, findings }
+    else delete goal.review
+    this.#saveTarget(session)
+  }
+
   reviewChanged(): void {
     this.#assessment = undefined
   }
@@ -554,6 +570,7 @@ export class CreationTask {
               : state === 'interrupted'
                 ? '创作已中断'
                 : '本轮已结束'
+    const review = state === 'blocked' && film.delivery
     const reason = state === 'interrupted' ? '没有自动重发未完成的任务' : !delivered ? blocker : undefined
     const wanted = goal.shots ?? shots
     const footage = ready > 0 && ready === shots && shots === wanted
@@ -561,8 +578,8 @@ export class CreationTask {
     return {
       turn: this.turn,
       title,
-      state,
-      action,
+      state: review ? 'partial' : state,
+      action: review ? '成片待复核' : action,
       shots,
       ready,
       seconds,
@@ -582,7 +599,7 @@ export class CreationTask {
           at: 'cut',
           done: footage && timed && (!goal.captions || captions > 0),
         },
-        { label: '验收成片', at: 'cut', done: delivered },
+        { label: '验收成片', at: 'cut', done: delivered, ...((state === 'delivered' || review) && { delivery: film.delivery }) },
       ],
     }
   }

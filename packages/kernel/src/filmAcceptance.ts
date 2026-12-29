@@ -13,7 +13,7 @@ import { NOTHING_OFFERED, type Offering } from './shared/image'
 import { mediaKindOf } from './shared/mediaId'
 import { shotAt } from './shared/shotPlaces'
 import { cardOfShot } from './shared/shots'
-import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
+import { audible, captionLines, endOf, filmLength, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
 import { exportCheck, inspectionIssue } from './taskResult'
 
 /** Bind a copy-only request to the stored edit, not to the media the storyboard currently resolves for it. */
@@ -54,7 +54,7 @@ function picture(c: PlayedClip) {
 }
 
 /** Bind the renderer's inspection to the actual takes, trims, sound and words, not to their names or a project revision. */
-function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: boolean): string {
+function proof(episode: string, cut: PlayedCut, record: FilmExport | undefined, captioned: boolean): string {
   const clips = cut.clips.map(picture)
   const sounds = cut.sounds
     .filter((s) => audible(cut, s.track))
@@ -64,15 +64,20 @@ function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: b
     })
   const cue = (c: PlayedCut['captions'][number]) => [c.start, c.frames, c.text]
   const captions = cut.captions.map((c) => withPlayback(cue(c), c.lane, c.style, c.animation, c.timings, c.positions))
-  const { video, id, frames, fps, audio, subtitles } = record
+  const frames = record?.frames ?? filmLength(cut)
   const data: unknown[] = [
     [episode, cut.id, cut.fps, cut.width, cut.height, audible(cut, 'dialogue')],
     clips,
     sounds,
     [captions, cut.captionSize, cut.captionHeight, cut.muted.includes('captions'), captioned],
-    [id, record.created, video.asset, video.width, video.height, video.duration, frames, fps, audio, subtitles],
-    record.warnings?.map(({ code }) => code),
   ]
+  if (record) {
+    const { video, id, fps, audio, subtitles } = record
+    data.push(
+      [id, record.created, video.asset, video.width, video.height, video.duration, frames, fps, audio, subtitles],
+      record.warnings?.map(({ code }) => code),
+    )
+  }
   if (cut.overlays?.length) data.push({ overlays: cut.overlays.map((c) => [c.start, c.lane, picture(c)]) })
   if (cut.captionStyle) data.push({ captionStyle: cut.captionStyle })
   for (const layer of cut.adjustments ?? []) {
@@ -80,7 +85,7 @@ function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: b
     const effects = layer.effects.filter((effect) => !effect.disabled)
     if (effects.length) data.push({ start: layer.start, frames: layer.frames, effects })
   }
-  if ((captioned || subtitles) && captions.length > 1 && mayGroupDifferently(cut)) {
+  if ((captioned || record?.subtitles) && captions.length > 1 && mayGroupDifferently(cut)) {
     // Keep existing proofs where the actual cue boundaries haven't changed, including overlapping lines.
     const ordered = (lines: PlayedCut['captions']) => lines.sort((a, b) => a.start - b.start).map(cue)
     const groups = ordered(captionLines(cut))
@@ -88,6 +93,9 @@ function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: b
   }
   return `${captioned ? 'cc' : 'video'}:${createHash('sha256').update(JSON.stringify(data)).digest('hex')}`
 }
+
+/** A local review concerns the playing timeline, independent of its name and any particular export. */
+export const reviewStamp = (episode: string, cut: PlayedCut) => proof(episode, cut, undefined, true)
 
 // The run's activity keeps this over a restart. Manual exports need no agent activity to be usable in this session.
 const rendered = new WeakMap<Session, Map<string, string>>()
@@ -264,5 +272,9 @@ export async function assessFilm(
     if (issue) return needs(issue, '请核对成片提示，确认创作意图或修改后重新导出')
   }
   const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
-  return { ...facts, delivered: true, next: `可交付成片；${review}` }
+  const delivery = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
+  const finding = goal.review
+  if (finding?.episodeId === episode.id && finding.cutId === cut.id && finding.stamp === reviewStamp(episode.id, played))
+    return { ...needs(finding.findings[0]!.reason, '查看成片并核对剪辑提示'), delivery }
+  return { ...facts, delivered: true, delivery, next: `可交付成片；${review}` }
 }

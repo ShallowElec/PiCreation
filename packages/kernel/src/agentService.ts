@@ -1889,7 +1889,15 @@ export class AgentService {
       ...(running.recipient?.visual && { recipient: running.recipient.name }),
       inspection: (evidence) => {
         const checks = (running.inspections ??= new Map())
+        const { program } = evidence
+        if (program?.whole) {
+          // A new scan of the entire programme supersedes its ranges, never other cuts or file inspections.
+          for (const [scope, prior] of checks) {
+            if (prior.program?.episodeId === program.episodeId && prior.program.cutId === program.cutId) checks.delete(scope)
+          }
+        }
         checks.set(evidence.scope, evidence)
+        if (program) running.task?.reviewed(running.session, evidence)
       },
       cardProgress: (text, node, reason) => progress(text, { node, rev: running.session.bus.rev, reason }),
     }

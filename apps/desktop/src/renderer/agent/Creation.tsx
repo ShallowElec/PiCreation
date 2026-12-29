@@ -13,6 +13,7 @@ import { jump, placeAt, PLACE_NAMES } from '../places/places'
 import { drafterOf, holds, useProjectSpent, useStore, type Store } from '../store'
 import { Stat, Status, StatusDot } from '../ui/labels'
 import { Meter } from '../ui/meters'
+import { useDelivery, type Delivery } from './CutReceipt'
 import { Progress } from './Progress'
 import { costsText, turnCosts, turnText } from './receiptText'
 import { hasSheet, openQuestion } from './results'
@@ -31,11 +32,49 @@ const CONTINUE = '继续上次的创作，保留我的修改，不要重复提�
 
 export function CreationEntry({ store }: { store: Store }) {
   const agent = useStore(store, (s) => (hasSheet(s) && holds(s, 'edit') ? s.agent : null))
+  const documentId = useStore(store, (s) => s.documentId)
   if (!agent?.creation) return null
   const { creation } = agent
   const current = agent.running.findLast((t) => t.client === client)
   if (current && current.turn !== creation.turn) return null
-  return <Turn key={creation.turn} store={store} agent={agent} progress={creation} />
+  return <Turn key={`${documentId}:${creation.turn}`} store={store} agent={agent} progress={creation} />
+}
+
+function DeliveryStep({
+  store,
+  target,
+  label,
+  done,
+  close,
+}: {
+  store: Store
+  target: Delivery
+  label: string
+  done: boolean
+  close(): void
+}) {
+  const delivery = useDelivery(store, target)
+  const action = delivery ? '查看成片' : '成片记录不可用'
+  const tip = done ? '查看已验收的成片，不切换剪辑版本' : '查看待复核的成片，不切换剪辑版本'
+  return (
+    <button
+      type="button"
+      aria-label={`${label}：${action}`}
+      aria-description={done ? '已达成' : '成片待复核'}
+      aria-haspopup={delivery ? 'dialog' : undefined}
+      data-tip={delivery ? tip : action}
+      disabled={!delivery}
+      onClick={() => {
+        close()
+        delivery?.open()
+      }}
+    >
+      {done ? <icon.Check /> : <StatusDot tone="neutral" />}
+      {label}
+      <span>{action}</span>
+      <icon.ArrowForward />
+    </button>
+  )
 }
 
 function Turn({ store, agent, progress }: { store: Store; agent: AgentState; progress: CreationProgress }) {
@@ -105,23 +144,27 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
             <>
               <Meter label="创作计划" progress value={done} max={steps.length} valueText={`${done}/${steps.length} 步`} />
               <ol>
-                {steps.map(({ at, label, done }) => (
+                {steps.map(({ at, label, done, delivery }) => (
                   <li key={label}>
-                    <button
-                      type="button"
-                      aria-label={`${label}：前往${PAGES[at]}`}
-                      aria-description={done ? '已达成' : '未达成'}
-                      onClick={() => {
-                        close()
-                        if (at === 'engines') jump(store, { place: 'engines' })
-                        else goTo(store, { workspace: at === 'cut' ? 'edit' : at })
-                      }}
-                    >
-                      {done ? <icon.Check /> : <StatusDot tone="neutral" />}
-                      {label}
-                      <span>{label.startsWith(PAGES[at]) ? '查看' : `去${PAGES[at]}`}</span>
-                      <icon.ArrowForward />
-                    </button>
+                    {delivery && (done ? state === 'delivered' : state === 'partial') ? (
+                      <DeliveryStep store={store} target={delivery} label={label} done={done} close={close} />
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`${label}：前往${PAGES[at]}`}
+                        aria-description={done ? '已达成' : '未达成'}
+                        onClick={() => {
+                          close()
+                          if (at === 'engines') jump(store, { place: 'engines' })
+                          else goTo(store, { workspace: at === 'cut' ? 'edit' : at })
+                        }}
+                      >
+                        {done ? <icon.Check /> : <StatusDot tone="neutral" />}
+                        {label}
+                        <span>{label.startsWith(PAGES[at]) ? '查看' : `去${PAGES[at]}`}</span>
+                        <icon.ArrowForward />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ol>
