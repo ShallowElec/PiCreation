@@ -11,7 +11,11 @@ import { deskFor, pageTurn, showCutStep } from './follow'
 /** A steer can never refer to a previous turn's changes. Receipts are shared across pages, their desks are not. */
 function source(s: State) {
   if (!s.online || s.paused || s.closed || s.signedOut || !holds(s, 'edit')) return
-  return pageTurn(s) ?? s.agent?.receipts.find((r) => r.client === client && r.desk)
+  const running = pageTurn(s)
+  if (running) return running
+  // Undoing the latest edit must not turn a correction into a decision on an older desk.
+  const receipt = s.agent?.receipts.find((r) => r.client === client && r.desk)
+  return receipt?.undone ? undefined : receipt
 }
 
 function current(store: Store) {

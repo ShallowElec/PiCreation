@@ -138,6 +138,8 @@ export interface Receipt {
   counts: ReceiptCounts
   /** Includes timeline and deletion steps that node counts leave out. */
   wrote?: boolean
+  /** All the turn's document edits were taken back. The receipt still records what it did. */
+  undone?: true
 }
 
 /** A paused, private task. The original request and tool arguments never go on the agent event stream. */

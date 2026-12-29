@@ -23,7 +23,7 @@ export function CutReceipt({
 }) {
   const [details, setDetails] = useState(false)
   const { outcome, message, reply, exportId, turn } = receipt
-  const step = editingStep(receipt.step)
+  const step = receipt.undone ? undefined : editingStep(receipt.step)
   const place = step && 'node' in step ? filmPlace(step.node) : null
   const status = cutOutcome(outcome)
   const doc = useStore(store, (s) => s.doc)
@@ -92,7 +92,7 @@ export function CutReceipt({
           {delivery ? '查看成片' : '成片记录不可用'}
         </button>
       )}
-      {status && canContinue && (
+      {status && canContinue && !receipt.undone && (
         <button
           type="button"
           className="link receipt-next"

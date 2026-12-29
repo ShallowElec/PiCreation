@@ -218,7 +218,7 @@ function yieldToPerson(store: Store, turn: string) {
 export function useAgentFollow(store: Store): void {
   const current = useStore(
     store,
-    (s) => pageTurn(s) ?? s.agent?.receipts.find((r) => r.client === client && r.turn === s.agentPrompts[0]?.turn),
+    (s) => pageTurn(s) ?? s.agent?.receipts.find((r) => r.client === client && r.turn === s.agentPrompts[0]?.turn && !r.undone),
   )
   const turn = current?.turn
   const stopped = current && ('outcome' in current ? current.outcome === 'aborted' : current.stopping)
