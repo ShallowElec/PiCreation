@@ -127,7 +127,7 @@ export function briefOf(
   session: Session,
 ): CreationBrief | undefined {
   // A source comparison is not a delivery check, even in a film conversation or when the person excludes the movie.
-  if (CHECK.test(text) && /素材|原图|分镜|镜头|帧/.test(text)) {
+  if (checking(text, false) && /素材|原图/.test(text) && /比较|对比|对照|比对/.test(text)) {
     const requested = text.replace(/(?:不要|无需|别|不)(?:再)?(?:查看|看|检查|核对|审阅|验收)(?:已有的?|旧)?成片/g, '')
     if (!/成片|导出|交付|验收|\b(?:mp4|webm|export)\b/i.test(requested)) return
   }
