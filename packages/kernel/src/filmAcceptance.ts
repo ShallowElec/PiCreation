@@ -263,5 +263,6 @@ export async function assessFilm(
     if (issue) return needs(issue, '请核对成片提示，确认创作意图或修改后重新导出')
   }
   const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
-  return { ...facts, delivered: true, next: `可交付成片；${review}` }
+  const delivery = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
+  return { ...facts, delivered: true, delivery, next: `可交付成片；${review}` }
 }

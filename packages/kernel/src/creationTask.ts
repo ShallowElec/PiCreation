@@ -527,7 +527,7 @@ export class CreationTask {
           at: 'cut',
           done: footage && timed && (!goal.captions || captions > 0),
         },
-        { label: '验收成片', at: 'cut', done: delivered },
+        { label: '验收成片', at: 'cut', done: delivered, ...(state === 'delivered' && { delivery: film.delivery }) },
       ],
     }
   }

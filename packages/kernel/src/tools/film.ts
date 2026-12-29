@@ -40,7 +40,7 @@ const pages = new WeakMap<Handles, { rev: number; last: number; selections: Map<
 async function acceptance(ctx: ToolContext, { episode, cut, offering }: FilmAt): Promise<FilmPage['acceptance']> {
   const { session, filmGoal } = ctx
   const goal = { ...filmGoal, episode: episode.id, cut: cut.id }
-  const status = await assessFilm(session, goal, offering, ctx.exportIntents)
+  const { delivery: _delivery, ...status } = await assessFilm(session, goal, offering, ctx.exportIntents)
   if (!isFilmTarget(filmGoal, episode.id, cut.id))
     return { ...status, delivered: false, reason: '这不是目标剧集或剪辑', next: '切换到目标版本再核验' }
   const job = session.films.exporting(episode.id, cut.id) ?? latestFilm(episode, cut.id, goal.format)

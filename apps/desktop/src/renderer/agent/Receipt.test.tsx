@@ -1,7 +1,10 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import { CANCELLED, type ActivityNews, type ActivityPage, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
-import type { CreationSnapshot } from '@picreation/kernel/shared/creation'
+import type { CreationProgress, CreationSnapshot } from '@picreation/kernel/shared/creation'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type FilmExport } from '@picreation/kernel/shared/film'
+import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { askedQuestions } from '@picreation/kernel/testing'
 import { inPlaceOf, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
@@ -9,6 +12,7 @@ import { backgroundEntry } from '@picreation/kernel/testing'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
+import { ExportRecord } from '../film/ExportDialog'
 import { CANVAS, placeAt } from '../places/places'
 import { NO_FOCUS, Store, type State } from '../store'
 import { AgentsFrame, AgentsSlot } from './AtWork'
@@ -101,6 +105,7 @@ async function ended(
         <AgentsSlot />
       </AgentsFrame>
       <PromptLine store={store} open={open} close={() => undefined} field={{ current: null }} />
+      <ExportRecord store={store} />
     </ProgressClock>
   )
   const view = mount(scene(false))
@@ -859,6 +864,89 @@ it('keeps the live film in reach on each workspace without opening a sheet over 
   await view.click('创作进度')
   await view.click('算力：前往引擎与平台')
   expect(view.store.state.place.place).toBe('engines')
+})
+
+const accepted: Omit<CreationProgress, 'spent'> = {
+  ...film,
+  state: 'delivered',
+  steps: [
+    { label: '验收成片', done: true, at: 'cut', delivery: { episodeId: 'sea', exportId: 'accepted', asset: `${'a'.repeat(64)}.mp4` } },
+  ],
+}
+
+function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' = 'accepted') {
+  const name = '归航'
+  const still = { name, kind: 'image' as const, asset: `${'c'.repeat(64)}.png` }
+  const output = (id: string, cutId: string, created: number, digit: string): FilmExport => ({
+    id,
+    cutId,
+    created,
+    name,
+    frames: 48,
+    fps: 24,
+    audio: false,
+    black: [],
+    stills: [still, still, still],
+    video: { name, kind: 'video', asset: `${digit.repeat(64)}.mp4`, width: 1280, height: 720, duration: 2 },
+  })
+  const first = emptyEpisode('harbor', '第 1 集')
+  first.cuts = [emptyCut('copy', name)]
+  first.exports = [output('accepted', 'copy', 1, status === 'identical' ? 'a' : 'd')]
+  const episode = emptyEpisode('sea', '第 2 集')
+  episode.cuts = [emptyCut('original', name), emptyCut('copy', name)]
+  episode.exports = [output('latest', 'original', 2, 'b')]
+  if (status !== 'deleted') episode.exports.push(output('accepted', 'copy', 1, status === 'replaced' ? 'e' : 'a'))
+  const base = readFilm({}).film
+  const { put } = filmEdit(base, { ...base, episodes: [first, episode] }, {}, 1)
+  const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, params, position: { x: 0, y: 0 } }]))
+  return { nodes, edges: {} }
+}
+
+it.each(['accepted', 'identical'] as const)(
+  'opens the accepted copy without guessing its source when another episode shares the export id (%s)',
+  async (status) => {
+    const opened = { episode: 'sea', cuts: { sea: 'original' } }
+    const view = await ended([], {}, filming(accepted, { doc: deliveries(status), opened, preferences: defaultPreferences('1') }))
+    const { principal } = view.store.state
+    await view.settle(() => view.store.set({ principal: { ...principal, scopes: ['view', 'edit', 'own'] } }))
+    const start = vi.spyOn(api, 'exportFilm')
+    await view.click('创作进度')
+    await view.click('验收成片：查看成片')
+    expect(view.said()).not.toContain('收起创作进度')
+    expect(view.tagged('video').map((video) => video.src)).toEqual([`assets/${'a'.repeat(64)}.mp4`])
+    expect(view.text()).toContain('找不到对应的剪辑或导出记录')
+    expect(view.said()).not.toContain('在对应剪辑中验片')
+    expect(view.store.state).toMatchObject({ workspace: 'canvas', opened })
+    expect(start).not.toHaveBeenCalled()
+  },
+)
+
+it.each(['deleted', 'replaced'] as const)('disables a %s delivery while the plan is open', async (status) => {
+  const view = await ended([], {}, filming(accepted, { doc: deliveries() }))
+  await view.click('创作进度')
+  expect(view.said()).toContain('验收成片：查看成片')
+  await view.settle(() => view.store.set({ doc: deliveries(status) }))
+  expect(view.tagged('button').find((button) => button['aria-label'] === '验收成片：成片记录不可用')).toHaveProperty('disabled')
+  expect(view.said()).not.toContain('验收成片：前往剪辑')
+  expect(view.tagged('video')).toEqual([])
+})
+
+it('closes the old plan when a different project restores the same turn and export ids', async () => {
+  const view = await ended([], {}, filming(accepted, { documentId: 'first', doc: deliveries() }))
+  await view.click('创作进度')
+  expect(view.said()).toContain('验收成片：查看成片')
+  await view.settle(() => view.store.set(filming(accepted, { documentId: 'second', doc: deliveries() })))
+  expect(view.said()).not.toContain('验收成片：查看成片')
+  expect(view.tagged('video')).toEqual([])
+})
+
+it('keeps the cut shortcut for older delivered plans without an export id', async () => {
+  const steps = [{ label: '验收成片', done: true, at: 'cut' as const }]
+  const view = await ended([], {}, filming({ ...accepted, steps }, { doc: deliveries() }))
+  await view.click('创作进度')
+  await view.click('验收成片：前往剪辑')
+  expect(view.store.state.workspace).toBe('edit')
+  expect(view.tagged('video')).toEqual([])
 })
 
 it('separates a read-only check from delivery and shows the same turn cost in the plan and the receipt, apart from the project', async () => {

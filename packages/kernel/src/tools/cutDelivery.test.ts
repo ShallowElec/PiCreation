@@ -909,10 +909,17 @@ it.each([
   expect(episode.exports[0]).toMatchObject({ cutId: copy.id, frames: 12 })
   expect(receipts[0]).toMatchObject({ outcome: 'done', reply: '已核验副本' })
   expect(creation).toMatchObject({ state: 'delivered', seconds: 0.5 })
+  const delivery = {
+    label: '验收成片',
+    delivery: { episodeId: episode.id, exportId: episode.exports[0]!.id, asset: episode.exports[0]!.video.asset },
+  }
+  expect(creation?.steps).toContainEqual(expect.objectContaining(delivery))
   expect(checkpoint).toMatchObject({ cut: copy.id, format: 'webm' })
   await kernel.close()
   kernel = await start()
-  expect((await kernel.agentState()).creation).toMatchObject({ state: 'delivered', turn: creation!.turn })
+  const restored = (await kernel.agentState()).creation
+  expect(restored).toMatchObject({ state: 'delivered', turn: creation!.turn })
+  expect(restored?.steps).toContainEqual(expect.objectContaining(delivery))
 })
 
 it.each([
@@ -926,6 +933,7 @@ it.each([
   expect(episode.exports[0]?.frames).toBeGreaterThan(0)
   expect(checkpoint?.cut).toBe('cut-1')
   expect(creation?.state).toBe('partial')
+  expect(creation?.steps.some((step) => step.delivery)).toBe(false)
 })
 
 it('allows a separate corrected export after exporting the original by mistake', async () => {
@@ -1017,6 +1025,7 @@ it('keeps a copy’s measured warning until the person confirms it and reopens i
   const { episode, creation, receipts } = await copyAndExport(requestCopy, [exportCopy(wholeCopy)], { fade: true })
   const record = episode.exports[0]!
   expect(creation).toMatchObject({ state: 'blocked', reason: expect.stringContaining('黑场') })
+  expect(creation?.steps.some((step) => step.delivery)).toBe(false)
   expect(receipts[0]).toMatchObject({ outcome: 'unverified', exportId: record.id })
   const key = exportIntentKey(
     episode.id,
@@ -1026,9 +1035,13 @@ it('keeps a copy’s measured warning until the person confirms it and reopens i
   const { documentId, rev } = await kernel.session()
   const input = { documentId, rev, episodeId: episode.id, exportId: record.id, key }
   await kernel.dispatch('agentExportDecision', [{ ...input, intentional: true }], page)
-  expect((await kernel.agentState()).creation?.state).toBe('delivered')
+  const accepted = (await kernel.agentState()).creation
+  expect(accepted?.state).toBe('delivered')
+  expect(accepted?.steps.at(-1)?.delivery?.exportId).toBe(record.id)
   await kernel.dispatch('agentExportDecision', [{ ...input, intentional: false }], page)
-  expect((await kernel.agentState()).creation?.state).toBe('blocked')
+  const revoked = (await kernel.agentState()).creation
+  expect(revoked?.state).toBe('blocked')
+  expect(revoked?.steps.some((step) => step.delivery)).toBe(false)
 })
 
 it('delivers both orientations from one cut and scopes the verified frames of a historical export to the selected range', async () => {

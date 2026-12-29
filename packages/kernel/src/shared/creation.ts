@@ -34,6 +34,8 @@ export const briefSchema = z.object({
 })
 export type CreationBrief = z.infer<typeof briefSchema>
 
+const delivery = z.object({ episodeId: z.string(), exportId: z.string(), asset: z.string() })
+
 export interface FilmAssessment {
   shots: number
   ready: number
@@ -41,6 +43,8 @@ export interface FilmAssessment {
   seconds: number
   script: boolean
   delivered: boolean
+  /** The record that passed the file and cut checks, not the latest job on the page. */
+  delivery?: z.infer<typeof delivery>
   exporting?: boolean
   preflight?: FilmIssue['code']
   reason?: string
@@ -55,7 +59,14 @@ export const progressSchema = z.object({
   action: z.string(),
   next: z.string(),
   reason: z.string().optional(),
-  steps: z.array(z.object({ label: z.string(), done: z.boolean(), at: z.enum(['canvas', 'script', 'board', 'cut', 'engines']) })),
+  steps: z.array(
+    z.object({
+      label: z.string(),
+      done: z.boolean(),
+      at: z.enum(['canvas', 'script', 'board', 'cut', 'engines']),
+      delivery: delivery.optional(),
+    }),
+  ),
   shots: z.int().nonnegative(),
   ready: z.int().nonnegative(),
   captions: z.int().nonnegative(),
