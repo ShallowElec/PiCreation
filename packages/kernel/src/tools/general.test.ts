@@ -205,6 +205,57 @@ const picture = () => {
   return { type: IMAGE, position: { x: 320, y: 0 }, params: { name: '灯塔', recipe, results: [], current: 0, size: 240 } }
 }
 
+it.each([
+  { conflict: false, sameFile: false, added: false },
+  { conflict: true, sameFile: false, added: false },
+  { conflict: false, sameFile: true, added: false },
+  { conflict: false, sameFile: true, added: true },
+  { conflict: true, sameFile: true, added: true },
+])('protects a person’s choice on a different result (%o)', async ({ conflict, sameFile, added }) => {
+  const { call } = await setup()
+  const card = picture()
+  const results = ['a', sameFile ? 'a' : 'b'].map((key) => ({ asset: `${key.repeat(64)}.png`, width: 64, height: 64 }))
+  const made = await call([{ id: 'node.create', args: added ? card : { ...card, params: { ...card.params, results } } }])
+  const [created] = JSON.parse(made.text) as [{ result: { id: string } }]
+  const { id } = created.result
+  if (added) session.bus.execute({ command: 'node.setParams', args: { id, params: { results } }, actor: 'system' })
+  const items = (index: number) => [{ id, index }]
+  const like = (index: number, liked: boolean) => call([{ id: 'image.like', args: { items: items(index), liked } }])
+  const chosen = conflict ? [...items(0), ...items(1)] : items(0)
+  expect(session.execute({ command: 'image.like', args: { items: chosen, liked: true } }, undefined).ok).toBe(true)
+  expect((await like(1, !conflict)).isError).toBe(conflict || undefined)
+  const refused = await like(0, false)
+  expect(refused.isError).toBe(true)
+  expect(session.bus.document.nodes[id]?.params['results']).toMatchObject([{ liked: true }, { liked: true }])
+  expect(refused.text).toContain('喜欢')
+  expect((await like(0, false)).isError).toBeUndefined()
+  expect(session.bus.document.nodes[id]?.params['results']).toMatchObject([{ liked: false }, { liked: true }])
+})
+
+it('protects a person’s like after removing an earlier run with the same preview', async () => {
+  const { call } = await setup()
+  const card = picture()
+  const asset = `${'a'.repeat(64)}.png`
+  const results = [1, 2].map((at) => ({
+    asset,
+    width: 64,
+    height: 64,
+    made: { recipe: card.params.recipe, inputs: [], at },
+    liked: at === 1,
+  }))
+  const made = await call([{ id: 'node.create', args: { ...card, params: { ...card.params, results } } }])
+  const [created] = JSON.parse(made.text) as [{ result: { id: string } }]
+  const { id } = created.result
+  expect(session.execute({ command: 'image.like', args: { items: [{ id, index: 1 }], liked: true } }, undefined).ok).toBe(true)
+  const removed = await call([{ id: 'image.removeResults', args: { id, assets: [{ asset, at: 1 }] } }])
+  expect(removed.isError, removed.text).toBeUndefined()
+  const unlike = () => call([{ id: 'image.like', args: { items: [{ id, index: 0 }], liked: false } }])
+  expect((await unlike()).text).toContain('喜欢')
+  expect(session.bus.document.nodes[id]?.params['results']).toMatchObject([{ made: { at: 2 }, liked: true }])
+  expect((await unlike()).isError).toBeUndefined()
+  expect(session.bus.document.nodes[id]?.params['results']).toMatchObject([{ made: { at: 2 }, liked: false }])
+})
+
 it.each(['old', 'new'])('checks the %s workflow against the model selected earlier in the batch', async (model) => {
   const { call } = await setup()
   const added = await call([{ id: 'node.create', args: picture() }])

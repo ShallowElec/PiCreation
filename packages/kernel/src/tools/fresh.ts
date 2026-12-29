@@ -18,9 +18,25 @@ const PLACING = ['position', 'order'] as const
 const LIKED = 'liked.'
 const isPlacing = (field: string): field is (typeof PLACING)[number] => PLACING.some((one) => one === field)
 
+/** As in image.removeResults, a file and a generation time identify a result. Imports can repeat without a time. */
+function previewOf({ asset, made }: Record<string, unknown>): string {
+  const at = isRecord(made) ? made.at : undefined
+  return `${LIKED}${String(asset)}${typeof at === 'number' ? `@${at}` : ''}`
+}
+
+function likeKeys() {
+  const counts = new Map<string, number>()
+  return (result: Record<string, unknown>) => {
+    const key = previewOf(result)
+    const n = (counts.get(key) ?? 0) + 1
+    counts.set(key, n)
+    return n === 1 ? key : `${key}:${n}`
+  }
+}
+
 /**
  * The fields of a card one by one, a recipe's among them as `recipe.<field>`, as 活动 names them. That a result is liked
- * is a field of its own, `liked.<file>`: a run that adds a result leaves what is said of the others alone.
+ * is a field of its own: a run that adds a result leaves what is said of the others alone.
  */
 function fieldsOf(node: NodeRecord): Map<string, unknown> {
   const { recipe, ...own } = node.params
@@ -28,12 +44,16 @@ function fieldsOf(node: NodeRecord): Map<string, unknown> {
   if (isRecord(recipe)) for (const [key, value] of Object.entries(recipe)) fields.set(`recipe.${key}`, value)
   else fields.set('recipe', recipe)
   const { results } = own
-  if (Array.isArray(results) && results.every(isRecord)) {
+  if (Array.isArray(results) && results.length && results.every(isRecord)) {
+    const key = likeKeys()
     fields.set(
       'results',
-      results.map(({ liked: _, ...result }) => result),
+      results.map(({ liked, ...result }) => {
+        const field = key(result)
+        if (liked) fields.set(field, true)
+        return result
+      }),
     )
-    for (const { asset, liked } of results) if (liked) fields.set(`${LIKED}${String(asset)}`, true)
   }
   return fields
 }
@@ -44,18 +64,57 @@ function differing(a: NodeRecord, b: NodeRecord): string[] {
   return [...new Set([...was.keys(), ...is.keys()])].filter((field) => !equal(was.get(field), is.get(field)))
 }
 
+/** The result list and each like are separate fields. A new result can be liked before the next inspection. */
+function withChoices(known: unknown, current: unknown, fields: Set<string>) {
+  if (!Array.isArray(current) || !current.every(isRecord)) return current
+  const previous = Array.isArray(known) && known.every(isRecord) ? known : []
+  const priorKey = likeKeys()
+  const prior = new Map(previous.map((item) => [priorKey(item), item]))
+  const latestKey = likeKeys()
+  const latest = new Map(current.map((item) => [latestKey(item), item]))
+  const replace = fields.has('results')
+  const results = Array.from(replace ? latest : prior, ([field, item]) => {
+    const source = fields.has(field) ? latest.get(field) : prior.get(field)
+    return source?.liked === item.liked ? item : put(item, source ?? {}, 'liked')
+  })
+  if (replace) return results
+
+  // Remember a new choice at its original occurrence without learning its siblings' likes.
+  const added = new Set<string>()
+  for (const field of fields) {
+    const item = latest.get(field)
+    if (item && !prior.has(field)) added.add(previewOf(item))
+  }
+  if (added.size) {
+    for (const [field, item] of latest) {
+      if (prior.has(field) || !added.has(previewOf(item))) continue
+      results.push(fields.has(field) || item.liked === undefined ? item : put(item, {}, 'liked'))
+    }
+  }
+  return results
+}
+
 /** `node` with `fields` as `from` has them. */
 export function withFields(node: NodeRecord, from: NodeRecord, fields: readonly string[]): NodeRecord {
   const next = { ...node, params: { ...node.params } }
+  let choices = false
   for (const field of fields) {
     if (isPlacing(field)) {
       Object.assign(next, { [field]: from[field] })
       continue
     }
+    if (field.startsWith(LIKED) || field === 'results') {
+      choices = true
+      continue
+    }
     const [recipe, source] = [next.params.recipe, from.params.recipe]
     const ofRecipe = field.startsWith('recipe.')
     if (ofRecipe && isRecord(recipe) && isRecord(source)) next.params.recipe = put(recipe, source, field.slice('recipe.'.length))
-    else next.params = put(next.params, from.params, ofRecipe ? 'recipe' : field.startsWith(LIKED) ? 'results' : field)
+    else next.params = put(next.params, from.params, ofRecipe ? 'recipe' : field)
+  }
+  if (choices) {
+    if ('results' in from.params) next.params['results'] = withChoices(node.params['results'], from.params.results, new Set(fields))
+    else delete next.params['results']
   }
   return next
 }
@@ -67,7 +126,7 @@ function put(to: Record<string, unknown>, from: Record<string, unknown>, key: st
 
 /** `seen`, what an agent knows of a card, once the agent itself changed it from `before` to `after`. */
 export const withOwn = (seen: NodeRecord, before: NodeRecord, after: NodeRecord): NodeRecord =>
-  withFields(seen, after, differing(before, after))
+  seen === before ? after : withFields(seen, after, differing(before, after))
 
 /** What a field is called for the person, as far as an agent's tools write it. */
 const TITLES: Readonly<Record<string, string>> = {
