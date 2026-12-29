@@ -921,6 +921,24 @@ it.each(['accepted', 'identical'] as const)(
   },
 )
 
+it('opens the exact export for review without counting a flagged caption as accepted', async () => {
+  const reason = '第 130 帧：文字可能超出画面边缘 5% 的安全区，请核对画面。'
+  const steps = [{ ...accepted.steps[0]!, done: false }]
+  const plan = { ...accepted, steps, state: 'partial' as const, action: '成片待复核', reason, next: '核对字幕' }
+  const view = await ended([], {}, filming(plan, { doc: deliveries(), preferences: defaultPreferences('1') }))
+  await view.click('创作进度')
+  expect(view.text()).toContain(reason)
+  expect(view.text()).toContain('0/1 步')
+  const label = '验收成片：查看成片'
+  expect(view.tagged('button').find((button) => button['aria-label'] === label)).toMatchObject({
+    'aria-description': '成片待复核',
+    'data-tip': expect.stringContaining('待复核'),
+  })
+  await view.click(label)
+  expect(view.tagged('video').map((video) => video.src)).toEqual([`assets/${'a'.repeat(64)}.mp4`])
+  expect(view.store.state.workspace).toBe('canvas')
+})
+
 it.each(['deleted', 'replaced'] as const)('disables a %s delivery while the plan is open', async (status) => {
   const view = await ended([], {}, filming(accepted, { doc: deliveries() }))
   await view.click('创作进度')

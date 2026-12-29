@@ -40,23 +40,36 @@ export function CreationEntry({ store }: { store: Store }) {
   return <Turn key={`${documentId}:${creation.turn}`} store={store} agent={agent} progress={creation} />
 }
 
-function DeliveryStep({ store, target, label, close }: { store: Store; target: Delivery; label: string; close(): void }) {
+function DeliveryStep({
+  store,
+  target,
+  label,
+  done,
+  close,
+}: {
+  store: Store
+  target: Delivery
+  label: string
+  done: boolean
+  close(): void
+}) {
   const delivery = useDelivery(store, target)
   const action = delivery ? '查看成片' : '成片记录不可用'
+  const tip = done ? '查看已验收的成片，不切换剪辑版本' : '查看待复核的成片，不切换剪辑版本'
   return (
     <button
       type="button"
       aria-label={`${label}：${action}`}
-      aria-description="已达成"
+      aria-description={done ? '已达成' : '成片待复核'}
       aria-haspopup={delivery ? 'dialog' : undefined}
-      data-tip={delivery ? '查看已验收的成片，不切换剪辑版本' : action}
+      data-tip={delivery ? tip : action}
       disabled={!delivery}
       onClick={() => {
         close()
         delivery?.open()
       }}
     >
-      <icon.Check />
+      {done ? <icon.Check /> : <StatusDot tone="neutral" />}
       {label}
       <span>{action}</span>
       <icon.ArrowForward />
@@ -133,8 +146,8 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
               <ol>
                 {steps.map(({ at, label, done, delivery }) => (
                   <li key={label}>
-                    {state === 'delivered' && done && delivery ? (
-                      <DeliveryStep store={store} target={delivery} label={label} close={close} />
+                    {delivery && (done ? state === 'delivered' : state === 'partial') ? (
+                      <DeliveryStep store={store} target={delivery} label={label} done={done} close={close} />
                     ) : (
                       <button
                         type="button"

@@ -1021,6 +1021,36 @@ it.each([
   expect((await kernel.agentState()).creation).toMatchObject({ state: 'delivered', turn })
 })
 
+it('opens the saved movie for review without claiming a flagged caption passed, even after a restart', async () => {
+  const inspect = async () => {
+    const { documentId, rev } = await kernel.session()
+    return useTool('review_edit_events', { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1' })
+  }
+  const render = exportCopy(() => [{ format: 'webm', versionId: 'cut-1', captions: 'burn' }])
+  await kernel.close()
+  kernel = await start([inspect, render, fauxAssistantMessage('已导出')])
+  const source = await seaAtNight(12)
+  const cut = { ...source, clips: source.clips.slice(0, 1) }
+  await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 1, y: 50 } }] })
+  const run = async () => {
+    kernel.connect(page.client, owner)
+    const { turn } = (await kernel.dispatch('agentPrompt', ['核对字幕，导出完整短片 WebM，烧录中文字幕。'], page)) as { turn: string }
+    await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+    return kernel.agentState()
+  }
+  const state = await run()
+  expect(state.receipts[0]).toMatchObject({ outcome: 'unverified', message: expect.stringContaining('安全区') })
+  const record = (await saved()).exports[0]!
+  const pending = { state: 'partial', reason: expect.stringContaining('安全区') }
+  expect(state.creation).toMatchObject(pending)
+  expect(state.creation?.steps.at(-1)).toMatchObject({ done: false, delivery: { exportId: record.id } })
+  await kernel.close()
+  kernel = await start([inspect, render, fauxAssistantMessage('已导出')])
+  expect((await kernel.agentState()).creation).toMatchObject(pending)
+  await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: '海风', style: { x: 50, y: 50 } }] })
+  expect((await run()).creation).toMatchObject({ state: 'delivered' })
+}, 15_000)
+
 it('keeps a copy’s measured warning until the person confirms it and reopens it on revocation', async () => {
   const { episode, creation, receipts } = await copyAndExport(requestCopy, [exportCopy(wholeCopy)], { fade: true })
   const record = episode.exports[0]!

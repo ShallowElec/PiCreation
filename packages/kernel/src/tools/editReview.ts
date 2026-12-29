@@ -73,7 +73,7 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
               ? '复查范围内还有未实测的画面，请检查素材和本地运行环境。'
               : undefined
           const scope = JSON.stringify(['program', episodeId, cutId, ...(range ? [range.start, range.end] : [])])
-          ctx.inspection?.({ scope, ...(issue && { issue }) })
+          ctx.inspection?.({ scope, ...(issue && { issue, program: { episodeId, cutId } }) })
         }
         const point = visible[0] ?? selected[0]
         if (point)
