@@ -840,6 +840,31 @@ const exportCopy =
   }
 const queueCopy = useTool('export_film', { cut: 'c3' })
 
+it('keeps a queued export on the receipt through a later timeline check without crediting it again', async () => {
+  const wait = useTool('wait_for_run', { runs: ['j1'] })
+  const audit = async () => {
+    const { documentId, rev } = await kernel.session()
+    return useTool('audit_cut', { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', format: 'webm' })
+  }
+  const reply = fauxAssistantMessage('已导出 [短片]。')
+  await kernel.close()
+  kernel = await start([useTool('read_film'), useTool('export_film', { format: 'webm' }), wait, audit, reply, wait, audit, reply])
+  kernel.connect(page.client, owner)
+  const source = await seaAtNight(12)
+  await save({ ...source, clips: source.clips.slice(0, 1) })
+  const ask = async (text: string) => {
+    const { turn } = (await kernel.dispatch('agentPrompt', [text], page)) as { turn: string }
+    await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+    return (await kernel.agentState()).receipts[0]!
+  }
+  const first = await ask('导出短片 WebM，再检查剪辑。')
+  const [record] = (await saved()).exports
+  expect(first).toMatchObject({ outcome: 'done', exportId: record!.id })
+  const second = await ask('查一下之前的导出记录。')
+  expect(second.outcome).toBe('unverified')
+  expect(second.exportId).toBeUndefined()
+}, 15_000)
+
 async function copyAndExport(
   prompt: string,
   steps: FauxResponseStep[],
