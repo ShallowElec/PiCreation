@@ -30,8 +30,8 @@ const press = vi.hoisted(() => {
   vi.stubGlobal('navigator', { platform: 'Linux' })
   vi.stubGlobal('Element', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return (key: string) => {
-    const event = { key, preventDefault: () => undefined, stopPropagation: () => undefined }
+  return (key: string, modifiers: Partial<KeyboardEvent> = {}) => {
+    const event = { key, ...modifiers, preventDefault: () => undefined, stopPropagation: () => undefined }
     for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener(event)
   }
 })
@@ -638,6 +638,24 @@ it('shuttles back from the playhead with J, forward from there with L and stops 
   await shown.settle(() => press('k'))
   expect(frames).toEqual([72, 66, 72])
   expect(shown.said()).toContain('播放')
+})
+
+it('loops between I and O in both directions until Shift+L is pressed again', async () => {
+  const { shown, playhead } = cutPage('s3')
+  const paint = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1)
+  vi.spyOn(performance, 'now').mockReturnValue(1000)
+  for (const key of ['i', 'ArrowRight', 'o']) await shown.settle(() => press(key))
+  const toggle = () => shown.settle(() => press('L', { shiftKey: true }))
+  const step = async (key: string) => {
+    await shown.settle(() => press(key))
+    await shown.settle(() => paint.mock.lastCall![0](1050))
+    return playhead()
+  }
+  await toggle()
+  expect(await step('l')).toBe(72)
+  expect(await step('j')).toBe(73)
+  await toggle()
+  expect(await step('l')).toBe(74)
 })
 
 it('opens the board on the clip under the playhead without first changing the selection in the editor', async () => {

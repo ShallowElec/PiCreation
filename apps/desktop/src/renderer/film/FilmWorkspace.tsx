@@ -156,7 +156,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [height, setHeight] = useState(38)
   const silent = useSilent(cut, mayEdit)
   const head = usePlayhead(store, episode.id, cut)
-  const { frame, setFrame, markers, length, played, range, selected, select, pause, seek } = head
+  const { frame, setFrame, markers, loop, length, played, range, selected, select, pause, seek } = head
   const selectedIds = useMemo(() => (selected ? [selected] : []), [selected])
   const marked = useMemo(() => {
     if (markers.start === undefined && markers.end === undefined) return
@@ -578,6 +578,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 playing={head.direction === 'forward'}
                 onSeek={setFrame}
                 onPause={pause}
+                {...(loop && { loop })}
                 {...(!readOnly &&
                   !cut.locked.includes('captions') && {
                     onCaptionHeight: (captionHeight: number) => update({ ...cut, captionHeight }),
@@ -606,7 +607,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               </div>
             )}
           </div>
-          {head.transport}
+          <div className="film-transport">{head.transport}</div>
         </section>
         {panel === 'inspector' && selected && (
           <SidePart id="panel inspector" label="检视器" at={selected} close={closeSide}>
