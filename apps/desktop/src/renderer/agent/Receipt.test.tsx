@@ -245,10 +245,13 @@ it('shows the private reply when its receipt arrives and never keeps it in the a
   await view.click('任务结果：Agent 本轮结束')
   expect(view.text()).not.toContain('铜铃')
   await view.settle(() => view.store.set({ agent }))
-  expect(view.text()).toContain('Agent 说：记住了铜铃。\n\n| 声音 | 来源 |\n| --- | --- |\n| 叮 | 船头 |')
+  expect(view.text()).toContain('Agent 说：记住了铜铃。')
+  expect(view.text()).toContain('声音来源叮船头')
+  expect(view.tagged('td')).toHaveLength(2)
   expect(view.text()).toContain(warning)
   await view.settle(() => view.store.set({ agent: { ...agent, receipts: [] } }))
   expect(view.text()).not.toContain('铜铃')
+  expect(view.tagged('table')).toHaveLength(0)
   expect(view.store.state.results[0]?.end.said).toBeUndefined()
 })
 
@@ -293,6 +296,47 @@ it('formats Chinese inline text but leaves code contents, unmatched markers, HTM
   expect(view.tagged('code')).toHaveLength(1)
   expect(view.tagged('img')).toEqual([])
   expect(view.links()).toEqual([])
+})
+
+it('shows a film review as rows and leaves ordinary pipes before and after it alone', async () => {
+  const said = '甲 | 乙\n\n| 镜头 | 对照 |\n| :--- | --- |\n| 7｜00:25 | **湿窗台** |\n| 8｜00:30 | 灯下\\|白羽 |\n保留 | 原文'
+  const view = await ended([], { said })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.tagged('th')).toHaveLength(2)
+  expect(view.tagged('td')).toHaveLength(4)
+  expect(view.text()).toContain('镜头对照7｜00:25湿窗台8｜00:30灯下|白羽')
+  expect(view.text()).toContain('甲 | 乙')
+  expect(view.text()).toContain('保留 | 原文')
+})
+
+it.each([
+  ['```markdown', '```'],
+  ['  ~~~~md', '  ~~~~~'],
+])('keeps examples inside %s literal and formats the review after the fence', async (open, close) => {
+  const table = '| 镜头 | 对照 |\n| --- | --- |\n| **7** | `窗台` |'
+  const example = `${open}\n~~~\n${table}\n[成片](picreation://asset/${'a'.repeat(64)}.mp4)\n${close}`
+  const view = await ended([], { said: `${example}\n${table}` })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain(example)
+  expect(view.tagged('table')).toHaveLength(1)
+  expect(view.text()).toContain('镜头对照7窗台')
+})
+
+it('keeps the rest of an unfinished code example literal even without a table', async () => {
+  const example = '````\n```\n**原文**与`示例`'
+  const view = await ended([], { said: `**示范**\n${example}` })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain(`Agent 说：示范\n${example}`)
+})
+
+it('shows only the asset label without turning the reply into an action or rewriting code and ordinary brackets', async () => {
+  const link = `[《蓝信》（MP4）](picreation://asset/${'a'.repeat(64)}.mp4)`
+  const raw = '[版本](原版) [说明](https://example.org/) [片段](picreation://asset/bad.mp4)'
+  const view = await ended([], { said: `${link} 已导出。${raw}\n\`${link}\`` })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain(`Agent 说：《蓝信》（MP4） 已导出。${raw}\n${link}`)
+  expect(view.links()).toEqual([])
+  expect(view.tagged('img')).toEqual([])
 })
 
 it.each([
