@@ -372,6 +372,19 @@ it('paints each wire in its role’s rest colour, a wire of a selected card lit 
   ])
 })
 
+it('traces the card under the pointer until a selection pins a different path', () => {
+  const { wires, repaint, scene, strokes } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')])
+  const trace = (id: string) => {
+    wires.hoverCard(id)
+    repaint({ x: 0, y: 0, z: 1 })
+    return strokes.slice(-2).map((s) => s.colour)
+  }
+  expect(trace('b')).toEqual(['oklch(L 265)', 'oklch(L 165)'])
+  expect(trace('a')).toEqual(['oklch(L 265)', 'oklch(R 165)'])
+  wires.set({ ...scene, selected: new Set(['a']) })
+  expect(trace('c')).toEqual(['oklch(L 265)', 'oklch(R 165)'])
+})
+
 it('paints no wire out of view', () => {
   expect(painted([line('e1', 'a', 'reference')], {}, { x: 5000, y: 0, z: 1 }).strokes).toEqual([])
 })

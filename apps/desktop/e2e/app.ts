@@ -452,6 +452,13 @@ export async function makeAt(window: Page, price: string) {
 export const node = (window: Page, name: string) =>
   window.locator('.node', { has: window.locator(`:is(.card2d-media, .pile .card) img[alt="${name}"]`) })
 
+/** Select the picture to reveal its unused output, then pick up a line from it. */
+export async function startWire(window: Page, source: Locator) {
+  await source.locator('.card2d-media').click()
+  await source.locator('.card2d-out').hover()
+  await window.mouse.down()
+}
+
 /** The canvas captures a line's pointer. Enter the card first, then aim at the named area it reveals. */
 export async function aimInput(window: Page, card: Locator, role: 'reference' | 'init' | 'control' | 'first' | 'last' | 'prompt') {
   const move = async (el: Locator) => {

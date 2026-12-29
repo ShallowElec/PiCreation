@@ -4,7 +4,18 @@
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { chromium } from '@playwright/test'
-import { aimInput, makePicture, newHome, node, openCurrentProject, start, startKernel, startOf, unfoldPlaces } from '../e2e/app.ts'
+import {
+  aimInput,
+  makePicture,
+  newHome,
+  node,
+  openCurrentProject,
+  start,
+  startKernel,
+  startOf,
+  startWire,
+  unfoldPlaces,
+} from '../e2e/app.ts'
 
 const [folder] = process.argv.slice(2)
 if (!folder) {
@@ -44,9 +55,7 @@ async function desktop(env, use) {
 
 /** Drags a line from `from`'s port into `to` as its `role`. */
 async function link(window, from, to, role) {
-  await from.hover()
-  await from.locator('.card2d-out').hover()
-  await window.mouse.down()
+  await startWire(window, from)
   await aimInput(window, to, role)
   await window.mouse.up()
 }

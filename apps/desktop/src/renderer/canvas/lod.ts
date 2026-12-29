@@ -48,10 +48,10 @@ export function lodOf(screenWidth: number, held = false): Lod {
 }
 
 /**
- * The levels of detail for a node card:
- * - `full`: the title row, the media and the prompt.
+ * The levels of detail for a node card. A finished still at rest keeps its connections but hides the title and prompt.
+ * - `full`: the media, title row and prompt.
  * - `compact`: the title row drawn twice as large, the media and its state; no prompt.
- * - `block`: the media at its smallest thumbnail over a bar in the state's colour; no title or text.
+ * - `block`: the media over a bar in the state's colour; no title or text.
  * - `dot`: one rounded box, ringed in the state's colour while busy or failed.
  */
 export type Tier = 'full' | 'compact' | 'block' | 'dot'

@@ -50,6 +50,7 @@ test('a kernel that dies is started again under the window, which then sends wha
     const project = () => readFileSync(join(home, 'projects', '未命名项目', 'project.json'), 'utf8')
     // The result, which the page can show before it is in the file, would be gone with the kernel.
     await expect.poll(project).toContain('"asset"')
+    await window.keyboard.press('Escape')
     const { pid } = JSON.parse(readFileSync(join(home, 'user-data', 'kernel.json'), 'utf8')) as { pid: number }
     // The next kernel can be there before all of it is written, and the page is not to find it until then.
     const written = Promise.withResolvers<void>()
@@ -57,6 +58,7 @@ test('a kernel that dies is started again under the window, which then sends wha
     process.kill(pid, 'SIGKILL')
     const lost = window.getByText('连接已断开，正在重连…')
     await expect(lost).toBeVisible()
+    await node(window, '灯塔').locator('.card2d-media').click()
     const name = window.locator('.node .card2d-name')
     await name.dblclick()
     await name.locator('input.rename').fill('夜里的灯塔')

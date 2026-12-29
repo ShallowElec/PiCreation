@@ -1,5 +1,5 @@
 import type { NodeRecord } from '@picreation/core'
-import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type Session } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
@@ -13,21 +13,27 @@ import { cardRect } from '../geometry'
 import { sourcesFor } from '../hooks/usePortPick'
 import { useScene } from '../hooks/useScene'
 import { useSelection } from '../hooks/useShowNode'
+import { createIndex } from '../spatial'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1, addEventListener: () => undefined })
+const browser = vi.hoisted(() => {
+  const stub = { HTMLIFrameElement: class {}, devicePixelRatio: 1, addEventListener: () => undefined }
+  vi.stubGlobal('window', stub)
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // Moving the camera ends any glide under way, which Node has no frames for.
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  return stub
 })
 
 beforeEach(() => vi.useFakeTimers())
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  browser.devicePixelRatio = 1
+  vi.useRealTimers()
+})
 
 const MADE = `${'a'.repeat(64)}.png`
 const IMPORTED: NodeRecord = {
@@ -69,6 +75,7 @@ function layer(
   })
   const cards = nodes.filter((n) => !readImage(n)).map((n) => ({ node: n }))
   const rects = new Map([...pictures.map((i) => [i.node.id, i.rect] as const), ...cards.map((c) => [c.node.id, cardRect(c.node)] as const)])
+  const index = createIndex(Array.from(rects, ([id, rect]) => ({ id, rect })))
   const store = new Store(
     {
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
@@ -88,8 +95,18 @@ function layer(
   store.set({ clients })
   const view = new View()
   const none = () => undefined
-  /** The layer as drawn at `zoom`, with its thumbnails sized for `settledZoom` and `solo` selected on its own. */
-  const scene = (zoom = 1, settledZoom = 1, solo: string | null = null, arriving: Arriving[] = []) => (
+  const decoded: string[] = []
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => {
+        decoded.push(this.src)
+        return Promise.resolve()
+      }
+    },
+  )
+  const scene = (solo: string | null = null, arriving: Arriving[] = [], hidden = new Map<string, string>()) => (
     <NodesLayer
       store={store}
       view={view}
@@ -101,14 +118,14 @@ function layer(
       items={pictures}
       cards={cards}
       rectOf={(id) => rects.get(id) ?? null}
-      hidden={new Map()}
+      index={index}
+      hidden={hidden}
       selected={new Set(solo ? [solo] : [])}
       solo={solo}
       open={undefined}
       moving={[]}
       near={new Set(nodes.map((n) => n.id))}
-      zoom={zoom}
-      settledZoom={settledZoom}
+      zoom={1}
       actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }}
       editing={editing ? 'n1' : null}
       link={null}
@@ -122,7 +139,7 @@ function layer(
     />
   )
   const page = mount(scene())
-  return { store, page, view, scene, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
+  return { store, page, view, scene, decoded, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
 }
 
 it('draws a picture as a card at a tier', async () => {
@@ -137,7 +154,7 @@ it('marks only the reviewed take on its card, until the next prompt, without cha
     { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3, liked: true },
   ]
   const card = (current: number) => ({ ...IMPORTED, params: { ...IMPORTED.params, results, current } })
-  const { store, page } = layer(card(0), false, [{ ...IMPORTED, id: 'n2' }])
+  const { store, page, scene } = layer(card(0), false, [{ ...IMPORTED, id: 'n2' }])
   const receipt = {
     turn: 't1',
     client,
@@ -158,6 +175,8 @@ it('marks only the reviewed take on its card, until the next prompt, without cha
     page.settle(() => store.set({ doc: { nodes: { ...store.state.doc.nodes, n1: card(current) }, edges: {} } }))
   await change(1)
   expect(page.text()).not.toContain('推荐')
+  await page.settle(() => page.show(scene('n1')))
+  expect(page.text()).not.toContain('推荐')
   expect(page.tagged('span').some((el) => el['aria-label'] === '喜欢')).toBe(true)
   await change(0)
   expect(page.text()).toContain('推荐')
@@ -168,7 +187,7 @@ it('marks only the reviewed take on its card, until the next prompt, without cha
 const arriving: Arriving = { key: 'k', name: '雨夜', rect: { x: 0, y: 0, w: 320, h: 160 }, src: 'blob:1' }
 it('a file being brought in shows its picture at once, and says so once that takes a while', async () => {
   const { page, scene } = layer()
-  page.show(scene(1, 1, null, [arriving]))
+  page.show(scene(null, [arriving]))
   const [shown, early] = [page.tagged('img').some((i) => i.src === 'blob:1'), page.text().includes('正在导入')]
   await page.settle(() => vi.advanceTimersByTime(300))
   expect([shown, early, page.text().includes('正在导入')]).toEqual([true, false, true])
@@ -180,7 +199,7 @@ it.each<[string, NonNullable<Arriving['notMade']>, boolean]>([
 ])('a file that did not come in and %s says why on its card, which can be closed', async (_, notMade, again) => {
   const { store, page, scene } = layer()
   store.set({ arriving: [{ ...arriving, notMade }] })
-  page.show(scene(1, 1, null, [...store.state.arriving]))
+  page.show(scene(null, [...store.state.arriving]))
   expect([page.text().includes(notMade.message), page.text().includes('重试')]).toEqual([true, again])
   await page.fire('click', '关闭')
   expect(store.state.arriving).toEqual([])
@@ -195,7 +214,7 @@ it('a text just added is written in before the kernel has made it, and its field
   function Board() {
     const [selection, setSelection] = useSelection(store)
     const added = useStore(store, (s) => s.added)
-    const { doc, cards, cardById, selected } = useScene(
+    const { doc, cards, cardById, selected, index } = useScene(
       useStore(store, (s) => s.doc),
       null,
       selection,
@@ -204,7 +223,7 @@ it('a text just added is written in before the kernel has made it, and its field
       added,
     )
     select = setSelection
-    const drawn = { doc, cards, selected, rectOf: (id: string) => cardById.get(id)?.rect ?? null }
+    const drawn = { doc, cards, selected, index, rectOf: (id: string) => cardById.get(id)?.rect ?? null }
     return <NodesLayer {...(scene().props as ComponentProps<typeof NodesLayer>)} items={[]} {...drawn} />
   }
   page.show(<Board />)
@@ -270,6 +289,20 @@ it('the card a port picks for steps back while it picks, as it cannot feed itsel
   ).toBe(true)
 })
 
+it.each([
+  ['nearby', 80, false, true],
+  ['far enough away', 120, false, false],
+  ['folded away', 80, true, false],
+] as const)('the input label makes room only for a visible neighbour: %s', async (_, gap, folded, crowded) => {
+  const source = { ...IMPORTED, id: 'src', position: { x: -320 - gap, y: 0 } }
+  const { page, store, scene } = layer(STALE, false, [source])
+  const edge = { id: 'e', from: { node: 'src', port: 'image' }, to: { node: 'n1', port: 'init' } }
+  await page.settle(() => store.set({ doc: { ...store.state.doc, edges: { e: edge } } }))
+  page.show(scene(null, [], folded ? new Map([['src', 'frame']]) : undefined))
+  const target = page.tagged('div').find((d) => d['data-node'] === 'n1')
+  expect(target?.class?.split(' ').includes('crowded')).toBe(crowded)
+})
+
 it('a card changes its tier only once the zoom has stood still for 120 ms', async () => {
   const { page, view, tier } = layer()
   await page.settle()
@@ -281,6 +314,30 @@ it('a card changes its tier only once the zoom has stood still for 120 ms', asyn
   expect(tier()).toBe('full')
   await page.settle(() => vi.advanceTimersByTime(20))
   expect(tier()).toBe('compact')
+})
+
+it.each([
+  [1, 128],
+  [2, 256],
+] as const)('a 98 px block loads a thumbnail covering its pixels at %dx density only after zoom settles', async (dpr, width) => {
+  browser.devicePixelRatio = dpr
+  const { page, view, tier, decoded } = layer()
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z: 98 / 320 }, { zooming: true }))
+  expect(decoded).toEqual([])
+  await page.settle(() => vi.advanceTimersByTime(120))
+  expect([tier(), page.tagged('img')[0]?.src]).toEqual(['block', thumbUrl(MADE, width)])
+})
+
+it('a dot neither shows nor requests a picture', async () => {
+  const { page, view, tier, decoded } = layer()
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z: 0.08 }))
+  expect([tier(), page.tagged('img'), decoded]).toEqual(['dot', [], []])
+})
+
+it('an edited picture just over 128 px wide uses the exact settled zoom, not the nearest half step', async () => {
+  const { page, view } = layer(IMPORTED, true)
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z: 0.41 }))
+  expect(page.tagged('img')[0]?.src).toBe(thumbUrl(MADE, 256))
 })
 
 it('a canvas come back to from another page draws its cards as it left them, near a bound between two tiers too', async () => {
@@ -299,37 +356,19 @@ it('a canvas come back to from another page draws its cards as it left them, nea
 })
 
 it('never preloads a sound card as an image when it is selected alone', async () => {
-  const decode = vi.fn(() => Promise.resolve())
-  vi.stubGlobal(
-    'Image',
-    class {
-      decode = decode
-    },
-  )
   const recording = { asset: `${'c'.repeat(64)}.mp3`, kind: 'audio', width: 1024, height: 256, duration: 8 }
-  const { page, scene } = layer({ ...IMPORTED, params: { ...IMPORTED.params, results: [recording] } })
-  page.show(scene(1, 1, 'n1'))
+  const { page, scene, decoded } = layer({ ...IMPORTED, params: { ...IMPORTED.params, results: [recording] } })
+  page.show(scene('n1'))
   await page.settle()
   expect(page.tagged('audio')[0]?.src).toContain(recording.asset)
-  expect(decode).not.toHaveBeenCalled()
+  expect(decoded).toEqual([])
 })
 
 it('decodes the full file of a picture selected on its own, ahead of it opening in focus', async () => {
-  const decoded: string[] = []
-  vi.stubGlobal(
-    'Image',
-    class {
-      src = ''
-      decode = () => {
-        decoded.push(this.src)
-        return Promise.resolve()
-      }
-    },
-  )
-  const { page, scene } = layer()
+  const { page, scene, decoded } = layer()
   await page.settle()
   const before = decoded.length
-  page.show(scene(1, 1, 'n1'))
+  page.show(scene('n1'))
   await page.settle()
   expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
 })

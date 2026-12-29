@@ -21,6 +21,7 @@ import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
 import { CardTools } from './SelectionToolbar'
+import { createIndex } from './spatial'
 import { SweepFields } from './SweepFields'
 import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
@@ -318,6 +319,7 @@ function selectedCard(info = backend, writing: string | null = null) {
         items={[item]}
         cards={[]}
         rectOf={() => item.rect}
+        index={createIndex([{ id: node.id, rect: item.rect }])}
         hidden={new Map()}
         selected={selected}
         solo="n1"
@@ -325,7 +327,6 @@ function selectedCard(info = backend, writing: string | null = null) {
         moving={[]}
         near={selected}
         zoom={1}
-        settledZoom={1}
         actions={actions}
         editing={null}
         link={null}

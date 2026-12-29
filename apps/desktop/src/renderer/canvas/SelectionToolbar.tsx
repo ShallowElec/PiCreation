@@ -71,7 +71,13 @@ export function SelectionToolbar({
       if (at) ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
     }
     place()
-    return view.subscribe(place)
+    // The control row can mount after the last camera frame when a compact card becomes full.
+    const offView = view.subscribe(place)
+    const offCards = view.tiers.subscribe(place)
+    return () => {
+      offView()
+      offCards()
+    }
   })
   return (
     <div ref={ref} className="toolbar2d">

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { defaultRecipe, NOTHING_OFFERED } from '@picreation/kernel/shared/image'
 import sharp from 'sharp'
-import { aimInput, draftAt, launch, launchAtStart, newHome, node, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, launchAtStart, newHome, node, startWire, test, TWO_RUNS } from './app'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/creative', import.meta.url)) }
 const button = (on: Page | Locator, name: string) => on.getByRole('button', { name, exact: true })
@@ -158,11 +158,10 @@ test('a drawn control map follows its draft into generation, replaces as one edi
     await card.locator('.card2d-field').press('Enter')
     const poster = node(page, '新海报')
     await expect(poster).toBeVisible(TWO_RUNS)
-    await made.hover()
-    await made.locator('.card2d-out').hover()
-    await page.mouse.down()
+    await startWire(page, made)
     await aimInput(page, poster, 'reference')
     await page.mouse.up()
+    await poster.locator('.card2d-media').click()
     await expect(button(poster, '布局 0')).toHaveCount(0)
     await button(poster, '背景处理').click()
     await page.getByRole('menuitemradio', { name: '保留背景' }).click()

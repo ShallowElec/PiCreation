@@ -49,7 +49,7 @@ async function drop(page: Page, video: boolean | 'audio' = false) {
 
 async function open(page: Page, card: Locator, tool?: string) {
   await expect(card).toBeVisible(TWO_RUNS)
-  await card.hover()
+  await card.locator('.card2d-media').click()
   await button(card, '创作工具箱').click()
   if (tool) await dialog(page).locator(`[data-studio-tool="${tool}"]`).click()
   return dialog(page)
