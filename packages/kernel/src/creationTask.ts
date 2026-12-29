@@ -111,7 +111,8 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
     if (
       /^\s*(?:到|至|[-–—~～]|to)\s*第?\s*\d/i.test(after) ||
       /\d\s*(?:秒|分钟|seconds?|s)?\s*(?:到|至|[-–—~～]|to)\s*$/i.test(before) ||
-      /(?:第|(?<!控制|保持)在|从|定位到|跳到|复查|检查|\bat)\s*$/i.test(before) ||
+      /(?:第|从|定位到|跳到|复查|检查|\bat)\s*$/i.test(before) ||
+      (/在\s*$/.test(before) && /^\s*(?:加|添加|插入|切换|开始|结束)/.test(after)) ||
       /^\s*(?:处|附近|时(?!长))/.test(after)
     )
       continue
@@ -121,7 +122,7 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
     ) {
       if (shots) inferred = shots * seconds
     } else if (
-      /(?:总时长|全片|总共|共计|合计|总计|总长|完整的?|total)\s*(?:为|改[为成到]|调整为|约|[:：])?\s*$/i.test(before) ||
+      /(?:总时长|全片|总共|共计|合计|总计|总长|完整的?|total)\s*(?:为|改[为成到]|调整为|设[置定][在为]|约|[:：])?\s*$/i.test(before) ||
       /(?:总时长|全片|总长)\s*[从由]\s*\d+(?:\.\d+)?\s*(?:秒|分钟)\s*改[为成到]\s*$/.test(before)
     ) {
       return seconds
