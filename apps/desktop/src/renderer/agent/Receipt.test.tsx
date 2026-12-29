@@ -528,6 +528,13 @@ it('shows a late charge once as the call and then its run report it before the e
   }
 })
 
+it('keeps the cost of a delivered picture in the receipt when the task only partly succeeded', async () => {
+  const cost = [{ amount: 0.5, currency: 'CNY' }]
+  const view = await ended([{ ...picture, cost }], { outcome: 'failed' }, {}, { outcome: 'partial' }, { t1: cost })
+  expect(marks(view)).toContain('任务结果：Agent 部分完成')
+  expect(view.text()).toContain('本轮花费¥0.50')
+})
+
 it('says what the model itself cost, which no line of it does', async () => {
   const usd = (amount: number) => [{ amount, currency: 'USD' }]
   const view = await ended([{ ...picture, cost: usd(0.6) }], {}, {}, undefined, { t1: usd(0.63) })
