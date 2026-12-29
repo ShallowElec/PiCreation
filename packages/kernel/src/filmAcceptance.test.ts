@@ -49,10 +49,33 @@ it.each([
   ['做一个 8 镜短片，每镜 3 秒，导出 MP4。', 24],
   ['做一个短片，每个镜头 2.5 秒，8 个镜头。', 20],
   ['做一个 8 镜短片，每镜 3 秒，总时长 30 秒。', 30],
+  ['做一个 8 镜短片，每镜 3 秒，导出完整的 30 秒 MP4。', 30],
+  ['做一个短片，控制在 30 秒。', 30],
   ['做一个短片，每镜 3 秒。', undefined],
 ])('checks the length of the entire film for %s', async (text, seconds) => {
   const { session } = await filmTools()
   expect(briefOf(text, undefined, () => ({ cuts: {} }), session)?.goal.seconds).toBe(seconds)
+})
+
+it.each([
+  [
+    '请只把第二句字幕「我是替大海送信的邮差。」的横坐标从23%改成28%，其他一律不改，包括第六句和转场。改后本地只复查第二句所在的 5 秒到 8 秒，不要重新检查全片；之前别处没改的风险仍要保留。都在现有的「窗边余晖版」做，不另存版本。要导出完整的36秒、1280x720、24fps、无声MP4，烧录中文字幕。即使有风险也照原样导出并列出哪里有问题。不要发图给模型、生成、下载或付费。',
+    36,
+  ],
+  ['只复查 5 秒到 8 秒。', 36],
+  ['继续，只复查第二句所在的 5–8 秒。', 36],
+  ['继续，复查 5 秒至 8 秒，再导出完整 MP4。', 36],
+  ['继续，在第 5 秒加字幕。', 36],
+  ['继续，在 5 秒加字幕。', 36],
+  ['继续，看看 8 秒处的转场。', 36],
+  ['继续，每镜改为 4 秒，复查 5–8 秒。', 48],
+  ['继续，复查 5–8 秒，每镜改为 4 秒，总时长改成 40 秒。', 40],
+  ['总时长从 36 秒改为 42 秒。', 42],
+])('updates the film length only for a duration request: %s', async (text, seconds) => {
+  const { session } = await filmTools()
+  const page = () => ({ cuts: {} })
+  const start = briefOf('做一个 12 镜 36 秒短片。', undefined, page, session)
+  expect(briefOf(text, start, page, session)?.goal.seconds).toBe(seconds)
 })
 
 it('applies a caption change to the original film without mistaking one shot for a new total', async () => {
