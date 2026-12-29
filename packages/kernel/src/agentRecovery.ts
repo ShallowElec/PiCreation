@@ -20,6 +20,7 @@ import type { Views } from './views'
 const step = z.strictObject({ label: z.string(), digest: z.string() })
 const schema = z.strictObject({
   nonce: z.string(),
+  turn: z.string().optional(),
   at: z.number(),
   stamp: z.string(),
   review: z.boolean(),
@@ -118,6 +119,7 @@ export class AgentTask {
   readonly #unconfirmed: boolean
   readonly #currentTarget: () => Target
   readonly blockedSpend: boolean
+  readonly previousTurn: string | undefined
   #tail = Promise.resolve()
   #failure: unknown
   #read = false
@@ -131,6 +133,7 @@ export class AgentTask {
     entry.progress.nonce = randomUUID()
     const { completed, interrupted, blockedSpend } = entry.progress
     this.#unconfirmed = !!interrupted
+    this.previousTurn = resumed ? entry.progress.turn : undefined
     if (resumed) {
       this.#previous = new Set(completed.map((s) => s.digest))
       if (interrupted && entry.progress.stamp !== batchStamp(session.bus.document)) this.#previous.add(interrupted.digest)
@@ -164,8 +167,9 @@ export class AgentTask {
     return write
   }
 
-  async start() {
-    const { file } = this.#entry
+  async start(turn: string) {
+    const { file, progress } = this.#entry
+    progress.turn = turn
     await this.#save(!this.resumed)
     this.#book.entries.set(file, this.#entry)
   }

@@ -1,9 +1,11 @@
-import { assessFilm } from './filmAcceptance'
+import { renderedFrames } from './film/render'
+import { assessFilm, cutStamp, fullExport } from './filmAcceptance'
 import type { Session } from './session'
 import type { ActivityView } from './shared/activity'
 import type { ComputeTarget, CreationBrief, CreationSnapshot, FilmAssessment, FilmGoal } from './shared/creation'
-import type { Offering } from './shared/image'
-import { activeCut, activeEpisode, openFilm, readFilm, type Opened } from './shared/film'
+import { NOTHING_OFFERED, type Offering } from './shared/image'
+import { activeCut, activeEpisode, filmId, openFilm, readFilm, type Opened } from './shared/film'
+import { followCut } from './shared/followCut'
 import { worded } from './shared/reason'
 import type { ToolResult } from './tools/registry'
 
@@ -119,6 +121,35 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
   return inferred
 }
 
+/** A backup is not the deliverable when the person explicitly asks to export the original. */
+function copyOf(text: string): FilmGoal['awaitingCopy'] | 'original' {
+  if (!/导出|\b(?:export|render|mp4|webm)\b/i.test(text) || checking(text)) return
+  const copy =
+    /另存|复制为|(?:只改|只修改|复制|导出新)的?副本|\b(?:(?:save|copy)\b.+\bas|duplicate|(?:edit|make) (?:only )?(?:a |the )?copy)\b/i
+  const target = /(?:导出(?:剪辑|版本)?|\b(?:export|render)\s+(?:the )?)\s*[「『“‘《"']([^」』”’》"']{1,128})[」』”’》"']/i
+  let clause: string | undefined
+  let exported: string | undefined
+  for (const part of text.split(/[，,。；;\n]/)) {
+    if (/(?:不要|别|禁止|不许|不)再?(?:另存|导出|复制)|\b(?:don't|do not|never) (?:save|copy|export|render|duplicate)\b/i.test(part))
+      continue
+    if (/导出(?:的?是)?(?:原版|原剪辑)|\b(?:export|render) (?:the )?original\b/i.test(part)) return 'original'
+    if (/导出(?:的?是)?当前版本/.test(part)) return
+    if (copy.test(part)) clause ??= part
+    exported ??= target.exec(part)?.[1]?.trim()
+  }
+  if (!clause) return
+  const named = /(?:另存(?:为|成)|复制为|\b(?:as|named|called)\b)\s*/i.exec(clause)
+  const source = named && /[「『“‘《"']([^」』”’》"']{1,128})[」』”’》"']\s*$/.exec(clause.slice(0, named.index))?.[1]?.trim()
+  const after = named ? clause.slice(named.index + named[0].length) : ''
+  const quoted = /^[「『“‘《"']([^」』”’》"']{1,128})[」』”’》"']/.exec(after)?.[1]?.trim()
+  const file = /(?:^|\.)(?:mp4|webm)$/i
+  if (file.test(quoted ?? after.trim())) return
+  if (exported && file.test(exported)) exported = undefined
+  if (exported && exported === source) return 'original'
+  const name = exported ?? quoted ?? /^([\p{L}\d_-]{1,127}版)$/u.exec(after)?.[1]
+  return { ...(source && { source }), ...(name && { name }) }
+}
+
 /** Only the facts needed to resume, not the conversation. A page switch cannot silently retarget an existing goal. */
 export function briefOf(
   text: string,
@@ -132,8 +163,11 @@ export function briefOf(
     if (!/成片|导出|交付|验收|\b(?:mp4|webm|export)\b/i.test(requested)) return
   }
   const film = FILM.test(text)
+  const destination = copyOf(text)
+  const copy = destination === 'original' ? undefined : destination
+  const production = film || !!destination
   if (
-    !film &&
+    !production &&
     (!previous ||
       (text &&
         !CONTINUE.test(text) &&
@@ -142,21 +176,52 @@ export function briefOf(
     return
   const title = text.match(/《([^》\n]{1,50})》/)?.[0]
   const fresh =
-    film &&
+    production &&
     !CONTINUE.test(text) &&
     !checking(text) &&
     ((title && title !== previous?.title) || /新建|另做|另一|新片|重新制作|\bnew film\b/i.test(text))
   const last = fresh ? undefined : previous
   const goal: FilmGoal = { ...last?.goal }
-  if (!last) {
-    const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, selection()))
-    goal.episode = episode.id
-    goal.cut = activeCut(episode).id
+  if (destination === 'original') {
+    if (goal.original) goal.cut = goal.original.cut
+    delete goal.awaitingCopy
+    delete goal.original
+  } else if (copy && !(goal.awaitingCopy && CONTINUE.test(text) && !copy.name && !copy.source)) {
+    goal.awaitingCopy = copy
+    delete goal.original
+  }
+  const protect =
+    goal.awaitingCopy &&
+    !goal.original?.stamp &&
+    /(?:只|仅)(?:改|修改|编辑)(?:新)?副本|原版不动|\b(?:edit|change|modify) only (?:the )?copy\b/i.test(text)
+  if (!last || copy?.source || protect) {
+    const { film } = readFilm(session.bus.document.nodes)
+    let episode = last ? film.episodes.find((e) => e.id === goal.episode) : activeEpisode(openFilm(film, selection()))
+    if (copy && title) {
+      const name = title.slice(1, -1)
+      const titled = film.episodes.filter((e) => e.name === name || e.story.title === name || e.name === title || e.story.title === title)
+      // A film can have an unnamed episode. Fall back only to a unique, explicitly named source.
+      const matches = copy.source
+        ? (titled.length ? titled : film.episodes).filter((e) => e.cuts.some((c) => c.name === copy.source))
+        : titled
+      if (matches.length === 1) episode = matches[0]
+      else if (copy.source || matches.length) episode = undefined
+    }
+    if (episode) {
+      const named = copy?.source && episode.cuts.filter((c) => c.name === copy.source)
+      if (named) goal.cut = named.length === 1 ? named[0]!.id : undefined
+      else if (episode.id !== goal.episode) goal.cut = activeCut(episode).id
+      goal.episode = episode.id
+      if (protect) {
+        const source = episode.cuts.find((c) => c.id === goal.cut)
+        if (source) goal.original = { cut: source.id, stamp: cutStamp(source) }
+      }
+    } else if (copy) delete goal.cut
   }
   if (!(last && checking(text))) {
     const shots = text.match(/(?<!第\s*|\d)(\d{1,4})\s*(?:个)?\s*(?:镜头|镜(?!头)|shots?\b)/i)
     if (shots && +shots[1]! > 0) goal.shots = Number(shots[1])
-    const seconds = filmSeconds(text, goal.shots, film || CONTINUE.test(text))
+    const seconds = filmSeconds(text, goal.shots, production || CONTINUE.test(text))
     if (seconds !== undefined) goal.seconds = seconds
     if (/\bmp4\b/i.test(text)) goal.format = 'mp4'
     else if (/\bwebm\b/i.test(text)) goal.format = 'webm'
@@ -181,7 +246,7 @@ export function briefOf(
     title: last?.title ?? title ?? '制作成片',
     goal,
     downloadLimit: last?.downloadLimit,
-    ...(awaitingEpisode && { awaitingEpisode: true as const }),
+    ...(awaitingEpisode && !goal.awaitingCopy && { awaitingEpisode: true as const }),
   }
 }
 
@@ -211,6 +276,8 @@ export class CreationTask {
   failureNext: string | undefined
   computeReport: ToolResult['computeReport']
   #checkFailure: string | undefined
+  #bound: { call: string; request: NonNullable<FilmGoal['awaitingCopy']> } | undefined
+  #inheritedExports: Set<string> | undefined
   checkpoint: string | undefined
   readonly jobs = new Map<string, string>()
   interrupted = false
@@ -222,8 +289,10 @@ export class CreationTask {
     this.checksOnly = checksOnly
   }
 
-  static restore(session: Session, account: string): CreationTask | undefined {
-    const entry = session.activity?.newest(Infinity).find((e) => e.account === account && e.brief && e.turn && e.actor.startsWith('agent:'))
+  static restore(session: Session, account: string, turn?: string): CreationTask | undefined {
+    const entry = session.activity
+      ?.newest(Infinity)
+      .find((e) => e.account === account && e.brief && e.turn && (!turn || e.turn === turn) && e.actor.startsWith('agent:'))
     if (!entry?.brief || !entry.turn) return
     const task = new CreationTask(entry.turn, entry.brief, entry.creation?.checksOnly ?? false)
     task.interrupted = !entry.creation || entry.creation.state === 'interrupted'
@@ -241,22 +310,112 @@ export class CreationTask {
     if (this.checksOnly || !this.brief.awaitingEpisode) return
     this.brief.goal = { ...this.brief.goal, episode, cut }
     delete this.brief.awaitingEpisode
+    this.#saveTarget(session)
+  }
+
+  /** Only a committed copy of the requested source can become this commission's new target. */
+  bindCopy(session: Session, { episode, source, cut }: NonNullable<ToolResult['createdCut']>): void {
+    const { goal } = this.brief
+    const request = goal.awaitingCopy
+    if (this.checksOnly || !request || request.cut || episode !== goal.episode || source !== goal.cut) return
+    const cuts = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === episode)?.cuts
+    const saved = cuts?.find((c) => c.id === cut)
+    if (!saved || (request.name && saved.name !== request.name)) return
+    if (request.source && !cuts?.some((c) => c.id === source && c.name === request.source)) return
+    goal.awaitingCopy = { ...request, cut }
+    this.#saveTarget(session)
+  }
+
+  /** Continue waiting only for jobs that were already queued by this commission. */
+  inheritExports(session: Session, previous: CreationTask): void {
+    const cut = this.brief.goal.awaitingCopy?.cut
+    if (!cut || cut !== previous.brief.goal.awaitingCopy?.cut) return
+    for (const [id, title] of previous.jobs) {
+      if (session.films.get(id)?.kind !== 'export') continue
+      this.#inheritedExports ??= new Set()
+      this.#inheritedExports.add(id)
+      this.jobs.set(id, title)
+    }
+  }
+
+  /** The synchronous tool can still fail after saving one output. Queued jobs can finish after their call. */
+  #bindExport(session: Session, entry: ActivityView, catalog?: (account: string) => Offering): void {
+    const { goal } = this.brief
+    const id = entry.kind === 'run' ? entry.of?.[0] : entry.id
+    if (!id || this.checksOnly || !goal.cut) return
+    const request = goal.awaitingCopy ?? (this.#bound?.call === id ? this.#bound.request : undefined)
+    if (!request?.cut) return
+    const call = session.activity?.get(id)
+    if (call?.outcome !== 'done' || (call.tool !== 'export_cut' && call.tool !== 'export_film')) return
+    const { cut, name } = request
+    let exported = false
+    let ambiguous = false
+    for (const episode of readFilm(session.bus.document.nodes).film.episodes) {
+      for (const record of episode.exports) {
+        const run = session.activity?.get(record.id)
+        if (run?.kind !== 'run' || !run.filmProof || run.outcome !== 'done' || run.of?.[0] !== id) continue
+        if (run.turn !== this.turn && !this.#inheritedExports?.has(record.id)) continue
+        const saved = episode.cuts.find((c) => c.id === record.cutId)
+        if (record.range) {
+          if (!saved) continue
+          const offering = run.account && catalog ? catalog(run.account) : NOTHING_OFFERED
+          if (!fullExport(record, renderedFrames(followCut(session.bus.document, episode, saved, offering)))) continue
+        }
+        if (episode.id !== goal.episode || record.cutId !== cut) ambiguous = true
+        else if (!goal.format || record.video.asset.endsWith(`.${goal.format}`)) exported = !!saved && (!name || saved.name === name)
+      }
+    }
+    // wait_for_run may already be holding this goal when the queued render finishes.
+    if (exported && !ambiguous && goal.awaitingCopy) {
+      this.#bound = { call: id, request }
+      goal.original ??= { cut: goal.cut }
+      goal.cut = cut
+      delete goal.awaitingCopy
+    } else if (ambiguous && this.#bound?.call === id && goal.original) {
+      goal.cut = goal.original.cut
+      goal.awaitingCopy = this.#bound.request
+      this.#bound = undefined
+    } else return
+    this.#saveTarget(session)
+  }
+
+  #saveTarget(session: Session): void {
     this.#assessment = undefined
     if (this.checkpoint) session.activity?.amend(this.checkpoint, { brief: this.brief })
   }
 
   /** The log has already removed private arguments and paths, including those of nested catalogue calls. */
-  observe(entry: ActivityView): void {
-    if (entry.turn !== this.turn || (entry.kind !== 'tool' && entry.kind !== 'run')) return
-    // Updating the checkpoint does not mean the agent looked at the canvas again.
-    if (entry.id === this.checkpoint) return
-    if (entry.brief) this.checkpoint = entry.id
+  observe(session: Session, entry: ActivityView, catalog?: (account: string) => Offering): void {
+    if (entry.turn !== this.turn && !(entry.kind === 'run' && this.#inheritedExports?.has(entry.id))) return
+    // A queued export can finish after the reply. Restore reads the closing brief before the opening one.
+    if (entry.kind === 'end' && entry.creation?.state === 'running') this.checkpoint = entry.id
+    if (entry.kind !== 'tool' && entry.kind !== 'run') return
+    // The opening canvas read's delayed amendment can arrive after the closing brief. Never move the checkpoint back.
+    if (entry.brief) {
+      if (this.checkpoint) return
+      this.checkpoint = entry.id
+    }
+    if (entry.outcome === 'done' && (entry.filmProof || entry.tool === 'export_cut' || entry.tool === 'export_film'))
+      this.#bindExport(session, entry, catalog)
     if (entry.kind === 'run') {
       this.#assessment = undefined
       if (entry.outcome === 'running') this.jobs.set(entry.id, entry.title)
       else this.jobs.delete(entry.id)
     }
     if (entry.outcome === 'running' || entry.outcome === 'paused' || entry.outcome === 'unfinished') return
+    const { goal } = this.brief
+    const original = goal.original
+    if (entry.kind === 'tool' && entry.effect === 'edit' && original?.stamp && !original.touched && goal.episode) {
+      const id = filmId('cut', goal.episode, original.cut)
+      // A desk decision can commit outside the tool's activity context. Never compare against unrelated page writes.
+      const changed =
+        entry.changes?.some((c) => c.node === id && (c.field !== 'card' || c.before)) ??
+        session.bus.turnChanges(this.turn).some((c) => c.table === 'nodes' && c.id === id && c.before)
+      if (changed) {
+        goal.original = { ...original, touched: true }
+        this.#saveTarget(session)
+      }
+    }
     if (entry.effect === 'read') {
       this.reads++
       this.last = entry.title
@@ -272,13 +431,19 @@ export class CreationTask {
     }
   }
 
+  reviewChanged(): void {
+    this.#assessment = undefined
+  }
+
   /** Reuse a media check across progress, ledger and tool events for the same cut revision. */
-  assess(session: Session, catalog: () => Offering | undefined, refresh = false): Promise<FilmAssessment> {
+  assess(session: Session, catalog: () => Offering | undefined, refresh = false, accepted?: ReadonlySet<string>): Promise<FilmAssessment> {
     const rev = session.bus.rev
     const current = session.films.job
     const job = current ? `${current.id}:${current.state}` : ''
     if (!refresh && this.#assessment?.rev === rev && this.#assessment.job === job) return this.#assessment.result
-    const result = assessFilm(session, this.brief.goal, catalog()).catch((error: unknown): FilmAssessment => ({
+    const goal = this.brief.goal
+    const target = goal.awaitingCopy?.cut ? { ...goal, cut: goal.awaitingCopy.cut } : goal
+    const result = assessFilm(session, target, catalog(), accepted).catch((error: unknown): FilmAssessment => ({
       shots: 0,
       ready: 0,
       captions: 0,

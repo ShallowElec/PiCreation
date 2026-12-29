@@ -28,7 +28,7 @@ import { exportCheck, inspectionIssue, type Inspection } from '../taskResult'
 import { cutMedia } from './cutMedia'
 import { activeCutFor, checkCutTarget, cutRange, cutScope, cutTarget, saveAgentCut, saveFilm } from './cut'
 import { MAX_TEXT } from './dispatcher'
-import { filmInstall, renderCaller } from './filmRender'
+import { filmInstall, followExports, renderCaller } from './filmRender'
 import { downscale } from './picture'
 import type { Confirm, ToolContext, ToolRegistry, ToolResult } from './registry'
 
@@ -823,6 +823,7 @@ export function registerCutDelivery(
         show(ctx, `导出并验片 ${i + 1}/${requests.length}`, current, range.start, args.outputs[i]!.itemId)
         const mark = args.outputs[i]!.mark ?? parts.preferences(accountOf(by.principal)).aiMark
         const job = await routes.exportFilm({ ...params, mark, name: args.outputs[i]!.name }, by)
+        followExports([job], ctx)
         const ended = await withStop(ctx, by, job.id, ctx.session.films.finished(job.id))
         if (ended.state !== 'done')
           return report({ error: ended.error ?? '导出已取消或中断', state: ended.state, exports }, findings, images, true)

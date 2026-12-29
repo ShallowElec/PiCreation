@@ -45,13 +45,13 @@ const answer: FauxResponseStep = ({ messages }) => {
   return fauxAssistantMessage('完成')
 }
 
-const start = () =>
+const start = (steps: FauxResponseStep[] = Array.from({ length: 12 }, () => answer)) =>
   createKernel({
     projectsDir: join(root, 'projects'),
     dataDir: join(root, 'data'),
     version: '1.0',
     fakeBackend: true,
-    agentModels: () => fauxAgentModels(Array.from({ length: 12 }, () => answer)),
+    agentModels: () => fauxAgentModels(steps),
   })
 
 beforeEach(async () => {
@@ -828,6 +828,208 @@ async function seaAtNight(frames: number) {
   })
   return { ...value(), clips: [clip('sea', await picture('#396d9b')), { ...clip('night', await picture('#000000')), frames }] }
 }
+
+const useTool = (name: string, args: ToolArgs = {}) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' })
+
+const exportCopy =
+  (outputs: (copy: string) => ToolArgs[]): FauxResponseStep =>
+  async () => {
+    const { documentId, rev } = await kernel.session()
+    const { id: episodeId, cuts } = await saved()
+    return useTool('export_cut', { documentId, rev, episodeId, cutId: 'cut-1', outputs: outputs(cuts.at(-1)!.id) })
+  }
+const queueCopy = useTool('export_film', { cut: 'c3' })
+
+async function copyAndExport(
+  prompt: string,
+  steps: FauxResponseStep[],
+  {
+    review,
+    instruction,
+    name = '灯下回信版',
+    fade,
+  }: { review?: 'accept' | 'skip' | undefined; instruction?: string; name?: string | undefined; fade?: boolean } = {},
+) {
+  await kernel.close()
+  kernel = await start([
+    useTool('read_film'),
+    useTool(review ? 'edit_cut' : 'edit_captions_and_sound', { copy: name }),
+    ...steps,
+    useTool('read_film', { cut: review === 'skip' ? 'c1' : 'c3', parts: ['cut'] }),
+    ({ messages }) => {
+      const result = messages.at(-1)
+      if (result?.role !== 'toolResult' || result.content[0]?.type !== 'text' || result.isError) return fauxAssistantMessage('没有副本')
+      return fauxAssistantMessage(JSON.parse(result.content[0].text).acceptance.delivered ? '已核验副本' : '未核验副本')
+    },
+  ])
+  kernel.connect(page.client, owner)
+  const sea = await seaAtNight(6)
+  const source = { ...sea, name: '归途慢推版', clips: fade ? sea.clips : sea.clips.slice(0, 1) }
+  await save(source, { ...source, id: 'old', name: '灯下回信版' })
+  const original = (await saved()).cuts[0]!
+  const { documentId, rev } = await kernel.session()
+  const { turn } = (await kernel.dispatch('agentPrompt', [prompt, null, !!review], page)) as { turn: string }
+  if (review) {
+    await expect.poll(async () => (await kernel.agentState()).running[0]?.desk?.pending).toBe(true)
+    const desk = (await kernel.dispatch('agentCutDesk', [documentId, turn], page)) as CutDesk
+    const visit = desk.visits[0]!
+    const groups = review === 'accept' ? visit.groups.map((group) => group.id) : []
+    await kernel.dispatch(
+      'agentCutDecide',
+      [{ documentId, turn, version: desk.version, visit: visit.id, rev, action: 'accept', groups, instruction }],
+      page,
+    )
+  }
+  await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+  const { entries } = await kernel.activity({})
+  const checkpoint = entries.find((e) => e.tool === 'canvas_view')?.brief?.goal
+  return { ...(await kernel.agentState()), checkpoint, episode: await saved(), original }
+}
+
+const requestCopy = '把「归途慢推版」另存为「灯下回信版」，只改副本，导出新版本 WebM。'
+const wholeCopy = (versionId: string) => [{ format: 'webm', versionId }]
+
+it.each([
+  { prompt: requestCopy, review: undefined, steps: [exportCopy(wholeCopy)] },
+  {
+    prompt: 'Save “归途慢推版” as “灯下回信版”, then export the copy as WebM.',
+    review: 'accept' as const,
+    steps: [queueCopy, useTool('wait_for_run', { runs: ['j1'] })],
+  },
+  {
+    prompt: '把「归途慢推版」另存为「灯下回信版」，导出副本 WebM。',
+    review: 'accept' as const,
+    instruction: '继续导出完整 WebM。',
+    steps: [exportCopy((versionId) => [{ format: 'webm', versionId, range: { start: 0, end: 12 } }])],
+  },
+])('verifies and restores the exported copy without switching the open version: $prompt', async (test) => {
+  const { creation, receipts, checkpoint, episode } = await copyAndExport(test.prompt, test.steps, test)
+  const copy = episode.cuts[2]!
+  expect(episode.activeCut).toBe('cut-1')
+  expect(episode.exports[0]).toMatchObject({ cutId: copy.id, frames: 12 })
+  expect(receipts[0]).toMatchObject({ outcome: 'done', reply: '已核验副本' })
+  expect(creation).toMatchObject({ state: 'delivered', seconds: 0.5 })
+  expect(checkpoint).toMatchObject({ cut: copy.id, format: 'webm' })
+  await kernel.close()
+  kernel = await start()
+  expect((await kernel.agentState()).creation).toMatchObject({ state: 'delivered', turn: creation!.turn })
+})
+
+it.each([
+  { reason: 'the old version of the same name', outputs: () => wholeCopy('old') },
+  { reason: 'a different copy', outputs: wholeCopy, name: '其他版本' },
+  { reason: 'a one-frame-short preview', outputs: (versionId: string) => [{ format: 'webm', versionId, range: { start: 1, end: 12 } }] },
+  { reason: 'two versions', outputs: (id: string) => [...wholeCopy(id), ...wholeCopy('cut-1')] },
+  { reason: 'a rejected edit followed by an export of the original', outputs: () => wholeCopy('cut-1'), review: 'skip' as const },
+])('does not deliver a requested copy on the strength of $reason', async (test) => {
+  const { creation, checkpoint, episode } = await copyAndExport(requestCopy, [exportCopy(test.outputs)], test)
+  expect(episode.exports[0]?.frames).toBeGreaterThan(0)
+  expect(checkpoint?.cut).toBe('cut-1')
+  expect(creation?.state).toBe('partial')
+})
+
+it('allows a separate corrected export after exporting the original by mistake', async () => {
+  const { creation, episode, original } = await copyAndExport(requestCopy, [exportCopy(() => wholeCopy('cut-1')), exportCopy(wholeCopy)])
+  expect(episode.exports.map((r) => r.cutId)).toEqual(expect.arrayContaining([original.id, episode.cuts[2]!.id]))
+  expect(creation).toMatchObject({ state: 'delivered' })
+})
+
+it('does not present a delivered copy as the original after the person switches back', async () => {
+  const { creation } = await copyAndExport('另存为「灯下回信版」，导出副本 WebM。', [
+    exportCopy(wholeCopy),
+    fauxAssistantMessage('已导出副本。'),
+    fauxAssistantMessage('尚未导出原版。'),
+  ])
+  expect(creation?.state).toBe('delivered')
+  const { turn } = (await kernel.dispatch('agentPrompt', ['导出原版 WebM。'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).creation).toMatchObject({ turn, state: 'partial' })
+})
+
+it('blocks delivery after a trim to the original until the original is restored', async () => {
+  const { creation, episode, original } = await copyAndExport(requestCopy, [
+    useTool('edit_cut', { operations: [{ op: 'trim', item: 'i1', frames: 6 }] }),
+    exportCopy(wholeCopy),
+  ])
+  expect(episode.exports[0]).toMatchObject({ cutId: episode.cuts[2]!.id, frames: 12 })
+  expect(creation).toMatchObject({ state: 'blocked', reason: expect.stringContaining('原版') })
+  const { nodes } = (await kernel.session()).document
+  const { film } = readFilm(nodes)
+  const next = replaceEpisode(film, { ...episode, cuts: [original, ...episode.cuts.slice(1)] })
+  expect((await kernel.execute({ command: 'film.save', args: filmEdit(film, next, nodes, 2) })).ok).toBe(true)
+  expect((await kernel.agentState()).creation?.state).toBe('delivered')
+  await kernel.close()
+  kernel = await start()
+  expect((await kernel.agentState()).creation?.state).toBe('delivered')
+})
+
+it('can abandon a pending copy and deliver the original on explicit request', async () => {
+  const { original } = await copyAndExport(requestCopy, [
+    fauxAssistantMessage('[partial] 已保存副本，尚未导出。'),
+    exportCopy(() => wholeCopy('cut-1')),
+    fauxAssistantMessage('已导出原版。'),
+  ])
+  const { turn } = (await kernel.dispatch('agentPrompt', ['不要副本了，导出原版 WebM。'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).creation, { timeout: 8000 }).toMatchObject({ turn, state: 'delivered' })
+  expect((await saved()).exports.map((r) => r.cutId)).toEqual([original.id])
+})
+
+it('resumes after saving a copy and delivers that version without copying it again', async () => {
+  const { episode } = await copyAndExport(requestCopy, [
+    fauxAssistantMessage('[partial] 已保存副本，尚未导出。'),
+    useTool('read_film'),
+    exportCopy(wholeCopy),
+  ])
+  const { documentId } = await kernel.session()
+  const [task] = await kernel.agentRecoveries(documentId)
+  const { turn } = await kernel.agentResume(documentId, task!.id)
+  await expect.poll(async () => (await kernel.agentState()).creation, { timeout: 8000 }).toMatchObject({ turn, state: 'delivered' })
+  expect((await saved()).exports[0]?.cutId).toBe(episode.cuts[2]!.id)
+})
+
+it.each([
+  { after: 'the agent’s reply', wait: '' },
+  { after: 'a request to keep waiting', wait: '继续等导出完成。' },
+])('restores the copy when the queued export finishes after $after', async ({ wait }) => {
+  const release = Promise.withResolvers<void>()
+  const batch = FilmJobs.prototype.batch
+  // Hold the renderer's queue slot until the requested turn is active, independent of encoder speed.
+  const queued = vi.spyOn(FilmJobs.prototype, 'batch').mockImplementationOnce(function (this: FilmJobs, entries) {
+    return batch.call(
+      this,
+      entries.map((entry) => ({ ...entry, turn: () => release.promise })),
+    )
+  })
+  let turn: string
+  try {
+    const { receipts } = await copyAndExport(requestCopy, [queueCopy, fauxAssistantMessage('已加入导出队列')])
+    turn = wait ? ((await kernel.dispatch('agentPrompt', [wait], page)) as { turn: string }).turn : receipts[0]!.turn
+  } finally {
+    queued.mockRestore()
+    release.resolve()
+  }
+  await expect.poll(async () => (await kernel.agentState()).creation, { timeout: 8000 }).toMatchObject({ turn, state: 'delivered' })
+  await kernel.close()
+  kernel = await start()
+  expect((await kernel.agentState()).creation).toMatchObject({ state: 'delivered', turn })
+})
+
+it('keeps a copy’s measured warning until the person confirms it and reopens it on revocation', async () => {
+  const { episode, creation, receipts } = await copyAndExport(requestCopy, [exportCopy(wholeCopy)], { fade: true })
+  const record = episode.exports[0]!
+  expect(creation).toMatchObject({ state: 'blocked', reason: expect.stringContaining('黑场') })
+  expect(receipts[0]).toMatchObject({ outcome: 'unverified', exportId: record.id })
+  const key = exportIntentKey(
+    episode.id,
+    record,
+    record.warnings!.find((w) => w.code === 'black')!,
+  )!
+  const { documentId, rev } = await kernel.session()
+  const input = { documentId, rev, episodeId: episode.id, exportId: record.id, key }
+  await kernel.dispatch('agentExportDecision', [{ ...input, intentional: true }], page)
+  expect((await kernel.agentState()).creation?.state).toBe('delivered')
+  await kernel.dispatch('agentExportDecision', [{ ...input, intentional: false }], page)
+  expect((await kernel.agentState()).creation?.state).toBe('blocked')
+})
 
 it('delivers both orientations from one cut and scopes the verified frames of a historical export to the selected range', async () => {
   const cut = await seaAtNight(12)

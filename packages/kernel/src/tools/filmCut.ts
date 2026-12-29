@@ -583,6 +583,10 @@ async function saveBatch<T extends Operation>(
     reviews: next.reviews.flatMap((review) => (review.cutId === cut.id ? [ctx.handles.of('w', review.id)] : [])),
     notes,
   }
+  const saved = (text: string): ToolResult => ({
+    text,
+    ...(copy && { createdCut: { episode: episode.id, source: before.id, cut: cut.id } }),
+  })
   const base = JSON.stringify(receipt)
   let room = MAX_TEXT - base.length
   const addNote = (note: string) => {
@@ -600,7 +604,7 @@ async function saveBatch<T extends Operation>(
       !before.locked.includes('captions') &&
       !cut.locked.includes('captions')
     const moved = operations.some(({ op }) => op === 'move')
-    if (!trimmed && !moved) return { text: base }
+    if (!trimmed && !moved) return saved(base)
     const was = laidOut(before)
     const now = laidOut(cut)
     const suggestion = trimmed && captionTrimNote(was, now, operations, receipt.cut, item)
@@ -610,9 +614,9 @@ async function saveBatch<T extends Operation>(
       const read = JSON.stringify({ cut: receipt.cut, parts: ['cut'] })
       addNote(`调序后请用 read_film ${read} 核对片段和字幕时间。`)
     }
-    return { text: notes.length ? JSON.stringify(receipt) : base }
+    return saved(notes.length ? JSON.stringify(receipt) : base)
   }
-  if (!captionNotes?.size) return { text: base }
+  if (!captionNotes?.size) return saved(base)
 
   // Keep the script receipt intact even when the corrections do not fit.
   const { captions } = laidOut(cut)
@@ -638,7 +642,7 @@ async function saveBatch<T extends Operation>(
       }
     }
   }
-  return { text: notes.length ? JSON.stringify(receipt) : base }
+  return saved(notes.length ? JSON.stringify(receipt) : base)
 }
 
 /** Bind the gate and the edit to the same version, even if another page becomes active during the FFmpeg check. */
