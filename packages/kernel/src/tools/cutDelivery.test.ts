@@ -829,6 +829,7 @@ async function copyAndExport(
   const sea = await seaAtNight(6)
   const source = { ...sea, name: '归途慢推版', clips: fade ? sea.clips : sea.clips.slice(0, 1) }
   await save(source, { ...source, id: 'old', name: '灯下回信版' })
+  const original = (await saved()).cuts[0]!
   const { documentId, rev } = await kernel.session()
   const { turn } = (await kernel.dispatch('agentPrompt', [prompt, null, !!review], page)) as { turn: string }
   if (review) {
@@ -844,7 +845,8 @@ async function copyAndExport(
   }
   await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
   const { entries } = await kernel.activity({})
-  return { ...(await kernel.agentState()), checkpoint: entries.find((e) => e.tool === 'canvas_view')?.brief?.goal, episode: await saved() }
+  const checkpoint = entries.find((e) => e.tool === 'canvas_view')?.brief?.goal
+  return { ...(await kernel.agentState()), checkpoint, episode: await saved(), original }
 }
 
 const requestCopy = '把「归途慢推版」另存为「灯下回信版」，只改副本，导出新版本 WebM。'
@@ -889,13 +891,32 @@ it.each([
   expect(creation?.state).toBe('partial')
 })
 
-it('does not deliver a copy-only edit when the agent trimmed the open original instead', async () => {
-  const { creation, episode } = await copyAndExport(requestCopy, [
+it('blocks delivery after a trim to the original until the original is restored', async () => {
+  const { creation, episode, original } = await copyAndExport(requestCopy, [
     useTool('edit_cut', { operations: [{ op: 'trim', item: 'i1', frames: 6 }] }),
     exportCopy(wholeCopy),
   ])
   expect(episode.exports[0]).toMatchObject({ cutId: episode.cuts[2]!.id, frames: 12 })
   expect(creation).toMatchObject({ state: 'blocked', reason: expect.stringContaining('原版') })
+  const { nodes } = (await kernel.session()).document
+  const { film } = readFilm(nodes)
+  const next = replaceEpisode(film, { ...episode, cuts: [original, ...episode.cuts.slice(1)] })
+  expect((await kernel.execute({ command: 'film.save', args: filmEdit(film, next, nodes, 2) })).ok).toBe(true)
+  expect((await kernel.agentState()).creation?.state).toBe('delivered')
+  await kernel.close()
+  kernel = await start()
+  expect((await kernel.agentState()).creation?.state).toBe('delivered')
+})
+
+it('can abandon a pending copy and deliver the original on explicit request', async () => {
+  const { original } = await copyAndExport(requestCopy, [
+    fauxAssistantMessage('[partial] 已保存副本，尚未导出。'),
+    exportCopy(() => wholeCopy('cut-1')),
+    fauxAssistantMessage('已导出原版。'),
+  ])
+  const { turn } = (await kernel.dispatch('agentPrompt', ['不要副本了，导出原版 WebM。'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).creation, { timeout: 8000 }).toMatchObject({ turn, state: 'delivered' })
+  expect((await saved()).exports.map((r) => r.cutId)).toEqual([original.id])
 })
 
 it('resumes after saving a copy and delivers that version without copying it again', async () => {

@@ -1,5 +1,5 @@
 import { renderedFrames } from './film/render'
-import { assessFilm, fullExport } from './filmAcceptance'
+import { assessFilm, cutStamp, fullExport } from './filmAcceptance'
 import type { Session } from './session'
 import type { ActivityView } from './shared/activity'
 import type { ComputeTarget, CreationBrief, CreationSnapshot, FilmAssessment, FilmGoal } from './shared/creation'
@@ -122,7 +122,7 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
 }
 
 /** A backup is not the deliverable when the person explicitly asks to export the original. */
-function copyOf(text: string): FilmGoal['awaitingCopy'] {
+function copyOf(text: string): FilmGoal['awaitingCopy'] | 'original' {
   if (!/导出|\b(?:export|render|mp4|webm)\b/i.test(text) || checking(text)) return
   const copy =
     /另存|复制为|(?:只改|只修改|复制|导出新)的?副本|\b(?:(?:save|copy)\b.+\bas|duplicate|(?:edit|make) (?:only )?(?:a |the )?copy)\b/i
@@ -132,7 +132,8 @@ function copyOf(text: string): FilmGoal['awaitingCopy'] {
   for (const part of text.split(/[，,。；;\n]/)) {
     if (/(?:不要|别|禁止|不许|不)再?(?:另存|导出|复制)|\b(?:don't|do not|never) (?:save|copy|export|render|duplicate)\b/i.test(part))
       continue
-    if (/导出(?:的?是)?(?:原版|原剪辑|当前版本)|\b(?:export|render) (?:the )?original\b/i.test(part)) return
+    if (/导出(?:的?是)?(?:原版|原剪辑)|\b(?:export|render) (?:the )?original\b/i.test(part)) return 'original'
+    if (/导出(?:的?是)?当前版本/.test(part)) return
     if (copy.test(part)) clause ??= part
     exported ??= target.exec(part)?.[1]?.trim()
   }
@@ -144,7 +145,7 @@ function copyOf(text: string): FilmGoal['awaitingCopy'] {
   const file = /(?:^|\.)(?:mp4|webm)$/i
   if (file.test(quoted ?? after.trim())) return
   if (exported && file.test(exported)) exported = undefined
-  if (exported && exported === source) return
+  if (exported && exported === source) return 'original'
   const name = exported ?? quoted ?? /^([\p{L}\d_-]{1,127}版)$/u.exec(after)?.[1]
   return { ...(source && { source }), ...(name && { name }) }
 }
@@ -157,8 +158,9 @@ export function briefOf(
   session: Session,
 ): CreationBrief | undefined {
   const film = FILM.test(text)
-  const copy = copyOf(text)
-  const production = film || !!copy
+  const destination = copyOf(text)
+  const copy = destination === 'original' ? undefined : destination
+  const production = film || !!destination
   if (
     !production &&
     (!previous ||
@@ -175,11 +177,19 @@ export function briefOf(
     ((title && title !== previous?.title) || /新建|另做|另一|新片|重新制作|\bnew film\b/i.test(text))
   const last = fresh ? undefined : previous
   const goal: FilmGoal = { ...last?.goal }
-  if (copy && !(goal.awaitingCopy && CONTINUE.test(text) && !copy.name && !copy.source)) {
+  if (destination === 'original') {
+    if (goal.preserveSource) goal.cut = goal.preserveSource.cut
+    delete goal.awaitingCopy
+    delete goal.preserveSource
+  } else if (copy && !(goal.awaitingCopy && CONTINUE.test(text) && !copy.name && !copy.source)) {
     goal.awaitingCopy = copy
     delete goal.preserveSource
   }
-  if (!last || copy?.source) {
+  const protect =
+    goal.awaitingCopy &&
+    !goal.preserveSource &&
+    /(?:只|仅)(?:改|修改|编辑)(?:新)?副本|原版不动|\b(?:edit|change|modify) only (?:the )?copy\b/i.test(text)
+  if (!last || copy?.source || protect) {
     const { film } = readFilm(session.bus.document.nodes)
     let episode = last ? film.episodes.find((e) => e.id === goal.episode) : activeEpisode(openFilm(film, selection()))
     if (copy && title) {
@@ -197,14 +207,12 @@ export function briefOf(
       if (named) goal.cut = named.length === 1 ? named[0]!.id : undefined
       else if (episode.id !== goal.episode) goal.cut = activeCut(episode).id
       goal.episode = episode.id
+      if (protect) {
+        const source = episode.cuts.find((c) => c.id === goal.cut)
+        if (source) goal.preserveSource = { cut: source.id, stamp: cutStamp(source) }
+      }
     } else if (copy) delete goal.cut
   }
-  if (
-    goal.awaitingCopy &&
-    goal.cut &&
-    /(?:只|仅)(?:改|修改|编辑)(?:新)?副本|原版不动|\b(?:edit|change|modify) only (?:the )?copy\b/i.test(text)
-  )
-    goal.preserveSource ??= { cut: goal.cut }
   if (!(last && checking(text))) {
     const shots = text.match(/(?<!第\s*|\d)(\d{1,4})\s*(?:个)?\s*(?:镜头|镜(?!头)|shots?\b)/i)
     if (shots && +shots[1]! > 0) goal.shots = Number(shots[1])
@@ -388,14 +396,14 @@ export class CreationTask {
     if (entry.outcome === 'running' || entry.outcome === 'paused' || entry.outcome === 'unfinished') return
     const { goal } = this.brief
     const original = goal.preserveSource
-    if (entry.kind === 'tool' && entry.effect === 'edit' && original && !original.changed && goal.episode) {
+    if (entry.kind === 'tool' && entry.effect === 'edit' && original && !original.touched && goal.episode) {
       const id = filmId('cut', goal.episode, original.cut)
       // A desk decision can commit outside the tool's activity context. Never compare against unrelated page writes.
       const changed =
         entry.changes?.some((c) => c.node === id && (c.field !== 'card' || c.before)) ??
         session.bus.turnChanges(this.turn).some((c) => c.table === 'nodes' && c.id === id && c.before)
       if (changed) {
-        goal.preserveSource = { ...original, changed: true }
+        goal.preserveSource = { ...original, touched: true }
         this.#saveTarget(session)
       }
     }

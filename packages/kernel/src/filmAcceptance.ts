@@ -16,6 +16,9 @@ import { cardOfShot } from './shared/shots'
 import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
 import { exportCheck, inspectionIssue } from './taskResult'
 
+/** Bind a copy-only request to the stored edit, not to the media the storyboard currently resolves for it. */
+export const cutStamp = (cut: Episode['cuts'][number]) => createHash('sha256').update(JSON.stringify(cut)).digest('hex')
+
 /** Independent voices can repeat the same words without changing the text or the frame ranges. */
 function mayGroupDifferently({ captions }: PlayedCut): boolean {
   const ends = new Set<string>()
@@ -212,7 +215,12 @@ export async function assessFilm(
     next,
     ...(preflight && { preflight }),
   })
-  if (goal.preserveSource?.changed) return needs('要求只改副本，但本次任务也修改了原版', '请核对并还原原版的改动，再验收副本')
+  const source = goal.preserveSource
+  if (source?.touched) {
+    const original = episode.cuts.find((c) => c.id === source.cut)
+    if (!original || cutStamp(original) !== source.stamp)
+      return needs('要求只改副本，但本次任务也修改了原版', '请核对并还原原版的改动，再验收副本')
+  }
   if (session.films.exporting(episode.id, cut.id)) return { ...needs('成片仍在排队或导出', '等待导出并核对保存的文件'), exporting: true }
   if (!shots) return needs('时间线没有画面', episode.story.shots.length ? '把分镜放入当前剪辑' : '添加分镜或放入已有画面', 'empty-picture')
   if (generating) return needs('镜头画面仍在生成', '等待生成结束，再检查剪辑采用的版本')
