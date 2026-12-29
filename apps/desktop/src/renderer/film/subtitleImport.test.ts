@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Cut } from '@picreation/kernel/shared/timeline'
-import { applyCaptionImport, isCaptionImportCurrent, parseSubtitles, prepareCaptionImport } from '@picreation/kernel/shared/subtitleImport'
+import { parseSubtitles } from '@picreation/kernel/shared/subtitles'
+import { applyCaptionImport, isCaptionImportCurrent, prepareCaptionImport } from '@picreation/kernel/shared/subtitleImport'
 
 const cut: Cut = {
   id: 'cut',
@@ -119,6 +120,16 @@ it('adds review-marked captions with unique ids or explicitly replaces the prior
   expect(applyCaptionImport(appended, replacement, 'replace').captions).toEqual(
     expect.arrayContaining([expect.objectContaining({ text: '第一句' }), expect.objectContaining({ text: '第二句' })]),
   )
+})
+
+it('keeps titles intact when replacing dialogue on a cut that ends with a title card', () => {
+  const title = { id: 'title', lane: 1, start: 120, frames: 48, text: '尾声' }
+  const original = { ...cut, captions: [title, { id: 'old', start: 0, frames: 24, text: '旧字幕' }] }
+  const cues = prepareCaptionImport(original, '1\n00:00:05,000 --> 00:00:06,000\n新字幕')
+  expect(applyCaptionImport(original, cues, 'replace').captions).toEqual([
+    title,
+    expect.objectContaining({ start: 120, frames: 24, text: '新字幕' }),
+  ])
 })
 
 it('reports cues that need frame alignment instead of hiding their timing conversion', () => {

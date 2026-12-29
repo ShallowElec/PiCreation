@@ -4,7 +4,7 @@ import { applyDialogue, dialogueCues } from './dialogueCut'
 import { editCut } from './editCut'
 import { defaultRecipe, NOTHING_OFFERED, type Result } from './image'
 import { studioFile } from './studioFiles'
-import { parseSubtitles } from './subtitleImport'
+import { parseSubtitles } from './subtitles'
 import { cutSchema, emptyCut, playedCut, type Cut } from './timeline'
 
 const base = defaultRecipe({ model: '', width: 640, height: 360, count: 1, tier: '' }, NOTHING_OFFERED)

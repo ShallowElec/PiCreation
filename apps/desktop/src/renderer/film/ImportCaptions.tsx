@@ -43,6 +43,7 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
   const setError = (message: string) => setProblem(message ? { message } : null)
   const [notice, setNotice] = useState('')
   const locked = cut.locked.includes('captions')
+  const existing = cut.captions.filter((caption) => !caption.lane).length
   const previewCurrent = prepared ? isCaptionImportCurrent(cut, prepared) : false
 
   useEffect(() => {
@@ -131,8 +132,8 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
         </button>
       ) : (
         <div className="film-caption-import-choice" role="status">
-          <CaptionFigures prepared={prepared} already={cut.captions.length} />
-          {cut.captions.length ? (
+          <CaptionFigures prepared={prepared} already={existing} />
+          {existing ? (
             <>
               <button type="button" onClick={() => apply('append')}>
                 追加
