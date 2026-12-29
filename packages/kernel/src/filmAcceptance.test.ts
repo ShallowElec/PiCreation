@@ -78,6 +78,8 @@ it.each([
   ['总时长从 36 秒改为 42 秒。', 42],
   ['继续，总时长设置在 42 秒，导出 MP4。', 42],
   ['总时长设定在 30 秒', 30],
+  ['Continue, keep the film at 42 seconds and export MP4.', 42],
+  ['Continue, review the transition at 5 seconds and export MP4.', 36],
 ])('updates the film length only for a duration request: %s', async (text, seconds) => {
   const { session } = await filmTools()
   const page = () => ({ cuts: {} })
