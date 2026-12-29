@@ -17,6 +17,7 @@ const first = (session: Session) => episode(session).story.shots[0]!
 const put = (text: string) => ({ operations: [{ op: 'put', text }] })
 const add = { op: 'add', number: '01', action: '车门开了。' }
 const picture = { op: 'card', shot: '01', output: 'image' }
+const splitRequest = (text: string): unknown => JSON.parse(/\bedit_shots\b[^{]*(\{.*\})/.exec(text)![1]!)
 
 it.each([
   ['local', 'image', 'local'],
@@ -79,6 +80,7 @@ it.each([
   const before = episode(session)
   const answer = await call('write_script', { operations: [operation] })
   expect(answer.text).toMatch(/Saved versions: v\d+/)
+  expect(answer.text).not.toContain('edit_shots')
   expect(episode(session).story).toEqual({ ...before.story, script: expected })
   expect(episode(session).history.at(-1)?.story).toEqual(before.story)
 })
@@ -204,6 +206,90 @@ it.each([
   expect(first(session)).toMatchObject(expected)
 })
 
+it('offers the built-in agent a single undoable call for the exact lines of the episode it just wrote', async () => {
+  const { session, call } = await filmTools()
+  const actor = 'agent:builtin'
+  const lines = ['场景：站台', '角色：林', '镜号\t画面', '林：“停？！”', '车票落地……', '车票落地……']
+  const script = lines.join('\r\n \r\n')
+  await call('write_script', put('序幕。'), { actor, turn: 'opening' })
+  const written = await call('write_script', { newEpisode: '来信', ...put(script) }, { actor, turn: 'script' })
+  const before = filmOf(session)
+  const next = before.episodes.at(-1)!
+  expect(written.createdEpisode).toEqual({ episode: next.id, cut: next.activeCut })
+  const reply = await call('edit_shots', splitRequest(written.text), { actor, turn: 'board' })
+  expect(reply.text).toContain('6 shots')
+  const { story } = filmOf(session).episodes.at(-1)!
+  expect(story.script).toBe(script)
+  expect(story.shots.map(({ number, action, source }) => ({ number, action, source }))).toEqual(
+    lines.map((action, i) => ({ number: String(i + 1), action, source: action })),
+  )
+  expect(story.shots[3]?.sound).toBe(lines[3])
+  expect(Object.values(session.bus.document.nodes).some((node) => readImage(node))).toBe(false)
+  expect(session.bus.undoTurn('board', { actor: 'user' }).ok).toBe(true)
+  expect(filmOf(session)).toEqual(before)
+})
+
+it('refuses an unseen script correction during save and never retargets the old split request after a fresh read', async () => {
+  const { session, call } = await filmTools()
+  const committed = Promise.withResolvers<void>()
+  const off = session.bus.subscribe(() => committed.resolve())
+  const writing = call('write_script', put('她抬头。\n灯亮了。'))
+  await committed.promise
+  off()
+  const { id, story } = episode(session)
+  const params = { ...story, script: '她低头。\n灯灭了。' }
+  const changed = session.execute({ command: 'node.setParams', args: { id: filmId('story', id), params } }, undefined)
+  if (!changed.ok) throw new Error(changed.message)
+  const written = await writing
+  const before = session.bus.document
+  const shots = JSON.parse((await call('read_film', { parts: ['shots'] })).text)
+  const stale = { isError: true, text: expect.stringContaining('read_film') }
+  const split = (rev?: number) => call('edit_shots', { operations: [{ op: 'replace', script: true, rev }] })
+  expect(await split()).toMatchObject(stale)
+  expect(await split(shots.rev)).toMatchObject(stale)
+  const latest = JSON.parse((await call('read_film', { parts: ['script', 'shots'] })).text)
+  expect(await call('edit_shots', splitRequest(written.text))).toMatchObject(stale)
+  expect(await split(latest.rev + 1)).toMatchObject(stale)
+  expect(session.bus.document).toBe(before)
+  await split(latest.rev)
+  expect(episode(session).story.shots.map(({ action }) => action)).toEqual(['她低头。', '灯灭了。'])
+})
+
+it('keeps a reviewed human correction and its linked card even when the agent can replace shots without approval', async () => {
+  const { session, call } = await filmTools()
+  await call('write_script', put('列车停了。'))
+  await call('edit_shots', { operations: [add, picture] })
+  const { id, story } = episode(session)
+  const params = { ...story, shots: [{ ...first(session), action: '车门依旧紧闭。' }] }
+  const changed = session.execute({ command: 'node.setParams', args: { id: filmId('story', id), params } }, undefined)
+  if (!changed.ok) throw new Error(changed.message)
+  await call('read_film', { parts: ['script', 'shots'], full: true })
+  const before = session.bus.document
+  const split = { op: 'replace', script: true }
+  for (const operations of [[split], [{ op: 'delete', shot: '01' }, split]])
+    expect(await call('edit_shots', { operations }, { mode: 'bypass' })).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('read_film'),
+    })
+  expect(session.bus.document).toBe(before)
+})
+
+it('requires edit rights and normal review for a split but allows unrelated timeline changes', async () => {
+  const { session, call } = await filmTools()
+  const args = splitRequest((await call('write_script', put('灯亮了。'))).text)
+  await call('edit_cut', { operations: [{ op: 'rename', name: '早班车' }] })
+  const before = session.bus.document
+  expect(await call('edit_shots', args, { mode: 'bypass', tier: 'read' })).toMatchObject({ isError: true })
+  const split = () => call('edit_shots', args, { mode: 'review' })
+  expect((await split()).text).toMatch(/q\d+/)
+  expect(session.bus.document).toBe(before)
+  const [waiting] = session.questions!.pending()
+  await session.questions!.answer(waiting!.id, replying(waiting!.lines, true), { account: waiting!.account, admin: true })
+  await split()
+  expect(first(session).action).toBe('灯亮了。')
+  expect(episode(session).cuts[0]?.name).toBe('早班车')
+})
+
 it('splits script lines and applies a split, a move, a join and an undoable removal in order in one step', async () => {
   const { session, call } = await filmTools()
   await call('write_script', put('列车靠站。\n车门打开。'))
@@ -322,6 +408,8 @@ it.each([
   [{ op: 'split', shot: '01', at: 100 }, 'read_film'],
   [{ op: 'replace', script: true }, 'structured shots'],
   [{ op: 'replace', script: true, shots: [] }, 'exactly one'],
+  [{ op: 'replace', shots: [], rev: 0 }, 'only with script'],
+  [{ op: 'replace', text: '车门开了。', rev: 0 }, 'only with script'],
   [{ ...picture, output: 'video', model: 'plain' }, 'find_models'],
 ] as const)('refuses the whole batch with recovery guidance: %s', async (bad, advice) => {
   const { call, session } = await filmTools()

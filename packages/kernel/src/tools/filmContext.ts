@@ -285,15 +285,14 @@ export async function saveFilm(
   next: Film,
   joined?: JoinedShot[],
   review?: (edit: FilmEdit, commit: () => number) => Promise<number>,
-): Promise<boolean> {
+): Promise<number | false> {
   const edit = filmChange(at.doc, at.film, next, at.offering, at.now)
   if (joined?.length) edit.joined = joined
-  if (review) {
-    // The desk must see the exact revision committed by its decision, before waiting for the asynchronous disk write.
-    const before = ctx.session.bus.rev
-    const rev = await review(edit, () => commitFilm(ctx, at, 'film.save', edit).rev)
-    if (rev === before) return false
-    await written(ctx, rev)
-  } else await writeFilm(ctx, at, 'film.save', edit)
-  return true
+  // The review desk and the script receipt need the committed revision, not the one after the disk write.
+  const before = ctx.session.bus.rev
+  const commit = () => commitFilm(ctx, at, 'film.save', edit).rev
+  const rev = review ? await review(edit, commit) : commit()
+  if (review && rev === before) return false
+  if (rev !== before) await written(ctx, rev)
+  return rev
 }

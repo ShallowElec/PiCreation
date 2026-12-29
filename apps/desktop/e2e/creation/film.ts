@@ -13,14 +13,14 @@ import type { Trial } from './trial'
 
 /** Read the project, not the agent's account of its edits. Captions can be relative to clips, not to frame zero. */
 async function snapshot(t: Trial) {
-  const { document, backend, project, filmJob } = await t.rpc<Session>('session')
+  const { document, backend, project, filmJob, rev } = await t.rpc<Session>('session')
   const { film, unreadable } = readFilm(document.nodes)
   expect(unreadable).toEqual([])
   expect(film.episodes).toHaveLength(1)
   const episode = film.episodes[0]!
   expect(episode.cuts).toHaveLength(1)
   const cut = playedCut(followCut(document, episode, activeCut(episode), backend))
-  return { dir: project.dir, materials: film.materials, episode, cut, filmJob }
+  return { dir: project.dir, materials: film.materials, episode, cut, filmJob, rev }
 }
 
 async function shown(t: Trial, label: string, field: Locator) {
@@ -63,7 +63,10 @@ export async function filmEdits(t: Trial) {
       skills.some((args) => isDeepStrictEqual(args, {})) && skills.some((args) => isDeepStrictEqual(args, draft)),
     )
   }
-  const { story } = (await snapshot(t)).episode
+  const {
+    episode: { story },
+    rev,
+  } = await snapshot(t)
   const lines = story.script
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -84,8 +87,7 @@ export async function filmEdits(t: Trial) {
   await shown(t, 'script', body)
 
   await t.turn('board', '把刚写的剧本按原顺序拆成八个分镜。每行原句直接放进对应镜头的「画面」，标点也保留。别改剧本，先不出图。', [
-    ['read_film', { parts: ['script', 'shots'], full: true }],
-    ['edit_shots', { operations: [{ op: 'replace', script: true }] }],
+    ['edit_shots', { operations: [{ op: 'replace', script: true, rev }] }],
   ])
   const board = (await snapshot(t)).episode.story
   t.check(

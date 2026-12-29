@@ -134,11 +134,16 @@ export function registerFilmStory(registry: ToolRegistry, options: FilmToolsOpti
       const at = filmAt(ctx, options, args)
       const next = written(at, args, options)
       const film = args.newEpisode ? { ...at.film, episodes: [...at.film.episodes, next] } : replaceEpisode(at.film, next)
-      await saveFilm(ctx, at, film)
+      const rev = await saveFilm(ctx, at, film)
+      const episode = ctx.handles.of('e', next.id)
       const versions = next.history.slice(args.newEpisode ? 0 : at.episode.history.length).map(({ id }) => ctx.handles.of('v', id))
       const saved = versions.length ? ` Saved versions: ${versions.join(', ')}.` : ''
+      const lines =
+        !next.story.shots.length && next.story.script.trim()
+          ? `\nIf asked for one shot per line, call edit_shots directly: ${JSON.stringify({ episode, operations: [{ op: 'replace', script: true, rev }] })}`
+          : ''
       return {
-        text: `Episode ${ctx.handles.of('e', next.id)}: ${next.story.script.length} characters.${saved}`,
+        text: `Episode ${episode}: ${next.story.script.length} characters.${saved}${lines}`,
         ...(args.newEpisode && { createdEpisode: { episode: next.id, cut: next.activeCut } }),
       }
     },
