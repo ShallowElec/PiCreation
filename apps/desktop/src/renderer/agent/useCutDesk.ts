@@ -8,10 +8,6 @@ import { holds, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { deskFor, pageTurn, showCutStep } from './follow'
 
-/** Only a workspace with the AgentChanges panel can resolve a pending edit. */
-export const cutReviewAvailable = false
-export const reviewUnavailable = '此任务需要审阅剪辑改动，请在支持审阅的版本中继续'
-
 /** A steer can never refer to a previous turn's changes. Receipts are shared across pages, their desks are not. */
 function source(s: State) {
   if (!s.online || s.paused || s.closed || s.signedOut || !holds(s, 'edit')) return

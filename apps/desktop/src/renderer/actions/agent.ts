@@ -1,7 +1,7 @@
 /** What the page asks of the built-in agent. */
 import { pageTurn } from '../agent/follow'
 import { locatedPrompt, scopeStillHere, type Restore, type Scope } from '../agent/promptScope'
-import { cutReviewAvailable, liveDesk, reviewUnavailable } from '../agent/useCutDesk'
+import { liveDesk } from '../agent/useCutDesk'
 import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import { holds, type Store } from '../store'
@@ -59,10 +59,6 @@ export async function askAgent(
       if (store.state.agentDraft.trim() === text) store.set({ agentDraft: '' })
       tell({ message: `已恢复${target}，其他改动保留` })
       return true
-    }
-    if (!active && store.state.agentReview && !cutReviewAvailable) {
-      tell({ message: reviewUnavailable })
-      return false
     }
     const prompt = location ? locatedPrompt(store, location, text) : text
     if (!prompt || prompt.length > 4000) {

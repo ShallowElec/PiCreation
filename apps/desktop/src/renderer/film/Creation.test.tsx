@@ -1,0 +1,243 @@
+import type { AgentProvider } from '@picreation/kernel/shared/agent'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
+import type { Assistance, Creation as Result } from '@picreation/kernel/shared/filmCreation'
+import { activeCut, activeEpisode, emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
+import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { openProject } from '../fakeProject'
+import { makePicture } from './assemble'
+import { Creation } from './Creation'
+import { useFilm } from './project'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
+afterEach(() => vi.restoreAllMocks())
+
+const provider: AgentProvider = {
+  id: 'coast',
+  name: '海风',
+  auth: ['api_key'],
+  loggedIn: 'api_key',
+  billing: 'metered',
+  models: ['eye', 'other'],
+  latest: 'eye',
+}
+const backend: BackendInfo = {
+  runsOn: {},
+  backends: [
+    {
+      id: 'local',
+      name: '本机',
+      plugin: 'voice',
+      ready: true,
+      offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] },
+    },
+  ],
+  models: [{ id: 'reader', name: '朗读', tiers: [], backend: 'local', capabilities: ['text-to-speech'] }],
+}
+const original: Cut = {
+  ...emptyCut('v', '初剪'),
+  clips: ['灯塔', '码头'].map((name, index) => ({
+    ...makePicture(24, { kind: 'image', asset: `${String(index).repeat(64)}.png`, name }),
+    id: `clip-${index}`,
+    frames: 48,
+  })),
+  captions: [
+    { id: 'a', start: 8, frames: 24, text: '风停了。' },
+    { id: 'b', start: 80, frames: 16, text: '门开了。' },
+  ],
+}
+const change: Result = { cut: { ...original, captions: [] }, points: [], notices: ['删去停顿'] }
+
+function open() {
+  const episode = { ...emptyEpisode('ep', '第 1 集'), cuts: [storedCut(original)], activeCut: 'v' }
+  const { film } = readFilm({})
+  const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
+  const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
+  const { store, saves } = openProject(
+    [],
+    { nodes, edges: {} },
+    {
+      project: { dir: '/projects/coast', name: '海边' },
+      principal: { id: 'alice', scopes: ['view', 'own', 'edit', 'run'] },
+      backend,
+      preferences: defaultPreferences('1'),
+    },
+  )
+  const agent = { providers: [provider], running: [], receipts: [] }
+  store.set({ workspace: 'edit', agent, agentDraft: '个人草稿' })
+  const compose = vi.spyOn(api, 'composeFilm').mockResolvedValue(change)
+  const cancel = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const assist = vi.spyOn(api, 'agentFilmAssist').mockResolvedValue({ type: 'translate', lines: [{ cue: 'a', text: 'The wind stopped.' }] })
+  const abort = vi.spyOn(api, 'agentFilmAssistAbort').mockResolvedValue(undefined)
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'turn' })
+  function Page({ selected = 'a' }: { selected?: string }) {
+    const editor = useFilm(store)
+    const episode = activeEpisode(editor.film)
+    const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
+    return (
+      <Creation
+        store={store}
+        editor={editor}
+        cut={cut}
+        episode={episode}
+        frame={8}
+        selectedIds={[selected]}
+        readOnly={false}
+        playing={false}
+        onPause={vi.fn()}
+        onVersion={vi.fn()}
+        onSeek={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+  }
+  return { page: mount(<Page />), Page, store, agent, saves, compose, cancel, assist, abort, prompt }
+}
+
+it('never offers a write for an analysis or unchanged result, and rejects a preview after a selection change', async () => {
+  const { page, Page, compose, saves } = open()
+  compose.mockResolvedValueOnce({ notices: ['节奏平稳'], points: [] }).mockResolvedValueOnce({ ...change, cut: original })
+  await page.click('节奏')
+  for (const label of ['查看节奏报告', '预览节奏优化']) {
+    await page.click(label)
+    expect(page.text()).toContain('没有需要应用的改动')
+    expect(page.said()).not.toContain('应用到当前剪辑')
+    await page.click('返回')
+  }
+  await page.click('预览节奏优化')
+  expect(page.said()).toContain('应用到当前剪辑')
+  page.show(<Page selected="b" />)
+  await page.click('应用到当前剪辑')
+  expect(page.text()).toContain('选区或项目已变更')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('cancels exactly the pending local job and refuses a late answer after losing ownership', async () => {
+  const { page, store, compose, cancel, saves } = open()
+  const delayed = Promise.withResolvers<Result>()
+  compose.mockReturnValueOnce(delayed.promise).mockReturnValueOnce(delayed.promise)
+  await page.click('节奏')
+  await page.click('预览节奏优化')
+  await page.click('取消')
+  await page.click('预览节奏优化')
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[0]![1])
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } }))
+  await page.settle(() => delayed.resolve(change))
+  expect(page.text()).toContain('需要项目所有者或成员权限')
+  expect(page.said()).not.toContain('应用到当前剪辑')
+  await page.click('预览节奏优化')
+  expect(compose).toHaveBeenCalledTimes(2)
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('recovers from a local error and stops a subsequent analysis when the panel closes', async () => {
+  const { page, compose, cancel } = open()
+  compose.mockRejectedValueOnce(new Error('无法读取素材')).mockReturnValueOnce(new Promise(() => undefined))
+  await page.click('节奏')
+  await page.click('查看节奏报告')
+  expect(page.text()).toContain('无法读取素材')
+  await page.click('查看节奏报告')
+  page.show(null)
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[1]![1])
+})
+
+it('binds one-shot consent to the exact timed lines and provider, returning translations to the same editable form', async () => {
+  const { page, store, agent, assist, prompt, saves } = open()
+  await page.click('配音')
+  await page.type('目标语言', '英语')
+  await page.click('翻译空白句')
+  expect(page.text()).toContain('海风 · eye')
+  expect(page.text()).toContain('00:00:00:08 · 24 帧 · 风停了。')
+  expect(page.text()).toContain('按模型用量计费')
+  await page.settle(() => store.set({ agent: { ...agent, providers: [{ ...provider, latest: 'other' }] } }))
+  await page.click('确认发送台词')
+  expect(assist).not.toHaveBeenCalled()
+  await page.click('返回')
+  await page.click('翻译空白句')
+  await page.click('确认发送台词')
+  expect(assist.mock.calls[0]?.[0]).toMatchObject({
+    documentId: 'start 1',
+    episodeId: 'ep',
+    cut: { id: 'v' },
+    rev: 0,
+    provider: 'coast',
+    model: 'other',
+    task: { type: 'translate', ids: ['a'], language: '英语' },
+  })
+  expect(page.valueOf('第 1 句译文')).toBe('The wind stopped.')
+  expect(prompt).not.toHaveBeenCalled()
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('shows only the chosen visual sample names and discards a result after the matching request is cancelled', async () => {
+  const { page, assist, abort } = open()
+  const delayed = Promise.withResolvers<Assistance>()
+  assist.mockReturnValue(delayed.promise)
+  await page.click('素材')
+  await page.type('搜索项目素材', '灯塔')
+  await page.fire('click', '画面样本 灯塔', {}, { type: 'checkbox', checked: true })
+  await page.click('小派查找画面')
+  expect(page.text()).toContain('图片 · 灯塔')
+  expect(page.text()).not.toContain('图片 · 码头')
+  expect(assist).not.toHaveBeenCalled()
+  await page.click('确认发送画面')
+  const request = assist.mock.calls[0]![0]
+  expect(request.task).toMatchObject({ type: 'vision', query: '灯塔' })
+  await page.click('取消')
+  expect(abort).toHaveBeenCalledExactlyOnceWith(request.id)
+  await page.settle(() => delayed.resolve({ type: 'vision', matches: [] }))
+  expect(page.said()).not.toContain('画面匹配')
+})
+
+it('previews the actual dialogue in the spoiler-safe story range and requires new consent on a new revision', async () => {
+  const { page, store, assist } = open()
+  await page.click('成片')
+  await page.click('请小派选镜')
+  expect(page.text()).toContain('风停了。')
+  expect(page.text()).not.toContain('门开了。')
+  await page.settle(() => store.set({ rev: 1 }))
+  await page.click('确认发送剧情')
+  expect(page.text()).toContain('项目已变更')
+  expect(assist).not.toHaveBeenCalled()
+})
+
+it('rejects a changed speech backend and sends only the reviewed plan, never the conversation draft', async () => {
+  const { page, store, prompt, assist } = open()
+  await page.click('配音')
+  await page.click('生成配音')
+  await page.fire('change', '配音模型', {}, { value: 'reader' })
+  await page.type('第 1 句配音稿', '风终于停了。')
+  await page.click('核对配音计划')
+  const reviewed = page.text()
+  expect(reviewed).toMatch(/1 句.*朗读.*本机.*生成方案和预算/s)
+  await page.settle(() => store.set({ backend: { ...backend, models: [] } }))
+  await page.click('发送配音计划')
+  expect(prompt).not.toHaveBeenCalled()
+  await page.click('返回')
+  await page.settle(() => store.set({ backend }))
+  await page.click('核对配音计划')
+  const { principal } = store.state
+  await page.settle(() => store.set({ principal: { ...principal, scopes: ['view', 'edit', 'own'] } }))
+  await page.click('发送配音计划')
+  expect(page.text()).toContain('没有生成权限')
+  expect(prompt).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ principal }))
+  await page.click('发送配音计划')
+  const sent = prompt.mock.calls[0]![0]
+  expect(reviewed).toContain(sent)
+  expect(sent).toContain('propose_plan')
+  expect(sent).toContain('风终于停了。')
+  expect(sent).not.toMatch(/个人草稿|门开了。/)
+  expect(store.state).toMatchObject({ openAgent: true, agentDraft: '个人草稿', agentPrompts: [{ text: sent, turn: 'turn' }] })
+  expect(assist).not.toHaveBeenCalled()
+})

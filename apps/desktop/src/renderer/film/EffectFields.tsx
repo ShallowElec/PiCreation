@@ -21,7 +21,7 @@ interface Props {
   fail(message: string): void
 }
 
-const effectNames: Record<Effect['type'], string> = {
+export const effectNames: Record<Effect['type'], string> = {
   blur: '模糊',
   sharpen: '锐化',
   mosaic: '马赛克',

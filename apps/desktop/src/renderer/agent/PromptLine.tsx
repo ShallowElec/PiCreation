@@ -22,7 +22,7 @@ import { refersToClip, restoreFor, usePromptScope } from './promptScope'
 import { cutOutcome, spendText, walk } from './receiptText'
 import { hasSheet, resultReason } from './results'
 import { TaskActions } from './TaskActions'
-import { cutReviewAvailable, useCutDesk } from './useCutDesk'
+import { useCutDesk } from './useCutDesk'
 import './presence.css'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
@@ -60,15 +60,10 @@ export function PromptLine({
   const { desk, refreshing, loading, error } = useCutDesk(store)
   const pending = desk?.visits.findLast((v) => v.state === 'pending')
   const recent = pending ?? desk?.visits.at(-1)
-  useProposal(store, desk, cutReviewAvailable ? pending : undefined, manual, covered)
+  useProposal(store, desk, pending, manual, covered)
   const reviewing = useStore(
     store,
-    (s) =>
-      cutReviewAvailable &&
-      s.workspace === 'edit' &&
-      !!s.agentVisit &&
-      s.agentVisit.turn === (desk ?? refreshing)?.turn &&
-      s.panels.edit?.right !== false,
+    (s) => s.workspace === 'edit' && !!s.agentVisit && s.agentVisit.turn === (desk ?? refreshing)?.turn && s.panels.edit?.right !== false,
   )
   const work = useStore(store, (s) => running && s.agents.find((a) => a.id === running.turn))
   const onPage = useStore(store, hasSheet)
@@ -88,7 +83,7 @@ export function PromptLine({
   const scope = here?.box || here?.range || here?.selectedIds.length ? here : undefined
   const correction = open && !resumed ? restoreFor(text, here, desk) : undefined
   const clarify = correction && 'message' in correction ? correction : undefined
-  const inspect = cutReviewAvailable && (pending ?? clarify?.visit ?? recent)
+  const inspect = pending ?? clarify?.visit ?? recent
   const blocked = clarify ? (loading ? '正在读取剪辑改动…' : (error ?? clarify.message)) : undefined
   const [choice, setChoice] = useState<{ scope: NonNullable<typeof scope>; include: boolean }>()
   if (choice && choice.scope !== scope) setChoice(undefined)
@@ -132,22 +127,17 @@ export function PromptLine({
     running &&
     !work?.stopped &&
     (work?.waiting ? <span className="agent-status">等待你确认</span> : <Progress turn={running} surface={shown ? 'prompt' : 'glance'} />)
-  const changes =
-    !cutReviewAvailable && running?.desk?.pending ? (
-      <span className="quiet" role="status">
-        待确认的剪辑改动未应用，当前版本不支持审阅
-      </span>
-    ) : error ? (
-      <button className="link agent-desk-error" type="button" data-tip={error} onClick={() => store.set({ agentDesk: null })}>
-        改动加载失败 · 重试
-      </button>
-    ) : loading ? (
-      <span className="quiet" role="status">
-        {running?.desk?.pending ? '待确认 · 正在加载…' : '正在读取剪辑改动…'}
-      </span>
-    ) : desk && inspect ? (
-      <ChangeLink store={store} desk={desk} visit={inspect} />
-    ) : null
+  const changes = error ? (
+    <button className="link agent-desk-error" type="button" data-tip={error} onClick={() => store.set({ agentDesk: null })}>
+      改动加载失败 · 重试
+    </button>
+  ) : loading ? (
+    <span className="quiet" role="status">
+      {running?.desk?.pending ? '待确认 · 正在加载…' : '正在读取剪辑改动…'}
+    </span>
+  ) : desk && inspect ? (
+    <ChangeLink store={store} desk={desk} visit={inspect} />
+  ) : null
   const turn = prompts[open && at >= 0 ? at : 0]?.turn
   const inSheet = useStore(store, (s) => !!s.result || !!s.question)
   const receipt = !running && !inSheet && !covered && !reviewing && agent?.receipts.find((r) => r.client === client && r.turn === turn)
@@ -179,7 +169,7 @@ export function PromptLine({
         />
       )
     : !reviewing &&
-      (changes || (shown && !result && recent?.reason)) && (
+      changes && (
         <>
           {changes}
           {shown && !result && recent && <span className="agent-reason">{recent.reason}</span>}
@@ -297,7 +287,7 @@ export function PromptLine({
         />
       )}
       {tasks}
-      {cutReviewAvailable && !signedOut && !running && (
+      {!signedOut && !running && (
         <button
           type="button"
           className="agent-review"

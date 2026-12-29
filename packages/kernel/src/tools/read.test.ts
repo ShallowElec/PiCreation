@@ -250,7 +250,9 @@ describe('read_skill', () => {
     const { text } = await tools()('read_skill', { name })
     expect(text.match(/^# .+$/gm)).toEqual([heading])
     expect(text).toContain(passage)
-    expect(text).not.toMatch(/^---|MCP|read_story|suggest_storyboard|start_task|finish_task|check_question/m)
+    // Both audiences can read the script. Only external agents propose a storyboard instead of editing the cut.
+    expect(text).not.toMatch(/^---|MCP|^## External agents only|suggest_storyboard|start_task|finish_task|check_question/m)
+    expect(text.match(/`read_story(?: [^`]*)?`/g) ?? []).toEqual(name === 'tools' ? ['`read_story {}`'] : [])
   })
 
   it.each(['picreation', 'picreation.zip', 'picreation/references/domain.md', '../package.json', '%2e%2e', '/etc/passwd', 'https://a.b'])(

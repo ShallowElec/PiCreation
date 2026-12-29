@@ -1,11 +1,17 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { cutChanges } from '@picreation/kernel/shared/cutChanges'
 import { activeCut, emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { emptyCut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import { clientViewSchema } from '@picreation/kernel/shared/view'
 import { act, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from '../bridge'
+import { api, client } from '../bridge'
+import { Navigation } from '../canvas/navigation'
+import { View } from '../canvas/view'
+import { useViewReport } from '../canvas/viewReport'
+import { Corners } from '../chrome/Corners'
 import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
 import { goTo } from '../pages'
@@ -17,6 +23,7 @@ import { makePicture } from './assemble'
 import { ExportRecord } from './ExportDialog'
 import { followExports } from './exports'
 import { FilmWorkspace } from './FilmWorkspace'
+import { MonitorAudio } from './monitorAudio'
 import { timelineFitScale } from './Timeline'
 import { LABEL } from './TimelineMarks'
 
@@ -31,6 +38,7 @@ const press = vi.hoisted(() => {
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
   vi.stubGlobal('Element', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   return (key: string, modifiers: Partial<KeyboardEvent> = {}) => {
@@ -105,6 +113,7 @@ const device = () => {
 /** A page of the owner's, loaded while the film job of the project in `dir` is `filmJob`: under way, unless it ended before. */
 function page(filmJob = job(), dir = '/projects/tide') {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  vi.spyOn(api, 'filmCache').mockResolvedValue({ bytes: 0, limit: 2 * 1024 ** 3, proxies: [], renders: [] })
   vi.mocked(toast).mockClear()
   const session = {
     documentId: 'document',
@@ -400,6 +409,440 @@ it('follows an editing target once and leaves the selection and playhead alone w
   expect(playhead()).toBe(91)
 })
 
+/** The project's replies to cut writes arrive immediately, so reopening the record sees the saved edit. */
+function saveEdits(store: Store, saving?: Promise<void>) {
+  let rev = 0
+  return vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    if (saving) await saving
+    const { put } = args as { put: { id: string; params: Record<string, unknown> }[] }
+    const saved = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(saved) } }, rev: ++rev })
+    return { ok: true, rev, result: null }
+  })
+}
+
+function editing(edited: Film) {
+  const store = page(job({ state: 'done' }))
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  saveEdits(store)
+  const shown = mount(<FilmWorkspace store={store} />)
+  const cut = () => activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!)
+  const playhead = () => shown.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']
+  return { store, shown, cut, playhead }
+}
+
+it('opens the existing draft and sends the displayed frame, box, selection and exclusive out point only on Enter', async () => {
+  const store = page(job({ state: 'done' }))
+  const edited = film()
+  const episode = edited.episodes[0]!
+  episode.cuts.push({ ...episode.cuts[0]!, id: 'alternate', name: '另一版' })
+  store.set({ doc: documentOf(edited), home: false, workspace: 'edit' })
+  const report = vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'turn' })
+  const scope = () => clientViewSchema.parse(report.mock.lastCall?.[0]).cut
+  const view = new View()
+  function Reporting() {
+    useViewReport({ store, view, selected: store.state.selected, free: () => null })
+    return <FilmWorkspace store={store} />
+  }
+  const shown = mount(null)
+  Object.assign(document, { hasFocus: () => true })
+  shown.show(
+    <>
+      <Reporting />
+      <Corners store={store} view={view} navigation={new Navigation(view)} />
+    </>,
+  )
+  await shown.click('指哪改哪')
+  await shown.type('让 Agent 做', '把这里调亮')
+  await shown.fire('click', '渡轮，48 帧', { shiftKey: true })
+  for (const name of ['下一个切点', '设置入点', '下一个切点', '设置出点', '框选画面']) await shown.click(name)
+  const screen = { getBoundingClientRect: () => ({ left: 100, top: 100, width: 400, height: 200 }) }
+  await shown.fire('pointerdown', '框选画面区域', { pointerId: 1, button: 0, clientX: 100, clientY: 150 }, screen)
+  await shown.fire('pointerup', '框选画面区域', { pointerId: 1, clientX: 300, clientY: 300 })
+  expect(shown.focused()).toBe('让 Agent 做')
+  expect(shown.valueOf('让 Agent 做')).toBe('把这里调亮')
+  expect(prompt).not.toHaveBeenCalled()
+  await shown.press('让 Agent 做', 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('把这里调亮'))
+  expect(scope()).toEqual({
+    episodeId: 'episode',
+    cutId: 'cut',
+    frame: 95,
+    range: { start: 48, end: 96 },
+    selectedIds: ['shot', 'ferry'],
+    box: [0, 0.25, 0.5, 1],
+  })
+  await shown.fire('change', '剪辑版本', {}, { value: 'alternate' })
+  await shown.type('让 Agent 做', '检查声音')
+  await shown.press('让 Agent 做', 'Enter')
+  expect(scope()).toEqual({ episodeId: 'episode', cutId: 'alternate', frame: 95, selectedIds: ['ferry'] })
+})
+
+it('boxes the visible picture after scrubbing and discards the box on leaving the frame', async () => {
+  const { shown, store } = editing(film())
+  await shown.click('灯塔，48 帧')
+  await shown.click('下一个切点')
+  await shown.click('框选画面')
+  await shown.key('Enter')
+  expect(store.state.focusClip).toBe('ferry')
+  expect(shown.said()).toContain('清除画面选框')
+  await shown.click('上一个切点')
+  await shown.click('下一个切点')
+  expect(shown.said()).not.toContain('清除画面选框')
+})
+
+it('withdraws the box and scoped prompt controls on losing permission', async () => {
+  const { shown, store } = editing(film())
+  await shown.click('框选画面')
+  await shown.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
+  expect(shown.said().filter((name) => name.includes('框选') || name === '指哪改哪')).toEqual([])
+})
+
+it('seeks an open finding at its current picture and opens that review in the one right panel', async () => {
+  const edited = film()
+  const issue = {
+    id: 'light',
+    cutId: 'cut',
+    created: 1,
+    time: 0,
+    clip: { id: 'ferry', file: record.video.asset, time: 0.25, second: 0.25 },
+    text: '逆光',
+    author: '小派',
+    assignee: '',
+    status: 'open' as const,
+    finding: { code: 'light' as const, item: 'ferry' },
+  }
+  edited.episodes[0]!.reviews = [
+    issue,
+    { ...issue, id: 'ignored', finding: { ...issue.finding, ignored: true } },
+    { ...issue, id: 'fixed', status: 'changed' },
+    { ...issue, id: 'elsewhere', cutId: 'elsewhere' },
+  ]
+  const { shown, playhead, store } = editing(edited)
+  await shown.click('定位问题 00:02:06 逆光')
+  expect([playhead(), store.state.focusClip]).toEqual([54, 'ferry'])
+  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['精修'])
+  expect(shown.said()).toContain('定位 逆光')
+})
+
+it('keeps the creation panel while choosing a clip and opens an explicit transcript correction in the inspector', async () => {
+  const edited = film()
+  edited.episodes[0]!.cuts[0]!.captions = [{ id: 'cue', text: '潮水来了', start: 18, frames: 16 }]
+  const { shown, playhead, store } = editing(edited)
+  await shown.click('创作')
+  await shown.click('渡轮，48 帧')
+  await shown.click('定位字幕 00:00:00:18 潮水来了')
+  expect([playhead(), store.state.focusClip]).toEqual([18, 'ferry'])
+  await shown.click('校对字幕 00:00:00:18 潮水来了')
+  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['检视器'])
+  expect(store.state.focusClip).toBe('cue')
+})
+
+it('auditions the proposed cut separately, seeks its evidence in the original and commits the preview once', async () => {
+  const { shown, cut, playhead } = editing(film())
+  const first = cut()
+  const changed = { ...emptyCut('cut', '初剪'), clips: [{ ...makePicture(24, picture), frames: 36 }] }
+  const compose = vi.spyOn(api, 'composeFilm').mockResolvedValue({
+    cut: changed,
+    notices: ['收紧停顿'],
+    points: [{ frame: 48, label: '转场' }],
+  })
+  await shown.click('创作')
+  await shown.click('节奏')
+  await shown.click('预览节奏优化')
+  await shown.type('方案播放头', '9')
+  expect(playhead()).toBe(0)
+  await shown.click('定位 转场')
+  expect(playhead()).toBe(48)
+  expect(cut()).toEqual(first)
+  await shown.click('应用到当前剪辑')
+  expect(cut()).toEqual(storedCut(changed))
+  expect(compose).toHaveBeenCalledOnce()
+  expect(api.execute).toHaveBeenCalledOnce()
+})
+
+it('adds a trailer as a separate editable version, leaving the original open for comparison', async () => {
+  const { store, shown, cut } = editing(film())
+  const before = cut()
+  const trailer = { ...emptyCut('preview', '潮汐预告'), clips: [{ ...makePicture(24, picture), frames: 24 }] }
+  vi.spyOn(api, 'composeFilm').mockResolvedValue({ cut: trailer, notices: [], points: [] })
+  await shown.click('创作')
+  await shown.click('成片')
+  await shown.type('新版本名称', trailer.name)
+  await shown.click('预览预告片')
+  const versions = () => readFilm(store.state.doc.nodes).film.episodes[0]!.cuts
+  expect(versions()).toEqual([before])
+  await shown.click('新建预告片')
+  expect(versions()).toEqual([before, storedCut(trailer)])
+  expect(store.state.opened.cuts.episode).not.toBe(trailer.id)
+  await shown.click('对比版本')
+  expect(shown.text()).toContain('B · 潮汐预告')
+  await shown.click('切到 B')
+  expect(store.state.opened.cuts.episode).toBe(trailer.id)
+  await shown.settle(() => press('ArrowRight'))
+  await shown.settle(() => press(']'))
+  expect(versions()[0]).toEqual(before)
+  expect(versions()[1]?.clips[0]?.frames).toBe(1)
+})
+
+it('keeps comparison on A’s clock, leaving comparison on a switch of A or closing the panel', async () => {
+  const edited = film()
+  const episode = edited.episodes[0]!
+  episode.cuts.push({ ...episode.cuts[0]!, id: 'alternate', name: '另一版', fps: 48 })
+  const { shown, playhead } = editing(edited)
+  const comparing = () => shown.tagged('div').some((div) => div['aria-label'] === '版本对比')
+  await shown.click('版本与审阅')
+  await shown.click('分屏对比')
+  await shown.click('下一个切点')
+  expect([comparing(), playhead()]).toEqual([true, 48])
+  expect(shown.text()).toContain('B · 已结束')
+  await shown.click('切到 B')
+  expect([comparing(), playhead()]).toEqual([false, 96])
+  await shown.click('滑动对比')
+  expect(comparing()).toBe(true)
+  await shown.click('关闭版本与审阅')
+  expect(comparing()).toBe(false)
+})
+
+it('refuses a ripple through a protected picture until the editor unprotects it', async () => {
+  const { shown, cut } = editing(film())
+  await shown.click('渡轮，48 帧')
+  await shown.click('保护镜头')
+  await shown.click('灯塔，48 帧')
+  await shown.settle(() => press('Delete'))
+  expect(cut().clips).toMatchObject([{ id: 'shot' }, { id: 'ferry', protected: true }])
+  await shown.click('渡轮，48 帧')
+  await shown.click('解除保护')
+  await shown.click('灯塔，48 帧')
+  await shown.settle(() => press('Delete'))
+  expect(cut().clips.map((clip) => clip.id)).toEqual(['ferry'])
+})
+
+it('reuses an inclusive source selection for an overlay and a main-track insertion without moving the programme playhead', async () => {
+  const edited = film()
+  edited.materials = [{ id: 'sea', source: record.video, tags: [], collection: '', origin: '', created: 1 }]
+  const { store, shown, cut, playhead } = editing(edited)
+  await shown.settle(() => press('ArrowRight'))
+  await shown.settle(() => openPanel(store, 'left', true))
+  await shown.click('选段 初剪')
+  await shown.type('源播放头', '6')
+  await shown.click('设置源入点')
+  await shown.type('源播放头', '11')
+  await shown.click('设置源出点')
+  expect(playhead()).toBe(1)
+  await shown.click('叠加画面')
+  const segment = { inFrame: 6, frames: 6, source: record.video }
+  expect(cut().overlays).toMatchObject([{ ...segment, start: 1, lane: 1, volume: 0 }])
+  expect(cut().clips.map((c) => c.id)).toEqual(['shot', 'ferry'])
+  await shown.click('素材')
+  await shown.click('选段 初剪')
+  await shown.click('插入')
+  expect(cut().clips).toMatchObject([{ frames: 1 }, segment, { frames: 47 }, { id: 'ferry' }])
+  expect(playhead()).toBe(1)
+})
+
+it.each([
+  ['picture', 24],
+  ['picture', 132],
+  ['overlay', 24],
+  ['overlay', 132],
+] as const)('fits a ramped %s to the 60 source frames marked from frame %i', async (track, inFrame) => {
+  const edited = film()
+  const current = edited.episodes[0]!.cuts[0]!
+  const original = { ...record.video, asset: asset('c', 'mp4'), name: '涨潮', duration: 5 }
+  const curve = [
+    { frame: 0, speed: 1 },
+    { frame: 60, speed: 3 },
+  ]
+  const clip = { ...current.clips[1]!, id: 'tide', name: original.name, source: original, inFrame: 0, frames: 60, retime: { curve } }
+  if (track === 'overlay') current.overlays = [{ ...clip, start: 8, lane: 1 }]
+  else current.clips[1] = clip
+  const source = { ...record.video, asset: asset('d', 'mp4'), name: '海面', duration: 8 }
+  edited.materials = [{ id: 'sea', source, tags: [], collection: '', origin: '', created: 1 }]
+  const { store, shown, cut } = editing(edited)
+  await shown.click('涨潮，60 帧')
+  await shown.settle(() => openPanel(store, 'left', true))
+  await shown.click('选段 海面')
+  await shown.type('源播放头', String(inFrame))
+  await shown.click('设置源入点')
+  await shown.type('源播放头', String(inFrame + 59))
+  await shown.click('设置源出点')
+  await shown.click('替换所选')
+  await act(() => saveAll())
+  const replaced = track === 'overlay' ? cut().overlays?.[0] : cut().clips[1]
+  expect(replaced).toMatchObject({ source, inFrame, frames: 37, retime: { curve } })
+})
+
+it.each(['小派改动', '导演审片'])('keeps the source and %s preview mutually exclusive without moving the programme', async (panel) => {
+  const edited = film()
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 2 }
+  edited.materials = [{ id: 'sea', source, tags: [], collection: '', origin: '', created: 1 }]
+  const clip = makePicture(24, record.video)
+  const before = { ...emptyCut('cut', '初剪'), clips: [clip] }
+  const after = { ...before, clips: [{ ...clip, volume: 0.5 }] }
+  const groups = cutChanges(before, after)
+  const visit = {
+    id: 'change',
+    episodeId: 'episode',
+    cutId: 'cut',
+    name: '初剪',
+    title: '调整音量',
+    reason: '留出旁白',
+    rev: 0,
+    state: 'applied' as const,
+    groups,
+    applied: groups.map((group) => group.id),
+  }
+  const { store, shown, playhead } = editing(edited)
+  const turn = 'turn'
+  if (panel === '小派改动') {
+    vi.spyOn(api, 'agentCutDesk').mockResolvedValue({ documentId: store.state.documentId, turn, version: 1, visits: [visit] })
+    vi.spyOn(api, 'agentCutPreview').mockResolvedValue({ before, after })
+    const model = { spent: { currency: 'USD', amount: 0 }, cap: { currency: 'USD', amount: 1 } }
+    const running = [{ turn, client, label: '剪辑', status: '剪辑中', spent: [], model, desk: { version: 1, pending: false } }]
+    await shown.settle(() => store.set({ agent: { providers: [], running, receipts: [] } }))
+  } else {
+    vi.spyOn(api, 'agentReviewHistory').mockResolvedValue({ notes: [], records: [{ id: 'old', at: 1, turn, visit }] })
+    vi.spyOn(api, 'agentReviewPreview').mockResolvedValue({ before, after })
+  }
+  await shown.click(panel)
+  if (panel === '导演审片') await shown.click('只看改动')
+  await shown.click(panel === '小派改动' ? '预览已应用' : '回放改动')
+  await shown.settle(() => openPanel(store, 'left', true))
+  await shown.click('选段 潮声')
+  const play = vi.fn().mockResolvedValue(undefined)
+  const pause = vi.fn()
+  await shown.fire('loadedmetadata', '源素材 潮声', {}, { play, pause, duration: 2 })
+  await shown.click('播放选段')
+  await shown.fire('play', '源素材 潮声')
+  expect(play).toHaveBeenCalledOnce()
+  const routes = vi.spyOn(MonitorAudio.prototype, 'set')
+  await shown.click('播放预览')
+  expect(pause).toHaveBeenCalledOnce()
+  await shown.fire('pause', '源素材 潮声')
+  const preview = routes.mock.lastCall![0]
+  expect(preview.muted).toBe(false)
+  await shown.click('播放选段')
+  expect(play).toHaveBeenCalledTimes(2)
+  expect(preview.muted).toBe(true)
+  expect(shown.said()).toContain('播放预览')
+  expect(playhead()).toBe(0)
+})
+
+it('uses the source interval on a new audio lane and lets a title play past it with no main picture', async () => {
+  const edited = film()
+  const sound = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 2 }
+  edited.materials = [{ id: 'sea', source: sound, tags: [], collection: '', origin: '', created: 1 }]
+  edited.episodes[0]!.cuts[0]!.clips = []
+  const { store, shown, cut, playhead } = editing(edited)
+  await shown.settle(() => openPanel(store, 'left', true))
+  await shown.click('选段 潮声')
+  await shown.type('源播放头', '12')
+  await shown.click('设置源入点')
+  await shown.fire('change', '目标音轨', {}, { value: 'music' })
+  await shown.click('新建音轨')
+  expect(cut().sounds).toMatchObject([{ inFrame: 12, frames: 36, start: 0, lane: 1, track: 'music' }])
+  await shown.click('下一个切点')
+  expect(playhead()).toBe(36)
+  await shown.click('标题')
+  await shown.enter('标题文字', '潮起')
+  await shown.click('下一个切点')
+  expect(playhead()).toBe(84)
+  await shown.click('导出')
+  const exported = vi.mocked(api.checkFilm).mock.lastCall?.[0].cut
+  expect(exported?.captions).toMatchObject([{ start: 36, frames: 48, text: '潮起', lane: 1 }])
+  expect(exported?.clips).toEqual([])
+})
+
+it('splits the selected overlay at local time instead of cutting the shot below', async () => {
+  const edited = film()
+  const layer = { ...makePicture(24, record.video), source: record.video, start: 8, inFrame: 3, frames: 20, lane: 1 }
+  edited.episodes[0]!.cuts[0]!.overlays = [layer]
+  const { shown, cut, playhead } = editing(edited)
+  await shown.click('初剪，20 帧')
+  expect(playhead()).toBe(8)
+  for (const key of ['ArrowRight', 'ArrowRight', 'c']) await shown.settle(() => press(key))
+  expect(cut().clips.map((clip) => clip.id)).toEqual(['shot', 'ferry'])
+  expect(cut().overlays).toMatchObject([
+    { start: 8, inFrame: 3, frames: 2 },
+    { start: 10, inFrame: 5, frames: 18 },
+  ])
+})
+
+it('changes a selected overlay at its local keyframe without overwriting its gain or the picture beneath it', async () => {
+  const edited = film()
+  const layer = { ...makePicture(24, picture), source: picture, start: 8, frames: 20, lane: 1 }
+  edited.episodes[0]!.cuts[0]!.overlays = [
+    {
+      ...layer,
+      keyframes: [
+        { frame: 0, x: 0.2 },
+        { frame: 2, volume: 0.5 },
+      ],
+    },
+  ]
+  const { shown, cut, playhead } = editing(edited)
+  await shown.click('下一个切点')
+  await shown.settle(() => press('ArrowRight'))
+  await shown.settle(() => press('ArrowRight'))
+  await shown.click('选择画面「灯塔」')
+  expect(playhead()).toBe(10)
+  await shown.fire('keydown', '缩放画面', { key: 'ArrowRight' })
+  expect(cut().overlays?.[0]?.keyframes).toEqual([
+    { frame: 0, x: 0.2 },
+    { frame: 2, scale: 1.01, volume: 0.5 },
+  ])
+  expect(cut().clips[0]?.transform).toBeUndefined()
+})
+
+it('keeps the original gain and eased pan after scaling a freeze frame and unfreezing it', async () => {
+  const edited = film()
+  const first = { frame: 0, x: 0, ease: 'smooth' as const, volume: 0.2 }
+  const last = { frame: 47, x: 0.5, volume: 1 }
+  edited.episodes[0]!.cuts[0]!.clips[1]!.keyframes = [first, { frame: 1, volume: 0.7 }, last]
+  const { shown, cut } = editing(edited)
+  await shown.click('渡轮，48 帧')
+  await shown.click('定格')
+  expect(cut().clips[1]?.retime?.freeze).toBe(true)
+  await shown.settle(() => press('ArrowRight'))
+  await shown.fire('keydown', '缩放画面', { key: 'ArrowRight' })
+  await shown.click('定格')
+  expect(cut().clips[1]?.retime?.freeze).toBeFalsy()
+  expect(cut().clips[1]?.keyframes).toEqual([first, { frame: 1, volume: 0.7, scale: 1.01 }, last])
+})
+
+it('groups a shift selection, duplicates the whole group, then deletes only the copies', async () => {
+  const { shown, cut } = editing(film())
+  await shown.click('灯塔，48 帧')
+  await shown.fire('click', '渡轮，48 帧', { shiftKey: true })
+  await shown.settle(() => press('g', { ctrlKey: true }))
+  await shown.click('灯塔，48 帧')
+  await shown.click('复制片段')
+  const grouped = cut().clips.slice(0, 2)
+  const copied = cut().clips.slice(2)
+  expect(grouped[0]!.group).toBeTruthy()
+  expect(grouped[1]!.group).toBe(grouped[0]!.group)
+  expect(copied.map((clip) => clip.source)).toEqual(grouped.map((clip) => clip.source))
+  expect(copied[0]!.group).not.toBe(grouped[0]!.group)
+  await shown.settle(() => press('Delete'))
+  expect(cut().clips).toEqual(grouped)
+  await shown.click('灯塔，48 帧')
+  await shown.click('取消编组')
+  await shown.click('导出')
+  expect(cut().clips.every((clip) => !clip.group)).toBe(true)
+})
+
+it('starts loop playback at the marked in-point when the playhead is outside the range', async () => {
+  const { shown, playhead } = editing(film())
+  for (const key of ['ArrowRight', 'i', 'ArrowRight', 'o', 'ArrowDown']) await shown.settle(() => press(key))
+  expect(playhead()).toBe(48)
+  await shown.click('循环播放')
+  await shown.click('播放')
+  expect(playhead()).toBe(1)
+  expect(shown.text()).toContain('00:00:00:01 – 00:00:00:03')
+})
+
 /** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. */
 function followingPage(saving?: Promise<void>) {
   const shot = (id: string, duration = '3s', sound = '') => {
@@ -416,14 +859,7 @@ function followingPage(saving?: Promise<void>) {
   }
   store.set({ doc: { nodes: {}, edges: {} }, workspace: 'edit' })
   says(shot('s1'), shot('s2'), shot('s3'))
-  let rev = 0
-  const execute = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
-    if (saving) await saving
-    const { put } = args as { put: { id: string; params: Record<string, unknown> }[] }
-    const saved = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
-    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(saved) } }, rev: ++rev })
-    return { ok: true, rev, result: null }
-  })
+  const execute = saveEdits(store, saving)
   const shown = mount(<FilmWorkspace store={store} />)
   const clips = () => shown.said().filter((name) => name.endsWith(' 帧'))
   return { store, shown, shot, says, execute, clips }
@@ -627,18 +1063,16 @@ it('can still lock and unlock the picture track without lifting a shot’s prote
 })
 
 it('discards a field left as another editor protects its picture', async () => {
-  const [store, edited] = [page(), film()]
-  store.set({ workspace: 'edit' })
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
-  const shown = mount(<FilmWorkspace store={store} />)
+  const { shown, store } = editing(film())
   await shown.type('横移', '0.5')
   await shown.settle(() => {
+    const edited = film()
     edited.episodes[0]!.cuts[0]!.clips[0]!.protected = true
     store.set({ doc: documentOf(edited) })
     openPanel(store, 'right', false)
   })
   expect(toast).toHaveBeenCalledWith('剪辑已变更，请重试')
-  expect(execute).not.toHaveBeenCalled()
+  expect(api.execute).not.toHaveBeenCalled()
 })
 
 it.each<[string, ...Parameters<typeof editedPage>]>([

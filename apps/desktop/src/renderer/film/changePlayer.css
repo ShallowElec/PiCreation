@@ -1,0 +1,70 @@
+.studio-screen.film-change-player {
+  gap: 7px;
+}
+.film-change-jumps strong,
+.film-change-scrub {
+  flex: 1;
+  min-width: 0;
+}
+.film-change-jumps strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.film-change-jumps span {
+  color: var(--ui-dim);
+}
+.film-change-scrub {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+}
+.film-change-scrub input {
+  width: 100%;
+  cursor: pointer;
+}
+.film-change-scrub span {
+  position: absolute;
+  bottom: 0;
+  height: 2px;
+  min-width: 1px;
+  background: var(--pia-sun);
+  pointer-events: none;
+}
+.film-change-tools,
+.film-change-tools > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.film-change-tools > div {
+  flex: 1 1 104px;
+  gap: 0;
+}
+.film-change-tools > div button {
+  flex: 1;
+}
+.film-change-tools > div button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.film-change-tools > div button:last-child {
+  border-radius: 0 6px 6px 0;
+  border-left: 0;
+}
+.film-change-player .studio-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding-inline: 6px;
+}
+.film-change-player .studio-row svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.film-change-tools [aria-pressed='true'] svg {
+  color: var(--pia-sun);
+}
