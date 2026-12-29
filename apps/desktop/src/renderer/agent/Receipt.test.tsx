@@ -309,6 +309,26 @@ it('shows a film review as rows and leaves ordinary pipes before and after it al
   expect(view.text()).toContain('保留 | 原文')
 })
 
+it.each([
+  ['```markdown', '```'],
+  ['  ~~~~md', '  ~~~~~'],
+])('keeps examples inside %s literal and formats the review after the fence', async (open, close) => {
+  const table = '| 镜头 | 对照 |\n| --- | --- |\n| **7** | `窗台` |'
+  const example = `${open}\n~~~\n${table}\n[成片](picreation://asset/${'a'.repeat(64)}.mp4)\n${close}`
+  const view = await ended([], { said: `${example}\n${table}` })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain(example)
+  expect(view.tagged('table')).toHaveLength(1)
+  expect(view.text()).toContain('镜头对照7窗台')
+})
+
+it('keeps the rest of an unfinished code example literal even without a table', async () => {
+  const example = '````\n```\n**原文**与`示例`'
+  const view = await ended([], { said: `**示范**\n${example}` })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain(`Agent 说：示范\n${example}`)
+})
+
 it('shows only the asset label without turning the reply into an action or rewriting code and ordinary brackets', async () => {
   const link = `[《蓝信》（MP4）](picreation://asset/${'a'.repeat(64)}.mp4)`
   const raw = '[版本](原版) [说明](https://example.org/) [片段](picreation://asset/bad.mp4)'

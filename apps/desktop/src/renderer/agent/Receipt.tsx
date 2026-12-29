@@ -376,8 +376,33 @@ const cells = (line: string) =>
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
 
-/** Only a matching heading, divider and data row make a table. Leave any other lines intact. */
+/** Keep examples verbatim, including the fences, even when a reply ends in the middle of one. */
 function reply(text: string) {
+  if (!text.includes('```') && !text.includes('~~~')) return prose(text)
+  const parts = []
+  let start = 0
+  let fence = ''
+  for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
+    const marker = match[1]!
+    const info = match[2]!
+    if (!fence) {
+      if (marker.startsWith('`') && info.includes('`')) continue
+      if (start < match.index) parts.push(prose(text.slice(start, match.index)))
+      start = match.index
+      fence = marker
+    } else if (marker.startsWith(fence) && !info.trim()) {
+      const end = match.index + match[0].length
+      parts.push(text.slice(start, end))
+      start = end
+      fence = ''
+    }
+  }
+  if (start < text.length) parts.push(fence ? text.slice(start) : prose(text.slice(start)))
+  return parts
+}
+
+/** Only a matching heading, divider and data row make a table. Leave any other lines intact. */
+function prose(text: string) {
   if (!text.includes('|') || !text.includes('---')) return inlineReply(text)
   const lines = text.split(/\r?\n/)
   const parts = []
