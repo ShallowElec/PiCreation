@@ -1,9 +1,20 @@
-/** Reviewable screenplay selections and storyboard proposals for an external agent; neither tool changes live shots. */
+/** Current-page story reads and reviewable MCP proposals. Neither tool changes live shots. */
 import type { Outcome } from '@picreation/core'
 import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { OWNER } from '../auth'
-import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
+import { privateText } from '../shared/creationMedia'
+import {
+  activeCut,
+  activeEpisode,
+  filmEdit,
+  openFilm,
+  readFilm,
+  replaceEpisode,
+  type Episode,
+  type Film,
+  type FilmEdit,
+} from '../shared/film'
 import { castOf, readImage, shownResult, type CastMember, type Offering } from '../shared/image'
 import { kindOf } from '../shared/media'
 import { shotRuns } from '../shared/followCut'
@@ -14,23 +25,43 @@ import { KernelError } from '../shared/rpc'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
 import { asked } from './asked'
+import { excerpt, nodeHandle } from './read'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
 const id = z.string().min(1).max(256)
 const scene = z.string().trim().min(1).max(256)
+const PASSAGE = 6_000
 const anchor = z
   .strictObject({ start: asked('', z.int().nonnegative()), end: asked('', z.int().nonnegative()) })
   .refine(({ start, end }) => end > start)
-  .refine(({ start, end }) => end - start <= 6_000, '选择的剧本片段不能超过 6000 个字符')
+  .refine(({ start, end }) => end - start <= PASSAGE, '选择的剧本片段不能超过 6000 个字符')
+
+const readInput = z.strictObject({
+  episodeId: id.optional(),
+  scene: scene.optional(),
+  anchor: anchor.optional(),
+  offset: z.int().positive().optional(),
+  rev: z.int().nonnegative().optional(),
+})
 
 export interface StoryToolsOptions {
   /** App-side IDs keep suggestions stable across clients and never ask a model to choose one. */
   newId(): string
   now(): number
   /** Which episode is open is a person's own view, so the page they are at tells it. */
-  views: Pick<Views, 'active'>
+  views: Pick<Views, 'active' | 'of'>
   /** The models a person can make a video with, as the length of one that a shot waits for is what its model makes. */
   catalog(account: string): Offering
+}
+
+/** A built-in turn belongs to its page. A caller without one follows their own last active page, never a collaborator's. */
+function activeStoryFor(ctx: ToolContext, { views }: Pick<StoryToolsOptions, 'views'>) {
+  const { document, rev } = ctx.session.bus
+  const account = ctx.account ?? OWNER
+  const view = (ctx.client === undefined ? undefined : views.of(ctx.client))?.view ?? views.active(account)?.view
+  const { film } = readFilm(document.nodes)
+  const episode = activeEpisode(openFilm(film, view?.film ?? { cuts: {} }))
+  return { document, rev, account, view, film, episode }
 }
 
 interface LocatedStory {
@@ -160,6 +191,100 @@ function indexOf(ctx: ToolContext, episode: Episode) {
   }
 }
 
+function label(value: string, max = 100) {
+  const sample = value.slice(0, 256)
+  return privateText.test(sample) ? '' : excerpt(sample, max)
+}
+
+// Only enough to locate a shot in read_cut. Its words, references and versions do not belong in the overview.
+function boardIndex(shots: StoryDraft['shots']) {
+  return {
+    shotCount: shots.length,
+    shots: shots
+      .slice(0, 8)
+      .flatMap(({ id, number }) =>
+        id.length <= 128 && !privateText.test(id) && !/[\p{Cc}\p{Cs}]/u.test(id) ? [{ id, number: label(number, 16) }] : [],
+      ),
+  }
+}
+
+function readCurrent(args: z.infer<typeof readInput>, ctx: ToolContext, options: StoryToolsOptions) {
+  const { document, rev, view, episode } = activeStoryFor(ctx, options)
+  const { story } = episode
+  const cut = activeCut(episode)
+  const name = label(episode.name)
+  const title = label(story.title)
+  const current = { episodeId: episode.id, scene: title || name || episode.id, rev }
+  const { episodeId, scene, anchor: range, offset } = args
+  if (episodeId === undefined) {
+    if (scene !== undefined || range !== undefined || offset !== undefined || args.rev !== undefined)
+      throw new KernelError('invalid', 'Call read_story with no arguments for the overview, then use its episodeId to read the script.')
+    const selection = view?.selection.slice(0, 12).flatMap((id) => nodeHandle(document, id, ctx.handles) ?? []) ?? []
+    ctx.progress('查看本集概览')
+    return {
+      text: JSON.stringify({
+        ...current,
+        documentId: ctx.session.documentId,
+        episode: name,
+        title,
+        scriptLength: story.script.length,
+        ...boardIndex(story.shots),
+        cutId: cut.id,
+        cutName: label(cut.name),
+        selection,
+        next: { script: 'read_story', shots: 'read_cut', canvas: 'canvas_view' },
+      }),
+    }
+  }
+
+  if (episodeId !== episode.id || (scene !== undefined && scene !== current.scene) || (args.rev !== undefined && args.rev !== rev))
+    throw new KernelError('conflict', 'The current episode, scene or revision changed. Call read_story with no arguments again.')
+  if ((range && !scene) || (offset !== undefined && (!scene || args.rev === undefined)))
+    throw new KernelError('invalid', 'Use the scene for a range, and both scene and rev with nextOffset.')
+
+  const { script } = story
+  const start = offset ?? range?.start ?? 0
+  const limit = range?.end ?? script.length
+  // Anchors in the editor count UTF-16 units. Never split a character at a page boundary.
+  const splitsPair = (at: number) => (script.codePointAt(at - 1) ?? 0) > 0xffff
+  if (
+    limit > script.length ||
+    (offset !== undefined && (offset <= (range?.start ?? 0) || offset >= limit)) ||
+    splitsPair(start) ||
+    splitsPair(limit)
+  )
+    throw new KernelError('invalid', 'The range or offset is outside the selected script or splits a character.')
+  const board = range && boardIndex(scopedShots(story, range))
+  const shot = board?.shots[0]?.id
+  // Leaving the editor would clear the person's marks before read_cut could see them.
+  ctx.progress(
+    shot ? '分镜 · 对照剧本片段' : '剧本 · 阅读原文',
+    view?.cut
+      ? undefined
+      : {
+          episodeId,
+          cutId: cut.id,
+          rev,
+          frame: 0,
+          workspace: shot ? 'board' : 'script',
+          ...(shot && { shot }),
+        },
+  )
+  let end = Math.min(limit, start + PASSAGE)
+  for (;;) {
+    if (splitsPair(end)) end--
+    const text = JSON.stringify({
+      ...current,
+      ...(end > start && { anchor: { start, end } }),
+      source: script.slice(start, end),
+      ...board,
+      ...(end < limit && { nextOffset: end }),
+    })
+    if (text.length <= MAX_TEXT) return { text }
+    end = start + Math.floor((end - start) / 2)
+  }
+}
+
 /** Count offsets in the original text. A caller with a view-dependent snapshot can issue its own continuation. */
 export function scenePage(text: string, rev: number, offset: number, cursor?: number) {
   if (!offset && text.length <= MAX_TEXT) return { text, next: undefined }
@@ -204,75 +329,71 @@ function save(ctx: ToolContext, edit: FilmEdit, baseRev: number): void {
 
 /** Registers the two tools as normal project read/edit operations; MCP scopes and the dispatcher enforce authorization. */
 export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOptions): void {
-  const readStory: ToolDef<{ episodeId?: string; scene?: string; anchor?: { start: number; end: number }; offset?: number; rev?: number }> =
-    {
-      name: 'read_story',
-      title: '查看剧本片段',
-      description:
-        'Call without arguments for a list of episodes, each with its scene, script length and any storyboard request assigned to you: the one open in the app, marked open, and those with such a request; with no page of the project open, all of them. Pass episodeId, scene and anchor to read just that range with its shots and references. For a chunk response, repeat with rev and offset=nextOffset until exhausted and join the chunks as JSON. Read only, never starts generation.',
-      effect: 'read',
-      input: z.strictObject({
-        episodeId: id.optional(),
-        scene: scene.optional(),
-        anchor: anchor.optional(),
-        offset: z.int().positive().optional(),
-        rev: z.int().nonnegative().optional(),
-      }),
-      source: 'builtin',
-      does: [],
-      audience: ['mcp'],
-      async run({ episodeId, scene: identity, anchor: range, offset, rev }, ctx) {
-        const initial = ctx.session.bus.rev
-        if (episodeId === undefined && identity === undefined && range === undefined && offset === undefined && rev === undefined) {
-          const { film } = readFilm(ctx.session.bus.document.nodes)
-          const opened = options.views.active(ctx.account ?? OWNER)?.view.film
-          const open = opened && activeEpisode(openFilm(film, opened)).id
-          const episodes = film.episodes
-            .map((episode) => ({ ...indexOf(ctx, episode), ...(episode.id === open && { open: true }) }))
-            .filter((episode) => !open || episode.open || episode.request)
-          return { text: JSON.stringify({ episodes }) }
-        }
-        if (episodeId === undefined || identity === undefined || range === undefined)
-          throw new KernelError(
-            'invalid',
-            'Read a scene with episodeId, scene and anchor together, or call read_story with no arguments for the index.',
-          )
-        if ((offset === undefined) !== (rev === undefined) || (rev !== undefined && rev !== initial))
-          throw new KernelError('conflict', 'Repeat the scene read from its first page and use its revision and next offset together.')
-        const located = locate(ctx, episodeId)
-        const { episode } = located
-        const { story } = episode
-        checkScene(episode, identity)
-        const source = selected(story, range)
-        const shots = scopedShots(story, range)
-        const references = await scopedReferences(ctx, shots)
-        const allowed = new Set(references.map((reference) => reference.id))
-        const offering = options.catalog(ctx.account ?? OWNER)
-        const settings = await pinnedSettings(ctx, located, shots, offering)
-        if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
-        const { text } = scenePage(
-          JSON.stringify({
-            episodeId: episode.id,
-            episode: episode.name,
-            scene: identity,
-            title: story.title,
-            anchor: range,
-            source,
-            shots: shots.map((shot) => ({
-              ...shot,
-              length_s: shotRuns(ctx.session.bus.document, shot, offering).seconds,
-              imageIds: shot.imageIds.filter((id) => allowed.has(id)),
-            })),
-            references: references.map((reference) => reference.id),
-            referenceAssets: Object.fromEntries(references.map((reference) => [reference.id, reference.asset])),
-            settings,
-          }),
-          initial,
-          offset ?? 0,
+  const readStory: ToolDef<z.infer<typeof readInput>> = {
+    name: 'read_story',
+    title: '查看剧本片段',
+    description:
+      'Call without arguments for a list of episodes, each with its scene, script length and any storyboard request assigned to you: the one open in the app, marked open, and those with such a request; with no page of the project open, all of them. Pass episodeId, scene and anchor to read just that range with its shots and references. For a chunk response, repeat with rev and offset=nextOffset until exhausted and join the chunks as JSON. Read only, never starts generation.',
+    builtinDescription:
+      'Call with {} for the current page’s episode, script length, first shot IDs, cut version and selected canvas handles. Pass its episodeId to read the script, even before shots exist. Include scene and rev to pin the read. Optional anchor selects [start,end) in UTF-16 units (max 6000) with its linked shots; requires scene. For more source repeat with the same scope, scene, rev and offset=nextOffset. Use read_cut for shot details and canvas_view for the canvas.',
+    effect: 'read',
+    input: readInput,
+    source: 'builtin',
+    does: [],
+    async run(args, ctx) {
+      if (ctx.actor.startsWith('agent:')) return readCurrent(args, ctx, options)
+      const { episodeId, scene: identity, anchor: range, offset, rev } = args
+      const initial = ctx.session.bus.rev
+      if (episodeId === undefined && identity === undefined && range === undefined && offset === undefined && rev === undefined) {
+        const { film } = readFilm(ctx.session.bus.document.nodes)
+        const opened = options.views.active(ctx.account ?? OWNER)?.view.film
+        const open = opened && activeEpisode(openFilm(film, opened)).id
+        const episodes = film.episodes
+          .map((episode) => ({ ...indexOf(ctx, episode), ...(episode.id === open && { open: true }) }))
+          .filter((episode) => !open || episode.open || episode.request)
+        return { text: JSON.stringify({ episodes }) }
+      }
+      if (episodeId === undefined || identity === undefined || range === undefined)
+        throw new KernelError(
+          'invalid',
+          'Read a scene with episodeId, scene and anchor together, or call read_story with no arguments for the index.',
         )
-        return { text }
-      },
-    }
+      if ((offset === undefined) !== (rev === undefined) || (rev !== undefined && rev !== initial))
+        throw new KernelError('conflict', 'Repeat the scene read from its first page and use its revision and next offset together.')
+      const located = locate(ctx, episodeId)
+      const { episode } = located
+      const { story } = episode
+      checkScene(episode, identity)
+      const source = selected(story, range)
+      const shots = scopedShots(story, range)
+      const references = await scopedReferences(ctx, shots)
+      const allowed = new Set(references.map((reference) => reference.id))
+      const offering = options.catalog(ctx.account ?? OWNER)
+      const settings = await pinnedSettings(ctx, located, shots, offering)
+      if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
+      const { text } = scenePage(
+        JSON.stringify({
+          episodeId: episode.id,
+          episode: episode.name,
+          scene: identity,
+          title: story.title,
+          anchor: range,
+          source,
+          shots: shots.map((shot) => ({
+            ...shot,
+            length_s: shotRuns(ctx.session.bus.document, shot, offering).seconds,
+            imageIds: shot.imageIds.filter((id) => allowed.has(id)),
+          })),
+          references: references.map((reference) => reference.id),
+          referenceAssets: Object.fromEntries(references.map((reference) => [reference.id, reference.asset])),
+          settings,
+        }),
+        initial,
+        offset ?? 0,
+      )
+      return { text }
+    },
+  }
 
   const suggestStoryboard: ToolDef<{
     requestId?: string

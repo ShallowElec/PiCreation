@@ -54,6 +54,8 @@ export async function filmTools(catalog: Offering = offered) {
     exportFilm: unused,
     transcribeFilmSound: unused,
     filmHasSound: unused,
+    finishFilm: unused,
+    composeFilm: unused,
     studioMediaInfo: unused,
   }
   const render = { missing: async () => null, preview: unused, export: unused }

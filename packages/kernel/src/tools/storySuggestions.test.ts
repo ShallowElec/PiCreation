@@ -13,10 +13,11 @@ import { Session, type SessionBackends } from '../session'
 import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Episode, type Film } from '../shared/film'
 import { defaultRecipe, IMAGE, type Offering } from '../shared/image'
 import type { StoryDraft } from '../shared/story'
+import { emptyCut } from '../shared/timeline'
 import type { ClientView } from '../shared/view'
 import { Views } from '../views'
-import { Dispatcher } from './dispatcher'
-import { ToolRegistry } from './registry'
+import { Dispatcher, MAX_TEXT } from './dispatcher'
+import { ToolRegistry, type CallerContext } from './registry'
 import { registerStoryTools } from './storySuggestions'
 
 const unused = () => {
@@ -123,7 +124,10 @@ beforeEach(async () => {
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), unused),
   )
   saveStory(live)
-  views = new Views({ present: (client, account = client) => client === account, emit: unused })
+  views = new Views({
+    present: (client, account = client) => client === account || (client === 'writer' && account === 'owner'),
+    emit: unused,
+  })
   open({ cuts: {} })
   registry = new ToolRegistry()
   registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => catalog })
@@ -181,9 +185,9 @@ async function reference(name: string) {
   return { id: (pasted.result as { ids: string[] }).ids[0]!, asset }
 }
 
-/** Has the page of the person `account` show the film with `film` open in it. */
-const open = (film: ClientView['film'], account = 'owner') =>
-  views.report(account, { viewport: { x: 0, y: 0, width: 1, height: 1, zoom: 1 }, selection: [], focused: true, film })
+/** Report the episode and cut open on one page. */
+const open = (film: ClientView['film'], client = 'owner', page: Partial<ClientView> = {}) =>
+  views.report(client, { viewport: { x: 0, y: 0, width: 1, height: 1, zoom: 1 }, selection: [], focused: true, film, ...page })
 
 const read = () => readFilm(session.bus.document.nodes).film
 const first = () => read().episodes[0]!
@@ -221,6 +225,126 @@ const proposal = () => ({
 })
 
 const assign = () => saveFirst({ storyRequest: { id: 'req', agentId: 'agent-1', anchor: range, source, scene: live.title } })
+
+const caller = (): CallerContext => ({
+  actor: 'agent:builtin',
+  account: 'owner',
+  signal: new AbortController().signal,
+  progress: () => undefined,
+})
+const builtin = (args: unknown, page: Partial<CallerContext> = {}) =>
+  dispatcher.call('read_story', args, { ...caller(), ...page }, { audience: 'builtin', tier: 'read' })
+
+describe('the built-in story reader', () => {
+  it('summarizes the calling page without revealing the script, requests, raw picture IDs or another tab’s episode', async () => {
+    const lamp = await reference('lamp')
+    assign()
+    saveFirst({ cuts: [emptyCut('cut-1'), emptyCut('night', 'Night')] })
+    save((film) => ({ ...film, episodes: [...film.episodes, emptyEpisode('two', 'Private episode')] }))
+    open({ cuts: { 'episode-1': 'night' } }, 'writer', { selection: [lamp.id, 'missing'] })
+    open({ episode: 'two', cuts: {} })
+    const { text, images } = await builtin({}, { client: 'writer' })
+    expect(JSON.parse(text)).toMatchObject({
+      documentId: session.documentId,
+      rev: session.bus.rev,
+      episodeId: 'episode-1',
+      episode: '第 1 集',
+      scene: 'Harbor',
+      title: 'Harbor',
+      scriptLength: script.length,
+      shotCount: 2,
+      shots: [{ id: 'shot-1' }, { id: 'shot-2' }],
+      cutId: 'night',
+      cutName: 'Night',
+      selection: ['p1'],
+    })
+    expect(images).toBeUndefined()
+    for (const hidden of [source, 'request', live.shots[0]!.action, lamp.id, lamp.asset, 'Private episode'])
+      expect(text).not.toContain(hidden)
+    expect((await builtin({ episodeId: 'two' }, { client: 'writer' })).isError).toBe(true)
+    expect(JSON.parse((await builtin({})).text).episodeId).toBe('two')
+    views.forget('writer')
+    views.forget('owner')
+    open({ episode: 'two', cuts: {} }, 'bob')
+    expect((await builtin({})).text).not.toContain('Private episode')
+  })
+
+  it('keeps the overview bounded and free of private labels without rewriting requested screenplay notation', async () => {
+    const script = 'INT./EXT. 港口，日/夜'
+    const title = '/private/notes/draft.txt'
+    const shots = Array.from({ length: 24 }, (_, i) => ({ ...live.shots[0]!, id: `s${i}`, number: '镜'.repeat(500) }))
+    saveStory({ title, script, shots })
+    const { text } = await builtin({})
+    expect(text).not.toContain(title)
+    expect(text.length).toBeLessThan(MAX_TEXT)
+    const { episodeId, scene, rev, shotCount } = JSON.parse(text)
+    expect(shotCount).toBe(shots.length)
+    expect(JSON.parse((await builtin({ episodeId, scene, rev })).text).source).toBe(script)
+  })
+
+  it('pages an unboarded script at one revision without splitting a character or truncating escaped JSON', async () => {
+    const manuscript = '海'.repeat(5999) + '𠮷' + '"\n\t'.repeat(4000)
+    saveStory({ title: '', script: manuscript, shots: [] })
+    const progress = vi.fn()
+    const episodeId = 'episode-1'
+    const first = JSON.parse((await builtin({ episodeId }, { progress })).text)
+    const { scene, rev } = first
+    expect(scene).toBe('第 1 集')
+    expect(progress).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ workspace: 'script', episodeId, rev }))
+    expect(first.anchor).toEqual({ start: 0, end: 5999 })
+    let joined = first.source
+    let offset = first.nextOffset
+    while (offset !== undefined) {
+      const page = await builtin({ episodeId, scene, rev, offset })
+      expect(page.text.length).toBeLessThanOrEqual(MAX_TEXT)
+      const part = JSON.parse(page.text)
+      expect(part.anchor.start).toBe(joined.length)
+      joined += part.source
+      expect(part.anchor.end).toBe(joined.length)
+      offset = part.nextOffset
+    }
+    expect(joined).toBe(manuscript)
+    const more = { episodeId, scene, rev, offset: first.nextOffset }
+    expect((await builtin({ ...more, scene: 'Other' })).isError).toBe(true)
+    expect((await builtin({ ...more, offset: 6000 })).isError).toBe(true)
+    expect((await builtin({ episodeId, offset: first.nextOffset })).isError).toBe(true)
+    saveStory({ title: '', script: `改${manuscript}`, shots: [] })
+    expect((await builtin(more)).isError).toBe(true)
+  })
+
+  it('follows only a linked shot for a selected passage and keeps an open timeline’s marks intact', async () => {
+    assign()
+    const progress = vi.fn()
+    const args = { episodeId: 'episode-1', scene: live.title, anchor: range, rev: session.bus.rev }
+    const { text } = await builtin(args, { progress })
+    expect(JSON.parse(text)).toMatchObject({ source, shots: [{ id: 'shot-1' }] })
+    expect(text).not.toMatch(/lamp\.png|Mina listens|request/u)
+    expect(progress).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ workspace: 'board', shot: 'shot-1', rev: args.rev }),
+    )
+    open({ cuts: {} }, 'owner', { cut: { episodeId: args.episodeId, cutId: 'cut-1', frame: 4, selectedIds: ['shot-1'] } })
+    const mark = vi.fn()
+    await builtin({}, { progress: mark })
+    await builtin({ episodeId: args.episodeId }, { progress: mark })
+    await builtin(args, { progress: mark })
+    expect(mark.mock.calls.map(([, target]) => target)).toEqual([undefined, undefined, undefined])
+    expect(first().storyRequest?.id).toBe('req')
+    expect(session.bus.rev).toBe(args.rev)
+  })
+
+  it('refuses incomplete or out-of-scope selections instead of reading the whole script', async () => {
+    const selected = { episodeId: 'episode-1', scene: live.title, anchor: range }
+    for (const args of [
+      { scene: live.title },
+      { episodeId: 'episode-1', anchor: range },
+      { ...selected, scene: 'Stale' },
+      { ...selected, episodeId: 'other' },
+      { ...selected, anchor: { start: 0, end: script.length + 1 } },
+    ])
+      expect((await builtin(args)).isError).toBe(true)
+  })
+})
 
 describe('story MCP tools', () => {
   it('shows only the assigned agent the pending range until the original passage changes', async () => {
@@ -282,8 +406,12 @@ describe('story MCP tools', () => {
     expect(first().suggestions?.[0]?.shots).toEqual([{ ...live.shots[0], imageIds: [], duration: '4s' }])
   })
 
-  it('offers the story tools only through MCP, with an explicit episode, scene and source range for source text', () => {
-    expect(registry.list('builtin').map((tool) => tool.name)).not.toContain('read_story')
+  it('keeps proposals exclusive to MCP and requires its explicit episode, scene and source range for source text', async () => {
+    expect(registry.list('builtin').map((tool) => tool.name)).toEqual(['read_story'])
+    const proposalFromBuiltin = await dispatcher.call('suggest_storyboard', proposal(), caller(), { audience: 'builtin', tier: 'edit' })
+    expect(proposalFromBuiltin.isError).toBe(true)
+    expect(first().suggestions).toBeUndefined()
+    expect((await call('read_story', { episodeId: 'episode-1' }, 'read')).isError).toBe(true)
     const tools = registry.list('mcp')
     expect(tools.map((tool) => tool.name)).toEqual(['read_story', 'suggest_storyboard'])
     expect(registry.schema(tools[0]!).required).toBeUndefined()

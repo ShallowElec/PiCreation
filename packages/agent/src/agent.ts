@@ -39,6 +39,8 @@ export interface TurnOptions extends TurnContext {
   effort: ThinkingLevel
   /** The canvas as the person sees it now, in compact form; nothing is added when empty. */
   viewNote: string
+  /** Wait between operations, never replay a paid call. */
+  checkpoint?(): Promise<void> | void
 }
 
 export type AgentRunEvent =
@@ -161,6 +163,7 @@ export class BuiltInAgent {
     try {
       const model = await this.#o.models.resolve(ctx.provider, ctx.model)
       const billing = await this.#o.models.billing(ctx.provider)
+      await ctx.checkpoint?.()
       // Stopped while the model was being looked up: nothing has run, so nothing is sent.
       if (stop.signal.aborted) return this.#end(summary, { stopReason: 'aborted' })
 
@@ -188,6 +191,10 @@ export class BuiltInAgent {
       const seen: { last?: AssistantMessage } = {}
       // The other events are pi's bookkeeping and streamed deltas, which the status line does not show.
       const unsubscribe = agent.subscribe((event: AgentEvent) => {
+        if (event.type === 'turn_start') {
+          stop.signal.throwIfAborted()
+          return ctx.checkpoint?.()
+        }
         if (event.type === 'message_end' && event.message.role === 'assistant') {
           seen.last = event.message
           this.#o.onUsage({ cost: costOf(event.message), billing })
@@ -203,15 +210,18 @@ export class BuiltInAgent {
         } else if (event.type === 'tool_execution_start') {
           const label = labels.get(event.toolName) ?? event.toolName
           this.#o.onEvent({ type: 'tool_start', turn: ctx.turn, tool: event.toolName, label, args: event.args })
+          return ctx.checkpoint?.()
         } else if (event.type === 'tool_execution_end') {
           const label = labels.get(event.toolName) ?? event.toolName
           const { isError } = event
           summary.tools.push({ name: event.toolName, label, isError })
           this.#o.onEvent({ type: 'tool_end', turn: ctx.turn, tool: event.toolName, label, summary: summarize(event.result), isError })
+          return ctx.checkpoint?.()
         }
       })
       const onAbort = () => agent.abort()
       stop.signal.addEventListener('abort', onAbort)
+      const first = agent.state.messages.length
       try {
         this.#o.onEvent({ type: 'started', turn: ctx.turn })
         if (!stop.signal.aborted) await agent.prompt(this.#message(text, ctx.viewNote))
@@ -223,6 +233,13 @@ export class BuiltInAgent {
       } finally {
         stop.signal.removeEventListener('abort', onAbort)
         unsubscribe()
+        // Consent ends with this turn, even on cancellation or error. Another model may get the next request.
+        const { messages } = agent.state
+        for (let i = first; i < messages.length; i++) {
+          const message = messages[i]!
+          if (message.role === 'toolResult' && message.content.some((part) => part.type === 'image'))
+            messages[i] = { ...message, content: message.content.filter((part) => part.type === 'text') }
+        }
       }
       if (stop.signal.aborted) return this.#end(summary, { stopReason: 'aborted' })
       // pi ends every run with a response, a failed or stopped one included.

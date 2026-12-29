@@ -71,6 +71,8 @@ export function builtinTools() {
       exportFilm: unused,
       transcribeFilmSound: unused,
       filmHasSound: unused,
+      finishFilm: unused,
+      composeFilm: unused,
       studioMediaInfo: unused,
     },
     render: { missing: unused, preview: unused, export: unused },

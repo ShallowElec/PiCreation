@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { equal } from '@picreation/core'
@@ -44,6 +44,7 @@ import type { BackendInfo, BackendSummary, CredentialInfo, KeyCheck, LibraryMeth
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
+  canMake,
   capabilitiesOf,
   controlFor,
   fitBlocker,
@@ -161,6 +162,8 @@ export interface Job {
   cast?: MadeCast[]
   /** How many of its pictures an earlier run of it made, which this one leaves out (`RunState.partial`). */
   skip?: number
+  /** An approved single take: fixed inputs, no subsequent edits, no change of engine or price increase, even after a restart. */
+  bound?: { on: string; plugin: string; cloud: boolean; machine?: string; cost?: Cost; design?: string }
   /** The account it runs for: whose keys it signs in with and where they chose its model to run. */
   account?: string
 }
@@ -639,6 +642,16 @@ const sampling = (r: Recipe) => ({
   shift: r.shift,
 })
 
+/** A change of engine capabilities can activate a design the person never agreed to send. */
+export const designKey = ({ prompt, creation }: Pick<GenerateRequest, 'prompt' | 'creation'>): string =>
+  createHash('sha256')
+    .update(JSON.stringify([prompt, creation]))
+    .digest('hex')
+
+function checkDesign(job: Job, request: GenerateRequest): void {
+  if (job.bound?.design && job.bound.design !== designKey(request)) throw new RunFailure('模型支持的创作设置已变，请重新确认制作计划')
+}
+
 /** Whether a run of `model` where `catalog` is may cost money: it has a price there, or it is a platform, which may charge and name none. */
 const charges = ({ cloud, models }: BackendCatalog, model: string): boolean =>
   cloud === true || !!models.find((m) => m.id === model)?.prices?.length
@@ -995,15 +1008,25 @@ export class Backends {
    * Every request leaves for the backend it goes to, its plugin's host or its machine's proxy, as `#handed` gives it,
    * whichever of the kernel's paths made it. `describe` only names the pictures, which go by their own names.
    */
-  readonly #calls: BackendCalls = {
-    check: async (backend, request, credentials) => this.#to(backend).check(backend, await this.#handed(backend, request), credentials),
+  readonly #calls = {
+    check: async (backend, request, credentials, verify?: () => void) => {
+      const to = this.#to(backend)
+      const input = await this.#handed(backend, request)
+      verify?.()
+      return to.check(backend, input, credentials)
+    },
     describe: (backend, request) => this.#to(backend).describe(backend, this.#inOwnIds(backend, request)),
-    generate: async (backend, request, call) => this.#to(backend).generate(backend, await this.#handed(backend, request), call),
+    generate: async (backend, request, call, verify?: () => void) => {
+      const to = this.#to(backend)
+      const input = await this.#handed(backend, request)
+      verify?.()
+      return to.generate(backend, input, call)
+    },
     balance: (backend, credentials) => this.#to(backend).balance(backend, credentials),
     checkKey: async (backend, credentials) => (await this.#to(backend).checkKey?.(backend, credentials)) ?? false,
     libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
     taken: async (backend, state) => this.#to(backend).taken?.(backend, state),
-  }
+  } satisfies BackendCalls
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
   readonly #health: Pick<ProviderHealth, 'record'> | undefined
   readonly #logWarning: (plugin: string, message: string) => void
@@ -1989,21 +2012,29 @@ export class Backends {
     const asked = { ...job, recipe: this.currentRecipe(job.recipe) }
     const unfit = this.#unfit(asked.recipe, asked.account)
     if (unfit) return { ok: false, reason: unfit }
-    return this.#checkOn(this.#ready(asked.recipe, asked.account), asked, assetPath)
+    const on = this.#ready(asked.recipe, asked.account)
+    this.#checkBound(job, asked, on)
+    // Even a paused queue entry is priced on reopening. Its words and files stay here until explicit dispatch.
+    const probe = !!asked.bound && (!on.catalog.local || asked.bound.cloud || asked.bound.machine !== undefined)
+    return this.#checkOn(on, asked, assetPath, probe)
   }
 
   /** What backend `backend` says of `asked`, its recipe named as now. */
-  async #checkOn(
-    { backend, catalog, calls, credentials }: Ready,
-    asked: Job,
-    assetPath: (asset: string) => string | null,
-  ): Promise<JobCheck> {
+  async #checkOn(on: Ready, asked: Job, assetPath: (asset: string) => string | null, probe = false): Promise<JobCheck> {
+    const { backend, catalog, credentials } = on
     const issue = this.#inputIssue(catalog, asked)
     if (issue) return { ok: false, reason: issue }
-    const request = requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check'))
+    const request = requestFor(asked, 0, catalog, probe ? () => 'input.png' : assetPath, join(this.#requests.root, 'check'))
+    checkDesign(asked, request)
+    if (probe) {
+      request.prompt = '画面'
+      request.negative = ''
+      delete request.creation
+      delete request.plugins
+    }
     // Only the source PNG exists at this point. It is replaced by the resized drawing before execution.
     if (asked.drawing) request.planning = true
-    const answer = await calls.check(backend, request, credentials)
+    const answer = await this.#calls.check(backend, request, credentials, this.#verify(asked, on))
     const model = catalog.models.find((m) => m.id === asked.recipe.model)
     if (!answer.ok || !model) return answer
     const rate = rateOf(model)
@@ -2995,6 +3026,7 @@ export class Backends {
   #inputIssue(catalog: BackendCatalog, job: Job): string | null {
     // Text snippets have already been composed into the recipe prompt; only image roles travel in a queued job.
     if (job.recipe.creation?.studio) return creativePlan(catalog, job.recipe, job.inputs).problem ?? null
+    if (job.recipe.output === 'audio' && !canMake(catalog, job.recipe.model, 'audio')) return '当前模型不支持生成音效，请重新选择模型'
     return (
       inputIssue(
         catalog,
@@ -3201,6 +3233,14 @@ export class Backends {
           job = { ...asked, inputs: [] }
         } else {
           ;({ on, job } = place ??= await this.#placed(asked, signal, state !== undefined))
+          if (state === undefined && job.bound) {
+            // A project may have been moved or restored while this take was held. Reject links before even the price check.
+            for (const { asset } of job.inputs) {
+              const file = assetPath(asset)
+              if (!file || !(await lstat(dirname(file))).isDirectory() || !(await lstat(file)).isFile())
+                throw new RunFailure('生成输入不在项目文件夹中')
+            }
+          }
           if (state === undefined) await this.#agreed(i, on, job, assetPath, hooks)
         }
       } catch (error) {
@@ -3212,7 +3252,12 @@ export class Backends {
       const typical = timing?.seconds ?? model?.seconds
       const dir = await this.#folder(backend, 'run')
       try {
-        const request = { ...(sent?.request ?? requestFor(job, i, catalog, assetPath, dir)), dir, preview: join(dir, 'preview.png') }
+        const request = {
+          ...(sent?.request ?? requestFor(job, i, catalog, assetPath, dir)),
+          dir,
+          preview: join(dir, 'preview.png'),
+        }
+        if (!sent && state === undefined) checkDesign(job, request)
         if (job.recipe.creation?.studio && !request.creation?.studio) throw new Error('创作工具不可用，请检查本机模型和素材')
         const spec = request.creation?.studio
         if (spec) {
@@ -3274,6 +3319,7 @@ export class Backends {
                   return collected
                 }
               : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
+            state === undefined ? this.#verify(job, on) : undefined,
           )
           if (restore) {
             signal.throwIfAborted()
@@ -3303,7 +3349,7 @@ export class Backends {
     { backend, catalog }: Ready,
     job: Job,
     assetPath: (asset: string) => string | null,
-    { signal, agreed }: GenerateHooks,
+    { signal, agreed, paid: journal }: GenerateHooks,
   ): Promise<void> {
     const { model } = job.recipe
     await this.#settled(
@@ -3312,13 +3358,52 @@ export class Backends {
       () => this.#coming({ model, on: backend }),
     )
     const paid = [catalog, this.#catalogOf(backend)].some((c) => charges(c, model))
-    if (paid) await agreed?.(index, async (recipe) => this.#checkOn(this.#reach(backend, job.account), { ...job, recipe }, assetPath))
+    if (!paid && !job.bound) return
+    if (job.bound && (!agreed || (paid && !job.bound.cost) || (catalog.cloud && !journal)))
+      throw new RunFailure('缺少本次生成的价格或授权，未提交')
+    await agreed?.(index, async (recipe) => this.#checkOn(this.#reach(backend, job.account), { ...job, recipe }, assetPath))
+  }
+
+  /** Catalog and route can change while pricing a request or preparing its files. Never reinterpret sound as speech. */
+  #verify(job: Job, on: Ready): (() => void) | undefined {
+    if (!job.bound && job.recipe.output !== 'audio') return
+    return () => {
+      if (this.#catalogs.get(on.backend) !== on.catalog || this.#placeOf(job.recipe.model, job.account) !== on.backend)
+        throw new RunFailure('生成位置或模型已变，请重新确认')
+      this.#checkBound(job, job, on)
+    }
+  }
+
+  #checkBound(asked: Job, job: Job, { backend, catalog }: Ready): void {
+    const { bound } = asked
+    if (!bound) return
+    const declared = this.#declared.find((d) => d.id === backend)
+    const model = catalog.models.find((m) => m.id === job.recipe.model)
+    if (
+      bound.on !== backend ||
+      bound.plugin !== declared?.plugin ||
+      bound.machine !== declared.machine ||
+      declared.machineOffline ||
+      bound.cloud !== !!catalog.cloud ||
+      !equal(asked.recipe, job.recipe) ||
+      job.recipe.count !== 1 ||
+      job.skip ||
+      this.#billed(backend) ||
+      !model ||
+      model.unfit !== undefined ||
+      model.lacking?.length ||
+      !canMake(catalog, model.id, job.recipe.output) ||
+      rateOf(model) ||
+      (bound.cost?.amount && !charges(catalog, model.id))
+    )
+      throw new RunFailure('生成位置、模型或计价方式已变，需重新确认制作计划')
   }
 
   /** Where `asked` runs, once that is ready, with the job as it is sent there. */
   async #placed(asked: Job, signal: AbortSignal, handed: boolean): Promise<{ on: Ready; job: Job }> {
     const on = await this.#started(signal, asked.recipe, asked.account, handed)
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
+    this.#checkBound(asked, job, on)
     // Here too, as a run asked for while the backends started, or kept over a restart, was never refused before it was
     // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
     const refused = handed ? null : (this.#unfitOn(on.backend, on.catalog, job.recipe) ?? this.#inputIssue(on.catalog, job))
@@ -3390,8 +3475,9 @@ export class Backends {
     request: GenerateRequest,
     call: Omit<Call, 'credentials' | 'paid'>,
     pay?: (...asked: Parameters<Paying>) => PaidCall | undefined | ReturnType<Paying>,
+    verify?: () => void,
   ): Promise<Made> {
-    const { backend, catalog, calls, credentials } = ready
+    const { backend, catalog, credentials } = ready
     const declared = this.#declared.find((d) => d.id === backend)
     const record = declared?.generated ? this.#health?.record.bind(this.#health, declared.plugin, declared.version) : undefined
     // A check that cannot be made leaves the request without a price, which the budget is told of.
@@ -3417,12 +3503,17 @@ export class Backends {
       }
     }
     try {
-      const made = await calls.generate(backend, sent, {
-        ...call,
-        credentials,
-        ...(state === undefined ? {} : { state }),
-        ...(paid ? { paid, submitted: paid.submitted } : {}),
-      })
+      const made = await this.#calls.generate(
+        backend,
+        sent,
+        {
+          ...call,
+          credentials,
+          ...(state === undefined ? {} : { state }),
+          ...(paid ? { paid, submitted: paid.submitted } : {}),
+        },
+        verify,
+      )
       if (paid && made.cost?.amount === 0 && !made.outputs.length) paid.ended()
       else if (paid && !made.outputs.length)
         throw new PluginError(MESSAGES.nothing, declared?.plugin ?? '', 'engine_error', [], undefined, {

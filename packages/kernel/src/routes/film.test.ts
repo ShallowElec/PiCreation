@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { Components } from '../components'
+import { serve } from '../http'
 import { card, shot } from '../fakeFilm'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
 import { fileSays, labelFile } from '../label/file'
@@ -10,6 +11,8 @@ import { whiteOf } from '../label/testing'
 import { aiLabel, APP } from '../shared/aiLabel'
 import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
+import { addFindings } from '../shared/filmReview'
+import type { ProductionPlan } from '../shared/production'
 import { storedCut } from '../shared/followCut'
 import { NO_ROOM } from '../shared/reason'
 import type { Principal } from '../shared/auth'
@@ -112,6 +115,7 @@ const start = () =>
     version: '1.0',
     fakeBackend: true,
     busyChanged: busy,
+    token: 'film-test',
   })
 
 /** The project's film job, once it has ended. */
@@ -218,6 +222,142 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+async function target() {
+  const { documentId, rev } = await kernel.session()
+  return { documentId, rev, episodeId: film.activeEpisode, cut: (await output()).cut }
+}
+
+it('serves only completed cached ranges in the project and retires them without touching the originals', async () => {
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue({ path: 'ffmpeg', encoders })
+  const server = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  onTestFinished(() => server.close())
+  const saved = await target()
+  const status = () => kernel.filmCache({ ...saved, action: { type: 'status' } }, 'read')
+  expect((await status()).renders).toEqual([])
+  const range = { start: 6, end: 18 }
+  const result = await kernel.filmCache({ ...saved, action: { type: 'render', range } }, 'test-render')
+  const url = new URL(result.renders[0]!.url, server.url)
+  const headers = { authorization: 'Bearer film-test', range: 'bytes=0-7' }
+  expect((await fetch(url)).ok).toBe(false)
+  const first = await fetch(url, { headers })
+  expect(first.status).toBe(206)
+  expect(first.headers.get('cache-control')).toBe('private, no-store')
+  expect(first.headers.get('content-range')).toBe(`bytes 0-7/${result.renders[0]!.bytes}`)
+  expect((await first.arrayBuffer()).byteLength).toBe(8)
+  expect((await status()).renders).toEqual(result.renders)
+  await kernel.filmCache({ ...saved, action: { type: 'clear' } }, 'clear')
+  expect((await fetch(url, { headers })).status).toBe(404)
+  expect((await kernel.checkFilm(await output())).errors).toEqual([])
+  expect((await kernel.session()).rev).toBe(saved.rev)
+})
+
+it('rejects stale work and never builds a handoff or a proxy for a viewer', async () => {
+  const current = await target()
+  const request = { ...current, options: { otio: true } }
+  await expect(kernel.dispatch('handoffFilm', [request, 'zip'], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(
+    kernel.dispatch('filmCache', [{ ...current, action: { type: 'proxy' } }, 'cache'], { principal: viewer }),
+  ).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(kernel.checkHandoff({ ...request, rev: current.rev - 1 })).rejects.toMatchObject({ code: 'conflict' })
+  expect((await kernel.session()).filmJob).toBeNull()
+})
+
+it('requires the current project revision, ownership and the right to generate derived recordings', async () => {
+  const request = { ...(await target()), operation: { type: 'chapters' as const, action: 'list' as const } }
+  await expect(kernel.dispatch('produceFilm', [request, 'view'], { principal: editor })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(kernel.produceFilm({ ...request, rev: request.rev - 1 }, 'stale')).rejects.toMatchObject({ code: 'conflict' })
+  const ambience = { ...request, operation: { type: 'separate', action: 'split', id: 'one', mode: 'cpu' } }
+  await expect(
+    kernel.dispatch('produceFilm', [ambience, 'split'], { principal: { ...owner, scopes: ['own', 'view', 'edit'] } }),
+  ).rejects.toMatchObject({ code: 'forbidden' })
+  expect((await kernel.session()).filmJob).toBeNull()
+})
+
+it('binds approval to one page and one repair plan, including the allowed number of passes', async () => {
+  const episode = addFindings(
+    activeEpisode(film),
+    cut,
+    [{ item: 'clip-0', code: 'story', text: '对照剧本确认结尾', frame: 1 }],
+    () => 'story',
+    1,
+  )
+  await save(replaceEpisode(film, episode))
+  const request = { ...(await target()), operation: { type: 'repairLoop', ids: ['story'], rounds: 2 } }
+  const page = { principal: owner, client: 'editor' }
+  const plan = async () => (await kernel.dispatch('productionPlan', [request], page)) as ProductionPlan
+  const launch = (approval: string | undefined, client = page.client, rounds = 2) =>
+    kernel.dispatch('produceFilm', [{ ...request, approval, operation: { ...request.operation, rounds } }, 'one'], { ...page, client })
+  await expect(launch(undefined)).rejects.toMatchObject({ code: 'refused' })
+  await expect(launch((await plan()).approval, 'other')).rejects.toMatchObject({ code: 'conflict' })
+  await expect(launch((await plan()).approval, page.client, 3)).rejects.toMatchObject({ code: 'conflict' })
+  const { approval, warnings } = await plan()
+  expect(warnings.join(' ')).toContain('剧本')
+  await expect(launch(approval)).resolves.toMatchObject({ notices: expect.arrayContaining(warnings) })
+  await expect(launch(approval)).rejects.toMatchObject({ code: 'refused' })
+  expect(await saved()).toEqual(episode)
+})
+
+it('publishes a real frame sequence in the chosen folder without changing the cut', async () => {
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue({ path: 'ffmpeg', encoders })
+  const folder = join(root, '序列')
+  const before = await target()
+  const result = await kernel.produceFilm(
+    { ...before, operation: { type: 'frameFiles', action: 'export', format: 'png', range: { start: 11, end: 13 }, split: 'clip' }, folder },
+    'frames',
+  )
+  expect(result.delivery?.path).toBe(join(folder, result.delivery!.name))
+  const files = await readFile(result.delivery!.path!)
+  expect(files.subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]))
+  expect(files.includes(Buffer.from('.png'))).toBe(true)
+  expect(await target()).toEqual(before)
+  expect((await kernel.session()).filmJob).toMatchObject({ kind: 'production', state: 'done', progress: 100 })
+  expect(await temporary()).toEqual([])
+})
+
+it('publishes independent named archives without overwriting an earlier delivery', async () => {
+  const request = { ...(await target()), options: { project: true, otio: true }, folder: join(root, 'deliveries') }
+  const a = await kernel.handoffFilm(request, 'one')
+  const b = await kernel.handoffFilm(request, 'two')
+  expect(a.path).not.toBe(b.path)
+  expect((await readFile(a.path!)).subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]))
+  expect(await readdir(request.folder)).toEqual(expect.arrayContaining([a.name, b.name]))
+  expect((await saved()).exports).toEqual([])
+  expect(await temporary()).toEqual([])
+})
+
+it('serves a handoff only to the owning account with export permission, even if the link is shared', async () => {
+  const server = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  onTestFinished(() => server.close())
+  const request = { ...(await target()), options: { project: true } }
+  const { download } = await kernel.handoffFilm(request, 'private')
+  const url = new URL(download!, server.url)
+  const { token } = (await kernel.admin('tokens.create', [{ name: '只读', kind: 'person', scopes: ['view'], ttlMs: null }])) as {
+    token: string
+  }
+  expect((await fetch(url, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403)
+  const headers = { authorization: 'Bearer film-test' }
+  const zip = await fetch(url, { headers })
+  expect(zip.status).toBe(200)
+  expect(Buffer.from(await zip.arrayBuffer()).subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]))
+  const other = (await kernel.dispatch('handoffFilm', [request, 'other'], {
+    principal: { ...owner, account: 'another' },
+  })) as Awaited<ReturnType<Kernel['handoffFilm']>>
+  expect((await fetch(new URL(other.download!, server.url), { headers })).status).toBe(404)
+})
+
+it('interrupts the disposable render and waits for it to release the encoder before exporting', async () => {
+  const held = heldFfmpeg()
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue({ path: 'ffmpeg', encoders })
+  const cache = kernel.filmCache({ ...(await target()), action: { type: 'render', range: { start: 0, end: 12 } } }, 'cache')
+  const cancelled = expect(cache).rejects.toMatchObject({ code: 'refused' })
+  await held.encoding
+  const result = await exported({ ...(await output()), name: '横版母片' })
+  await cancelled
+  expect(result.name).toBe('横版母片')
+  expect(result.video.name).toBe(result.name)
+  expect(await temporary()).toEqual([])
+})
+
 it('answers an edit its file has no room for as not saved, and once it is sent again and there is, as saved', async () => {
   const { document, documentId, rev, project } = await kernel.session()
   const args = filmEdit(readFilm(document.nodes).film, replaceEpisode(film, { ...activeEpisode(film), name: '启航' }), document.nodes, 1)
@@ -297,6 +437,75 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('proposes a grade only for the selected shot and rejects stale review context without writing the project', async () => {
+  const { rev, documentId } = await kernel.session()
+  const request = {
+    rev,
+    documentId,
+    episodeId: film.activeEpisode,
+    cut: storedCut(cut),
+    operation: { type: 'grade' as const, ids: ['clip-1'], reference: 'clip-0' },
+  }
+  const result = await kernel.finishFilm(request, 'grade')
+  expect(result.cut.clips[1]!.grade?.temperature).toBeGreaterThan(0)
+  expect([result.cut.clips[0], result.cut.clips[2]]).toEqual([cut.clips[0], cut.clips[2]])
+  expect((await kernel.session()).rev).toBe(rev)
+  expect((await saved()).cuts).toEqual([request.cut])
+  const guest: Principal = { ...viewer, scopes: ['view', 'own'] }
+  for (const principal of [editor, guest])
+    await expect(kernel.dispatch('finishFilm', [request, 'denied'], { principal })).rejects.toMatchObject({ code: 'forbidden' })
+  await save({ ...film, preferences: [{ id: 'light', kind: 'look', text: '不要调整蓝调' }] })
+  await expect(kernel.finishFilm(request, 'obsolete')).rejects.toMatchObject({ code: 'conflict' })
+})
+
+it('previews a bilingual cut for the owner only and refuses an outdated translation after a subtitle edit', async () => {
+  const subtitle = { id: 'boat', text: '船来了', start: 0, frames: 24 }
+  const withText = (text: string) =>
+    replaceEpisode(film, {
+      ...activeEpisode(film),
+      cuts: [storedCut({ ...cut, captions: [{ ...subtitle, text }] })],
+    })
+  await save(withText(subtitle.text))
+  const { rev, documentId } = await kernel.session()
+  const request = {
+    rev,
+    documentId,
+    episodeId: film.activeEpisode,
+    cut: (await saved()).cuts[0]!,
+    operation: { type: 'localize' as const, mode: 'bilingual' as const, language: '英语', lines: [{ cue: subtitle.id, text: 'Boat!' }] },
+  }
+  await expect(kernel.dispatch('composeFilm', [request, 'guest'], { principal: editor })).rejects.toMatchObject({ code: 'forbidden' })
+  const preview = await kernel.composeFilm(request, 'bilingual')
+  const words = preview.cut!.captions.map((c) => c.text).join('\n')
+  expect(words).toContain('船来了')
+  expect(words).toContain('Boat!')
+  expect((await saved()).cuts).toEqual([request.cut])
+  await save(withText('船走了'))
+  await expect(kernel.composeFilm(request, 'stale')).rejects.toMatchObject({ code: 'conflict' })
+  expect((await saved()).cuts[0]!.captions).toMatchObject([{ text: '船走了' }])
+})
+
+it('limits local inspection to the selected interval and reports a lost source instead of mistaking it for a valid image', async () => {
+  const missing = { ...sources[0]!, asset: `${'f'.repeat(64)}.png` }
+  const stored = storedCut({ ...cut, clips: [{ ...cut.clips[0]!, source: missing }, ...cut.clips.slice(1)] })
+  await save(replaceEpisode(film, { ...activeEpisode(film), cuts: [stored] }))
+  const { documentId, rev } = await kernel.session()
+  const check = (start: number, end: number) =>
+    kernel.finishFilm(
+      {
+        documentId,
+        rev,
+        episodeId: film.activeEpisode,
+        cut: stored,
+        operation: { type: 'audit', range: { start, end } },
+      },
+      'inspect',
+    )
+  expect((await check(0, 12)).findings).toContainEqual(expect.objectContaining({ code: 'missing', item: 'clip-0', frame: 0 }))
+  expect((await check(12, 24)).findings).toEqual([])
+  await expect(check(0, 37)).rejects.toMatchObject({ code: 'invalid' })
+})
+
 it('runs no FFmpeg for someone who may only look at a project on a server, though it is theirs to open', async () => {
   const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
   const guest: Principal = { ...viewer, scopes: ['own', 'view'] }
@@ -352,11 +561,17 @@ it('transcribes only saved sounds and requires explicit generation access and a 
   expect(activeEpisode(film).cuts[0]?.captions).toEqual([])
 })
 
-it.each([0, 0.5])('has Whisper hear the selected half-speed audio with a %s-frame phase', async (phase) => {
+it.each([
+  { soundId: 'voice', phase: 0 },
+  { soundId: 'voice', phase: 0.5 },
+  { soundId: 'picture', phase: 0 },
+  { soundId: 'picture', phase: 0.5 },
+])('has Whisper hear the half-speed $soundId trim with a $phase-frame phase', async ({ soundId, phase }) => {
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
   const source: FilmSource = { asset, name: '渡轮', kind: 'video', duration: 5 }
-  cut.sounds = [{ id: 'voice', start: 0, inFrame: 24, frames: 24, speed: 0.5, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0, source }]
-  if (phase) cut.sounds[0]!.retime = { phase }
+  const trim = { id: soundId, inFrame: 24, frames: 24, speed: 0.5, source, ...(phase && { retime: { phase } }) }
+  if (soundId === 'picture') cut.clips = [{ ...cut.clips[0]!, ...trim }]
+  else cut.sounds = [{ ...trim, start: 0, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 }]
   film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
   await save()
   const models = join(root, 'data', 'models', 'whisper')
@@ -370,9 +585,47 @@ it.each([0, 0.5])('has Whisper hear the selected half-speed audio with a %s-fram
     return { code: 0, tail: [] }
   })
   const { documentId, episodeId, cut: saved } = await output()
-  const request = { documentId, episodeId, cut: saved, soundId: 'voice', language: 'zh' }
+  const request = { documentId, episodeId, cut: saved, soundId, language: 'zh' }
   expect(await kernel.dispatch('transcribeFilmSound', [request, 'asr'], { principal: owner })).toContain('潮声')
   expect(run.mock.lastCall![2].args.join(' ')).toContain(`-ss ${(24 + phase) / 24} -t 0.5 -i ${kernel.assetPath(asset)}`)
+})
+
+it('does not transcribe a locked, excluded or detached picture by its clip id', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  const clip = { ...cut.clips[0]!, source: { asset, name: '渡轮', kind: 'video' as const, duration: 5 } }
+  const ask = async (changes: Partial<Cut>) => {
+    film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut({ ...cut, clips: [clip], ...changes })] })
+    await save()
+    const { documentId, episodeId, cut: saved } = await output()
+    const request = { documentId, episodeId, cut: saved, soundId: clip.id, language: 'auto' }
+    return kernel.dispatch('transcribeFilmSound', [request, 'asr'], { principal: owner })
+  }
+  await expect(ask({ locked: ['picture'] })).rejects.toMatchObject({ code: 'refused' })
+  await expect(ask({ locked: ['captions'] })).rejects.toMatchObject({ code: 'refused' })
+  await expect(ask({ clips: [{ ...clip, excluded: true }] })).rejects.toMatchObject({ code: 'not-found' })
+  await expect(
+    ask({ sounds: [{ id: 'own', start: [clip.id, 0, 'cut', 'own'], frames: 12, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 }] }),
+  ).rejects.toMatchObject({ code: 'not-found' })
+})
+
+it('rejects invalid output dimensions, quality and out-of-cut intervals before checking or starting FFmpeg', async () => {
+  const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
+  const request = await output()
+  for (const option of [
+    { range: { start: 3, end: 3 } },
+    { range: { start: 1.5, end: 20 } },
+    { range: { start: 0, end: 37 } },
+    { size: { width: 1080, height: 1921 } },
+    { size: { width: 9998, height: 720 } },
+    { quality: 'unknown' },
+  ]) {
+    await expect(kernel.dispatch('checkFilm', [{ ...request, ...option }], { principal: owner })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(kernel.dispatch('exportFilm', [{ ...request, ...option, mark: false }], { principal: owner })).rejects.toMatchObject({
+      code: 'invalid',
+    })
+  }
+  expect(run).not.toHaveBeenCalled()
+  expect((await kernel.session()).filmJob).toBeNull()
 })
 
 it('requires both project ownership and edit access to export', async () => {
@@ -525,6 +778,27 @@ it.each([
   const { video, stills } = await exported({ ...(await output()), format })
   const [label, ...ofStills] = await labelsOf([video, ...stills])
   expect([label?.includes(`"ContentProducer":"${APP}"`), ofStills]).toEqual([labelled || undefined, Array(3).fill(label)])
+})
+
+it('exports just the selected frames at the requested size, labelling only ranges that include the generated overlay', async () => {
+  const asset = await generated(await readFile(kernel.assetPath(sources[0]!.asset)!))
+  const source = { ...sources[0]!, asset }
+  cut.overlays = [{ ...cut.clips[0]!, id: 'sky', source, lane: 1, start: 36, frames: 12 }]
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
+  await save()
+  const whole = await output()
+  expect(await kernel.dispatch('checkFilm', [whole], { principal: owner })).toMatchObject({ errors: [], durationFrames: 48 })
+  const options = { range: { start: 36, end: 48 }, size: { width: 36, height: 64 }, quality: 'high' }
+  const request = { ...whole, ...options }
+  expect(await kernel.dispatch('checkFilm', [request], { principal: owner })).toMatchObject({ errors: [], durationFrames: 12 })
+  const record = await exported(request)
+  expect((await kernel.session()).filmJob?.output).toMatchObject(options)
+  expect(record).toMatchObject({ video: options.size, frames: 12, range: options.range, quality: 'high' })
+  const before = await exported({ ...request, range: { start: 24, end: 36 } })
+  const [inside, outside] = await labelsOf([record.video, before.video])
+  expect(inside).toContain(`"ContentProducer":"${APP}"`)
+  expect(outside).toBeUndefined()
+  expect((await saved()).cuts).toEqual([whole.cut])
 })
 
 it.each(['mp4', 'webm'])('keeps a film with a label once, however often it is exported as %s', async (format) => {

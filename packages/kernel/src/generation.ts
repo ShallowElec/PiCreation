@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { equal, type ProjectDocument } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
 import type { GenerateHooks, Job, Runner } from './backend'
 import { dearer, stoppedWords } from './estimate'
 import type { GenerationResults } from './generationResults'
@@ -79,6 +80,12 @@ function atStart(doc: ProjectDocument, kept: KeptRun, record: (from: ReturnType<
   if (typeof sent === 'string') throw new Error(sent)
   const { drawing, ...rest } = job
   return { ...kept, job: { ...rest, inputs: [...sent], ...drawingOf(doc, job.recipe, sent, drawing) } }
+}
+
+/** A production cap has no price leeway. Check the engine's last quote and the plugin's actual sending notice. */
+function withinQuote(limit: Cost | undefined, cost: Cost | undefined): void {
+  if (!limit || !cost || cost.currency !== limit.currency || !(cost.amount >= 0 && cost.amount <= limit.amount))
+    throw new RunFailure('生成价格未知或超过本次确认的额度，未提交')
 }
 
 /** Both automatic recovery and explicit reconnection may fetch only the one request already submitted. */
@@ -189,7 +196,7 @@ export class GenerationRuns {
       // Kept again as the person let it go, with what they were shown then.
       if (held) kept = this.#use.kept.list().find((k) => k.job.node === kept.job.node) ?? kept
       const { making, steps }: NonNullable<Estimate['generation']> = at.generation ?? { making: NOTHING, steps: at }
-      if (fresh) {
+      if (fresh && !kept.job.bound) {
         kept = atStart(this.#use.edits.bus.document, kept, (from) => this.#use.runs.madeFrom(run, from))
         this.#keep(kept)
       }
@@ -233,6 +240,8 @@ export class GenerationRuns {
       const { index: first, state, origin, told, press } = kept
       const sent = sentOf(kept, this.#use.costs.paid.all())
       let call: Followed | undefined
+      let quoted: Cost | undefined
+      let ordered = false
       /** How many of its results came after it was called off. */
       let unseen = 0
       try {
@@ -246,7 +255,21 @@ export class GenerationRuns {
             ...(sent?.to ? { sent: { to: sent.to, ...(sent.request ? { request: sent.request } : {}) } } : {}),
           },
           ...(account ? { account } : {}),
-          ...(told === undefined ? {} : { agreed: (_, check) => this.#agree(kept, told, check, signal) }),
+          ...(job.bound
+            ? {
+                agreed: async (_, check) => {
+                  const price = await orEnded(() => check(job.recipe), signal)
+                  if (!price.ok || price.rate) throw new RunFailure('当前模型不能按确认的条件生成')
+                  if (!job.bound?.cost && (!price.cost || price.cost.amount === 0)) return
+                  withinQuote(job.bound?.cost, price.cost)
+                  // A discount seen by the spend gate may be all that fits in the remaining project budget.
+                  if (at.generation && price.cost?.amount !== 0) withinQuote(making.cost[0], price.cost)
+                  quoted = price.cost
+                },
+              }
+            : told === undefined
+              ? {}
+              : { agreed: (_, check) => this.#agree(kept, told, check, signal) }),
           submitted: (index, state) => {
             kept = { ...kept, index, state }
             // Waited for by what goes on with the job (`JobContext.submitted`): a job not written down would be made again.
@@ -259,7 +282,20 @@ export class GenerationRuns {
             const followed = this.#use.costs.paid.follow(about, to, request, signal, known, price)
             call = followed
             // A generation ends on a request that fails, which counts as open from the same moment (`openCosts`).
-            return { ...call, failed: (shown, error) => (this.#use.costs.ends(kept.job.node, signal), followed.failed(shown, error)) }
+            return {
+              ...followed,
+              ...(job.bound &&
+                !known && {
+                  sending: async (cost) => {
+                    // Let the journal mark the first unanswered order as uncertain, even if a plugin retries.
+                    if (ordered) throw new Error('本次只批准了一次生成，不能重复提交')
+                    ordered = true
+                    withinQuote(quoted, cost)
+                    await followed.sending(cost)
+                  },
+                }),
+              failed: (shown, error) => (this.#use.costs.ends(kept.job.node, signal), followed.failed(shown, error)),
+            }
           },
           made: async (index, made) => {
             const { job, named } = kept
@@ -314,6 +350,7 @@ export class GenerationRuns {
         else if (state !== undefined && signal.aborted && !(signal.reason instanceof Unwatched)) this.#callOffOld(kept)
       }
       if (!this.#use.results.finishGeneration(kept, kept.results.length - unseen) || signal.aborted) return
+      if (kept.job.bound) return
       await known
       const { node, recipe } = kept.job
       // The picture it made was the run's first pass, which its progress through the steps counts.
@@ -440,7 +477,7 @@ export class GenerationRuns {
     } finally {
       this.#use.costs.paid.unfollowed(request.id)
     }
-    if (signal.aborted) return
+    if (signal.aborted || of.job.bound) return
     await this.#use.steps.runFree(node, request.origin, signal, progress, aside)
     const { count } = of.job.recipe
     const made = of.index + 1

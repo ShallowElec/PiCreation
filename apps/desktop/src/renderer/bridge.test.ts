@@ -464,6 +464,21 @@ it.each([
   expect(requests).toEqual(sent)
 })
 
+it('stops a cancelled media import without asking for, retrying or finishing more parts', async () => {
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/x/' })
+  const upload = new AbortController()
+  const sent: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === 'rpc/session') return Response.json({ server: { name: 'GPU' } })
+    sent.push(init?.method ?? 'GET')
+    if (sent.length === 1) upload.abort()
+    init?.signal?.throwIfAborted()
+    return Response.json({ id: 'finished' })
+  })
+  await expect(api.importMedia(largeFile(3), upload.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(sent).toEqual(['PUT'])
+})
+
 it('sends a 150 MB plugin archive to a server in parts, for its plugin-archive', async () => {
   vi.stubGlobal('document', { baseURI: 'http://kernel/p/x/' })
   const sent: string[] = []

@@ -64,8 +64,8 @@
  * files are streamed. Every other route, the page, share
  * links, pairing, the admin channel and MCP among them, is 404.
  */
-import { createReadStream, watch } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { constants, createReadStream, watch } from 'node:fs'
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
@@ -337,19 +337,19 @@ const writer = (res: ServerResponse) => (chunk: Uint8Array) =>
  * Sends a file, or the one byte range a `Range` header asks for, which is how a browser seeks in a video; false when
  * there is no such file. Several ranges in one request are answered with the whole file, which the standard allows.
  */
-async function sendFile(req: IncomingMessage, res: ServerResponse, path: string | Buffer, type: string): Promise<boolean> {
-  const size =
-    typeof path === 'string'
-      ? await stat(path).then(
-          (s) => (s.isFile() ? s.size : null),
-          (error: unknown) => {
-            if (missing(error)) return null
-            throw error
-          },
-        )
-      : path.length
+async function sendFile(req: IncomingMessage, res: ServerResponse, path: string | Buffer | FileHandle, type: string): Promise<boolean> {
+  const preview = typeof path !== 'string' && !Buffer.isBuffer(path)
+  const size = Buffer.isBuffer(path)
+    ? path.length
+    : await (typeof path === 'string' ? stat(path) : path.stat()).then(
+        (s) => (s.isFile() && (!preview || s.nlink === 1) ? s.size : null),
+        (error: unknown) => {
+          if (missing(error)) return null
+          throw error
+        },
+      )
   if (size === null) return false
-  const headers = { 'content-type': type, 'cache-control': IMMUTABLE, 'accept-ranges': 'bytes' }
+  const headers = { 'content-type': type, 'cache-control': preview ? 'private, no-store' : IMMUTABLE, 'accept-ranges': 'bytes' }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
   let [start, end] = [0, size - 1]
   if (range && (range[1] || range[2])) {
@@ -368,11 +368,30 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, path: string 
     return true
   }
   // A browser that seeks again drops the request it no longer needs; that is not a failure.
-  const source = typeof path === 'string' ? createReadStream(path, { start, end }) : [path.subarray(start, end + 1)]
+  const source =
+    typeof path === 'string'
+      ? createReadStream(path, { start, end })
+      : Buffer.isBuffer(path)
+        ? [path.subarray(start, end + 1)]
+        : path.createReadStream({ start, end, autoClose: false })
   await pipeline(source, res).catch((error: unknown) => {
     if (!res.destroyed) throw error
   })
   return true
+}
+
+/** A workprint can disappear while the monitor seeks. Inspect and stream the same file, never a replacement link. */
+async function sendPreview(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: unknown) => {
+    if (missing(error) || (error as NodeJS.ErrnoException).code === 'ELOOP') return null
+    throw error
+  })
+  if (!file) return false
+  try {
+    return await sendFile(req, res, file, assetType(path))
+  } finally {
+    await file.close()
+  }
 }
 
 const NOT_SHARED = '此分享链接无效或已被撤销。'
@@ -1052,14 +1071,23 @@ export async function serve(
     const scope =
       first === 'library' || first === 'materials'
         ? 'own'
-        : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins', 'skills'].includes(first ?? '')
+        : ['events', 'assets', 'thumbs', 'export', 'previews', 'film-cache', 'plugins', 'skills'].includes(first ?? '')
           ? 'view'
           : null
     if (scope && !allowed(res, principal, scope)) return
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(kernel, req, res, first, rest)
+    if (first === 'film-cache' && rest) {
+      const path = await kernel.filmPreview(rest)
+      if (!path || !(await sendPreview(req, res, path))) fail(res, 404, '预览已过期')
+      return
+    }
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')
       if (!download) return fail(res, 404, '下载已过期：重新导出')
+      if (download.account !== undefined) {
+        if (!allowed(res, principal, 'own')) return
+        if (download.account !== accountOf(principal)) return fail(res, 404, '下载已过期：重新导出')
+      }
       res.writeHead(200, {
         'content-type': download.type,
         'cache-control': 'no-store',

@@ -114,6 +114,8 @@ export interface Spender {
  * itself makes sure, so it is not weighed, and nobody is asked.
  */
 export interface SpendRequest extends Spender, StepsRun {
+  /** One preapproved take. Check the approved snapshot both before weighing it and after any budget question. */
+  only?: { job: Job; check(): void }
   /** A user restriction, not an allowance: even approval or bypass cannot lift it. */
   compute?: ComputeScope
   /**
@@ -657,6 +659,13 @@ export class SpendGate {
       const more = unheld(request) ? undefined : { whole: allowance !== undefined && !agreed, weigh }
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       const nodes = [...each.keys()]
+      if (request.kind !== 'spend' && request.only) {
+        const { job, check } = request.only
+        check()
+        if (nodes.length !== 1 || nodes[0] !== job.node || waiting.size) throw new KernelError('conflict', '生成任务已变，请先查看原任务')
+        // A person without a project budget normally starts from the current card, without a priced snapshot.
+        if (request.kind === 'generate') jobs.set(job.node, job)
+      }
       const told = <T>(of: (request: SpendRequest, node: string) => T | undefined): Record<string, T> =>
         Object.fromEntries(
           nodes.flatMap((node) => {
@@ -765,6 +774,7 @@ export class SpendGate {
       return { ...notWeighed(), own: { cost, unpriced: request.unpriced?.() ?? [] } }
     }
     const { kind, planned = [] } = request
+    request.only?.check()
     const fresh = startsOf(session, request)
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' && !draft ? fresh.map((node) => [node, session.job(node, request.account)]) : [])

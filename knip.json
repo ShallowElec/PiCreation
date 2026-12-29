@@ -24,7 +24,7 @@
     },
     "packages/kernel": {
       "entry": ["test/*.mjs", "test/fixtures/**/host.ts"],
-      "ignoreBinaries": ["colab", "ffmpeg", "ffprobe"]
+      "ignoreBinaries": ["colab", "ffmpeg", "ffprobe", "realesrgan-ncnn-vulkan"]
     },
     "plugins/*": {
       "entry": ["host/index.ts", "test/*.mjs"],

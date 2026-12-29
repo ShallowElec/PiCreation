@@ -33,6 +33,7 @@ import { ROLES } from '../shared/auth'
 import { filmId } from '../shared/film'
 import type { AgentQuestion } from '../shared/question'
 import { IMAGE, OUT, placeOf, PROMPT, readImage, type ImageParams, type Recipe } from '../shared/image'
+import { KernelError } from '../shared/rpc'
 import { defaultRig, newScene } from '../shared/scene3d'
 import { TEXT, TEXT_OUT } from '../shared/text'
 import { SpendGate } from '../spend'
@@ -184,6 +185,7 @@ async function setup(
     missing?: string
     turnCap?: Cost
     live?: Live
+    beforeSubmit?(): Promise<void>
   } = {},
 ) {
   let ids = 0
@@ -341,6 +343,7 @@ async function setup(
     progress: () => undefined,
     ...(o.account === undefined ? {} : { account: o.account }),
     ...(o.compute && { compute: o.compute }),
+    ...(o.beforeSubmit && { beforeSubmit: o.beforeSubmit }),
   }
   const call = (name: string, args: unknown = {}, turn = 't1', mode: AgentMode = 'auto', signal = caller.signal) =>
     dispatcher.call(
@@ -1596,6 +1599,29 @@ describe('generate', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     ends.resolve()
     expect((await again).text).toMatch(/^Estimate: [^\n]*0\.25[^\n]*\nr2 for p1: running/)
+  })
+
+  it('checkpoints a paid run only after approval and submits nothing if the checkpoint fails', async () => {
+    const beforeSubmit = vi.fn(async () => {
+      throw new KernelError('unavailable', '无法保存进度')
+    })
+    const { call, answer, queued } = await setup(['cloud'], { beforeSubmit })
+    const submit = () => call('generate', { items: ['p1'] })
+    expect((await submit()).text).toContain('Not done yet')
+    expect(beforeSubmit).not.toHaveBeenCalled()
+    await answer(true)
+    expect(await submit()).toMatchObject({ isError: true, text: expect.stringContaining('无法保存进度') })
+    expect(beforeSubmit).toHaveBeenCalledTimes(1)
+    expect(queued()).toEqual([])
+  })
+
+  it.each(['cloud', 'open'])('asks before a %s run with zero allowance and never submits a declined request', async (model) => {
+    const { call, answer, queued } = await setup([model], { actor: 'external:film', allowance: yuan(0) })
+    const submit = () => call('generate', { items: ['p1'] })
+    expect((await submit()).text).toContain('Not done yet')
+    expect(await answer(false)).toHaveLength(1)
+    expect((await submit()).isError).toBe(true)
+    expect(queued()).toEqual([])
   })
 
   it('in 自动, a yes to a task’s first paid run lets it spend up to the cap it named, and no other task', async () => {

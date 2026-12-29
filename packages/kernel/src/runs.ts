@@ -289,6 +289,8 @@ interface Job extends ExecutionPlan {
    * would spend their time and money on a run they may have closed the app to stop.
    */
   paused?: true
+  /** An initial submission, not a collection of an existing provider job or the rest of a partial run. */
+  initial?: boolean
   /** What the run it is the rest of had made (`Held`). */
   partial?: PartlyMade
   /** What it leaves for the person to let go, which is held in its place once it has ended (`leave`). */
@@ -343,7 +345,11 @@ interface Failure extends Omit<FailedRun, 'node'> {
  * Where one run is: waiting, held for the person (`paused`), under way, ended with an error, or over, having made what
  * it made or been cancelled.
  */
-export type RunPlace = { state: 'queued'; paused?: true } | { state: 'running' | 'over' } | { state: 'failed'; message: string }
+export type RunPlace =
+  | { state: 'queued'; paused?: true }
+  | { state: 'running' }
+  | { state: 'over'; withdrawn?: RunOrigin }
+  | { state: 'failed'; message: string }
 
 interface Running {
   job: Job
@@ -374,6 +380,8 @@ export class RunQueue {
   #listed = '[]'
   /** The newest run queued for each node, kept once it ends. */
   readonly #latest = new Map<string, number>()
+  /** Only the latest initial generation, and only when cancelled before it left the queue. */
+  readonly #withdrawn = new Map<string, RunOrigin>()
   readonly #listeners = new Set<(states: readonly RunState[]) => void>()
   #seq = 0
   /** The runs under way, in the order they started, at most each lane's `slots` of one lane that do not stand aside. */
@@ -557,7 +565,17 @@ export class RunQueue {
       this.#leave(node)
       const made = { ...(from === undefined ? {} : { from }), ...(until === undefined ? {} : { until }) }
       if (typeof planned === 'string') this.#failed.set(node, { kind, message: planned, seq, fixes: [], ...made })
-      else this.#waiting.push({ ...planned, node, kind, seq, ...(origin ? { origin } : {}), ...(compute && { compute }), ...made })
+      else
+        this.#waiting.push({
+          ...planned,
+          node,
+          kind,
+          seq,
+          initial: kind === 'generate',
+          ...(origin ? { origin } : {}),
+          ...(compute && { compute }),
+          ...made,
+        })
     }
     this.#changed()
     this.#pump()
@@ -582,7 +600,7 @@ export class RunQueue {
       reads: [],
       ...(origin ? { origin } : {}),
       ...made,
-      ...(held ? { ...held, paused: true as const } : {}),
+      ...(held ? { ...held, paused: true as const, initial: held.kind === 'generate' && !held.partial } : {}),
     })
     this.#changed()
     this.#pump()
@@ -593,7 +611,7 @@ export class RunQueue {
     const job = this.#jobOf(run)
     if (!job) return
     const { cost: _, ...same } = job
-    job.rest = { ...same, ...held, run: rest, paused: true }
+    job.rest = { ...same, ...held, run: rest, paused: true, initial: false }
   }
 
   /** While `held`, no run that waits starts: the session is closing, or goes on after all once it is not. */
@@ -720,7 +738,9 @@ export class RunQueue {
     const waiting = this.#waiting.find((j) => j.node === node && j.seq === seq)
     if (waiting) return waiting.paused ? { state: 'queued', paused: true } : { state: 'queued' }
     const failed = this.#failed.get(node)
-    return failed?.seq === seq ? { state: 'failed', message: failed.message } : { state: 'over' }
+    if (failed?.seq === seq) return { state: 'failed', message: failed.message }
+    const withdrawn = this.#latest.get(node) === seq && this.#withdrawn.get(node)
+    return withdrawn ? { state: 'over', withdrawn } : { state: 'over' }
   }
 
   /** Calls `listener` after every change to the runs, until the returned function is called. */
@@ -732,6 +752,7 @@ export class RunQueue {
   #next(node: string): number {
     const seq = ++this.#seq
     this.#latest.set(node, seq)
+    this.#withdrawn.delete(node)
     return seq
   }
 
@@ -774,7 +795,8 @@ export class RunQueue {
   cancel(node: string, reason: Error = new Error('cancelled')): void {
     const index = this.#waiting.findIndex((j) => j.node === node)
     if (index >= 0) {
-      this.#waiting.splice(index, 1)
+      const [job] = this.#waiting.splice(index, 1)
+      if (job?.initial && job.origin) this.#withdrawn.set(node, job.origin)
       this.#hooks.cancelWaiting?.(node)
       this.#hooks.cancelled?.(node)
     }

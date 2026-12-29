@@ -115,6 +115,17 @@ describe('requestFor', () => {
     expect(await after.check!({ ...queued, task: 'text-to-speech' }, {})).toMatchObject({ ok: true, cost: { amount: 3, currency: 'CNY' } })
   })
 
+  it.each([['text-to-audio', 'text-to-speech'], ['text-to-speech']])(
+    'keeps a sound prompt unspoken when a model offers %s',
+    (...capabilities) => {
+      const model: ModelChoice = { id: 'm', name: 'Sound', tiers: [], capabilities }
+      const engine = { ...catalog, ready: true, models: [model], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [] }
+      const asked = requestFor(job([], { output: 'audio', prompt: '风声', duration: 4 }), 0, engine, files, '/tmp/run')
+      expect(asked.task).toBeUndefined()
+      expect(asked.duration).toBe(4)
+    },
+  )
+
   it('gives each input picture to the backend as a file, in the place its role says', () => {
     const r = requestFor(
       job([input('init', 'a.png'), input('reference', 'b.png'), input('control', 'c.png')]),
@@ -1473,6 +1484,14 @@ describe('Backends', () => {
     it.each<[string, Input[], Pick<Recipe, 'output'>, Capability[], ModelChoice['imageInputs'], string]>([
       ['a required first frame', [], { output: 'video' }, ['image-to-video'], undefined, '请添加首帧'],
       [
+        'a reader instead of a sound model',
+        [],
+        { output: 'audio' },
+        ['text-to-speech'],
+        undefined,
+        '当前模型不支持生成音效，请重新选择模型',
+      ],
+      [
         'more reference pictures than its request accepts',
         [input('reference', 'a.png'), input('reference', 'b.png')],
         { output: 'image' },
@@ -1498,6 +1517,49 @@ describe('Backends', () => {
 
       expect(await backends.check(asked, files)).toEqual({ ok: false, reason })
       await expect(backends.runner(files).generate(asked, hooks)).rejects.toThrow(reason)
+      expect(check).not.toHaveBeenCalled()
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('does not send a sound prompt when the priced backend becomes a paid reader during approval', async () => {
+      const { backends, generate } = places({ a: ['m'], b: [] })
+      const sound = (amount: number, capability: Capability) => ({
+        ...catalogOf([]),
+        cloud: true,
+        capabilities: [capability],
+        models: [{ id: 'm', name: 'M', tiers: ['high'], prices: [{ tier: 'high', per: 'run' as const, amount, currency: 'CNY' }] }],
+      })
+      backends.catalog('a', sound(1, 'text-to-audio'))
+      const model = backends.info(OWNER).models[0]!.id
+      const asked = job([], { model, count: 1, output: 'audio', prompt: '风声' })
+      await expect(
+        backends.runner(files).generate(asked, {
+          signal: new AbortController().signal,
+          progress: () => {},
+          preview: () => {},
+          submitted: () => {},
+          made: async () => {},
+          agreed: async (_, check) => {
+            await check(asked.recipe)
+            backends.catalog('a', sound(3, 'text-to-speech'))
+          },
+        }),
+      ).rejects.toThrow('重新确认')
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('does not let one production approval fund multiple pictures', async () => {
+      const { backends, check, generate } = places({ a: ['m'], b: [] })
+      const asked = { ...job([], { count: 2 }), bound: { on: 'a', plugin: 'pa', cloud: false } }
+      await expect(
+        backends.runner(files).generate(asked, {
+          signal: new AbortController().signal,
+          progress: () => {},
+          preview: () => {},
+          submitted: () => {},
+          made: async () => {},
+        }),
+      ).rejects.toThrow('重新确认')
       expect(check).not.toHaveBeenCalled()
       expect(generate).not.toHaveBeenCalled()
     })

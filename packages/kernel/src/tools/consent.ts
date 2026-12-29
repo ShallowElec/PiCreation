@@ -206,9 +206,9 @@ export class SpendConsent {
     if (before?.same) throw this.#waiting(before, before.title, this.#p.audience, undefined)
     const { mode, acts } = this.#p
     const { sends } = authority(this.#p, mode())
-    // Made again after a yes, the call would do over what it did before this spend, and pay again for one before it. A
-    // run can be started by itself then; anything else is held until the person answers, however long.
-    const held = this.#spent || (request.kind === 'spend' && record.changes.length > 0)
+    // A production take already has its own card and one-shot approval. Replaying the tool would create another
+    // card, not finish the approved edit. Ordinary canvas runs can still be started on their own.
+    const held = this.#spent || (request.kind === 'spend' ? record.changes.length > 0 : request.only !== undefined)
     this.#spent = true
     this.over = held || record.changes.length > 0
     return {
@@ -244,7 +244,7 @@ export class SpendConsent {
     const { turn } = taskOf(caller)
     const { terms, platforms, price } = termsOf(acts, need)
     if (line !== undefined && !this.#refused(request) && questions.covers(line, { price, platforms, terms })) return undefined
-    const { signal: _signal, ...what } = request
+    const { signal, ...what } = request
     const run = what.kind === 'spend' ? undefined : what
     const call = this.#call(request)
     const { cards } = call.line
@@ -302,7 +302,7 @@ export class SpendConsent {
       },
     }
     const ruling = held
-      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, ...this.#call(request).line } }))
+      ? await this.#held(questions, () => ({ ...wanted, line: { ...wanted.line, ...this.#call(request).line } }), signal)
       : await questions.rule(wanted)
     caller.signal.throwIfAborted()
     if (ruling.is === 'free') return undefined
@@ -317,8 +317,9 @@ export class SpendConsent {
   }
 
   /** Holds the call until the person answers, and takes the question back when the call ends first. */
-  async #held(questions: Questions, asks: () => Wanted): Promise<Ruling> {
+  async #held(questions: Questions, asks: () => Wanted, stop?: AbortSignal): Promise<Ruling> {
     const { caller, record } = this.#p
+    const signal = stop ? AbortSignal.any([caller.signal, stop]) : caller.signal
     const { who, line } = asks()
     let answered: (() => void) | undefined
     try {
@@ -327,8 +328,8 @@ export class SpendConsent {
         if (ruling.is !== 'wait') return ruling
         const id = questions.waiting(who).find(({ no }) => no === ruling.no)?.id
         if (id !== undefined) answered ??= record.asked(id)
-        const stands = await questions.settled(who, ruling.no, AGES_MS, caller.signal)
-        caller.signal.throwIfAborted()
+        const stands = await questions.settled(who, ruling.no, AGES_MS, signal)
+        signal.throwIfAborted()
         if (stands === 'gone') throw new KernelError('refused', '询问已取消')
       }
     } finally {

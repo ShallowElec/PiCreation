@@ -221,7 +221,7 @@ export function partsOf(inputs: ClipInput[], range: Interval, maxFrames = Infini
 type SourceWindow = Pick<WindowedInput, 'clip' | 'pictureEnd' | 'from' | 'frames'>
 
 /** FFmpeg reverses only the final project frames in each read, never all the decoded frames in a long source. */
-function reverseFrames(clip: PlayedClip): number {
+export function reverseFrames(clip: PlayedClip): number {
   const { width = 3840, height = 2160 } = clip.source ?? {}
   return Math.max(2, Math.min(32, Math.floor((128 * 1024 ** 2) / (width * height * 2))))
 }

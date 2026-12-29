@@ -3,11 +3,15 @@ import { accountOf, actorOf } from './auth'
 import type { Presence, Principal, Scope } from './shared/auth'
 
 interface Page {
-  streams: number
-  principal: Principal
+  identity: string
   since: number
   /** What the page last reported it has selected (`Views`). */
   selected: string[]
+}
+
+interface Stream {
+  principal: Principal
+  page: Page
 }
 
 /**
@@ -15,44 +19,52 @@ interface Page {
  * calls carry. Without the stream a page hears nothing, so it could not see a question put to it.
  */
 export class Clients {
-  /**
-   * Open streams per page, with the principal whose token it opened them with: a tab may open its next stream before the
-   * server notices the last one closed.
-   */
-  readonly #pages = new Map<string, Page>()
+  /** A reconnect can overlap its previous stream. Unrelated tokens can also present the same tab id. */
+  readonly #pages = new Map<string, Stream[]>()
   readonly #left: (client: string) => void
   readonly #changed: (present: Presence[]) => void
+  readonly #principalLeft: ((client: string, principal: Principal) => void) | undefined
   /** What to do once each page has left (`whenLeft`). */
   readonly #leaving = new Map<string, (() => void)[]>()
 
   /**
-   * `left` hears a page whose last stream closed. `changed` hears who is there each time a stream opens, so the page
-   * that opened it learns too, and each time a page leaves.
+   * `left` hears when a tab id has no streams left, `principalLeft` when one principal has none there.
+   * `changed` also fires on every open so the new stream learns who is there.
    */
-  constructor(left: (client: string) => void, changed: (present: Presence[]) => void) {
+  constructor(
+    left: (client: string) => void,
+    changed: (present: Presence[]) => void,
+    principalLeft?: (client: string, principal: Principal) => void,
+  ) {
     this.#left = left
     this.#changed = changed
+    this.#principalLeft = principalLeft
   }
 
   /** Counts a stream of the page `client`, opened with `principal`'s token, as open; returns what to call when it closes. */
   connect(client: string, principal: Principal): () => void {
-    const page = this.#pages.get(client)
-    this.#pages.set(client, {
-      streams: (page?.streams ?? 0) + 1,
-      principal,
-      since: page?.since ?? Date.now(),
-      selected: page?.selected ?? [],
-    })
+    const streams = this.#pages.get(client) ?? []
+    const identity = JSON.stringify([accountOf(principal), principal.id])
+    const page = streams.find((s) => s.page.identity === identity)?.page ?? { identity, since: Date.now(), selected: [] }
+    const stream = { principal, page }
+    streams.push(stream)
+    this.#pages.set(client, streams)
     this.#changed(this.list())
-    let open = true
     return () => {
-      if (!open) return
-      open = false
-      const page = this.#pages.get(client)
-      if (page && page.streams > 1) return void this.#pages.set(client, { ...page, streams: page.streams - 1 })
-      this.#pages.delete(client)
-      this.#left(client)
+      const index = streams.indexOf(stream)
+      if (index < 0) return
+      streams.splice(index, 1)
+      if (streams.some((s) => s.page === page)) {
+        if (principal.device && !streams.some((s) => s.page === page && s.principal.device?.id === principal.device?.id))
+          this.#changed(this.list())
+        return
+      }
+      const last = !streams.length
+      if (last) this.#pages.delete(client)
+      this.#principalLeft?.(client, principal)
+      if (last) this.#left(client)
       this.#changed(this.list())
+      if (!last) return
       const waiting = this.#leaving.get(client) ?? []
       this.#leaving.delete(client)
       for (const then of waiting) then()
@@ -67,26 +79,39 @@ export class Clients {
 
   /**
    * Whether the page `client` is there; with no client, whether any page is. With `scope`, only a page that holds it
-   * counts, and with `account`, only one of that person's.
+   * counts. All supplied filters must match the same open stream.
    */
-  present(client?: string, scope?: Scope, account?: string): boolean {
-    const counts = (page: Page | undefined) =>
-      page !== undefined &&
-      (scope === undefined || (page.principal.kind !== 'agent' && page.principal.scopes.includes(scope))) &&
-      (account === undefined || accountOf(page.principal) === account)
-    return client === undefined ? [...this.#pages.values()].some(counts) : counts(this.#pages.get(client))
+  present(client?: string, scope?: Scope, account?: string, principalId?: string): boolean {
+    const counts = ({ principal }: Stream) =>
+      (principalId === undefined || principal.id === principalId) &&
+      (scope === undefined || (principal.kind !== 'agent' && principal.scopes.includes(scope))) &&
+      (account === undefined || accountOf(principal) === account)
+    if (client !== undefined) return this.#pages.get(client)?.some(counts) ?? false
+    for (const streams of this.#pages.values()) if (streams.some(counts)) return true
+    return false
+  }
+
+  /** A view report carries only a tab id, so it cannot choose between different principals. */
+  unambiguous(client: string): boolean {
+    const streams = this.#pages.get(client)
+    return streams !== undefined && streams.every((stream) => stream.page === streams[0]?.page)
+  }
+
+  *#streams(): Iterable<Stream> {
+    for (const streams of this.#pages.values()) yield* streams
   }
 
   /** The principal of a page there whose steps are `actor`'s (`actorOf`); undefined when no such page is there. */
   principalOf(actor: Actor): Principal | undefined {
-    for (const { principal } of this.#pages.values()) if (actorOf(principal) === actor) return principal
+    for (const { principal } of this.#streams()) if (actorOf(principal) === actor) return principal
     return undefined
   }
 
   /** Keeps `selected` as what the page `client` has selected; who is there changes only when it differs from before. */
   select(client: string, selected: string[]): void {
-    const page = this.#pages.get(client)
-    if (!page || (page.selected.length === selected.length && page.selected.every((id, i) => id === selected[i]))) return
+    const page = this.#pages.get(client)?.[0]?.page
+    if (!page || !this.unambiguous(client)) return
+    if (page.selected.length === selected.length && page.selected.every((id, i) => id === selected[i])) return
     page.selected = selected
     this.#changed(this.list())
   }
@@ -94,8 +119,9 @@ export class Clients {
   /** Who has a page open, each once with every device and selection of theirs, in the order they came. */
   list(): Presence[] {
     const people = new Map<string, Presence>()
-    for (const { principal, since, selected } of this.#pages.values()) {
-      const known = people.get(principal.id) ?? {
+    for (const { principal, page } of this.#streams()) {
+      const { identity, since, selected } = page
+      const known = people.get(identity) ?? {
         principalId: principal.id,
         name: principal.name,
         kind: principal.kind,
@@ -108,7 +134,7 @@ export class Clients {
       if (device && !known.devices.some((d) => d.id === device.id)) known.devices.push(device)
       known.selected = [...new Set([...known.selected, ...selected])]
       known.since = Math.min(known.since, since)
-      people.set(principal.id, known)
+      people.set(identity, known)
     }
     return [...people.values()].sort((a, b) => a.since - b.since)
   }

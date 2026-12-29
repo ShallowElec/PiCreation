@@ -19,6 +19,7 @@ import type { Session } from '../session'
 import { askerOf, cardState, modesThat, taskOf, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
+import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { BackendInfo } from '../shared/api'
 import type { Principal, Scope as TokenScope } from '../shared/auth'
 import type { ActionAnswer, ActionCall } from './general'
@@ -88,6 +89,8 @@ export interface DispatcherOptions {
   /** The grants the session's bus checks. */
   grants: Grants
   spend: Pick<SpendGate, 'run' | 'quote'>
+  /** Explicit disclosures are never approved by an agent mode or a plan. */
+  ask?(request: AskRequest, signal: AbortSignal): Promise<AskAnswer>
   /** What the person `account` lets one turn of an agent spend, which a yes to a task's first spend offers at least. */
   turnCap(account: string): Cost
   /** `ToolContext.missing`. */
@@ -114,6 +117,13 @@ const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: '
 
 const TASK_OVER = 'This task is finished already, and the person was told so. Start another for what comes next.'
 const REPEATED = '已收到相同请求，未再次执行'
+
+const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
+  decline: 'The person declined. Do not try again unless they ask for it.',
+  cancel: 'The question was cancelled.',
+  timeout: 'Nobody answered in time.',
+  unavailable: 'No page is open to ask the person.',
+}
 
 /** Whether the action by this id changes something that is not of the project, as the plugins installed. */
 function actsOutside(id: string): boolean {
@@ -348,6 +358,8 @@ export class Dispatcher {
       const { message, detail } = told(error, this.#options.served, scope.admin)
       const text = [message === UNKNOWN && detail ? [] : message, detail ?? []].flat().join(': ')
       if (error instanceof KernelError) return { text, isError: true }
+      if (caller.signal.aborted && caller.signal.reason === error)
+        return { text: 'Cancelled. Check what changed before continuing.', isError: true }
       this.#options.error(`tool ${name} failed: ${messageOf(error)}`)
       return { text: `${name} failed: ${text}`, isError: true }
     }
@@ -553,6 +565,18 @@ export class Dispatcher {
       spend: (request) => {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
         const signal = workUnderWay.getStore()?.signal ?? caller.signal
+        const reserve = beforeSpend(ctx)
+        const checkpoint = caller.beforeSubmit
+        const before = checkpoint
+          ? async () => {
+              const commit = await reserve?.()
+              await checkpoint()
+              return () => {
+                signal.throwIfAborted()
+                commit?.()
+              }
+            }
+          : reserve
         return this.#options.spend.run(
           {
             ...request,
@@ -563,7 +587,7 @@ export class Dispatcher {
             call: record.id,
             ...(caller.client ? { client: caller.client } : {}),
             signal: request.signal ? AbortSignal.any([signal, request.signal]) : signal,
-            consent: Object.assign(consent.of(request), { beforeSpend: beforeSpend(ctx) }),
+            consent: Object.assign(consent.of(request), { beforeSpend: before }),
           },
           consent.allowance,
         )
@@ -683,6 +707,31 @@ export class Dispatcher {
       audience: scope.audience,
       turnCap: () => this.#options.turnCap(caller.account ?? OWNER),
     })
+    const confirmation = def.confirm?.(args, ctx)
+    if (confirmation) {
+      if (!this.#options.ask) throw new KernelError('unavailable', '现在无法询问用户')
+      const answer = await this.#options.ask(
+        {
+          ...confirmation,
+          origin: origin(caller.actor, targets[0]),
+          ...(caller.client !== undefined && { client: caller.client }),
+          ...accountOf(caller),
+          ...(def.admin && { scope: 'admin' as const }),
+        },
+        caller.signal,
+      )
+      caller.signal.throwIfAborted()
+      if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
+      if (session !== this.#openSession() || !ctx.stands()) throw new KernelError('conflict', '项目或权限已更改，请重新确认')
+      record.agreed = true
+    }
+    if (caller.beforeTool) {
+      const rev = session.bus.rev
+      await caller.beforeTool(def, args)
+      caller.signal.throwIfAborted()
+      if (session !== this.#openSession() || rev !== session.bus.rev)
+        throw new KernelError('conflict', '保存进度时项目已更改，请重新读取后再操作')
+    }
     approved = true
     const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
     const before = session.bus.document
@@ -715,6 +764,7 @@ export class Dispatcher {
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
     // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
     const changes = caller.turn === undefined ? [] : session.bus.turnChanges(caller.turn).slice(written)
+    if (changes.length) caller.committed?.()
     if (action && changes.length) action.wroteDocument = true
     const changed = cardsOf(changes)
     const named = changed.length || def.effect === 'read' ? changed : targets

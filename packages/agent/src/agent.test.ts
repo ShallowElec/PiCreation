@@ -11,6 +11,7 @@ const tools = [
   { name: 'find', label: '查找图片', description: 'Find pictures', parameters: { type: 'object', properties: {} } },
   { name: 'arrange', label: '排列', description: 'Arrange pictures', parameters: { type: 'object', properties: {} } },
   { name: 'run', label: '生成图片', description: 'Pay to generate a picture', parameters: { type: 'object', properties: {} } },
+  { name: 'audit_cut', label: '验片', description: 'Inspect an export', parameters: { type: 'object', properties: {} } },
 ]
 
 const turn = (n: number, over: Partial<TurnOptions> = {}): TurnOptions => ({
@@ -27,7 +28,13 @@ function setup(
   responses: FauxResponseStep[],
   o: { call?: ToolHost['call']; billing?: LoginProvider['billing']; cost?: number; onUsage?: () => void } = {},
 ) {
-  const faux = fauxProvider({ models: [{ id: 'faux-opus', reasoning: true }] })
+  const faux = fauxProvider({
+    models: [
+      { id: 'faux-opus', reasoning: true },
+      { id: 'other', reasoning: true },
+    ],
+  })
+  const recipients: string[] = []
   const pi = createModels()
   pi.setProvider(faux.provider)
   faux.setResponses(responses)
@@ -35,9 +42,10 @@ function setup(
   const events: AgentRunEvent[] = []
   const usage: unknown[] = []
   const models: Pick<AgentModels, 'resolve' | 'billing' | 'stream'> = {
-    resolve: async () => faux.getModel(),
+    resolve: async (_, id) => (id ? faux.getModel(id)! : faux.getModel()),
     billing: async () => o.billing ?? 'metered',
     stream: (model, context, options) => {
+      recipients.push(model.id)
       const stream = pi.streamSimple(model, context, options)
       if (o.cost === undefined) return stream
       // The faux provider reports no cost; this stands in for a provider that does.
@@ -66,7 +74,7 @@ function setup(
       o.onUsage?.()
     },
   })
-  return { agent, faux, calls, events, usage }
+  return { agent, faux, calls, events, usage, recipients }
 }
 
 /** Records each request's messages and answers with `reply`. */
@@ -266,6 +274,37 @@ describe('BuiltInAgent', () => {
     expect(faux.state.callCount).toBe(1)
     expect(events.map((event) => event.type)).toEqual(['started', 'aborted'])
   })
+
+  it.each(['stop', 'aborted', 'error'] as const)(
+    'retains review text but never sends approved frames to the next model after %s',
+    async (end) => {
+      const requests: Message[][] = []
+      const finding = text('第 6 秒有黑边')
+      const frame = { type: 'image' as const, mimeType: 'image/png', data: 'cHJpdmF0ZQ==' }
+      const { agent, recipients } = setup(
+        [
+          fauxAssistantMessage(fauxToolCall('audit_cut', {}), { stopReason: 'toolUse' }),
+          ({ messages }) => {
+            requests.push(structuredClone(messages))
+            if (end === 'aborted') agent.abort()
+            return fauxAssistantMessage('验片', { stopReason: end, ...(end === 'error' && { errorMessage: 'offline' }) })
+          },
+          recording(requests),
+        ],
+        { call: async () => ({ content: [finding, frame] }) },
+      )
+
+      const result = await agent.prompt('确认查看成片', turn(1))
+      expect(result.aborted).toBe(end === 'aborted')
+      expect(result.error !== undefined).toBe(end === 'error')
+      await agent.prompt('回顾刚才的文字结论', turn(2, { model: 'other' }))
+
+      expect(recipients).toEqual(['faux-opus', 'faux-opus', 'other'])
+      expect(requests[0]?.at(-1)).toMatchObject({ role: 'toolResult', content: [finding, frame] })
+      expect(requests[1]?.find((m) => m.role === 'toolResult')).toMatchObject({ content: [finding] })
+      expect(JSON.stringify(requests[1])).not.toContain(frame.data)
+    },
+  )
 
   it('reports a failed model request as the error of the turn', async () => {
     const { agent, events } = setup([fauxAssistantMessage([fauxText('')], { stopReason: 'error', errorMessage: 'overloaded' })])

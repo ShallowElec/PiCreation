@@ -15,6 +15,7 @@ import { codec } from './codec'
 import { EditSteps } from './editSteps'
 import { embeddedPrompt } from './embedded'
 import { ownFfmpeg } from './film/ffmpeg'
+import { previewPath } from './film/previewCache'
 import { runFailure } from './gpu/fixes'
 import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
@@ -58,6 +59,9 @@ import { backendsRoutes } from './routes/backends'
 import { bundleRoutes, unpackProject, uploadProject } from './routes/bundle'
 import { colabRoutes } from './routes/colab'
 import { filmRoutes } from './routes/film'
+import { workprintRoutes } from './routes/workprint'
+import { productionRoutes } from './routes/production'
+import { studioBatchRoutes } from './routes/studioBatch'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads } from './routes/delivery'
 import { documentRoutes } from './routes/document'
@@ -505,7 +509,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     activity: (entry, account) => session?.viewOf(entry, account) ?? entry,
   })
   const views = new Views({
-    present: (client, account, scope) => clients.present(client, scope, account),
+    present: (client, account, scope) => clients.unambiguous(client) && clients.present(client, scope, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -593,6 +597,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     session: current,
     grants,
     spend,
+    ask: (request, signal) => asks.ask(request, signal),
     turnCap: (account) => preferences(account).agent.turnCap,
     served: options.principalHeader !== undefined,
     missing: async (id) => {
@@ -919,6 +924,9 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   const { routes: filmHandlers, render } = filmRoutes(parts, processes)
   registerComputeTools(tools, parts, (wake) => common.on('backend', wake))
   registerFilmTools(tools, { views, newId: randomUUID, now: Date.now, catalog, newRecipe, keptSource, routes: filmHandlers, render })
+  const workprints = workprintRoutes(parts, processes, prepared)
+  const production = productionRoutes(parts, processes, prepared)
+  const batch = studioBatchRoutes(parts, processes)
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
   for (const tool of siteTools({
@@ -958,6 +966,9 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     ...bundleRoutes(parts, prepared),
     ...colab.handlers,
     ...filmHandlers,
+    ...workprints,
+    ...production.routes,
+    ...batch,
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
@@ -1066,6 +1077,12 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     loadPerson: (account) => persons.load(account),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
+    async filmPreview(id) {
+      const opened = session
+      if (!opened) return null
+      const path = await previewPath(join(dataDir, 'film-cache'), opened.project.dir, id)
+      return session === opened ? path : null
+    },
     preview: (node) => session?.runs.preview(node) ?? null,
     pluginFile: (id, path) => plugins.pluginFile(id, path),
     pluginIcon: (id, path) => plugins.pluginIcon(id, path),

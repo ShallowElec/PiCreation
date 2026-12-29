@@ -380,7 +380,7 @@ const onServer = async () => (await api.session()).server !== undefined
  * cut a long one off, the page asks the gateway which parts it keeps and goes on from the first it lacks, until
  * `PART_TRIES` requests failed in a row.
  */
-async function inParts(path: string, body: Blob): Promise<Response> {
+async function inParts(path: string, body: Blob, signal: AbortSignal | null): Promise<Response> {
   const id = randomId()
   const count = Math.ceil(body.size / UPLOAD_PART)
   const to = encodeURIComponent(new URL(path, document.baseURI).pathname)
@@ -389,6 +389,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
       method: 'PUT',
       headers: { [CLIENT_HEADER]: client },
       body: body.slice(n * UPLOAD_PART, (n + 1) * UPLOAD_PART),
+      signal,
     })
   let n = 0
   let failed = 0
@@ -397,7 +398,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
   while (lost || n < count - 1) {
     try {
       if (lost) {
-        const res = await fromGateway(`../../uploads/${id}`)
+        const res = await fromGateway(`../../uploads/${id}`, { signal })
         if (!res.ok) return res
         const kept = new Set((await res.json()) as number[])
         n = 0
@@ -410,7 +411,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
       n += 1
       failed = 0
     } catch (error) {
-      if (++failed >= PART_TRIES) throw error
+      if (signal?.aborted || ++failed >= PART_TRIES) throw error
       lost = true
     }
   }
@@ -430,8 +431,11 @@ async function upload(
 ): Promise<unknown> {
   refuseStill()
   if (gone) await there()
+  over?.throwIfAborted()
   const res =
-    body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body, signal: over })
+    body.size > UPLOAD_PART && (await onServer())
+      ? await inParts(path, body, over)
+      : await fetch(path, { method: 'POST', body, signal: over })
   return answer(res)
 }
 
@@ -452,12 +456,17 @@ async function storePicture(bytes: Uint8Array, over: AbortSignal): Promise<strin
   }
 }
 
-type RendererApi = Api & { importMedia(file: Blob): Promise<string>; storePicture: typeof storePicture }
+type RendererApi = Omit<Api, 'importImage'> & {
+  importImage(bytes: Uint8Array, signal?: AbortSignal): Promise<string>
+  importMedia(file: Blob, signal?: AbortSignal): Promise<string>
+  storePicture: typeof storePicture
+}
 
 export const api: RendererApi = {
   ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<RendererApi, 'importImage' | 'importMedia' | 'on'>),
-  importImage: async (bytes) => ((await upload('assets', new Blob([bytes as Uint8Array<ArrayBuffer>]))) as { id: string }).id,
-  importMedia: async (file) => ((await upload('media', file)) as { id: string }).id,
+  importImage: async (bytes, signal) =>
+    ((await upload('assets', new Blob([bytes as Uint8Array<ArrayBuffer>]), signal)) as { id: string }).id,
+  importMedia: async (file, signal) => ((await upload('media', file, signal)) as { id: string }).id,
   storePicture,
   on(channel, listener) {
     const set = listeners.get(channel) ?? new Set()
