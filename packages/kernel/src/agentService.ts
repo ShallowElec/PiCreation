@@ -817,7 +817,7 @@ export class AgentService {
       owner.edits.page !== keyOf(caller)
     )
       throw new KernelError('not-found', '这个页面没有这一轮的剪辑记录')
-    return { session, running, edits: owner.edits }
+    return { session, running, edits: owner.edits, undone: 'undone' in owner && owner.undone }
   }
 
   cutDesk(documentId: string, turn: string, caller: CallContext = {}): CutDesk {
@@ -829,7 +829,8 @@ export class AgentService {
   }
 
   async cutDecide(action: DeskAction, caller: CallContext = {}): Promise<DeskResult> {
-    const { session, running, edits } = this.#desk(action.documentId, action.turn, caller)
+    const { session, running, edits, undone } = this.#desk(action.documentId, action.turn, caller)
+    if (undone) throw new KernelError('conflict', '这一轮已撤销')
     if (running?.stop.signal.aborted || running?.ended || (!running && action.instruction))
       throw new KernelError('conflict', '这一轮已结束，补充内容未发送')
     if (session.bus.rev !== action.rev) throw new KernelError('conflict', '项目已变更，请刷新后再试')
@@ -1774,7 +1775,21 @@ export class AgentService {
       if (this.#o.open() !== session || session.closed) return
       for (const task of this.#films.get(session)?.values() ?? []) if (task) return this.#changed()
     }
-    session.activity?.listen((entry) => {
+    const activity = session.activity
+    activity?.listen((entry) => {
+      if (entry?.kind === 'undo' || entry?.kind === 'redo') {
+        // History has moved, but the calls' own amendments come later. A single call can be undone before the rest of its turn.
+        const receipt = this.#ended.get(session)?.find((r) => r.wrote && entry.of?.some((id) => activity.get(id)?.turn === r.turn))
+        if (!receipt) return
+        if (entry.kind === 'undo') {
+          if (session.bus.stepsOf(receipt.turn).length) return
+          receipt.undone = true
+        } else {
+          if (!receipt.undone) return
+          delete receipt.undone
+        }
+        return this.#changed()
+      }
       if (!entry?.turn || !entry.account) return
       const running = this.#turns.get(entry.turn)
       if (running && entry.kind === 'tool' && entry.tool) {

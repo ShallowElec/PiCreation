@@ -120,6 +120,7 @@ export function useFollowEdits(store: Store): void {
         if (!showing && !queue.length) return
         // A precise tool visit, not the generic cut record written by the same call, owns the playhead.
         const owner = running ?? state.agent?.receipts.find((r) => r.turn === turn && r.client === client)
+        if (owner && 'undone' in owner && owner.undone) return interrupt()
         const step = followStep(owner, deskFor(store, owner))
         if (owner?.desk?.pending || (step && (queue[0]?.rev ?? 0) <= step.rev)) return interrupt()
       }

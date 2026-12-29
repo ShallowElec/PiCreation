@@ -631,6 +631,7 @@ async function filmTurn(steps: FauxResponseStep[], review = true) {
     page,
     turn,
     bus,
+    session,
     documentId,
     release,
     desk,
@@ -735,6 +736,24 @@ describe('the calling page’s cut decisions', () => {
     t.agent.reset(t.page)
     expect(() => t.desk()).toThrow('这个页面')
     expect((await t.receipt(t.turn)).desk).toBeUndefined()
+  })
+
+  it('withdraws cut decisions only while the entire turn is undone, without rewriting its receipt', async () => {
+    const t = await filmTurn([calls(['edit_lines', revise], ['add_note', { name: '灯塔' }]), fauxAssistantMessage('完成')], false)
+    const before = await t.receipt(t.turn)
+    const desk = t.desk()
+    const me = { actor: 'user' as const }
+    expect(undoTask(t.session, me, { task: t.turn, cards: ['node-1'] })).toMatchObject({ ok: true })
+    expect((await t.receipt(t.turn)).undone).toBeUndefined()
+    expect(undoTask(t.session, me, { task: t.turn })).toMatchObject({ ok: true })
+    expect(await t.receipt(t.turn)).toMatchObject({ undone: true, wrote: true, step: before.step, counts: before.counts })
+    await expect(t.decide(t.choose(desk, [group(desk, 0)]))).rejects.toThrow('这一轮已撤销')
+    expect(t.bus.undo(me)).toMatchObject({ ok: true, result: { restored: true } })
+    expect((await t.receipt(t.turn)).undone).toBeUndefined()
+    expect(t.words()).toEqual(['新甲', '新乙', '丙'])
+    expect(t.bus.redo(me)).toMatchObject({ ok: true })
+    t.save({ ...t.current(), name: '手改的片名' })
+    expect((await t.receipt(t.turn)).undone).toBe(true)
   })
 
   it('withdraws a pending edit when the person limits the rest of the turn to inspection', async () => {
@@ -1480,6 +1499,25 @@ describe('AgentService', () => {
     expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, 'Agent：在画布上加两张便签，一张灯塔一张海，然后'])
     undoTask(session, { actor: 'user' }, { task: turn })
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('does not call a later turn undone when its history went with a card removed by an earlier turn’s undo', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([
+        calls(['add_note', { name: '灯塔' }]),
+        fauxAssistantMessage('加好了'),
+        calls(['rename', { id: 'node-1', name: '码头' }]),
+        fauxAssistantMessage('改好了'),
+      ]),
+    })
+    const first = await agent.prompt('加便签')
+    await receipt(first.turn)
+    const next = await agent.prompt('改名')
+    expect((await receipt(next.turn)).wrote).toBe(true)
+    const edited = { choice: 'replace' as const, rev: session.bus.rev }
+    expect(undoTask(session, { actor: 'user' }, { task: first.turn, edited })).toMatchObject({ ok: true })
+    expect(session.bus.document.nodes['node-1']).toBeUndefined()
+    expect((await receipt(next.turn)).undone).toBeUndefined()
   })
 
   it('counts on the receipt the nodes a turn added and changed, and the pictures its runs made, a free one included', async () => {

@@ -585,6 +585,37 @@ it('takes an ambiguous correction to the linked group rather than a more recent 
   expect(decide).not.toHaveBeenCalled()
 })
 
+it('hides an undone turn’s edit and continuation without offering an older correction, and restores them on redo', async () => {
+  const { store, shown } = await changes([visit], ['c0'], true)
+  const agent = store.state.agent!
+  const last = { ...agent.receipts[0]!, outcome: 'partial' as const, wrote: true, message: '第三镜还没配音' }
+  const older = { ...last, turn: 'older' }
+  const show = (receipt: Receipt) => shown.settle(() => store.set({ agent: { ...agent, receipts: [receipt, older] } }))
+  const controls = [step.label, '继续处理', '查看剪辑改动']
+  await show(last)
+  await shown.type(FIELD, words)
+  for (const label of controls) expect(shown.said()).toContain(label)
+  await show({ ...last, undone: true })
+  for (const label of controls) expect(shown.said()).not.toContain(label)
+  expect(shown.text()).toContain(last.message)
+  expect(shown.text()).toContain('当前没有可恢复的剪辑改动')
+  await show(last)
+  for (const label of controls) expect(shown.said()).toContain(label)
+  expect(shown.text()).toContain('仅恢复「渡轮」')
+})
+
+it('ignores a late visit from an undone receipt but follows the next edit', async () => {
+  const edit = { ...step, workspace: 'edit' as const, reason: visit.reason }
+  const { store, shown } = line({ step: edit, wrote: true, undone: true })
+  Object.assign(document, { hasFocus: () => true })
+  vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
+  store.set({ workspace: 'board' })
+  shown.show(<Watching store={store} />)
+  expect(store.state.workspace).toBe('board')
+  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [{ ...turn, turn: 'next', step: edit }] } }))
+  expect(store.state.workspace).toBe('edit')
+})
+
 it('does not act on an outdated receipt while a newer correction is being read', async () => {
   const { store, shown, prompt, decide } = await changes([visit], ['c0'], true)
   const refresh = Promise.withResolvers<CutDesk>()
