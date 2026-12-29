@@ -4,6 +4,7 @@ import { equal } from '@picreation/core'
 import { loadSharp } from '../loadSharp'
 import { editCut } from '../shared/editCut'
 import { workingPictureProblem } from '../shared/enhance'
+import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { playedCut, trimsOf, type Cut, type FilmClip, type FilmSource, type PlayedClip } from '../shared/timeline'
 import { inputOf, reverseFrames, videoFrames } from './composite'
@@ -190,7 +191,7 @@ function withVideo(cut: Cut, id: string, source: FilmSource, slow: number): Cut 
   try {
     return replace(editCut(normalized, { type: 'setSpeed', clip: id, speed: 1 / slow }))
   } catch (error) {
-    if (error instanceof Error && error.constructor === Error) throw new KernelError('refused', error.message)
+    if (error instanceof Error && error.constructor === Error) throw because('无法调整片段速度', error, 'refused')
     throw error
   }
 }

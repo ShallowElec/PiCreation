@@ -2,6 +2,7 @@ import { checkCreation } from '../shared/applyCreation'
 import type { CreateOp, Creation, MediaEntry } from '../shared/filmCreation'
 import { storyCut } from '../shared/creationStory'
 import { localizeCut } from '../shared/creationVoice'
+import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { filmLength, playedCut } from '../shared/timeline'
 import { editTranscript } from '../shared/transcriptEdit'
@@ -21,7 +22,7 @@ function edit<T>(work: () => T): T {
   try {
     return work()
   } catch (error) {
-    if (error instanceof Error && error.constructor === Error && !('code' in error)) throw new KernelError('invalid', error.message)
+    if (error instanceof Error && error.constructor === Error && !('code' in error)) throw because('无法完成剪辑', error, 'invalid')
     throw error
   }
 }

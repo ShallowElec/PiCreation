@@ -20,6 +20,7 @@ import { cleanName } from '../shared/delivery'
 import { readFilm } from '../shared/film'
 import { money, pastBudget, sumCosts } from '../shared/image'
 import { productionNeedsRun, type ProductionPlan, type ProductionResult } from '../shared/production'
+import { because } from '../shared/reason'
 import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
 import { filmLength, playedCut } from '../shared/timeline'
 import type { ToolContext } from '../tools/registry'
@@ -267,7 +268,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           applyProduction(input.film, episode, cut, result, input.doc, input.offering, input.newId, Date.now())
         } catch (error) {
           if (!(error instanceof Error)) throw error
-          throw new KernelError('invalid', error.message)
+          throw because('无法应用制作结果', error, 'invalid')
         }
         if (target.revision() !== request.rev) result.basedOn = target.revision()
         return result

@@ -88,7 +88,8 @@ async function corrected(input: ProductionInput, work: Work, op: Extract<Enhance
       break
     }
     case 'denoise':
-      filter = `hqdn3d=${strength}:${strength * 0.75}:${strength * 1.5}:${strength * 1.125}`
+      // The bundled LGPL build lacks hqdn3d. Include adjacent frames for temporal as well as spatial denoising.
+      filter = `fftdnoiz=sigma=${strength}:prev=1:next=1`
       break
     case 'sharpen':
       filter = `unsharp=5:5:${strength / 4}:5:5:0`

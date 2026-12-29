@@ -7,6 +7,7 @@ import { finishEdit, nextTimelineId } from '../shared/editCut'
 import { balanceAudio, selectionOf } from '../shared/montage'
 import { sliceKeys, type Keyframe } from '../shared/motion'
 import type { ProductionResult } from '../shared/production'
+import { saying } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import {
   audible,
@@ -468,7 +469,7 @@ export async function directionPlan(input: ProductionInput, op: DirectionPlanOp)
   } catch (error) {
     if (!(error instanceof Blocked)) throw error
     const clip = error.at ?? before.clips.find((c) => !op.range || c.start >= op.range.start)
-    const label = `未改动剪辑 · ${error.message}`
+    const label = saying('未改动剪辑', error)
     return { notices: [label], points: clip ? [{ item: clip.id, frame: clip.start, end: endOf(clip), label }] : [] }
   }
 }

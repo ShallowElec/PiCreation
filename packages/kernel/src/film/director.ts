@@ -9,6 +9,7 @@ import type { Entity, Episode } from '../shared/film'
 import type { Finding } from '../shared/finish'
 import { identity, setKey, type Keyframe } from '../shared/motion'
 import type { ProductionResult } from '../shared/production'
+import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { namesOf, says } from '../shared/shotWords'
 import { speakersIn } from '../shared/shotTable'
@@ -497,7 +498,7 @@ async function insertShots(input: ProductionInput, cut: Cut, byClip: Map<string,
   try {
     return storyCut(cut, input.episode, media, { type: 'broll', placements }, input.newId)
   } catch (error) {
-    if (error instanceof Error && error.constructor === Error) throw new KernelError('invalid', error.message)
+    if (error instanceof Error && error.constructor === Error) throw because('无法添加插镜', error, 'invalid')
     throw error
   }
 }

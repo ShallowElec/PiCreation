@@ -38,7 +38,7 @@ import {
   type Session,
   type Update,
 } from './shared/api'
-import { filmId } from './shared/film'
+import { activeCut, filmId, readFilm } from './shared/film'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
@@ -1365,8 +1365,14 @@ describe('a gateway naming the person a request is for', () => {
   })
 
   const outside = join(tmpdir(), 'elsewhere')
+  // Both deliveries check the saved cut and revision before the destination.
+  async function filmDelivery(request: object) {
+    const { documentId, document, rev } = await kernel.session()
+    const episode = readFilm(document.nodes).film.episodes[0]!
+    return [{ documentId, episodeId: episode.id, cut: activeCut(episode), rev, ...request, folder: outside }, 'job']
+  }
   /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
-  const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
+  const PATH_CALLS: [string, keyof typeof CALLS, unknown[] | (() => Promise<unknown[]>)][] = [
     ['addMaterials', 'addMaterials', [[{ upload: '00000000-0000-4000-8000-000000000000' }, { path: join(outside, 'x.png') }]]],
     [
       'exportPictures',
@@ -1387,6 +1393,7 @@ describe('a gateway naming the person a request is for', () => {
     ],
     ['exportProject to a folder', 'exportProject', [{ folder: outside }]],
     ['exportProject of a project', 'exportProject', [{ dir: outside }]],
+    ['handoffFilm', 'handoffFilm', () => filmDelivery({ options: { otio: true } })],
     ['importModels', 'importModels', [[outside]]],
     ['importProject', 'importProject', [{ path: join(outside, 'x.picreation') }]],
     ['installPlugin', 'installPlugin', [outside]],
@@ -1394,6 +1401,7 @@ describe('a gateway naming the person a request is for', () => {
     ['listFolder', 'listFolder', [outside]],
     ['moveModels', 'moveModels', [['m'], outside]],
     ['moveProjects', 'moveProjects', [outside]],
+    ['produceFilm', 'produceFilm', () => filmDelivery({ operation: { type: 'frameFiles', action: 'export', format: 'png' } })],
     ['relocateMaterials', 'relocateMaterials', ['00000000-0000-4000-8000-000000000000', outside]],
     ['relocateProjects', 'relocateProjects', [[outside], outside]],
     ['projectsIn', 'projectsIn', [outside]],
@@ -1414,7 +1422,8 @@ describe('a gateway naming the person a request is for', () => {
   /** Calls that take a path only to drop it from a list, touching no file. */
   const LIST_ONLY: (keyof typeof CALLS)[] = ['forgetModels', 'forgetProject']
 
-  it.each(PATH_CALLS)('keeps the person to their own folder in %s', async (_, name, args) => {
+  it.each(PATH_CALLS)('keeps the person to their own folder in %s', async (_, name, input) => {
+    const args = typeof input === 'function' ? await input() : input
     const { status, body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), name, ...args)
     expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
   })

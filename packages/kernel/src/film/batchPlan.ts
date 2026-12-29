@@ -8,6 +8,7 @@ import { checkCreation } from '../shared/applyCreation'
 import { readFilm, replaceEpisode, type Episode, type Film } from '../shared/film'
 import { boardOf, followCut, takeShots } from '../shared/followCut'
 import { sumCosts, type Offering } from '../shared/image'
+import { inWords } from '../shared/reason'
 import { repairSchedule } from '../shared/repairLoop'
 import { KernelError, type CallContext } from '../shared/rpc'
 import { withNamesFound } from '../shared/shotNames'
@@ -187,7 +188,7 @@ export async function planBatch(
             quote.cost,
           )
         } catch (error) {
-          const reason = error instanceof KernelError ? error.message : '无法核实生成器或报价'
+          const reason = inWords(error) ?? '无法核实生成器或报价，请检查生成器设置后重试'
           add('generate', `${what} · ${reason}`, { shot: shot.id })
           plan.blockers.push(`${prefix}${what}：${reason}`)
         }

@@ -490,8 +490,7 @@ const MARK_SECONDS = 3
 const associated = 'format=gbrap,premultiply=inplace=1'
 const straight = 'format=gbrap,unpremultiply=inplace=1,format=yuva420p'
 
-// libass draws onto black, storing coverage in alpha but without declaring the result premultiplied.
-// Recover the ink once, before blending it over any (possibly translucent) footage.
+// Recover straight ink from the premultiplied colours on black before blending over translucent footage.
 const ink = ['r', 'g', 'b'].map((c) => `${c}='min(255,${c}(X,Y)*255/max(1,alpha(X,Y)))'`).join(':')
 
 export function pictureOf(
@@ -595,25 +594,30 @@ export function pictureOf(
     if (input.lane) label = over(graph, cut, input, i, sources[i]!, label, Math.max(0, input.clip.start - part.start))
   }
   label = adjust(graph, cut, part, label, format)
-  let text = label
-  if (transparent && burn.length) {
-    graph.push(`color=black@0:s=${width}x${height}:r=${fps},format=gbrap,trim=end_frame=${frames}[paper]`)
-    text = 'paper'
-  }
-  for (const [i, { file, style }] of burn.entries()) {
-    // ASS times are centiseconds. Giving it one tick per frame keeps even a one-frame title exact at 120 fps.
-    const clock = style ? fps : 100
-    const draw = `subtitles=filename=${file}${style ? `:force_style='${style}'` : ''}${transparent ? ':alpha=1' : ''}`
-    graph.push(`[${text}]settb=1/${clock},setpts=N+${offset},${draw},settb=1/${fps},setpts=N[text${i}]`)
-    text = `text${i}`
-  }
-  if (transparent && burn.length) {
-    graph.push(
-      `[${text}]geq=${ink}:a='alpha(X,Y)':i=nearest,scale=iw:ih:out_color_matrix=bt709:in_range=full:out_range=tv,format=yuva420p[ink]`,
-      `[${label}][ink]overlay=alpha=straight:shortest=1[lettered]`,
-    )
+  if (burn.length) {
+    const draw = burn
+      .map(({ file, style }) => {
+        // ASS times are centiseconds. Giving it one tick per frame keeps even a one-frame title exact at 120 fps.
+        const clock = style ? fps : 100
+        const subtitles = `subtitles=filename=${file}${style ? `:force_style='${style}'` : ''}`
+        return `settb=1/${clock},setpts=N+${offset},${subtitles},settb=1/${fps},setpts=N`
+      })
+      .join(',')
+    if (transparent) {
+      // subtitles=alpha=1 can apply opacity twice. On white vs black, any one channel differs by
+      // the uncovered fraction of the background, even under overlapping coloured glyphs.
+      const paper = (color: string) => `color=${color}:s=${width}x${height}:r=${fps},format=gbrp,trim=end_frame=${frames},${draw}`
+      graph.push(
+        `${paper('black')},split[inkRgb][inkBlack]`,
+        '[inkBlack]extractplanes=r[inkDark]',
+        `${paper('white')},extractplanes=r[inkLight]`,
+        '[inkLight][inkDark]blend=all_mode=difference,negate[inkAlpha]',
+        `[inkRgb][inkAlpha]alphamerge,geq=${ink}:a='alpha(X,Y)':i=nearest,scale=iw:ih:out_color_matrix=bt709:in_range=full:out_range=tv,format=yuva420p[ink]`,
+        `[${label}][ink]overlay=alpha=straight:shortest=1[lettered]`,
+      )
+    } else graph.push(`[${label}]${draw}[lettered]`)
     label = 'lettered'
-  } else label = text
+  }
   const marked = mark === 'everyFrame' ? frames : mark ? MARK_SECONDS * fps - offset : 0
   if (marked > 0) {
     graph.push('movie=mark.png[mark]', `[${label}][mark]overlay=W-w:0:enable='lt(n,${marked})'[marked]`)

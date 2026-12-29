@@ -8,6 +8,7 @@ import type { Finding } from '../shared/finish'
 import { luma } from '../shared/grade'
 import type { ProductionResult } from '../shared/production'
 import type { FilmRange } from '../shared/productionFields'
+import { saying } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { wordsIn } from '../shared/shotLength'
 import { clipAt, endOf, fadeFrames, filmLength, playedCut, type FilmSource, type PlayedClip, type PlayedCut } from '../shared/timeline'
@@ -372,7 +373,7 @@ export async function measureRange(input: ProductionInput, cut: PlayedCut, range
   if (!spans.length) return []
   const runtime = await job.runtime().catch((error: unknown) => {
     if (report.focus !== undefined || input.signal.aborted || !(error instanceof KernelError) || error.code !== 'unavailable') throw error
-    report.notices.push(`仅完成时间线与分镜检查：${error.message}`)
+    report.notices.push(saying('仅完成时间线与分镜检查', error))
   })
   if (!runtime) return []
   for (const span of spans) {

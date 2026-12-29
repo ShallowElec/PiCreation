@@ -1148,8 +1148,8 @@ async function inspect(
         '-map',
         '0:v:0',
         '-vf',
-        // The inspection-only white frame closes even a one-frame black interval at EOF.
-        `tpad=stop=1:color=white,blackdetect=d=0:pix_th=0.10,select='${select}'`,
+        // Close black at EOF, then snap the padded WebM timestamps back to the cut's frame clock.
+        `tpad=stop=1:color=white,settb=1/${cut.fps},blackdetect=d=0:pix_th=0.10,select='${select}'`,
         '-fps_mode',
         'passthrough',
         '-start_number',

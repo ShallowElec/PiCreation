@@ -5,6 +5,7 @@ import type { Episode } from '../shared/film'
 import type { Finding } from '../shared/finish'
 import { money } from '../shared/image'
 import type { ProductionResult } from '../shared/production'
+import { saying } from '../shared/reason'
 import { repairSchedule, type RepairLoopOp, type RepairTask as Task } from '../shared/repairLoop'
 import { KernelError } from '../shared/rpc'
 import { playedCut, shortBy, type Cut, type FilmSource, type PlayedClip } from '../shared/timeline'
@@ -232,7 +233,7 @@ export async function repairLoop(input: ProductionInput, op: RepairLoopOp): Prom
     } catch (error) {
       input.signal.throwIfAborted()
       if (submitting || !(error instanceof KernelError) || !['invalid', 'not-found', 'unavailable'].includes(error.code)) throw error
-      point(`未能验证，保留原剪辑：${error.message}`)
+      point(saying('未能验证，保留原剪辑', error))
     }
   }
   input.signal.throwIfAborted()

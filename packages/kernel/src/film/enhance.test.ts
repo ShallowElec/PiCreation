@@ -144,6 +144,7 @@ describe.skipIf(!encoders.includes('libvpx-vp9'))('local film enhancement', () =
       ['b', '210'],
       ['c', '24'],
       ['d', '90+80*mod(N,2)'],
+      ['e', '118+17*random(1)'],
     ] as const)
       ffmpeg('-f', 'lavfi', '-i', solid(value), '-c:v', 'mpeg4', '-q:v', '1', join(dir, clip(id).source!.asset))
   })
@@ -235,6 +236,17 @@ describe.skipIf(!encoders.includes('libvpx-vp9'))('local film enhancement', () =
     await enhance(input, { type: 'enhance', action, id: 'a' })
     expect(await probe(runtime, files[0]!, input.signal, true)).toMatchObject({ frames: 12, fps, width, height, audio: true })
     expect(center(luma(files[0]!), 10)).toBeGreaterThan(25)
+  })
+
+  it('reduces more grain at higher denoise strength', async () => {
+    const variance = async (strength: number) => {
+      const { input, files } = job(timeline(clip('e')))
+      await enhance(input, { type: 'enhance', action: 'denoise', id: 'e', strength })
+      const pixels = luma(files[0]!)
+      const mean = pixels.reduce((sum, x) => sum + x, 0) / pixels.length
+      return pixels.reduce((sum, x) => sum + (x - mean) ** 2, 0) / pixels.length
+    }
+    expect(await variance(5)).toBeLessThan((await variance(1)) * 0.75)
   })
 
   it('retains the actual WebM alpha plane across a temporal filter', async () => {
