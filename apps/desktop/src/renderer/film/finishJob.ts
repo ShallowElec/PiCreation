@@ -1,10 +1,30 @@
+import { equal } from '@picreation/core'
+import { changedLock, lockText } from '@picreation/kernel/shared/editCut'
+import { activeCut, activeEpisode, replaceEpisode, type Episode, type Review } from '@picreation/kernel/shared/film'
+import { addFindings } from '@picreation/kernel/shared/filmReview'
+import { protectedChange, type Box, type FinishOp, type FinishResult } from '@picreation/kernel/shared/finish'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
+import type { ReviewSubmission } from '@picreation/kernel/shared/reviewArchive'
+import type { Cut } from '@picreation/kernel/shared/timeline'
 import { allSaved } from '../actions'
 import { pageTurn } from '../agent/follow'
-import { cutReviewAvailable, reviewUnavailable } from '../agent/useCutDesk'
-import { api } from '../bridge'
+import { api, randomId } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import { providerInUse } from '../chrome/settings/Agent'
 import { holds, type State, type Store } from '../store'
+import type { FilmEditor } from './project'
+
+export interface FinishView {
+  store: Store
+  editor: FilmEditor
+  episode: Episode
+  cut: Cut
+  selectedIds: string[]
+  frame: number
+  range?: { start: number; end: number }
+  box?: Box
+  readOnly: boolean
+}
 
 /** Just what the person consents to, not logins, running turns or receipts. */
 export function finishModel({ preferences: { agent: prefs }, agent }: Pick<State, 'preferences' | 'agent'>) {
@@ -13,6 +33,48 @@ export function finishModel({ preferences: { agent: prefs }, agent }: Pick<State
   const model = prefs.provider && prefs.model ? prefs.model : provider?.latest
   if (!provider?.loggedIn || provider.refused || provider.login || !model) return
   return { provider: provider.id, name: provider.name, model, billing: provider.billing, cap: prefs.turnCap }
+}
+
+type Model = NonNullable<ReturnType<typeof finishModel>>
+export type FinishAction =
+  | FinishOp
+  | { type: 'vision'; range: NonNullable<FinishView['range']>; model: Model }
+  | { type: 'generate'; text: string; model: Model }
+  | { type: 'review'; review: Review; status: 'ignore' | 'open' | 'approved' }
+
+export interface FinishJob {
+  action: FinishAction
+  stop?: () => Promise<void>
+}
+
+export const staleFinish = '剪辑或检查范围已变更，请重新确认'
+
+/** Only a changed cut can advance findings, and only the local steps in the confirmed plan. */
+function applied(episode: Episode, cut: Cut, action: FinishOp, result: FinishResult) {
+  const next = result.cut
+  if (next.id !== cut.id) throw new Error(staleFinish)
+  if (equal(next, cut)) return episode
+  const locked = changedLock(cut, next)
+  if (locked) throw new Error(lockText(locked))
+  const protectedName = protectedChange(cut, next)
+  if (protectedName) throw new Error(`「${protectedName}」已受保护`)
+  // RPC clones the clips. storedCut needs the original identity of unchanged joined shots to preserve what they follow.
+  const clips = next.clips.map((clip, i) => (equal(clip, cut.clips[i]) ? cut.clips[i]! : clip))
+  const stored = storedCut({ ...next, clips })
+  if (equal(stored, activeCut(episode))) return episode
+  const repaired = new Set(result.repaired)
+  const local = new Set(action.type === 'repair' ? action.ids : [])
+  const reviews = episode.reviews.map((review): Review =>
+    review.cutId === cut.id &&
+    review.status === 'open' &&
+    review.finding &&
+    !review.finding.ignored &&
+    local.has(review.id) &&
+    repaired.has(review.id)
+      ? { ...review, status: 'changed' }
+      : review,
+  )
+  return { ...episode, cuts: episode.cuts.map((item) => (item.id === cut.id ? stored : item)), reviews }
 }
 
 /** Never steer a running turn or replace the person's draft. The regular conversation owns approval, spending and cancellation. */
@@ -59,9 +121,99 @@ async function sendRequest<T extends { turn: string }>(
 
 export async function sendPlan(store: Store, text: string, task: 'generate' | 'audit', check: () => void) {
   // An explicit review choice also prevents the kernel from treating this as a steer if a turn just started.
-  await sendRequest(store, text, task, check, () => {
-    const review = task === 'audit' || store.state.agentReview
-    if (review && !cutReviewAvailable) throw new Error(reviewUnavailable)
-    return api.agentPrompt(text, undefined, review)
-  })
+  await sendRequest(store, text, task, check, () => api.agentPrompt(text, undefined, task === 'audit' || store.state.agentReview))
+}
+
+export async function sendReview(store: Store, submission: ReviewSubmission, check: () => void) {
+  const result = await sendRequest(store, submission.text, 'audit', check, () => api.agentReviewSend(submission))
+  return result.history
+}
+
+/** The active stored cut is the RPC target. The played cut, selection and reviews are evidence for applying its answer. */
+export async function finishJob(
+  job: FinishJob,
+  view: FinishView,
+  current: () => FinishView | undefined,
+  confirmedRev?: number,
+): Promise<{ notices: string[]; next?: Episode }> {
+  const { action } = job
+  const { editor, store, episode, cut } = view
+  const { documentId, principal } = store.state
+  const remote = action.type === 'vision' || action.type === 'generate'
+  const scoped = (action.type === 'grade' || action.type === 'reframe') && !!action.ids
+  const check = (rev?: number) => {
+    const now = current()
+    const state = store.state
+    if (
+      !now ||
+      now.readOnly ||
+      !state.online ||
+      !holds(state, 'edit') ||
+      state.principal.id !== principal.id ||
+      state.documentId !== documentId ||
+      (!remote && action.type !== 'review' && !holds(state, 'own')) ||
+      (rev !== undefined && state.rev !== rev) ||
+      !editor.isCurrent(editor.film) ||
+      !equal(now.episode, episode) ||
+      !equal(now.cut, cut) ||
+      !equal(followCut(state.doc, episode, activeCut(episode), state.backend), cut) ||
+      (remote && !equal(finishModel(state), action.model)) ||
+      ((remote || action.type === 'audit' || action.type === 'repair' || scoped) && !equal(now.range, view.range)) ||
+      (scoped && !equal(now.selectedIds, view.selectedIds)) ||
+      (action.type === 'reframe' && action.box && (now.frame !== action.frame || !equal(now.box, action.box)))
+    )
+      throw new Error(staleFinish)
+  }
+  if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
+  check(confirmedRev)
+  if (action.type === 'generate') {
+    await sendPlan(store, action.text, 'generate', () => check(confirmedRev))
+    return { notices: ['已交给小派制定生成计划；生成项仍待修复。'] }
+  }
+  const rev = store.state.rev
+  let next: Episode
+  let notices: string[]
+  if (action.type === 'review') {
+    const { review, status } = action
+    const change = status === 'ignore' ? { finding: { ...review.finding!, ignored: !review.finding!.ignored } } : { status }
+    next = { ...episode, reviews: episode.reviews.map((item) => (item.id === review.id ? { ...item, ...change } : item)) }
+    notices = [
+      status === 'approved'
+        ? '复核通过'
+        : status === 'ignore' && !review.finding?.ignored
+          ? '已忽略，可在「已忽略」中恢复。'
+          : '已恢复到待修复。',
+    ]
+  } else {
+    const target = { documentId, rev, episodeId: episode.id, cut: activeCut(episode) }
+    const id = randomId()
+    job.stop = async () => {
+      await (action.type === 'vision' ? api.agentContinuityAbort(id) : api.cancelFilm(id))
+    }
+    if (action.type === 'vision' || action.type === 'audit') {
+      const result =
+        action.type === 'vision'
+          ? await api.agentContinuity({ ...target, id, provider: action.model.provider, model: action.model.model, range: action.range })
+          : await api.finishFilm({ ...target, operation: action }, id)
+      check(rev)
+      next = addFindings(episode, cut, result.findings, randomId, Date.now())
+      const count = next.reviews.length - episode.reviews.length
+      notices = [...result.notices, count ? `新增 ${count} 个问题` : '没有新增问题']
+    } else {
+      const result = await api.finishFilm({ ...target, operation: action }, id)
+      check(rev)
+      next = applied(episode, cut, action, result)
+      const changed = next.reviews.filter((item, i) => item !== episode.reviews[i]).length
+      notices = [...result.notices, next === episode ? '未更改剪辑' : changed ? `${changed} 项已修改，待复核` : '已更新剪辑，可撤销']
+    }
+    delete job.stop
+  }
+  if (!equal(next, episode)) {
+    const accepted = await editor.change((film) => {
+      if (!equal(activeEpisode(film), episode)) throw new Error(staleFinish)
+      return replaceEpisode(film, next)
+    })
+    if (!accepted) throw new Error('未能应用，请检查编辑权限和剪辑状态')
+  }
+  return { notices, next }
 }

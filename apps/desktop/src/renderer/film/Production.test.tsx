@@ -1,0 +1,370 @@
+import type { AgentProvider } from '@picreation/kernel/shared/agent'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
+import { addFindings } from '@picreation/kernel/shared/filmReview'
+import type { Finding } from '@picreation/kernel/shared/finish'
+import { storedCut } from '@picreation/kernel/shared/followCut'
+import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import type { ProductionResult } from '@picreation/kernel/shared/production'
+import { emptyShot } from '@picreation/kernel/shared/shotTable'
+import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
+import type { ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { download } from '../actions'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { openProject } from '../fakeProject'
+import { makePicture } from './assemble'
+import { saveFilm } from './fakeFilm'
+import { FilmWorkspace } from './FilmWorkspace'
+
+const resetWindow = vi.hoisted(() => {
+  const reset = () => vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
+  reset()
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return reset
+})
+vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
+vi.mock(import('../actions'), async (original) => ({ ...(await original()), download: vi.fn() }))
+afterEach(() => vi.restoreAllMocks())
+
+const original: Cut = {
+  ...emptyCut('live', '初剪'),
+  clips: ['栈桥', '渔船'].map((name, i) => ({
+    ...makePicture(24, { name, asset: `${String(i).repeat(64)}.png`, kind: 'image' }),
+    id: `clip-${i}`,
+    shotId: `shot-${i}`,
+    frames: 24,
+  })),
+  captions: [{ id: 'line', text: '灯火渐远。', start: 0, frames: 16 }],
+  cast: [{ speaker: '旁白', model: 'reader', voice: 'auto' }],
+}
+const issue: Finding = { text: '字幕越界', code: 'caption', item: 'line', frame: 4 }
+const changed: ProductionResult = {
+  cut: { ...original, captions: [{ ...original.captions[0]!, style: { y: 70 } }] },
+  notices: ['调整了字幕高度'],
+  points: [{ frame: 11, label: '回望' }],
+}
+const backend: BackendInfo = {
+  runsOn: {},
+  backends: [
+    {
+      id: 'local',
+      name: '本机',
+      plugin: 'voice',
+      ready: true,
+      offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] },
+    },
+  ],
+  models: [{ id: 'reader', name: '朗读', tiers: [], backend: 'local', capabilities: ['text-to-speech'] }],
+}
+const provider: AgentProvider = {
+  id: 'sea',
+  name: '海风',
+  models: ['a', 'b'],
+  latest: 'a',
+  loggedIn: 'api_key',
+  auth: ['api_key'],
+  billing: 'metered',
+}
+
+async function open(findings: Finding[] = []) {
+  // Each project writer listens for composition events for the lifetime of its page.
+  resetWindow()
+  const episode = { ...emptyEpisode('ep', '第一集'), cuts: [storedCut(original)], activeCut: original.id }
+  episode.story.shots = original.clips.map(({ shotId, name }, index) => ({
+    ...emptyShot(String(index + 1)),
+    id: shotId!,
+    action: name,
+    imageIds: [],
+  }))
+  const { film } = readFilm({})
+  const { put } = filmEdit(film, { ...film, episodes: [addFindings(episode, original, findings, () => 'review', 1)] }, {}, 1)
+  const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
+  const { store, saves } = openProject(
+    [saveFilm],
+    { nodes, edges: {} },
+    {
+      project: { name: '航线', dir: '/projects/sea' },
+      principal: { id: 'alice', name: '小林', scopes: ['view', 'own', 'edit', 'run'] },
+      backend,
+      preferences: defaultPreferences('1'),
+    },
+  )
+  store.set({ workspace: 'edit', agent: { providers: [provider], running: [], receipts: [] }, agentDraft: '私人草稿' })
+  vi.spyOn(api, 'filmCache').mockResolvedValue({ bytes: 0, limit: 1024 ** 3, proxies: [], renders: [] })
+  const produce = vi.spyOn(api, 'produceFilm').mockResolvedValue(changed)
+  const cancel = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const plan = vi
+    .spyOn(api, 'productionPlan')
+    .mockResolvedValue({ steps: ['检查安全区', '移动字幕'], warnings: ['复查冲突'], approval: 'approval' })
+  const page = mount(<FilmWorkspace store={store} />)
+  await page.click('制作')
+  const current = () => readFilm(store.state.doc.nodes).film.episodes[0]!
+  const playhead = () => page.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']
+  return { store, saves, plan, produce, cancel, page, current, playhead }
+}
+
+it('keeps the studio open on selection, auditions independently and writes the exact preview once after navigating evidence', async () => {
+  const { page, current, produce, saves, playhead, store } = await open()
+  await page.click('渔船，24 帧')
+  expect(store.state.focusClip).toBe('clip-1')
+  await page.click('预览导演剪辑')
+  await page.type('预览播放头', '3')
+  expect(playhead()).toBe(24)
+  await page.click('定位 00:00:00:11 回望')
+  expect(playhead()).toBe(11)
+  expect(saves).not.toHaveBeenCalled()
+  await page.click('应用到当前剪辑')
+  expect(current().cuts).toEqual([storedCut(changed.cut!)])
+  expect(produce).toHaveBeenCalledOnce()
+  expect(saves).toHaveBeenCalledOnce()
+})
+
+const proposal: Cut = {
+  ...original,
+  clips: [original.clips[0]!, { ...original.clips[1]!, fit: 'contain' }],
+  captions: [{ ...original.captions[0]!, frames: 60 }],
+}
+
+it('auditions just the kept groups, locates the shot without losing the selection and saves only those changes once', async () => {
+  const { page, current, produce, saves, playhead, store } = await open()
+  produce.mockResolvedValue({ ...changed, cut: proposal, points: [{ frame: 24, item: 'clip-1', label: '保留完整船身' }] })
+  await page.click('栈桥，24 帧')
+  await page.click('预览导演剪辑')
+  const duration = () => Number(page.tagged('input').find((input) => input['aria-label'] === '预览播放头')?.max)
+  expect(duration()).toBe(60)
+  await page.click(page.said().find((name) => name.startsWith('定位原版 00:00:01:00') && name.includes('渔船'))!)
+  expect(duration()).toBe(48)
+  await page.click(page.said().find((name) => name.startsWith('定位预览 00:00:01:00') && name.includes('渔船'))!)
+  expect(duration()).toBe(60)
+  expect(playhead()).toBe(24)
+  expect(store.state.focusClip).toBe('clip-0')
+  await page.click('全部跳过')
+  expect(duration()).toBe(48)
+  expect(page.said()).not.toContain('应用到当前剪辑')
+  const keep = page.tagged('input').find((input) => input['aria-label']?.startsWith('保留第') && input['aria-label'].includes('渔船'))!
+  await page.fire('click', keep['aria-label']!, {}, { type: 'checkbox', checked: true })
+  expect(page.text()).toContain('保留 1 / 2 组')
+  expect(duration()).toBe(48)
+  expect(saves).not.toHaveBeenCalled()
+  await page.click('应用所选 1 组')
+  expect(current().cuts).toEqual([storedCut({ ...original, clips: proposal.clips })])
+  expect(produce).toHaveBeenCalledOnce()
+  expect(saves).toHaveBeenCalledOnce()
+})
+
+it('reviews reordered shots together and seeks each timeline at the matching shot', async () => {
+  const { page, produce, playhead, saves } = await open()
+  const cut: Cut = {
+    ...original,
+    clips: original.clips.toReversed(),
+    captions: [{ ...original.captions[0]!, start: ['clip-0', 0] }],
+  }
+  produce.mockResolvedValue({ cut, notices: [], points: [] })
+  await page.click('预览导演剪辑')
+  expect(page.text()).toContain('保留 1 / 1 组')
+  expect(page.text()).toContain('一起处理')
+  await page.click(page.said().find((name) => name.startsWith('定位预览 00:00:00:00') && name.includes('渔船'))!)
+  expect(playhead()).toBe(24)
+  expect(page.valueOf('预览播放头')).toBe('0')
+  await page.click('返回')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('cannot apply a partial proposal to a changed timeline selection', async () => {
+  const { page, produce, saves } = await open()
+  produce.mockResolvedValue({ ...changed, cut: proposal })
+  await page.click('预览导演剪辑')
+  const first = page.tagged('input').find((input) => input['aria-label']?.startsWith('保留第'))!
+  await page.fire('click', first['aria-label']!, {}, { type: 'checkbox', checked: false })
+  expect(page.said()).toContain('应用所选 1 组')
+  await page.click('渔船，24 帧')
+  await page.click('应用所选 1 组')
+  expect(page.text()).toContain('选区或项目已变更')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('keeps a repair, its review status and derived material in a single edit', async () => {
+  const { page, current, produce, store, saves } = await open([issue])
+  const source = { ...original.clips[0]!.source!, name: '修复图', asset: `${'2'.repeat(64)}.png` }
+  produce.mockResolvedValue({ ...changed, cut: proposal, resolved: [current().reviews[0]!.id], materials: [source] })
+  for (const button of ['审片', '全选待修复', '查看修复计划', '确认并执行修复']) await page.click(button)
+  expect(page.text()).toMatch(/审片意见.*候选素材.*一起应用/)
+  expect(page.tagged('input').some((input) => input['aria-label']?.startsWith('保留第'))).toBe(false)
+  expect(current().reviews[0]!.status).toBe('open')
+  expect(saves).not.toHaveBeenCalled()
+  await page.click('应用到当前剪辑')
+  expect(current().reviews[0]!.status).toBe('changed')
+  expect(current().cuts).toEqual([storedCut(proposal)])
+  expect(readFilm(store.state.doc.nodes).film.materials[0]?.source).toEqual(source)
+  expect(saves).toHaveBeenCalledOnce()
+})
+
+it('cancels only the displayed job and ignores its late result while a different proposal is pending', async () => {
+  const { page, produce, store, cancel, saves } = await open()
+  const a = Promise.withResolvers<ProductionResult>(),
+    b = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
+  await page.click('预览导演剪辑')
+  const id = produce.mock.calls[0]![1]
+  await page.settle(() =>
+    store.set({ filmJob: { id, kind: 'production', cut: '初剪', state: 'running', progress: 42, by: { id: 'alice', name: '小林' } } }),
+  )
+  expect(page.tagged('span').find(({ role }) => role === 'progressbar')?.['aria-valuenow']).toBe(42)
+  await page.click('取消')
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(id)
+  await page.settle(() => store.set({ filmJob: null }))
+  await page.click('预览导演剪辑')
+  await page.settle(() => a.resolve(changed))
+  expect(page.text()).not.toContain('调整了字幕高度')
+  await page.click('关闭制作')
+  expect(cancel).toHaveBeenLastCalledWith(produce.mock.calls[1]![1])
+  await page.settle(() => b.resolve(changed))
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('rejects a modified range during analysis and a changed selection during preview', async () => {
+  const { page, produce, saves } = await open()
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  await page.click('预览导演剪辑')
+  await page.click('设置出点')
+  await page.settle(() => pending.resolve(changed))
+  expect(page.text()).toContain('选区或项目已变更')
+  await page.click('预览导演剪辑')
+  expect(page.said()).toContain('应用到当前剪辑')
+  await page.click('渔船，24 帧')
+  await page.click('应用到当前剪辑')
+  expect(page.text()).toContain('选区或项目已变更')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('adds multiple explicit alternate cuts without selecting or overwriting the live one', async () => {
+  const { page, produce, current, store } = await open()
+  const versions = ['悬疑版', '抒情版'].map((name, i) => ({ ...original, name, id: `alternate-${i}`, clips: [original.clips[i]!] }))
+  produce.mockResolvedValue({ versions, points: [], notices: [] })
+  await page.fire('change', '导演方案应用方式', {}, { value: 'new' })
+  await page.click('预览对照版本')
+  await page.fire('change', '预览内容', {}, { value: '1' })
+  expect(current().cuts).toEqual([storedCut(original)])
+  await page.click('新建版本')
+  expect(current().cuts).toEqual([storedCut(original), ...versions.map((cut) => storedCut(cut))])
+  expect(store.state.opened.cuts.ep).not.toBe(versions[1]!.id)
+  await page.click('对比版本')
+  expect(page.text()).toContain('B · 悬疑版')
+})
+
+it('persists findings only after acceptance and binds repair execution to the exact reviewed plan', async () => {
+  const { page, produce, plan, current, saves } = await open()
+  produce.mockResolvedValueOnce({ points: [], notices: [], findings: [issue] }).mockResolvedValueOnce({
+    points: [],
+    notices: [],
+    scores: [{ frame: 4, name: '字幕', before: 80, after: 60, accepted: false }],
+    comparisons: [{ frame: 4, before: original.clips[0]!.source!, after: original.clips[1]!.source! }],
+  })
+  await page.click('审片')
+  await page.click('本地审片')
+  expect(current().reviews).toEqual([])
+  await page.click('保存审片结果')
+  const review = current().reviews[0]!
+  expect(review.text).toBe(issue.text)
+  await page.click('全选待修复')
+  await page.fire('change', '修复轮数上限', {}, { value: '2' })
+  await page.click('查看修复计划')
+  expect(page.text()).toMatch(/字幕越界.*检查安全区.*移动字幕.*复查冲突/s)
+  expect(plan.mock.calls[0]![0].operation).toEqual({ type: 'repairLoop', ids: [review.id], rounds: 2 })
+  expect(produce).toHaveBeenCalledOnce()
+  await page.click('确认并执行修复')
+  expect(produce.mock.calls[1]![0]).toEqual({ ...plan.mock.calls[0]![0], approval: 'approval' })
+  expect(page.text()).toMatch(/修复对比.*80 → 60 · 已回退/s)
+  expect(page.said()).not.toContain('应用到当前剪辑')
+  expect(current().reviews[0]!.status).toBe('open')
+  expect(saves).toHaveBeenCalledOnce()
+})
+
+it('invalidates the scoped repair confirmation on a new revision before generation', async () => {
+  const { page, store, produce } = await open([issue])
+  for (const button of ['审片', '全选待修复', '查看修复计划']) await page.click(button)
+  await page.settle(() => store.set({ rev: 1 }))
+  await page.click('确认并执行修复')
+  expect(page.text()).toContain('项目已变更')
+  expect(produce).not.toHaveBeenCalled()
+})
+
+it('accepts only the acknowledged canvas revision for a consented generation and never rebases a subsequent edit', async () => {
+  const { page, store, produce, saves } = await open([
+    { code: 'wardrobe', item: 'clip-1', reference: 'clip-0', frame: 24, text: '外套变化' },
+  ])
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  await page.click('审片')
+  await page.click('全选待修复')
+  await page.fire('click', '允许重新生成', {}, { type: 'checkbox', checked: true })
+  await page.type('费用上限', '0')
+  await page.click('查看修复计划')
+  expect(page.text()).toContain('总费用上限 0')
+  await page.click('确认并执行修复')
+  await page.settle(() => store.set({ rev: 1 }))
+  await page.settle(() => pending.resolve({ ...changed, basedOn: 1 }))
+  expect(page.text()).toContain('调整了字幕高度')
+  await page.settle(() => store.set({ rev: 2 }))
+  await page.click('应用到当前剪辑')
+  expect(page.text()).toContain('项目已变更')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('sends only the displayed voice proposal, refusing a changed provider and leaving the agent draft intact', async () => {
+  const { page, store } = await open()
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'turn' })
+  await page.click('表演')
+  await page.click('核对配音计划')
+  expect(page.text()).toContain('海风 · a')
+  await page.settle(() => store.set({ agent: { providers: [{ ...provider, latest: 'b' }], running: [], receipts: [] } }))
+  await page.click('确认发送')
+  expect(prompt).not.toHaveBeenCalled()
+  await page.click('返回')
+  await page.click('核对配音计划')
+  const reviewed = page.text()
+  await page.click('确认发送')
+  const sent = prompt.mock.calls[0]![0]
+  expect(reviewed).toContain(sent)
+  expect(sent).toContain('prepare_cut_voice')
+  expect(sent).not.toContain('私人草稿')
+  expect(store.state.agentDraft).toBe('私人草稿')
+})
+
+it('cancels the consented vision request without cancelling an unrelated film job or presenting late findings', async () => {
+  const { page, cancel, saves } = await open()
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.agentDirection>>>()
+  const run = vi.spyOn(api, 'agentDirection').mockReturnValue(answer.promise)
+  const stop = vi.spyOn(api, 'agentDirectionAbort').mockResolvedValue(undefined)
+  await page.click('小派看画面 · 联网')
+  expect(run).not.toHaveBeenCalled()
+  await page.click('确认发送画面')
+  await page.click('取消')
+  expect(stop).toHaveBeenCalledExactlyOnceWith(run.mock.calls[0]![0].id)
+  expect(cancel).not.toHaveBeenCalled()
+  await page.settle(() => answer.resolve({ evidence: [], notices: ['旧报告'], findings: [issue], points: [] }))
+  expect(page.text()).not.toContain('旧报告')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('offers an explicit download without changing the film and does not reuse the file after reconnecting', async () => {
+  const { page, store, produce, saves } = await open()
+  const file = { download: '/downloads/cut', name: '镜头.zip' }
+  produce.mockResolvedValue({ points: [], notices: [], delivery: file })
+  await page.click('文件')
+  await page.click('生成 ZIP')
+  expect(download).not.toHaveBeenCalled()
+  await page.click('下载 · 镜头.zip')
+  expect(download).toHaveBeenCalledExactlyOnceWith(file.download, file.name)
+  await page.settle(() => store.set({ online: false }))
+  await page.settle(() => store.set({ online: true }))
+  expect(page.said()).not.toContain('下载 · 镜头.zip')
+  expect(saves).not.toHaveBeenCalled()
+})

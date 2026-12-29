@@ -121,21 +121,21 @@ export function restoreFor(words: string, scope: Scope | undefined, desk: CutDes
     let group: CutGroup | undefined
     for (const candidate of visit.groups) {
       if (!candidate.marks.some(picture) || (!pending && !visit.applied.includes(candidate.id))) continue
-      if (group) return clarify('有多处改动符合，无法确定要恢复的那一项', visit)
+      if (group) return clarify('有多处改动符合，请在剪辑改动里选择要恢复的那一项', visit)
       group = candidate
     }
     if (!group) continue
     const mark = group.marks.find(picture)!
     if (!selected && group.marks.some((other) => other !== mark && picture(other)))
-      return clarify('最近一组包含多个镜头，请在时间线上选中要恢复的镜头', visit)
+      return clarify('最近一组包含多个镜头，请在剪辑改动中确认要恢复的范围', visit)
     const at = mark.after?.start ?? mark.before?.start
     const target = `「${mark.name}」${at === undefined ? '' : ` · ${timecode(at, cut.fps)}`}`
-    if (pending) return clarify(`${target} 还未应用，无需恢复`, visit)
+    if (pending) return clarify(`${target} 还未应用，请在待确认改动中取消勾选`, visit)
     const why = visit.atomic || group.linked
-    if (why || group.marks.length !== 1) return clarify(`${target} 无法单独恢复：${why || '关联了其他改动'}`, visit)
-    if (mark.kind === 'add') return clarify(`${target} 是新增镜头，没有原版`, visit)
+    if (why || group.marks.length !== 1) return clarify(`${target} 无法单独恢复：${why || '关联了其他改动'}。请先查看整组`, visit)
+    if (mark.kind === 'add') return clarify(`${target} 是新增镜头，没有原版，请在剪辑改动中确认是否移除`, visit)
     const clip = cut.clips.find((c) => c.id === mark.item) ?? cut.overlays?.find((c) => c.id === mark.item)
-    if (!clip || clip.group) return clarify(`${target} 已移除或编组，无法单独恢复`, visit)
+    if (!clip || clip.group) return clarify(`${target} 已移除或编组，请在剪辑改动中确认`, visit)
     if (cut.locked.includes('picture') || clip.protected) return clarify(`${target} 已受保护，请先检查镜头保护和轨道锁定`, visit)
     return { desk, scope, visit, group, target }
   }

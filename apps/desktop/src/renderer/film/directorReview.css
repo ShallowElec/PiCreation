@@ -1,0 +1,125 @@
+.film-director-review .studio-tabs {
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+}
+.film-director-review .review-box,
+.review-note,
+.review-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.review-box svg {
+  width: 14px;
+  height: 14px;
+}
+.review-add,
+.film-director-review h3 + button,
+.film-director-review h3 + [role='status'] {
+  margin-left: auto;
+}
+.film-director-review .link {
+  font-size: inherit;
+}
+.review-note .studio-point {
+  flex: 1;
+  white-space: pre-wrap;
+}
+.film-director-review .review-note button:disabled {
+  opacity: 1;
+  color: var(--ui-dim);
+}
+.film-director-review .review-note button:disabled time {
+  color: inherit;
+}
+.review-note .icon-button {
+  flex: none;
+}
+.review-step {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.film-director-review .review-reason {
+  color: var(--ui-ink);
+  white-space: pre-wrap;
+}
+/* The confirmation keeps its actions outside the scrolling text, including on the short timeline split. */
+.side-body:has(.review-send) {
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  padding-bottom: 12px;
+  mask: none;
+}
+.film-director-review:has(.review-send) {
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.review-send {
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+}
+.review-send-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: hidden auto;
+  padding: 3px;
+  margin: -3px;
+}
+.review-send-body > :not(.review-words) {
+  flex: none;
+}
+.review-send-body .link {
+  margin-left: auto;
+}
+.review-words {
+  margin: 0;
+  padding: 0;
+  min-height: 5em;
+  overflow: hidden auto;
+  list-style: none;
+  white-space: pre-wrap;
+  line-height: 1.65;
+  border-radius: 6px;
+  background: var(--ui-inset);
+}
+.review-words li,
+.review-words.studio-prompt {
+  padding: 9px 10px;
+}
+.review-words li + li {
+  border-top: 1px solid var(--ui-hair);
+}
+.review-words li > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: var(--ui-dim);
+}
+.film-director-review .review-words time {
+  color: var(--pia-sun);
+}
+/* Keep the picture and transport reachable when the side sheet would cover the drawing surface. */
+@media (width < 900px) {
+  .film-upper > .side-panel:has(.film-director-review) {
+    position: static;
+    width: min(44%, 330px);
+    height: auto;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+@media (width < 640px) {
+  .film-upper:has(.film-director-review) {
+    flex-direction: column;
+  }
+  .film-upper > .side-panel:has(.film-director-review) {
+    width: 100%;
+    height: 46%;
+  }
+  .film-upper > .side-panel:has(.film-director-review) > header {
+    height: 34px;
+  }
+}

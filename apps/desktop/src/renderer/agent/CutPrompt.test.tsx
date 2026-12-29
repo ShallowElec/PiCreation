@@ -5,14 +5,13 @@ import type { CutDesk, CutGroup, CutVisit, DeskResult } from '@picreation/kernel
 import type { Box } from '@picreation/kernel/shared/finish'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
-import { act, createRef, useState } from 'react'
+import { createRef, useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
 import { View } from '../canvas/view'
 import { useViewReport } from '../canvas/viewReport'
 import { mount } from '../fakeDom'
 import { makePicture } from '../film/assemble'
-import { sendPlan } from '../film/finishJob'
 import { useCutFollow } from '../film/useCutFollow'
 import { Store, useStore } from '../store'
 import { register } from '../unsaved'
@@ -381,7 +380,7 @@ it('leaves history for the unsent draft when continuing a receipt', async () => 
   expect(shown.valueOf(FIELD)).toBe('我的新台词')
 })
 
-it('sends the current selection without offering a review that the editor cannot resolve', async () => {
+it('opts in to review on a new turn only, with the current selection even without a box or in and out points', async () => {
   const { store, shown } = line()
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
   await shown.settle(() => {
@@ -389,30 +388,16 @@ it('sends the current selection without offering a review that the editor cannot
     reportScope(store, { episodeId: step.episodeId, cutId: step.cutId, frame: 48, selectedIds: [step.clip] }, cut)
   })
   expect(shown.said()).toContain('引用所选片段')
-  expect(shown.said()).not.toContain('剪辑先审后改')
+  await shown.click('剪辑先审后改')
   await shown.type(FIELD, '淡入')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual([expect.stringContaining('"selectedIds":["title"]')])
+  expect(prompt.mock.lastCall).toEqual([expect.stringContaining('"selectedIds":["title"]'), undefined, true])
   expect(prompt.mock.lastCall?.[0]).not.toContain('归航')
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [turn] } }))
   expect(shown.said()).not.toContain('剪辑先审后改')
   await shown.type(FIELD, '其他继续')
   await shown.press(FIELD, 'Enter')
   expect(prompt.mock.lastCall).toEqual(['其他继续', turn.turn])
-})
-
-it('keeps a review-only request unsent instead of starting it as a direct edit', async () => {
-  const { store, shown } = line()
-  const prompt = vi.spyOn(api, 'agentPrompt').mockReset()
-  await shown.settle(() => store.set({ agentReview: true }))
-  await shown.type(FIELD, '先给我看修改方案')
-  await shown.press(FIELD, 'Enter')
-  expect(shown.valueOf(FIELD)).toBe('先给我看修改方案')
-  await shown.settle(() => store.set({ agentReview: false, principal: { ...store.state.principal, scopes: ['view', 'edit', 'own'] } }))
-  await act(async () => {
-    await expect(sendPlan(store, '检查成片', 'audit', () => undefined)).rejects.toThrow('审阅剪辑改动')
-  })
-  expect(prompt).not.toHaveBeenCalled()
 })
 
 it('visits board and script shots, then leaves manual page navigation alone through the final receipt', async () => {
@@ -570,8 +555,8 @@ it('restores a single recent picture from a receipt without an instruction or a 
   expect(prompt).not.toHaveBeenCalled()
   expect(shown.valueOf(FIELD)).toBe('')
   shown.show(<PromptLine store={store} open={false} close={() => undefined} field={createRef()} covered={false} />)
-  expect(shown.said()).not.toContain('查看剪辑改动')
-  expect(store.state.agentVisit).toBeNull()
+  await shown.click('查看剪辑改动')
+  expect(store.state.agentVisit).toEqual({ turn: turn.turn, visit: visit.id })
 })
 
 it.each<[string[], CutVisit, string]>([
@@ -590,13 +575,12 @@ it.each<[string[], CutVisit, string]>([
   expect(decide).not.toHaveBeenCalled()
 })
 
-it('explains a linked correction without directing the person to an unavailable panel', async () => {
+it('takes an ambiguous correction to the linked group rather than a more recent visit in a different cut', async () => {
   const linked = { ...visit, groups: [{ ...group, linked: '配音与画面联动' }] }
   const { store, shown, decide } = await changes([linked, { ...visit, id: 'other', cutId: 'other' }])
   await shown.type(FIELD, words)
-  expect(shown.text()).toContain('配音与画面联动')
-  expect(shown.said()).not.toContain('查看剪辑改动')
-  expect(store.state.agentVisit).toBeNull()
+  await shown.click('查看剪辑改动')
+  expect(store.state.agentVisit).toEqual({ turn: turn.turn, visit: linked.id })
   expect(shown.valueOf(FIELD)).toBe(words)
   expect(decide).not.toHaveBeenCalled()
 })
@@ -641,7 +625,7 @@ const recovery = {
   completed: ['拆分镜头', '已提交配音'],
   interrupted: '等待配音结果',
   changed: true,
-  review: false,
+  review: true,
   provider: 'sea',
   model: 'eye',
   blockedSpend: true,
@@ -652,24 +636,6 @@ const script = '她回头看向码头。'
 const scripts = {
   'story/second': { id: 'story/second', type: 'story', params: { title: '归航', script, shots: [] } },
 }
-
-it('leaves a task that requires review paused without converting it to an ordinary prompt or discarding it', async () => {
-  const resume = vi.spyOn(api, 'agentResume').mockReset()
-  const prompt = vi.spyOn(api, 'agentPrompt').mockReset()
-  const discard = vi.spyOn(api, 'agentDiscard').mockReset()
-  vi.mocked(api.agentRecoveries).mockResolvedValue([{ ...recovery, review: true }])
-  const { shown } = line()
-  await shown.settle()
-  await shown.click('查看中断任务')
-  expect(shown.text()).toContain('剪辑先审后改')
-  expect(shown.text()).toContain('支持审阅的版本')
-  await shown.click('确认续作')
-  await shown.click('放弃续作')
-  await shown.click('返回')
-  expect(resume).not.toHaveBeenCalled()
-  expect(prompt).not.toHaveBeenCalled()
-  expect(discard).not.toHaveBeenCalled()
-})
 
 it('surfaces a folded interruption and follows the approved turn once without replaying its work or replacing the draft', async () => {
   const grant = Promise.withResolvers<{ turn: string }>()
@@ -683,7 +649,7 @@ it('surfaces a folded interruption and follows the approved turn once without re
   expect(shown.text()).toContain('1 个任务待续作')
   expect(shown.text()).not.toContain(recovery.instruction)
   await shown.click('查看中断任务')
-  for (const note of ['已提交配音', '等待配音结果', '项目已变更', '直接应用剪辑', '海风', 'eye', 'US$1.00', '不能发起新的生成'])
+  for (const note of ['已提交配音', '等待配音结果', '项目已变更', '剪辑先审后改', '海风', 'eye', 'US$1.00', '不能发起新的生成'])
     expect(shown.text()).toContain(note)
   expect(resume).not.toHaveBeenCalled()
   await shown.click('确认续作')
@@ -915,7 +881,7 @@ it('withholds the material request when another episode replaces the reviewed sc
   expect(shown.said()).not.toContain('发送备料请求')
 })
 
-it('shares one desk request, ignores stale replies and another page, and keeps takeover available while folded', async () => {
+it('shares one desk request, ignores stale replies and another page, and keeps pending changes reachable while folded', async () => {
   const { store, shown } = line()
   const old = Promise.withResolvers<CutDesk>()
   const pending = { ...visit, state: 'pending' as const, applied: [] }
@@ -933,26 +899,27 @@ it('shares one desk request, ignores stale replies and another page, and keeps t
   await shown.settle(() => old.resolve({ ...desk, version: 2 }))
   expect(read).toHaveBeenCalledTimes(2)
   expect(store.state.workspace).toBe('canvas')
-  expect(shown.said()).not.toContain('审阅待确认改动')
-  expect(shown.said()).toContain('展开小派')
-  expect(shown.text()).toContain('剪辑改动未应用')
-  expect(store.state).toMatchObject({ agentVisit: null, agentSeek: null })
+  expect(shown.said()).toContain('审阅待确认改动')
+  await shown.click('审阅待确认改动')
+  expect(store.state).toMatchObject({
+    workspace: 'edit',
+    agentVisit: { turn: 't1', visit: 'last' },
+    panels: { edit: { right: true } },
+    agentSeek: { clip: 'c0', frame: 0 },
+  })
 })
 
-it('neither opens a dead-end panel nor decides a pending edit when its revision arrives or the status changes', async () => {
+it('opens a pending visit once after its revision arrives and never reopens on a status update', async () => {
   const { store, shown } = line()
   const pending = { ...visit, state: 'pending' as const, applied: [], rev: 4 }
   const current = { ...turn, desk: { ...hint, pending: true } }
   const decide = vi.spyOn(api, 'agentCutDecide').mockReset()
-  const abort = vi.spyOn(api, 'agentAbort').mockReset().mockResolvedValue(undefined)
   vi.spyOn(api, 'agentCutDesk').mockResolvedValue({ ...desk, visits: [pending] })
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [current] } }))
   expect(store.state.workspace).toBe('canvas')
   await shown.settle(() => store.set({ rev: 4 }))
-  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [{ ...current, status: '等待确认' }] } }))
-  expect(store.state).toMatchObject({ workspace: 'canvas', agentVisit: null, agentSeek: null })
-  expect(shown.said()).not.toContain('审阅待确认改动')
-  await shown.click('停止并接管')
-  expect(abort).toHaveBeenCalledExactlyOnceWith(turn.turn)
+  expect(store.state.agentVisit).toEqual({ turn: turn.turn, visit: pending.id })
+  await shown.settle(() => store.set({ agentVisit: null, agent: { ...store.state.agent!, running: [{ ...current, status: '等待确认' }] } }))
+  expect(store.state.agentVisit).toBeNull()
   expect(decide).not.toHaveBeenCalled()
 })

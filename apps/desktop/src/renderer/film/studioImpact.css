@@ -1,0 +1,27 @@
+.studio-impact .impact-flow > li {
+  padding: 8px;
+  border-inline-start: 2px solid var(--ui-hair);
+}
+.studio-impact .impact-flow > li:has(input:checked) {
+  border-inline-start-color: var(--pia-sun, #fff0be);
+}
+.studio-impact .impact-flow strong {
+  flex: 1 1 140px;
+}
+.studio-impact .impact-links:empty {
+  display: none;
+}
+.studio-impact .impact-links label {
+  margin-inline-start: auto;
+}
+.studio-impact .studio-check > span {
+  min-width: 0;
+  color: var(--ui-ink);
+}
+.studio-impact .studio-check small {
+  display: block;
+  font-size: 11px;
+}
+.studio-impact .studio-list select {
+  width: 100%;
+}

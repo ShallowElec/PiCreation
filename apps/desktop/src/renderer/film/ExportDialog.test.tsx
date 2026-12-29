@@ -7,7 +7,6 @@ import { emptyEpisode, filmEdit, filmPlace, readFilm, type Episode, type FilmExp
 import type { FilmIssue, FilmJob } from '@picreation/kernel/shared/filmExport'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { PromptLine } from '../agent/PromptLine'
-import type * as Desk from '../agent/useCutDesk'
 import * as act from '../actions'
 import { Store } from '../store'
 import { api, client } from '../bridge'
@@ -20,17 +19,6 @@ import { changeFilm } from './project'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1), keep: vi.fn() }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
-
-const panel = vi.hoisted(() => ({ mounted: false }))
-vi.mock('../agent/useCutDesk', async (original) => {
-  const desk = await original<typeof Desk>()
-  return {
-    ...desk,
-    get cutReviewAvailable() {
-      return desk.cutReviewAvailable || panel.mounted
-    },
-  }
-})
 
 /** What listens for keys on the window. */
 const keys = vi.hoisted(() => {
@@ -108,7 +96,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   app.shell = undefined
-  panel.mounted = false
   vi.restoreAllMocks()
 })
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
@@ -686,8 +673,7 @@ function savedDocument(story: Episode) {
 
 const warningSpan = '00:00:00:07–00:00:01:07'
 
-function inspectHistory(withPanel = true) {
-  panel.mounted = withPanel
+function inspectHistory() {
   const story = episode()
   story.cuts[0]!.clips[0]!.frames = 144
   const record: FilmExport = {
@@ -793,15 +779,6 @@ it.each(['owner', 'editor', 'project', 'account', 'record', 'workspace', 'connec
     expect(page.said()).toContain(`定位成片 ${warningSpan}`)
   },
 )
-
-it('keeps local inspection without offering whole-film or interval requests before the review panel is available', () => {
-  const { page } = inspectHistory(false)
-  expect(page.said()).toContain(`定位成片 ${warningSpan}`)
-  expect(page.said()).toContain(markBorder)
-  expect(page.said()).not.toContain('小派看画面')
-  expect(page.said()).not.toContain(`小派看这段 ${warningSpan}`)
-  expect(page.said()).not.toContain('在对应剪辑中验片')
-})
 
 it('seeks the actual historical file in its own timebase, without involving the agent', async () => {
   const { page, prompt } = inspectHistory()

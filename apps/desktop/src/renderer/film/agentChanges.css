@@ -1,0 +1,111 @@
+.film-agent-marks .film-chapter-head {
+  gap: 10px;
+  padding-right: 10px;
+}
+.film-agent-marks .film-chapter-head span {
+  font-size: 11px;
+  line-height: 16px;
+}
+.film-agent-marks .film-chapter-head span:first-of-type,
+.film-agent-marks .film-agent-before {
+  border-bottom: 1px dashed var(--ui-dim);
+}
+.film-agent-marks .film-chapter-head span:last-of-type,
+.film-agent-marks .film-agent-after {
+  border-bottom: 2px solid var(--pia-sun);
+}
+.film-agent-marks .film-chapter {
+  bottom: 5px;
+}
+.film-agent-marks .film-chapter button {
+  color: var(--ui-ink);
+  font-size: 11px;
+  padding-inline: 5px;
+}
+.film-agent-marks i {
+  position: absolute;
+  bottom: 0;
+  pointer-events: none;
+}
+.film-agent-marks .film-agent-before {
+  bottom: 3px;
+}
+.film-agent-open svg {
+  color: var(--pia-sun);
+}
+.film-agent-changes .film-agent-group {
+  gap: 5px;
+}
+.film-agent-group .studio-check {
+  flex: 1 1 100px;
+  color: var(--ui-ink);
+}
+.film-agent-group .studio-row > span,
+.film-agent-decisions .studio-row > span {
+  color: var(--ui-dim);
+}
+.film-agent-mark {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  border-radius: 6px;
+  margin-inline: -5px;
+  padding: 4px 5px;
+}
+.film-agent-mark[data-pointed] {
+  background: var(--ui-lift);
+}
+.film-agent-changes .film-agent-mark > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 6px;
+  min-height: 24px;
+  border: none;
+  color: var(--ui-dim);
+}
+.film-agent-changes .film-agent-mark > button:hover time,
+.film-agent-changes .film-agent-mark > button:focus-visible time {
+  color: var(--pia-sun);
+}
+.film-agent-mark .studio-row {
+  gap: 14px;
+}
+.film-agent-mark .link,
+.film-agent-decisions .link {
+  font-size: inherit;
+  min-height: 24px;
+}
+.film-agent-decisions {
+  width: 100%;
+  gap: 7px;
+}
+.film-agent-decisions.film-studio > label:not(.studio-check, .film-tool) {
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.film-agent-decisions .studio-row {
+  position: sticky;
+  bottom: 0;
+  padding-block: 2px;
+  background: var(--ui-pane);
+}
+.film-agent-decisions .studio-row > :last-child {
+  margin-left: auto;
+}
+.film-agent-decisions [role='alert'] {
+  max-height: 4.5em;
+  overflow-y: auto;
+}
+.film-agent-decisions textarea {
+  max-height: 5lh;
+}
+/* The timeline can take 60% of the window even on a short screen. Leave a scrollable body above the decision row. */
+.film-upper > .side-panel:has(.film-agent-changes) > footer {
+  box-sizing: border-box;
+  padding-block: 6px;
+  max-height: 45%;
+  overflow-y: auto;
+  align-items: start;
+}

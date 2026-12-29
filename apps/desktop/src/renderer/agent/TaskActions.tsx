@@ -14,7 +14,6 @@ import { jump, placeAt } from '../places/places'
 import { place, Popover } from '../popover'
 import { holds, useStore, type Store } from '../store'
 import { pageTurn, showCutStep } from './follow'
-import { cutReviewAvailable, reviewUnavailable } from './useCutDesk'
 
 const materials =
   '请按本项目当前集的剧本做成短片。先核对分镜，缺的镜头从剧本拆出。逐镜检查已有素材和正在生成的任务，优先复用，不重复下单。' +
@@ -156,7 +155,6 @@ function TaskPreview({
   const planning = mode === 'materials'
   const item = tasks?.[index]
   const task = item?.unreadable ? undefined : item
-  const stopped = task?.stopped ?? (task?.review && !cutReviewAvailable ? reviewUnavailable : undefined)
   const target = task?.target
   const original = target && film.episodes.find((item) => item.id === target.episodeId)
   const cut = original?.cuts.find((item) => item.id === target?.cutId)
@@ -234,7 +232,7 @@ function TaskPreview({
         }
         return
       }
-      if (!task || changeModel || different || stopped) return
+      if (!task || changeModel || different || task.stopped) return
       if (!(await act.allSaved('发送')) || !active.current || !current()) return
       await reportBeforePrompt(store)
       if (!active.current || !current() || store.state.agentSending !== request || pageTurn(store.state)) return
@@ -374,7 +372,7 @@ function TaskPreview({
           ) : (
             !item?.unreadable && (
               <>
-                {stopped && <p role="status">{stopped}</p>}
+                {task?.stopped && <p role="status">{task.stopped}</p>}
                 {changeModel || !model ? (
                   <p>
                     {task ? `续作需要 ${task.provider} · ${task.model}` : '请先登录并选择对话模型'}
@@ -406,7 +404,7 @@ function TaskPreview({
               <button
                 type="button"
                 className={dropping ? 'btn small' : 'btn small primary'}
-                disabled={sending || (!dropping && !!(stopped || different || changeModel))}
+                disabled={sending || (!dropping && !!(task?.stopped || different || changeModel))}
                 onClick={() => void (planning ? ask() : decide())}
               >
                 {sending ? '正在处理…' : planning ? '发送备料请求' : dropping ? '确认放弃' : '确认续作'}

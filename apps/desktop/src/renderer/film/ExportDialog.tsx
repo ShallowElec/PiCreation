@@ -33,7 +33,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { showCutStep } from '../agent/follow'
-import { cutReviewAvailable } from '../agent/useCutDesk'
 import { api } from '../bridge'
 import { runtimeAt } from '../chrome/settings/Components'
 import { folderFor, remember, SavedHere, Written } from '../chrome/ExportCard'
@@ -494,7 +493,7 @@ function Findings({
         <span className="film-export-evidence">
           {kind && text ? `有${kind}${marked ? '' : '，请核对'}` : message}
           {text && <SeekTime seek={seek} start={start!} text={text} />}
-          {cutReviewAvailable && span && here && visualRisk(code) && (
+          {span && here && visualRisk(code) && (
             <button
               type="button"
               className="link"
@@ -785,18 +784,18 @@ function Inspection({
       )}
       <div className="film-export-result-head">
         <strong>本地检测</strong>
-        {cutReviewAvailable && here ? (
+        {here ? (
           <button type="button" className="pill" disabled={!!blocked || !!scope} onClick={(event) => review(event.currentTarget, 'whole')}>
             小派看画面
           </button>
-        ) : !here && editable && source ? (
+        ) : editable && source ? (
           <button type="button" className="link" onClick={openSource}>
             在对应剪辑中验片
           </button>
         ) : null}
       </div>
       <p className="film-export-note">仅针对这条成片，不代表当前剪辑。构图与遮挡为本地估算，时码不含出点。</p>
-      {cutReviewAvailable && here && scope ? (
+      {here && scope ? (
         <ReviewRequest
           store={store}
           record={record}
@@ -805,7 +804,7 @@ function Inspection({
           onCancel={() => request(undefined)}
           onClose={onClose}
         />
-      ) : cutReviewAvailable && here && blocked ? (
+      ) : here && blocked ? (
         <div className="film-export-actions film-export-note">
           小派看画面：{blocked}
           {store.state.agent && !finishModel(store.state) && (
@@ -822,7 +821,7 @@ function Inspection({
           )}
         </div>
       ) : editable && !source ? (
-        <p className="film-export-note">找不到对应的剪辑或导出记录，无法标记创作意图{cutReviewAvailable && '或请求小派验片'}。</p>
+        <p className="film-export-note">找不到对应的剪辑或导出记录，无法标记创作意图或请求小派验片。</p>
       ) : null}
       <Findings
         store={store}
