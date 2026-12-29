@@ -529,7 +529,6 @@ function Findings({
       </div>
     )
   }
-  if (!black.length && !silence.length && !other.length) return <p className="film-export-note">未检测到黑场。</p>
   return (
     <div className="film-export-findings">
       {here && eligible && (
@@ -539,7 +538,7 @@ function Findings({
       )}
       {other.map(show)}
       <Stretches label="长静音" rows={silence} show={show} />
-      <Stretches label="黑场" rows={black} show={show} />
+      {black.length ? <Stretches label="黑场" rows={black} show={show} /> : <p className="film-export-note">未检测到黑场。</p>}
     </div>
   )
 }

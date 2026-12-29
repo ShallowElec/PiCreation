@@ -406,8 +406,8 @@ async function exporting() {
   await page.settle()
   await page.click('导出')
   await page.settle(() => store.set({ filmJob: job({ progress: 42 }) }))
-  const done = async () => {
-    page.show(dialog([exportRecord()]))
+  const done = async (record = exportRecord()) => {
+    page.show(dialog([record]))
     await page.settle(() => store.set({ filmJob: job({ state: 'done', progress: 100 }) }))
   }
   return { page, done }
@@ -427,8 +427,17 @@ it('shows only a completed kernel export with its real video, inspection frames 
     `assets/${asset('2', 'png')}`,
   ])
   expect(page.text()).toContain('有长静音，请核对0:01.0–0:01.3有黑场，请核对0:00.0–0:00.3')
+  expect(page.text()).not.toContain('未检测到黑场')
   expect(page.text()).toContain('刚导出')
   expect(page.said()).toEqual(expect.arrayContaining(['下载视频', '下载 SRT']))
+})
+
+it('shows the black frame result alongside the AV1 compatibility warning after export', async () => {
+  const { page, done } = await exporting()
+  const message = '视频使用 AV1 编码，旧设备可能无法播放'
+  await done({ ...exportRecord(), black: [], warnings: [{ code: 'encoder', message }] })
+  expect(page.text()).toContain(message)
+  expect(page.text()).toContain('未检测到黑场。')
 })
 
 it('keeps export records with their own cut until the user chooses one to review', async () => {
@@ -809,7 +818,8 @@ it('seeks the actual historical file in its own timebase, without involving the 
   )
   expect(page.text()).toContain('本地估算')
   expect(page.text()).toContain('部分画面未能检查')
-  expect(page.text()).not.toMatch(/未检测到黑场|验收通过/)
+  expect(page.text()).toContain('未检测到黑场。')
+  expect(page.text()).not.toContain('验收通过')
   expect(page.said()).toContain('定位成片 00:00:00:00–00:00:01:00')
   expect(page.said()).toContain('定位成片 00:00:01:00–00:00:02:00')
   await page.click(`定位成片 ${warningSpan}`)
