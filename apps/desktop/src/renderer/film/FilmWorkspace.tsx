@@ -156,16 +156,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [height, setHeight] = useState(38)
   const silent = useSilent(cut, mayEdit)
   const head = usePlayhead(store, episode.id, cut)
-  const { frame, setFrame, markers, loop, length, played, range, selected, pictures, select, pause, seek } = head
+  const { frame, setFrame, markers, marked, loop, length, played, range, selected, pictures, select, pause, seek } = head
   const protectedPicture = useMemo(() => pictures.find((clip) => clip.protected), [pictures])
   const chosen = pictures.find((c) => c.id === selected)
   const selectedIds = useMemo(() => (selected ? [selected] : []), [selected])
-  const marked = useMemo(() => {
-    if (markers.start === undefined && markers.end === undefined) return
-    const start = markers.start ?? 0
-    const end = Math.min(markers.end ?? length, length)
-    if (start < end) return { start, end }
-  }, [markers, length])
   const displayFrame = Math.min(frame, Math.max(0, length - 1))
   useCutFollow(store, cut, seek, readOnly ? undefined : { episodeId: episode.id, frame: displayFrame, selectedIds, range: marked })
   // With nothing selected it shows the settings of the cut itself.
@@ -797,7 +791,15 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           silent={silent}
         />
       </div>
-      {exporting && <ExportDialog store={store} episode={episode} onClose={() => store.set({ exportDialog: null })} onSelect={jump} />}
+      {exporting && (
+        <ExportDialog
+          store={store}
+          episode={episode}
+          {...(marked && { range: marked })}
+          onClose={() => store.set({ exportDialog: null })}
+          onSelect={jump}
+        />
+      )}
     </main>
   )
 }

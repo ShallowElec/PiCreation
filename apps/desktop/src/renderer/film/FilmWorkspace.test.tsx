@@ -490,6 +490,21 @@ it('does not append a picture rejected by the target lane or missing from the pr
   expect(execute).not.toHaveBeenCalled()
 })
 
+it('offers the timeline I/O range for export and invalidates it when the cut changes', async () => {
+  const store = page(job({ state: 'done' }))
+  const edited = film()
+  const { cuts } = edited.episodes[0]!
+  cuts.push({ ...cuts[0]!, id: 'other', name: '复剪' })
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  const shown = mount(<FilmWorkspace store={store} />)
+  for (const key of ['ArrowRight', 'i', 'ArrowRight', 'o']) await shown.settle(() => press(key))
+  await shown.click('导出')
+  await shown.type('导出范围 入点到出点', '')
+  expect(vi.mocked(api.checkFilm).mock.lastCall![0]).toMatchObject({ cut: { id: 'cut' }, range: { start: 1, end: 3 } })
+  await shown.settle(() => store.set({ opened: { episode: 'episode', cuts: { episode: 'other' } } }))
+  expect(shown.text()).toContain('区间已失效')
+})
+
 it.each([
   ['stays on the cut', true],
   ['leaves and returns to the same cut', false],
