@@ -111,7 +111,7 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
     if (
       /^\s*(?:到|至|[-–—~～]|to)\s*第?\s*\d/i.test(after) ||
       /\d\s*(?:秒|分钟|seconds?|s)?\s*(?:到|至|[-–—~～]|to)\s*$/i.test(before) ||
-      /^\s*(?:处|附近|时(?!长))/.test(after)
+      /^\s*(?:处|附近)/.test(after)
     )
       continue
     if (
@@ -130,7 +130,7 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
       wholeFilm &&
       !/(?:第|从|定位到|跳到|复查|检查)\s*$/.test(before) &&
       !/\b(?:review|check|inspect|seek|jump|insert|start|stop|transition)\b[^,.;\n]*\bat\s*$/i.test(before) &&
-      !(/在\s*$/.test(before) && /^\s*(?:加|添加|插入|切换|开始|结束)/.test(after)) &&
+      !(/在\s*$/.test(before) && /^\s*(?:时\s*)?(?:加|添加|插入|切换|开始|结束)/.test(after)) &&
       !/(?:第\s*\d+\s*镜(?:头)?|字幕|配乐)[^，,。；;\n]*$/.test(before)
     ) {
       inferred ??= seconds
