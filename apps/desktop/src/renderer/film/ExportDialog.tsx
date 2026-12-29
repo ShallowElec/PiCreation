@@ -2,60 +2,78 @@
  * FFmpeg export dialog: preflight first, then the project's export as the kernel tells of it, and only its own inspection
  * of the file. The export goes on without the dialog, which may be closed over it and opened on it again.
  */
+import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ExportResult } from '@picreation/kernel/shared/delivery'
-import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
+import { exportIntentKey, exportIntentWarnings } from '@picreation/kernel/shared/exportIntent'
 import {
+  activeCut,
+  activeEpisode,
+  openFilm,
+  visualRisk,
+  type Episode,
+  type ExportWarning,
+  type FilmExport,
+} from '@picreation/kernel/shared/film'
+import {
+  exportMedia,
   filmUnderWay,
   type CaptionExport,
   type ExportFormat,
   type FilmIssue,
   type FilmJob,
   type FilmPreflight,
+  type OutputOptions,
 } from '@picreation/kernel/shared/filmExport'
 import { followCut } from '@picreation/kernel/shared/followCut'
+import { money } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { captionLines, filmLength, playedCut, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
+import { showCutStep } from '../agent/follow'
+import { cutReviewAvailable } from '../agent/useCutDesk'
 import { api } from '../bridge'
 import { runtimeAt } from '../chrome/settings/Components'
 import { folderFor, remember, SavedHere, Written } from '../chrome/ExportCard'
-import { useEscapeBack } from '../modal'
-import { jump } from '../places/places'
+import { ArrowBack, ArrowForward } from '../icons'
+import { stayed, useEscapeBack } from '../modal'
+import { CANVAS, jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { saveHere, serverSaves, serverShell, shell } from '../shell'
-import { holds, useStore, type Store } from '../store'
+import { holds, useStore, type State, type Store } from '../store'
 import { keep, toast, type ToastAction } from '../toast'
 import { Switch } from '../ui/inputs'
 import { Chip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
+import { timecode } from './assemble'
+import { BatchExport } from './BatchExport'
+import { useBatchQueue } from './batchQueue'
+import { modelBlock } from './creationJob'
+import { captionOptions, Choice, dimensions, formats, qualities, resolutions, type Quality, type Size } from './DeliveryChoices'
 import { exportRecord, exportUnderWay, mayCancel } from './exports'
+import { FilmHandoff } from './FilmHandoff'
+import { finishModel, sendPlan } from './finishJob'
+import { Monitor } from './Monitor'
 import './exportDialog.css'
 
 export interface ExportDialogProps {
   store: Store
   episode: Episode
+  handoff?: boolean
+  readOnly?: boolean
+  range?: OutputOptions['range']
   onClose(): void
   onSelect(id: string): void
 }
 
-type Output = { format: ExportFormat; captions: CaptionExport }
+type Output = OutputOptions & { format: ExportFormat; captions: CaptionExport }
+const modes = ['单片导出', '批量导出', '交接包', '素材引用'] as const
+type Mode = (typeof modes)[number]
 
 /** What the person chose to do with the captions of a cut, for as long as the window is open. */
 const captionsChosen = new WeakMap<Store, Readonly<Record<string, CaptionExport>>>()
-
-const formats: readonly { value: ExportFormat; label: string }[] = [
-  { value: 'mp4', label: 'MP4' },
-  { value: 'webm', label: 'WebM' },
-]
-const captionOptions: readonly { value: CaptionExport; label: string }[] = [
-  { value: 'none', label: '不导出' },
-  { value: 'srt', label: '单独 SRT' },
-  { value: 'embedded', label: '内嵌字幕' },
-  { value: 'burn', label: '烧录字幕' },
-]
 
 const underWay: Record<FilmJob['kind'], string> = {
   export: '正在导出',
@@ -72,41 +90,56 @@ const stateOf = ({ state, kind }: FilmJob) => (state === 'queued' ? '排队中' 
 export const OTHERS_EXPORT = '服务器正在导出其他成片'
 
 const duration = (frames: number, fps: number) => {
+  if (frames % fps) return timecode(frames, fps)
   const seconds = frames / fps
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 }
 
-function Choice<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
+/** A platform sets a canvas and MP4, not the project's format or the clip trims. */
+function Dimensions({
+  output,
   disabled,
+  onChange,
 }: {
-  label: string
-  value: T
-  options: readonly { value: T; label: string }[]
-  onChange(value: T): void
-  disabled?: boolean
+  output: Output
+  disabled: boolean
+  onChange(size: Size | undefined, format: ExportFormat): void
 }) {
+  const value = output.size ? dimensions(output.size) : ''
+  const chosen = resolutions.find(({ size }) => dimensions(size) === value)
+  const preset = output.format === 'mp4' && (!value || chosen?.platform) ? value : 'custom'
+  const change = (value: string, format: ExportFormat) => onChange(resolutions.find(({ size }) => dimensions(size) === value)?.size, format)
   return (
-    <fieldset className="film-export-choice" disabled={disabled}>
-      <legend>{label}</legend>
-      <div>
-        {options.map((option) => (
-          <label key={option.value}>
-            <input
-              type="radio"
-              name={label}
-              aria-label={`${label} ${option.label}`}
-              checked={value === option.value}
-              onChange={() => onChange(option.value)}
-            />
-            {option.label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <>
+      <label className="film-export-dimension">
+        平台预设
+        <select aria-label="平台预设" value={preset} disabled={disabled} onChange={(event) => change(event.target.value, 'mp4')}>
+          <option value="">跟随剪辑 · MP4</option>
+          {resolutions.map(({ size, platform }) =>
+            platform ? (
+              <option key={platform} value={dimensions(size)}>
+                {platform}
+              </option>
+            ) : null,
+          )}
+          {preset === 'custom' && (
+            <option value="custom" disabled>
+              自定义
+            </option>
+          )}
+        </select>
+      </label>
+      <label className="film-export-dimension">
+        分辨率
+        <select aria-label="分辨率" value={value} disabled={disabled} onChange={(event) => change(event.target.value, output.format)}>
+          <option value="">跟随剪辑</option>
+          {resolutions.map(({ size }) => (
+            <option key={dimensions(size)}>{dimensions(size)}</option>
+          ))}
+          {value && !chosen && <option>{value}</option>}
+        </select>
+      </label>
+    </>
   )
 }
 
@@ -114,43 +147,92 @@ function Choice<T extends string>({
 const filesOf = (record: FilmExport) => [extension(record).toUpperCase(), ...(record.subtitles ? ['SRT'] : [])]
 const extension = (record: FilmExport) => record.video.asset.split('.').at(-1) ?? 'mp4'
 
-function PreviewStrip({ cut }: { cut: Cut }) {
-  const clips = cut.clips.filter((clip) => !clip.excluded)
+interface PreviewPlan {
+  cut: PlayedCut
+  output: Output
+  media: ReturnType<typeof exportMedia>
+  length: number
+}
+
+/** Keep project time for trims, motion and transitions. Only the active layers need a decoder. */
+function PreviewStrip({ cut, output, media, length }: PreviewPlan) {
+  const start = output.range?.start ?? 0
+  const end = output.range?.end ?? length
+  const [frame, seek] = useState(start)
+  const preview = useMemo(() => {
+    // Titles follow the track. An explicit burn request includes dialogue even if it was hidden in the editor.
+    const titles = !cut.muted.includes('captions')
+    const burn = output.captions === 'burn'
+    return {
+      ...cut,
+      ...output.size,
+      captions: media.captions.filter((cue) => (cue.lane ? titles : burn)),
+      muted: titles ? cut.muted : cut.muted.filter((track) => track !== 'captions'),
+    }
+  }, [cut, media.captions, output.captions, output.size])
+  const stops = useMemo(() => {
+    const points = new Set([start])
+    for (const clip of media.pictures) if (clip.start > start) points.add(clip.start)
+    for (const cue of preview.captions) if (cue.lane && cue.start > start) points.add(cue.start)
+    return [...points].sort((a, b) => a - b)
+  }, [start, media.pictures, preview.captions])
+  const previous = stops.findLast((at) => at < frame)
+  const next = stops.find((at) => at > frame)
+  const clock = timecode(frame, cut.fps)
   return (
-    <section className="film-export-preview-strip" aria-label="镜头预览">
-      {clips.length ? (
-        clips.map((clip) => {
-          const asset = clip.source?.kind === 'image' ? clip.source.asset : clip.source?.poster
-          return asset ? <img key={clip.id} src={assetUrl(asset)} alt={clip.name} /> : <span key={clip.id}>{clip.name}</span>
-        })
-      ) : (
-        <span>暂无画面</span>
-      )}
-    </section>
+    <div className="film-export-preview-strip">
+      <Monitor cut={preview} frame={frame} playing={false} passive label="导出画面预览" />
+      <div className="film-export-preview-bar">
+        <span data-tip="本地画面预览，不播放声音">预览</span>
+        <button type="button" aria-label="预览上一镜" disabled={previous === undefined} onClick={() => seek(previous!)}>
+          <ArrowBack />
+        </button>
+        <input
+          type="range"
+          aria-label="预览帧"
+          aria-valuetext={clock}
+          min={start}
+          max={end - 1}
+          disabled={end - start === 1}
+          value={frame}
+          onChange={(event) => seek(Number(event.target.value))}
+        />
+        <button type="button" aria-label="预览下一镜" disabled={next === undefined} onClick={() => seek(next!)}>
+          <ArrowForward />
+        </button>
+        <output>{clock}</output>
+      </div>
+    </div>
   )
 }
 
 function Preflight({
   cut,
   output,
+  media,
+  lines,
+  length,
+  invalid,
   preflight,
   checking,
   problem,
   failure,
   onSelectIssue,
-}: {
-  cut: Cut
-  output: Output
+  onMedia,
+}: PreviewPlan & {
+  lines: number
+  invalid: boolean
   preflight: FilmPreflight | null
   checking: boolean
   problem: Worded | null
   /** The export just made, which failed. */
   failure: FilmJob | undefined
   onSelectIssue(id: string | undefined): void
+  onMedia(): void
 }) {
-  const played = playedCut(cut)
-  const { clips, sounds } = played
-  const frames = preflight?.durationFrames ?? pictureLength(cut)
+  const { pictures, sounds, captions } = media
+  const titles = cut.muted.includes('captions') ? 0 : captions.filter((caption) => caption.lane && caption.text.trim()).length
+  const frames = preflight?.durationFrames ?? (output.range ? output.range.end - output.range.start : length)
   const warnings = preflight?.warnings ?? []
   const errors = preflight?.errors ?? []
   return (
@@ -165,13 +247,21 @@ function Preflight({
           {!checking && preflight?.codec && <Chip>{preflight.codec}</Chip>}
         </span>
       </div>
-      <PreviewStrip cut={cut} />
+      {!invalid && length > 0 && <PreviewStrip cut={cut} output={output} media={media} length={length} />}
+      {output.size && pictures.length > 0 && output.size.width * cut.height !== output.size.height * cut.width && (
+        <p className="film-export-note">画幅已改变，导出时按各片段的「适配」或「裁切」设置重新构图。</p>
+      )}
       <div className="film-figures">
         <Stat label="时长">{duration(frames, cut.fps)}</Stat>
-        <Stat label="画面">{clips.length}</Stat>
-        <Stat label="音频">{sounds.filter((sound) => audible(cut, sound.track)).length}</Stat>
-        <Stat label="字幕">{output.captions === 'none' ? '不导出' : captionLines(played).length}</Stat>
+        <Stat label="画面">{pictures.length}</Stat>
+        <Stat label="音频">{sounds.length}</Stat>
+        <Stat label="字幕">{output.captions === 'none' ? '不导出' : lines}</Stat>
+        {titles > 0 && <Stat label="烧录文字">{titles}</Stat>}
       </div>
+      {(output.captions === 'srt' || output.captions === 'embedded') &&
+        captions.some((cue) => !cue.lane && (cue.animation || cue.positions?.length)) && (
+          <p className="film-export-note">对白字幕动画仅在烧录时保留。</p>
+        )}
       {failure && (
         <div className="film-export-errors" role="alert">
           导出失败：{failure.error}
@@ -179,7 +269,9 @@ function Preflight({
         </div>
       )}
       {checking ? (
-        <p className="film-export-note">正在检查…</p>
+        <p className="film-export-note" role="status">
+          正在检查…
+        </p>
       ) : problem ? (
         <div className="film-export-errors" role="alert">
           {problem.message}
@@ -198,8 +290,14 @@ function Preflight({
               {issue.item && <span>定位</span>}
             </button>
           ))}
+          {errors.some(({ code }) => code === 'missing-media') && (
+            <button className="link" type="button" onClick={onMedia}>
+              重连缺失素材
+            </button>
+          )}
         </div>
-      ) : warnings.length ? (
+      ) : null}
+      {!checking && !problem && warnings.length > 0 && (
         <div className="film-export-warnings">
           {warnings.map((warning) => (
             <button
@@ -213,8 +311,11 @@ function Preflight({
             </button>
           ))}
         </div>
-      ) : (
-        preflight && <p className="film-export-ok">预检通过</p>
+      )}
+      {!checking && !problem && preflight && !errors.length && !warnings.length && (
+        <p className="film-export-ok" role="status">
+          预检通过
+        </p>
       )}
     </section>
   )
@@ -233,7 +334,9 @@ function UnderWay({ job }: { job: FilmJob }) {
       {job.state === 'queued' ? (
         <p className="film-export-note">{OTHERS_EXPORT}</p>
       ) : (
-        job.kind === 'export' && <Meter progress label="进度" valueText={`${job.progress}%`} value={job.progress} max={100} />
+        (job.kind === 'export' || job.kind === 'handoff') && (
+          <Meter progress label="进度" valueText={`${job.progress}%`} value={job.progress} max={100} />
+        )
       )}
     </section>
   )
@@ -242,20 +345,291 @@ function UnderWay({ job }: { job: FilmJob }) {
 /** As many stretches as are told one by one. */
 const TOLD = 6
 
-/** What the finished film has at some times, once, with those: whether it is meant to be there, only its author knows. */
-function Stretches({ says, at }: { says: string; at: readonly { start?: number | undefined; end?: number | undefined }[] }) {
-  if (!at.length) return null
-  const clock = (seconds = 0) => `${Math.floor(seconds / 60)}:${(Math.floor((seconds % 60) * 10) / 10).toFixed(1).padStart(4, '0')}`
+type Span = NonNullable<FilmExport['range']>
+type Interval = Pick<ExportWarning, 'start' | 'end'>
+type Seek = (second: number) => void
+
+/** Issue times belong to the encoded video, not to the editor's playhead or the current in/out marks. */
+function interval({ start, end }: Interval, { fps, frames }: FilmExport): Span | undefined {
+  if (start === undefined || end === undefined || start < 0) return
+  const from = Math.round(start * fps)
+  const to = Math.min(frames, Math.round(end * fps))
+  if (to > from) return { start: from, end: to }
+}
+
+const spanText = ({ start, end }: Span, fps: number) => `${timecode(start, fps)}–${timecode(end, fps)}`
+
+function SeekTime({ seek, start, text }: { seek: Seek; start: number; text: string }) {
   return (
-    <p className="film-export-warning">
-      {says}
-      {at.slice(0, TOLD).map(({ start, end }) => (
-        <Chip key={start}>
-          {clock(start)}–{clock(end)}
-        </Chip>
-      ))}
-      {at.length > TOLD && <Chip>+{at.length - TOLD}</Chip>}
-    </p>
+    <button type="button" className="link film-export-seek" aria-label={`定位成片 ${text}`} onClick={() => seek(start)}>
+      {text}
+    </button>
+  )
+}
+
+function clock(seconds: number) {
+  const ms = Math.round(seconds * 1000)
+  const digits = ms % 10 ? 3 : ms % 100 ? 2 : 1
+  const part = ((ms % 60_000) / 1000).toFixed(digits).padStart(digits + 3, '0')
+  return `${Math.floor(ms / 60_000)}:${part}`
+}
+
+interface Finding {
+  warning: ExportWarning
+  key: string | undefined
+}
+
+function findingsOf(record: FilmExport, episodeId: string | undefined) {
+  const other: Finding[] = []
+  const silence: Finding[] = []
+  const black: Finding[] = []
+  const keys = new Set<string>()
+  for (const warning of exportIntentWarnings(record)) {
+    const key = episodeId && exportIntentKey(episodeId, record, warning)
+    if (key && keys.has(key)) continue
+    if (key) keys.add(key)
+    const rows = warning.code === 'black' ? black : warning.code === 'silence' ? silence : other
+    rows.push({ warning, key })
+  }
+  // An older measurement missing from the warning list may precede the ones it already contained.
+  black.sort((a, b) => (a.warning.start ?? Infinity) - (b.warning.start ?? Infinity))
+  return { other, silence, black, eligible: keys.size > 0 }
+}
+
+function Stretches({ label, rows, show }: { label: string; rows: Finding[]; show(row: Finding, index: number): ReactNode }) {
+  const [all, setAll] = useState(false)
+  return (
+    <>
+      {(all || rows.length <= TOLD ? rows : rows.slice(0, TOLD)).map(show)}
+      {rows.length > TOLD && (
+        <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? `收起${label}` : `展开另外 ${rows.length - TOLD} 段${label}`}
+        </button>
+      )}
+    </>
+  )
+}
+
+const inEditor = (s: State) => !s.home && s.place.place === 'canvas' && s.workspace === 'edit'
+
+function canInspect(s: State, documentId: string, principal: State['principal']) {
+  return (
+    !s.closed &&
+    s.documentId === documentId &&
+    s.principal.id === principal.id &&
+    s.principal.account === principal.account &&
+    holds(s, 'own') &&
+    holds(s, 'edit')
+  )
+}
+
+/** A decision concerns one measured finding. It neither changes the export nor asks a model to look at it. */
+function Findings({
+  store,
+  record,
+  episodeId,
+  here,
+  seek,
+  review,
+  reviewBlocked,
+}: {
+  store: Store
+  record: FilmExport
+  episodeId: string | undefined
+  here: boolean
+  seek: Seek
+  review(button: HTMLButtonElement, span: Span): void
+  reviewBlocked: boolean
+}) {
+  const { other, silence, black, eligible } = useMemo(() => findingsOf(record, episodeId), [record, episodeId])
+  const keys = useStore(store, (s) => s.agent && s.agent.exportIntents)
+  const accepted = useMemo(() => keys && new Set(keys), [keys])
+  const rev = useStore(store, (s) => s.rev)
+  const online = useStore(store, (s) => s.online)
+  const busy = useStore(store, (s) => !!s.agentSending)
+  const [pending, setPending] = useState<string>()
+  const [problem, setProblem] = useState<{ key: string; message: string }>()
+  const { documentId, principal, doc, opened, exportDialog } = store.state
+  const connection = store.cuts
+  const current = () => {
+    const s = store.state
+    return s.online && store.cuts === connection && canInspect(s, documentId, principal) && s.rev === rev && s.doc === doc
+  }
+  const viewing = () => current() && inEditor(store.state) && store.state.opened === opened && store.state.exportDialog === exportDialog
+  const decide = async (key: string, intentional: boolean) => {
+    const { agent, agentSending } = store.state
+    if (!here || !episodeId || !agent || agentSending || !viewing() || !!agent.exportIntents?.includes(key) === intentional) return
+    // Closing and reopening another record of the same file must not start a second write.
+    const request = Symbol()
+    store.set({ agentSending: request })
+    setPending(key)
+    setProblem(undefined)
+    try {
+      await api.agentExportDecision({ documentId, rev, episodeId, exportId: record.id, key, intentional })
+      // The answer can beat the channel. Never replace a newer snapshot, including decisions made on another page.
+      if (current() && store.state.agentSending === request && store.state.agent === agent) {
+        const { exportIntents = [], ...rest } = agent
+        const next = intentional ? [...exportIntents, key] : exportIntents.filter((item) => item !== key)
+        store.set({ agent: next.length ? { ...rest, exportIntents: next } : rest })
+      }
+    } catch (error) {
+      if (viewing() && store.state.agentSending === request)
+        setProblem({ key, message: act.wordsOf(error, '未能保存创作意图，请重试').message })
+    } finally {
+      setPending(undefined)
+      if (store.state.agentSending === request) store.set({ agentSending: null })
+    }
+  }
+  const show = ({ warning, key }: Finding, index: number) => {
+    const { code, start, end, message } = warning
+    const span = interval(warning, record)
+    const kind = code === 'black' ? '黑场' : code === 'silence' ? '长静音' : undefined
+    const text =
+      kind && start !== undefined && end !== undefined && start >= 0 && end > start
+        ? `${clock(start)}–${clock(end)}`
+        : span && spanText(span, record.fps)
+    const marked = !!key && accepted?.has(key)
+    return (
+      <div className="film-export-warning" key={key ?? index} data-intended={marked || undefined}>
+        <span className="film-export-evidence">
+          {kind && text ? `有${kind}${marked ? '' : '，请核对'}` : message}
+          {text && <SeekTime seek={seek} start={start!} text={text} />}
+          {cutReviewAvailable && span && here && visualRisk(code) && (
+            <button
+              type="button"
+              className="link"
+              aria-label={`小派看这段 ${text}`}
+              disabled={reviewBlocked}
+              onClick={(event) => review(event.currentTarget, span)}
+            >
+              小派看这段
+            </button>
+          )}
+        </span>
+        {key && here ? (
+          <button
+            type="button"
+            className="film-export-intent"
+            aria-label={`${marked ? '撤销创作意图标记' : '标为创作意图'}：${kind ?? message} ${text}`}
+            disabled={!online || keys === null}
+            aria-disabled={busy || !online || keys === null}
+            aria-busy={pending === key}
+            onClick={() => void decide(key, !marked)}
+          >
+            <span role="status">{pending === key ? '保存中…' : marked ? '创作意图 · 撤销' : '标为创作意图'}</span>
+          </button>
+        ) : marked ? (
+          <span>已标为创作意图</span>
+        ) : null}
+        {key && here && problem?.key === key && (
+          <span className="film-export-errors" role="alert">
+            {problem.message}
+          </span>
+        )}
+      </div>
+    )
+  }
+  if (!black.length && !silence.length && !other.length) return <p className="film-export-note">未检测到黑场。</p>
+  return (
+    <div className="film-export-findings">
+      {here && eligible && (
+        <p className="film-export-note">
+          标记仅限你在本项目中使用，不发送画面。小派保留检测结果，只跳过同一剪辑、同一成片、同一时段的这项复核。
+        </p>
+      )}
+      {other.map(show)}
+      <Stretches label="长静音" rows={silence} show={show} />
+      <Stretches label="黑场" rows={black} show={show} />
+    </div>
+  )
+}
+
+/** First confirm the text and its cost. The tool asks separately before it can return any images to the model. */
+function ReviewRequest({
+  store,
+  record,
+  episodeId,
+  scope,
+  onCancel,
+  onClose,
+}: {
+  store: Store
+  record: FilmExport
+  episodeId: string
+  scope: Span | 'whole'
+  onCancel(): void
+  onClose(): void
+}) {
+  const [plan] = useState(() => {
+    const { documentId, rev, principal, opened } = store.state
+    const origin = record.range?.start ?? 0
+    const range = scope === 'whole' ? undefined : { start: origin + scope.start, end: origin + scope.end }
+    const target = { documentId, rev, episodeId, cutId: record.cutId, exportId: record.id, range, includeStills: true }
+    const text = [
+      '仅验看这条导出记录。按以下参数调用 audit_cut，若记录、剪辑或范围不符就停止。不要修改、生成或重新导出。',
+      '只在另行确认后查看该范围的抽样画面。结合本地提示核对黑边、主体裁切和字幕遮挡，按成片时码说明风险和未检查部分。',
+      '如果拒绝发送画面，保留本地检测结论，不要再次请求。不要把抽样或历史记录当作当前剪辑的验收结果。',
+      JSON.stringify(target).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
+    ].join('\n')
+    return { target, text, model: finishModel(store.state), principal, connection: store.cuts, opened }
+  })
+  const { model, target } = plan
+  const invalid = (s: State) =>
+    !model ||
+    !s.online ||
+    !inEditor(s) ||
+    !canInspect(s, target.documentId, plan.principal) ||
+    s.rev !== target.rev ||
+    s.opened !== plan.opened ||
+    store.cuts !== plan.connection ||
+    !equal(model, finishModel(s))
+  const stale = useStore(store, invalid)
+  const blocked = useStore(store, modelBlock)
+  const [problem, setProblem] = useState('')
+  const panel = useRef<HTMLElement>(null)
+  useEscapeBack('film-export-review', onCancel)
+  useLayoutEffect(() => {
+    panel.current?.focus({ preventScroll: true })
+    panel.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
+  const send = async () => {
+    if (stale || blocked) return
+    setProblem('')
+    try {
+      await sendPlan(store, plan.text, 'audit', () => {
+        if (!panel.current || invalid(store.state)) throw new Error('剪辑或模型已变更，请重新确认')
+      })
+      if (panel.current) onClose()
+    } catch (error) {
+      if (panel.current) setProblem(act.wordsOf(error, '未能发送验片请求').message)
+    }
+  }
+  return (
+    <section ref={panel} tabIndex={-1} className="film-export-review" aria-label="确认验片请求">
+      <h3>
+        {scope === 'whole' ? '整条导出记录' : '仅这一段'} ·{' '}
+        {spanText(scope === 'whole' ? { start: 0, end: record.frames } : scope, record.fps)}
+      </h3>
+      {model && (
+        <p>
+          {model.name} · {model.model} · {model.billing === 'plan' ? '使用账号套餐' : '按模型用量计费'}，本轮上限 {money(model.cap)}。
+        </p>
+      )}
+      <p>先联网发送文字请求。另行同意后，才会把此范围内最多 3 张缩略图（含烧录文字）发给本轮模型。不发送画面仍保留本地检测结果。</p>
+      <details>
+        <summary>查看发送的文字</summary>
+        <p>{plan.text}</p>
+      </details>
+      {(stale || blocked || problem) && <p role="status">{stale ? '剪辑、模型或费用设置已变更，请重新确认。' : blocked || problem}</p>}
+      <div className="film-export-actions">
+        <button type="button" className="link" onClick={onCancel}>
+          取消
+        </button>
+        <button type="button" className="pill primary" disabled={stale || !!blocked} onClick={() => void send()}>
+          发送验片请求
+        </button>
+      </div>
+    </section>
   )
 }
 
@@ -297,9 +671,62 @@ function useSaving(store: Store, record: FilmExport) {
   return { saving, saved, save }
 }
 
-function Inspection({ store, record, label }: { store: Store; record: FilmExport; label: string }) {
+function Inspection({
+  store,
+  record,
+  label,
+  readOnly,
+  onClose,
+}: {
+  store: Store
+  record: FilmExport
+  label: string
+  readOnly?: boolean
+  onClose(): void
+}) {
   const { saving, saved, save } = useSaving(store, record)
-  const warnings = record.warnings ?? []
+  const video = useRef<HTMLVideoElement>(null)
+  const [failed, setFailed] = useState(false)
+  const [scope, request] = useState<Span | 'whole'>()
+  const launch = useRef<HTMLButtonElement>(null)
+  const doc = useStore(store, (s) => s.doc)
+  const opened = useStore(store, (s) => s.opened)
+  const [origin] = useState(() => ({ documentId: store.state.documentId, principal: store.state.principal }))
+  const editable = useStore(store, (s) => canInspect(s, origin.documentId, origin.principal)) && !readOnly
+  const editing = useStore(store, inEditor)
+  const blocked = useStore(store, (s) => (!s.online ? '未连接，请恢复连接后重试' : modelBlock(s)))
+  const source = useMemo(() => {
+    const saved = exportRecord(doc, record.id)
+    if (!saved || !equal(saved.record, record) || !saved.episode.cuts.some((cut) => cut.id === record.cutId)) return
+    const current = activeEpisode(openFilm(saved.film, opened))
+    return { episodeId: saved.episode.id, active: current.id === saved.episode.id && current.activeCut === record.cutId }
+  }, [doc, opened, record])
+  const seek = (start: number) => {
+    const player = video.current
+    if (!player) return
+    player.pause()
+    player.currentTime = start
+    player.focus({ preventScroll: true })
+    player.scrollIntoView({ block: 'nearest' })
+  }
+  const review = (button: HTMLButtonElement, span: Span | 'whole') => {
+    launch.current = button
+    request(span)
+  }
+  useLayoutEffect(() => {
+    if (!scope) {
+      launch.current?.focus()
+      launch.current = null
+    }
+  }, [scope])
+  const openSource = () => {
+    if (!source || stayed()) return
+    const { episodeId } = source
+    if (showCutStep(store, { episodeId, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev }))
+      store.set({ home: false, place: CANVAS, exportDialog: { record } })
+  }
+  const here = editable && source?.active && editing
+  if (scope && !here) request(undefined)
   const saveSubtitles = () => {
     if (!record.subtitles) return
     const url = URL.createObjectURL(new Blob([record.subtitles], { type: 'text/plain;charset=utf-8' }))
@@ -308,7 +735,20 @@ function Inspection({ store, record, label }: { store: Store; record: FilmExport
   }
   return (
     <section className="film-export-result" aria-label="导出验片">
-      <video controls preload="metadata" src={assetUrl(record.video.asset)} poster={record.video.poster && assetUrl(record.video.poster)} />
+      <video
+        ref={video}
+        aria-label="已导出成片"
+        controls
+        preload="metadata"
+        src={assetUrl(record.video.asset)}
+        poster={record.video.poster && assetUrl(record.video.poster)}
+        onError={() => setFailed(true)}
+      />
+      {failed && (
+        <p className="film-export-errors" role="alert">
+          无法播放这条成片，请保存视频后在本地查看。
+        </p>
+      )}
       <div className="film-export-result-head">
         <div>
           <strong>{record.name}</strong>
@@ -337,22 +777,68 @@ function Inspection({ store, record, label }: { store: Store; record: FilmExport
         <Stat label="时长">{duration(record.frames, record.fps)}</Stat>
         <Stat label="帧率">{record.fps} fps</Stat>
         <Stat label="声音">{record.audio ? '有' : '无'}</Stat>
+        {record.quality && <Stat label="质量">{qualities.find(({ value }) => value === record.quality)?.label}</Stat>}
       </div>
+      {record.range && (
+        <p className="film-export-note">
+          入点 {timecode(record.range.start, record.fps)} · 出点 {timecode(record.range.end, record.fps)}
+        </p>
+      )}
+      <div className="film-export-result-head">
+        <strong>本地检测</strong>
+        {cutReviewAvailable && here ? (
+          <button type="button" className="pill" disabled={!!blocked || !!scope} onClick={(event) => review(event.currentTarget, 'whole')}>
+            小派看画面
+          </button>
+        ) : !here && editable && source ? (
+          <button type="button" className="link" onClick={openSource}>
+            在对应剪辑中验片
+          </button>
+        ) : null}
+      </div>
+      <p className="film-export-note">仅针对这条成片，不代表当前剪辑。构图与遮挡为本地估算，时码不含出点。</p>
+      {cutReviewAvailable && here && scope ? (
+        <ReviewRequest
+          store={store}
+          record={record}
+          episodeId={source.episodeId}
+          scope={scope}
+          onCancel={() => request(undefined)}
+          onClose={onClose}
+        />
+      ) : cutReviewAvailable && here && blocked ? (
+        <div className="film-export-actions film-export-note">
+          小派看画面：{blocked}
+          {store.state.agent && !finishModel(store.state) && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onClose()
+                jump(store, placeAt('agent'))
+              }}
+            >
+              去设置
+            </button>
+          )}
+        </div>
+      ) : editable && !source ? (
+        <p className="film-export-note">找不到对应的剪辑或导出记录，无法标记创作意图{cutReviewAvailable && '或请求小派验片'}。</p>
+      ) : null}
+      <Findings
+        store={store}
+        record={record}
+        episodeId={editable ? source?.episodeId : undefined}
+        here={!!here}
+        seek={seek}
+        review={review}
+        reviewBlocked={!!blocked || !!scope}
+      />
       <section className="film-export-stills" aria-label="首中尾帧">
         {record.stills.map((still, index) => (
           <img key={index} src={assetUrl(still.asset)} alt={still.name} />
         ))}
       </section>
-      {warnings
-        .filter(({ code }) => code !== 'black' && code !== 'silence')
-        .map((warning, index) => (
-          <p key={`${warning.code}:${index}`} className="film-export-warning">
-            {warning.message}
-          </p>
-        ))}
-      <Stretches says="有长静音，请核对" at={warnings.filter(({ code }) => code === 'silence')} />
-      <Stretches says="有黑场，请核对" at={record.black} />
-      {!record.black.length && <p className="film-export-ok">未检测到黑场。</p>}
     </section>
   )
 }
@@ -382,7 +868,17 @@ function InstallWay({ store, onClose }: { store: Store; onClose(): void }) {
 }
 
 /** What an export is set up, followed and looked at in, which holds the keys over whatever is under it. */
-function Frame({ size, onClose, children }: { size?: readonly string[]; onClose(): void; children: ReactNode }) {
+function Frame({
+  size,
+  onClose,
+  navigation,
+  children,
+}: {
+  size?: readonly string[]
+  onClose(): void
+  navigation?: ReactNode
+  children: ReactNode
+}) {
   const close = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     close.current?.focus()
@@ -398,6 +894,7 @@ function Frame({ size, onClose, children }: { size?: readonly string[]; onClose(
               <Chip key={figure}>{figure}</Chip>
             ))}
           </div>
+          {navigation}
           <button ref={close} type="button" className="icon-button" aria-label="关闭" onClick={onClose}>
             ×
           </button>
@@ -411,37 +908,63 @@ function Frame({ size, onClose, children }: { size?: readonly string[]; onClose(
 /** One export's record alone, over whatever the window shows, as 查看 on the toast that tells of it asks. */
 export function ExportRecord({ store }: { store: Store }) {
   const record = useStore(store, (s) => s.exportDialog?.record)
+  const latest = useStore(store, (s) => s.filmJob?.id)
   if (!record) return null
+  const close = () => store.set({ exportDialog: null })
   return (
-    <Frame onClose={() => store.set({ exportDialog: null })}>
-      <Inspection key={record.id} store={store} record={record} label="刚导出" />
+    <Frame onClose={close}>
+      <Inspection key={record.id} store={store} record={record} label={latest === record.id ? '刚导出' : '历史'} onClose={close} />
     </Frame>
   )
 }
 
 /** The modal never claims a file exists before the kernel put its inspected record in the film. */
-export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialogProps) {
+export function ExportDialog({ store, episode, range, readOnly, handoff, onClose, onSelect }: ExportDialogProps) {
+  const { queue, batch } = useBatchQueue(store)
+  const [mode, setMode] = useState<Mode>(() => (batch?.running || batch?.saving ? '批量导出' : handoff ? '交接包' : '单片导出'))
+  const connected = useStore(store, (s) => s.online)
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const stored = activeCut(episode)
   const cut = useMemo(() => followCut(doc, episode, stored, backend), [doc, episode, stored, backend])
   const job = useStore(store, (s) => s.filmJob)
-  const ongoing = filmUnderWay(job) ? job : undefined
+  const working = filmUnderWay(job) ? job : undefined
+  // An ordinary export takes precedence over preview generation, which the kernel stops first.
+  const ongoing = working?.kind === 'cache' ? undefined : working
   const exporting = useStore(store, exportUnderWay)?.id
-  const editable = holds(store.state, 'edit')
+  const editable = useStore(store, (s) => holds(s, 'edit') && holds(s, 'own')) && !readOnly
   const [format, setFormat] = useState<ExportFormat>('mp4')
+  const [size, setSize] = useState<Size>()
+  const [quality, setQuality] = useState<Quality>()
+  const [marked, setMarked] = useState(false)
+  const played = useMemo(() => playedCut(cut), [cut])
+  const length = useMemo(() => filmLength(played), [played])
+  const from = marked ? range?.start : undefined
+  const to = marked ? range?.end : undefined
+  const selection = useMemo(() => (from !== undefined && to !== undefined ? { start: from, end: to } : undefined), [from, to])
+  const available = !!range && range.start >= 0 && range.start < range.end && range.end <= length
+  const invalid = marked && !available
+  const media = useMemo(() => exportMedia(played, selection), [played, selection])
+  const lines = useMemo(
+    () => captionLines(played.continues ? { captions: media.captions, continues: played.continues } : media).length,
+    [media, played.continues],
+  )
   const [choices, setChoices] = useState(() => captionsChosen.get(store) ?? {})
   const chosenOf = JSON.stringify([store.state.documentId, episode.id, cut.id])
   // Captions hidden in the preview are in no picture unless asked for.
-  const shows = useMemo(() => !cut.muted.includes('captions') && captionLines(playedCut(cut)).length > 0, [cut])
+  const shows = !cut.muted.includes('captions') && lines > 0
   // Which cut's captions cannot be burnt in here.
   const [unburnt, setUnburnt] = useState<string>()
   const picked = choices[chosenOf]
   const captions = picked ?? (!shows ? 'none' : unburnt === chosenOf ? 'embedded' : 'burn')
-  const chosen = useMemo<Output>(() => ({ format, captions }), [format, captions])
+  const chosen = useMemo<Output>(
+    () => ({ format, captions, ...(selection && { range: selection }), ...(size && { size }), ...(quality && { quality }) }),
+    [format, captions, selection, size, quality],
+  )
   const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
   const [checking, setChecking] = useState(editable)
+  const [starting, setStarting] = useState(false)
   const [problem, setProblem] = useState<Worded | null>(null)
   // The export looked at: the one under way, through to its record, or one chosen from 记录.
   const [at, setAt] = useState<string | null>(null)
@@ -453,11 +976,14 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const history = useMemo(() => episode.exports.filter((record) => record.cutId === cut.id), [cut.id, episode.exports])
   // One of another cut, as when the cut was switched while it was made, is found in the film.
   const shown = useMemo(
-    () => (at === null ? undefined : (history.find((record) => record.id === at) ?? exportRecord(doc, at)?.record)),
-    [at, doc, history],
+    () => (at === null ? undefined : (episode.exports.find((record) => record.id === at) ?? exportRecord(doc, at)?.record)),
+    [at, doc, episode.exports],
   )
   const records = shown && !history.includes(shown) ? [shown, ...history] : history
   const output = ongoing?.output ?? chosen
+  const inOut = ongoing?.output ? ongoing.output.range : available ? range : undefined
+  const current = !ongoing?.output || (ongoing.output.cutId === cut.id && ongoing.output.episodeId === episode.id)
+  const target = output.size ?? (current ? cut : undefined)
 
   // Another cut brings records of its own. The project's last export is looked at first when it failed and was of this cut,
   // for why; one under way, whichever cut it is of, is looked at until it ends. The episodes' cuts share their ids.
@@ -470,16 +996,24 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     if (exporting) setAt(exporting)
   }, [exporting, episode.id, cut.id])
   const busy = ongoing !== undefined
+  const disabled = busy || starting || !editable || !connected
   useEffect(() => {
     // Nothing can start meanwhile, and the check would try the encoder the export is using.
-    if (busy || !editable) return
+    if (mode !== '单片导出' || busy || !editable || !connected) return
+    setPreflight(null)
+    if (invalid) {
+      setChecking(false)
+      setProblem({ message: '区间已失效，请重新标记入点和出点，或选择整片' })
+      return
+    }
     let live = true
     setChecking(true)
     setProblem(null)
     void api.checkFilm(payload).then(
       (next) => {
         if (!live) return
-        if (!picked && next.errors.some(({ code }) => code === 'caption-burn' || code === 'caption-font')) return setUnburnt(chosenOf)
+        if (!picked && captions === 'burn' && next.errors.some(({ code }) => code === 'caption-burn' || code === 'caption-font'))
+          return setUnburnt(chosenOf)
         setPreflight(next)
         setChecking(false)
       },
@@ -494,7 +1028,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       live = false
     }
     // `online`: a server that has the FFmpeg is asked anew once it is back. `cut`: a clip may play another version by then.
-  }, [payload, cut, busy, editable, online, picked, chosenOf])
+  }, [mode, payload, cut, busy, editable, connected, online, picked, chosenOf, captions, invalid])
 
   const selectIssue = (id: string | undefined) => {
     if (!id) return
@@ -504,7 +1038,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const start = async () => {
     setAt(null)
     setProblem(null)
-    setChecking(true)
+    setStarting(true)
     try {
       const latest = await api.checkFilm(payload)
       setPreflight(latest)
@@ -514,33 +1048,130 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     } catch (error) {
       setProblem(act.wordsOf(error, '导出失败，请重试'))
     } finally {
-      setChecking(false)
+      setStarting(false)
     }
   }
   // Once 导出 is pressed, which checks anew, the server's disk may have room again, or a check that failed go through.
   const wrong = preflight?.errors.some(({ code }) => code !== 'room')
-  const blocked = checking || busy || !(preflight ?? problem) || wrong
-  const lacking = checking ? undefined : preflight?.errors.find(lacksFfmpeg)
+  const blocked = checking || disabled || invalid || !(preflight ?? problem) || wrong
+  const lacking = checking || starting ? undefined : preflight?.errors.find(lacksFfmpeg)
+
+  const navigation = (
+    <nav aria-label="导出方式" className="film-export-modes">
+      {modes.map((label) => (
+        <button
+          type="button"
+          key={label}
+          aria-pressed={mode === label}
+          disabled={starting || batch?.running || !!batch?.saving || (mode === '交接包' && working?.kind === 'handoff')}
+          onClick={() => setMode(label)}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  )
+  const mediaPage = () => setMode('素材引用')
+  if (mode !== '单片导出') {
+    const reason = !editable ? '当前版本只读' : !connected ? '未连接，请恢复连接后重试' : working ? stateOf(working) : ''
+    return (
+      <Frame navigation={navigation} onClose={onClose}>
+        {mode === '批量导出' ? (
+          <BatchExport
+            key={JSON.stringify([queue.person, queue.document, episode.id])}
+            store={store}
+            episode={episode}
+            blocked={reason}
+            queue={queue}
+            batch={batch}
+            onInspect={(id) => {
+              if (!episode.exports.some((record) => record.id === id) && !exportRecord(doc, id)) return toast('导出记录已删除')
+              setAt(id)
+              setMode('单片导出')
+            }}
+            onMedia={mediaPage}
+          />
+        ) : (
+          <FilmHandoff
+            key={JSON.stringify([queue.person, chosenOf])}
+            store={store}
+            episode={episode}
+            media={mode === '素材引用'}
+            blocked={reason}
+            onMedia={mediaPage}
+            onSelect={selectIssue}
+          />
+        )}
+      </Frame>
+    )
+  }
 
   return (
-    <Frame size={[`${cut.width} × ${cut.height}`, `${cut.fps} fps`]} onClose={onClose}>
+    <Frame
+      navigation={navigation}
+      size={[...(target ? [dimensions(target)] : []), ...(current ? [`${cut.fps} fps`] : [])]}
+      onClose={onClose}
+    >
       <div className="film-export-body">
         <div className="film-export-options">
+          <Dimensions
+            output={output}
+            disabled={disabled}
+            onChange={(nextSize, nextFormat) => {
+              setSize(nextSize)
+              setFormat(nextFormat)
+              setAt(null)
+            }}
+          />
           <Choice
             label="格式"
             value={output.format}
             options={formats}
-            disabled={busy}
+            disabled={disabled}
             onChange={(next) => {
               setFormat(next)
               setAt(null)
             }}
           />
           <Choice
+            label="质量"
+            value={output.quality ?? 'standard'}
+            options={qualities}
+            disabled={disabled}
+            onChange={(next) => {
+              setQuality(next)
+              setAt(null)
+            }}
+          />
+          <div>
+            <Choice
+              label="导出范围"
+              value={(ongoing?.output ? !!output.range : marked) ? 'marked' : 'all'}
+              options={[
+                { value: 'all', label: '整片' },
+                { value: 'marked', label: '入点到出点', disabled: !inOut },
+              ]}
+              disabled={disabled}
+              onChange={(next) => {
+                setMarked(next === 'marked')
+                setAt(null)
+              }}
+            />
+            {inOut ? (
+              <p className="film-export-note">
+                {current
+                  ? `${timecode(inOut.start, cut.fps)} – ${timecode(inOut.end, cut.fps)}`
+                  : `入点 ${inOut.start} 帧 · 出点 ${inOut.end} 帧`}
+              </p>
+            ) : (
+              !busy && <p className="film-export-note">在时间线上按 I、O 标记入点和出点</p>
+            )}
+          </div>
+          <Choice
             label="字幕"
             value={output.captions}
             options={captionOptions}
-            disabled={busy}
+            disabled={disabled}
             onChange={(next) => {
               const all = { ...choices, [chosenOf]: next }
               captionsChosen.set(store, all)
@@ -553,7 +1184,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
             <Switch
               checked={ongoing?.output?.mark ?? mark}
               label="AI 标识"
-              disabled={busy}
+              disabled={disabled}
               onChange={(on) => {
                 act.setAiMark(store, on)
                 setAt(null)
@@ -562,18 +1193,31 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           </div>
         </div>
         {shown ? (
-          <Inspection key={shown.id} store={store} record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />
+          <Inspection
+            key={shown.id}
+            store={store}
+            record={shown}
+            label={shown.id === job?.id ? '刚导出' : '历史'}
+            readOnly={!!readOnly}
+            onClose={onClose}
+          />
         ) : ongoing ? (
           <UnderWay job={ongoing} />
         ) : (
           <Preflight
-            cut={cut}
+            key={JSON.stringify([episode.id, cut.id, from, to ?? length])}
+            cut={played}
             output={output}
-            preflight={preflight}
-            checking={checking}
-            problem={problem}
+            invalid={invalid}
+            media={media}
+            lines={lines}
+            length={length}
+            preflight={editable && connected ? preflight : null}
+            checking={editable && connected && (checking || starting)}
+            problem={editable && connected ? problem : null}
             failure={job?.id === at && job?.state === 'failed' ? job : undefined}
             onSelectIssue={selectIssue}
+            onMedia={mediaPage}
           />
         )}
       </div>
@@ -585,14 +1229,29 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
               <option value="">{ongoing ? stateOf(ongoing) : '当前方案'}</option>
               {records.map((record) => (
                 <option key={record.id} value={record.id}>
+                  {record.name !== cut.name ? `${record.name} · ` : ''}
                   {new Date(record.created).toLocaleString('zh-CN', { hour12: false })}（{filesOf(record).join('、')}）
                 </option>
               ))}
             </select>
           </label>
         )}
+        {working?.kind === 'cache' && (
+          <div className="film-export-note">
+            {stateOf(working)} · {working.progress}% · 导出时会停止
+            {mayCancel(store.state, working) && (
+              <button type="button" className="link" onClick={() => void api.cancelFilm(working.id).catch(act.failed)}>
+                停止缓存
+              </button>
+            )}
+          </div>
+        )}
         <span />
-        {ongoing && mayCancel(store.state, ongoing) ? (
+        {!connected ? (
+          <Unavailable look="pill primary" reason="disconnected" why="请恢复连接后重试">
+            导出
+          </Unavailable>
+        ) : ongoing && mayCancel(store.state, ongoing) ? (
           <button type="button" className="pill" onClick={() => void api.cancelFilm(ongoing.id).catch(act.failed)}>
             取消
           </button>
