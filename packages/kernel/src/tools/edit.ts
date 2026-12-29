@@ -211,7 +211,8 @@ function fitted(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Reci
   if (model !== undefined && !catalog.models.some((m) => m.id === model))
     throw new KernelError('invalid', `There is no model ${model}. Call find_models for the models there are.`)
   const fit = fitChange(recipe, patch, catalog)
-  if (model !== undefined && fit.model !== model)
+  // With no compatible offer, fitChange keeps the requested model rather than substituting one.
+  if (model !== undefined && (fit.model !== model || (!fit.speech && !fit.creation?.studio && !canMake(catalog, model, fit.output))))
     throw new KernelError('invalid', `Model ${model} cannot make ${fit.output}. Call find_models for one that can.`)
   return fit
 }

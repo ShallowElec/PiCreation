@@ -1377,6 +1377,18 @@ describe('edit tools', () => {
     ['too wide a picture', 'create_pictures', { pictures: [{ prompt: '灯塔', width: 9000 }] }, '图片参数无效'],
     ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图片参数无效'],
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
+    [
+      'a new audio card with an image model',
+      'create_pictures',
+      { pictures: [{ prompt: '海浪', model: 'plain', output: 'audio' }] },
+      'Model plain cannot make audio',
+    ],
+    [
+      'a switch to audio with an explicit image model',
+      'edit_recipes',
+      { items: ['p1'], model: 'plain', output: 'audio' },
+      'Model plain cannot make audio',
+    ],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
     [
       'a layout on a line that has none',
