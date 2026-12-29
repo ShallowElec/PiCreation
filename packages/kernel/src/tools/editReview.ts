@@ -74,6 +74,7 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
           const scope = JSON.stringify(['program', episodeId, cutId, ...(range ? [range.start, range.end] : [])])
           const stamp = reviewStamp(episodeId, playedCut(cut))
           const prior = ctx.filmGoal?.review
+          const cues = new Map(cut.captions.map((cue) => [cue.id, cue]))
           let outstanding = visible
           if (range && prior?.episodeId === episodeId && prior.cutId === cutId) {
             const captions = new Set<string>()
@@ -82,11 +83,12 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
               if (prior.stamp === stamp && finding.scope !== scope) continue
               for (const point of finding.points ?? []) if (point.caption) captions.add(point.caption)
             }
-            const remaining = findings.filter(
-              (f) => f.code === 'caption' && f.item && captions.has(f.item) && (f.frame < range.start || f.frame >= range.end),
-            )
+            const remaining = findings.filter((f) => f.item && captions.has(f.item) && (f.frame < range.start || f.frame >= range.end))
             if (remaining.length) outstanding = [...visible, ...remaining].sort((a, b) => a.frame - b.frame)
           }
+          // The tool still reports the timeline. Only the delivery check excludes dialogue omitted by the brief.
+          if (ctx.filmGoal?.captions === false)
+            outstanding = outstanding.filter(({ item }) => !item || !cues.has(item) || cues.get(item)!.lane)
           const first = outstanding[0]
           const incomplete = result.ranges.some((span) => !range || (span.start < range.end && span.end > range.start))
           const issue = first
@@ -102,10 +104,10 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
               whole: !range,
               stamp,
               ...(first && {
-                points: outstanding.map(({ frame, text, code, item }) => ({
+                points: outstanding.map(({ frame, text, item }) => ({
                   frame,
                   reason: reviewText(text),
-                  ...(code === 'caption' && item && { caption: item }),
+                  ...(item && cues.has(item) && { caption: item }),
                 })),
               }),
             },

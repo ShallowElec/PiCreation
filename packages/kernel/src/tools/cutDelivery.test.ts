@@ -1200,28 +1200,36 @@ it('keeps a distant caption on the saved movie when only the first warning is fi
   expect((await kernel.agentState()).creation?.steps.at(-1)).toMatchObject({ done: false, delivery })
 }, 15_000)
 
-it('does not send a viewer to an omitted dialogue caption but still locates the title in the file', async () => {
-  const source = await seaAtNight(12)
-  const positions = [
-    { id: 'line', start: 0, frames: 5, text: 'Sea', style: { x: 1, y: 50 } },
-    { id: 'title', start: 6, frames: 5, text: 'Wind', lane: 1, style: { x: 99, y: 50 } },
-  ]
-  await save({ ...source, clips: source.clips.slice(0, 1), captions: positions })
-  await kernel.close()
-  kernel = await start([
-    inspectEvents(),
-    fauxAssistantMessage('已检查'),
-    exportCopy(() => [{ format: 'webm', versionId: 'cut-1', captions: 'none' }]),
-    fauxAssistantMessage('已导出'),
-  ])
-  kernel.connect(page.client, owner)
-  const { turn } = await kernel.agentPrompt('请核对短片的字幕和标题。')
-  await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
-  const next = (await kernel.dispatch('agentPrompt', ['继续，导出无字幕短片 WebM。'], page)) as { turn: string }
-  await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(next.turn)
-  const result = (await kernel.agentState()).creation
-  expect(result?.steps.at(-1)?.delivery?.reviewPoints, result?.reason).toMatchObject([{ frame: 6 }])
-}, 15_000)
+it.each(['same', 'previous'])(
+  'locates a visible title, not omitted dialogue, after a review in the %s turn',
+  async (when) => {
+    const source = await seaAtNight(12)
+    const positions = [
+      { id: 'line', start: 0, frames: 5, text: 'Welcome', style: { x: 1, y: 50 } },
+      { id: 'title', start: 6, frames: 5, text: 'Wind', lane: 1, style: { x: 99, y: 50 } },
+    ]
+    await save({ ...source, clips: source.clips.slice(0, 1), captions: positions })
+    await kernel.close()
+    kernel = await start([
+      inspectEvents(),
+      ...(when === 'previous' ? [fauxAssistantMessage('已检查')] : []),
+      exportCopy(() => [{ format: 'webm', versionId: 'cut-1', captions: 'none' }]),
+      fauxAssistantMessage('已导出'),
+    ])
+    kernel.connect(page.client, owner)
+    const ask = async (prompt: string) => {
+      const { turn } = (await kernel.dispatch('agentPrompt', [prompt], page)) as { turn: string }
+      await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+    }
+    if (when === 'previous') await ask('请核对短片的字幕和标题。')
+    await ask('复查剪辑后，导出无字幕短片 WebM。')
+    const { creation, receipts } = await kernel.agentState()
+    expect(creation?.steps.at(-1)?.delivery?.reviewPoints, creation?.reason).toMatchObject([{ frame: 6 }])
+    expect(creation?.reason).toContain('第 7 帧')
+    expect(receipts[0]?.message).toBe(when === 'same' ? creation?.reason : undefined)
+  },
+  15_000,
+)
 
 it('clears an earlier range finding after a clean review of the updated programme', async () => {
   const source = await seaAtNight(12)
