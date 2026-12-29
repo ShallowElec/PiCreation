@@ -2014,8 +2014,10 @@ export class Backends {
         times(await this.checkRedraw(asked, account?.id, spec.input, spec.mask, spec.mask !== null, { model }), spec.count),
       ))
     if (refused) throw refused
-    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report, pay)
-    return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
+    // The redraw keeps a requested seed across tiles and on the result, even when the backend reports none.
+    const seeded = goes?.chosen.model.takes?.includes('seed') ?? true
+    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, seeded, signal, report, pay)
+    return redraw(seeded ? spec : { ...spec, seed: null }, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
   }
 
   /** What `model` draws well and at most where it runs for `account`, as its catalog says. */
@@ -2409,11 +2411,12 @@ export class Backends {
       times(await this.#instructCheck(call, chosen, spec.input, spec.mask && maskBox(spec.mask)), spec.count),
     )
     const on = chosen.model
+    const seeded = on.takes?.includes('seed') ?? true
     // Every call goes to the model chosen above, whose sizes the plan was made for.
     const engine: InstructEngine = (reference, size, ask, report) =>
-      this.#pictured({ ...call, model: on.id, ...ask, ...size }, 'references', [reference], codec, signal, report, pay)
+      this.#pictured({ ...call, model: on.id, ...ask, ...size }, 'references', [reference], codec, signal, report, pay, seeded)
     const [sizes, shown] = [on.limits?.sizes, shownIn(on, call)]
-    return instruct(spec, {
+    return instruct(seeded ? spec : { ...spec, seed: null }, {
       codec,
       engine,
       limits: engineLimits(on.limits),
@@ -2470,6 +2473,7 @@ export class Backends {
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
     pay: Paying | undefined,
+    seeded = true,
   ): Promise<Redrawn> {
     // The kernel's own: `task` hands the backend copies of them.
     const dir = await mkdtemp(join(tmpdir(), 'picreation-task-'))
@@ -2483,7 +2487,7 @@ export class Backends {
       if (!picture) throw new Error('引擎没有返回图片')
       return {
         bitmap: await codec.read(picture.file),
-        ...(made.seed === undefined ? {} : { seed: made.seed }),
+        ...(seeded && made.seed !== undefined ? { seed: made.seed } : {}),
         ...(made.cost ? { cost: made.cost } : {}),
         ...(made.note ? { note: made.note } : {}),
       }
@@ -3456,6 +3460,7 @@ export class Backends {
     init: Bitmap,
     mask: Bitmap | null,
     o: EngineAsk,
+    seeded: boolean,
     signal: AbortSignal,
     progress: (progress: Progress) => void,
     pay: Paying | undefined,
@@ -3492,7 +3497,7 @@ export class Backends {
       if (handed !== undefined) await calls.taken?.(backend, handed)
       return {
         bitmap,
-        seed: made.seed ?? o.seed ?? 0,
+        ...(seeded ? { seed: made.seed ?? o.seed ?? 0 } : {}),
         ...(made.cost ? { cost: made.cost } : {}),
         ...(made.note ? { note: made.note } : {}),
       }

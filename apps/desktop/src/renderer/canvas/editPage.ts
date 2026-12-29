@@ -10,7 +10,7 @@ import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/sha
 import type { PicturePick } from '@picreation/kernel/shared/delivery'
 import { currentResult, hintsAt, placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
 import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck, type StepResult } from '@picreation/kernel/shared/steps'
-import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
+import { STEP_GROUPS, stepKind, type StepField } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
 import type { Rect, Viewport } from './camera'
 import { frames, insertStep, mediaOf, offeredFor, otherShape, toolIn, type StepKinds } from './EditLayer'
@@ -129,14 +129,36 @@ export function weighed(check: StepCheck | undefined): StepCheck | undefined {
   return rest
 }
 
+interface StepSelection {
+  settings: Record<string, unknown>
+  models: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
+  own?: string
+  check: StepCheck | undefined
+}
+
 /**
- * Why a step of `c`, up to date with `settings`, would only make its result `used` again; undefined when chance may make
- * another. A step with no seed to set, as 擦除, may still go to a model that draws by one, which its result then names.
+ * The step's seed field, undefined for a step without one, null where the model ignores even a saved seed. A redraw
+ * defaults to the picture's model; for other tasks only the check can say which model 自动 picked.
  */
-export function sameResult({ data }: StepDef, settings: Settings, used: StepResult | undefined): string | undefined {
-  const seed = Object.entries(data.settings).find(([, f]) => f.type === 'seed')?.[0]
+export function seedField(fields: [string, StepField][], { settings, models, own, check }: StepSelection): string | null | undefined {
+  const seed = fields.find(([, f]) => f.type === 'seed')?.[0]
+  const choice = fields.find(([, f]) => f.type === 'model')
+  if (seed === undefined && !choice) return undefined
+  const task = choice?.[1].type === 'model' ? choice[1].task : 'image-to-image'
+  const picked = choice && settings[choice[0]]
+  const shown = picked ? undefined : check?.shown?.[task]
+  const id = picked || shown?.model || ((task === 'inpaint' || task === 'image-to-image') && own)
+  return typeof id === 'string' && modelIn(models, id, shown?.backend)?.takes?.includes('seed') === false ? null : seed
+}
+
+/**
+ * Why an up-to-date step would only make its result `used` again; undefined when chance may make another. A step with
+ * no seed to set, as 擦除, may still go to a model that draws by one, which its result then names.
+ */
+export function sameResult({ data }: StepDef, used: StepResult | undefined, selection: StepSelection): string | undefined {
+  const seed = seedField(Object.entries(data.settings), selection)
   if (seed === undefined) return used?.made.seed === undefined ? '设置没变，结果会一样' : undefined
-  return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
+  return seed !== null && typeof selection.settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
 }
 
 /** Whether a step of `data` set to `settings` redraws, in a picture of model `own`, on a model that takes no mask. */
@@ -148,8 +170,7 @@ export const unmasked = (
 ): boolean => takesNoMask(data.settings, settings, own, (id) => modelIn(info, id))
 
 /** Model `id` as it is where it runs. */
-function modelIn(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, id: string) {
-  const at = placeOf(info, id)
+function modelIn(info: StepSelection['models'], id: string, at = placeOf(info, id)) {
   return info.models.find((m) => m.id === id && (at === undefined || m.backend === at))
 }
 

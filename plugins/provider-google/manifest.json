@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.google",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "Apache-2.0",
   "name": "Google Gemini",
-  "description": "用 Google Gemini 的 Nano Banana 生成和编辑图片，用 Gemini Omni 生成带声音的视频。需要 Google AI Studio 的 API 密钥。",
+  "description": "Nano Banana 3 支持透明背景、蒙版重绘和抠图，Gemini Omni 可生成带声音的视频。使用 Google AI Studio 的付费 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-google",
-  "engines": { "@picreation/plugin-api": "^0.7.2" },
+  "engines": { "@picreation/plugin-api": "^0.7.13" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "google", "name": "Google Gemini" }],
@@ -15,12 +15,16 @@
       "apiKey": {
         "type": "secret",
         "title": "API 密钥",
-        "description": "在 Google AI Studio 的 API Keys 页面创建，需开通付费。",
+        "description": "按 Gemini API 用量计费，不使用 AI Studio 网页订阅额度。符合条件的 Google AI Pro 或 Ultra 主账号可领取 Cloud 赠金抵扣，超出后仍会收费。",
         "getKeyUrl": "https://aistudio.google.com/apikey",
         "steps": [
           { "text": "用 Google 账号登录 Google AI Studio", "url": "https://aistudio.google.com/" },
           { "text": "在 API Keys 页面创建密钥", "url": "https://aistudio.google.com/apikey" },
-          { "text": "为密钥所在的项目开通付费", "url": "https://console.cloud.google.com/billing" }
+          { "text": "确认密钥所在项目的计费账户和预算上限", "url": "https://aistudio.google.com/spend" },
+          {
+            "text": "如有订阅赠金，在 AI Studio 领取并核对余额",
+            "url": "https://aistudio.google.com/docs/google-ai-plans#claim-api-credits"
+          }
         ]
       }
     }

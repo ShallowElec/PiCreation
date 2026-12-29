@@ -2440,6 +2440,32 @@ it('runs a tool left by an older version of its plugin as the plugin has it now'
   expect(kernel.step()).toEqual({ ...paint(newer('金色')), version: 2 })
 })
 
+it.each([
+  ['inpaint', '', '', false],
+  ['inpaint', 'local', '', true],
+  ['instruct-edit', 'm', '', false],
+  ['instruct-edit', '', 'm', false],
+  ['instruct-edit', '', 'local', true],
+] as const)('a saved seed fixes the result only if %s takes it (chosen: %s, auto: %s)', async (task, chosen, auto, fixed) => {
+  const step = paint({ text: '金色', engine: chosen, seed: 7 })
+  const result = ran(step)
+  const data = { ...SEEDED, settings: { ...SEEDED.settings, engine: { type: 'model', title: '模型', task } } }
+  const model = { backend: 'one', tiers: ['high'], capabilities: [task] }
+  const models = [
+    { ...model, id: 'm', name: 'M', takes: ['prompt', 'size'] },
+    { ...model, id: 'local', name: 'Local', takes: ['seed'] },
+  ]
+  const shown: NonNullable<StepCheck['shown']> = {}
+  if (auto) shown[task] = { model: auto, backend: 'one', name: '本机', tier: 'high', card: recipe }
+  const outputs = { s: { ...result, made: { ...result.made, seed: 7 } } }
+  const { page, store } = await open({ made: true, steps: [step], data, models, outputs, checks: [check({ shown })] })
+  const { run } = kernelOf(store)
+  expect(page.said().includes('固定')).toBe(fixed)
+  expect(page.text().includes('结果会一样')).toBe(fixed)
+  await page.click('重绘')
+  expect(run).toHaveBeenCalledTimes(fixed ? 0 : 1)
+})
+
 it('asks for another result of a step only where chance may make one', async () => {
   const step = paint({ text: '金色', seed: null })
   const { page, store } = await open({ steps: [step], data: SEEDED, outputs: { s: ran(step) }, checks: [check()] })

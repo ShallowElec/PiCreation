@@ -54,6 +54,7 @@ export interface EngineLimits {
   /** The pixels it draws best at. */
   native: number
   maxPixels: number
+  maxInpaintPixels?: number
   maxSide: number
   /** Its sizes are multiples of this. */
   grid: number
@@ -65,7 +66,13 @@ export interface EngineLimits {
  */
 export function engineLimits(limits?: Limits): EngineLimits {
   const { pixels, side = 4096, grid = 16 } = limits ?? {}
-  return { native: pixels?.native ?? 1024 * 1024, maxPixels: pixels?.max ?? 4.2e6, maxSide: side, grid }
+  return {
+    native: pixels?.native ?? 1024 * 1024,
+    maxPixels: pixels?.max ?? 4.2e6,
+    ...(pixels?.inpaint === undefined ? {} : { maxInpaintPixels: pixels.inpaint }),
+    maxSide: side,
+    grid,
+  }
 }
 
 /**
@@ -103,9 +110,13 @@ export function redrawPlan(input: Size, mask: Box | null, limits: EngineLimits):
     return fits(size) ? [{ box, size }] : tiles(box, limits)
   }
   const box = around(input, mask)
-  const scale = scaleOf(box, limits)
-  if (scale < MIN_SCALE) return tiles(box, limits)
-  return [{ box, size: drawnSize(box, scale, limits) }]
+  const masked =
+    limits.maxInpaintPixels !== undefined && limits.maxInpaintPixels < limits.maxPixels
+      ? { ...limits, maxPixels: limits.maxInpaintPixels }
+      : limits
+  const scale = scaleOf(box, masked)
+  if (scale < MIN_SCALE) return tiles(box, masked)
+  return [{ box, size: drawnSize(box, scale, masked) }]
 }
 
 /** The part of a picture of `input`'s size an engine draws for `mask`: the mask's box and what surrounds it. */

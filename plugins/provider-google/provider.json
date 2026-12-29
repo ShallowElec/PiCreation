@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "google",
-  "note": "Google Gemini 云端：Nano Banana 生成与编辑图片，Gemini Omni 生成视频，按用量计费。",
+  "note": "Nano Banana 生成与编辑图片，Gemini Omni 生成视频。按 Gemini API 用量计费，不使用 AI Studio 网页订阅额度。",
   "jobsUrl": "https://aistudio.google.com/logs",
   "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
   "auth": { "header": "x-goog-api-key", "value": "{{credentials.apiKey}}" },
@@ -54,6 +54,81 @@
       }
     },
     {
+      "id": "gemini-nano-banana-3",
+      "name": "Nano Banana 3",
+      "note": "支持蒙版重绘、透明抠图和最多 14 张参考图。质量档位控制思考深度。",
+      "imageInputs": { "mode": "references", "maxImages": 14, "strength": false },
+      "tiers": ["high", "standard", "turbo"],
+      "seconds": 100,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1344, "height": 756 },
+          { "width": 756, "height": 1344 },
+          { "width": 1152, "height": 864 },
+          { "width": 864, "height": 1152 },
+          { "width": 1248, "height": 832 },
+          { "width": 832, "height": 1248 },
+          { "width": 1120, "height": 895 },
+          { "width": 895, "height": 1120 },
+          { "width": 1493, "height": 640 },
+          { "width": 2048, "height": 512 },
+          { "width": 512, "height": 2048 },
+          { "width": 2816, "height": 352 },
+          { "width": 352, "height": 2816 },
+          { "width": 2048, "height": 2048 },
+          { "width": 2720, "height": 1530 },
+          { "width": 1530, "height": 2720 },
+          { "width": 2336, "height": 1752 },
+          { "width": 1752, "height": 2336 },
+          { "width": 2496, "height": 1664 },
+          { "width": 1664, "height": 2496 },
+          { "width": 2272, "height": 1817 },
+          { "width": 1817, "height": 2272 },
+          { "width": 3061, "height": 1312 },
+          { "width": 4096, "height": 1024 },
+          { "width": 1024, "height": 4096 },
+          { "width": 4096, "height": 4096 }
+        ]
+      },
+      "price": [
+        { "amount": 0.1134, "when": { "sizes": ["4096x4096"] } },
+        {
+          "amount": 0.0504,
+          "when": {
+            "sizes": [
+              "2048x2048",
+              "2720x1530",
+              "1530x2720",
+              "2336x1752",
+              "1752x2336",
+              "2496x1664",
+              "1664x2496",
+              "2272x1817",
+              "1817x2272",
+              "3061x1312",
+              "4096x1024",
+              "1024x4096"
+            ]
+          }
+        },
+        { "amount": 0.0336 }
+      ],
+      "cost": [
+        { "path": "response.tokens.input", "rate": 0.0000015 },
+        { "path": "response.tokens.images", "rate": 0.00003 },
+        { "path": "response.tokens.text", "rate": 0.0000075 }
+      ],
+      "uses": {
+        "text-to-image": { "operation": "image" },
+        "image-to-image": { "operation": "image" },
+        "references": { "operation": "image" },
+        "instruct-edit": { "operation": "image" },
+        "inpaint": { "operation": "image" },
+        "remove-background": { "operation": "image" }
+      }
+    },
+    {
       "id": "gemini-omni-1.2-flash",
       "name": "Gemini Omni 1.2 Flash",
       "note": "生成带声音的视频",
@@ -92,21 +167,40 @@
               "role": "user",
               "parts": [
                 { "text": "{{prompt}}" },
-                { "$if": "init", "then": { "inline_data": { "mime_type": "{{init.mime}}", "data": "{{init.base64}}" } } },
+                {
+                  "$if": "init",
+                  "then": {
+                    "inline_data": { "mime_type": "{{init.mime}}", "data": "{{init.base64}}" },
+                    "imageMetadata": { "$if": "mask", "then": { "referenceType": "BASE_IMAGE" } }
+                  }
+                },
+                {
+                  "$if": "mask",
+                  "then": {
+                    "inline_data": { "mime_type": "{{maskBinary.mime}}", "data": "{{maskBinary.base64}}" },
+                    "imageMetadata": { "referenceType": "MASK" }
+                  }
+                },
+                { "$if": "cutout", "then": { "inline_data": { "mime_type": "{{media.0.mime}}", "data": "{{media.0.base64}}" } } },
                 { "$each": "references", "do": { "inline_data": { "mime_type": "{{item.mime}}", "data": "{{item.base64}}" } } }
               ]
             }
           ],
           "generationConfig": {
             "responseModalities": ["IMAGE"],
-            "imageConfig": { "aspectRatio": "{{aspect}}", "imageSize": "{{params.imageSize}}" }
+            "thinkingConfig": "{{thinkingConfig}}",
+            "imageConfig": {
+              "aspectRatio": "{{aspect}}",
+              "imageSize": "{{imageSize|default:params.imageSize}}",
+              "background": "{{background}}"
+            }
           }
         }
       },
       "outputs": {
-        "list": "candidates[].content.parts[]",
-        "base64": "inlineData.data",
-        "mime": "inlineData.mimeType",
+        "list": "pictures[]",
+        "base64": "data",
+        "mime": "mimeType",
         "refusal": [
           { "path": "promptFeedback.blockReason" },
           {

@@ -19,7 +19,8 @@
  * redraw may move), `params.*` (the model's and its use's `params`, then the request's own, such as `params.factor` of
  * a video upscale), `credentials.*`, and once a job is submitted `job.*` (what `job` kept of the submit's answer).
  * Input pictures are `init`, `mask` (white is drawn again), `maskAlpha` (the mask as a PNG that is transparent where
- * the picture is drawn again), `firstFrame`, `lastFrame`, the list `references` and `input` (the picture a request
+ * the picture is drawn again), `maskBinary` (white above 127, black elsewhere; refuses an empty selection),
+ * `firstFrame`, `lastFrame`, the list `references` and `input` (the picture a request
  * starts from: `init`, else the first reference); the list `media` holds the files a task works on, pictures or
  * videos, as `media.0`. Each offers `.dataUrl`, `.base64`, `.mime`, `.url` (uploaded through `upload` first) and, in a
  * multipart body, `.file`. An input file over 200 MB is refused.
@@ -54,7 +55,7 @@ export const TEMPLATE_VARIABLES = {
     'strength',
   ],
   objects: ['params', 'credentials', 'job'],
-  pictures: ['init', 'mask', 'maskAlpha', 'firstFrame', 'lastFrame', 'input'],
+  pictures: ['init', 'mask', 'maskAlpha', 'maskBinary', 'firstFrame', 'lastFrame', 'input'],
   lists: ['references', 'media'],
 } as const
 

@@ -142,6 +142,21 @@ For a proposal the person will review instead of live edits, use `read_story` an
 | `finish_task`    | Say in one sentence what came of the task, once all it started has ended; pass its handle as `task`.   |
 | `check_question` | Wait up to 45 seconds for the person to answer a question a call of yours ended with, such as q3.      |
 
+### Bringing a native image onto the canvas
+
+For “用 Codex 订阅画一张退潮后的海边邮局，放到画布上”, say first that built-in generation uses the ChatGPT plan's allowance outside PiCreation's budget. Use `$imagegen` in Codex with the built-in tool only. If the tool or included allowance is unavailable or uncertain, stop and ask. Extra credits and API calls, including PiCreation's OpenAI image backend, cost extra and need separate approval.
+
+The same import works for an image made with Nano Banana 3 by an authorized Antigravity agent using its own built-in tool. Confirm the tool, allowance and sharing scope there. Do not use a subscription login as an API key or silently switch to PiCreation's metered Google backend.
+
+Send only the brief and the specific project material the person agreed to share with Codex for this purpose. For “只把窗灯改成暖黄色”, get that consent before requesting the picture with `inspect_item` and `images:true`. If you need the original, use `resources/read` on its `picreation://asset/…` link. Keep the source card intact.
+
+Import the requested result as a new card, without calling `generate`. Use your task handle in place of `t1`, the actual output path and a clear spot from `canvas_view`:
+
+1. `do_actions {"task":"t1","lines":[{"id":"upload.assets","args":{"path":"/work/潮落.png"}}]}`. A path requires the owner's local desktop connection with `own` and `edit`. With edit access alone, a client that can attach bytes can instead pass `base64` without a data URL prefix (20 MiB decoded at most).
+2. Replace `ASSET` in both calls with the completed upload's `result.id`. Get the actual pixel dimensions: `read_app {"task":"t1","reads":[{"id":"pictureInfo","args":["ASSET"]}]}`.
+3. For a 1672 × 941 result: `do_actions {"task":"t1","lines":[{"id":"node.create","args":{"type":"image","position":{"x":0,"y":0},"params":{"name":"潮落","recipe":null,"results":[{"asset":"ASSET","width":1672,"height":941}],"current":0,"size":320}}}]}`.
+4. Check `find_items {"task":"t1","text":"潮落"}` for the imported card's `p` handle. Report the import and external usage in `finish_task`. If only the upload succeeded, reuse its ID; undoing a card does not remove the file.
+
 ## When a call fails
 
 Errors say what to do next. `denied` means the person's settings do not allow it: tell them. A no to a question is to that very call: find another way that serves the request, or ask them. A refusal that says someone changed a field names it with its value now: keep theirs unless the person asked for your change, then write again. One that says to look again means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.

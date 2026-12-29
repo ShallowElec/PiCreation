@@ -124,19 +124,24 @@ interface ItemsProps {
  */
 export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
   if (!model) return null
+  // A provider's catalog quotes its first preset, not a minimum. Only the run check prices the actual inputs and size.
+  const sizes = model.limits?.sizes
+  const sample = sizes && sizes.length > 1 ? sizes[0] : undefined
+  const basis = sample ? `${sample.width}×${sample.height} 示例 ` : ''
   const item = (tier: string) => {
     const cost = model.prices?.find((p) => p.tier === tier)
     return (
       <MenuItem
         key={tier}
         picked={!mixed && tier === recipe.tier}
+        title={cost && sample ? '当前尺寸的报价请看生成前的预计花费' : undefined}
         onPick={() => {
           set({ tier })
           close()
         }}
       >
         {tierName(tier, model)}
-        {cost && <span className="quiet-inline">{modelPriceText(cost)}</span>}
+        {cost && <span className="quiet-inline">{basis + modelPriceText(cost)}</span>}
       </MenuItem>
     )
   }
