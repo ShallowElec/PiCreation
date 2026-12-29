@@ -633,6 +633,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               cut={cut}
               selected={selected}
               showWords={edited?.piece === selected}
+              frame={frame}
+              onSeek={seek}
               onChange={update}
               onEdit={edit}
               readOnly={readOnly}

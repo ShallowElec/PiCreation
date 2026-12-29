@@ -284,6 +284,7 @@ export function versionDifferences(left: Cut, donor: Cut): Difference[] {
     compare(a, b, overlayFields, a.start, a.name, ['picture'], apply)
     if (a.lane === b.lane && targets.get(a.id) !== a.id) add('画面', a.start, `${a.name}：叠放顺序不同`, ['picture'], () => layer(a))
     compare<FilmClip>(a, b, picture, a.start, a.name, ['picture'], (fields, key) => {
+      if (key === 'source') fields = take(fields, b, ['inFrame', 'trims', 'from'])
       const next = { ...fields, start: a.start, lane: a.lane, source: fields.source! }
       if (key === 'spatial' && next.spatial && b.frames > a.frames) next.spatial = sliceSpatial(next.spatial, 0, a.frames)
       return { ...left, overlays: overlays.toSpliced(index, 1, key === 'inFrame' ? trimmed(a, next) : next) }

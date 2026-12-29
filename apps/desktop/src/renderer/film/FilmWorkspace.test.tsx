@@ -429,6 +429,22 @@ function followingPage(saving?: Promise<void>) {
   return { store, shown, shot, says, execute, clips }
 }
 
+it('keys the selected clip at the playhead and seeks the cut from the inspector', async () => {
+  const { store, shown } = followingPage()
+  const playhead = () => shown.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']
+  await shown.click('s2，72 帧')
+  await shown.settle(() => press('ArrowRight'))
+  await shown.click('添加画面关键帧')
+  await act(() => saveAll())
+  const cut = activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!)
+  expect(cut.clips[1]!.keyframes).toMatchObject([{ frame: 1 }])
+  await shown.type('片段帧', '12')
+  await shown.fire('change', '片段帧')
+  expect(playhead()).toBe(84)
+  await shown.click('上一个关键帧')
+  expect(playhead()).toBe(73)
+})
+
 async function dropPage() {
   const { shown, store, execute } = followingPage()
   const audio = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 1 }

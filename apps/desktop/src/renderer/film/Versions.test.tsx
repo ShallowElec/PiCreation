@@ -316,6 +316,16 @@ it('restores a missing overlay at the current rate while leaving a locked donor 
   expect(next().cuts).toEqual([{ ...cuts[0], overlays: [{ ...layer, start: 8, frames: 24, keyframes: [{ frame: 10, x: 0.3 }] }] }, cuts[1]])
 })
 
+it('uses the borrowed overlay’s source window without moving it to the donor’s track or position', async () => {
+  const source = { kind: 'video' as const, name: '浪花', asset: `${'c'.repeat(64)}.mp4`, duration: 20 }
+  const layer = { ...base.clips[0]!, id: 'foam', name: '浪花', source, start: 5, lane: 1, frames: 24 }
+  const a = { ...layer, inFrame: 240, trims: { [source.asset]: 240 }, from: 120 }
+  const b = { ...layer, source: { ...source, asset: `${'d'.repeat(64)}.mp4`, duration: 2 }, start: 12, lane: 2, inFrame: 6 }
+  const { page, next, cuts } = comparing({ ...base, overlays: [a] }, { ...base, overlays: [b] })
+  await page.click('从 B 恢复 浪花：素材不同')
+  expect(next().cuts).toEqual([{ ...cuts[0], overlays: [{ ...layer, source: b.source, inFrame: 6 }] }, cuts[1]])
+})
+
 it('restores an overlay curve independently of lane and time, and confirms removing a local-only layer', async () => {
   const a = { ...base.clips[0]!, source: base.clips[0]!.source!, id: 'layer', name: '浪花', start: 5, lane: 1 }
   const b = { ...a, start: 20, lane: 3, keyframes: [{ frame: 12, rotation: 30 }] }
