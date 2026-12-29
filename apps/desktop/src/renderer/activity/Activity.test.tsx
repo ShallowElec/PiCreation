@@ -10,6 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { linOf, storyOf } from '../storyboard/fakeStory'
 import { Activity } from './Activity'
 
 // The page's modules read the window at import, and React checks it for a focused iframe on each commit.
@@ -142,6 +143,27 @@ it('names the changed parts of a cut even when the kernel only kept that a list 
     expect(view.text()).toContain(words)
   await view.click('详情')
   expect(view.text()).not.toContain('内容')
+})
+
+it.each([
+  ['story/episode-1', { workspace: 'script' }],
+  ['shot/episode-1/scene/1', { workspace: 'board', focusShot: 'scene/1' }],
+] as const)('opens %s from 查看 in its own episode without changing either cut', async (id, destination) => {
+  const edit = entry('a', { targets: [{ id, name: '开场' }], changes: [{ node: id, field: 'card', after: { value: true } }] })
+  const view = await shown(page([edit]))
+  const nodes = { ...storyOf('scene/1', '林夏推开门'), ...linOf(undefined, 'scene/1') }
+  await view.settle(() =>
+    view.store.set({
+      doc: { nodes, edges: {} },
+      opened: { episode: 'episode-2', cuts: { 'episode-1': 'rough', 'episode-2': 'final' } },
+    }),
+  )
+  await view.click('查看')
+  expect(view.store.state).toMatchObject({
+    ...destination,
+    place: { place: 'canvas' },
+    opened: { episode: 'episode-1', cuts: { 'episode-1': 'rough', 'episode-2': 'final' } },
+  })
 })
 
 it('keeps each export of one cut separate and opens the exported version from 查看', async () => {

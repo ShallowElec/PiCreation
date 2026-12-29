@@ -4,6 +4,7 @@ import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/ke
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { useState, type ReactNode } from 'react'
 import * as act from '../actions'
+import { showAgentNode } from '../agent/follow'
 import { costsText } from '../agent/receiptText'
 import { engineWay, stopOf } from '../canvas/CardControls'
 import { Fixes } from '../canvas/RunStatus'
@@ -41,7 +42,6 @@ export function targetOf(
   const card = ids.find((id) => nodes[id])
   if (card === undefined) return 'gone'
   const film = filmPlace(card)
-  const shot = film?.type === 'shot' && 'item' in film ? card.slice(card.lastIndexOf('/') + 1) : undefined
   return (store) => {
     const episode = film?.episode
     const cut = film?.type === 'cut' ? film.item : undefined
@@ -49,7 +49,7 @@ export function targetOf(
       place: CANVAS,
       ...(episode && cut && { opened: { episode, cuts: { ...store.state.opened.cuts, [episode]: cut } } }),
     })
-    if (shot !== undefined) goTo(store, { workspace: 'board', shot })
+    if (film?.type === 'story' || film?.type === 'shot') showAgentNode(store, card)
     else if (film) goTo(store, { workspace: film.type === 'cut' || film.type === 'export' ? 'edit' : 'script' })
     else goTo(store, { card, cards: [card] })
   }
