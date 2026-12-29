@@ -1,8 +1,19 @@
+import { readFile } from 'node:fs/promises'
 import { afterEach, describe, expect, it } from 'vitest'
+import { readManifest, satisfiesCaret, type Backend, type PluginContext } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
-import { fakeProvider, inputPicture, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
-import definition from '../provider.json' with { type: 'json' }
-import { hooks } from '../host/index.ts'
+import {
+  encodePng,
+  fakeProvider,
+  inputPicture,
+  png,
+  requestFor,
+  runOn,
+  type FakeProvider,
+  type Routes,
+} from '@picreation/provider-kit/testing'
+import { activate } from '../host/index.ts'
+import manifest from '../manifest.json' with { type: 'json' }
 import exhausted from './fixtures/exhausted.json' with { type: 'json' }
 import imageBlocked from './fixtures/image-blocked.json' with { type: 'json' }
 import image from './fixtures/image.json' with { type: 'json' }
@@ -13,16 +24,28 @@ import invalidKey from './fixtures/invalid-key.json' with { type: 'json' }
 
 const api = 'generativelanguage.googleapis.com/v1beta'
 const generate = `POST ${api}/models/gemini-nano-banana-2.1:generateContent`
+const banana = 'gemini-nano-banana-3'
+const generate3 = `POST ${api}/models/${banana}:generateContent`
 const interaction = `GET ${api}/interactions/${created.id}`
 
 let fake: FakeProvider
 const google = async (routes: Routes) => {
   fake = await fakeProvider(routes)
-  return createProvider(definition, hooks, fake)
+  let backend!: Backend
+  activate({
+    providers: { define: (definition, hooks) => createProvider(definition, hooks, fake) },
+    backends: { register: (registered) => void (backend = registered) },
+  } as PluginContext)
+  return backend
 }
 afterEach(() => fake?.close())
 
 describe('Google Gemini', () => {
+  it('loads on the current host but not on a host that would omit the binary mask', () => {
+    expect(satisfiesCaret(manifest.engines['@picreation/plugin-api'], '0.7.12')).toBe(false)
+    expect(readManifest(manifest)).toMatchObject({ ok: true })
+  })
+
   it('reports that Nano Banana takes references without redraw strength', async () => {
     const backend = await google({})
     expect(backend.catalog().models.find((m) => m.id === 'gemini-nano-banana-2.1')?.imageInputs).toEqual({
@@ -49,6 +72,162 @@ describe('Google Gemini', () => {
       generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '1K' } },
     })
     expect(made).toMatchObject({ outputs: [{ kind: 'image', mime: 'image/png', width: 16, height: 16 }], cost: { amount: 0.0336 } })
+  })
+
+  it.each([
+    [352, 2816, '1:8', '1K', 'turbo', 'MINIMAL', 0.0336],
+    [2720, 1530, '16:9', '2K', 'standard', 'MEDIUM', 0.0504],
+    [4096, 4096, '1:1', '4K', 'high', 'HIGH', 0.1134],
+  ] as const)('generates and quotes Nano Banana 3 at %i×%i', async (width, height, aspectRatio, imageSize, tier, thinkingLevel, amount) => {
+    const backend = await google({ [generate3]: { json: image } })
+    const { made } = await runOn(backend, { model: banana, width, height, tier })
+    expect(fake.received[0]?.json).toMatchObject({
+      generationConfig: { imageConfig: { aspectRatio, imageSize }, thinkingConfig: { thinkingLevel } },
+    })
+    expect(made.cost).toEqual({ currency: 'USD', amount })
+  })
+
+  it('counts the source toward the 14-image limit before sending anything to Google', async () => {
+    const backend = await google({})
+    const init = { path: 'source.png', strength: 1 }
+    const references = Array.from({ length: 14 }, (_, i) => `reference-${i}.png`)
+    await expect(runOn(backend, { model: banana, init, references })).rejects.toThrow('最多接收 14 张图片')
+    expect(fake.received).toHaveLength(0)
+  })
+
+  it('offers the canvas transparency tool and requests an RGBA edit from the chosen references, without adding a cutout', async () => {
+    const backend = await google({ [generate3]: { json: image } })
+    expect(backend.catalog().models.find((m) => m.id === banana)?.creative?.transparent).toBe(true)
+    const references = [await inputPicture(), await inputPicture()]
+    await runOn(backend, { model: banana, references, prompt: 'Make a sticker', creation: { transparent: true } })
+    expect(fake.received[0]?.json).toMatchObject({
+      contents: [
+        { parts: [{ text: 'Make a sticker' }, { inline_data: { mime_type: 'image/png' } }, { inline_data: { mime_type: 'image/png' } }] },
+      ],
+      generationConfig: { imageConfig: { imageSize: '1K', background: 'TRANSPARENT', aspectRatio: '1:1' } },
+    })
+  })
+
+  it('keeps intermediate thought images out of the project, including when the final image is refused', async () => {
+    const thought = { thought: true, inlineData: { mimeType: 'image/png', data: Buffer.from(png(32, 32)).toString('base64') } }
+    const parts = image.candidates[0]!.content.parts
+    const backend = await google({
+      [generate3]: [
+        { json: { candidates: [{ content: { parts: [thought, ...parts] } }] } },
+        { json: { candidates: [{ content: { parts: [thought] }, finishReason: 'IMAGE_SAFETY' }] } },
+      ],
+    })
+    const { made } = await runOn(backend, { model: banana })
+    expect(made.outputs).toMatchObject([{ width: 16, height: 16 }])
+    await expect(runOn(backend, { model: banana })).rejects.toThrow('未通过平台安全审核')
+  })
+
+  it('includes text, reasoning and input costs when Google reports separate image tokens', async () => {
+    const usageMetadata = {
+      promptTokenCount: 100,
+      candidatesTokenCount: 1130,
+      thoughtsTokenCount: 50,
+      candidatesTokensDetails: [
+        { modality: 'TEXT', tokenCount: 10 },
+        { modality: 'IMAGE', tokenCount: 1120 },
+      ],
+    }
+    const backend = await google({ [generate3]: { json: { ...image, modelVersion: banana, usageMetadata } } })
+    const { made } = await runOn(backend, { model: banana })
+    expect(made.cost).toEqual({ amount: 0.0342, currency: 'USD' })
+  })
+
+  it('does not quote 1K and submit a larger redraw at an unsupported size', async () => {
+    const backend = await google({})
+    const init = { path: 'base.png', strength: 1 }
+    const request = await requestFor({ model: banana, width: 2000, height: 1500, init })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: false })
+    await expect(runOn(backend, request)).rejects.toThrow('2000×1500')
+    expect(fake.received).toHaveLength(0)
+  })
+
+  it('sends a binary white-to-edit mask at the 127/128 boundary and preserves the local feathering', async () => {
+    const backend = await google({ [generate3]: { json: image } })
+    const base = png(512, 512)
+    const pixels = new Uint8Array(512 * 512 * 4).fill(255)
+    pixels.fill(127, 0, 3)
+    pixels.fill(128, 4, 7)
+    const feathered = encodePng(pixels, 512, 512)
+    pixels.fill(0, 0, 3)
+    pixels.fill(255, 4, 7)
+    const binary = encodePng(pixels, 512, 512)
+    const init = { path: await inputPicture(512, 512, base), strength: 1 }
+    const mask = await inputPicture(512, 512, feathered)
+    const request = await requestFor({ model: banana, width: 512, height: 512, init, mask })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount: 0.0504 } })
+    await runOn(backend, request)
+    expect(fake.received[0]?.json).toMatchObject({
+      contents: [
+        {
+          parts: [
+            { text: request.prompt },
+            { imageMetadata: { referenceType: 'BASE_IMAGE' }, inline_data: { data: Buffer.from(base).toString('base64') } },
+            {
+              imageMetadata: { referenceType: 'MASK' },
+              inline_data: { mime_type: 'image/png', data: Buffer.from(binary).toString('base64') },
+            },
+          ],
+        },
+      ],
+    })
+    expect(fake.received[0]?.json).toHaveProperty('generationConfig.imageConfig', { imageSize: '2K' })
+    expect(await readFile(mask)).toEqual(Buffer.from(feathered))
+  })
+
+  it('does not start a paid request when no pixel survives the hard-mask threshold', async () => {
+    const backend = await google({ [generate3]: { json: image } })
+    const init = { path: await inputPicture(512, 512), strength: 1 }
+    const pixels = new Uint8Array(512 * 512 * 4)
+    pixels.fill(127, 0, 3)
+    const mask = await inputPicture(512, 512, encodePng(pixels, 512, 512))
+    const heard: string[] = []
+    await expect(runOn(backend, { model: banana, width: 512, height: 512, init, mask }, { heard })).rejects.toThrow('选区')
+    expect(heard).toEqual([])
+    expect(fake.received).toHaveLength(0)
+  })
+
+  it.each([
+    [480, 512],
+    [4096, 2048],
+  ])('refuses a %i×%i masked edit outside the native budget even before a paid request', async (width, height) => {
+    const backend = await google({})
+    const init = { path: 'base.png', strength: 1 }
+    const request = await requestFor({ model: banana, width, height, init, mask: 'mask.png' })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: false, reason: expect.stringContaining('蒙版') as unknown })
+    await expect(runOn(backend, request)).rejects.toThrow('蒙版')
+    expect(fake.received).toHaveLength(0)
+  })
+
+  it('extracts the subject of a non-preset photo with native transparency, without cropping to a preset shape', async () => {
+    const backend = await google({ [generate3]: { json: image } })
+    const request = await requestFor({ model: banana, task: 'remove-background', width: 937, height: 625, prompt: '' })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount: 0.0504 } })
+    const picture = png(937, 625)
+    const { made } = await runOn(backend, { ...request, media: [await inputPicture(937, 625, picture)] })
+    expect(fake.received[0]?.json).toHaveProperty('generationConfig.imageConfig', { imageSize: '2K', background: 'TRANSPARENT' })
+    expect(fake.received[0]?.json).toMatchObject({
+      contents: [
+        {
+          parts: [
+            { text: expect.stringMatching(/subject/i) as unknown },
+            { inline_data: { data: Buffer.from(picture).toString('base64') } },
+          ],
+        },
+      ],
+    })
+    expect(made.cost?.amount).toBe(0.0504)
+  })
+
+  it.each(['gemini-3-pro-image', 'gemini-nano-banana-2.1'])('does not send a hard mask to %s', async (model) => {
+    const backend = await google({})
+    const request = await requestFor({ model, init: { path: 'base.png', strength: 1 }, mask: 'mask.png' })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: false })
+    expect(fake.received).toHaveLength(0)
   })
 
   it('reports a description the safety filter blocked', async () => {

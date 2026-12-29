@@ -3348,6 +3348,34 @@ describe('Backends', () => {
       expect(made).toEqual([expect.objectContaining({ seed: 7, cost: { amount: 0.1, currency: 'USD' } })])
     })
 
+    it.each(['redraw', 'instruct'])('only sends and keeps seeds a model accepts on a masked %s', async (how) => {
+      const spec = { input: square(64), mask: painted(64), prompt: '灯塔', strength: 1, seed: 7, count: 2 }
+      const { signal } = new AbortController()
+      for (const seeded of [false, true]) {
+        const sent: (number | null)[] = []
+        const generate = async (_backend: string, r: GenerateRequest) => {
+          sent.push(r.seed)
+          const file = join(r.dir, 'picture.png')
+          await copyFile(r.init?.path ?? r.references![0]!, file)
+          return {
+            outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }],
+            // Only the second reply names a seed. It still cannot be requested on a model that takes none.
+            ...(sent.length === 2 ? { seed: r.seed ?? 42 } : {}),
+          }
+        }
+        const backends = editing({ generate }, ['inpaint', 'instruct-edit'], {
+          takes: seeded ? ['prompt', 'size', 'seed'] : ['prompt', 'size'],
+          limits: { pixels: { native: 64 * 64, max: 64 * 64 } },
+        })
+        const made =
+          how === 'redraw'
+            ? await backends.redraw(recipe, OWNER_ACCOUNT, { model: 'm' }, spec, codec, signal, () => {})
+            : await backends.instruct(recipe, OWNER_ACCOUNT, 'm', {}, spec, codec, signal, () => {})
+        expect(sent).toEqual(seeded ? [7, 8] : [null, null])
+        expect(made.map((m) => m.seed)).toEqual(seeded ? [7, 8] : [undefined, undefined])
+      }
+    })
+
     it('costs a redraw past the model’s limit per tile, and names who runs it', async () => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true, cost: { amount: 0.1, currency: 'USD' } }))
       const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }

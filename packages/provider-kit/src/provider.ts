@@ -103,6 +103,20 @@ function alphaMask(png: Uint8Array): Uint8Array {
   return encodePng(out, width, height)
 }
 
+/** Harden only the copy sent to the platform; the workbench blends with the original feathered mask. */
+function binaryMask(png: Uint8Array): Uint8Array {
+  const { rgba, width, height } = decodePng(png)
+  let selected = false
+  for (let i = 0; i < rgba.length; i += 4) {
+    const value = (rgba[i] ?? 0) > 127 ? 255 : 0
+    if (value) selected = true
+    rgba[i] = rgba[i + 1] = rgba[i + 2] = value
+    rgba[i + 3] = 255
+  }
+  if (!selected) throw new Error('蒙版二值化后选区为空，请加深或扩大选区')
+  return encodePng(rgba, width, height)
+}
+
 /** The largest input file sent to a provider: it is held in memory whole to be sent, and providers cap uploads too. */
 const INPUT_LIMIT = 200 * 2 ** 20
 
@@ -405,8 +419,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     if (r.init) vars['init'] = picture(r.init.path)
     if (r.mask) {
       const mask = r.mask
-      vars['mask'] = picture(mask)
-      vars['maskAlpha'] = picture(mask, () => readFile(mask).then((b) => alphaMask(new Uint8Array(b))))
+      const original = picture(mask)
+      vars['mask'] = original
+      vars['maskAlpha'] = picture(mask, () => original.bytes().then(alphaMask))
+      vars['maskBinary'] = picture(mask, () => original.bytes().then(binaryMask))
     }
     if (r.firstFrame) vars['firstFrame'] = picture(r.firstFrame)
     if (r.lastFrame) vars['lastFrame'] = picture(r.lastFrame)

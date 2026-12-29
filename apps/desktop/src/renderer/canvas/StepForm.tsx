@@ -30,7 +30,7 @@ import {
   type Crop,
   type Turned,
 } from './CropTool'
-import { unmasked } from './editPage'
+import { seedField, unmasked } from './editPage'
 import { useTaskNeed } from './FirstUse'
 import { placeName, taskRows } from './ModelPicker'
 import { isPaid, runTaskOn, SmallToolPlace, useTaskPlatform } from './objectPlace'
@@ -143,7 +143,7 @@ function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribut
   const turning = turns(step.settings)
   const turned = turnOf(step.settings, settings)
   const pad = fields.find(([, f]) => f.type === 'pad')?.[0]
-  const seed = fields.find(([, f]) => f.type === 'seed')?.[0]
+  const seed = seedField(fields, props)
   return (
     <>
       {ordered.map(([key, field]) =>
@@ -153,7 +153,7 @@ function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribut
       )}
       {turning && <Turns turned={turned} onChange={onChange} />}
       {!fields.some(([, f]) => f.type === 'model') && <RunsOn check={props.check} />}
-      {(seed !== undefined || (pad !== undefined && props.area === undefined)) && (
+      {(typeof seed === 'string' || (pad !== undefined && props.area === undefined)) && (
         <details className="step-more">
           <summary>
             更多参数
@@ -162,7 +162,7 @@ function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribut
           {pad !== undefined && props.area === undefined && (
             <PadNumbers pad={settings[pad] as Sides} onChange={(value) => onChange({ [pad]: value })} />
           )}
-          {seed !== undefined && (
+          {typeof seed === 'string' && (
             <SeedField
               value={typeof settings[seed] === 'number' ? settings[seed] : null}
               onChange={(value) => onChange({ [seed]: value })}

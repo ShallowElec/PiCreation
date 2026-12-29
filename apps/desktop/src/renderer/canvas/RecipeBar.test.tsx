@@ -1369,6 +1369,22 @@ it('the size menu takes a size typed under 自定义 in multiples of the grid it
   expect(set).toHaveBeenCalledExactlyOnceWith({ width: 992 })
 })
 
+it('the 质量 menu labels a catalog price with its sample size and points to the estimate for the chosen size', () => {
+  const store = onPlatform()
+  const sizes = [
+    { width: 1024, height: 1024 },
+    { width: 4096, height: 4096 },
+  ]
+  const offered = { ...store.state.backend.models[0]!, limits: { sizes }, tiers: ['high', 'standard'] }
+  const recipe = { ...act.newRecipe(store), width: 4096, height: 4096 }
+  const page = mount(<TierItems model={offered} recipe={recipe} set={() => undefined} close={() => undefined} />)
+  expect(page.text()).toContain('1024×1024 示例 US$0.13/次')
+  expect(page.tagged('button').find((b) => b['aria-checked'])).toMatchObject({
+    'aria-description': expect.stringContaining('预计花费'),
+    'data-tip': expect.stringContaining('当前尺寸'),
+  })
+})
+
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
   const sketch = { ...model('sketch', 'local'), tiers: ['reference', 'high', 'low'] }
   const offers = { models: [], samplers: [], schedulers: [], controls: [] }

@@ -109,9 +109,10 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not. One
   // that works on each mark shows that run as any other, with 停止, as it takes an engine seconds.
   const instant = mayRun && hand !== null && (isBusy(run) ? page.instant && ofStep(page, step) : page.instant || page.once)
-  const noMask = !!c && unmasked(c.data, settings, act.ownModel(store, page.p.recipe), backend)
+  const own = act.ownModel(store, page.p.recipe)
+  const noMask = !!c && unmasked(c.data, settings, own, backend)
   const required = c && fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings, noMask)
-  const same = c && link.fresh ? sameResult(c, settings, link.used) : undefined
+  const same = c && link.fresh ? sameResult(c, link.used, { settings, models: backend, own, check }) : undefined
   const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
   // A tool in hand that has yet to make anything stands on the state looked at, whose result is the one in view.
   const { note } = (link.used ?? links.find((l) => l.step.id === page.step)?.used)?.made ?? {}

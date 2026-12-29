@@ -33,8 +33,9 @@ import { explainIssues } from './issues'
  * colour tables, panel annotations and the studio operations that produce or consume them.
  * 0.7.11 adds image reconstruction and scene rendering with reusable binary glTF assets.
  * 0.7.12 lets models suggest initial step counts and guidance scales for new pictures.
+ * 0.7.13 adds a pixel limit for masked redraws and the provider template's binary mask.
  */
-export const API_VERSION = '0.7.12'
+export const API_VERSION = '0.7.13'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

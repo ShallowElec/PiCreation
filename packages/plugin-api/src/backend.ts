@@ -120,7 +120,12 @@ export interface Limits {
   /** The frame rates of video it makes. */
   fps?: number[]
   /** The pixels it draws best at (about a megapixel for SDXL and Flux), and the most it can draw in one request. */
-  pixels?: { native: number; max: number }
+  pixels?: {
+    native: number
+    max: number
+    /** A lower ceiling for a redraw that sends a mask, not for an instruction edit blended through a mask locally. */
+    inpaint?: number
+  }
   /** The longest side it can draw, in pixels. */
   side?: number
   /** Its widths and heights are multiples of this; 16 unless it says. */

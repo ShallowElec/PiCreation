@@ -1,5 +1,7 @@
-import type { Progress } from '@picreation/plugin-api'
+import type { Backend, PluginContext, Progress } from '@picreation/plugin-api'
+import { createProvider } from '@picreation/provider-kit'
 import { describe, expect, it, vi } from 'vitest'
+import { activate as activateGoogle } from '../../../plugins/provider-google/host/index.ts'
 import { codec } from './codec'
 import { crop, type Bitmap } from './edits'
 import type { Box, Size } from './shared/steps'
@@ -80,6 +82,36 @@ describe('redraw', () => {
     expect(redrawPlan({ width: 1100, height: 1000 }, painted, engineLimits({ grid: 32 }))).toEqual([
       { box: painted, size: { width: 1120, height: 1024 } },
     ])
+  })
+
+  function banana3() {
+    let backend!: Backend
+    activateGoogle({
+      providers: { define: createProvider },
+      backends: { register: (registered) => void (backend = registered) },
+    } as PluginContext)
+    return backend.catalog().models.find((m) => m.id === 'gemini-nano-banana-3')!
+  }
+
+  it.each([
+    [2720, 1530],
+    [4096, 4096],
+  ])('plans one full-size Nano Banana 3 edit at %i×%i without padding, tiling or downscaling', (width, height) => {
+    const model = banana3()
+    const limits = engineLimits(model.limits)
+    const size = { width, height }
+    const pass = { box: { x: 0, y: 0, ...size }, size }
+    expect(redrawPlan(size, null, limits)).toEqual([pass])
+    expect(instructPlan(size, null, limits, model.limits?.sizes)).toEqual({ pass })
+  })
+
+  it('fits a Nano Banana 3 hard mask into 2K but keeps a locally blended instruction edit at 4K', () => {
+    const model = banana3()
+    const limits = engineLimits(model.limits)
+    const size = { width: 4096, height: 4096 }
+    const box = { x: 0, y: 0, ...size }
+    expect(redrawPlan(size, box, limits)).toEqual([{ box, size: { width: 2048, height: 2048 } }])
+    expect(instructPlan(size, box, limits, model.limits?.sizes)).toEqual({ pass: { box, size } })
   })
 
   it('the engine gets the mask white a little past the painted area, fading out further the stronger the redraw', async () => {

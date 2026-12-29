@@ -1,11 +1,20 @@
 # Google Gemini
 
-A backend for Google's Gemini API with an API key from Google AI Studio: Nano Banana 2.1 and Nano Banana Pro make and edit pictures, Gemini Omni 1.2 Flash makes videos with sound from a description, a first frame, or a first and last frame. The definition is `provider.json`; `host/index.ts` keeps only the model's own steps of an interaction's answer.
+Use a [paid Gemini API key](https://aistudio.google.com/docs/billing) from Google AI Studio. The web subscription allowance does not cover these calls, and [Google's third-party coding plan](https://aistudio.google.com/docs/google-ai-plan-in-other-apps#plan-limits) excludes image generation. Eligible personal Google AI Pro and Ultra primary subscribers can [claim Cloud credits](https://aistudio.google.com/docs/google-ai-plans#claim-api-credits) against API charges. Prepay accounts need a positive paid balance. Check the [balance](https://aistudio.google.com/billing) and [spending cap](https://aistudio.google.com/spend) first: costs beyond those credits are still billed.
+
+[Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3) (`gemini-nano-banana-3`) is distinct from Nano Banana Pro (`gemini-3-pro-image`) and Nano Banana 2.1 (`gemini-nano-banana-2.1`). All three generate pictures from text or references and edit by instruction. For 2.1 and Pro, the size menu selects the aspect ratio at 1K; the saved size is the picture's own. On Nano Banana 3:
+
+- Use up to 14 input pictures. The quality tiers `turbo`, `standard` and `high` select minimal, medium and high thinking. The canvas transparency control requests an RGBA PNG; the cutout step also forces transparency and asks to keep the original framing.
+- A [masked redraw](https://aistudio.google.com/docs/image-generation?generate-content=true#hard-mask-editing) sends the base and a binary mask separately. The workbench fits the region into 2048² pixels; the shorter side must be at least 512 px and the ratio no wider or taller than 8:1. Only pixels above 127 are editable. An empty selection stops before submission, and local blending keeps the original feathering. Masked redraws and cutouts request 2K without forcing an aspect ratio.
+- The [documented presets](https://aistudio.google.com/docs/image-generation?generate-content=true#aspect-ratios-and-image-size) that fit the 4096 px recipe limit include all 1K shapes, 2K except 1:8 and 8:1, and square 4K. A size is an area budget, not a side length. For example, 2816×352 is 1K. Google recommends a 300-second timeout for heavy requests, hence the 100-second estimate the provider kit triples.
+- The [standard output estimates](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3) are $0.0336, $0.0504 and $0.1134 per 1K, 2K and 4K picture. These are not spending limits. When the [response](https://ai.google.dev/api/generate-content) breaks out image tokens, the recorded cost uses the reported input, text, thinking and image tokens. Otherwise it uses the output estimate.
+
+[Image API examples](https://aistudio.google.com/docs/image-generation?generate-content=true) and prices checked 2026-12-29.
 
 - Pictures: `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`, with the description and any input pictures as parts, answered at once with the picture as `inlineData`. A blocked description (`promptFeedback.blockReason`) or a safety `finishReason` is reported as a refusal.
-- Videos: `POST /v1beta/interactions` with `background: true`, then `GET /v1beta/interactions/<id>` until `completed`; the video is the base64 `data` of the `model_output` step. Cancelling calls `POST /v1beta/interactions/<id>/cancel`. Omni has no last-frame field: the two pictures go in order, with a sentence saying which frame each is, as Google's guide says to.
+- Videos with sound (Gemini Omni 1.2 Flash): `POST /v1beta/interactions` with `background: true`, then `GET /v1beta/interactions/<id>` until `completed`; the video is the base64 `data` of the `model_output` step. Cancelling calls `POST /v1beta/interactions/<id>/cancel`. Omni has no last-frame field: the two pictures go in order, with a sentence saying which frame each is, as Google's guide says to.
 
-Signed with the `x-goog-api-key` header. Google gives no cost in its answers and no balance endpoint, so the cost recorded is the estimate from the listed prices. A key is checked with `GET /models`, which spends nothing; Google answers a wrong one with 400 `API_KEY_INVALID`.
+Requests are signed with the `x-goog-api-key` header. A key is checked with `GET /models`, which spends nothing; Google answers a wrong one with 400 `API_KEY_INVALID`. Prices for the other models are estimates.
 
 Imagen (`:predict`) and Veo (`:predictLongRunning`) are not offered: Google shut down every Imagen 4 model on 2026-08-17 and every Veo model in the Gemini API by 2026-10-22.
 
@@ -21,7 +30,5 @@ What becomes of a request that is cancelled or lost, read on 2026-12-23 in https
 
 Not settled by the docs:
 
-- The guide's picture samples use `/v1/`, the REST reference `/v1beta/`; this uses `/v1beta/`.
-- The sizes of Nano Banana's pictures at each aspect ratio; the sizes offered pick the aspect ratio, and the size saved is the picture's own.
 - How a blocked video comes back, as an error or as a `failed` interaction; both are handled, but a `failed` one is reported only with Google's message.
 - Whether a 429 carries a retry delay; the backend backs off 1, 2 and 4 seconds, as the troubleshooting guide asks.
