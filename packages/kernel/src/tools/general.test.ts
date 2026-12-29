@@ -65,6 +65,64 @@ it.each([false, true])('stops at a failed line and rolls back only this batch wh
   expect(names()).toEqual(all ? before : [...before, '第一项'])
 })
 
+it('stops a preview at the first field the person changed without counting the preview as a read', async () => {
+  const { call } = await setup()
+  const made = await call([note('Original')])
+  const [card] = JSON.parse(made.text) as [{ result: { id: string } }]
+  const { id } = card.result
+  session.execute({ command: 'node.setParams', args: { id, params: { text: 'Personal draft' } } }, undefined)
+  const replace = { id: 'node.setParams', args: { id, params: { text: 'Replacement' } } }
+  const lines = [rename(id, 'First'), rename(id, 'Second'), replace, note('Skipped')]
+  const before = session.bus.document
+  for (let i = 0; i < 2; i++) {
+    const dry = await call(lines, { check: true })
+    expect(JSON.parse(dry.text)).toMatchObject([
+      { status: 'check' },
+      { status: 'check' },
+      { status: 'failed', reason: expect.stringContaining('read_app') },
+      { status: 'skipped' },
+    ])
+    expect(dry.text).not.toContain('Personal draft')
+    expect(session.bus.document).toBe(before)
+  }
+  const actual = await call(lines)
+  expect((JSON.parse(actual.text) as ActionAnswer[]).map(({ status }) => status)).toEqual(['done', 'done', 'failed', 'skipped'])
+  expect(session.bus.document.nodes[id]?.params).toMatchObject({ name: 'Second', text: 'Personal draft' })
+})
+
+it.each(['node.delete', 'edge.connectText'])('refuses to preview %s on a card changed since the last read', async (id) => {
+  const { call } = await setup()
+  const made = await call([
+    { id: 'node.create', args: text },
+    { id: 'node.create', args: picture() },
+  ])
+  const [from, to] = (JSON.parse(made.text) as { result: { id: string } }[]).map(({ result }) => result.id)
+  session.execute({ command: 'node.setParams', args: { id: from, params: { text: 'Updated' } } }, undefined)
+  const args = id === 'node.delete' ? { ids: [from] } : { from, to, mode: 'after' }
+  const dry = await call([{ id, args }], { check: true })
+  expect(JSON.parse(dry.text)).toMatchObject([{ status: 'failed', reason: expect.stringContaining('read_app') }])
+})
+
+it('counts a draft edit of the destination as seeing its restored edge only within that preview', async () => {
+  const { call } = await setup()
+  const made = await call([
+    { id: 'node.create', args: text, as: 'prompt' },
+    { id: 'node.create', args: picture(), as: 'picture' },
+    { id: 'edge.connectText', args: { from: { $: 'prompt.id' }, to: { $: 'picture.id' }, mode: 'after' } },
+  ])
+  const [, to, id] = (JSON.parse(made.text) as { result: { id: string } }[]).map(({ result }) => result.id)
+  const disconnect = { id: 'edge.disconnect', args: { id } }
+  expect(session.execute({ command: disconnect.id, args: disconnect.args }, undefined).ok).toBe(true)
+  expect(session.bus.undo({ actor: 'user' }).ok).toBe(true)
+  const lines = [rename(to, 'Renamed'), disconnect]
+  const dry = await call(lines, { check: true })
+  const alone = await call([disconnect], { check: true })
+  expect(JSON.parse(alone.text)).toMatchObject([{ status: 'failed', reason: expect.stringContaining('read_app') }])
+  const actual = await call(lines)
+  expect(JSON.parse(actual.text)).toMatchObject([{ status: 'done' }, { status: 'done' }])
+  expect(JSON.parse(dry.text)).toMatchObject([{ status: 'check' }, { status: 'check' }])
+})
+
 it('rejects a new collection without a name at preview, but allows changing a cover alone', async () => {
   const { call } = await setup()
   const save = (change: object) => call([{ id: 'saveCollection', args: [change] }], { check: true })

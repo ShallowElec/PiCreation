@@ -51,7 +51,15 @@ export class Handles {
   readonly #next: Partial<Record<HandleKind, number>> = {}
   readonly #read = new Map<string, number>()
   readonly #seen = new Map<string, NodeRecord>()
+  #base?: { read: ReadonlyMap<string, number>; seen: ReadonlyMap<string, NodeRecord> }
   #prefixes?: { rev: number; pages: Map<string, { end: number; version?: string }> }
+
+  /** Draft writes update only this preview. Untouched records still use the actor's real reads. */
+  previewReads(): Handles {
+    const draft = new Handles()
+    draft.#base = { read: this.#read, seen: this.#seen }
+    return draft
+  }
 
   /** The task slot recorded in the ledger survives a restart, unlike handles for in-memory work. */
   restoreTask(id: string, slot: number): void {
@@ -137,12 +145,12 @@ export class Handles {
 
   /** What the actor knows of card `id`: as it last read it, with what it wrote there since. */
   seen(id: string): NodeRecord | undefined {
-    return this.#seen.get(id)
+    return this.#seen.get(id) ?? (this.#base && !this.#read.has(id) ? this.#base.seen.get(id) : undefined)
   }
 
   /** Whether card `id`, which is `now`, is as the actor knows it; one it never read is none but one nobody `wrote`. */
   knows(id: string, now: NodeRecord | undefined, wrote: number): boolean {
-    const seen = this.#seen.get(id)
+    const seen = this.seen(id)
     return seen ? equal(seen, now) : wrote === 0
   }
 
@@ -160,7 +168,7 @@ export class Handles {
     for (const { table, id, before, after } of changes) {
       if (table === 'edges') this.#read.set(id, rev)
       else {
-        const seen = this.#seen.get(id)
+        const seen = this.seen(id)
         if (!before || !after) continue
         if (!seen || equal(seen, before)) this.#read.set(id, rev)
         if (seen) this.#seen.set(id, withOwn(seen, before as NodeRecord, after as NodeRecord))
@@ -171,7 +179,7 @@ export class Handles {
   /** The oldest revision at which the actor last read any of `ids`, or wrote it where it is a line. */
   readAt(ids: readonly string[]): number {
     // A record the actor never read counts as read before anything was written, so any change to it refuses the write.
-    return Math.min(...ids.map((id) => this.#read.get(id) ?? 0))
+    return Math.min(...ids.map((id) => this.#read.get(id) ?? this.#base?.read.get(id) ?? 0))
   }
 }
 
