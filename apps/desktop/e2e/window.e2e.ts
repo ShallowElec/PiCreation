@@ -78,6 +78,43 @@ test('a kernel that dies is started again under the window, which then sends wha
   }
 })
 
+test('after the kernel is killed a turn waits for confirmation and does not restart again after an explicit stop', async () => {
+  const home = newHome()
+  const app = await launch(home, { PICREATION_FAKE_AGENT: '1' })
+  try {
+    const page = await app.firstWindow()
+    await page.keyboard.press('/')
+    const line = page.getByRole('textbox', { name: '让 Agent 做' })
+    await line.fill('先做一张灯塔')
+    await line.press('Enter')
+    await expect(page.getByRole('button', { name: '任务结果：Agent 本轮结束' })).toBeVisible()
+    await expect(page.locator('.node')).toContainText('先做一张灯塔')
+    const ledger = () => readFileSync(join(home, 'projects', '未命名项目', 'agent', 'ledger.jsonl'), 'utf8')
+    const before = ledger()
+    await line.fill('等到停止')
+    await line.press('Enter')
+    const stop = page.locator('.at-work').getByRole('button', { name: '停止「Agent」' })
+    await expect(stop).toBeVisible()
+    // The opening canvas lookup is recorded only after the new task is durable.
+    await expect.poll(() => ledger().slice(before.length)).toContain('看画布')
+    const { pid } = JSON.parse(readFileSync(join(home, 'user-data', 'kernel.json'), 'utf8')) as { pid: number }
+    process.kill(pid, 'SIGKILL')
+    const list = page.getByRole('button', { name: '查看中断任务' })
+    await expect(list).toBeVisible({ timeout: 20000 })
+    await expect(stop).toHaveCount(0)
+    await list.click()
+    const task = page.getByRole('dialog', { name: '中断任务' })
+    await expect(task).toContainText('等到停止')
+    await task.getByRole('button', { name: '确认续作' }).click()
+    await stop.click()
+    await expect(page.getByRole('button', { name: '任务结果：Agent 已停止' })).toBeVisible()
+    await expect(list).toHaveCount(0)
+    await expect(page.locator('.node')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('starting the app again ends that start, and the app that runs brings its one window to the front', async () => {
   const home = newHome()
   const app = await launch(home)

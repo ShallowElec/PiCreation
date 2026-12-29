@@ -86,7 +86,13 @@ async function ended(
     workspace: 'canvas',
     agents: [],
     agentPrompts: [{ turn: 't1', text: '换成夜景' }],
-    agent: { providers: [], running: [], receipts: receipt ? [{ turn: 't1', ...receipt }] : [] } as never,
+    agent: {
+      providers: [],
+      running: [],
+      receipts: receipt
+        ? [{ turn: 't1', client, counts: { created: 0, changed: 0, generated: 0 }, total: [], entries: [], ...receipt }]
+        : [],
+    } as never,
     ...on,
   })
   const view = mount(
@@ -276,6 +282,13 @@ it('replaces a queued download with its failure on the sheet and the bar, withou
 it.each<[string, Partial<Receipt>, string[]]>([
   ['that reached its cap leads to the cap', { outcome: 'capped' }, ['调整上限']],
   ['that failed can be asked again', { outcome: 'error' }, ['重试']],
+  ['that wrote before failing cannot be replayed', { outcome: 'error', wrote: true }, []],
+  ['that already spent money cannot be replayed', { outcome: 'error', total: [{ amount: 1, currency: 'USD' }] }, []],
+  [
+    'with a run still settling cannot be replayed',
+    { outcome: 'error', entries: [{ kind: 'run', title: '生成', cost: [], estimated: false }] },
+    [],
+  ],
   ['its provider refused the key of leads only to the settings', { outcome: 'error', failure: 'key' }, []],
 ])('a turn %s', async (_, receipt, offered) => {
   const view = await ended([], { outcome: 'failed' }, {}, receipt)
@@ -296,6 +309,38 @@ it.each<[string, Partial<State>]>([
 const codex = (more: Partial<AgentAtWork> = {}): AgentAtWork =>
   ({ id: 'external:codex', actor: 'external:codex', name: 'Codex', colour: 0, since: 0, runs: 0, spent: [], ...more }) as AgentAtWork
 const marks = (view: { said(): string[] }) => view.said().filter((name) => name.startsWith('任务结果'))
+
+it('never offers to replay a resumed task as an ordinary retry', async () => {
+  const view = await ended([], { outcome: 'failed' }, { agentPrompts: [{ turn: 't1', text: '续作', resumed: true }] }, { outcome: 'error' })
+  expect(view.isOpen()).toBe(true)
+  expect(view.said()).not.toContain('重试')
+})
+
+it('puts the inspection ahead of an unverified delivery claim in the existing result sheet', async () => {
+  const reply = '成片已完成。'
+  const message = '第三镜还没有画面'
+  const view = await ended([], { outcome: 'failed', reason: message, said: reply }, {}, { outcome: 'unverified', message, reply })
+  expect(marks(view)).toContain('任务结果：Agent 未通过验收')
+  expect(view.text().split(message)).toHaveLength(2)
+  expect(view.text()).not.toContain(reply)
+  await view.click('明细')
+  expect(view.text()).toContain(`小派原话：${reply}`)
+  await view.click('处理验片问题')
+  expect(view.isOpen()).toBe(false)
+  expect(view.store.state.openAgent).toBe(true)
+})
+
+it('refreshes the export verdict when the director settles the exact finding, without replaying the edit', async () => {
+  const message = '请核对片尾黑场'
+  const view = await ended([], { outcome: 'failed', reason: message }, {}, { outcome: 'unverified', message, exportId: 'film' })
+  expect(view.text()).toContain(message)
+  const agent = view.store.state.agent!
+  const { message: _resolved, ...receipt } = agent.receipts[0]!
+  await view.settle(() => view.store.set({ agent: { ...agent, receipts: [{ ...receipt, outcome: 'done' }] } }))
+  expect(marks(view)).toContain('任务结果：Agent 本轮结束')
+  expect(view.text()).not.toContain(message)
+  expect(view.said()).not.toContain('处理验片问题')
+})
 
 it('gives the bar to an agent at work, and lists the one that ended with the way to its result', async () => {
   const view = await ended([wrote('a')])

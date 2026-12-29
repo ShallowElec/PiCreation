@@ -4,7 +4,9 @@
  */
 import { useEffect, useRef } from 'react'
 import type { Opened } from '@picreation/kernel/shared/film'
+import type { Cut } from '@picreation/kernel/shared/timeline'
 import type { CanvasTarget, ClientView } from '@picreation/kernel/shared/view'
+import { reportScope } from '../agent/promptScope'
 import { api, client } from '../bridge'
 import { useStore, type State, type Store } from '../store'
 import type { Camera, Rect, Viewport } from './camera'
@@ -131,6 +133,25 @@ export function reporter(send: () => void, settleMs = SETTLE_MS, gapMs = REPORT_
   }
 }
 
+// Sample playback on the same clock as the camera, without rendering the store at the film's frame rate.
+const cuts = new WeakMap<Store, NonNullable<ClientView['cut']>>()
+const leavingCut = new WeakSet<Store>()
+const channels = new WeakMap<Store, { changed(): void; send(): Promise<void> }>()
+
+export function reportCut(store: Store, ...[view, cut]: [NonNullable<ClientView['cut']>, Cut] | [undefined]): void {
+  if (view) cuts.set(store, view)
+  else if (cuts.delete(store)) leavingCut.add(store)
+  reportScope(store, view, cut)
+  channels.get(store)?.changed()
+}
+
+/** Flush an episode change even on the script or board, and never carry the last timeline box onto the canvas. */
+export function reportBeforePrompt(store: Store): Promise<void> | undefined {
+  const { workspace, online, paused, closed, signedOut, principal } = store.state
+  if (!online || paused || closed || signedOut || !principal.scopes.includes('edit')) return
+  if (workspace !== 'canvas' || cuts.has(store) || leavingCut.has(store)) return channels.get(store)?.send()
+}
+
 interface Reported {
   store: Store
   view: View
@@ -157,12 +178,17 @@ export function useViewReport({ store, view, selected, free }: Reported): void {
   useEffect(() => {
     if (!may) return
     let focused = document.hasFocus()
-    const report = reporter(() => {
+    const send = async () => {
       // The stream coming back reports again.
       const shown = reportOf(store.state, view, latest.current.free(), latest.current.selected, focused)
       if (!shown) return
-      api.reportView(shown).catch((error: unknown) => console.error('[view] could not report:', error))
-    })
+      const cut = store.state.workspace === 'edit' ? cuts.get(store) : undefined
+      if (cut) shown.cut = cut
+      await api.reportView(shown)
+      if (!cut) leavingCut.delete(store)
+    }
+    const report = reporter(() => void send().catch((error: unknown) => console.error('[view] could not report:', error)))
+    channels.set(store, { changed: report.changed, send })
     const focus = (has: boolean) => () => {
       focused = has
       report.changed()
@@ -174,6 +200,7 @@ export function useViewReport({ store, view, selected, free }: Reported): void {
     reporting.current = report
     return () => {
       reporting.current = null
+      channels.delete(store)
       unsubscribe()
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('blur', onBlur)

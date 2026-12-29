@@ -11,6 +11,7 @@ import { ScriptPeople } from '../film/ScriptPeople'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
 import { makePicture } from '../film/assemble'
+import { goTo } from '../pages'
 import { Store, useStore } from '../store'
 import { register } from '../unsaved'
 import { linOf, storyOf } from './fakeStory'
@@ -471,6 +472,40 @@ it('steps through exact passages and keeps the current shot when the writer sele
   await shown.click('原文索引')
   await shown.click('A2 灯塔亮起。')
   expect([shown.caret(), store.state.focusShot]).toEqual([script.indexOf('灯塔'), shots[1]!.id])
+})
+
+it('selects the requested occurrence once and leaves subsequent manuscript edits and cursor choices alone', async () => {
+  const source = '退潮了。'
+  const script = `${source}\n${source}`
+  const shot = { ...makeShot({ source }), anchor: { start: source.length + 1, end: script.length } }
+  draftHarness.initial = { title: '', script, shots: [shot] }
+  const store = storyStore()
+  store.set({ workspace: 'edit' })
+  goTo(store, { workspace: 'script', shot: shot.id })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  expect([shown.focused(), shown.caret()]).toEqual(['剧本', shot.anchor.start])
+  const changed = `清晨。\n${script}`
+  await shown.type('剧本', changed)
+  await shown.fire('mouseup', 'script-editor', {}, { selectionStart: 0, selectionEnd: 2 })
+  await shown.settle(() => store.set({ rev: 1 }))
+  expect(shown.text()).toContain('已选 2 字')
+  expect(shown.valueOf('剧本')).toBe(changed)
+})
+
+it('locates an unbound passage by its exact offsets and never selects the replacement text of a stale link', async () => {
+  const script = '海风。\n夜航。'
+  const passage = { start: 4, end: 7, text: '夜航。' }
+  draftHarness.initial = { title: '', script, shots: [] }
+  const store = storyStore()
+  goTo(store, { workspace: 'script', passage })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  expect(shown.caret()).toBe(passage.start)
+  expect(shown.text()).toContain('已选 3 字')
+  await shown.type('剧本', '海风。\n返航。')
+  await shown.settle(() => goTo(store, { workspace: 'script', passage }))
+  expect(shown.text()).toContain('原文已修改或删除')
+  expect(shown.said()).not.toContain('添加到分镜')
+  expect(shown.valueOf('剧本')).toBe('海风。\n返航。')
 })
 
 it('takes the field with the caret and the selection away when the page turns to another episode', async () => {

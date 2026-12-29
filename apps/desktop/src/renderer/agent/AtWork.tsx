@@ -42,7 +42,7 @@ import { ModeBadge, ModeControl, useModeChanges, useModesHere, type ModeAgent } 
 import { Progress } from './Progress'
 import { Results, Who as Named } from './Receipt'
 import { costsText, turnCosts, turnText } from './receiptText'
-import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultsOf, type TaskResult } from './results'
+import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultReason, resultsOf, type TaskResult } from './results'
 import './atWork.css'
 
 /** What came of a stop: 「取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
@@ -440,6 +440,7 @@ const Who = ({ agent }: { agent: AgentAtWork }) => <Named name={agentName(agent)
 /** The agent whose task ended last: how that went, and at a press what it came to. */
 function EndedPill({ store, result: { end, word, tone } }: { store: Store; result: TaskResult }) {
   const open = useStore(store, (s) => s.result === end.id && hasSheet(s))
+  const reason = useStore(store, (s) => resultReason(s, end))
   const name = end.name ?? 'Agent'
   return (
     <PanelButton
@@ -449,7 +450,7 @@ function EndedPill({ store, result: { end, word, tone } }: { store: Store; resul
       className="home-nav-btn at-work-button"
       data-result-turn={end.turn}
       aria-label={`任务结果：${spaced(name)}${word}`}
-      aria-description={end.outcome === 'failed' ? end.reason : undefined}
+      aria-description={reason}
     >
       <Named name={name} hue={agentHue(end)} />
       <HowEnded word={word} tone={tone} />

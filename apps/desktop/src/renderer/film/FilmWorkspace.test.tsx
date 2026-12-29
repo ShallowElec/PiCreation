@@ -382,6 +382,21 @@ function cutPage(focusShot: string) {
   return { store, shown, clips, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
 }
 
+it('follows an editing target once and leaves the selection and playhead alone when the page becomes read-only', async () => {
+  const { store, shown, clips, playhead } = cutPage('s1')
+  const target = { episodeId: 'episode', cutId: 'cut', clip: clips[1]!.id, frame: 90, rev: store.state.rev }
+  await shown.settle(() => store.set({ agentSeek: target }))
+  expect(store.state.focusClip).toBe(target.clip)
+  expect(playhead()).toBe(90)
+  await shown.settle(() => press('ArrowRight'))
+  const { principal } = store.state
+  const agentSeek = { ...target, clip: clips[2]!.id, frame: 150 }
+  await shown.settle(() => store.set({ principal: { ...principal, scopes: ['view'] }, agentSeek }))
+  await shown.settle(() => store.set({ principal }))
+  expect(store.state.focusClip).toBe(target.clip)
+  expect(playhead()).toBe(91)
+})
+
 /** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. */
 function followingPage(saving?: Promise<void>) {
   const shot = (id: string, duration = '3s', sound = '') => {

@@ -7,25 +7,11 @@ import { readImage, shownResult } from '@picreation/kernel/shared/image'
 import { onCanvas } from '@picreation/kernel/shared/nodeTypes'
 import { useEffect } from 'react'
 import { api, client } from '../bridge'
-import { held } from '../modal'
 import { goTo } from '../pages'
 import { drafterOf, holds, type State, type Store } from '../store'
-import { left } from '../unsaved'
+import { agentNavigation, deskFor, followBlocked, followStep } from './follow'
 import { LINGER_MS } from './marks'
 import { hasSheet, recommendationOf } from './results'
-
-function busy(state: State): boolean {
-  const { focus, question, result, exportDialog, filmPlays, following } = state
-  if (held() || question || exportDialog || filmPlays || following || left().length) return true
-  if (result && !state.results.some(({ end }) => end.id === result && end.turn === state.followPrompt?.turn)) return true
-  if (focus.depth || focus.edit || focus.review || focus.comparing || state.growing || state.drafts.length) return true
-  const field = document.activeElement
-  if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return false
-  // A quick call can finish before React clears the words just sent. Further typing releases follow on the first key.
-  if (!field.matches('.agent-field')) return true
-  const words = (field as HTMLTextAreaElement).value.trim()
-  return !!words && words !== state.agentPrompts[0]?.text
-}
 
 /** The target must be among the changes, not just something passed to the tool. A shot or clip takes precedence
  * over ancillary records made in the same call. A deleted card has nowhere to fly to. */
@@ -126,10 +112,17 @@ export function useFollowEdits(store: Store): void {
       if (!state.online || state.paused || state.closed || state.signedOut || !hasSheet(state) || !holds(state, 'edit')) return release()
       const { turn } = prompt
       if (!turn || picked || state.agentSending) return
-      if (turn !== state.agentPrompts[0]?.turn) return release()
+      if (turn !== state.agentPrompts[0]?.turn || state.agentManual === turn) return release()
       const choice = recommendationOf(state)
-      const active = !ended && state.agent?.running.find((t) => t.turn === turn && t.client === client)?.activePicture
-      const picture = choice?.node ?? active
+      const running = state.agent?.running.find((t) => t.turn === turn && t.client === client)
+      const picture = choice?.node ?? (!ended && running?.activePicture)
+      if (!picture) {
+        if (!showing && !queue.length) return
+        // A precise tool visit, not the generic cut record written by the same call, owns the playhead.
+        const owner = running ?? state.agent?.receipts.find((r) => r.turn === turn && r.client === client)
+        const step = followStep(owner, deskFor(store, owner))
+        if (owner?.desk?.pending || (step && (queue[0]?.rev ?? 0) <= step.rev)) return interrupt()
+      }
       if (picture) {
         // Never replay the queued cards or the previous run's completion after this one. If the document is behind,
         // wait for the card only while it is still the destination; a progress refresh must not restart the flight.
@@ -152,7 +145,7 @@ export function useFollowEdits(store: Store): void {
         queue.shift()
         return show()
       }
-      if (busy(state)) return release()
+      if (followBlocked(state, turn)) return release()
       // A mark lasts long enough to read. Keep its page for that long too, without holding up the agent.
       const remaining = until - performance.now()
       if (remaining > 0 && state.agentEdit?.workspace !== edit.workspace) {
@@ -173,17 +166,19 @@ export function useFollowEdits(store: Store): void {
           show()
         })
       }
-      if (edit.workspace === 'canvas') {
-        store.set({ agentEdit: { workspace: 'canvas', ids: [edit.id], arrived } })
-        if (state.workspace !== 'canvas') goTo(store, {})
-        return
-      }
-      const { workspace, episode } = edit
-      const piece = workspace === 'script' ? undefined : edit.piece
-      const cuts = workspace === 'edit' ? { ...state.opened.cuts, [episode]: edit.cut } : state.opened.cuts
-      store.set({ opened: { episode, cuts }, agentEdit: { workspace, piece }, agentLine: false })
-      goTo(store, { workspace, shot: workspace === 'board' ? (piece ?? null) : null })
-      arrived()
+      agentNavigation(store, () => {
+        if (edit.workspace === 'canvas') {
+          store.set({ agentEdit: { workspace: 'canvas', ids: [edit.id], arrived } })
+          if (state.workspace !== 'canvas') goTo(store, {})
+          return
+        }
+        const { workspace, episode } = edit
+        const piece = workspace === 'script' ? undefined : edit.piece
+        const cuts = workspace === 'edit' ? { ...state.opened.cuts, [episode]: edit.cut } : state.opened.cuts
+        store.set({ opened: { episode, cuts }, agentEdit: { workspace, piece }, agentLine: false })
+        goTo(store, { workspace, shot: workspace === 'board' ? (piece ?? null) : null })
+        arrived()
+      })
     }
     const stop = store.subscribe(show)
     const off = api.on('activity', ({ own, entry }) => {

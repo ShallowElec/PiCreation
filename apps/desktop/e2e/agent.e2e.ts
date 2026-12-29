@@ -362,6 +362,12 @@ test('an agent at work is named at the top right, whichever line is open, and st
     await expect(line).toBeFocused()
     await line.press('Escape')
     await expect(line).toHaveCount(0)
+    const item = window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: /^小派正在做：/ })
+    await expect(item.locator('.mark.busy')).toBeVisible()
+    await window.getByRole('button', { name: '展开小派' }).click()
+    await expect(line).toBeFocused()
+    await line.press('Escape')
+    await expect(line).toHaveCount(0)
 
     await atWork.getByRole('button', { name: '停止「Agent」' }).click()
     await expect(markOf(window, '已停止')).toBeVisible()

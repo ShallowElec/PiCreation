@@ -36,6 +36,16 @@ export function recommendationOf(state: State) {
   if (receipt?.client === client && receipt.outcome === 'done') return receipt.recommendation
 }
 
+export const receiptOf = (state: State, end: ActivityView) =>
+  end.turn && end.actor.startsWith('agent:') ? state.agent?.receipts.find(({ turn }) => turn === end.turn) : undefined
+
+/** An explicit decision on the exact exported file can settle a finding after its activity entry was written. */
+export function resultReason(state: State, end: ActivityView) {
+  const receipt = receiptOf(state, end)
+  if (receipt?.exportId) return receipt.message
+  if (end.outcome === 'failed') return end.reason
+}
+
 /** The bar dates the turn, not its film: the cut can change after the receipt was written. */
 export function turnResult(end: ActivityView): Pick<TaskResult, 'word' | 'tone'> {
   if (end.outcome === 'done') return { word: end.creation?.checksOnly ? '检查已结束' : '本轮结束', tone: 'neutral' }
