@@ -1253,6 +1253,8 @@ describe('AgentService', () => {
     ['AutoDL 还没接入，用这台机器。', 'local'],
     ['之前用远程机器，现在改用这台机器。', 'local'],
     ['之前用远程机器，先看这台机器。别用远程机器。', 'local'],
+    ['之前用远程机器，现在用这台机器。禁止使用远程机器。', 'local'],
+    ['之前用远程机器，现在用这台机器。拒绝使用远程 GPU。', 'local'],
     ['不用云端平台。', 'owned'],
     ['只用远程机器，不要使用本机或云端平台。', 'remote'],
     ['检查本机算力，不要把远程算力当成本机算力。', 'local'],
@@ -1342,6 +1344,32 @@ describe('AgentService', () => {
     const next = await agent.prompt('现在准备生成，检查是否就绪，添加便签。')
     expect((await receipt(next.turn)).counts.created).toBe(1)
     expect(checks.slice(2)).toMatchObject([{ waitForHash: undefined }, { waitForHash: true }])
+  })
+
+  it('keeps a document check read-only after approval until the person asks for a new edit', async () => {
+    const read = calls(['read_docs', {}])
+    const write = calls(['add_note', { name: '模型说明' }])
+    const models = fauxAgentModels([
+      read,
+      fauxAssistantMessage('请确认'),
+      read,
+      write,
+      fauxAssistantMessage('检查完毕'),
+      write,
+      fauxAssistantMessage('已添加'),
+    ])
+    const { agent, session, receipt, registry } = await setup({ models })
+    registry.register({
+      ...registry.get('canvas_view')!,
+      name: 'read_docs',
+      acts: () => [{ does: { title: '读取网页', undo: 'look', risks: ['send'] } }],
+    })
+    await receipt((await agent.prompt('只检查模型文档')).turn)
+    const [question] = session.questions!.pending()
+    await session.questions!.answer(question!.id, replying(question!.lines, true), { account: OWNER, admin: true })
+    await receipt('turn-2')
+    expect(session.bus.document.nodes).toEqual({})
+    expect((await receipt((await agent.prompt('把模型说明添加到便签')).turn)).counts.created).toBe(1)
   })
 
   it('keeps a running check read-only when the person changes only its compute constraints', async () => {

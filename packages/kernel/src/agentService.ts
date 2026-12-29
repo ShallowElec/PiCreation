@@ -157,7 +157,7 @@ interface Conversation {
   /** Whose page it is, and who it is to the questions it asks (`askerOf`). */
   caller: CallContext
   /** A plan answer may continue this request, never grant a fresh one its consent. */
-  request?: { turn: string; text: string; review: boolean }
+  request?: { turn: string; text: string; review: boolean; checksOnly?: true }
   asker: string
   running?: Running
   task?: CreationTask
@@ -531,6 +531,8 @@ export class AgentService {
     // A constraint-only steer must reach even a pending reservation without restarting a check as production.
     const current = running.task
     if (running.checksOnly) {
+      // An inspection may need approval to read a site even when there is no film task.
+      if (conversation.request) conversation.request.checksOnly = true
       running.pendingWork?.abort(new KernelError('refused', '本轮只做检查，已停止待执行的操作'))
       running.edits?.close()
       if (current) current.checksOnly = true
@@ -612,7 +614,7 @@ export class AgentService {
       status: '正在获取项目视图',
       waitingSince: Date.now(),
       checks: new Inspections(),
-      checksOnly: false,
+      checksOnly: continuedFrom !== undefined && conversation.request?.turn === continuedFrom && !!conversation.request.checksOnly,
       pictures: new PictureReview(),
       scope: { ...scopeOf(caller.principal), ...(caller.remote && { remote: true }) },
       modelCap: this.#o.preferences(account).turnCap,
