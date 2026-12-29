@@ -178,16 +178,16 @@ export function briefOf(
   const last = fresh ? undefined : previous
   const goal: FilmGoal = { ...last?.goal }
   if (destination === 'original') {
-    if (goal.preserveSource) goal.cut = goal.preserveSource.cut
+    if (goal.original) goal.cut = goal.original.cut
     delete goal.awaitingCopy
-    delete goal.preserveSource
+    delete goal.original
   } else if (copy && !(goal.awaitingCopy && CONTINUE.test(text) && !copy.name && !copy.source)) {
     goal.awaitingCopy = copy
-    delete goal.preserveSource
+    delete goal.original
   }
   const protect =
     goal.awaitingCopy &&
-    !goal.preserveSource &&
+    !goal.original?.stamp &&
     /(?:只|仅)(?:改|修改|编辑)(?:新)?副本|原版不动|\b(?:edit|change|modify) only (?:the )?copy\b/i.test(text)
   if (!last || copy?.source || protect) {
     const { film } = readFilm(session.bus.document.nodes)
@@ -209,7 +209,7 @@ export function briefOf(
       goal.episode = episode.id
       if (protect) {
         const source = episode.cuts.find((c) => c.id === goal.cut)
-        if (source) goal.preserveSource = { cut: source.id, stamp: cutStamp(source) }
+        if (source) goal.original = { cut: source.id, stamp: cutStamp(source) }
       }
     } else if (copy) delete goal.cut
   }
@@ -271,7 +271,7 @@ export class CreationTask {
   failureNext: string | undefined
   computeReport: ToolResult['computeReport']
   #checkFailure: string | undefined
-  #beforeExport: Pick<FilmGoal, 'cut' | 'awaitingCopy'> | undefined
+  #bound: { call: string; request: NonNullable<FilmGoal['awaitingCopy']> } | undefined
   #inheritedExports: Set<string> | undefined
   checkpoint: string | undefined
   readonly jobs = new Map<string, string>()
@@ -334,20 +334,22 @@ export class CreationTask {
   }
 
   /** The synchronous tool can still fail after saving one output. Queued jobs can finish after their call. */
-  #bindExport(session: Session, catalog?: (account: string) => Offering): void {
+  #bindExport(session: Session, entry: ActivityView, catalog?: (account: string) => Offering): void {
     const { goal } = this.brief
-    const request = goal.awaitingCopy ?? this.#beforeExport?.awaitingCopy
-    if (this.checksOnly || !request?.cut) return
+    const id = entry.kind === 'run' ? entry.of?.[0] : entry.id
+    if (!id || this.checksOnly || !goal.cut) return
+    const request = goal.awaitingCopy ?? (this.#bound?.call === id ? this.#bound.request : undefined)
+    if (!request?.cut) return
+    const call = session.activity?.get(id)
+    if (call?.outcome !== 'done' || (call.tool !== 'export_cut' && call.tool !== 'export_film')) return
     const { cut, name } = request
     let exported = false
     let ambiguous = false
     for (const episode of readFilm(session.bus.document.nodes).film.episodes) {
       for (const record of episode.exports) {
         const run = session.activity?.get(record.id)
-        if (run?.kind !== 'run' || !run.filmProof || run.outcome !== 'done' || !run.of?.[0]) continue
+        if (run?.kind !== 'run' || !run.filmProof || run.outcome !== 'done' || run.of?.[0] !== id) continue
         if (run.turn !== this.turn && !this.#inheritedExports?.has(record.id)) continue
-        const call = session.activity?.get(run.of[0])
-        if (call?.outcome !== 'done' || (call.tool !== 'export_cut' && call.tool !== 'export_film')) continue
         const saved = episode.cuts.find((c) => c.id === record.cutId)
         if (record.range) {
           if (!saved) continue
@@ -360,12 +362,14 @@ export class CreationTask {
     }
     // wait_for_run may already be holding this goal when the queued render finishes.
     if (exported && !ambiguous && goal.awaitingCopy) {
-      this.#beforeExport = { cut: goal.cut, awaitingCopy: goal.awaitingCopy }
+      this.#bound = { call: id, request }
+      goal.original ??= { cut: goal.cut }
       goal.cut = cut
       delete goal.awaitingCopy
-    } else if (ambiguous && this.#beforeExport) {
-      Object.assign(goal, this.#beforeExport)
-      this.#beforeExport = undefined
+    } else if (ambiguous && this.#bound?.call === id && goal.original) {
+      goal.cut = goal.original.cut
+      goal.awaitingCopy = this.#bound.request
+      this.#bound = undefined
     } else return
     this.#saveTarget(session)
   }
@@ -387,7 +391,7 @@ export class CreationTask {
       this.checkpoint = entry.id
     }
     if (entry.outcome === 'done' && (entry.filmProof || entry.tool === 'export_cut' || entry.tool === 'export_film'))
-      this.#bindExport(session, catalog)
+      this.#bindExport(session, entry, catalog)
     if (entry.kind === 'run') {
       this.#assessment = undefined
       if (entry.outcome === 'running') this.jobs.set(entry.id, entry.title)
@@ -395,15 +399,15 @@ export class CreationTask {
     }
     if (entry.outcome === 'running' || entry.outcome === 'paused' || entry.outcome === 'unfinished') return
     const { goal } = this.brief
-    const original = goal.preserveSource
-    if (entry.kind === 'tool' && entry.effect === 'edit' && original && !original.touched && goal.episode) {
+    const original = goal.original
+    if (entry.kind === 'tool' && entry.effect === 'edit' && original?.stamp && !original.touched && goal.episode) {
       const id = filmId('cut', goal.episode, original.cut)
       // A desk decision can commit outside the tool's activity context. Never compare against unrelated page writes.
       const changed =
         entry.changes?.some((c) => c.node === id && (c.field !== 'card' || c.before)) ??
         session.bus.turnChanges(this.turn).some((c) => c.table === 'nodes' && c.id === id && c.before)
       if (changed) {
-        goal.preserveSource = { ...original, touched: true }
+        goal.original = { ...original, touched: true }
         this.#saveTarget(session)
       }
     }

@@ -891,6 +891,23 @@ it.each([
   expect(creation?.state).toBe('partial')
 })
 
+it('allows a separate corrected export after exporting the original by mistake', async () => {
+  const { creation, episode, original } = await copyAndExport(requestCopy, [exportCopy(() => wholeCopy('cut-1')), exportCopy(wholeCopy)])
+  expect(episode.exports.map((r) => r.cutId)).toEqual(expect.arrayContaining([original.id, episode.cuts[2]!.id]))
+  expect(creation).toMatchObject({ state: 'delivered' })
+})
+
+it('does not present a delivered copy as the original after the person switches back', async () => {
+  const { creation } = await copyAndExport('另存为「灯下回信版」，导出副本 WebM。', [
+    exportCopy(wholeCopy),
+    fauxAssistantMessage('已导出副本。'),
+    fauxAssistantMessage('尚未导出原版。'),
+  ])
+  expect(creation?.state).toBe('delivered')
+  const { turn } = (await kernel.dispatch('agentPrompt', ['导出原版 WebM。'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).creation).toMatchObject({ turn, state: 'partial' })
+})
+
 it('blocks delivery after a trim to the original until the original is restored', async () => {
   const { creation, episode, original } = await copyAndExport(requestCopy, [
     useTool('edit_cut', { operations: [{ op: 'trim', item: 'i1', frames: 6 }] }),

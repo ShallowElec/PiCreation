@@ -215,7 +215,7 @@ export async function assessFilm(
     next,
     ...(preflight && { preflight }),
   })
-  const source = goal.preserveSource
+  const source = goal.original
   if (source?.touched) {
     const original = episode.cuts.find((c) => c.id === source.cut)
     if (!original || cutStamp(original) !== source.stamp)

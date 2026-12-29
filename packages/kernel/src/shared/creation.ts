@@ -11,7 +11,8 @@ const filmGoal = z.object({
   cut: z.string().optional(),
   /** The requested version is not a delivery until the saved copy itself has been exported. */
   awaitingCopy: z.object({ source: z.string().optional(), name: z.string().optional(), cut: z.string().optional() }).optional(),
-  preserveSource: z.object({ cut: z.string(), stamp: z.string(), touched: z.literal(true).optional() }).optional(),
+  /** A later request may go back to the original. Only a copy-only edit requires a preservation check. */
+  original: z.object({ cut: z.string(), stamp: z.string().optional(), touched: z.literal(true).optional() }).optional(),
   format: z.enum(['mp4', 'webm']).optional(),
   shots: z.int().positive().optional(),
   seconds: z.number().positive().optional(),
