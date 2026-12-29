@@ -15,7 +15,7 @@ import { activeCutFor, checkCutTarget, cutTarget } from './cut'
 import { cutMedia } from './cutMedia'
 import { pictureOf, write } from './edit'
 import { handle } from './handles'
-import type { ToolContext, ToolRegistry, ToolResult } from './registry'
+import { MAX_IMAGES, type ToolContext, type ToolRegistry, type ToolResult } from './registry'
 
 const id = z.string().min(1).max(256)
 const frame = z.int().min(0).max(10_000_000)
@@ -37,8 +37,9 @@ const sample = z
         : s.picture !== undefined || (s.clip !== undefined && s.result === undefined),
     'Give a ref alone or a clip or picture; result needs picture.',
   )
-const MAX_IMAGES = 4
-const input = z.strictObject({ ...cutTarget, frames: z.array(sample).min(1).max(MAX_IMAGES) })
+const MAX_EXTRACTED = 4
+const frameInput = (limit: number) => z.strictObject({ ...cutTarget, frames: z.array(sample).min(1).max(limit) })
+const input = frameInput(MAX_IMAGES)
 const segment = z.strictObject({
   ...cutTarget,
   clip: id,
@@ -128,21 +129,29 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     checkCutTarget(active, args)
     if (parts.current() !== ctx.session || (before && !equal(before, active.cut)))
       throw new KernelError('conflict', 'The project or active cut changed. Call read_cut again before preparing inputs.')
-    return active.cut
+    return active
   }
 
-  const samples = (ctx: ToolContext, args: z.infer<typeof input>, cut: Cut) => {
+  const selection = (ctx: ToolContext, args: z.infer<typeof input>) => {
+    const { document, film, offering, cut } = current(ctx, args)
     let media: Map<string, FilmSource> | undefined
-    if (args.frames.some((s) => s.ref)) {
-      const { document, film, offering } = activeCutFor(ctx, options)
-      media = new Map(creationMedia(document, film, offering).map(({ ref, source }) => [ref, source]))
-    }
-    return args.frames.map((s) => target(ctx, cut, s, media))
+    if (args.frames.some((s) => s.ref)) media = new Map(creationMedia(document, film, offering).map(({ ref, source }) => [ref, source]))
+    const requests = args.frames.map((s) => target(ctx, cut, s, media))
+    return { document, cut, requests, recipient: ctx.recipient }
   }
 
+  // Pin the exact takes and timing shown in this call's question, even if a followed cut changes without a new revision.
+  const pending = new WeakMap<ToolContext, ReturnType<typeof selection>>()
   async function frames(args: z.infer<typeof input>, ctx: ToolContext, keep: boolean): Promise<ToolResult> {
-    const cut = current(ctx, args)
-    const requests = samples(ctx, args, cut)
+    const selected = ctx.callContext ? pending.get(ctx) : selection(ctx, args)
+    pending.delete(ctx)
+    if (!selected) throw new KernelError('refused', '未获准发送素材画面')
+    const { cut, requests, document, recipient } = selected
+    const check = () => {
+      if (current(ctx, args, cut).document !== document || ctx.recipient !== recipient)
+        throw new KernelError('conflict', '素材或接收模型已更改，请重新核对')
+    }
+    if (ctx.callContext) check()
     const pictures = await cutMedia(parts, processes, ctx, async ({ still }) => {
       const output = []
       for (const request of requests) {
@@ -158,7 +167,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
       }
       return output
     })
-    current(ctx, args, cut)
+    check()
     const handles = keep
       ? inputs(
           ctx,
@@ -196,15 +205,18 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
   // An external client already reads its own requested media. A built-in tool's images go on to the person's provider.
   function confirmFrames(args: z.infer<typeof input>, ctx: ToolContext) {
     if (!ctx.callContext) return
-    const cut = current(ctx, args)
-    const frames = samples(ctx, args, cut)
+    if (!ctx.recipient) throw new KernelError('refused', '无法确认本轮接收画面的模型，未发送')
+    const selected = selection(ctx, args)
+    pending.set(ctx, selected)
+    const { cut, requests } = selected
     return {
-      title: `允许小派查看「${cut.name}」的 ${frames.length} 张素材画面？`,
+      title: `允许小派查看「${cut.name}」的 ${requests.length} 张素材画面？`,
       details: [
-        { type: 'text' as const, text: '以下素材帧将发给本轮对话使用的模型。只做本地审片无需发送。' },
-        ...frames.map(({ source, frame }) => ({
+        { type: 'fact' as const, label: '本轮接收模型', value: ctx.recipient },
+        { type: 'text' as const, text: '仅发送下列素材帧的缩略图，供本轮对话使用。合成后的画面需另行确认。' },
+        ...requests.map(({ source, frame, origin }) => ({
           type: 'fact' as const,
-          label: source.name,
+          label: origin.result === undefined ? source.name : `${source.name} · 第 ${origin.result + 1} 版`,
           value: typeof frame === 'number' ? `第 ${frame + 1} 帧` : { first: '首帧', middle: '中间帧', last: '尾帧' }[frame],
         })),
       ],
@@ -218,8 +230,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     does: [],
     title: '查看镜头画面',
     confirm: confirmFrames,
-    description:
-      'Returns actual source images in request order, before composition. Copy documentId, rev, episodeId and cutId from read_cut. Compare clips, versions or generated results without changing what plays. Pass both clip and picture to preview a candidate with that clip’s timing.',
+    description: `Compare sources before composition without editing. Request only the frames needed for one comparison together (up to ${MAX_IMAGES}); thumbnails follow request order. Copy documentId, rev, episodeId and cutId from read_cut. Pass both clip and picture to preview a candidate with that clip’s timing.`,
     effect: 'read',
     input,
     source: 'builtin',
@@ -231,12 +242,11 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     does: ['canvas.paste'],
     title: '提取首尾帧',
     confirm: confirmFrames,
-    description:
-      'Like inspect_cut_frames; also saves full-size stills as independent input cards. For a bridge, use the outgoing last and incoming first as create_pictures(forCut:true) inputs first and last. To extend by generation use the outgoing last as first. No generation or change to the cut.',
+    description: `Like inspect_cut_frames; also saves up to ${MAX_EXTRACTED} full-size stills as independent input cards. For a bridge, use the outgoing last and incoming first as create_pictures(forCut:true) inputs first and last. To extend by generation use the outgoing last as first. No generation or change to the cut.`,
     effect: 'edit',
-    input,
+    input: frameInput(MAX_EXTRACTED),
     source: 'builtin',
-    maxImages: MAX_IMAGES,
+    maxImages: MAX_EXTRACTED,
     run: (args, ctx) => frames(args, ctx, true),
   })
   registry.register({
@@ -249,7 +259,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     input: segment,
     source: 'builtin',
     async run(args, ctx) {
-      const cut = current(ctx, args)
+      const { cut } = current(ctx, args)
       const played = playedCut(cut)
       const clip = played.clips.find((c) => c.id === args.clip) ?? played.overlays?.find((c) => c.id === args.clip)
       if (!clip) throw new KernelError('not-found', 'Choose a playing clip or overlay from read_cut.')

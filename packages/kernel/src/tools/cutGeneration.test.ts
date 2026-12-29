@@ -180,6 +180,20 @@ it('resolves a project search result to the right picture and rejects an invente
   expect((await ask('inspect_cut_frames', request)).error).toBe(true)
 })
 
+it('returns eight requested previews in order to a read-only client but saves at most four full-size frames', async () => {
+  const { kernel, read, ask, inputs } = await project()
+  const at = target(await read())
+  const clips = ['blue', 'red', 'red', 'blue', 'red', 'blue', 'blue', 'red']
+  const frames = clips.map((clip, frame) => ({ clip, frame }))
+  const result = await ask('inspect_cut_frames', { ...at, frames }, agent(['view']))
+  expect(await colors(result.images)).toEqual(clips)
+  expect(JSON.parse(result.text)).toEqual({ frames })
+  expect(await ask('inspect_cut_frames', { ...at, frames: [...frames, frames[0]] })).toMatchObject({ error: true, images: [] })
+  expect(await ask('extract_cut_frames', { ...at, frames: frames.slice(0, 5) })).toMatchObject({ error: true, images: [] })
+  expect((await kernel.session()).rev).toBe(at.rev)
+  expect(await inputs(frames.slice(0, 4))).toHaveLength(4)
+})
+
 it('compares actual candidate images without switching takes and reuses the full-size inputs without regenerating them', async () => {
   const { kernel, read, call, ask, inputs, results, original } = await project()
   const start = await read()

@@ -1591,6 +1591,16 @@ describe('AgentService', () => {
     expect((await receipt((await agent.prompt('把模型说明添加到便签')).turn)).counts.created).toBe(1)
   })
 
+  it.each(['只检查短片是否有黑帧', '只检查短片中镜头的连贯性', '只检查素材与成片的对比'])(
+    'keeps delivery evidence in a film inspection: %s',
+    async (text) => {
+      const { agent, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('全部正常')]) })
+      const end = await receipt((await agent.prompt(text)).turn)
+      expect(end.reply).toContain('时间线没有画面')
+      expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'blocked', checksOnly: true })
+    },
+  )
+
   it('keeps a running check read-only when the person changes only its compute constraints', async () => {
     const models = fauxAgentModels([calls(['ask_page', {}]), calls(['add_note', { name: '不应出现' }]), fauxAssistantMessage('好')])
     const { agent, session, receipt, asks } = await setup({ models })

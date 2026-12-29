@@ -568,6 +568,43 @@ it('creates a bounded trailer as a separate cut without leaking footage past the
   expect((await saved()).cuts).toEqual([before])
 })
 
+it('asks once for all eight source thumbnails and identifies the receiving model and each local frame', async () => {
+  kernel.connect(page.client, owner)
+  const cut = await seaAtNight(12)
+  await save(cut)
+  const frames = Array.from({ length: 8 }, (_, frame) => ({ clip: frame % 2 ? 'sea' : 'night', frame }))
+  const reading = call('inspect_cut_frames', { frames }, page)
+  const question = await decide('accept')
+  expect(question.details).toContainEqual({ type: 'fact', label: '本轮接收模型', value: 'faux · faux-opus' })
+  expect(question.details?.slice(-8)).toEqual(
+    frames.map(({ clip, frame }) => ({ type: 'fact', label: clip === 'sea' ? '#396d9b' : '#000000', value: `第 ${frame + 1} 帧` })),
+  )
+  expect(await reading).toMatchObject({ images: 8, isError: false })
+})
+
+it.each(['accept', 'decline'] as const)('does not replace a source-only review with instructions to export after %s', async (action) => {
+  kernel.connect(page.client, owner)
+  await save(await seaAtNight(12))
+  const { documentId, rev } = await kernel.session()
+  request = { name: 'inspect_cut_frames', args: { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', frames: [{ clip: 'sea' }] } }
+  const { turn } = (await kernel.dispatch('agentPrompt', ['只检查短片的素材中间帧，比较镜头，不看成片。'], page)) as { turn: string }
+  await decide(action)
+  const receipt = async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)
+  await expect.poll(receipt).toMatchObject(action === 'accept' ? { outcome: 'done', reply: '完成' } : { outcome: 'aborted' })
+  expect((await kernel.agentState()).creation).toBeUndefined()
+})
+
+it('sends no thumbnails if a clip is replaced while the batch is awaiting consent', async () => {
+  kernel.connect(page.client, owner)
+  const cut = await seaAtNight(12)
+  await save(cut)
+  const reading = call('inspect_cut_frames', { frames: [{ clip: 'sea' }, { clip: 'night' }] }, page)
+  await expect.poll(async () => (await kernel.session()).asks.length).toBe(1)
+  await save({ ...cut, clips: [clip('sea', cut.clips[1]!.source!), cut.clips[1]!] })
+  await decide('accept')
+  expect(await reading).toMatchObject({ images: 0, isError: true })
+})
+
 it('never sends a requested source frame from a local inspection after the user declines', async () => {
   kernel.connect(page.client, owner)
   const sharp = await loadSharp()
