@@ -376,6 +376,30 @@ describe('Dispatcher', () => {
     expect({ ran, started, waits: session.questions!.pending() }).toEqual({ ran: [], started: [], waits: [] })
   })
 
+  it('keeps the other page’s approval for the same picture when one waiting call is cancelled', async () => {
+    const { dispatcher, stop, started, a } = await setup('accept', 2)
+    const questions = session.questions!
+    const run = (client: string, signal: AbortSignal) =>
+      dispatcher.call(
+        'make_twice',
+        { items: ['p1'] },
+        { actor: 'agent:a', client, turn: client, signal, progress: () => undefined },
+        { audience: 'builtin', tier: 'run' },
+      )
+    const first = run('first', stop.signal)
+    await vi.waitUntil(() => questions.pending().length === 1)
+    const second = run('second', new AbortController().signal)
+    await vi.waitUntil(() => questions.pending().length === 2)
+    const other = questions.pending()[1]!
+    stop.abort()
+    expect(await first).toMatchObject({ isError: true })
+    expect(questions.pending()).toEqual([other])
+    expect(started).toEqual([])
+    await questions.answer(other.id, replying(other.lines, true), { account: other.account, admin: true })
+    expect(await second).toMatchObject({ text: 'started' })
+    expect(started).toMatchObject([{ nodes: [a], origin: { turn: 'second' } }])
+  })
+
   it('gives no grant to a call nobody approved', async () => {
     const { a, call, errors, registry } = await setup()
     registry.register({
