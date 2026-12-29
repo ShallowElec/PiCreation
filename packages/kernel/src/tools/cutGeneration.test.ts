@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -320,12 +321,20 @@ it.skipIf(!bin)(
     })
     expect(audio).toContain('codec_type=audio')
 
-    // A provider should see only the selected window, not the discarded blue half of the source.
+    // A provider should get the selected window with its sound, not the discarded blue half of the source.
+    await edit({ type: 'place', mode: 'replace', clip: bridge.id, picture: item })
+    const before = (await kernel.session()).document.nodes
     const tail = await call('prepare_cut_segment', { ...target(await read()), clip: bridge.id, range: { start: 10, end: 16 } })
     const prepared = JSON.parse(tail.text) as { picture: string; frames: number; start: number }
     expect(prepared).toMatchObject({ frames: 6, start: bridge.start + 10 })
     const preview = await call('inspect_cut_frames', { ...target(await read()), frames: [{ picture: prepared.picture, frame: 'first' }] })
     expect(await colors(preview.images)).toEqual(['red'])
+    const card = Object.values((await kernel.session()).document.nodes).find((n) => n.type === IMAGE && !before[n.id])
+    const path = kernel.assetPath(shownResult(readImage(card!)!)!.asset)!
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a', '-ac', '1', '-ar', '48000', '-f', 'f32le', 'pipe:1'])
+    const samples = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4)
+    expect(samples.length / 48_000).toBeCloseTo(0.75, 1)
+    expect(samples.some((sample) => sample > 0.05)).toBe(true)
   },
   20_000,
 )

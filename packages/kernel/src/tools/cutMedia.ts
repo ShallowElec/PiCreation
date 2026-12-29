@@ -191,7 +191,7 @@ async function useMedia<T>(
       frames,
       speed,
       ...(clip.retime && { retime: clip.retime }),
-      volume: 0,
+      volume: mute ? 0 : 1,
       fit: 'contain',
       transition: 'cut',
       transitionFrames: 0,

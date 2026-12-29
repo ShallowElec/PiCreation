@@ -272,6 +272,16 @@ it.skipIf(!bin)(
       { id: 'room', volume: 0.17 },
       { id: 'actor', volume: 0.5 },
     ])
+
+    // Re-score a video with an existing soundtrack. The model must receive picture only.
+    await save(shots, { ...cut, clips: [cut.clips[0]!, { ...cut.clips[1]!, source: placed.sounds[2]!.source }] })
+    const before = (await kernel.session()).document.nodes
+    expect((await audio({ apply: true, tracks: ['ambience'] })).steps).toHaveLength(1)
+    const input = Object.values((await kernel.session()).document.nodes).find((n) => n.type === IMAGE && !before[n.id])
+    const path = kernel.assetPath(readImage(input!)!.results[0]!.asset)!
+    const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', path]).toString()
+    expect(streams).toContain('codec_type=video')
+    expect(streams).not.toContain('codec_type=audio')
   },
   20000,
 )
