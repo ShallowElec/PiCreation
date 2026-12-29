@@ -121,33 +121,76 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
   return inferred
 }
 
-/** A backup is not the deliverable when the person explicitly asks to export the original. */
-function copyOf(text: string): FilmGoal['awaitingCopy'] | 'original' {
+type Delivery = { original?: true; copy?: FilmGoal['awaitingCopy']; existing?: string; inPlace?: boolean }
+
+/** A named export can refer to an existing cut or to the result of a save-as, never to a file or the film title. */
+function deliveryOf(text: string): Delivery | undefined {
   if (!/导出|\b(?:export|render|mp4|webm)\b/i.test(text) || checking(text)) return
-  const copy =
-    /另存|复制为|(?:只改|只修改|复制|导出新)的?副本|\b(?:(?:save|copy)\b.+\bas|duplicate|(?:edit|make) (?:only )?(?:a |the )?copy)\b/i
-  const target = /(?:导出(?:剪辑|版本)?|\b(?:export|render)\s+(?:the )?)\s*[「『“‘《"']([^」』”’》"']{1,128})[」』”’》"']/i
+  const copy = /另存|复制为|(?:复制|导出新)的?副本|\b(?:(?:save|copy)\b.+\bas|duplicate|make (?:only )?(?:a |the )?copy)\b/i
+  const target = /(?:导出(?:《[^》\n]+》的?)?(?:剪辑|版本)?|\b(?:export|render)\s+(?:the )?)\s*[「『“‘"']([^」』”’"']{1,128})[」』”’"']/i
+  const original =
+    /(?:导出(?:的?是)?(?:原版|原剪辑)|\b(?:export|render) (?:the )?original\b)\s*(?:[「『“‘"']([^」』”’"']{1,128})[」』”’"'])?/i
+  const file = /(?:^|\.)(?:mp4|webm)$/i
   let clause: string | undefined
   let exported: string | undefined
-  for (const part of text.split(/[，,。；;\n]/)) {
-    if (/(?:不要|别|禁止|不许|不)再?(?:另存|导出|复制)|\b(?:don't|do not|never) (?:save|copy|export|render|duplicate)\b/i.test(part))
-      continue
-    if (/导出(?:的?是)?(?:原版|原剪辑)|\b(?:export|render) (?:the )?original\b/i.test(part)) return 'original'
+  let edited: string | undefined
+  let copyOnly = false
+  let noCopy = false
+  const negated =
+    /(?:不要|别|禁止|不许|不是|不|勿)(?:再|重新)?(?:另存|导出|复制|修改|编辑)|\b(?:don't|do not|never) (?:save|copy|export|render|duplicate|edit)\b/gi
+  const requested = text.replace(negated, (action) => {
+    noCopy ||= /另存|复制|save|copy|duplicate/i.test(action)
+    return ''
+  })
+  for (const part of requested.split(/[，,。；;\n]/)) {
+    const source = original.exec(part)
+    if (source) {
+      const existing = source[1]?.trim()
+      return existing && !file.test(existing) ? { original: true, existing } : { original: true }
+    }
     if (/导出(?:的?是)?当前版本/.test(part)) return
     if (copy.test(part)) clause ??= part
+    copyOnly ||= /(?:只改|只修改)的?副本|\bedit (?:only )?(?:a |the )?copy\b/i.test(part)
     exported ??= target.exec(part)?.[1]?.trim()
+    edited ??= /(?:修改|编辑)(?:已有|现有)的?(?:剪辑|版本)?\s*[「『“‘"']([^」』”’"']{1,128})[」』”’"']/.exec(part)?.[1]?.trim()
   }
-  if (!clause) return
+  if (exported && file.test(exported)) exported = undefined
+  if (!clause) {
+    const existing = exported ?? edited
+    if (existing && !file.test(existing)) return { existing, inPlace: noCopy || !!edited }
+    if (copyOnly && !noCopy) return { copy: {} }
+    return
+  }
   const named = /(?:另存(?:为|成)|复制为|\b(?:as|named|called)\b)\s*/i.exec(clause)
   const source = named && /[「『“‘《"']([^」』”’》"']{1,128})[」』”’》"']\s*$/.exec(clause.slice(0, named.index))?.[1]?.trim()
   const after = named ? clause.slice(named.index + named[0].length) : ''
   const quoted = /^[「『“‘《"']([^」』”’》"']{1,128})[」』”’》"']/.exec(after)?.[1]?.trim()
-  const file = /(?:^|\.)(?:mp4|webm)$/i
   if (file.test(quoted ?? after.trim())) return
-  if (exported && file.test(exported)) exported = undefined
-  if (exported && exported === source) return 'original'
+  if (exported && exported === source) return { original: true }
   const name = exported ?? quoted ?? /^([\p{L}\d_-]{1,127}版)$/u.exec(after)?.[1]
-  return { ...(source && { source }), ...(name && { name }) }
+  return { copy: { ...(source && { source }), ...(name && { name }) } }
+}
+
+/** The source belongs to its episode. Its identity outlives a copy-only edit, but its preservation check does not. */
+function selectExisting(goal: FilmGoal, request: Delivery, episode: string | undefined, cut: string | undefined) {
+  if (episode !== goal.episode) {
+    goal.episode = episode
+    delete goal.original
+    delete goal.awaitingCopy
+  }
+  const pending = goal.awaitingCopy
+  if (!cut) {
+    goal.unresolvedCut = true
+    if (!pending) delete goal.cut
+    return
+  }
+  delete goal.unresolvedCut
+  // Until the saved copy is exported, keep its source and protection. A namesake cannot complete a pending save-as.
+  if (pending && !request.original && (pending.cut === cut || (!request.inPlace && pending.name === request.existing))) return
+  if (request.original) goal.original = { cut }
+  else if (goal.original?.stamp && (pending || goal.cut !== cut)) goal.original = { cut: goal.original.cut }
+  delete goal.awaitingCopy
+  goal.cut = cut
 }
 
 /** Only the facts needed to resume, not the conversation. A page switch cannot silently retarget an existing goal. */
@@ -163,8 +206,8 @@ export function briefOf(
     if (!/成片|导出|交付|验收|\b(?:mp4|webm|export)\b/i.test(requested)) return
   }
   const film = FILM.test(text)
-  const destination = copyOf(text)
-  const copy = destination === 'original' ? undefined : destination
+  const destination = deliveryOf(text)
+  const copy = destination?.copy
   const production = film || !!destination
   if (
     !production &&
@@ -182,35 +225,47 @@ export function briefOf(
     ((title && title !== previous?.title) || /新建|另做|另一|新片|重新制作|\bnew film\b/i.test(text))
   const last = fresh ? undefined : previous
   const goal: FilmGoal = { ...last?.goal }
-  if (destination === 'original') {
-    if (goal.original) goal.cut = goal.original.cut
-    delete goal.awaitingCopy
-    delete goal.original
+  const existing = destination?.existing
+  if (destination?.original && !existing) {
+    const source = goal.original?.cut ?? goal.cut
+    if (source) selectExisting(goal, destination, goal.episode, source)
+    else delete goal.awaitingCopy
   } else if (copy && !(goal.awaitingCopy && CONTINUE.test(text) && !copy.name && !copy.source)) {
     goal.awaitingCopy = copy
     delete goal.original
+    delete goal.unresolvedCut
   }
   const protect =
+    !existing &&
     goal.awaitingCopy &&
     !goal.original?.stamp &&
     /(?:只|仅)(?:改|修改|编辑)(?:新)?副本|原版不动|\b(?:edit|change|modify) only (?:the )?copy\b/i.test(text)
-  if (!last || copy?.source || protect) {
+  const named = existing ?? copy?.source
+  if (!last || named || protect) {
     const { film } = readFilm(session.bus.document.nodes)
-    let episode = last ? film.episodes.find((e) => e.id === goal.episode) : activeEpisode(openFilm(film, selection()))
-    if (copy && title) {
-      const name = title.slice(1, -1)
-      const titled = film.episodes.filter((e) => e.name === name || e.story.title === name || e.name === title || e.story.title === title)
-      // A film can have an unnamed episode. Fall back only to a unique, explicitly named source.
-      const matches = copy.source
-        ? (titled.length ? titled : film.episodes).filter((e) => e.cuts.some((c) => c.name === copy.source))
-        : titled
+    let episode = last ? film.episodes.find((e) => e.id === goal.episode) : undefined
+    if (!last && !existing) episode = activeEpisode(openFilm(film, selection()))
+    if ((copy && title) || (existing && (title || !goal.episode))) {
+      const name = title?.slice(1, -1)
+      const titled = title
+        ? film.episodes.filter((e) => e.name === name || e.story.title === name || e.name === title || e.story.title === title)
+        : film.episodes
+      // Only a save-as can use a uniquely named source when the episode has not yet been titled.
+      const scope = copy && !titled.length ? film.episodes : titled
+      const matches = named && scope.length > 1 ? scope.filter((e) => e.cuts.some((c) => c.name === named)) : scope
       if (matches.length === 1) episode = matches[0]
-      else if (copy.source || matches.length) episode = undefined
+      else if (named || matches.length) episode = undefined
     }
+    if (named) {
+      const cuts = episode?.cuts.filter((c) => c.name === named)
+      const cut = cuts?.length === 1 ? cuts[0]!.id : undefined
+      if (destination?.existing) selectExisting(goal, destination, episode?.id, cut)
+      else {
+        delete goal.unresolvedCut
+        goal.cut = cut
+      }
+    } else if (episode && episode.id !== goal.episode) goal.cut = activeCut(episode).id
     if (episode) {
-      const named = copy?.source && episode.cuts.filter((c) => c.name === copy.source)
-      if (named) goal.cut = named.length === 1 ? named[0]!.id : undefined
-      else if (episode.id !== goal.episode) goal.cut = activeCut(episode).id
       goal.episode = episode.id
       if (protect) {
         const source = episode.cuts.find((c) => c.id === goal.cut)
@@ -246,7 +301,7 @@ export function briefOf(
     title: last?.title ?? title ?? '制作成片',
     goal,
     downloadLimit: last?.downloadLimit,
-    ...(awaitingEpisode && !goal.awaitingCopy && { awaitingEpisode: true as const }),
+    ...(awaitingEpisode && !goal.awaitingCopy && !existing && { awaitingEpisode: true as const }),
   }
 }
 

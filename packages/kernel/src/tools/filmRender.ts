@@ -162,7 +162,7 @@ export function exportVersion({ handles }: ToolContext, job: FilmJob | undefined
 }
 
 export const isFilmTarget = (goal: FilmGoal | undefined, episode: string, cut: string) =>
-  (!goal?.episode || goal.episode === episode) && (!goal?.cut || (goal.awaitingCopy?.cut ?? goal.cut) === cut)
+  !goal?.unresolvedCut && (!goal?.episode || goal.episode === episode) && (!goal?.cut || (goal.awaitingCopy?.cut ?? goal.cut) === cut)
 
 /** An older export can still be downloaded. That does not make it the requested delivery. */
 export async function checkFilmExport(ctx: ToolContext, episodeId: string, record: FilmExport) {
