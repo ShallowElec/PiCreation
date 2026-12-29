@@ -295,6 +295,27 @@ it('formats Chinese inline text but leaves code contents, unmatched markers, HTM
   expect(view.links()).toEqual([])
 })
 
+it('shows a film review as rows and leaves ordinary pipes before and after it alone', async () => {
+  const said = '甲 | 乙\n\n| 镜头 | 对照 |\n| :--- | --- |\n| 7｜00:25 | **湿窗台** |\n| 8｜00:30 | 灯下\\|白羽 |\n保留 | 原文'
+  const view = await ended([], { said })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.tagged('th')).toHaveLength(2)
+  expect(view.tagged('td')).toHaveLength(4)
+  expect(view.text()).toContain('镜头对照7｜00:25湿窗台8｜00:30灯下|白羽')
+  expect(view.text()).toContain('甲 | 乙')
+  expect(view.text()).toContain('保留 | 原文')
+})
+
+it('shows only the asset label without turning the reply into an action or rewriting code and ordinary brackets', async () => {
+  const link = `[《蓝信》（MP4）](picreation://asset/${'a'.repeat(64)}.mp4)`
+  const raw = '[版本](原版) [说明](https://example.org/) [片段](picreation://asset/bad.mp4)'
+  const view = await ended([], { said: `${link} 已导出。${raw}\n\`${link}\`` })
+  await view.click('任务结果：Agent 本轮结束')
+  expect(view.text()).toContain(`Agent 说：《蓝信》（MP4） 已导出。${raw}\n${link}`)
+  expect(view.links()).toEqual([])
+  expect(view.tagged('img')).toEqual([])
+})
+
 it.each([
   ['another turn', 'agent:a', 't2'],
   ['an external agent', 'external:codex', 't1'],

@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { ASSET_ID } from '@picreation/kernel/shared/mediaId'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
 import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Line } from '../activity/outcome'
@@ -356,12 +357,76 @@ function Waiting({ store, end }: { store: Store; end: ActivityView }) {
   )
 }
 
-/** Only paired, single-line emphasis and code. Links, images and HTML stay text. */
+/** Only the record offers actions. A project file in the reply reads as its label; code, other URLs and HTML stay text. */
 function inlineReply(text: string) {
-  return text.split(/(\*\*[^*\r\n]+\*\*|`[^`\r\n]+`)/).map((part, i) => {
+  const words = text.replace(
+    /`[^`\r\n]+`|(?<![!\\])\[([^[\]\r\n]+)\]\(picreation:\/\/asset\/([^\s()]+)\)/g,
+    (raw, label?: string, asset?: string) => (label?.trim() && asset && ASSET_ID.test(asset) ? label : raw),
+  )
+  return words.split(/(\*\*[^*\r\n]+\*\*|`[^`\r\n]+`)/).map((part, i) => {
     if (i % 2 === 0) return part
     return part.startsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : <strong key={i}>{part.slice(2, -2)}</strong>
   })
+}
+
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, '')
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll('\\|', '|'))
+
+/** Only a matching heading, divider and data row make a table. Leave any other lines intact. */
+function reply(text: string) {
+  if (!text.includes('|') || !text.includes('---')) return inlineReply(text)
+  const lines = text.split(/\r?\n/)
+  const parts = []
+  let start = 0
+  for (let i = 1; i < lines.length - 1; i++) {
+    if (!lines[i]!.includes('---')) continue
+    const divider = cells(lines[i]!)
+    if (divider.length < 2 || !divider.every((cell) => /^:?-{3,}:?$/.test(cell))) continue
+    const heading = lines[i - 1]!
+    const head = cells(heading)
+    if (head.length !== divider.length) continue
+    const framed = heading.trimStart().startsWith('|')
+    const rows = []
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j]!
+      if (framed && !line.trimStart().startsWith('|')) break
+      const row = cells(line)
+      if (row.length !== head.length) break
+      rows.push(row)
+    }
+    if (!rows.length) continue
+    if (start < i - 1) parts.push(inlineReply(lines.slice(start, i - 1).join('\n')))
+    parts.push(
+      <div className="task-table" key={i}>
+        <table>
+          <thead>
+            <tr>
+              {head.map((cell, column) => (
+                <th key={column}>{inlineReply(cell)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                {row.map((cell, column) => (
+                  <td key={column}>{inlineReply(cell)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>,
+    )
+    start = i + rows.length + 1
+    i = start
+  }
+  if (start < lines.length) parts.push(inlineReply(lines.slice(start).join('\n')))
+  return parts
 }
 
 /** A turn's reply, the way on from how it ended, and each provider plugin an agent wrote that needs repair. */
@@ -425,10 +490,10 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
         </p>
       ))}
       {said && (
-        <p className="task-said">
+        <div className="task-said">
           {saidText({ name: end.name ?? 'Agent' })}
-          {inlineReply(said)}
-        </p>
+          {reply(said)}
+        </div>
       )}
     </>
   )
