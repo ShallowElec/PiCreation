@@ -528,6 +528,36 @@ describe('edit tools', () => {
     expect(picture(id!)?.recipe?.prompt).toBe('暴风雨')
   })
 
+  it('keeps a conflicting picture untouched even when selected again after a successful edit', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '港口' }] })
+    const [first, second] = pictureIds()
+    user('image.setRecipe', { id: first, recipe: { prompt: '人工改稿' } })
+    const result = await call('edit_recipes', { items: ['p1', 'p2', 'p1'], ...storm })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('the person changed prompt of p1') })
+    expect(result.text.match(/^p\d+:/gm)).toEqual(['p2:'])
+    expect(picture(first!)?.recipe?.prompt).toBe('人工改稿')
+    expect(picture(second!)?.recipe?.prompt).toBe('暴风雨')
+  })
+
+  it.each([
+    ['append', { append: '，暖光' }, '灯塔，暖光', '港口，暖光'],
+    ['replace', { replace: { find: '清晨', with: '雾中清晨' } }, '雾中清晨灯塔', '雾中清晨港口'],
+  ] as const)('previews and applies %s once per picture in first selection order', async (operation, prompt, firstWords, secondWords) => {
+    const { call, asked } = await setup()
+    const prefix = operation === 'replace' ? '清晨' : ''
+    await call('create_pictures', { pictures: [{ prompt: `${prefix}灯塔` }, { prompt: `${prefix}港口` }] })
+    const [first, second] = pictureIds()
+    const result = await call('edit_recipes', { items: ['p2', 'p2', 'p1', 'p2'], prompt }, {}, 'review')
+    expect(asked[0]!.lines[0]!.changes).toMatchObject([
+      { node: second, after: { text: secondWords } },
+      { node: first, after: { text: firstWords } },
+    ])
+    expect(result.text.match(/^p\d+:/gm)).toEqual(['p2:', 'p1:'])
+    expect(result.text).toContain(`prompt via ${operation}`)
+    expect(pictureIds().map((id) => picture(id)?.recipe?.prompt)).toEqual([firstWords, secondWords])
+  })
+
   it('writes a field nobody touched of a picture the person changed, without taking their change as read', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
@@ -947,6 +977,39 @@ describe('edit tools', () => {
     expect(doc()).toEqual({ nodes: {}, edges: {} })
   })
 
+  it.each<[string, object]>([
+    ['a picture list on a shared edit', { texts: [{ item: 'x1', text: '暖色调', feeds: ['p1'] }] }],
+    ['a picture list outside the edit', { texts: [{ item: 'x1', text: '暖色调' }], feeds: ['p1'] }],
+    ['a creation naming an existing text', { texts: [{ item: 'x1', create: '暖色调', feeds: ['p1'] }] }],
+    [
+      'a scoped edit after a rename',
+      {
+        texts: [
+          { item: 'x1', name: '夜景' },
+          { item: 'x1', text: '暖色调', feeds: ['p1'] },
+        ],
+      },
+    ],
+  ])('rejects %s before asking or changing the shared style', async (_, args) => {
+    const { call, asked } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '港口' }] })
+    await call('edit_texts', { texts: [{ create: '冷色调', feeds: ['p1', 'p2'] }] })
+    const before = doc()
+    expect(await call('edit_texts', args, {}, 'review')).toMatchObject({ isError: true, text: expect.stringContaining('{create, feeds}') })
+    expect(asked).toEqual([])
+    expect(doc()).toEqual(before)
+  })
+
+  it('does not create a text or replace a line when the new text also has an update body', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '冷色调', feeds: ['p1'] }] })
+    const before = doc()
+    const result = await call('edit_texts', { texts: [{ create: '暖色调', text: '雪天', feeds: ['p1'] }] })
+    expect(result.isError).toBe(true)
+    expect(doc()).toEqual(before)
+  })
+
   it('changes the own words of a picture a text adds to, which the text’s words still join', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
@@ -954,6 +1017,33 @@ describe('edit tools', () => {
     await call('edit_recipes', { items: ['p1'], prompt: { set: '雪中灯塔' } })
     const [first] = pictureIds()
     expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('雪中灯塔，水彩')
+  })
+
+  it.each<[string, object, RegExp]>([
+    ['set and append', { set: '夜景', append: '，暖光' }, /exactly one/],
+    ['clearing and replacing', { set: '', replace: { find: '清晨', with: '黄昏' } }, /exactly one/],
+    ['replacing and appending', { replace: { find: '清晨', with: '黄昏' }, append: '，暖光' }, /exactly one/],
+    ['an extra option on replace', { replace: { find: '清晨', with: '黄昏' }, only: 1 }, /only/],
+    ['a limit on replacements', { replace: { find: '清晨', with: '黄昏', limit: 1 } }, /every literal match/],
+  ])('rejects %s before asking or changing any selected recipe', async (_, prompt, reason) => {
+    const { call, asked } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '清晨的灯塔，清晨的薄雾' }, { prompt: '清晨的港口' }] })
+    const before = doc()
+    const result = await call('edit_recipes', { items: ['p1', 'p2'], prompt, seed: 123 }, {}, 'review')
+    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(reason) })
+    expect(asked).toEqual([])
+    expect(doc()).toBe(before)
+  })
+
+  it('reports which prompt edit ran while keeping each selected subject distinct', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '清晨的灯塔' }, { prompt: '清晨的港口' }] })
+    const items = ['p1', 'p2']
+    const replaced = await call('edit_recipes', { items, prompt: { replace: { find: '清晨', with: '黄昏' } } })
+    const appended = await call('edit_recipes', { items, prompt: { append: '，暖光' } })
+    expect(replaced.text).toContain('prompt via replace')
+    expect(appended.text).toContain('prompt via append')
+    expect(pictureIds().map((id) => picture(id)?.recipe?.prompt)).toEqual(['黄昏的灯塔，暖光', '黄昏的港口，暖光'])
   })
 
   it.each([

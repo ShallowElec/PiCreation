@@ -419,14 +419,38 @@ const createInput = z.strictObject({
   ),
 })
 
-const promptPatch = z.union([
-  z.object({ set: asked('提示词', z.string()) }),
-  z.object({ append: asked('提示词末尾加上', z.string()) }),
-  z.object({ replace: z.object({ find: asked('提示词里的', z.string().min(1)), with: asked('换成', z.string()) }) }),
-])
+const PROMPT_HELP = 'Choose exactly one prompt edit: {set}, {append} or {replace: {find, with}}. Use separate calls for successive edits.'
+
+// Stripping extra fields from a union branch would silently discard the other edits.
+const promptPatch = z.union(
+  [
+    z.strictObject({ set: asked('提示词', z.string()) }),
+    z.strictObject({ append: asked('提示词末尾加上', z.string()) }),
+    z.strictObject({
+      replace: z.strictObject(
+        { find: asked('提示词里的', z.string().min(1)), with: asked('换成', z.string()) },
+        {
+          error:
+            'replace takes only find and with and changes every literal match. To change one occurrence, inspect_item and set the full prompt of the picture itself.',
+        },
+      ),
+    }),
+  ],
+  { error: PROMPT_HELP },
+)
 
 const editInput = z.strictObject({
-  items: asked('', pictures),
+  // A preview starts from the original recipe; repeating an append when writing would go beyond that preview.
+  items: asked(
+    '',
+    pictures
+      .transform((ids) => {
+        if (ids.length === 1) return ids
+        const selected = new Set(ids)
+        return selected.size === ids.length ? ids : [...selected]
+      })
+      .describe('Each picture is edited once per call, in the order first listed.'),
+  ),
   prompt: promptPatch
     .optional()
     .describe(
@@ -499,31 +523,37 @@ const connectInput = z.strictObject({
     .min(1),
 })
 
-const textsInput = z.object({
-  texts: z
-    .array(
-      z.union([
-        z.object({
-          create: asked('新的提示词片段', z.string().describe('The words of a new text.')),
-          name: asked('名称', z.string().min(1).optional().describe('Left out, 提示词片段 and a number.')),
-          feeds: asked(
-            '连到',
-            pictures
-              .optional()
-              .describe(
-                'Replaces any previous prompt line on these pictures. The new line uses join "after"; each {prompt} in the text inserts the picture’s own words instead.',
-              ),
-          ),
-        }),
-        z.object({
-          item: asked('提示词片段', text),
-          text: asked('内容', z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.')),
-          name: asked('名称', z.string().min(1).optional()),
-        }),
-      ]),
-    )
-    .min(1),
+const TEXT_SCOPE =
+  'Use {item, text} to change the words for every picture the item feeds. For selected pictures only, use {create, feeds} without item. Use connect to change links.'
+
+// Ignoring misplaced feeds would apply a local edit to every picture sharing the text.
+const textScopeError = {
+  error: (issue: z.core.$ZodRawIssue) => (issue.code === 'unrecognized_keys' && issue.keys.includes('feeds') ? TEXT_SCOPE : undefined),
+}
+
+const newText = z.strictObject({
+  create: asked('新的提示词片段', z.string().describe('The words of a new text.')),
+  name: asked('名称', z.string().min(1).optional().describe('Left out, 提示词片段 and a number.')),
+  feeds: asked(
+    '连到',
+    pictures
+      .optional()
+      .describe(
+        'Replaces any previous prompt line on these pictures. The new line uses join "after"; each {prompt} in the text inserts the picture’s own words instead.',
+      ),
+  ),
 })
+
+const textUpdate = z.strictObject(
+  {
+    item: asked('提示词片段', text),
+    text: asked('内容', z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.')),
+    name: asked('名称', z.string().min(1).optional()),
+  },
+  textScopeError,
+)
+
+const textsInput = z.strictObject({ texts: z.array(z.union([newText, textUpdate], { error: TEXT_SCOPE })).min(1) }, textScopeError)
 
 const ALIGNMENTS = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const satisfies readonly Alignment[]
 
@@ -1246,8 +1276,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   const editRecipes: ToolDef<z.infer<typeof editInput>> = {
     name: 'edit_recipes',
     title: '修改参数',
-    description:
-      "Changes fields of the recipes of pictures, keeping the rest. A new model, output, size or duration is fitted to what the model can do, as the recipe bar does. The words a text on the canvas joins to a picture's prompt, or puts in its place, are changed by edit_texts, not here. Pictures are not made again until generate.",
+    description: `Changes fields of the recipes of pictures, keeping the rest. ${PROMPT_HELP} A new model, output, size or duration is fitted to what the model can do, as the recipe bar does. The words a text on the canvas joins to a picture's prompt, or puts in its place, are changed by edit_texts, not here. Pictures are not made again until generate.`,
     effect: 'edit',
     input: editInput,
     source: 'builtin',
@@ -1299,11 +1328,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           const move = runsOn && current && needsMove(ctx, current, next.model, runsOn) ? runsOn : undefined
           const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
           if (p.recipe!.creation && !next.creation) changed['creation'] = {}
-          const update = Object.keys(changed).length || cast
-          if (update) write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
+          const keys = Object.keys(changed)
+          if (cast) keys.push('settings')
+          if (keys.length) write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
           if (move) placed.set(next.model, move)
-          if (!update) return `${handleOf(ctx, id)}: already ${args.duration === undefined ? 'so' : `at ${next.duration} s`}.${note}`
-          const keys = [...Object.keys(changed), ...(cast ? ['settings'] : [])]
+          if (!keys.length) return `${handleOf(ctx, id)}: already ${args.duration === undefined ? 'so' : `at ${next.duration} s`}.${note}`
+          if (prompt && !('set' in prompt)) {
+            const at = keys.indexOf('prompt')
+            if (at !== -1) keys[at] = 'append' in prompt ? 'prompt via append' : 'prompt via replace'
+          }
           const said = `${handleOf(ctx, id)}: set ${keys.join(', ')} (${describe(next, offering)}).`
           return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt) + note
         },
