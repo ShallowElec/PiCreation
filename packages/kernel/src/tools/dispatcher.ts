@@ -274,7 +274,17 @@ export class Dispatcher {
     }
     // What it was given that nobody is to read, which the words of an error may hold too.
     const hidden = new Set<string>()
+    const privateInput =
+      name === 'learn' ||
+      (name === 'propose_plan' && !!caller.learning) ||
+      (name === 'read_skill' &&
+        typeof rawArgs === 'object' &&
+        rawArgs !== null &&
+        'name' in rawArgs &&
+        typeof rawArgs.name === 'string' &&
+        rawArgs.name.startsWith('private:'))
     const args = this.#tried(name, () => {
+      if (privateInput) return
       const kept = action ? undefined : def && declared(registry.marked(def), rawArgs, activity.cut, hidden)
       return kept !== undefined && JSON.stringify(kept).length <= MAX_TEXT ? kept : undefined
     })
@@ -321,7 +331,9 @@ export class Dispatcher {
           ...(record.within ? { within: record.within } : {}),
           ...(hint
             ? { outcome: 'unanswered' as const, reason: '已提示，等你操作' }
-            : outcomeOf(record, result, failure, caller.signal.aborted, (text) => activity.cut(without(text, hidden)))),
+            : outcomeOf(record, result, failure, caller.signal.aborted, (text) =>
+                privateInput ? '私人记忆或技能操作未完成' : activity.cut(without(text, hidden)),
+              )),
         })
         return true
       })

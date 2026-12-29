@@ -11,6 +11,7 @@ import type { Inspection } from '../taskResult'
 import type { CutTarget } from '../shared/agent'
 import type { AskRequest } from '../shared/ask'
 import type { ExportIntentDecision } from '../shared/exportIntent'
+import type { LearningItem, LearningState } from '../shared/learning'
 import type { Session } from '../session'
 import type { KernelParts } from '../parts'
 import type { ActionCall, ActionAnswer } from './general'
@@ -42,6 +43,8 @@ export interface CallerContext extends TurnLimits {
   limits?: Readonly<TurnLimits>
   /** The built-in model's comparison, never supplied by tool arguments. */
   comparison?: Pick<PictureReview, 'candidates' | 'pendingVariant' | 'recommend' | 'requirePreviews' | 'vision'>
+  /** Private to the person who started the built-in turn, never supplied by a tool argument. */
+  learning?: { state: LearningState; save(item: LearningItem, id?: string): Promise<LearningState> }
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void

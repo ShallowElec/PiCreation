@@ -31,10 +31,10 @@ it("has the owner's page reach every action of the worker's, and no other call o
   expect(worker.filter((id) => !(SERVER_WORKER_CALLS as readonly string[]).includes(id))).toEqual([])
 })
 
-it('leaves external agents to read web pages themselves and use MCP resources for skills', () => {
+it('keeps learning private and leaves external agents to read web pages themselves and use MCP resources for skills', () => {
   const theirs = new Set(tools.list('mcp'))
   const without = tools.list('builtin').filter((tool) => !theirs.has(tool))
-  expect(without.map((tool) => tool.name)).toEqual(['read_docs', 'read_skill'])
+  expect(without.map((tool) => tool.name)).toEqual(['learn', 'read_docs', 'read_skill'])
 })
 
 it('has every field of a tool that does anything named in the app’s language, for the question about it', () => {
@@ -43,8 +43,8 @@ it('has every field of a tool that does anything named in the app’s language, 
     if (Array.isArray(sub)) return sub.flatMap((s) => unnamed(s, at))
     if (typeof sub !== 'object' || sub === null) return []
     const { properties = {}, ...rest } = sub as Sub
-    // Told only by how many there are.
-    if (rest[ASKED_KEYWORD]?.count) return []
+    // A named field shown as a count or a masked value never shows its children.
+    if (rest[ASKED_KEYWORD] && (rest[ASKED_KEYWORD].count || rest.writeOnly === true)) return []
     return [
       ...Object.entries(properties).flatMap(([key, field]) => [
         // A record's fields are the app's or a plugin's own, which `words` calls by their names.

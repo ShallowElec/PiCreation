@@ -1,7 +1,7 @@
 import type { AgentModels, AgentSecrets } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
 import type { Kind } from '@picreation/plugin-api'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -20,6 +20,7 @@ import { NodeTypes } from './nodeTypes'
 import { askerOf } from './questions'
 import { Grants } from './permissions'
 import { Project } from './project'
+import { privateProjectFolder } from './projectFiles'
 import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { Session, type SessionBackends } from './session'
@@ -38,7 +39,10 @@ import type { AgentQuestion } from './shared/question'
 import { reserveDownload } from './tools/compute'
 import { Dispatcher } from './tools/dispatcher'
 import { registerFilmTools } from './tools/film'
+import { learn } from './tools/learn'
+import { readSkill } from './tools/readSkill'
 import { ToolRegistry } from './tools/registry'
+import { registerRunTools } from './tools/run'
 import { LOCAL_LANE } from './runs'
 import { undoTask } from './undo'
 
@@ -364,6 +368,221 @@ async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
 }
 
 const api = (agent: AgentService) => bindCalls(agentCalls, agentRoutes(agent, {} as Parameters<typeof agentRoutes>[1], unused, unused))
+
+describe('private project learning', () => {
+  const preference = '水面只留一条铜色反光'
+  const skill = { kind: 'skill', name: '逆光', description: '核对剪影时', text: '逐镜检查轮廓是否与暗部粘连。' }
+  const saved = calls(['learn', { item: { kind: 'memory', text: preference } }], ['learn', { item: skill }])
+
+  it('offers learning only when enabled and reads the saved method on demand in a fresh conversation', async () => {
+    const requests: string[] = []
+    const record =
+      (next: FauxResponseStep): FauxResponseStep =>
+      (...args) => {
+        requests.push(JSON.stringify(args[0].messages))
+        return typeof next === 'function' ? next(...args) : next
+      }
+    const models = fauxAgentModels([
+      record(fauxAssistantMessage('不保存')),
+      record(saved),
+      fauxAssistantMessage('已记住'),
+      record(calls(['read_skill', { name: 'private:逆光' }])),
+      record(fauxAssistantMessage(skill.text)),
+      record(fauxAssistantMessage('好')),
+    ])
+    const { agent, registry, receipt, session } = await setup({ models })
+    registry.register(learn)
+    registry.register(readSkill({ pages: async () => [], file: unused }))
+    const run = async (text: string) => receipt((await agent.prompt(text)).turn)
+    await run('先看画布')
+    expect(requests[0]).not.toContain('"name":"learn"')
+    const id = session.documentId
+    await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await run('记住我对水面的偏好，保存已验证的检查办法')
+    expect(requests[1]).toContain('"name":"learn"')
+    const state = await agent.learning(id, {})
+    expect(state.entries).toEqual(
+      expect.arrayContaining([expect.objectContaining({ text: preference, source: 'agent' }), expect.objectContaining(skill)]),
+    )
+    agent.reset()
+    const result = await run('该怎么核对剪影？')
+    expect(requests[2]).toContain(preference)
+    expect(requests[2]).toContain('private:逆光')
+    expect(requests[2]).not.toContain(skill.text)
+    expect(requests[3]).toContain(skill.text)
+    expect(result.reply).toBe(skill.text)
+    expect(JSON.stringify(session.activityFor(OWNER, { limit: 50 }))).not.toMatch(/铜色反光|轮廓是否|private:逆光/)
+    expect(JSON.stringify(await agent.state(OWNER, { principal: holder('another') }))).not.toContain(skill.text)
+    await agent.learn(id, state.revision, { op: 'enable', enabled: false }, {})
+    await run('再看看')
+    expect(requests[4]).not.toMatch(/铜色反光|轮廓是否|private:逆光|"name":"learn"/)
+  })
+
+  it('handles separate devices that use the same account and page name without crossing private histories', async () => {
+    const models = fauxAgentModels([replySeeing(preference), replySeeing(preference)])
+    const { agent, session, receipt } = await setup({ models })
+    const device = (id: string) => ({
+      client: 'tab',
+      principal: { ...holder('owner'), device: { id, name: '电脑', kind: 'desktop' as const } },
+    })
+    const id = session.documentId
+    const first = device('A')
+    const second = device('B')
+    await agent.learn(id, 0, { op: 'enable', enabled: true }, first)
+    await agent.learn(id, 1, { op: 'save', item: { kind: 'memory', text: preference } }, first)
+    await receipt((await agent.prompt('回顾偏好', first)).turn)
+    expect((await agent.state(OWNER, first)).receipts[0]?.reply).toContain(preference)
+    expect(JSON.stringify(await agent.state(OWNER, second))).not.toContain(preference)
+    expect((await agent.learning(id, second)).entries).toEqual([])
+    expect((await receipt((await agent.prompt('刚才说了什么', second)).turn)).reply).not.toContain(preference)
+  })
+
+  it('continues an approved learning plan on the device that proposed it, even with identical page names', async () => {
+    const args = { item: { kind: 'memory', text: preference } }
+    const models = fauxAgentModels([
+      fauxAssistantMessage('你好'),
+      calls(['propose_plan', { summary: '保存偏好', lines: [{ tool: 'learn', args }] }]),
+      fauxAssistantMessage('等你决定'),
+      calls(['learn', args]),
+      fauxAssistantMessage('已保存'),
+    ])
+    const { agent, registry, receipt, session } = await setup({ models, mode: 'review' })
+    registry.register(learn)
+    registry.unregister('generate')
+    registerRunTools(registry, { spend: { estimate: unused } })
+    const device = (id: string) => ({
+      client: 'tab',
+      principal: { ...holder('owner'), device: { id, name: '电脑', kind: 'desktop' as const } },
+    })
+    for (const id of ['A', 'B']) {
+      await agent.learn(session.documentId, 0, { op: 'enable', enabled: true }, device(id))
+      await receipt((await agent.prompt(id === 'A' ? '你好' : '记住偏好', device(id))).turn)
+    }
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    await receipt('turn-3')
+    expect((await agent.learning(session.documentId, device('A'))).entries).toEqual([])
+    expect((await agent.learning(session.documentId, device('B'))).entries).toMatchObject([args.item])
+  })
+
+  it('retires superseded preferences when the agent revises its own entry', async () => {
+    const models = fauxAgentModels([
+      calls(['learn', { item: { kind: 'memory', text: preference } }]),
+      fauxAssistantMessage('好'),
+      () => fauxAssistantMessage(fauxToolCall('learn', { id, item: { kind: 'memory', text: '现在改用银色' } }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('已更新'),
+      ({ messages }) => {
+        const seen = JSON.stringify(messages)
+        return fauxAssistantMessage(seen.includes('银色') && !seen.includes(preference) ? '银色' : '不确定')
+      },
+    ])
+    const { agent, registry, session, receipt } = await setup({ models })
+    registry.register(learn)
+    await agent.learn(session.documentId, 0, { op: 'enable', enabled: true }, {})
+    const ask = async (text: string) => receipt((await agent.prompt(text)).turn)
+    await ask('记一下水面风格')
+    const id: string = (await agent.learning(session.documentId, {})).entries[0]!.id
+    await ask('换一种水面风格')
+    expect((await ask('现在偏好什么？')).reply).toBe('银色')
+  })
+
+  it('can propose learning in review mode without writing it or copying the entry into activity', async () => {
+    const plan = { summary: preference, lines: [{ tool: 'learn', args: { item: { kind: 'memory', text: preference } }, why: preference }] }
+    const models = fauxAgentModels([calls(['propose_plan', plan]), fauxAssistantMessage('[waiting] 等待审阅')])
+    const { agent, registry, receipt, session } = await setup({ models, mode: 'review' })
+    registry.register(learn)
+    registry.unregister('generate')
+    registerRunTools(registry, { spend: { estimate: unused } })
+    await agent.learn(session.documentId, 0, { op: 'enable', enabled: true }, {})
+    await receipt((await agent.prompt('规划要保存的偏好')).turn)
+    expect(session.questions!.pending()[0]?.lines[0]?.title).toBe('保存记忆或技能')
+    expect(JSON.stringify(session.questions!.pending())).not.toContain(preference)
+    expect((await agent.learning(session.documentId, {})).entries).toEqual([])
+    expect(JSON.stringify(session.activityFor(OWNER, { limit: 50 }))).not.toContain(preference)
+  })
+
+  it('keeps a preference out of shared plan prose even when the plan has no learning step', async () => {
+    const plan = { summary: preference, lines: [{ tool: 'remove', args: { id: 'node-1' }, why: preference }] }
+    const models = fauxAgentModels([calls(['propose_plan', plan]), fauxAssistantMessage('等你决定')])
+    const { agent, registry, receipt, session } = await setup({ models, mode: 'review' })
+    registry.unregister('generate')
+    registerRunTools(registry, { spend: { estimate: unused } })
+    const id = session.documentId
+    await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await agent.learn(id, 1, { op: 'save', item: { kind: 'memory', text: preference } }, {})
+    await receipt((await agent.prompt('按偏好清理便签')).turn)
+    const pending = session.questions!.pending()
+    expect(pending[0]?.lines[0]?.title).toBe('删除')
+    expect(JSON.stringify(pending)).not.toContain(preference)
+  })
+
+  it('withdraws pending approvals on the other page when the owner clears the private context', async () => {
+    const models = fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定')])
+    const { agent, receipt, session } = await setup({ models })
+    const id = session.documentId
+    const { revision } = await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await receipt((await agent.prompt(PROMPT, { client: 'work' })).turn)
+    expect(session.questions!.pending()).toHaveLength(1)
+    await agent.learn(id, revision, { op: 'enable', enabled: false }, { client: 'settings' })
+    expect(session.questions!.pending()).toEqual([])
+  })
+
+  it('keeps ordinary conversation available without leaking stale notes when the sealed notebook becomes unreadable', async () => {
+    const { agent, session, receipt } = await setup({ models: fauxAgentModels([replySeeing(preference), replySeeing(preference)]) })
+    const id = session.documentId
+    await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await agent.learn(id, 1, { op: 'save', item: { kind: 'memory', text: preference } }, {})
+    expect((await receipt((await agent.prompt('说说风格')).turn)).reply).toContain(preference)
+    const folder = join(await privateProjectFolder(dir, dir), 'agent-learning')
+    await writeFile(join(folder, (await readdir(folder))[0]!), 'broken')
+    const result = await receipt((await agent.prompt('看看画面')).turn)
+    expect(result.outcome).toBe('done')
+    expect(result.warning).toContain('本轮未使用记忆与技能')
+    expect(result.reply).not.toContain(preference)
+    await expect(agent.learning(id, {})).rejects.toMatchObject({ code: 'unavailable' })
+  })
+
+  it('does not silently change private context under a running task on another page', async () => {
+    const { agent, session, release, receipt } = await setup({
+      models: fauxAgentModels([calls(['hold', {}]), fauxAssistantMessage('好了')]),
+      holdRun: true,
+    })
+    const id = session.documentId
+    const state = await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    const { turn } = await agent.prompt('看看画面', { client: 'work' })
+    const disable = () => agent.learn(id, state.revision, { op: 'enable', enabled: false }, { client: 'settings' })
+    await expect(disable()).rejects.toMatchObject({ code: 'conflict' })
+    release()
+    expect((await receipt(turn)).outcome).toBe('done')
+    await expect(disable()).resolves.toMatchObject({ enabled: false })
+  })
+
+  it('forgets an old preference on every page of its owner without discarding another holder’s conversation', async () => {
+    const models = fauxAgentModels([
+      replySeeing(preference),
+      replySeeing(preference),
+      replySeeing(preference),
+      replySeeing('另一页之前的消息'),
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    const id = session.documentId
+    const owner = { client: 'settings', principal: holder('a') }
+    const first = { ...owner, client: 'work' }
+    const other = { client: 'other', principal: holder('b') }
+    const enabled = await agent.learn(id, 0, { op: 'enable', enabled: true }, owner)
+    const state = await agent.learn(id, enabled.revision, { op: 'save', item: { kind: 'memory', text: preference } }, owner)
+    const ask = async (caller: typeof owner, text: string) => {
+      const { turn } = await agent.prompt(text, caller)
+      await receipt(turn)
+      return (await agent.state(OWNER, caller)).receipts.find((r) => r.turn === turn)!.reply
+    }
+    expect(await ask(first, '说一下风格')).toContain(preference)
+    expect(await ask(other, '另一页之前的消息')).not.toContain(preference)
+    await agent.learn(id, state.revision, { op: 'forget', id: state.entries[0]!.id }, owner)
+    expect(await ask(first, '再说一次')).not.toContain(preference)
+    expect(await ask(other, '还记得吗？')).toContain('另一页之前的消息')
+  })
+})
 
 describe('agentLayout', () => {
   const request = { id: 'a'.repeat(32), provider: 'faux', model: 'faux-opus', width: 1024, height: 768, prompt: '做一张灯塔海报' }

@@ -2,7 +2,7 @@
  * What an agent's task came to, once it is over. The bar says how it ended in the agent's own place there (AtWork.tsx),
  * and opens the sheet at the right: what the agent said it did, what the record says it did, line by line with the way there
  * and back (activity/Lines.tsx), and where a turn of the built-in agent stopped or failed, the way on. The sheet opens by
- * itself only where there is much to see and the person's hands are free (`isFree`). Later 活动 has the same.
+ * itself only where there is much to see and the person's hands are free (`isFree`). Private replies stay out of 活动.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
@@ -137,7 +137,9 @@ function standing(
 }
 
 function useReceipt(store: Store, end: ActivityView) {
-  return useStore(store, (s) => receiptOf(s, end))
+  const receipt = useStore(store, (s) => receiptOf(s, end))
+  // A turn with no public words may have a private reply. Only show it on the page that asked.
+  return end.said || receipt?.client === client ? receipt : undefined
 }
 
 /** Has the bar say how the task of `result` stands, opens its sheet when it may by itself, and draws it while it is open. */
@@ -313,6 +315,11 @@ function Result(o: {
         </div>
       )}
       {end.creation && <CreationFacts progress={end.creation} historical />}
+      {receipt?.warning && (
+        <p role="status" className="task-reason">
+          <SettingsText store={store} text={receipt.warning} />
+        </p>
+      )}
       {reason && !(receipt && cutOutcome(receipt.outcome) && receipt.message === reason) && (
         <p className="task-reason">
           {/* It names where it is mended, such as 「设置 › Agent」 for a key refused, which leads there. */}
@@ -363,7 +370,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   const edit = receipt && cutOutcome(receipt.outcome)
   // The sheet already gives the counts and a way to the reviewed picture. Keep the full record for other turns.
   const assessment = end.outcome === 'done' && receipt?.outcome === 'done' ? receipt.assessment : undefined
-  const said = edit ? undefined : assessment || end.said
+  const said = edit ? undefined : assessment || (receipt?.client === client && receipt.reply) || end.said
   const pick = useStore(store, (s) => (receipt && s.agentPrompts[0]?.turn === end.turn ? recommendationOf(s) : undefined))
   const node = useStore(store, (s) => pick && s.doc.nodes[pick.node])
   const picture = useMemo(() => readImage(node), [node])

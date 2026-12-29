@@ -11,7 +11,7 @@ import { shownTo } from './ask'
 import { accountOf, OWNER, refusal } from './auth'
 import type { ActivityNews, ActivityView } from './shared/activity'
 import type { AgentAtWork } from './shared/live'
-import type { AgentState } from './shared/agent'
+import type { AgentState, Receipt } from './shared/agent'
 import type { Principal } from './shared/auth'
 import type { QuestionOver } from './shared/question'
 import {
@@ -133,6 +133,30 @@ const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | 
         },
   )
 
+// A reply may quote a private skill. Only the public receipt may travel on the account-wide stream.
+const privateReceipts = new WeakMap<Receipt, { owner: string; receipt: Receipt }>()
+
+export function holderOf(principal?: Principal): string {
+  return JSON.stringify([accountOf(principal), principal?.kind ?? 'owner', principal?.id ?? 'owner', principal?.device?.id])
+}
+
+export function privateReceipt(owner: string, receipt: Receipt): Receipt {
+  const { assessment: _assessment, detail: _detail, message: _message, warning: _warning, ...rest } = receipt
+  const visible = { ...rest, reply: '本轮回复仅发起人可见' }
+  privateReceipts.set(visible, { owner, receipt })
+  return visible
+}
+
+export function agentFor(state: AgentState, principal?: Principal): AgentState {
+  if (principal?.kind === 'agent' || principal?.acting) return state
+  let receipts: Receipt[] | undefined
+  for (const [i, receipt] of state.receipts.entries()) {
+    const held = privateReceipts.get(receipt)
+    if (held && held.owner === holderOf(principal)) (receipts ??= state.receipts.slice())[i] = held.receipt
+  }
+  return receipts ? { ...state, receipts } : state
+}
+
 /** How each person channel reads for a hearer. */
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
@@ -161,6 +185,7 @@ export function personalViews(of: PersonViews) {
     const shown = own
       ? payload
       : (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
+    if (channel === 'agent') return agentFor(shown as AgentState, hearer.principal) as Events[C]
     // A device paired with the desktop may act for the owner, but its page is not the desktop.
     if (channel === 'backend' && (hearer.remote || (hearer.principal && hearer.principal.kind !== 'owner'))) {
       const info = shown as BackendInfo

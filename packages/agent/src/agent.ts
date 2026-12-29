@@ -252,6 +252,12 @@ export class BuiltInAgent {
     }
   }
 
+  /** Drop model history between turns without resetting the kernel's constraints on the work. */
+  forgetHistory(): void {
+    if (this.#stop) throw new Error('cannot forget a running turn')
+    this.#agent = undefined
+  }
+
   /** Adds a message to the running turn; the model reads it before its next request. */
   steer(text: string): void {
     if (!this.#stop || !this.#agent) throw new Error('no turn is running')

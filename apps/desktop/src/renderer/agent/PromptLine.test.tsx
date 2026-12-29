@@ -143,6 +143,15 @@ it('reopening the same draft on the canvas cannot submit it twice while waiting 
   expect(prompt).toHaveBeenCalledExactlyOnceWith('灯塔')
 })
 
+it('returns from a recalled prompt to the unsent draft when starting a new conversation', async () => {
+  const { store, shown } = line()
+  await shown.settle(() => store.set({ agentDraft: '剪辑草稿', agentPrompts: [{ turn: 'sent', text: '先写剧本' }] }))
+  await shown.press(FIELD, 'ArrowUp')
+  expect(shown.valueOf(FIELD)).toBe('先写剧本')
+  await shown.settle(() => store.set({ agentPrompts: [] }))
+  expect(shown.valueOf(FIELD)).toBe('剪辑草稿')
+})
+
 it('a late reply after a handover neither enters the new history nor releases the new person’s pending prompt', async () => {
   let taken!: (answer: { turn: string }) => void
   const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise((resolve) => (taken = resolve)))

@@ -45,10 +45,15 @@ interface Read {
 export async function proposed(summary: string, lines: readonly PlanLine[], parts: Parts): Promise<ToolResult> {
   const { ctx, questions, asks, audience, outside } = parts
   const read: Read[] = []
+  // Plan prose goes to other devices on the account and can repeat a private entry verbatim.
+  const privatePlan = ctx.learning !== undefined
   for (const [i, line] of lines.entries()) {
     try {
       const one = await readLine(line, i + 1, parts)
-      if (one) read.push(one)
+      if (one) {
+        if (privatePlan) delete one.line.why
+        read.push(one)
+      }
     } catch (error) {
       if (error instanceof KernelError) throw new KernelError(error.code, `Line ${i + 1}: ${error.message}`)
       throw error
@@ -64,7 +69,7 @@ export async function proposed(summary: string, lines: readonly PlanLine[], part
       account: ctx.account ?? OWNER,
       ...(read.some(({ admin }) => admin) ? { scope: 'admin' as const } : {}),
       ...(nodes[0] === undefined ? {} : { node: nodes[0] }),
-      plan: { summary, made: {} },
+      plan: { summary: privatePlan ? '私人对话的操作计划' : summary, made: {} },
     },
     // What the agent read is of the whole plan, so it is told once.
     read.map(({ line }, i) => (i ? line : { ...line, facts: [...line.facts, ...readFacts(outside)] })),

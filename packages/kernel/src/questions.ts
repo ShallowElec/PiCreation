@@ -21,6 +21,7 @@ import type { Session } from './session'
 import { builtinAgent } from './shared/agent'
 import { writeAtomic } from './project'
 import { nameIn, plain } from './plain'
+import { holderOf } from './personal'
 import type { ActivityValue } from './shared/activity'
 import { AGENT_MODES, type AgentMode } from './shared/agentMode'
 import { creativePlan } from './shared/creativePlan'
@@ -47,7 +48,7 @@ import {
   type Input,
   type Recipe,
 } from './shared/image'
-import { KernelError } from './shared/rpc'
+import { KernelError, type CallContext } from './shared/rpc'
 import { callOf, costSchema, listedSchema, stepsOf, stepsToRun, type Listed, type StepsRun } from './shared/steps'
 import { beyond, ratesCover, type SpendRequest } from './spend'
 
@@ -212,8 +213,16 @@ export interface Change {
 export const PLACE = /^\$([1-9]\d*)$/
 
 /** Who asks: an external agent by its token, the built-in one by the conversation it is in, which alone knows what it asked for. */
-export const askerOf = (caller: { actor: Actor; account?: string | undefined; client?: string | undefined }): string =>
-  caller.actor.startsWith('agent:') ? `${agentKey(caller)}\n${caller.client ?? ''}` : caller.actor
+export function askerOf(caller: {
+  actor: Actor
+  account?: string | undefined
+  client?: string | undefined
+  callContext?: CallContext
+}): string {
+  if (!caller.actor.startsWith('agent:')) return caller.actor
+  // A page id alone cannot identify the conversation to continue after approval on a shared account.
+  return `${agentKey(caller)}\n${JSON.stringify([holderOf(caller.callContext?.principal), caller.client])}`
+}
 
 /**
  * The task `caller` is in, which what the person says holds for: what an outside agent calls in none is asked about each

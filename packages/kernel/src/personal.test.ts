@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { isFor, personalViews, type PersonChannel } from './personal'
+import { holderOf, isFor, personalViews, privateReceipt, type PersonChannel } from './personal'
 import type { ActivityNews } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
@@ -86,6 +86,16 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
 ])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {
   expect(personal(channel, payload, { principal: of(), client: undefined })).toBe(payload)
   expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)
+})
+
+it('only delivers a reply quoting private notes to their holder, even on a local owner stream', () => {
+  const owner = of()
+  const receipt = { ...agentOf('owner').receipts[0]!, reply: '冷蓝色的晨雾', assessment: '手持镜头' }
+  const payload: AgentState = { ...agentOf('owner'), receipts: [privateReceipt(holderOf(owner), receipt)] }
+  const hear = (principal: Principal) => personal('agent', payload, { principal, client: 'tab' })
+  expect(hear(owner).receipts[0]).toEqual(receipt)
+  expect(JSON.stringify(hear({ ...owner, id: 'another' }))).not.toMatch(/晨雾|手持/)
+  expect(JSON.stringify(hear({ ...owner, kind: 'agent' }))).not.toMatch(/晨雾|手持/)
 })
 
 it('keeps the destination of a page hint out of other accounts and other event streams', () => {

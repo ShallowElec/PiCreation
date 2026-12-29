@@ -6,7 +6,7 @@
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import { pluginIconUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import type { Scope } from '@picreation/kernel/shared/auth'
+import type { Needs, Scope } from '@picreation/kernel/shared/auth'
 import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { isSectionIcon } from '@picreation/plugin-api'
 import { PluginImage, SECTION_ICON } from '../../icons'
@@ -58,10 +58,10 @@ export interface SectionDef {
   /** For a plugin's own, the settings and credentials it shows, which the plugin's page leaves out of 其他设置. */
   fields?: readonly string[]
   /**
-   * The scope a page's token must hold to be shown it, as what it saves through needs it: `own` for the person's own
-   * settings, `admin` for the machine's. None for one that changes nothing, shown to every page.
+   * A scope the page must hold to see the section, or one of a list for a section with separately gated controls.
+   * None for one that changes nothing, shown to every page.
    */
-  needs?: Extract<Scope, 'own' | 'admin'>
+  needs?: Needs
   /** What it needs on a server instead, where what it shows is each person's own and not the machine's. */
   serverNeeds?: Extract<Scope, 'own' | 'admin'>
   /**
@@ -132,9 +132,9 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'agent',
     group: '偏好设置',
     name: 'Agent',
-    intro: '内置 Agent 登录的模型提供商、它的模式、使用的模型和思考强度。',
+    intro: '小派的对话、记忆与技能。',
     Component: Agent,
-    needs: 'own',
+    needs: ['own', 'edit'],
   },
   {
     id: 'devices',
@@ -287,7 +287,8 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
   })
   const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => {
     const needs = (on.server && s.serverNeeds) || s.needs
-    return (!needs || scopes.includes(needs) || (on.worker && s.server)) && (!s.serverOnly || on.server)
+    const allowed = !needs || (typeof needs === 'string' ? scopes.includes(needs) : needs.some((scope) => scopes.includes(scope)))
+    return (allowed || (on.worker && s.server)) && (!s.serverOnly || on.server)
   })
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
