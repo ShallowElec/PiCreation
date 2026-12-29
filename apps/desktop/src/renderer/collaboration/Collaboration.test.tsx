@@ -674,9 +674,10 @@ it('names each missing source once and offers a preview only when the monitor ca
   expect(shown.text()).toContain(visible ? '查看剪辑' : '当前版本无法预览此剪辑')
 })
 
-it.each(['audio tail', 'caption tail', 'overlay'])('blocks incomplete shared previews with a main picture and %s', (part) => {
+it.each(['audio tail', 'caption tail', 'overlay'])('plays a shared cut through its %s once assets arrive', async (part) => {
   const photo = { asset: 'c'.repeat(64) + '.png', kind: 'image' as const, name: '合影' }
   const voice = { asset: 'a'.repeat(64) + '.mp3', kind: 'audio' as const, name: '录音' }
+  const title = { ...photo, asset: 'b'.repeat(64) + '.png', name: '片尾' }
   const clip = {
     id: 'main',
     source: photo,
@@ -690,23 +691,37 @@ it.each(['audio tail', 'caption tail', 'overlay'])('blocks incomplete shared pre
     transitionFrames: 0,
   } as const
   const cut: Cut = { ...emptyCut('first'), clips: [clip] }
-  const card = () => {
-    const item = { key: 'cut:first', kind: 'cut' as const, name: cut.name, value: JSON.stringify(cut) }
-    return (
-      <PeerAssets.Provider value={{ ready: new Set([photo.asset, voice.asset]) }}>
-        <PeerCut item={item} value={item.value} editable={false} onChange={vi.fn()} onFocus={vi.fn()} />
-      </PeerAssets.Provider>
-    )
-  }
-  const shown = mount(card())
-  expect(shown.text()).toContain('查看剪辑')
-  if (part === 'overlay') cut.overlays = [{ ...clip, id: 'top', lane: 1, start: 0 }]
+  if (part === 'overlay') cut.overlays = [{ ...clip, id: 'top', source: title, name: title.name, lane: 1, start: 12, frames: 36 }]
   else if (part === 'caption tail') cut.captions.push({ id: 'line', text: '再见', start: 24, frames: 24 })
   else cut.sounds.push({ id: 'end', source: voice, track: 'dialogue', inFrame: 0, start: 24, frames: 24, volume: 1, fadeIn: 0, fadeOut: 0 })
-  shown.show(card())
-  expect(shown.text()).toContain(part === 'overlay' ? '00:00:01:00' : '00:00:02:00')
-  expect(shown.text()).toContain('当前版本无法预览此剪辑')
-  expect(shown.tagged('button')[0]).toHaveProperty('disabled')
+  const item = { key: 'cut:first', kind: 'cut' as const, name: cut.name, value: JSON.stringify(cut) }
+  const card = (...ready: string[]) => (
+    <PeerAssets.Provider value={{ ready: new Set(ready) }}>
+      <PeerCut item={item} value={item.value} editable={false} onChange={vi.fn()} onFocus={vi.fn()} />
+    </PeerAssets.Provider>
+  )
+  const shown = mount(card(voice.asset, title.asset))
+  expect(shown.text()).toContain('待获取：合影')
+  await shown.fire('click', 'peer-open')
+  expect(shown.text()).toContain('缺少 1 个素材，请返回协作获取素材')
+  shown.show(card(voice.asset, title.asset, photo.asset))
+  expect(shown.text()).not.toContain('缺少')
+  expect(shown.text()).toContain('00:00:00:00 / 00:00:02:00')
+  const paint = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1)
+  vi.spyOn(performance, 'now').mockReturnValue(1000)
+  await shown.click('播放')
+  await shown.settle(() => paint.mock.lastCall![0](2500))
+  expect(shown.text()).toContain('00:00:01:12 / 00:00:02:00')
+  expect(shown.said()).toContain('暂停')
+  const visible = {
+    overlay: shown.tagged('img').some((img) => img.class === 'film-monitor-picture' && img.src === `assets/${title.asset}`),
+    'caption tail': !!shown.styleOf('film-monitor-captions'),
+    'audio tail': shown.tagged('audio').some((audio) => audio.src === `assets/${voice.asset}`),
+  }
+  expect(visible).toHaveProperty(part, true)
+  await shown.settle(() => paint.mock.lastCall![0](3000))
+  expect(shown.text()).toContain('00:00:02:00 / 00:00:02:00')
+  expect(shown.said()).toContain('播放')
 })
 
 it('shows a recovered-draft prompt after rejoining receives a persisted draft', async () => {

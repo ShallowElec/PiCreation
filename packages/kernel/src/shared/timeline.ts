@@ -5,9 +5,9 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { mediaAssetSchema, mediaKinds } from './media'
-import { gradeSchema, masterSchema, neutralGrade } from './finish'
+import { gradeSchema, masterSchema } from './finish'
 import { adjustmentSchema, animationSchema, blendSchema, effectsSchema, presetSchema, retimeSchema, transitionSchema } from './effects'
-import { identity, keyframesSchema, sliceKeys, textStyleSchema, transformSchema, withoutChannels } from './motion'
+import { keyframesSchema, sliceKeys, textStyleSchema, transformSchema, withoutChannels } from './motion'
 import {
   chapterSchema,
   memorySchema,
@@ -652,34 +652,6 @@ export function ownSounds(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'
     const clip = item.source ? undefined : clips.get(tied(item.start)?.[0] ?? '')
     return clip?.source && !clip.excluded && !clip.retime?.freeze ? drawn : []
   })
-}
-
-/** A single-track player must not present an incomplete composition as the programme. */
-export function needsMultitrack(cut: PlayedCut, mode: 'monitor' | 'export' | 'noCaptions') {
-  const styled = (style: PlayedCaption['style']) => style && Object.keys(style).length
-  const edited = ({ keyframes, master, spatial, retime }: PlayedClip | PlayedSound) =>
-    keyframes?.length ||
-    (master && (master.gain !== 1 || master.denoise || master.enhance || master.duck?.length)) ||
-    (spatial && (spatial.pan || spatial.distance || spatial.keys?.length)) ||
-    (mode !== 'monitor' && retime && (retime.reverse || retime.freeze || retime.curve || retime.preservePitch === false))
-  return (
-    !!cut.overlays?.length ||
-    cut.adjustments?.some((layer) => !layer.disabled && layer.effects.some((effect) => !effect.disabled)) ||
-    cut.clips.some(
-      (clip) =>
-        edited(clip) ||
-        (clip.transform && !equal(clip.transform, identity)) ||
-        (clip.grade && !equal(clip.grade, neutralGrade)) ||
-        clip.effects?.some((effect) => !effect.disabled) ||
-        (clip.blend && clip.blend !== 'normal') ||
-        (clip.transition !== 'cut' && clip.transition !== 'fade' && clip.transition !== 'dissolve'),
-    ) ||
-    cut.sounds.some((sound) => edited(sound) && audible(cut, sound.track)) ||
-    cut.captions.some(
-      ({ lane, style, animation, timings, positions }) =>
-        lane || (mode !== 'noCaptions' && (styled(cut.captionStyle) || styled(style) || animation || timings?.length || positions?.length)),
-    )
-  )
 }
 
 /** `cut` as it is played. The monitor, the check and the export all start from this. */

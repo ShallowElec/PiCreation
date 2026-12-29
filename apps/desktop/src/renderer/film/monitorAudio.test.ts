@@ -20,6 +20,10 @@ it('uses a Web Audio gain node for the full render gain range and releases it', 
   expect(preview.set(element, 3.2)).toBe(true)
   expect(element.volume).toBe(1)
   expect(gain.gain.value).toBe(3.2)
+  preview.set(element, 1.5, true, { gain: 5, denoise: false, enhance: false })
+  expect(gain.gain.value).toBe(7.5)
+  preview.set(element, 0, true, { gain: 5, denoise: false, enhance: false })
+  expect(gain.gain.value).toBe(0)
   preview.resume()
   await Promise.resolve()
   expect(context.resume).toHaveBeenCalledOnce()
@@ -35,6 +39,8 @@ it('falls back to the browser volume range when Web Audio is unavailable', () =>
   expect(element.volume).toBe(1)
   expect(preview.set(element, 0.25)).toBe(false)
   expect(element.volume).toBe(0.25)
+  preview.set(element, 0.25, true, { gain: 2, denoise: true, enhance: true })
+  expect(element.volume).toBe(0.5)
 })
 
 it('waits for playback before creating an audio context', () => {

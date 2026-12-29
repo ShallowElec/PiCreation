@@ -56,15 +56,34 @@ const stored = (): Cut => ({
 })
 const cut = () => playedCut(stored())
 
-it('keeps picture length while dissolving the next clip over the previous clip final frame', () => {
+it('dissolves over the outgoing video past its trim, without extending its sound or changing cut time', () => {
   const timeline = cut()
   expect(previewLength(timeline)).toBe(84)
   const layers = activeVisuals(timeline, 54)
-  expect(layers.map((layer) => [layer.clip.id, layer.opacity, layer.frozen])).toEqual([
-    ['first', 0.5, true],
-    ['second', 0.5, false],
+  expect(layers.map((layer) => [layer.clip.id, layer.opacity, layer.volume])).toEqual([
+    ['first', 0.5, 0],
+    ['second', 0.5, 1],
   ])
-  expect(visualSource(layers[0]!, 54, 24)).toEqual({ time: 106 / 24, held: true })
+  expect(visualSource(layers[0]!, 54, 24)).toEqual({ time: 120 / 24, held: false })
+})
+
+it('seeks pictures and independent sounds on the same reversed ramp, and holds a freeze at its in-point', () => {
+  const timeline = cut()
+  const picture = timeline.clips[0]!
+  const sound = timeline.sounds[0]!
+  const retime = {
+    reverse: true,
+    curve: [
+      { frame: 0, speed: 0.5 },
+      { frame: 48, speed: 1.5 },
+    ],
+  }
+  picture.retime = sound.retime = retime
+  const layer = activeVisuals(timeline, 23)[0]!
+  expect(visualSource(layer, 23, 24)).toEqual({ time: (12 + 48 - 18) / 24, held: false })
+  expect(soundSourceTime(sound, 35, 24)).toBe((24 + 48 - 18) / 24)
+  picture.retime = { freeze: true }
+  expect(visualSource(layer, 30, 24)).toEqual({ time: 0.5, held: true })
 })
 
 it.each([0, 24, 120])('holds a freeze at its in-point at frame %i without playing its detached sound', (frame) => {
@@ -86,6 +105,106 @@ it('holds a short reversed video at the start of the clip, not the end', () => {
   expect(visualSource(layer, 47, 24)).toEqual({ time: 0.5, held: false })
 })
 
+it('holds an outgoing video only after its spare frames have played at the clip speed', () => {
+  const timeline = cut()
+  timeline.clips[0]!.source!.duration = 116 / 24
+  const outgoing = activeVisuals(timeline, 48)[0]!
+  expect(visualSource(outgoing, 51, 24)).toEqual({ time: 114 / 24, held: false })
+  expect(visualSource(outgoing, 52, 24)).toEqual({ time: 114 / 24, held: true })
+})
+
+it.each([
+  ['push', -0.25, 0.75],
+  ['pull', 0.25, -0.75],
+] as const)('slides the adjoining pictures in the same direction for %s but not an overlay', (transition, out, incoming) => {
+  const timeline = cut()
+  timeline.clips[1]!.transition = transition
+  const top = timeline.clips[0]!
+  timeline.overlays = [{ ...top, source: top.source!, id: 'top', lane: 1, start: 50 }]
+  expect(activeVisuals(timeline, 51).map(({ slide }) => slide)).toEqual([out, incoming, 0])
+})
+
+it('uses each overlay’s start for its motion, gain and transition even after the main picture ends', () => {
+  const timeline = cut()
+  const source = timeline.clips[0]!.source!
+  timeline.overlays = [
+    {
+      ...timeline.clips[1]!,
+      id: 'sign',
+      lane: 1,
+      source,
+      start: 90,
+      frames: 24,
+      keyframes: [
+        { frame: 0, x: -0.5, opacity: 0, volume: 0 },
+        { frame: 12, x: 0.5, opacity: 1, volume: 3 },
+      ],
+    },
+  ]
+  expect(previewLength(timeline)).toBe(114)
+  expect(activeVisuals(timeline, 84)).toEqual([])
+  expect(activeVisuals(timeline, 96)).toMatchObject([
+    { clip: { id: 'sign' }, opacity: 0.5, transform: { x: 0, opacity: 0.5 }, volume: 1.5 },
+  ])
+  expect(activeVisuals(timeline, 114)).toEqual([])
+})
+
+it('limits an overlay fade to half the picture and lets a dissolve use its full duration', () => {
+  const timeline = cut()
+  const first = timeline.clips[0]!
+  const top = { ...first, source: first.source!, start: 48, lane: 1, id: 'title', frames: 12, transitionFrames: 12 }
+  timeline.overlays = [
+    { ...top, transition: 'fade' },
+    { ...top, id: 'sign', lane: 2, transition: 'dissolve' },
+  ]
+  expect(
+    activeVisuals(timeline, 54)
+      .slice(-2)
+      .map(({ opacity }) => opacity),
+  ).toEqual([1, 0.5])
+})
+
+it('holds an outgoing picture at the decoder’s end when its asset has no stored duration', () => {
+  const timeline = cut()
+  delete timeline.clips[0]!.source!.duration
+  expect(visualSource(activeVisuals(timeline, 54)[0]!, 54, 24, 116 / 24)).toEqual({ time: 114 / 24, held: true })
+})
+
+it('multiplies interpolated local sound gain by fades without dropping the opening silent frame', () => {
+  const timeline = cut()
+  timeline.sounds[0]!.keyframes = [
+    { frame: 0, volume: 0 },
+    { frame: 12, volume: 4 },
+  ]
+  expect(activeSounds(timeline, 12)[0]?.volume).toBe(0)
+  expect(activeSounds(timeline, 18)[0]?.volume).toBe(1)
+  expect(activeSounds(timeline, 54)[0]?.volume).toBe(2)
+  expect(activeSounds(timeline, 60)).toEqual([])
+})
+
+it('multiplies automatic ducking by a hand-keyed fader and both overlapping fades on the local sound clock', () => {
+  const timeline = cut()
+  const sound = timeline.sounds[0]!
+  sound.track = 'music'
+  sound.fadeIn = sound.fadeOut = 48
+  sound.keyframes = [
+    { frame: 0, volume: 0 },
+    { frame: 24, volume: 2 },
+  ]
+  sound.master = {
+    gain: 3,
+    denoise: false,
+    enhance: false,
+    duck: [
+      { frame: 0, volume: 1 },
+      { frame: 24, volume: 0.2 },
+    ],
+  }
+  // MonitorAudio applies the separate master gain once, after this per-frame value.
+  expect(activeSounds(timeline, 24)[0]!.volume).toBeCloseTo(1 * 0.6 * 0.25 * 0.75)
+  expect(activeSounds(timeline, 36)[0]!.volume).toBeCloseTo(2 * 0.2 * 0.5 * 0.5)
+})
+
 it('uses the configured dip-to-black length at the first and later cuts', () => {
   const timeline = cut()
   timeline.clips[0] = { ...timeline.clips[0]!, transition: 'fade', transitionFrames: 12 }
@@ -101,7 +220,7 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
   expect(activeSounds(timeline, 18)).toEqual([{ sound: timeline.sounds[0], volume: 0.4 }])
   expect(soundSourceTime(timeline.sounds[0]!, 18, 24)).toBe(1.25)
   expect(soundSourceTime({ ...timeline.sounds[0]!, speed: 2 }, 18, 24)).toBe(1.5)
-  expect(activeCaptions(timeline, 24)).toEqual(['潮水正在上涨'])
+  expect(activeCaptions(timeline, 24).map(({ text }) => text)).toEqual(['潮水正在上涨'])
   expect(activeCaptions({ ...timeline, muted: ['captions'] }, 24)).toEqual([])
   expect(activeCaptions({ ...timeline, solo: ['dialogue'] }, 24)).toEqual(activeCaptions(timeline, 24))
 })

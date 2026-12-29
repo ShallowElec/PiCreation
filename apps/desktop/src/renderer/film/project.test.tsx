@@ -1,9 +1,8 @@
-import { defineCommand, type Actor, type ProjectDocument } from '@picreation/core'
+import type { Actor, ProjectDocument } from '@picreation/core'
 import {
   activeEpisode,
   emptyEpisode,
   filmEdit,
-  filmPlace,
   readFilm,
   replaceEpisode,
   type Episode,
@@ -22,11 +21,12 @@ import { projects } from '../actions/projects'
 import { api } from '../bridge'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { mount } from '../fakeDom'
-import { anyArgs, FULL, openProject } from '../fakeProject'
+import { FULL, openProject } from '../fakeProject'
 import { goTo } from '../pages'
 import { saveToLeave } from '../leave'
 import { keepOpened, type State } from '../store'
 import { toast } from '../toast'
+import { saveFilm } from './fakeFilm'
 import { useFilm, type FilmEditor } from './project'
 import { SaveProblem } from './SaveProblem'
 
@@ -68,18 +68,6 @@ const pictured = (id: string, action: string) => (film: Film) =>
   inEpisode(0, { story: { ...storyIn(film), shots: storyIn(film).shots.map((shot) => (shot.id === id ? { ...shot, action } : shot)) } })(
     film,
   )
-
-const saveFilm = defineCommand({
-  id: 'film.save',
-  title: '编辑影片',
-  effect: 'edit',
-  about: { plumbing: 'a test' },
-  args: anyArgs<FilmEdit>(),
-  run(tx, { put, remove }) {
-    for (const { id, params } of put) tx.put('nodes', { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params })
-    for (const id of remove) tx.remove('nodes', id)
-  },
-})
 
 /** A page on a project others work in too, and the project's kernel. */
 function open({ scopes = ['view', 'edit'], dir = '/projects/tide', nodes: cards = {} as ProjectDocument['nodes'] } = {}) {

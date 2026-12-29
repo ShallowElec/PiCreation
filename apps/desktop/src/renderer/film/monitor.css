@@ -1,4 +1,5 @@
 .film-monitor {
+  position: relative;
   container-type: size;
   display: grid;
   place-items: center;
@@ -17,26 +18,23 @@
   background: #000;
 }
 
+.film-monitor-slide,
+.film-monitor-layer,
+.film-monitor-controls,
 .film-monitor-picture,
-.film-monitor-empty,
+.film-monitor-raster,
 .film-monitor-animatic {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  transition: opacity 40ms linear;
+  pointer-events: none;
 }
 
-.film-monitor-picture {
-  display: block;
-  background: #000;
-}
-
-.film-monitor-empty {
-  display: grid;
-  place-items: center;
-  color: var(--sr-t3);
-  font-size: 13px;
+/* Crop the source zoom before applying motion, and the transformed frame before pushing it into view. */
+.film-monitor-slide,
+.film-monitor-layer {
+  overflow: hidden;
 }
 
 .film-monitor-animatic {
@@ -73,6 +71,20 @@
   letter-spacing: 0.03em;
 }
 
+.film-monitor-mute {
+  position: absolute;
+  bottom: 8px;
+  right: 9px;
+  max-width: calc(100% - 108px);
+  z-index: 4;
+  padding: 5px 8px;
+  border-radius: 5px;
+  color: #f4f4f4;
+  background: #181818e6;
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .film-monitor-error {
   position: absolute;
   z-index: 4;
@@ -91,23 +103,17 @@
 .film-monitor-captions {
   position: absolute;
   z-index: 2;
-  inset: auto 8%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
   display: flex;
-  align-items: end;
-  justify-content: center;
-  color: #fff;
-  font-size: var(--caption-size);
-  font-weight: 600;
-  line-height: 1.28;
-  letter-spacing: 0.01em;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
   text-align: center;
   pointer-events: none;
-  text-shadow:
-    0 1px 3px #000,
-    0 0 8px #000;
 }
 
-/* Dragged up and down, all captions of the cut stand there. */
 .film-monitor-captions.movable {
   pointer-events: auto;
   cursor: ns-resize;
@@ -115,11 +121,237 @@
   user-select: none;
 }
 
-.film-monitor-captions p {
-  margin: 0;
-  white-space: pre-line;
+.film-monitor-captions.placed.movable {
+  cursor: move;
 }
 
-:root[data-motion='off'] .film-monitor-picture {
-  transition: none;
+.film-monitor-text {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  paint-order: stroke fill;
+}
+
+.film-monitor-target,
+.film-monitor-bounds {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.film-monitor-target {
+  z-index: 1;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.film-monitor-target[aria-pressed='true'] {
+  cursor: move;
+}
+
+.film-monitor-bounds,
+.film-monitor-transform {
+  z-index: 3;
+}
+
+.film-monitor-bounds {
+  box-shadow:
+    inset 0 0 0 1px var(--pia-sun),
+    inset 0 0 0 2px #0007;
+}
+
+.film-monitor-corner {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+
+.film-monitor-corner::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--pia-sun);
+  border: 1px solid #242424;
+  border-radius: 2px;
+}
+
+.film-monitor-corner.nw {
+  top: 0;
+  left: 0;
+}
+.film-monitor-corner.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+.film-monitor-corner.se {
+  bottom: 0;
+  right: 0;
+}
+.film-monitor-corner.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.film-monitor-transform {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  background: #222e;
+  border: 1px solid #ffffff30;
+  border-radius: 7px;
+  color: #f4f4f4;
+  pointer-events: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.film-monitor-transform span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 52px;
+  padding: 4px 3px;
+  border-radius: 4px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.film-monitor-transform svg {
+  width: 14px;
+  height: 14px;
+}
+
+.film-monitor-transform span:is(:focus-visible, :hover, :active) {
+  background: #474747;
+  color: var(--pia-sun);
+}
+
+.film-box-tool,
+.film-box-target {
+  position: absolute;
+  inset: 0;
+}
+
+.film-box-tool {
+  z-index: 4;
+  pointer-events: none;
+}
+
+.film-box-target {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  pointer-events: auto;
+  cursor: crosshair;
+  background: none;
+}
+
+.film-workspace .film-box-target:focus-visible {
+  outline-offset: -2px;
+}
+
+.film-box-area {
+  position: absolute;
+  box-sizing: border-box;
+  box-shadow:
+    inset 0 0 0 2px var(--pia-sun),
+    inset 0 0 0 3px #0009,
+    0 0 0 1px #0009;
+}
+
+.film-box-target .film-box-area {
+  cursor: move;
+}
+
+.film-box-area.suggested {
+  pointer-events: none;
+  border: 1px dashed var(--pia-sun);
+  box-shadow: 0 0 0 1px #0008;
+}
+
+.film-box-target:not(:focus-visible) .suggested,
+.film-box-target:not(:focus-visible) .film-box-hint span {
+  display: none;
+}
+
+.film-box-hint,
+.film-box-clear {
+  position: absolute;
+  top: 7px;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  background: #202020ed;
+  color: #f5f5f5;
+  box-shadow: inset 0 0 0 1px #ffffff30;
+}
+
+.film-box-hint {
+  left: 7px;
+  max-width: calc(100% - 48px);
+  padding: 5px 8px;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.film-box-clear {
+  right: 7px;
+  width: 26px;
+  height: 26px;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.film-box-clear:hover {
+  color: var(--pia-sun);
+  background: #404040;
+}
+
+.film-box-clear svg {
+  width: 15px;
+  height: 15px;
+}
+
+@container (width < 260px) or (height < 145px) {
+  .film-box-hint span {
+    display: none;
+  }
+}
+
+@media (hover: hover) {
+  .film-monitor:not(:hover, :focus-within) :is(.film-monitor-bounds, .film-monitor-transform) {
+    opacity: 0;
+  }
+}
+
+@container (width < 210px) {
+  .film-monitor-transform {
+    top: 14px;
+    max-width: 96%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .film-monitor-transform span {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+  .film-monitor-transform svg {
+    display: none;
+  }
 }
