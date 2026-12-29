@@ -280,17 +280,27 @@ export async function bundleOf(o: {
     if (bytes === null && grouped.has(id)) throw refused('创作工具的成品或附加素材丢失，请恢复素材后再导出项目')
     if (path !== null && bytes !== null) assets.push({ id, path, bytes })
   }
+  return projectBundle({ app: o.app, name: file.name, models: o.models, plugins: o.plugins }, project, assets, await readLedger(o.dir))
+}
+
+/** Only the file identities and sizes travel in the manifest, never the paths used to read them. */
+export function projectBundle(
+  { app, name, models, plugins }: Pick<BundleManifest, 'app' | 'name' | 'models' | 'plugins'>,
+  project: Uint8Array,
+  assets: { id: string; path: string; bytes: number }[],
+  ledger: Uint8Array | null,
+): Bundle {
   const manifest: BundleManifest = {
     bundle: 1,
-    app: o.app,
+    app,
     format: FORMAT,
-    name: file.name,
+    name,
     exportedAt: Date.now(),
     assets: assets.map(({ id, bytes }) => ({ id, bytes })),
-    models: o.models,
-    plugins: o.plugins,
+    models,
+    plugins,
   }
-  return { manifest, project, ledger: await readLedger(o.dir), assets: assets.map(({ id, path }) => ({ id, path })) }
+  return { manifest, project, ledger, assets: assets.map(({ id, path }) => ({ id, path })) }
 }
 
 /** Writes `bundle` as a zip, piece by piece; `write` resolves when it can take the next piece. */
@@ -321,6 +331,10 @@ export async function saveBundle(bundle: Bundle, temp: string, path: string): Pr
   } finally {
     await handle.close()
   }
+  await publishArchive(temp, path)
+}
+
+export async function publishArchive(temp: string, path: string): Promise<void> {
   // A rename would replace a file that took the name meanwhile, and not every disk has links, which would not.
   await (await open(path, 'wx')).close()
   try {
@@ -354,12 +368,13 @@ async function readManifest(path: string): Promise<BundleManifest> {
   return parsed.data
 }
 
-/** Refuses an asset that is missing or whose bytes are not those its name is the hash of. */
-async function checkAsset(path: string, id: string): Promise<void> {
-  if ((await entrySize(path, `assets/${id}`)) === null) throw refused(`项目文件里缺少 assets/${id}`)
+/** The size of a regular asset whose bytes match its name. Refuses missing or damaged files. */
+export async function checkAsset(path: string, id: string): Promise<number> {
+  const size = await entrySize(path, `assets/${id}`)
+  if (size === null) throw refused(`项目文件里缺少 assets/${id}`)
   if (MESH_ID.test(id)) {
     await bundleMesh(path, id)
-    return
+    return size
   }
   const hash = createHash('sha256')
   let first = true
@@ -373,6 +388,7 @@ async function checkAsset(path: string, id: string): Promise<void> {
   // A workflow's JSON is read as one later, so it is held to what a dropped one is.
   const problem = id.endsWith('.json') ? sourceProblem(await readFile(path, 'utf8')) : null
   if (problem) throw refused(problem)
+  return size
 }
 
 /** Refuses a ledger with a line that is not JSON. */

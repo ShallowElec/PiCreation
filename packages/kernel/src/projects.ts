@@ -862,6 +862,7 @@ export class Projects {
     if (to >= FORMAT) return []
     // Only project.json goes down. An older app would omit a design or quarantine the entire run, partial results included.
     const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
+      (to < 12 && job?.bound !== undefined) ||
       (to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)) ||
       newerStudio(to, job?.recipe.creation?.studio?.spec.kind) ||
       newerStudio(to, request?.creation?.studio?.kind)

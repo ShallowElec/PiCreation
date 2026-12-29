@@ -698,6 +698,13 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
             : 'Nothing is selected.',
         )
         if (open !== undefined && readImage(doc.nodes[open])) head.push(`Open in depth: ${handles.of('p', open)}.`)
+        if (page.view.cut) {
+          const { frame, selectedIds, range } = page.view.cut
+          head.push(
+            `Film editor: playhead frame ${frame}, ${plural(selectedIds.length, 'item')} selected` +
+              `${range ? `, in/out [${range.start}, ${range.end})` : ''}. Use read_cut for the current cut and item handles.`,
+          )
+        }
         head.push(spend)
         inView = shown.filter((s) => intersects(s.rect, v)).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
         const out = shown.filter((s) => !intersects(s.rect, v))
@@ -1303,7 +1310,13 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
           ...(m.creative?.studio ? studioGuide(m, b, why) : []),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
-            ? [`video durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`]
+            ? [
+                `${m.capabilities.includes('text-to-audio') ? 'audio' : 'video'} durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`,
+              ]
+            : []),
+          ...(m.limits?.fps?.length ? [`fps: ${excerpt(m.limits.fps.join(', '), 80)}`] : []),
+          ...(m.takes && !m.takes.includes('duration') && m.capabilities.some((c) => c.endsWith('-video') || c === 'text-to-audio')
+            ? ['no duration control']
             : []),
           m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud || b?.billed ? 'price unknown' : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),

@@ -78,6 +78,26 @@ describe('RunQueue', () => {
     expect(ctl.started).toEqual(['a', 'b'])
   })
 
+  it('distinguishes a withdrawn first press from a later run, a collection and an in-flight cancellation', async () => {
+    const { runs, plan, ctl } = queue()
+    const origin = { actor: 'user' as const, account: 'owner', turn: 'take' }
+    runs.hold(true)
+    runs.start(['a'], plan, { origin })
+    const first = runs.latest('a')!
+    runs.cancel('a')
+    expect(runs.where('a', first)).toEqual({ state: 'over', withdrawn: origin })
+    runs.add('a', ctl.run('a'), LOCAL_LANE, origin)
+    runs.cancel('a')
+    expect(runs.where('a', first)).toEqual({ state: 'over' })
+    expect(runs.where('a', runs.latest('a')!)).toEqual({ state: 'over' })
+    runs.hold(false)
+    runs.start(['a'], plan, { origin })
+    runs.cancel('a')
+    await runs.settled()
+    expect(ctl.started).toEqual(['a'])
+    expect(runs.where('a', runs.latest('a')!)).toEqual({ state: 'over' })
+  })
+
   it('starts the runs behind a held run in its lane, and the held run only once it is let go', () => {
     const { runs, plan, ctl, states } = queue()
     runs.add('a', ctl.run('a'), LOCAL_LANE, undefined, undefined, { kind: 'generate' })

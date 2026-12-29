@@ -6,6 +6,11 @@
 import type { Change, Actor, Effect } from '@picreation/core'
 import type { ComponentId, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { CutDraft } from '../cutDesk'
+import type { Inspection } from '../taskResult'
+import type { CutTarget } from '../shared/agent'
+import type { AskRequest } from '../shared/ask'
+import type { ExportIntentDecision } from '../shared/exportIntent'
 import type { Session } from '../session'
 import type { KernelParts } from '../parts'
 import type { ActionCall, ActionAnswer } from './general'
@@ -61,7 +66,21 @@ export interface CallerContext extends TurnLimits {
    */
   turnLabel?: string
   signal: AbortSignal
-  progress(text: string): void
+  /** The initiating page's authority, never supplied by a tool argument. */
+  callContext?: CallContext
+  cutEdit?(draft: CutDraft): Promise<number>
+  cardProgress?(text: string, node: string, reason: string): void
+  /** The provider and resolved model, with visual sharing only for an image-capable recipient. */
+  textRecipient?: string
+  recipient?: string
+  inspection?(evidence: Inspection): void
+  exportIntents?: ReadonlySet<string>
+  exportDecision?(input: ExportIntentDecision): Promise<void>
+  /** Checkpoint only authorized calls, and only approved submissions at the spend gate. */
+  beforeTool?(def: ToolDef, args: unknown): Promise<void> | void
+  beforeSubmit?(): Promise<void>
+  committed?(): void
+  progress(text: string, target?: CutTarget): void
 }
 
 /** What a tool runs with, once the dispatcher has let the call through. */
@@ -149,6 +168,9 @@ export interface ToolResult {
   spent?: { cost: Cost[]; estimated: boolean }
 }
 
+/** A specific disclosure or editorial decision, in addition to the caller's mode and spend permissions. */
+type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger' | 'scope'>
+
 interface ToolBase<A> {
   /** snake_case and stable: models and prompt caches know a tool by it. */
   name: string
@@ -156,6 +178,8 @@ interface ToolBase<A> {
   title: string
   /** What the model reads, in English. */
   description: string
+  /** Only for a tool whose scope differs on the initiating page and over MCP. */
+  builtinDescription?: string
   effect: Effect
   input: z.ZodType<A>
   /** Who is offered the tool; both when left out. */
@@ -170,6 +194,7 @@ interface ToolBase<A> {
   maxImages?: number
   /** The node ids the call acts on, which its question and its entry in 活动 name. */
   targets?(args: A, ctx: ToolContext): string[]
+  confirm?(args: A, ctx: ToolContext): Confirm | undefined
   /** The item inside the first film record that its page should mark while the call is under way. */
   piece?(args: A, ctx: ToolContext): string | undefined
   /**

@@ -15,7 +15,7 @@ import { withoutSecrets } from '../said'
 import { readFilm } from '../shared/film'
 import { filmUnderWay } from '../shared/filmExport'
 import { money, readImage, runSockets, stepChain, type GenerationRecord, type ImageParams } from '../shared/image'
-import { kindOf, stillOf } from '../shared/media'
+import { kindOf, stillOf, type MediaAsset } from '../shared/media'
 import { assetType } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
 import { costSchema, resultsOf, staleSteps } from '../shared/steps'
@@ -37,12 +37,11 @@ export interface RunToolsOptions {
 const MAX_WAIT_S = 60
 
 /** A result or edit-step output a run made. */
-interface Made {
-  asset: string
+interface Made extends MediaAsset {
   /** The picture to show of it; none for sound. */
   still?: string
-  width: number
-  height: number
+  /** Zero-based take for edit_timeline, distinct from inspect_item's one-based selection. */
+  result?: number
   seed?: number
   cost?: Cost
   studio?: string
@@ -63,6 +62,9 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
       return [
         {
           asset: r.asset,
+          kind: r.kind,
+          duration: r.duration,
+          result: index,
           ...(still === undefined ? {} : { still }),
           width: r.width,
           height: r.height,
@@ -95,6 +97,8 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
       return [
         {
           asset: r.asset,
+          kind: r.kind,
+          duration: r.duration,
           ...(still === undefined ? {} : { still }),
           width: r.width,
           height: r.height,
@@ -493,6 +497,8 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         let sampling: string | undefined
         for (const m of made) {
           const parts = [`  ${m.studio ?? assetUri(m.asset)}`, `${m.width}×${m.height}`]
+          if (m.result !== undefined) parts.push(`edit_timeline result: ${m.result}`)
+          parts.push(`${kindOf(m)}${m.duration === undefined ? '' : ` ${m.duration} s`}`)
           if (m.seed !== undefined) parts.push(`seed ${m.seed}`)
           if (m.cost) parts.push(`cost ${money(m.cost)}`)
           if (images && m.still !== undefined) {

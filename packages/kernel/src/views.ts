@@ -57,7 +57,7 @@ export class Views {
 
   of(client: string): PageView | undefined {
     const kept = this.#kept.get(client)
-    return kept && { client, view: kept.view }
+    return kept && this.#options.present(client) ? { client, view: kept.view } : undefined
   }
 
   /**

@@ -29,6 +29,9 @@ import { backendsCalls } from './calls/backends'
 import { bundleCalls } from './calls/bundle'
 import { colabCalls } from './calls/colab'
 import { filmCalls } from './calls/film'
+import { workprintCalls } from './calls/workprint'
+import { productionCalls } from './calls/production'
+import { studioBatchCalls } from './calls/studioBatch'
 import { componentsCalls } from './calls/components'
 import { deliveryCalls } from './calls/delivery'
 import { documentCalls } from './calls/document'
@@ -1052,6 +1055,9 @@ export const CALLS = {
   ...bundleCalls,
   ...colabCalls,
   ...filmCalls,
+  ...workprintCalls,
+  ...productionCalls,
+  ...studioBatchCalls,
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,
@@ -1146,6 +1152,8 @@ export const EVENTS = {
   export: project<ExportProgress>('own'),
   /** What the project does with FFmpeg for its film, as it starts, by the percent, and as it ends. */
   filmJob: project<FilmJob>('view'),
+  /** A private, short-lived link for the page, never part of an agent's tool result. */
+  handoff: project<{ account: string; name: string; download: string }>('own'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
   shares: project<ShareInfo[]>('own'),
   /** New log lines, a few times a second at most. */

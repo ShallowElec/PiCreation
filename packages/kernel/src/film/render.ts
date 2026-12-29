@@ -64,8 +64,8 @@ import { styledCaptions } from './styledCaptions'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
 import { borderScan, readBorders } from './blackBorders'
-import type { FocusClip } from './focusCheck'
-export type { FilmPreflight } from '../shared/filmExport'
+import { focusCheck, type FocusClip } from './focusCheck'
+export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
 export interface FilmRuntime {
@@ -333,7 +333,7 @@ function delivery(input: Cut, { size, range: selected, captions, signal }: Check
 
 type Delivery = ReturnType<typeof delivery>
 
-const hasGain = (clip: PlayedClip | PlayedSound): boolean =>
+export const hasGain = (clip: PlayedClip | PlayedSound): boolean =>
   !clip.retime?.freeze &&
   clip.master?.gain !== 0 &&
   (clip.keyframes?.some((key) => key.volume !== undefined) ? clip.keyframes.some((key) => !!key.volume) : clip.volume > 0)
@@ -742,7 +742,7 @@ export function soundWindow(item: AudioItem, fps: number, fx?: Pick<Master, 'den
 }
 
 /** A reverse filter buffers its entire input. Keep long reversals and variable-rate graphs in small private PCM runs. */
-async function prepareSound<T extends AudioItem>(options: AudioRender, item: T, path: string, mono: boolean, fps: number) {
+export async function prepareSound<T extends AudioItem>(options: AudioRender, item: T, path: string, mono: boolean, fps: number) {
   const { reverse, curve, preservePitch } = item.retime ?? {}
   const distance = travel(item, item.frames)
   if (!curve && (!reverse || distance <= 8 * fps)) return { item, path, mono }
@@ -1148,8 +1148,8 @@ async function inspect(
         '-map',
         '0:v:0',
         '-vf',
-        // The inspection-only white frame closes even a one-frame black interval at EOF.
-        `tpad=stop=1:color=white,blackdetect=d=0:pix_th=0.10,select='${select}'`,
+        // Close black at EOF, then snap the padded WebM timestamps back to the cut's frame clock.
+        `tpad=stop=1:color=white,settb=1/${cut.fps},blackdetect=d=0:pix_th=0.10,select='${select}'`,
         '-fps_mode',
         'passthrough',
         '-start_number',
@@ -1259,6 +1259,17 @@ async function preparePictures(
       .png()
       .toFile(join(options.dir, 'mark.png'))
   return { clips, burn, srt, captions, sure, font, burnt }
+}
+
+/** No audio or delivery encoder is needed to render a sequence of RGBA pictures. */
+export async function prepareFrames(options: AudioRender & { range: Interval; mark: boolean }) {
+  const output = { ...options, captions: 'burn', pictureOnly: true } as const
+  const plan = delivery(options.cut, output)
+  const check = await checkDelivery(plan, options.cut, options.resolve, output)
+  if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
+  const { clips, burn } = await preparePictures(output, plan, mediaReader(options))
+  const { ffmpeg, incomplete } = encoding(options)
+  return { cut: plan.cut, clips, burn, ffmpeg, incomplete }
 }
 
 /** Sample the same layered picture the export encodes, without opening unrelated files or requiring a delivery encoder. */
@@ -1412,5 +1423,16 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   // The check before the export may have promised H.264.
   if (options.format === 'mp4' && encoder.codec === 'AV1')
     inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })
+  if (options.review !== false) {
+    // Only text drawn into the picture can cover a subject. Its animations use the original project clock.
+    const visible = plan.titles.length ? plan.titles.concat(plan.subtitles) : plan.subtitles
+    try {
+      inspection.warnings.push(...(await focusCheck(options, { ...cut, captions: visible }, range, clips)))
+    } catch (error) {
+      if (options.signal?.aborted) throw error
+      inspection.warnings.push({ code: 'visual-unchecked', message: '未能完整检查取景和文字遮挡，请逐镜复核画面。' })
+    }
+    if (options.signal?.aborted) throw options.signal.reason
+  }
   return { output, ...(options.captions === 'srt' && srt ? { captions } : {}), inspection }
 }

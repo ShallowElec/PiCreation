@@ -2,6 +2,7 @@
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import type { CreationProgress } from './creation'
+import type { CutDeskHint } from './cutDesk'
 
 /**
  * Who the built-in agent acting for the person with `account` is in the history, the ledger and the broadcasts: on a
@@ -29,6 +30,21 @@ export interface AgentProvider {
   refused?: boolean
 }
 
+/** The editing target as it was at `rev`. The page waits for that revision before selecting a newly made clip. */
+export interface CutTarget {
+  episodeId: string
+  cutId: string
+  frame: number
+  clip?: string
+  rev: number
+  reason?: string
+  workspace?: 'script' | 'board' | 'edit'
+  shot?: string
+}
+
+/** A turn may visit the same place twice. Its last step survives on the receipt even if the page never saw it run. */
+export type AgentStep = { index: number; label: string; reason?: string } & (CutTarget | { node: string; rev: number })
+
 /** A turn of the built-in agent under way. */
 export interface AgentTurn {
   turn: string
@@ -38,6 +54,11 @@ export interface AgentTurn {
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string
+  /** Work already under way may have been paid for. Only at the next boundary is it safe to take over. */
+  pause?: 'requested' | 'paused'
+  stopping?: true
+  step?: AgentStep
+  desk?: CutDeskHint
   /** The picture actually being generated for this turn, not the last card added to its queue. */
   activePicture?: string
   /** Start of the current instruction's wait, in epoch milliseconds. Absent once a tool takes over. */
@@ -70,7 +91,7 @@ export interface ReceiptEntry {
 export const PROPOSE_PROVIDER_TITLE = '安装平台插件'
 
 /** How a turn ended: `capped` is stopped because what it spent reached its cap. */
-export type TurnOutcome = 'done' | 'aborted' | 'capped' | 'error'
+export type TurnOutcome = 'done' | 'waiting' | 'partial' | 'unverified' | 'aborted' | 'capped' | 'error'
 
 /**
  * What refused a failed turn's model request, as `@picreation/agent` reads it: the login's key or token, the account's
@@ -96,6 +117,10 @@ export interface Receipt {
   /** When it ended, in ms since the epoch. */
   at: number
   outcome: TurnOutcome
+  /** The specific saved film that needs attention, not whichever version is open now. */
+  exportId?: string
+  step?: AgentStep
+  desk?: CutDeskHint
   /** The reply shown to the person, grounded in the turn's results when it made pictures or checked a film. */
   reply: string
   /** A reviewed take, not a star on every version of the card. */
@@ -111,12 +136,36 @@ export interface Receipt {
   entries: ReceiptEntry[]
   total: Cost[]
   counts: ReceiptCounts
+  /** Includes timeline and deletion steps that node counts leave out. */
+  wrote?: boolean
 }
+
+/** A paused, private task. The original request and tool arguments never go on the agent event stream. */
+export type AgentRecovery =
+  | { unreadable: true; id: string; label: string; stopped: string }
+  | {
+      unreadable?: false
+      id: string
+      label: string
+      instruction?: string
+      at: number
+      completed: string[]
+      interrupted?: string
+      changed: boolean
+      review: boolean
+      provider: string
+      model: string
+      blockedSpend: boolean
+      target?: { episodeId: string; cutId: string }
+      stopped?: string
+    }
 
 export interface AgentState {
   /** The open project's film, independent of whether the last conversation turn has ended. */
   creation?: CreationProgress
   providers: AgentProvider[]
+  /** The person's explicit decisions, scoped to exact saved output evidence. */
+  exportIntents?: string[]
   running: AgentTurn[]
   /** The last 20 turns of the open project, newest first. */
   receipts: Receipt[]

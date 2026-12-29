@@ -5,9 +5,12 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'v
 import { whiteOf } from '../label/testing'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
+import { emptyEpisode } from '../shared/film'
+import { motionAt } from '../shared/motion'
 import { playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { fakeFfmpeg } from './fakeFfmpeg'
-import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
+import { mixCut } from './master'
+import { preflightCut, probe, renderCut, renderedFrames, renderStills, srtOf, type FilmRuntime } from './render'
 
 vi.mock(import('node:os'), async (original) => ({ ...(await original()), availableParallelism: () => 32 }))
 
@@ -134,6 +137,12 @@ describe('film render', () => {
     ])
   })
 
+  it('keeps all lines of a subtitle in one SRT cue across blank lines and carriage returns', () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    value.captions[0]!.text = 'One\rTwo\r\n \nThree'
+    expect(srtOf(playedCut(value))).toBe('1\n00:00:00,250 --> 00:00:01,250\nOne\nTwo\nThree\n')
+  })
+
   it('preflights missing assets, encoder availability, source windows and audio overflow', async () => {
     const source = video(media('mp4', 'c'))
     const voice = sound(media('wav', 'd'))
@@ -146,13 +155,79 @@ describe('film render', () => {
     expect(check.durationFrames).toEqual(66)
   })
 
-  it('exports a clip whose version is too short for it, and says by how much its last picture is held', async () => {
+  it('requires the outgoing source only until the selected transition ends and rejects ranges outside the edit', async () => {
+    const first = video(media('mp4', 'a'))
+    const second = video(media('mp4', 'b'))
+    const value = cut(first, second, sound(media('wav', 'd')))
+    value.sounds = []
+    value.captions = []
+    value.overlays = [{ ...value.clips[0]!, id: 'layer', source: first, lane: 1, start: 40, frames: 8 }]
+    const check = (start: number, end: number) =>
+      preflightCut(value, (asset) => (asset === second.asset ? '/second' : undefined), { range: { start, end } })
+    expect(await check(29, 31)).toMatchObject({ durationFrames: 2, errors: [{ code: 'missing-media', item: 'a' }] })
+    expect(await check(30, 40)).toMatchObject({ durationFrames: 10, errors: [] })
+    expect(await check(30, 41)).toMatchObject({ errors: [{ code: 'missing-media', item: 'layer' }] })
+    for (const [start, end] of [
+      [-1, 2],
+      [2, 2],
+      [4, 3],
+      [47, 49],
+    ] as const)
+      expect(await check(start, end)).toMatchObject({ durationFrames: 0, errors: [{ code: 'source-range' }] })
+  })
+
+  it('checks title rendering separately from subtitles and respects the captions track mute', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    value.captions.push({ id: 'title', start: 1, frames: 10, text: 'Title', lane: 1 })
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { 'filter=subtitles': 'an unknown filter' })
+    const check = () => preflightCut(value, (asset) => asset, { runtime, captions: 'none' })
+    expect(await check()).toMatchObject({ errors: [{ code: 'caption-burn' }] })
+    value.muted = ['captions']
+    expect((await check()).errors).toEqual([])
+  })
+
+  it('trials the requested size and quality instead of reusing the project encoder settings', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const { runtime, runs } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name, width) => name === 'h264_nvenc' && width > 1000)
+    expect((await preflightCut(value, (asset) => asset, { runtime })).codec).toBe('H.264')
+    for (const quality of ['draft', 'standard', 'high'] as const)
+      expect((await preflightCut(value, (asset) => asset, { quality, runtime, size: { width: 1280, height: 720 } })).codec).toBe('AV1')
+    const trials = runs.filter((args) => args.includes('-crf'))
+    const [draft, standard, high] = trials.map((args) => Number(args[args.indexOf('-crf') + 1]))
+    expect(draft).toBeGreaterThan(standard!)
+    expect(high).toBeLessThan(standard!)
+    expect([value.width, value.height]).toEqual([64, 36])
+  })
+
+  it('accepts extreme camera zooms but stops unwieldy rotating intermediates before encoding', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const keys = [
+      { frame: 0, scale: 1, rotation: 0 },
+      { frame: 23, scale: 8, rotation: 0 },
+    ]
+    value.clips[0]!.keyframes = keys
+    const check = (width: number, height: number) => preflightCut(value, (asset) => asset, { size: { width, height } })
+    expect((await check(3840, 2160)).errors).toEqual([])
+    keys[1]!.rotation = 30
+    expect((await check(3840, 2160)).errors).toMatchObject([{ code: 'encoder', item: 'a' }])
+    expect((await check(640, 360)).errors).toEqual([])
+    const first = await preflightCut(value, (asset) => asset, { size: { width: 3840, height: 2160 }, range: { start: 0, end: 1 } })
+    expect(first.errors).toEqual([])
+  })
+
+  it.each([
+    [false, '素材比镜头短 0.5s，最后一帧会停住'],
+    [true, '素材比镜头短 0.5s，倒放开头会停在素材尾帧'],
+  ] as const)('reports when and how long the last source frame is held on a short take (reverse: %s)', async (reverse, message) => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
     value.clips[0]!.frames = 36
+    if (reverse) value.clips[0]!.retime = { reverse }
     const { errors, warnings } = await preflightCut(value, async () => '/approved/media')
     expect(errors).toEqual([])
-    expect(warnings).toEqual([{ code: 'source-range', message: '素材比镜头短 0.5s，最后一帧会停住', item: 'a' }])
+    expect(warnings).toEqual([{ code: 'source-range', message, item: 'a' }])
   })
 
   it('does not block an export on a muted sound and warns about unreviewed subtitle delivery', async () => {
@@ -560,6 +635,66 @@ describe('film render', () => {
   it('exports a video that ffprobe warns about', async () => {
     expect((await damaged('warned about')).inspection.frames).toBe(48)
   })
+
+  it('keeps the encoded film and stills but flags an unavailable border check', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const { runtime, encoded } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const run: FilmRuntime['process']['run'] = async (spec) => {
+      if (spec.args.includes('rawvideo')) return { code: 1, tail: ['Requested output format rawvideo is not known'] }
+      return runtime.process.run(spec)
+    }
+    const { output, inspection } = await renderCut({
+      cut: value,
+      runtime: { ...runtime, process: { run } },
+      resolve: (asset) => asset,
+      dir: join(folder, 'no-grids'),
+      format: 'mp4',
+      captions: 'none',
+    })
+    expect(inspection.warnings).toContainEqual(
+      expect.objectContaining({ code: 'visual-unchecked', message: expect.stringContaining('黑边') }),
+    )
+    expect(encoded()).toHaveLength(1)
+    await Promise.all([output, ...Object.values(inspection.framesAt)].map((path) => access(path)))
+  })
+
+  it('fits the border inspection of an hour-long export into a small scratch budget and discloses sparse sampling', async () => {
+    const source = { ...video(media('mp4', 'c')), duration: 3600 }
+    const value = cut(source, source, sound(media('wav', 'd')))
+    value.clips = [{ ...value.clips[0]!, frames: 3600 * value.fps, volume: 0 }]
+    value.sounds = []
+    value.captions = []
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const { inspection } = await renderCut({
+      cut: value,
+      runtime,
+      resolve: (asset) => asset,
+      dir: join(folder, 'long-scan'),
+      format: 'mp4',
+      captions: 'none',
+      room: async (bytes) => {
+        if (bytes > 24 * 1024 ** 2) throw new Error('磁盘空间不足')
+      },
+    })
+    expect(inspection.warnings).toContainEqual(
+      expect.objectContaining({ code: 'visual-unchecked', message: expect.stringContaining('抽检') }),
+    )
+  })
+
+  it('does not treat cancellation during visual inspection as an unchecked delivery', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const stopped = new AbortController()
+    const run: FilmRuntime['process']['run'] = async (spec) => {
+      const result = await runtime.process.run(spec)
+      if (spec.args.includes('rawvideo')) stopped.abort(new Error('已取消检查'))
+      return result
+    }
+    const film = { cut: value, signal: stopped.signal, dir: join(folder, 'abort-review'), format: 'mp4', captions: 'none' } as const
+    await expect(renderCut({ ...film, runtime: { ...runtime, process: { run } }, resolve: (asset) => asset })).rejects.toThrow('已取消检查')
+  })
   it.each([
     ['镜头「B」', 'broken off', media('mp4', 'd')],
     ['声音「录音」', 'broken off', media('wav', 'e')],
@@ -796,6 +931,452 @@ describe('real FFmpeg export', () => {
     paths.set(a.asset, red)
     paths.set(b.asset, blue)
     paths.set(voice.asset, wav)
+  })
+
+  const deliver = async (
+    timeline: Cut,
+    name: string,
+    options: Pick<Parameters<typeof renderCut>[0], 'range' | 'size' | 'quality'> = {},
+    captions: 'srt' | 'none' | 'burn' = 'none',
+  ) =>
+    renderCut({
+      cut: timeline,
+      dir: join(directory, name),
+      format: 'webm',
+      captions,
+      runtime: runtime(),
+      resolve: (asset) => paths.get(asset),
+      ...options,
+    })
+  const pixel = async (image: string, x: number, y: number) => {
+    const { data, info } = await (await loadSharp())(image).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    const i = (y * info.width + x) * info.channels
+    return Array.from(data.subarray(i, i + 3))
+  }
+
+  it('reports a phone recording’s display rotation without swapping its coded dimensions', async () => {
+    const phone = join(directory, 'phone.mp4')
+    await make(['-v', 'error', '-display_rotation', '90', '-i', paths.get(a.asset)!, '-c', 'copy', phone])
+    expect(await probe(runtime(), phone)).toMatchObject({ width: 64, height: 36, rotation: 90, quarterTurn: true })
+  })
+
+  it('previews the visible layers at project time without resolving unrelated shots or audio', async () => {
+    const timeline = cut(a, video(media('mp4', 'c')), voice)
+    timeline.overlays = [{ ...timeline.clips[0]!, id: 'overlay', source: b, lane: 1, start: 5, frames: 5 }]
+    const files = await renderStills(
+      {
+        cut: timeline,
+        dir: join(directory, 'stills'),
+        format: 'mp4',
+        captions: 'none',
+        runtime: { ...runtime(), encoders: [] },
+        resolve: (asset) => (asset === a.asset || asset === b.asset ? paths.get(asset) : undefined),
+      },
+      [0, 7, 10],
+    )
+    expect((await pixel(files[0]!, 32, 18))[0]).toBeGreaterThan(180)
+    expect((await pixel(files[1]!, 32, 18))[2]).toBeGreaterThan(180)
+    expect((await pixel(files[2]!, 32, 18))[0]).toBeGreaterThan(180)
+  })
+
+  const mix = (timeline: Cut) =>
+    mixCut({
+      cut: timeline,
+      episode: emptyEpisode('episode', 'Test'),
+      resolve: async (asset) => paths.get(asset),
+      runtime: async () => runtime(),
+      dir: directory,
+      signal: new AbortController().signal,
+      room: async () => {},
+    })
+
+  it('mixes the decoded trims to matching levels, cleans speech and ducks the bed only while speech is heard', async () => {
+    // Equal input amplitudes at rumble, vowel and presence frequencies. One loud take, then a quiet take with pauses.
+    const file = join(directory, 'takes.wav')
+    const tones = 'sin(2*PI*30*t)+sin(2*PI*500*t)+sin(2*PI*3000*t)'
+    const input = `aevalsrc='0.016*(${tones})*if(lt(t,0.5),12,between(t,0.9,1.4))+0.001*sin(2*PI*1800*t)':s=48000:d=2`
+    await make(['-v', 'error', '-f', 'lavfi', '-i', input, file])
+    const takes = sound(media('wav', '3'))
+    paths.set(takes.asset, file)
+    const timeline = cut(a, b, voice)
+    timeline.clips = []
+    timeline.captions = []
+    const first = { ...timeline.sounds[0]!, start: 0, frames: 36, inFrame: 12, volume: 1, fadeIn: 0, fadeOut: 0, source: takes }
+    const manual = [
+      { frame: 0, volume: 0.5 },
+      { frame: 32, volume: 0.5 },
+      { frame: 47, volume: 0.25 },
+    ]
+    timeline.sounds = [
+      first,
+      { ...first, id: 'loud', start: 36, frames: 12, inFrame: 0 },
+      { ...first, id: 'bed', track: 'music', frames: 48, inFrame: 0, source: voice, keyframes: manual },
+    ]
+    const mixed = (await mix(timeline)).cut
+    expect(mixed.sounds[0]!.master!.gain).toBeGreaterThan(4)
+    expect(mixed.sounds[2]!.keyframes).toEqual(manual)
+    expect(timeline.sounds[0]!.master).toBeUndefined()
+    expect((await mix(mixed)).cut).toEqual(mixed)
+    expect((await mix({ ...mixed, solo: ['music'] })).cut.sounds[2]!.master!.duck).toBeUndefined()
+
+    const { output } = await deliver(mixed, 'mastered')
+    const pcm = join(directory, 'mastered.f32')
+    await make(['-v', 'error', '-i', output, '-map', '0:a', '-ac', '1', '-ar', '48000', '-f', 'f32le', pcm])
+    const samples = await readFile(pcm)
+    // Read each tone independently from the actual encoded mix, regardless of codec phase shift.
+    const amplitude = (hz: number, seconds: number) => {
+      let real = 0
+      let imaginary = 0
+      for (let i = 0; i < 4800; i++) {
+        const value = samples.readFloatLE(4 * (Math.round(seconds * 48_000) + i))
+        const angle = (2 * Math.PI * hz * i) / 48_000
+        real += value * Math.cos(angle)
+        imaginary += value * Math.sin(angle)
+      }
+      return Math.hypot(real, imaginary) / 2400
+    }
+    const vowel = amplitude(500, 0.6)
+    expect(vowel).toBeGreaterThan(0.05)
+    expect(amplitude(500, 1.7) / vowel).toBeCloseTo(1, 0)
+    expect(amplitude(3000, 0.6)).toBeGreaterThan(vowel * 1.2)
+    expect(amplitude(30, 0.6)).toBeLessThan(vowel * 0.2)
+    expect(amplitude(1800, 1.25)).toBeLessThan(0.003)
+    expect(amplitude(220, 0.6)).toBeLessThan(amplitude(220, 0.1) * 0.45)
+    expect(amplitude(220, 1.25)).toBeGreaterThan(amplitude(220, 0.6) * 2)
+    expect(amplitude(220, 1.85)).toBeLessThan(amplitude(220, 0.6) * 0.8)
+  })
+
+  it('mixes overlapping video and detached voices once, following protected dialogue and its manual silence without editing it', async () => {
+    const timeline = cut(a, b, voice)
+    const protectedClip = timeline.clips[0]!
+    protectedClip.protected = true
+    protectedClip.keyframes = [
+      { frame: 0, volume: 0 },
+      { frame: 9, volume: 0 },
+      { frame: 10, volume: 1 },
+    ]
+    timeline.overlays = [{ ...timeline.clips[1]!, source: b, id: 'overlay', lane: 1, start: 19, frames: 8 }]
+    timeline.sounds = [
+      { id: 'own', start: ['b', 0, 'cut', 'own'], frames: 6, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 },
+      { ...timeline.sounds[0]!, track: 'music', start: ['a', -6, 'cut'], frames: 48 },
+      { ...timeline.sounds[0]!, id: 'locked', track: 'effects' },
+    ]
+    timeline.locked = ['effects']
+    const { cut: mixed } = await mix(timeline)
+    expect(mixed.clips).toEqual(timeline.clips)
+    expect(mixed.overlays?.[0]?.master?.enhance).toBe(true)
+    expect(mixed.sounds[0]!.master?.enhance).toBe(true)
+    expect(mixed.sounds[2]).toEqual(timeline.sounds[2])
+    const { duck } = mixed.sounds[1]!.master!
+    const at = (frame: number) => motionAt({ volume: 1, keyframes: duck }, frame + 6).volume
+    expect(at(2)).toBe(1)
+    expect(at(12)).toBeLessThan(0.5)
+    expect(at(25)).toEqual(at(12))
+    expect(at(40)).toBe(1)
+  })
+
+  it('leaves a video with no sound stream and digitally silent audio untouched and explains why', async () => {
+    const silent = join(directory, 'no-audio.mp4')
+    const wav = join(directory, 'silence.wav')
+    await make(['-v', 'error', '-i', paths.get(a.asset)!, '-an', '-c:v', 'copy', silent])
+    await make(['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono:d=2', wav])
+    const videoOnly = video(media('mp4', '4'))
+    const silence = sound(media('wav', '5'))
+    paths.set(videoOnly.asset, silent)
+    paths.set(silence.asset, wav)
+    const timeline = cut(videoOnly, b, silence)
+    timeline.clips[1]!.excluded = true
+    const { cut: unchanged, notices } = await mix(timeline)
+    expect(unchanged).toEqual(timeline)
+    expect(notices.join(' ')).toContain('没有音轨')
+    expect(notices.join(' ')).toContain('没有可测量的声音')
+  })
+
+  it('uses black for an audio-only selection and keeps sample gain on the original clip clock', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.clips = []
+    timeline.captions = []
+    timeline.sounds = [
+      {
+        ...timeline.sounds[0]!,
+        start: 0,
+        frames: 48,
+        volume: 0,
+        fadeIn: 0,
+        fadeOut: 0,
+        keyframes: [
+          { frame: 0, volume: 0 },
+          { frame: 47, volume: 1 },
+        ],
+      },
+    ]
+    const { output, inspection } = await deliver(timeline, 'sound-only', {
+      range: { start: 12, end: 36 },
+      quality: 'draft',
+      size: { width: 96, height: 54 },
+    })
+    expect(inspection).toMatchObject({ frames: 24, audio: true, width: 96, height: 54, black: [{ start: 0, end: 1 }] })
+    expect(inspection.warnings.some(({ code }) => code === 'black-border')).toBe(false)
+    const wav = join(directory, 'selected.f32')
+    await make(['-loglevel', 'error', '-i', output, '-map', '0:a', '-ac', '1', '-ar', '48000', '-f', 'f32le', wav])
+    const samples = await readFile(wav)
+    const power = (from: number) => {
+      let sum = 0
+      for (let i = from; i < from + 4_800; i++) sum += samples.readFloatLE(4 * i) ** 2
+      return Math.sqrt(sum / 4800)
+    }
+    // 0.1 s and 0.9 s into the selection are 0.6 s and 1.4 s on the original linear ramp.
+    expect(power(40_800) / power(2_400)).toBeCloseTo(1.4 / 0.6, 0)
+  })
+
+  it('places the highest overlay over a lower video and leaves a black tail through the last SRT cue', async () => {
+    const timeline = cut(a, b, voice)
+    const original = timeline.clips[0]!
+    timeline.clips = []
+    timeline.sounds = []
+    timeline.overlays = [
+      {
+        ...original,
+        id: 'top',
+        source: b,
+        start: 2,
+        frames: 8,
+        lane: 2,
+        volume: 0,
+        transform: { x: -0.25, y: 0, scale: 0.5, rotation: 0, opacity: 1 },
+      },
+      { ...original, id: 'below', source: a, start: 0, frames: 10, lane: 1, volume: 0 },
+    ]
+    timeline.captions = [{ id: 'words', text: 'Blue', start: 4, frames: 8 }]
+    const { inspection, captions } = await deliver(timeline, 'layers-only', {}, 'srt')
+    expect(inspection).toMatchObject({ frames: 12, audio: false })
+    const { first, middle, last } = inspection.framesAt
+    expect((await pixel(first, 16, 18))[0]).toBeGreaterThan(200)
+    expect((await pixel(middle, 16, 18))[2]).toBeGreaterThan(200)
+    expect((await pixel(middle, 48, 18))[0]).toBeGreaterThan(200)
+    expect(Math.max(...(await pixel(last, 16, 18)))).toBeLessThan(10)
+    expect(await readFile(captions!, 'utf8')).toContain('00:00:00,167 --> 00:00:00,500')
+  })
+
+  it('preserves a contained image’s alpha and the elapsed layer fade when exporting a range', async () => {
+    const source: FilmSource = { kind: 'image', asset: '6'.repeat(64) + '.png', name: 'Layer' }
+    const path = join(directory, 'layer.png')
+    const rgba = Buffer.from(Array.from({ length: 64 * 18 }, (_, i) => [0, 0, 255, i % 64 < 32 ? 0 : 255]).flat())
+    await (
+      await loadSharp()
+    )(rgba, { raw: { width: 64, height: 18, channels: 4 } })
+      .png()
+      .toFile(path)
+    paths.set(source.asset, path)
+    const timeline = cut(a, b, voice)
+    const clip = { ...timeline.clips[0]!, frames: 12, volume: 0 }
+    timeline.clips = [clip]
+    timeline.overlays = [
+      { ...clip, id: 'alpha', lane: 1, source, fit: 'contain', start: 2, frames: 8, transition: 'dissolve', transitionFrames: 8 },
+    ]
+    timeline.sounds = []
+    timeline.captions = []
+    const { inspection } = await deliver(timeline, 'alpha-range', { range: { start: 6, end: 9 } })
+    const { first } = inspection.framesAt
+    expect((await pixel(first, 48, 2))[0]).toBeGreaterThan(205)
+    expect((await pixel(first, 16, 18))[0]).toBeGreaterThan(205)
+    const [red, , blue] = await pixel(first, 48, 18)
+    expect(red).toBeGreaterThan(95)
+    expect(blue).toBeGreaterThan(95)
+    expect(Math.abs(red! - blue!)).toBeLessThan(35)
+  })
+
+  it('finds borders inside one take, between poster frames and up to the end of a trimmed export', async () => {
+    const file = join(directory, 'bars.mp4')
+    const filter = [
+      'color=orange:s=96x54:r=24:d=4',
+      `drawbox=w=iw:h=20:c=black:t=fill:enable='between(n,13,29)'`,
+      `drawbox=x=iw-24:w=24:h=ih:c=black:t=fill:enable='gte(n,59)'`,
+    ].join(',')
+    await make(['-v', 'error', '-f', 'lavfi', '-i', filter, '-c:v', 'mpeg4', file])
+    const source = { ...video(media('mp4', '7')), duration: 4 }
+    paths.set(source.asset, file)
+    const timeline = cut(source, b, voice)
+    timeline.clips = [{ ...timeline.clips[0]!, frames: 96, volume: 0 }]
+    timeline.sounds = []
+    timeline.captions = []
+    const { inspection } = await deliver(timeline, 'bars', { range: { start: 6, end: 78 } })
+    expect(inspection.black).toEqual([])
+    expect(inspection.warnings.filter(({ code }) => code === 'black-border')).toMatchObject([
+      { start: 7 / 24, end: 1, message: expect.stringContaining('顶部') },
+      { start: 53 / 24, end: 3, message: expect.stringContaining('右侧') },
+    ])
+  })
+
+  it('distinguishes a translated shot from deliberate contain padding, a brief shift and a dark scene with small lights', async () => {
+    const file = join(directory, 'night.mp4')
+    await make([
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=black:s=64x64:r=24:d=1,drawbox=x=28:y=32:w=8:h=8:c=white:t=fill',
+      '-c:v',
+      'mpeg4',
+      file,
+    ])
+    const night = video(media('mp4', '8'))
+    paths.set(night.asset, file)
+    const timeline = cut(a, b, voice)
+    const base = { ...timeline.clips[0]!, volume: 0 }
+    const move = [
+      { frame: 0, y: 0.38 },
+      { frame: 23, y: 0.44 },
+    ]
+    timeline.clips = [
+      { ...base, fit: 'contain' },
+      { ...base, id: 'shift', keyframes: move },
+      { ...base, id: 'night', source: night },
+      { ...base, id: 'brief', frames: 5, keyframes: move },
+    ]
+    timeline.sounds = []
+    timeline.captions = []
+    const { inspection } = await deliver(timeline, 'reframe', { size: { width: 64, height: 64 } })
+    expect(inspection.warnings.filter(({ code }) => code === 'black-border')).toMatchObject([
+      { start: 1, end: 2, message: expect.stringContaining('顶部') },
+    ])
+  })
+
+  it('reports even one black frame at the end of a main-picture export', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.clips = [{ ...timeline.clips[0]!, frames: 6, volume: 0 }]
+    timeline.sounds = []
+    timeline.captions = [{ id: 'last', start: 6, frames: 1, text: 'After' }]
+    const { inspection } = await deliver(timeline, 'black-end', {}, 'srt')
+    expect(inspection.frames).toBe(7)
+    expect(inspection.black).toEqual([{ start: expect.closeTo(6 / 24, 2), end: expect.closeTo(7 / 24, 2) }])
+    expect(Math.max(...(await pixel(inspection.framesAt.last, 32, 18)))).toBeLessThan(10)
+  })
+
+  it('interpolates position, scale, alpha and clockwise rotation around the centre', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.clips = [
+      {
+        ...timeline.clips[0]!,
+        frames: 9,
+        volume: 0,
+        keyframes: [
+          { frame: 0, x: -0.25, scale: 0.25, rotation: 0, opacity: 0.25 },
+          { frame: 8, x: 0.25, scale: 0.75, rotation: 180, opacity: 1 },
+        ],
+      },
+    ]
+    timeline.captions = []
+    timeline.sounds = []
+    const { inspection } = await deliver(timeline, 'animated', { quality: 'high' })
+    const { first, middle, last } = inspection.framesAt
+    const red = async (file: string, x: number, y: number) => (await pixel(file, x, y))[0]!
+    expect(await red(first, 16, 18)).toBeCloseTo(64, -1)
+    expect(await red(first, 48, 18)).toBeLessThan(10)
+    expect(await red(middle, 32, 6)).toBeGreaterThan(125)
+    expect(await red(middle, 32, 6)).toBeLessThan(185)
+    expect(await red(middle, 46, 18)).toBeLessThan(10)
+    expect(await red(last, 48, 18)).toBeGreaterThan(215)
+    expect(await red(last, 8, 18)).toBeLessThan(10)
+  })
+
+  it('zooms into the requested part of the picture without scaling the entire backing', async () => {
+    const path = join(directory, 'stripe.mp4')
+    await make([
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=64x36:r=24:d=1,drawbox=x=32:w=32:color=blue:t=fill',
+      '-c:v',
+      'mpeg4',
+      path,
+    ])
+    const source = video(media('mp4', '8'))
+    paths.set(source.asset, path)
+    const timeline = cut(source, b, voice)
+    timeline.clips = [
+      {
+        ...timeline.clips[0]!,
+        frames: 9,
+        keyframes: [
+          { frame: 0, x: 0.5, scale: 2 },
+          { frame: 8, x: -0.5, scale: 2 },
+        ],
+      },
+    ]
+    timeline.sounds = []
+    timeline.captions = []
+    const { inspection } = await deliver(timeline, 'zoom')
+    const { first, middle, last } = inspection.framesAt
+    expect((await pixel(first, 55, 18))[0]).toBeGreaterThan(190)
+    expect((await pixel(middle, 55, 18))[2]).toBeGreaterThan(190)
+    expect((await pixel(last, 9, 18))[2]).toBeGreaterThan(190)
+  })
+
+  it('starts inside a dissolve with moving outgoing footage and rebases the selected subtitles', async () => {
+    const path = join(directory, 'spare.mp4')
+    await make([
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=black:s=64x36:r=24:d=1,drawbox=color=white:t=fill:enable='gte(n,6)'`,
+      '-c:v',
+      'mpeg4',
+      path,
+    ])
+    const source = video(media('mp4', '7'))
+    paths.set(source.asset, path)
+    const timeline = cut(source, b, voice)
+    timeline.clips[0]!.frames = 6
+    timeline.sounds = []
+    timeline.captions = [{ id: 'words', start: 5, frames: 30, text: 'A' }]
+    const { inspection, captions } = await deliver(timeline, 'moving', { range: { start: 9, end: 12 } }, 'srt')
+    expect(inspection.frames).toBe(3)
+    const [red, green, blue] = await pixel(inspection.framesAt.first, 32, 18)
+    expect(red).toBeGreaterThan(90)
+    expect(green).toBeLessThan(170)
+    expect(blue).toBeGreaterThan(210)
+    expect(await readFile(captions!, 'utf8')).toContain('00:00:00,000 --> 00:00:00,125')
+  })
+
+  it.each(['push', 'pull'] as const)('moves both sides of a %s transition in the requested direction', async (transition) => {
+    const timeline = cut(a, b, voice)
+    timeline.clips[0]!.frames = 8
+    timeline.clips[1] = { ...timeline.clips[1]!, transition, transitionFrames: 8, frames: 8 }
+    timeline.sounds = []
+    timeline.captions = []
+    const { inspection } = await deliver(timeline, transition, { range: { start: 8, end: 16 } })
+    expect(inspection.frames).toBe(8)
+    const { middle } = inspection.framesAt
+    expect((await pixel(middle, 16, 18))[transition === 'push' ? 0 : 2]).toBeGreaterThan(190)
+    expect((await pixel(middle, 48, 18))[transition === 'push' ? 2 : 0]).toBeGreaterThan(190)
+  })
+
+  it.each(['title', 'subtitle'] as const)('draws a styled %s over black without requiring a picture track', async (kind) => {
+    const style = { color: '#00FF00', outline: '#FF0000', stroke: 3, background: '#0000FF', font: 'mono', size: 20, x: 25, y: 50 } as const
+    const timeline = cut(a, b, voice)
+    timeline.clips = []
+    timeline.sounds = []
+    timeline.captions = [{ id: 'line', text: 'TT', start: 4, frames: 8, ...(kind === 'title' ? { lane: 1, style } : {}) }]
+    if (kind === 'subtitle') timeline.captionStyle = style
+    const { inspection } = await deliver(timeline, kind, { size: { width: 320, height: 180 } }, kind === 'title' ? 'none' : 'burn')
+    expect(inspection.frames).toBe(12)
+    const { data, info } = await (await loadSharp())(inspection.framesAt.middle).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    const lit = []
+    let blue = 0
+    for (let i = 0; i < data.length; i += info.channels) {
+      if (data[i + 1]! > 150) lit.push(i / info.channels)
+      if (data[i + 2]! > 150) blue++
+    }
+    expect(lit.length).toBeGreaterThan(20)
+    expect(blue).toBeGreaterThan(50)
+    expect(lit.every((i) => i % 320 < 150 && i / 320 < 92)).toBe(true)
+    expect(Math.max(...(await pixel(inspection.framesAt.first, 80, 70)))).toBeLessThan(8)
   })
 
   it.each([

@@ -45,8 +45,8 @@ export function isFor(channel: Channel, payload: unknown, principal: Principal |
     const hint = payload as Events['view']
     return hint.client === client && hint.account === accountOf(principal)
   }
-  return channel === 'person'
-    ? (payload as PersonNews).account === accountOf(principal)
+  return channel === 'person' || channel === 'handoff'
+    ? (payload as PersonNews | Events['handoff']).account === accountOf(principal)
     : channel === 'activity' && (payload as ActivityNews).own
       ? (payload as ActivityNews).own!.account === accountOf(principal) && refusal(principal, 'own') === null
       : channel === 'questionOver'

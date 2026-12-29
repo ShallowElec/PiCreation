@@ -28,6 +28,8 @@ import { KernelError, type Handlers } from '../shared/rpc'
 export interface Download {
   name: string
   type: string
+  /** A private export is not transferable to another project member. */
+  account?: string
   /** A project-local download can expire before the link does, on switching projects. */
   available?(): boolean
   /** Makes the file and writes it piece by piece; `write` resolves when it can take the next piece. */
@@ -48,11 +50,16 @@ export class PreparedDownloads {
   }
 
   /** Keeps `download` for a while and returns the address it is served at. */
-  add(download: Download): string {
+  add(download: Download, dispose?: () => void): string {
     const now = Date.now()
     for (const [id, d] of this.#ready) if (d.expires < now) this.#ready.delete(id)
     const id = randomUUID()
     this.#ready.set(id, { ...download, expires: now + DOWNLOAD_MS })
+    if (dispose)
+      setTimeout(() => {
+        this.#ready.delete(id)
+        dispose()
+      }, DOWNLOAD_MS).unref()
     return `${this.#base}export/${id}/${encodeURIComponent(download.name)}`
   }
 

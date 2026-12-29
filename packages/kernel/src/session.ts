@@ -275,6 +275,7 @@ export class Session {
       },
       changed: open((runs) => {
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
+        if (live.size) void this.films.yieldCache()
         this.#recordRuns(runs, live)
         this.#recovery.changed(live)
         this.#costs.prune(live)

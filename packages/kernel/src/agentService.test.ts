@@ -344,6 +344,8 @@ async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
     keptSource: async () => undefined,
     routes: {
       checkFilm: unused,
+      finishFilm: unused,
+      composeFilm: unused,
       cancelFilm: unused,
       exportFilm: unused,
       transcribeFilmSound: unused,

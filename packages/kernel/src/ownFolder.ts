@@ -181,6 +181,9 @@ const SHOWN: Shown = {
   }),
   folderRoots: (places, shown) => places.map((p) => ({ ...p, path: shown(p.path) })),
   exportProject: (exported, shown) => (exported.path === undefined ? exported : { ...exported, path: shown(exported.path) }),
+  handoffFilm: (exported, shown) => (exported.path === undefined ? exported : { ...exported, path: shown(exported.path) }),
+  produceFilm: (result, shown) =>
+    result.delivery?.path ? { ...result, delivery: { ...result.delivery, path: shown(result.delivery.path) } } : result,
   exportPictures: (result, shown) => ({ ...result, folder: shown(result.folder) }),
   saveSheet: (result, shown) => ({ ...result, folder: shown(result.folder) }),
   saveFilm: (result, shown) => ({ ...result, folder: shown(result.folder) }),

@@ -29,7 +29,7 @@ import type { ToolContext, ToolRegistry } from './registry'
 /** Checked during `acts`, never decided again once the gate has let this particular call through. */
 const installing = new WeakSet<ToolContext>()
 
-export async function filmInstall(options: FilmToolsOptions, ctx: ToolContext): Promise<ReturnType<typeof installs>> {
+export async function filmInstall(options: Pick<FilmToolsOptions, 'render'>, ctx: ToolContext): Promise<ReturnType<typeof installs>> {
   const missing = await options.render.missing(ctx.signal)
   if (missing) {
     checkDownload(ctx, missing.bytes)

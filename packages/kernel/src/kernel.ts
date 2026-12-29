@@ -186,6 +186,8 @@ export interface Kernel extends Api {
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
   assetPath(id: string): string | null
+  /** Only completed preview media in the current project's disposable cache. */
+  filmPreview(id: string): Promise<string | null>
   /** Streams an uploaded project asset without buffering a movie in kernel memory. */
   importMedia(body: AsyncIterable<Uint8Array>): Promise<string>
   /**

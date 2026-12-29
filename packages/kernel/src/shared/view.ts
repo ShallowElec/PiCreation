@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { TokenRequest } from './admin'
 import { openedSchema } from './film'
+import { boxSchema } from './finish'
 
 const finite = z.number().refine(Number.isFinite)
 
@@ -21,6 +22,21 @@ export const clientViewSchema = z.strictObject({
   open: z.string().optional(),
   /** The episode and the cuts open, whichever workspace the page shows. */
   film: openedSchema.optional(),
+  /** Present only in the film editor. Like the playhead, both ends of a marked range are absolute cut frames. */
+  cut: z
+    .strictObject({
+      episodeId: z.string().min(1),
+      cutId: z.string().min(1),
+      frame: z.int().nonnegative(),
+      selectedIds: z.array(z.string().min(1)),
+      /** On the displayed frame, normalized to the programme picture without the monitor's letterbox. */
+      box: boxSchema.optional(),
+      range: z
+        .strictObject({ start: z.int().nonnegative(), end: z.int().positive() })
+        .refine(({ start, end }) => start < end)
+        .optional(),
+    })
+    .optional(),
   /** A shell-only hint needs a desktop window, not a browser on the same account. */
   shell: z.enum(['local', 'server']).optional(),
   /** Whether the page's window has the keyboard focus. */

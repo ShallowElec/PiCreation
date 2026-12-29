@@ -1274,6 +1274,18 @@ const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean =
 /** Every capability that makes something, whatever its kind. */
 const MAKING = new Set<Capability>(Object.values(makers).flat())
 
+type Offer = {
+  backend: string
+  capabilities: readonly Capability[]
+  lacking?: readonly string[]
+  approval?: string
+  unfit?: string
+  creative?: ModelChoice['creative']
+}
+
+const available = (m: Offer, backends: BackendSummary[]) =>
+  m.unfit === undefined && !m.lacking?.length && !m.approval && backends.some((b) => b.id === m.backend && canRun(b))
+
 /**
  * The models of `info` that can make something now: the backend that runs each can, its machine can run the model
  * (`ModelChoice.unfit`), and it lists nothing the model still lacks (`ModelChoice.lacking`), such as a workflow's node
@@ -1281,26 +1293,20 @@ const MAKING = new Set<Capability>(Object.values(makers).flat())
  * selecting an object, is none of them: with that alone nothing can be generated. Studio-only models need frozen
  * inputs, so include them for studio discovery and execution, never as defaults for ordinary pictures.
  */
-export const runnableModels = <
-  M extends {
-    backend: string
-    capabilities: readonly Capability[]
-    lacking?: readonly string[]
-    approval?: string
-    unfit?: string
-    creative?: ModelChoice['creative']
-  },
->(
-  info: { models: M[] } & Pick<BackendInfo, 'backends'>,
-  includeStudio = false,
-): M[] =>
+export const runnableModels = <M extends Offer>(info: { models: M[] } & Pick<BackendInfo, 'backends'>, includeStudio = false): M[] =>
+  info.models.filter(
+    (m) => (m.capabilities.some((c) => MAKING.has(c)) || (includeStudio && !!m.creative?.studio)) && available(m, info.backends),
+  )
+
+/** Casting is explicit. A reader is not a general sound generator or a reason to enable the picture canvas. */
+export const speechModels = (info: BackendInfo) =>
   info.models.filter(
     (m) =>
-      (m.capabilities.some((c) => MAKING.has(c)) || (includeStudio && !!m.creative?.studio)) &&
-      m.unfit === undefined &&
-      !m.lacking?.length &&
-      !m.approval &&
-      info.backends.some((b) => b.id === m.backend && canRun(b)),
+      m.capabilities.includes('text-to-speech') &&
+      (!m.takes || m.takes.includes('prompt')) &&
+      available(m, info.backends) &&
+      placeOf(info, m.id) === m.backend &&
+      !info.backends.find((b) => b.id === m.backend)?.machineOffline,
   )
 
 /** Different engines can offer different inputs for the same file. Until a location is chosen, check each separately. */

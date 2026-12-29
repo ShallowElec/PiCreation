@@ -81,6 +81,16 @@ const jobSchema = z.object({
   inputs: z.array(inputSchema),
   cast: resultSchema.shape.made.unwrap().shape.cast,
   skip: z.int().optional(),
+  bound: z
+    .object({
+      on: z.string(),
+      plugin: z.string(),
+      cloud: z.boolean(),
+      machine: z.string().optional(),
+      cost: costSchema.optional(),
+      design: z.string().optional(),
+    })
+    .optional(),
 })
 
 const keptSchema = z.object({

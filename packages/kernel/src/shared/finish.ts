@@ -4,7 +4,14 @@ import { keyframesSchema } from './motion'
 import type { Cut, FilmClip } from './timeline'
 
 const id = z.string().min(1).max(256)
+const frame = z.int().min(0).max(10_000_000)
 const position = z.number().min(0).max(1)
+const ids = z
+  .array(id)
+  .min(1)
+  .max(1000)
+  .refine((items) => new Set(items).size === items.length, '片段重复')
+const side = z.int().min(16).max(7680).multipleOf(2)
 
 /** Normalized programme coordinates, not the dimensions of the monitor or the original asset. */
 export const boxSchema = z.tuple([position, position, position, position]).refine(([l, t, r, b]) => l < r && t < b, '选框没有面积')
@@ -71,6 +78,34 @@ export type Finding = z.infer<typeof findingSchema> & { frame: number; text: str
 
 export const variantSchema = z.strictObject({ name: z.string().trim().min(1).max(128), pace: z.enum(['calm', 'brisk', 'commercial']) })
 export type Variant = z.infer<typeof variantSchema>
+
+export const localFinishSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('grade'), ids: ids.optional(), reference: id.optional() }),
+  z.strictObject({
+    type: z.literal('reframe'),
+    ids: ids.optional(),
+    width: side,
+    height: side,
+    box: boxSchema.optional(),
+    frame: frame.optional(),
+  }),
+  z.strictObject({ type: z.literal('mix') }),
+  z.strictObject({
+    type: z.literal('audit'),
+    range: z
+      .strictObject({ start: frame, end: frame })
+      .refine(({ start, end }) => end > start, '出点必须晚于入点')
+      .optional(),
+  }),
+])
+export const finishSchema = z.union([localFinishSchema, z.strictObject({ type: z.literal('repair'), ids })])
+export type FinishOp = z.infer<typeof finishSchema>
+export interface FinishResult {
+  cut: Cut
+  findings: Finding[]
+  notices: string[]
+  repaired: string[]
+}
 
 /** A ripple before a protected picture can move it without ever writing that picture. Compare actual starts as well. */
 export function protectedChange(before: Cut, after: Cut): string | undefined {

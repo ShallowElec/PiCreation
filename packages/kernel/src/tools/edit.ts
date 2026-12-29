@@ -17,6 +17,7 @@ import type { BackendInfo, Contribution } from '../shared/api'
 import { studioNativeSize, studioSummary, studioTitle, type StudioMedia } from '../shared/studio'
 import { FRAME, frameBox, readFrame, type Box } from '../shared/frame'
 import {
+  canMake,
   canMakeFromText,
   cardRects,
   connectBlocker,
@@ -219,10 +220,13 @@ function fitted(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Reci
 function changedRecipe(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
   if ([patch.model, patch.output, patch.width, patch.height].some((v) => v !== undefined)) return fitted(recipe, patch, catalog)
   const next = { ...recipe, ...patch }
-  if (patch.duration !== undefined) {
-    // Picking a length in the bar changes only that field, even if the catalog no longer offers some of the rest.
+  if (patch.duration !== undefined || patch.fps !== undefined) {
+    // Picking timing changes only the requested fields, even if some other settings are no longer offered.
     const fit = fitChange(recipe, patch, catalog)
-    if (fit.model === recipe.model) next.duration = fit.duration
+    if (fit.model === recipe.model) {
+      if (patch.duration !== undefined) next.duration = fit.duration
+      if (patch.fps !== undefined) next.fps = fit.fps
+    }
   }
   return next
 }
@@ -246,11 +250,12 @@ const samplingFor = (offering: Offering, id: string) => {
 
 const describe = (r: Recipe, offering: Offering) => {
   const sampling = samplingFor(offering, r.model)
-  const length = r.output === 'video' && sampling && takes(offering, r).duration
+  const length = r.output !== 'image' && sampling && takes(offering, r).duration
   return [
     r.model,
-    `${r.width}×${r.height}`,
+    r.output === 'audio' ? 'audio' : `${r.width}×${r.height}`,
     ...(length ? [`${r.duration} s`] : []),
+    ...(r.output === 'video' && (length || offering.models.find((m) => m.id === r.model)?.limits?.fps?.length) ? [`${r.fps} fps`] : []),
     `${r.count} per run`,
     ...samplingKeys.flatMap((key) => (sampling?.[key] ? [`${key} ${excerpt(String(r[key]))}`] : [])),
   ].join(', ')
@@ -317,8 +322,9 @@ const recipeFields = {
     recipeSchema.shape.duration
       .unwrap()
       .optional()
-      .describe('Video length in seconds, fitted to the nearest duration in find_models. Overrides the storyboard shot’s default.'),
+      .describe('Video or audio length in seconds. Fitted to the nearest duration unless forCut; overrides the storyboard shot’s default.'),
   ),
+  fps: asked('帧率', recipeSchema.shape.fps.unwrap().optional().describe('Video frames per second. See find_models.')),
   count: asked('数量', z.int().optional().describe('Pictures per run, 1–4.')),
   steps: asked('步数', recipeSchema.shape.steps.optional().describe('Sampling steps within the range in find_models.')),
   cfg: asked('CFG', recipeSchema.shape.cfg.optional().describe('Guidance scale, if listed in find_models.')),
@@ -344,6 +350,15 @@ const layoutField = asked(
 const NO_LAYOUT = 'only control lines have a layout.'
 
 const createInput = z.strictObject({
+  forCut: asked(
+    '独立剪辑候选',
+    z
+      .boolean()
+      .optional()
+      .describe(
+        'Create independent cut candidates without changing the storyboard or a following clip. Choose a model from find_models or reuse a recipe with variantOf. Apply with edit_timeline after reviewing the run.',
+      ),
+  ),
   alternatives: asked(
     '其他候选提示词',
     z
@@ -869,6 +884,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     return recipeFor(picture, ctx.compute ? selectedOffering(available, ctx.compute, backend) : onBackend(available, backend), ctx)
   }
 
+  /** Keep pinned settings without letting an independent candidate take over a following shot. */
+  function cutVariant(ctx: ToolContext, id: string) {
+    const { nodes } = ctx.session.bus.document
+    const cast = cardSettings(nodes, nodes[id]?.params).map(({ entityId, revisionId }) => ({ entityId, revisionId }))
+    return { name: pictureOf(ctx, id).name, ...(cast.length && { cast }) }
+  }
+
   const createPictures: ToolDef<z.infer<typeof createInput>> = {
     name: 'create_pictures',
     title: '添加图片',
@@ -897,7 +919,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       return [...acts, ...locations]
     },
     async run(args, ctx) {
-      const { beside, alternatives } = args
+      const { beside, alternatives, forCut } = args
       const wanted = pictureBatch(args, ctx)
       const available = catalog(personOf(ctx))
       const placed = new Map<string, string>()
@@ -915,7 +937,18 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       })
       const offering = ctx.compute ? selectedOffering(available, ctx.compute, placed) : { ...available }
       if (!ctx.compute && placed.size) offering.models = available.models.filter((m) => !placed.has(m.id) || placed.get(m.id) === m.backend)
-      const recipes = wanted.map((picture, i) => explicit.get(i) ?? recipeFor(picture, offering, ctx))
+      const recipes = wanted.map((picture, i) => {
+        const recipe = explicit.get(i) ?? recipeFor(picture, offering, ctx)
+        if (forCut) {
+          const { model, variantOf, duration, fps } = picture
+          const requested = model ?? (variantOf && pictureOf(ctx, variantOf).recipe?.model)
+          if (!requested || recipe.model !== requested || !canMake(offering, requested, recipe.output))
+            throw new KernelError('invalid', `Choose a model for ${recipe.output} from find_models. No other model was substituted.`)
+          if ((duration !== undefined && recipe.duration !== duration) || (fps !== undefined && recipe.fps !== fps))
+            throw new KernelError('invalid', `Unsupported timing for ${requested}. Choose a duration and fps from find_models.`)
+        }
+        return recipe
+      })
       if (alternatives) {
         const controls = takes(offering, recipes[0]!)
         if (!controls.prompt || !controls.seed)
@@ -941,7 +974,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const layout = inputs.findLast((l) => l.role === 'control')?.layout ?? (hasLayout(inputs) && !same ? 'picture' : undefined)
         const asked = recipes[i]!
         const { output } = asked
-        const shows = videoOf(doc, output, inputs)
+        const shows = forCut ? {} : videoOf(doc, output, inputs)
         const fresh = variantOf === undefined ? shotRecipe(doc, shows.shotId, asked, offering) : asked
         const sized = width !== undefined || height !== undefined
         const recipe = carrying(
@@ -949,6 +982,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             ...fresh,
             ...(sized && { width: asked.width, height: asked.height }),
             ...(duration !== undefined && { duration: asked.duration }),
+            ...(forCut && variantOf && !prompt && { prompt: promptOf(doc, variantOf, asked).text }),
           },
           kept.get(asked.model),
         )
@@ -961,7 +995,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           steps: [],
           outputs: {},
           ...shows,
-          ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf), recipe.prompt), from: variantOf }),
+          ...(variantOf !== undefined && {
+            ...(forCut ? cutVariant(ctx, variantOf) : sameShot(pictureOf(ctx, variantOf), recipe.prompt)),
+            from: variantOf,
+          }),
           ...(name !== undefined && { name }),
         }
         if (
@@ -974,7 +1011,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             `Nothing added: picture ${i + 1} needs a prompt, as it is no variant and follows no storyboard shot.`,
           )
         const words = variantOf === undefined ? null : promptSource(doc, variantOf)
-        const inUse = variantOf === undefined && takesOver(doc, output, inputs)
+        const inUse = !forCut && variantOf === undefined && takesOver(doc, output, inputs)
         return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words, inUse, note: '' }
       })
       const positions = place(
