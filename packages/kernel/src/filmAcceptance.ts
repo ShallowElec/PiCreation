@@ -19,26 +19,49 @@ import { audible, captionLines, endOf, playedCut, type Cut, type PlayedClip, typ
 function mayGroupDifferently({ captions }: PlayedCut): boolean {
   const ends = new Set<string>()
   for (const line of captions) {
-    if (!line.frames || !line.text.trim()) continue
+    if (line.lane || !line.frames || !line.text.trim()) continue
     if (ends.has(`${line.start} ${line.text}`)) return true
     ends.add(`${endOf(line)} ${line.text}`)
   }
   return false
 }
 
+/** Leave earlier proofs byte-for-byte intact when a cut uses none of the new playback controls. */
+function withPlayback(base: unknown[], ...settings: unknown[]) {
+  if (settings.some((value) => value !== undefined)) base.push(settings)
+  return base
+}
+
+function picture(c: PlayedClip) {
+  const effects = c.effects?.filter((effect) => !effect.disabled)
+  const take = [c.shotId, c.source?.asset, c.source?.kind, c.inFrame, c.frames, c.speed]
+  const framing = [c.fit, c.zoom, c.panX, c.panY, c.transition, c.transitionFrames, c.volume]
+  return withPlayback(
+    [take, framing],
+    c.transform,
+    c.keyframes,
+    c.grade,
+    effects?.length ? effects : undefined,
+    c.blend,
+    c.retime,
+    c.master,
+    c.spatial,
+  )
+}
+
 /** Bind the renderer's inspection to the actual takes, trims, sound and words, not to their names or a project revision. */
 function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: boolean): string {
-  const clips = cut.clips.map((c) => [
-    [c.shotId, c.source?.asset, c.source?.kind, c.inFrame, c.frames, c.speed],
-    [c.fit, c.zoom, c.panX, c.panY, c.transition, c.transitionFrames, c.volume],
-  ])
+  const clips = cut.clips.map(picture)
   const sounds = cut.sounds
     .filter((s) => audible(cut, s.track))
-    .map((s) => [s.track, s.source.asset, s.start, s.frames, s.inFrame, s.speed, s.volume, s.fadeIn, s.fadeOut])
+    .map((s) => {
+      const mix = [s.track, s.source.asset, s.start, s.frames, s.inFrame, s.speed, s.volume, s.fadeIn, s.fadeOut]
+      return withPlayback(mix, s.keyframes, s.retime, s.master, s.spatial)
+    })
   const cue = (c: PlayedCut['captions'][number]) => [c.start, c.frames, c.text]
-  const captions = cut.captions.map(cue)
+  const captions = cut.captions.map((c) => withPlayback(cue(c), c.lane, c.style, c.animation, c.timings, c.positions))
   const { video, id, frames, fps, audio, subtitles } = record
-  const data = [
+  const data: unknown[] = [
     [episode, cut.id, cut.fps, cut.width, cut.height, audible(cut, 'dialogue')],
     clips,
     sounds,
@@ -46,6 +69,13 @@ function proof(episode: string, cut: PlayedCut, record: FilmExport, captioned: b
     [id, record.created, video.asset, video.width, video.height, video.duration, frames, fps, audio, subtitles],
     record.warnings?.map(({ code }) => code),
   ]
+  if (cut.overlays?.length) data.push({ overlays: cut.overlays.map((c) => [c.start, c.lane, picture(c)]) })
+  if (cut.captionStyle) data.push({ captionStyle: cut.captionStyle })
+  for (const layer of cut.adjustments ?? []) {
+    if (layer.disabled || layer.start >= frames) continue
+    const effects = layer.effects.filter((effect) => !effect.disabled)
+    if (effects.length) data.push({ start: layer.start, frames: layer.frames, effects })
+  }
   if ((captioned || subtitles) && captions.length > 1 && mayGroupDifferently(cut)) {
     // Keep existing proofs where the actual cue boundaries haven't changed, including overlapping lines.
     const ordered = (lines: PlayedCut['captions']) => lines.sort((a, b) => a.start - b.start).map(cue)
@@ -110,10 +140,13 @@ const absent = { shots: 0, ready: 0, captions: 0, seconds: 0, script: false, del
 // Splitting a storyboard shot does not add a shot. A clip placed directly in the cut has no storyboard id.
 const shotKey = (clip: PlayedClip) => (clip.shotId ? `shot:${clip.shotId}` : `clip:${clip.id}`)
 
+// A layer over a shot is not another shot, but a cut can play entirely on its overlay lanes.
+const shotClips = (cut: PlayedCut): PlayedClip[] => (cut.clips.length ? cut.clips : (cut.overlays ?? cut.clips))
+
 /** The same objective gaps can be reported before encoding and after inspecting the result. */
 export function filmPlan(goal: FilmGoal, cut: PlayedCut, frames: number) {
   const lines = captionLines(cut).filter((line) => endOf(line) <= frames)
-  const shots = new Set(cut.clips.map(shotKey)).size
+  const shots = new Set(shotClips(cut).map(shotKey)).size
   const seconds = frames / cut.fps
   const facts = { shots, seconds, captions: lines.length }
   const unmet = (reason: string, next: string) => ({ ...facts, gap: { reason, next } })
@@ -152,7 +185,7 @@ export async function assessFilm(session: Session, goal: FilmGoal, offering: Off
   const broken = new Set(errors.map((issue) => issue.item))
   const missing = new Set<string>()
   let generating = false
-  for (const clip of played.clips) {
+  for (const clip of shotClips(played)) {
     if (broken.has(clip.id)) missing.add(shotKey(clip))
     if (!clip.follows || !clip.shotId) continue
     const card = shotAt(document.nodes, clip.shotId)?.card ?? cardOfShot(document, clip.shotId)
@@ -170,6 +203,7 @@ export async function assessFilm(session: Session, goal: FilmGoal, offering: Off
   if (errors.length) {
     const issue = errors[0]!
     if (missing.size) return needs(`${missing.size} 个镜头未就绪：${issue.message}`, '生成或替换缺失的画面，并检查截取范围')
+    if (played.overlays?.some((clip) => clip.id === issue.item)) return needs(issue.message, '替换缺失的叠加画面，并检查截取范围')
     return needs(issue.message, '调整声音或字幕，确保素材可用且不超出画面')
   }
   if (gap) return needs(gap.reason, gap.next)

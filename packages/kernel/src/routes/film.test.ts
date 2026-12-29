@@ -494,6 +494,7 @@ const labelsOf = (files: FilmSource[]) => Promise.all(files.map(async ({ asset }
 
 it.each([
   { what: 'a picture a model made', format: 'webm', picture: true, labelled: true },
+  { what: 'a generated picture only on an overlay', format: 'mp4', picture: 'overlay', labelled: true },
   { what: 'a voice a model made', format: 'mp4', voice: true, labelled: true },
   { what: 'a voice with credentials that say so, and no card,', format: 'mp4', signed: 'trainedAlgorithmicMedia', labelled: true },
   { what: 'a voice with a recorder’s credentials', format: 'mp4', signed: 'digitalCapture', labelled: false },
@@ -507,7 +508,15 @@ it.each([
   const sound = { id: 'voice', start: 0, frames: 24, track: 'dialogue' as const, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
   cut = {
     ...cut,
-    clips: [made ? { ...clip!, source: { ...clip!.source!, asset: made } } : clip!, ...others, { ...clip!, id: 'out', excluded: true }],
+    clips: [
+      made && picture === true ? { ...clip!, source: { ...clip!.source!, asset: made } } : clip!,
+      ...others,
+      { ...clip!, id: 'out', excluded: true },
+    ],
+    ...(made &&
+      picture === 'overlay' && {
+        overlays: [{ ...clip!, id: 'sky', source: { ...clip!.source!, asset: made }, lane: 1, start: 0 }],
+      }),
     sounds: [{ ...sound, start: out ? ['out', 0, 'cut'] : 0, source: { asset, kind: 'audio', duration: 1, name: '对白' } }],
     muted: muted ? ['dialogue'] : [],
   }

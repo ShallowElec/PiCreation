@@ -19,3 +19,8 @@ export function spatialAt(spatial: Spatial, local: number): Pick<Spatial, 'pan' 
   const t = (local - start) / (next.frame - start)
   return { pan: pan + (next.pan - pan) * t, distance: distance + (next.distance - distance) * t }
 }
+
+/** A stereo panner folds the far channel into the near one. Reserve headroom even for a duplicated mono source. */
+export function spatialGain({ pan, distance }: Pick<Spatial, 'pan' | 'distance'>): number {
+  return 10 ** (-0.9 * distance) / (1 + Math.sin((Math.abs(pan) * Math.PI) / 2))
+}

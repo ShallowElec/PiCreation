@@ -402,7 +402,7 @@ export function registerFilmRender(registry: ToolRegistry, options: FilmToolsOpt
           warnings.push('Use captions: "burn" or "embedded" to include captions in the film.')
         if (goal.captions === false && output.captions !== 'none') warnings.push('Use captions: "none" for delivery.')
       }
-      if (errors.length) throw new KernelError('invalid', `No exports started.\n${errors.join('\n')}`)
+      if (errors.length) throw new KernelError('invalid', ['No exports started.', ...errors, ...warnings].join('\n'))
       if (!checked.every(({ stillOpen }) => stillOpen()))
         throw new KernelError('conflict', 'The open cut changed. Use read_film and name the cut to export.')
       const jobs = await options.render.export(checked, caller)

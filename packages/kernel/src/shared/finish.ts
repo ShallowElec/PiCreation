@@ -4,6 +4,11 @@ import { keyframesSchema } from './motion'
 import type { Cut, FilmClip } from './timeline'
 
 const id = z.string().min(1).max(256)
+const position = z.number().min(0).max(1)
+
+/** Normalized programme coordinates, not the dimensions of the monitor or the original asset. */
+export const boxSchema = z.tuple([position, position, position, position]).refine(([l, t, r, b]) => l < r && t < b, '选框没有面积')
+export type Box = z.infer<typeof boxSchema>
 
 export const gradeSchema = z.strictObject({
   exposure: z.number().min(-2).max(2),
@@ -14,6 +19,7 @@ export const gradeSchema = z.strictObject({
 export type Grade = z.infer<typeof gradeSchema>
 export const neutralGrade: Grade = { exposure: 0, temperature: 0, contrast: 1, saturation: 1 }
 
+export const voiceEQ = { low: 85, high: 9000, presence: 3000, boost: 3 } as const
 export const masterSchema = z.strictObject({
   gain: z.number().min(0).max(8),
   denoise: z.boolean(),

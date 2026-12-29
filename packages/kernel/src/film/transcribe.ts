@@ -3,9 +3,9 @@ import { constants } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SourceWindow } from '../shared/timeline'
+import { sourceStart, travel } from '../shared/retime'
 import { KernelError } from '../shared/rpc'
 import type { FilmRuntime } from './render'
-import { sourceStart, travel } from '../shared/retime'
 
 interface Transcription {
   source: string
@@ -20,6 +20,7 @@ interface Transcription {
 }
 
 export async function transcribe({ source, sound, fps, language, models, temp, signal, runtime }: Transcription): Promise<string> {
+  if (sound.retime?.freeze || sound.retime?.reverse) throw new KernelError('invalid', '请在倒放或定格前转写原声')
   const model = join(models, 'whisper', 'ggml-base.bin')
   const file = await lstat(model).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null

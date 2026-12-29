@@ -261,6 +261,57 @@ it('keeps a verified export over a restart, but not across a different take of e
   expect(await acceptance()).toMatchObject({ delivered: true })
 })
 
+it('accepts a film made entirely of overlays until its visible take changes at the same length', async () => {
+  const [first, second] = cut.clips
+  const layer = { ...first!, source: first!.source!, start: 0, frames: 12, lane: 1 }
+  cut.clips = []
+  cut.overlays = [layer]
+  await save(cut)
+  installedEncoder()
+  await call('export_film', { format: 'webm', captions: 'none' })
+  await call('wait_for_run', { runs: ['j1'] })
+  expect(await acceptance()).toMatchObject({ delivered: true, shots: 1, ready: 1, seconds: 1 })
+  await save({
+    ...cut,
+    name: '新片名',
+    overlays: [
+      { ...layer, name: '新层名' },
+      { ...layer, id: 'unused', excluded: true },
+    ],
+  })
+  expect((await acceptance()).delivered).toBe(true)
+  await save({ ...cut, overlays: [{ ...layer, source: second!.source! }] })
+  expect(await acceptance()).toMatchObject({ delivered: false, seconds: 1, reason: expect.stringContaining('不一致') })
+})
+
+it.each<[string, (cut: Cut) => void]>([
+  ['grade', (cut) => (cut.clips[0]!.grade = { exposure: 1, temperature: 0, contrast: 1, saturation: 1 })],
+  ['playback direction', (cut) => (cut.clips[0]!.retime = { reverse: true })],
+  ['adjustment', (cut) => (cut.adjustments = [{ id: 'flip', name: '翻转', start: 0, frames: 6, effects: [{ type: 'flipX' }] }])],
+  ['subtitle style', (cut) => (cut.captions[0]!.style = { color: '#00FF00' })],
+  ['default lettering', (cut) => (cut.captionStyle = { font: 'mono' })],
+  ['mix automation', (cut) => (cut.sounds[0]!.keyframes = [{ frame: 0, volume: 0.4 }])],
+  ['ducking', (cut) => (cut.sounds[0]!.master!.duck![0]!.volume = 0.2)],
+])('withdraws an otherwise identical export after a change to %s', async (_, edit) => {
+  const asset = await kernel.importMedia(
+    (async function* () {
+      yield Buffer.from('0000001066747970', 'hex')
+    })(),
+  )
+  const source = { asset, kind: 'video' as const, name: '海边', duration: 1 }
+  cut.clips[0]!.source = source
+  const master = { gain: 1, denoise: false, enhance: false, duck: [{ frame: 0, volume: 0.6 }] }
+  cut.sounds = [{ id: 'bed', source, track: 'music', start: 0, inFrame: 0, frames: 12, volume: 1, fadeIn: 0, fadeOut: 0, master }]
+  await save(cut)
+  installedEncoder()
+  await call('export_film', { format: 'webm', captions: 'burn' })
+  await call('wait_for_run', { runs: ['j1'] })
+  expect((await acceptance()).delivered).toBe(true)
+  edit(cut)
+  await save(cut)
+  expect(await acceptance()).toMatchObject({ delivered: false, seconds: 1, reason: expect.stringContaining('不一致') })
+})
+
 async function exportVoice(lines: Cut['captions'], captions: 'srt' | 'embedded') {
   const asset = await kernel.importMedia(
     (async function* () {

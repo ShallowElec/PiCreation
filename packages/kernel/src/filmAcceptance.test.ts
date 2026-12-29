@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { briefOf, CreationTask } from './creationTask'
 import { assessFilm } from './filmAcceptance'
 import { filmTools } from './fixtures/filmTools'
-import { emptyEpisode, filmEdit, readFilm, type Episode } from './shared/film'
+import { emptyEpisode, filmEdit, filmId, readFilm, type Episode } from './shared/film'
 import { KernelError } from './shared/rpc'
 import { emptyCut, type StoredCut } from './shared/timeline'
 import { registerGeneral } from './tools/general'
@@ -130,6 +130,37 @@ it('checks the requested episode and cut, counting only picture and captions tha
   expect(await assessFilm(session, {})).toMatchObject({ shots: 0, ready: 0, script: false, delivered: false })
   expect(await assessFilm(session, { ...goal, cut: 'lost' })).toMatchObject({ delivered: false, reason: expect.stringContaining('剪辑') })
   expect(await assessFilm(session, { episode: 'lost' })).toMatchObject({ delivered: false, reason: expect.stringContaining('剧集') })
+})
+
+it('accepts a saved proof from before picture layers for an unchanged basic film', async () => {
+  const { session, goal, cut, asset } = await setup()
+  const file = join(session.project.dir, 'archive.webm')
+  await writeFile(file, Buffer.from('1a45dfa3', 'hex'))
+  const still = { kind: 'image', asset, name: '灯塔' }
+  const params = {
+    created: 1,
+    cutId: cut.id,
+    name: cut.name,
+    video: { kind: 'video', asset: await session.project.putFile(file), name: cut.name, width: 1920, height: 1080, duration: 2 },
+    stills: [still, still, still],
+    frames: 48,
+    fps: 24,
+    audio: false,
+    black: [],
+  }
+  const id = 'archive'
+  const args = { put: [{ id: filmId('export', goal.episode, id), params }], remove: [] }
+  expect(session.bus.execute({ command: 'film.save', args, actor: 'system' })).toMatchObject({ ok: true })
+  session.activity!.add({
+    id,
+    at: 1,
+    kind: 'run',
+    actor: 'agent:builtin',
+    title: '已导出',
+    outcome: 'done',
+    filmProof: 'cc:1615dc22d26f3aa22658bf903c6f2859ba5484be04f0a763c04d815c5acb8c05',
+  })
+  expect(await assessFilm(session, { ...goal, captions: true })).toMatchObject({ delivered: true, shots: 1, captions: 1 })
 })
 
 it('counts a repeated subtitle on either side of a voice as a separate cue', async () => {

@@ -25,11 +25,12 @@ import type { Session } from '../session'
 import { aiLabel, APP } from '../shared/aiLabel'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
+import { exportMedia } from '../shared/filmExport'
 import { followCut } from '../shared/followCut'
 import type { Offering } from '../shared/image'
 import { DISK_FULL, isFull, messageOf } from '../shared/reason'
 import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
-import { audible, laidOut, pictureLength, playedCut, type Cut, type FilmSource } from '../shared/timeline'
+import { laidOut, pictureLength, playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
@@ -95,12 +96,10 @@ export const checkFilmMedia = (s: Session, cut: Cut, captions: Output['captions'
  * film is made of and how, so the same film exported again is the same file, which the project holds once.
  */
 async function filmLabel(s: Session, cut: Cut, { format, captions, mark }: Choice): Promise<string | undefined> {
-  const { clips, sounds } = playedCut(cut)
-  const used = [...clips, ...sounds.filter((sound) => audible(cut, sound.track))]
-  const made = await s.labelOf(
-    used.flatMap(({ source }) => source?.asset ?? []),
-    { film: true },
-  )
+  const { pictures, sounds } = exportMedia(playedCut(cut), undefined)
+  const assets = pictures.flatMap(({ source }) => source?.asset ?? [])
+  for (const sound of sounds) assets.push(sound.source.asset)
+  const made = await s.labelOf(assets, { film: true })
   if (made === undefined) return undefined
   const id = createHash('sha256').update(JSON.stringify([cut, format, captions, mark]))
   return aiLabel(APP, id.digest('hex').slice(0, 32))
