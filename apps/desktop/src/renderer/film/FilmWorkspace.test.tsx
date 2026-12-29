@@ -2,8 +2,8 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { activeCut, emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import { storedCut } from '@picreation/kernel/shared/followCut'
-import { emptyCut } from '@picreation/kernel/shared/timeline'
-import type { ReactNode } from 'react'
+import { emptyCut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import { act, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
@@ -12,10 +12,13 @@ import { goTo } from '../pages'
 import { openPanel } from '../panels'
 import { Store } from '../store'
 import { toast } from '../toast'
+import { saveAll } from '../unsaved'
 import { makePicture } from './assemble'
 import { ExportRecord } from './ExportDialog'
 import { followExports } from './exports'
 import { FilmWorkspace } from './FilmWorkspace'
+import { timelineFitScale } from './Timeline'
+import { LABEL } from './TimelineMarks'
 
 /** Presses a key as the window's listeners hear it: those that capture it first. */
 const press = vi.hoisted(() => {
@@ -426,6 +429,51 @@ function followingPage(saving?: Promise<void>) {
   return { store, shown, shot, says, execute, clips }
 }
 
+async function dropPage() {
+  const { shown, store, execute } = followingPage()
+  const audio = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 1 }
+  const materials = [picture, audio].map((source) => ({ id: source.kind, source, tags: [], collection: '', origin: '', created: 1 }))
+  await shown.settle(() => store.set({ doc: documentOf({ ...readFilm(store.state.doc.nodes).film, materials }) }))
+  const cut = () => activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!)
+  const drag = (source: FilmSource) => ({
+    clientX: LABEL + 24 * timelineFitScale(216, 960),
+    dataTransfer: { types: ['application/x-picreation-media'], getData: () => JSON.stringify(source) },
+  })
+  return { shown, store, execute, cut, drag, audio }
+}
+
+it('drops a picture once on the chosen overlay at the pointer without appending to the main track', async () => {
+  const { shown, store, execute, cut, drag } = await dropPage()
+  await shown.click('添加画面叠加轨')
+  await shown.fire('dragover', 'V2 叠加 轨道', drag(picture))
+  expect(shown.text()).not.toContain('追加到末尾')
+  await shown.fire('drop', 'V2 叠加 轨道', drag(picture))
+  await act(() => saveAll())
+  expect(cut().overlays).toMatchObject([{ source: picture, start: 24, lane: 1, volume: 0 }])
+  expect(cut().clips.map((clip) => clip.shotId)).toEqual(['s1', 's2', 's3'])
+  expect(store.state.focusClip).toBe(cut().overlays![0]!.id)
+  expect(execute).toHaveBeenCalledOnce()
+})
+
+it('puts sound on the dropped audio lane rather than at the playhead on a free track', async () => {
+  const { shown, cut, drag, audio } = await dropPage()
+  await shown.click('显示其他音轨')
+  await shown.click('添加A4 配乐 音轨')
+  await shown.fire('drop', 'A4.1 配乐 轨道', drag(audio))
+  await act(() => saveAll())
+  expect(cut().sounds).toMatchObject([{ source: audio, start: 24, track: 'music', lane: 1 }])
+})
+
+it('does not append a picture rejected by the target lane or missing from the project', async () => {
+  const { shown, execute, drag } = await dropPage()
+  await shown.fire('drop', 'T1 字幕 轨道', drag(picture))
+  await shown.click('添加画面叠加轨')
+  await shown.fire('drop', 'V2 叠加 轨道', drag(record.video))
+  await act(() => saveAll())
+  expect(toast).toHaveBeenCalledWith('请先将素材加入当前项目')
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it.each([
   ['stays on the cut', true],
   ['leaves and returns to the same cut', false],
@@ -496,30 +544,43 @@ async function editedPage(change: object, inserted = 0, sounds = 0, captions = 0
 const protectedShot = { name: picture.name, source: picture, inFrame: 0, protected: true }
 
 it.each([
-  ['适配', 'contain'],
-  ['缩放', '150'],
+  ['适配', 'select', 'contain', { fit: 'contain' }],
+  ['缩放', 'input', '150', { zoom: 1.5 }],
+] as const)('disables %s until the editor lifts protection', async (field, tag, value, expected) => {
+  const { shown, store } = await editedPage(protectedShot)
+  await shown.click('灯塔，72 帧')
+  const control = () => shown.tagged(tag).find((item) => item['aria-label'] === field)
+  expect(control()).toMatchObject({ disabled: '' })
+  await shown.click('解除保护')
+  expect(control()).not.toHaveProperty('disabled')
+  if (tag === 'input') await shown.type(field, value)
+  else await shown.fire('change', field, {}, { value })
+  await act(() => saveAll())
+  expect(activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!).clips[0]).toMatchObject(expected)
+})
+
+it.each([
   ['分辨率', '1280x720'],
   ['帧率', '48'],
-] as const)('refuses changes to %s over a protected picture without interrupting playback', async (field, value) => {
+] as const)('refuses a change to %s reaching a protected cut without interrupting playback', async (field, value) => {
   const { shown, execute } = await editedPage(protectedShot)
   execute.mockClear()
   await shown.click('灯塔，72 帧')
-  if (field === '分辨率' || field === '帧率') await shown.click('剪辑设置')
+  await shown.click('剪辑设置')
+  expect(shown.tagged('select').find((item) => item['aria-label'] === field)).toMatchObject({ disabled: '' })
   for (const key of ['ArrowRight', ' ']) await shown.settle(() => press(key))
-  if (field === '缩放') await shown.type(field, value)
-  else await shown.fire('change', field, {}, { value })
+  await shown.fire('change', field, {}, { value })
   expect(toast).toHaveBeenCalledWith('镜头「灯塔」已保护，请先解除保护')
   expect(execute).not.toHaveBeenCalled()
   expect(shown.said()).toContain('暂停')
-  expect(shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow']).toBe(1)
+  expect(shown.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']).toBe(1)
 })
 
 it('keeps the selected picture when protection refuses a split', async () => {
   const { shown, store, execute } = await editedPage(protectedShot)
   await shown.click('灯塔，72 帧')
-  await shown.settle(() => press('ArrowRight'))
-  await shown.click('分割')
-  expect(toast).toHaveBeenCalledOnce()
+  for (const key of ['ArrowRight', 'c']) await shown.settle(() => press(key))
+  expect(toast).toHaveBeenCalledWith('镜头「灯塔」已保护，请先解除保护')
   expect(store.state.focusClip).toBe('s1')
   expect(execute).toHaveBeenCalledOnce()
 })
@@ -566,46 +627,37 @@ it.each<[string, ...Parameters<typeof editedPage>]>([
   expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, now, 2])
 })
 
-const overlay = { ...makePicture(24, picture), source: picture, start: 0, lane: 1 }
-it.each([
-  ['叠加画面', { overlays: [overlay] }],
-  ['调整图层', { adjustments: [{ id: 'grade', name: '暮色', start: 0, frames: 24, effects: [] }] }],
-  ['章节', { chapters: [{ id: 'opening', name: '序幕', kind: 'chapter', start: 0, frames: 72 }] }],
-  [
-    '模板关联',
-    { templateLinks: [{ id: 'title', source: 'template', sourceCut: 'cut', part: 'titles', items: [], stamp: 'a'.repeat(43) }] },
-  ],
-  ['受保护的镜头', { overlays: [{ ...overlay, protected: true }] }],
-] as const)('blocks a return to the storyboard that cannot account for %s', async (reason, fields) => {
-  const { store, shown, follow, execute } = await editedPage({})
-  const { doc } = store.state
-  const cut = doc.nodes['cut/episode/cut-1']!
-  const changed = { ...cut, params: { ...cut.params, ...fields } }
-  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: changed } } }))
-  await follow()
-  const action = shown.tagged('button')[shown.said().indexOf('重新跟随分镜')]
-  expect(action?.['aria-disabled']).toBe('true')
-  expect(action?.['aria-description']).toContain(reason)
-  expect(execute).toHaveBeenCalledOnce()
+it('keeps an adjustment layer as the only edit until returning to the storyboard is confirmed', async () => {
+  const { shown, store } = followingPage()
+  const layers = () => activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!).adjustments
+  await shown.click('调整图层')
+  await shown.click('在此片段添加调整图层')
+  await act(() => saveAll())
+  await shown.click('更多')
+  await shown.click('重新跟随分镜')
+  expect(shown.text()).toContain('重新跟随分镜，同时删除 1 个调整图层？')
+  await shown.click('取消')
+  expect(layers()).toMatchObject([{ start: 0, frames: 72 }])
+  await shown.click('更多')
+  await shown.click('重新跟随分镜')
+  await shown.click('重新跟随分镜')
+  expect(layers()).toBeUndefined()
+  expect(shown.text()).toContain('跟随分镜')
 })
 
-it('withdraws an open confirmation when a shot becomes protected and does not revive it on unlocking', async () => {
-  const { store, shown, follow, execute } = await editedPage({ source: picture, inFrame: 0 })
+it('withdraws a pending return to the storyboard if a shot is protected before confirmation', async () => {
+  const { shown, follow, clips, store } = await editedPage({ source: picture, inFrame: 0 })
   await follow()
   expect(shown.said()).toContain('重新跟随分镜')
-  const { doc } = store.state
-  const cut = doc.nodes['cut/episode/cut-1']!
-  const [first, ...rest] = activeCut(readFilm(doc.nodes).film.episodes[0]!).clips
-  const params = { ...cut.params, clips: [{ ...first, protected: true }, ...rest] }
-  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: { ...cut, params } } } }))
+  await shown.click('保护镜头')
   expect(shown.said()).not.toContain('重新跟随分镜')
   await follow()
   const action = shown.tagged('button')[shown.said().indexOf('重新跟随分镜')]
   expect(action?.['aria-disabled']).toBe('true')
-  await shown.click('更多')
-  await shown.settle(() => store.set({ doc }))
-  expect(shown.said()).not.toContain('重新跟随分镜')
-  expect(execute).toHaveBeenCalledOnce()
+  expect(clips()).toEqual(['s1，72 帧', 's2，72 帧', 's3，72 帧'])
+  // Pinning also writes the shot's name. Flush that debounced edit while this page still owns its save handler.
+  await act(() => saveAll())
+  expect(readFilm(store.state.doc.nodes).film.episodes[0]!.cuts[0]!.clips[0]?.protected).toBe(true)
 })
 
 it('asks nothing before 重新跟随分镜 where the cut is as the storyboard has it', async () => {

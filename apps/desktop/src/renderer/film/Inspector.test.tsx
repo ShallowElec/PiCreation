@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { editCut } from '@picreation/kernel/shared/editCut'
+import { storedCut } from '@picreation/kernel/shared/followCut'
+import { identity, motionAt, textStyle } from '@picreation/kernel/shared/motion'
 import { inPointAfter, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { mount } from '../fakeDom'
 import { Inspector } from './Inspector'
@@ -93,6 +95,40 @@ it('puts another version of its shot in the selected clip', async () => {
   expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'replaceTake', clip: 'picture', source: other })
   await page.fire('change', '版本', {}, { value: 'follow' })
   expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'followShot', clip: 'picture', source: versions[0]!.source })
+})
+
+it('protects the playing take and leaves that take pinned but editable after unlocking', async () => {
+  const playing = { ...cut.clips[0]!, inFrame: 3 }
+  const versions = [{ source: playing.source!, inUse: true }]
+  const { page, props, set } = render({ cut: { ...cut, clips: [{ ...playing, follows: true }] }, versions })
+  await page.click('保护镜头')
+  const pinned = vi.mocked(props.onChange).mock.lastCall![0]
+  expect(pinned.clips).toEqual([{ ...playing, protected: true }])
+  expect(storedCut(pinned).clips[0]).toMatchObject({ protected: true, source: playing.source, inFrame: 3 })
+  page.show(<Inspector {...props} cut={pinned} />)
+  expect(page.tagged('select').find((field) => field['aria-label'] === '版本')).toMatchObject({ disabled: '' })
+  await set('曝光', '1')
+  await page.click('添加旋转关键帧')
+  await page.click('删除')
+  expect(props.onChange).toHaveBeenCalledTimes(1)
+  expect(props.onEdit).not.toHaveBeenCalled()
+  await page.click('解除保护')
+  const unlocked = vi.mocked(props.onChange).mock.lastCall![0]
+  expect(unlocked.clips).toEqual([playing])
+  page.show(<Inspector {...props} cut={unlocked} />)
+  await set('时长', '12')
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'rippleTrim', clip: playing.id, frames: 12 })
+})
+
+it('cannot pin an empty shot or remove protection in read-only mode or on a locked track', async () => {
+  const protectedCut: Cut = { ...cut, clips: [{ ...cut.clips[0]!, protected: true }] }
+  const { page, props } = render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, follows: true, source: undefined }] } })
+  await page.click('保护镜头')
+  page.show(<Inspector {...props} cut={protectedCut} readOnly />)
+  await page.click('解除保护')
+  page.show(<Inspector {...props} cut={{ ...protectedCut, locked: ['picture'] }} />)
+  await page.click('解除保护')
+  expect(props.onChange).not.toHaveBeenCalled()
 })
 
 it('says by how much a version is too short for its clip, and cuts the clip to it', async () => {
@@ -208,6 +244,412 @@ it('offers no part of its file and no speed for a still', () => {
   const inputs = render().page.tagged('input')
   const disabled = (label: string) => inputs.find((input) => input['aria-label'] === label)?.disabled
   expect(['源入', '源出', '速度', '时长'].map(disabled)).toEqual(['', '', '', undefined])
+})
+
+const layer = {
+  id: 'layer',
+  name: '浪花',
+  source: cut.clips[0]!.source!,
+  start: 30,
+  lane: 2,
+  inFrame: 0,
+  frames: 24,
+  speed: 1,
+  fit: 'cover',
+  transition: 'cut',
+  transitionFrames: 0,
+  volume: 0,
+} as const
+
+it('edits only the selected overlay’s time, lane or composition without changing the main sequence', async () => {
+  const original = { ...cut, overlays: [layer, { ...layer, id: 'above', lane: 3 }] }
+  const { page, props, set } = render({ cut: original, selected: 'layer', frame: 36 })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0]
+  expect(page.valueOf('时间线入')).toBe('30')
+  await set('时间线入', '9')
+  expect(next().overlays![0]).toEqual({ ...layer, start: 9 })
+  await set('叠加轨', '5')
+  expect(next().overlays).toEqual([original.overlays[1], { ...layer, lane: 5 }])
+  await set('水平位置', '-22')
+  expect(next().overlays![0]).toEqual({ ...layer, transform: { ...identity, x: -0.22 } })
+  expect(next().clips).toEqual(cut.clips)
+  await page.fire('change', '转场', {}, { value: 'push' })
+  expect(next().overlays![0]).toMatchObject({ transition: 'push', transitionFrames: 12 })
+})
+
+it('edits an overlay’s grade in stops and percentages and resets it without touching the main picture', async () => {
+  const original = { ...cut, overlays: [layer] }
+  const { page, props, set } = render({ cut: original, selected: layer.id })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0]
+  await set('曝光', '2.1')
+  expect(page.text()).toContain('曝光范围')
+  expect(props.onChange).not.toHaveBeenCalled()
+  for (const [label, value] of [
+    ['曝光', '-0.5'],
+    ['冷暖', '-35'],
+    ['对比度', '125'],
+    ['饱和度', '0'],
+  ] as const) {
+    await set(label, value)
+    page.show(<Inspector {...props} cut={next()} />)
+  }
+  expect(next().overlays![0]!.grade).toEqual({ exposure: -0.5, temperature: -0.35, contrast: 1.25, saturation: 0 })
+  await page.click('重置调色')
+  expect(next()).toEqual(original)
+})
+
+describe('the effect inspector', () => {
+  const video = taken(48, 8)
+  const source = video.clips[0]!.source!
+  const overlay = { ...layer, source }
+  const editing = (initial: Cut, over: Partial<ComponentProps<typeof Inspector>> = {}) => {
+    const { props, page, set } = render({ cut: initial, ...over })
+    const next = () => vi.mocked(props.onChange).mock.lastCall![0]
+    const show = (frame = props.frame) => page.show(<Inspector {...props} frame={frame} cut={next()} />)
+    const choose = async (name: string, value: string) => {
+      await page.fire('change', name, {}, { value })
+      show()
+    }
+    return { page, props, next, show, set, choose }
+  }
+
+  it('keeps the mask and tracking target with the effect when the stack is reordered', async () => {
+    const onTrackMask = vi.fn()
+    const { page, next, show, choose } = editing({ ...cut, overlays: [overlay] }, { selected: overlay.id, onTrackMask, frame: 35 })
+    await page.click('效果与遮罩')
+    await choose('混合模式', 'screen')
+    await choose('添加效果', 'flipX')
+    await choose('添加效果', 'blur')
+    await choose('遮罩形状', 'rectangle')
+    await page.click('上移效果 2 · 模糊')
+    show()
+    await page.click('从首帧跟踪遮罩')
+    expect(onTrackMask).toHaveBeenCalledExactlyOnceWith(overlay.id, 0)
+    await page.click('停用效果 1 · 模糊')
+    show()
+    await page.click('删除效果 2 · 水平翻转')
+    expect(next().overlays![0]).toMatchObject({
+      blend: 'screen',
+      effects: [{ type: 'blur', disabled: true, mask: { shape: 'rectangle' } }],
+    })
+    expect(next().clips).toEqual(cut.clips)
+  })
+
+  it('edits vertices inside the moving box and records centres in overlay-local frames', async () => {
+    const onSeek = vi.fn()
+    const { page, next, show, set, choose } = editing({ ...cut, overlays: [overlay] }, { selected: overlay.id, frame: 34, onSeek })
+    await page.click('效果与遮罩')
+    await choose('添加效果', 'mask')
+    await choose('遮罩形状', 'polygon')
+    await page.click('插入顶点')
+    show()
+    await set('顶点 X', '90')
+    show()
+    await page.click('添加遮罩关键帧')
+    show(42)
+    await set('中心 X', '30')
+    expect(next().overlays![0]!.effects![0]!.mask).toMatchObject({
+      shape: 'polygon',
+      keys: [
+        { frame: 4, x: 0.5, y: 0.5 },
+        { frame: 12, x: 0.3, y: 0.5 },
+      ],
+    })
+    expect(next().overlays![0]!.effects![0]!.mask!.points![1]).toEqual({ x: 0.9, y: 0.25 })
+    show(38)
+    expect(page.valueOf('中心 X')).toBe('40')
+    await page.click('下一个遮罩关键帧')
+    expect(onSeek).toHaveBeenCalledWith(42)
+  })
+
+  it('commits a polygon drag only on release and supports keyboard fine adjustment', async () => {
+    const mask = {
+      shape: 'polygon' as const,
+      x: 0.5,
+      y: 0.5,
+      width: 0.5,
+      height: 0.5,
+      points: [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 0.5, y: 1 },
+      ],
+    }
+    const { page, props, next, show } = editing({ ...cut, clips: [{ ...cut.clips[0]!, effects: [{ type: 'mask', mask }] }] })
+    await page.click('效果与遮罩')
+    await page.click('编辑效果 1 · 遮罩裁切')
+    await page.fire(
+      'pointerenter',
+      'film-mask-shape',
+      {},
+      { getBoundingClientRect: () => ({ left: 40, top: 20, width: 200, height: 100 }) },
+    )
+    await page.fire('pointerdown', '顶点 1', { pointerId: 1, button: 0 })
+    await page.fire('pointermove', '顶点 1', { pointerId: 1, clientX: 100, clientY: 35 })
+    expect(props.onChange).not.toHaveBeenCalled()
+    await page.fire('pointerup', '顶点 1', { pointerId: 1 })
+    expect(next().clips[0]!.effects![0]!.mask!.points![0]).toEqual({ x: 0.3, y: 0.15 })
+    show()
+    await page.fire('keydown', '顶点 1', { key: 'ArrowDown' })
+    expect(next().clips[0]!.effects![0]!.mask!.points![0]).toEqual({ x: 0.3, y: 0.16 })
+  })
+
+  it('creates a marked adjustment above the pictures without offering transparent cutouts', async () => {
+    const { page, next, show, choose, set } = editing(cut, { range: { start: 7, end: 31 } })
+    await page.click('调整图层')
+    await page.click('在选区添加调整图层')
+    show()
+    expect(page.tagged('option').some((option) => ['mask', 'key'].includes(option.value!))).toBe(false)
+    await choose('添加效果', 'tones')
+    await set('阴影', '35')
+    expect(next().adjustments).toMatchObject([{ start: 7, frames: 24, effects: [{ type: 'tones', shadows: 0.35 }] }])
+    expect(next().clips).toEqual(cut.clips)
+    show()
+    await page.click('删除调整图层')
+    expect(next().adjustments ?? []).toEqual([])
+  })
+
+  it('copies just the chosen properties to editable pictures in a mixed selection', async () => {
+    const effect = { type: 'lut' as const, amount: 0.7, look: 'amber' as const }
+    const picture = { ...cut.clips[0]!, effects: [effect], transform: { ...identity, x: 0.1 } }
+    const other = { ...cut.clips[0]!, id: 'other' }
+    const pinned = { ...other, id: 'pinned', protected: true as const }
+    const { page, next } = editing(
+      { ...cut, clips: [picture, other, pinned], overlays: [layer] },
+      {
+        selectedIds: ['picture', 'other', 'pinned', 'voice', layer.id],
+      },
+    )
+    await page.click('复制属性')
+    await page.click('应用到 2 个画面')
+    expect(next().clips).toEqual([picture, { ...other, effects: [effect] }, pinned])
+    expect(next().overlays).toEqual([{ ...layer, effects: [effect] }])
+    expect(next().sounds).toEqual(cut.sounds)
+  })
+
+  it('saves the stack in this cut and reapplies it after the clip has changed', async () => {
+    const { page, next, show, choose } = editing(cut)
+    await page.click('效果与遮罩')
+    await choose('添加效果', 'key')
+    await page.type('抠像色', '#2130ff')
+    show()
+    await page.click('效果预设')
+    await page.type('预设名称', '蓝幕')
+    await page.click('保存预设')
+    show()
+    await page.click('删除效果 1 · 色度抠像')
+    show()
+    await page.click('替换当前效果')
+    expect(next().clips[0]!.effects).toMatchObject([{ type: 'key', color: '#2130ff' }])
+    expect(next().effectPresets).toMatchObject([{ name: '蓝幕', effects: next().clips[0]!.effects }])
+  })
+
+  it('does not start tracking or write disabled effects on a protected picture', async () => {
+    const onTrackMask = vi.fn()
+    const { page, props } = editing(
+      {
+        ...video,
+        clips: [
+          {
+            ...video.clips[0]!,
+            protected: true,
+            effects: [{ type: 'mask', mask: { shape: 'ellipse', x: 0.5, y: 0.5, width: 0.4, height: 0.5 } }],
+          },
+        ],
+      },
+      { onTrackMask },
+    )
+    await page.click('效果与遮罩')
+    await page.click('编辑效果 1 · 遮罩裁切')
+    await page.click('从首帧跟踪遮罩')
+    await page.click('反转遮罩')
+    await page.click('倒放')
+    expect(onTrackMask).not.toHaveBeenCalled()
+    expect(props.onChange).not.toHaveBeenCalled()
+  })
+
+  it('edits a reversed ramp in clip time, retaining the pitch choice and the layer’s place', async () => {
+    const { page, set, next, show } = editing({ ...cut, overlays: [overlay] }, { selected: overlay.id, frame: 42 })
+    await page.click('保持音调')
+    show()
+    await page.click('倒放')
+    show()
+    await page.click('曲线变速')
+    await page.click('添加变速点')
+    show()
+    await set('变速点速度', '2')
+    expect(next().overlays![0]).toMatchObject({
+      start: 30,
+      frames: 24,
+      retime: {
+        preservePitch: false,
+        reverse: true,
+        curve: [
+          { frame: 0, speed: 1 },
+          { frame: 12, speed: 2 },
+        ],
+      },
+    })
+    show()
+    expect(page.valueOf('源出')).toBe('42')
+    await page.click('还原恒速')
+    expect(next().overlays![0]!.retime).toEqual({ preservePitch: false, reverse: true })
+  })
+
+  it('holds a single source frame and slips it without shortening the clip', async () => {
+    const { page, props, next, show, set } = editing(video)
+    await page.click('定格')
+    expect(next().clips[0]!.retime).toEqual({ freeze: true })
+    show()
+    expect(page.valueOf('源出')).toBe('1')
+    await set('源入', '14')
+    expect(props.onEdit).toHaveBeenCalledWith({ type: 'slip', clip: 'picture', frames: 14 })
+  })
+
+  it('uses the original local time of a sound clipped before the cut and does not offer audio freeze', async () => {
+    const { page, next } = editing(
+      { ...cut, sounds: [{ ...cut.sounds[0]!, start: ['picture', -8, 'cut'] }] },
+      { selected: 'voice', frame: 4 },
+    )
+    await page.click('曲线变速')
+    await page.click('添加变速点')
+    expect(next().sounds[0]!.retime?.curve).toEqual([
+      { frame: 0, speed: 1 },
+      { frame: 12, speed: 1 },
+    ])
+    expect(page.said()).not.toContain('定格')
+  })
+})
+
+it('adjusts speech processing on a video without changing the manual mix', async () => {
+  const video = taken(48, 2)
+  const clip = { ...video.clips[0]!, volume: 0.75, keyframes: [{ frame: 6, volume: 0.2 }] }
+  const master = { enhance: true, denoise: true, gain: 1.4 }
+  const { props, page, set } = render({ cut: { ...video, clips: [{ ...clip, master }] } })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0].clips[0]
+  await set('增益', '1.25')
+  expect(next()).toEqual({ ...clip, master: { ...master, gain: 1.25 } })
+  await page.click('降噪')
+  expect(next()).toEqual({ ...clip, master: { ...master, denoise: false } })
+  await page.click('人声增强')
+  expect(next()).toEqual({ ...clip, master: { ...master, enhance: false } })
+  await page.click('关闭智能混音')
+  expect(next()).toEqual(clip)
+})
+
+it('can remove just dialogue ducking or all processing and keep the music fader automation', async () => {
+  const sound = { ...cut.sounds[0]!, track: 'music' as const, keyframes: [{ frame: 5, volume: 0.75 }] }
+  const mix = { gain: 0.85, denoise: false, enhance: false }
+  const master = { ...mix, duck: [{ frame: 5, volume: 0.5 }] }
+  const { props, page } = render({ cut: { ...cut, sounds: [{ ...sound, master }] }, selected: sound.id })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0].sounds[0]
+  await page.click('关闭对白避让')
+  expect(next()).toEqual({ ...sound, master: mix })
+  await page.click('关闭智能混音')
+  expect(next()).toEqual(sound)
+})
+
+it('sets the outgoing easing of a shared picture and volume key and deletes only the selected channels', async () => {
+  const keys = [
+    { frame: 0, x: 0, volume: 0 },
+    { frame: 12, x: 1, volume: 1 },
+  ]
+  const { page, props } = render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, keyframes: keys }] }, frame: 0 })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0]
+  await page.fire('change', '关键帧缓动', {}, { value: 'in' })
+  const sample = motionAt(next().clips[0]!, 6)
+  expect(sample.x).toBeLessThan(0.5)
+  expect(sample.volume).toBe(sample.x)
+  page.show(<Inspector {...props} cut={next()} />)
+  await page.click('删除画面关键帧')
+  expect(next().clips[0]!.keyframes).toEqual([{ frame: 0, volume: 0, ease: 'in' }, keys[1]])
+  page.show(<Inspector {...props} cut={next()} />)
+  await page.click('删除音量关键帧')
+  expect(next().clips[0]!.keyframes).toEqual([keys[1]])
+})
+
+it('edits volume easing at a sound’s local key and never creates a key between points', async () => {
+  const keyframes = [
+    { frame: 5, volume: 1 },
+    { frame: 17, volume: 0 },
+  ]
+  const { page, props } = render({ cut: { ...cut, sounds: [{ ...cut.sounds[0]!, keyframes }] }, selected: 'voice', frame: 15 })
+  await page.fire('change', '关键帧缓动', {}, { value: 'out' })
+  const changed = vi.mocked(props.onChange).mock.lastCall![0]
+  expect(motionAt(changed.sounds[0]!, 11).volume).toBeLessThan(0.5)
+  page.show(<Inspector {...props} frame={16} cut={changed} />)
+  expect(page.tagged('select').some((field) => field['aria-label'] === '关键帧缓动')).toBe(false)
+})
+
+it('seeks overlay keys in cut time, samples each channel and removes only the intended channel', async () => {
+  const keys = [
+    { frame: 0, scale: 1 },
+    { frame: 6, volume: 0.2, rotation: 90 },
+    { frame: 12, scale: 2 },
+  ]
+  const take = { ...cut, overlays: [{ ...layer, keyframes: keys }] }
+  const onSeek = vi.fn()
+  const { page, props, set } = render({ cut: take, selected: 'layer', frame: 36, onSeek })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0].overlays![0]!.keyframes
+  expect(page.valueOf('画面缩放')).toBe('150')
+  await page.click('上一个关键帧')
+  await page.click('下一个关键帧')
+  expect(onSeek.mock.calls).toEqual([[30], [42]])
+  await set('画面缩放', '175')
+  expect(next()).toEqual([keys[0], { ...keys[1], scale: 1.75 }, keys[2]])
+  await page.click('删除旋转关键帧')
+  expect(next()).toEqual([keys[0], { frame: 6, volume: 0.2 }, keys[2]])
+  await page.click('添加不透明度关键帧')
+  expect(next()).toEqual([keys[0], { ...keys[1], opacity: 1 }, keys[2]])
+})
+
+it('writes a linked sound’s gain relative to its untrimmed start, not the visible start', async () => {
+  const sound = {
+    ...cut.sounds[0]!,
+    keyframes: [
+      { frame: 0, volume: 0 },
+      { frame: 20, volume: 2 },
+    ],
+  }
+  const onSeek = vi.fn()
+  const { page, props, set } = render({
+    cut: { ...cut, sounds: [{ ...sound, start: ['picture', -8, 'cut'] }] },
+    selected: 'voice',
+    frame: 2,
+    onSeek,
+  })
+  expect(page.valueOf('音量')).toBe('1')
+  await page.click('下一个关键帧')
+  expect(onSeek).toHaveBeenCalledWith(12)
+  await set('音量', '0.6')
+  expect(vi.mocked(props.onChange).mock.lastCall![0].sounds[0]).toMatchObject({
+    start: ['picture', -8, 'cut'],
+    keyframes: [
+      { frame: 0, volume: 0 },
+      { frame: 10, volume: 0.6 },
+      { frame: 20, volume: 2 },
+    ],
+  })
+})
+
+it('keeps gain and opacity editable independently of an automatic camera move', async () => {
+  const keyframes = [{ frame: 7, opacity: 0.6, volume: 0.4, x: 1 }]
+  const { props, page } = render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, keyframes }] } })
+  await page.click('缓慢推进')
+  const clip = vi.mocked(props.onChange).mock.lastCall![0].clips[0]!
+  expect(motionAt(clip, 47).scale).toBeGreaterThan(motionAt(clip, 0).scale)
+  expect(motionAt(clip, 7)).toMatchObject({ opacity: 0.6, volume: 0.4 })
+  await page.click('静止')
+  expect(vi.mocked(props.onChange).mock.lastCall![0].clips[0]!.keyframes).toEqual([{ frame: 7, opacity: 0.6, volume: 0.4 }])
+})
+
+it('does not write a key outside the selection or on a locked track', async () => {
+  const { props, page } = render({ frame: 52 })
+  await page.click('添加旋转关键帧')
+  page.show(<Inspector {...props} frame={20} cut={{ ...cut, locked: ['picture'] }} />)
+  await page.click('添加旋转关键帧')
+  await page.click('缓慢推进')
+  expect(props.onChange).not.toHaveBeenCalled()
 })
 
 it('changes crop magnification only on the selected clip', async () => {
@@ -526,6 +968,12 @@ describe('a transition', () => {
     ['dissolve', 4, 48, 4],
     ['fade', 48, 48, 12],
     ['fade', 10, 48, 5],
+    ['push', 48, 48, 12],
+    ['pull', 48, 48, 12],
+    ['wipe', 48, 48, 12],
+    ['zoom', 48, 48, 12],
+    ['blur', 48, 48, 12],
+    ['flash', 48, 48, 12],
   ])('%s from %i to %i frames begins %i frames long', async (transition, before, frames, transitionFrames) => {
     const { props, page } = render({ cut: after(before, frames) })
     await page.fire('change', '转场', {}, { value: transition })
@@ -536,6 +984,19 @@ describe('a transition', () => {
     const { page } = render({ cut: after(48, 1) })
     const greyed = page.tagged('option').filter((option) => option['disabled'] !== undefined)
     expect(greyed.map(({ value }) => value)).toEqual(['fade'])
+  })
+
+  it('asks for local alignment before committing a match and preserves the zero-duration result', async () => {
+    const onMatchCut = vi.fn()
+    const cut = after(48, 48, { source: taken(48, 4).clips[0]!.source })
+    const { page, props } = render({ cut, onMatchCut })
+    await page.fire('change', '转场', {}, { value: 'match' })
+    expect(onMatchCut).toHaveBeenCalledExactlyOnceWith('picture')
+    expect(props.onChange).not.toHaveBeenCalled()
+    page.show(<Inspector {...props} cut={after(48, 48, { ...cut.clips[1], transition: 'match' })} />)
+    expect(page.said()).toContain('重新匹配')
+    await page.fire('change', '转场', {}, { value: 'wipe' })
+    expect(chosen(props)).toMatchObject({ transition: 'wipe', transitionFrames: 12 })
   })
 
   it('of 0 frames is none', async () => {
@@ -549,6 +1010,34 @@ describe('a transition', () => {
     await page.fire('change', '转场', {}, { value: 'fade' })
     expect(chosen(props)).toMatchObject({ transition: 'fade', transitionFrames: 20 })
   })
+})
+
+it('focuses a new title and edits it independently of subtitle defaults and other text layers', async () => {
+  const title = { id: 'title', lane: 2, start: 0, frames: 24, text: '', style: { size: 8, y: 55 } }
+  const original = { ...cut, captionStyle: { color: '#ff8844' }, captions: [...cut.captions, title] }
+  const { page, props, set } = render({ cut: original, selected: 'title' })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0]
+  expect(page.focused()).toBe('标题文字')
+  await set('水平位置', '28')
+  expect(next().captions[1]!.style).toEqual({ ...title.style, x: 28 })
+  await page.click('片名')
+  expect(next().captions[1]!.style).toMatchObject({ font: 'serif', y: 55 })
+  expect(next().captionStyle).toEqual(original.captionStyle)
+  expect(next().captions[0]).toEqual(cut.captions[0])
+})
+
+it('changes a single subtitle style or the defaults while leaving title styles alone', async () => {
+  const title = { id: 'title', lane: 1, start: 0, frames: 24, text: '潮起', style: { size: 8 } }
+  const original = { ...cut, captions: [...cut.captions, title] }
+  const { page, props, set } = render({ cut: original, selected: 'caption' })
+  const next = () => vi.mocked(props.onChange).mock.lastCall![0]
+  await page.type('文字颜色', '#123456')
+  expect(next().captions[0]).toEqual({ ...cut.captions[0], style: { color: '#123456' } })
+  await set('描边宽度', '3.5')
+  expect(next().captions[0]!.style).toEqual({ stroke: 3.5 })
+  await page.click('全部字幕：底色字幕')
+  expect(textStyle(next(), next().captions[0]!).background).not.toBe('none')
+  expect(textStyle(next(), next().captions[1]!)).toEqual(textStyle(original, title))
 })
 
 it('sets the size and the height of all captions beside the words of one', async () => {

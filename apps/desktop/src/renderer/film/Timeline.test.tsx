@@ -65,11 +65,12 @@ const render = (over: Partial<ComponentProps<typeof Timeline>> = {}) => {
   return { props, page: mount(<Timeline {...props} />) }
 }
 
-it('keeps unused sound tracks collapsed while retaining picture, captions, dialogue and overflow repair', () => {
+it('keeps unused sound tracks collapsed and shows a black tail instead of treating longer layers as errors', () => {
   const { page } = render()
   expect(page.text()).toContain('V1 画面')
   expect(page.text()).toContain('T1 字幕')
-  expect(['A1 对白', '父亲录音', '越界', '显示其他音轨'].every((text) => page.text().includes(text))).toBe(true)
+  expect(['A1 对白', '父亲录音', '主轨补黑 2.50 秒', '显示其他音轨'].every((text) => page.text().includes(text))).toBe(true)
+  expect(page.text()).not.toContain('越界')
   expect(page.text()).not.toContain('A2 环境')
   expect(page.text()).not.toContain('空轨')
 })
@@ -253,6 +254,99 @@ it('keeps editing controls disabled for viewers', () => {
   expect(muted).toEqual(expect.objectContaining({ disabled: '' }))
 })
 
+it('zooms review flags with the ruler and opens the chosen review without selecting a clip', async () => {
+  const onFinding = vi.fn()
+  const { page, props } = render({
+    findings: [
+      { id: 'caption', frame: 30, text: '字幕超出安全区' },
+      { id: 'light', frame: 24, text: '逆光' },
+    ],
+    onFinding,
+    readOnly: true,
+  })
+  expect(page.said()).toContain('00:01:00 附近 2 个问题')
+  await page.click('放大时间线')
+  expect(page.styleOf('film-finding')?.left).toBe(`${188 + 24 * (timelineFitScale(192, 960) + 1)}px`)
+  await page.click('定位问题 00:01:06 字幕超出安全区')
+  expect(onFinding).toHaveBeenCalledExactlyOnceWith('caption')
+  expect(props.onSeek).not.toHaveBeenCalled()
+  expect(props.onSelect).not.toHaveBeenCalled()
+})
+
+it('keeps both findings at the same frame reachable by their own labels', async () => {
+  const onFinding = vi.fn()
+  const { page } = render({
+    onFinding,
+    findings: [
+      { id: 'c', frame: 0, text: '台词挡住面部' },
+      { id: 'a', frame: 0, text: '配乐盖住人声' },
+    ],
+  })
+  await page.click('00:00:00 附近 2 个问题')
+  await page.click('00:00:00 · 配乐盖住人声')
+  expect(onFinding).toHaveBeenCalledExactlyOnceWith('a')
+})
+
+it('navigates chapters and coincident markers without touching the cut or changing the clip selection', async () => {
+  const onRange = vi.fn()
+  const onChapters = vi.fn()
+  const { props, page } = render({
+    cut: {
+      ...cut,
+      chapters: [
+        { id: 'outro', kind: 'chapter', name: '落幕', start: 120, frames: 60 },
+        { id: 'bell', kind: 'marker', name: '钟响', start: 24, frames: 1 },
+        { id: 'sound', kind: 'marker', name: '余音', start: 24, frames: 32 },
+        { id: 'opening', kind: 'chapter', name: '起航', start: 0, frames: 100 },
+      ],
+    },
+    frame: 50,
+    readOnly: true,
+    onRange,
+    onChapters,
+  })
+  await page.click('管理章节和标记')
+  expect(onChapters).toHaveBeenCalledOnce()
+  await page.click('上一章')
+  await page.click('下一章')
+  await page.click('00:01:00 附近 2 个标记')
+  await page.click('00:01:00 · 余音')
+  expect(onRange.mock.calls).toEqual([[{ start: 0, end: 100 }], [{ start: 120, end: 180 }], [{ start: 24, end: 56 }]])
+  expect(props.onSeek).toHaveBeenLastCalledWith(24)
+  expect(props.onSelect).not.toHaveBeenCalled()
+  expect(props.onChange).not.toHaveBeenCalled()
+})
+
+it('fits a long chapter at its absolute start and restores the whole-film overview', async () => {
+  const range = { start: 3000, end: 5400 }
+  const { props, page } = render({
+    cut: {
+      ...cut,
+      clips: [{ ...cut.clips[0]!, frames: 7200 }],
+      chapters: [{ id: 'sea', kind: 'chapter', name: '海面', start: 3000, frames: 2400 }],
+    },
+    range,
+    frame: range.start,
+  })
+  await page.fire('scroll', 'film-timeline-scroll', {}, { clientWidth: 960, scrollLeft: 0 })
+  page.show(<Timeline {...props} zoom={range} />)
+  expect(page.styleOf('film-in-out')?.width).toBe('736px')
+  expect(page.styleOf('film-chapter')?.left).toBe(`${188 + 3000 * (736 / 2400)}px`)
+  await page.fire('pointerdown', 'film-ruler', { clientX: 188 + 18, altKey: true })
+  expect(props.onSeek).toHaveBeenCalledWith(3000)
+  await page.click('适配时间线')
+  expect(parseFloat(String(page.styleOf('film-in-out')?.width))).toBeCloseTo(736 / 3)
+  await page.click('适配选段')
+  expect(page.styleOf('film-in-out')?.width).toBe('736px')
+})
+
+it('snaps the ruler to chapter edges independently of the clip edges and leaves Alt precise', async () => {
+  const { props, page } = render({ cut: { ...cut, chapters: [{ id: 'sea', kind: 'chapter', name: '海面', start: 30, frames: 30 }] } })
+  const scale = timelineFitScale(192, 960)
+  for (const altKey of [false, true]) await page.fire('pointerdown', 'film-ruler', { clientX: 188 + 59 * scale, altKey })
+  expect(vi.mocked(props.onSeek).mock.calls).toEqual([[60], [59]])
+})
+
 it('shows compact track controls and an accessible frame ruler', () => {
   const { page } = render()
   expect(page.tagged('div').some((attrs) => attrs.role === 'slider' && attrs['aria-label'] === '播放头')).toBe(true)
@@ -261,10 +355,16 @@ it('shows compact track controls and an accessible frame ruler', () => {
   expect(page.styleOf('film-playhead')?.left).toBe('188px')
 })
 
-it('renders workspace tools and states the precise audio overflow', () => {
-  const { page } = render({ tools: <button type="button">分割</button> })
+it('renders workspace tools and measures the black background from the main track to the longest playable overlay', () => {
+  const overlay = { ...cut.clips[0]!, id: 'v', source: cut.clips[0]!.source!, start: 120, frames: 240, lane: 2 }
+  const { page } = render({
+    tools: <button type="button">分割</button>,
+    cut: { ...cut, overlays: [overlay, { ...overlay, id: 'gone', excluded: true, frames: 500 }] },
+  })
   expect(page.text()).toContain('分割')
-  expect(page.text()).toContain('声音超出 2.50 秒')
+  expect(page.text()).toContain('主轨补黑 10.00 秒')
+  expect(page.text()).toContain('V3 叠加')
+  expect(page.styleOf('film-tail')?.width).toBe(`${240 * timelineFitScale(620, 960)}px`)
 })
 
 it('reserves 未生成 for a missing source and falls back from an unreadable video', async () => {
@@ -286,13 +386,208 @@ it('brings into sight what is chosen elsewhere, and leaves what was pressed in i
     page.show(<Timeline {...props} selected={selected} />)
     scrolled.push(page.scrolled().map(({ attrs }) => attrs.class))
   }
-  expect(scrolled).toEqual([[], ['film-item film-sound selected overflow']])
+  expect(scrolled).toEqual([[], ['film-item film-sound selected']])
 })
 
 it('does not select an audio clip again after a real drag', async () => {
   const { props, page } = render()
   await page.fire('pointerdown', 'film-sound', { clientX: 100, pointerId: 1 })
   await page.fire('pointerup', 'film-sound', { clientX: 112, pointerId: 1 })
-  await page.click('父亲录音声音超出 2.50 秒')
+  await page.click('父亲录音')
   expect(props.onSelect).toHaveBeenCalledTimes(1)
+})
+
+it('lets titles and extra audio define the film without any main picture', () => {
+  const { page } = render({
+    cut: {
+      ...cut,
+      clips: [],
+      captions: [{ ...cut.captions[0]!, lane: 1, start: 48, frames: 240 }],
+      sounds: [{ ...cut.sounds[0]!, lane: 3 }],
+    },
+  })
+  expect(page.text()).toContain('T2 标题')
+  expect(page.text()).toContain('A1.3 对白')
+  expect(page.text()).toContain('主轨补黑 12.00 秒')
+  expect(page.said()).not.toContain('延长末镜')
+  expect(Number(page.tagged('div').find((attrs) => attrs['aria-label'] === '播放头')?.['aria-valuemax'])).toBe(288)
+})
+
+it('drops a library item at the snapped frame of the chosen layer and leaves picture replacement to the workspace', async () => {
+  const onDropSource = vi.fn()
+  const { page } = render({ onDropSource, frame: 20 })
+  const drop = (at: string, source: unknown) =>
+    page.fire('drop', at, {
+      clientX: 188 + 21 * timelineFitScale(192, 960),
+      dataTransfer: { types: ['application/x-picreation-media'], getData: () => JSON.stringify(source) },
+    })
+  await page.click('添加画面叠加轨')
+  await page.click('添加A1 对白 音轨')
+  await drop('V2 叠加 轨道', cut.clips[0]!.source)
+  await drop('A1.1 对白 轨道', cut.sounds[0]!.source)
+  await drop('film-video', cut.clips[0]!.source)
+  await drop('T1 字幕 轨道', cut.clips[0]!.source)
+  await drop('V2 叠加 轨道', { kind: 'image' })
+  expect(onDropSource.mock.calls).toEqual([
+    [cut.clips[0]!.source, 20, { kind: 'overlay', lane: 1 }],
+    [cut.sounds[0]!.source, 20, { kind: 'audio', lane: 1, track: 'dialogue' }],
+  ])
+})
+
+it('toggles a clip once on a modified press, then drags the entire selection without collapsing it', async () => {
+  const onToggle = vi.fn()
+  const onMoveItems = vi.fn()
+  const { page, props } = render({ selected: 'voice', selectedIds: ['voice', 'caption'], onToggle, onMoveItems })
+  await page.fire('pointerdown', 'film-video', { ctrlKey: true, pointerId: 1 })
+  await page.fire('click', 'film-video', { ctrlKey: true })
+  expect(onToggle).toHaveBeenCalledExactlyOnceWith('shot-1')
+  await page.fire('pointerdown', 'film-caption', { pointerId: 2, clientX: 100 })
+  await page.fire('pointerup', 'film-caption', { pointerId: 2, clientX: 100 + 10 * timelineFitScale(192, 960) })
+  await page.click('等潮水退去。')
+  expect(onMoveItems).toHaveBeenCalledExactlyOnceWith(['voice', 'caption'], 10)
+  expect(props.onSelect).not.toHaveBeenCalled()
+})
+
+it('keeps explicit groups together when the user begins on a single member', async () => {
+  const onMoveItems = vi.fn()
+  const { page } = render({
+    cut: { ...cut, sounds: [{ ...cut.sounds[0]!, group: 'tide' }], captions: [{ ...cut.captions[0]!, group: 'tide' }] },
+    onMoveItems,
+  })
+  await page.fire('pointerdown', 'film-sound', { clientX: 80, pointerId: 1 })
+  await page.fire('pointerup', 'film-sound', { clientX: 80 - 20 * timelineFitScale(192, 960), pointerId: 1 })
+  expect(onMoveItems).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining(['voice', 'caption']), -20)
+})
+
+it('moves a caption to a title layer and an audio clip to a new lane without resetting its source or timing', async () => {
+  const { page, props } = render()
+  await page.click('添加标题轨')
+  await page.fire('keydown', 'film-caption', { key: 'ArrowUp', ctrlKey: true })
+  expect(props.onChange).toHaveBeenCalledWith(expect.objectContaining({ captions: [{ ...cut.captions[0]!, lane: 1 }] }))
+  await page.click('添加A1 对白 音轨')
+  await page.fire('keydown', 'film-sound', { key: 'ArrowDown', metaKey: true })
+  expect(props.onChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ sounds: [{ ...cut.sounds[0]!, start: ['shot-1', 100], lane: 1 }] }),
+  )
+})
+
+it('commits a diagonal drag to another overlay lane as one time and layer change', async () => {
+  const overlay = { ...cut.clips[0]!, source: cut.clips[0]!.source!, id: 'v', name: '云', lane: 1, start: 48 }
+  const { page, props } = render({ cut: { ...cut, overlays: [overlay] } })
+  await page.click('添加画面叠加轨')
+  const destination = { dataset: { lane: 'picture-2' } }
+  Object.assign(document, { elementFromPoint: () => ({ closest: () => destination }) })
+  await page.fire('scroll', 'film-timeline-scroll', {}, { contains: (node: unknown) => node === destination })
+  await page.fire('pointerdown', '云，120 帧', { pointerId: 3, clientX: 200, clientY: 120 })
+  await page.fire('pointerup', '云，120 帧', { pointerId: 3, clientX: 200 + 10 * timelineFitScale(192, 960), clientY: 60 })
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ overlays: [{ ...overlay, lane: 2, start: 58 }] }))
+})
+
+it('reveals a collapsed track on external selection and follows a playhead beyond the viewport', async () => {
+  const { page, props } = render()
+  await page.click('折叠 A1 对白')
+  expect(page.text()).not.toContain('父亲录音')
+  await page.fire('scroll', 'film-timeline-scroll', {}, { clientWidth: 400, scrollLeft: 0, getBoundingClientRect: () => ({ left: 0 }) })
+  page.show(<Timeline {...props} selected="voice" frame={140} />)
+  expect(page.scrolled().map(({ attrs }) => attrs['aria-label'])).toEqual(['父亲录音'])
+  await page.fire('pointerdown', 'film-ruler', { clientX: 188, altKey: true })
+  const left = vi.mocked(props.onSeek).mock.calls[0]![0]
+  expect(left).toBeLessThanOrEqual(140)
+  expect(left + (400 - 188) / timelineFitScale(192, 960)).toBeGreaterThan(140)
+})
+
+it('edits either end of each layer in cut frames, including a left trim on the first picture', async () => {
+  const overlay = { ...cut.clips[0]!, source: cut.clips[0]!.source!, id: 'v', name: '云', lane: 1, start: 48 }
+  const { page, props } = render({ cut: { ...cut, overlays: [overlay] } })
+  const drag = async (name: string, frames: number) => {
+    await page.fire('pointerdown', name, { clientX: 100, pointerId: 1 })
+    await page.fire('pointerup', name, { clientX: 100 + frames * timelineFitScale(192, 960), pointerId: 1, altKey: true })
+  }
+  await drag('调整 防波堤 入点', 8)
+  await drag('调整 云 入点', 7)
+  await drag('调整 云 时长', 5)
+  await drag('调整 父亲录音 入点', 6)
+  await drag('调整 等潮水退去。 时长', -8)
+  expect(vi.mocked(props.onEdit).mock.calls.map(([action]) => action)).toEqual([
+    { type: 'trimStart', clip: 'shot-1', frames: 112 },
+    { type: 'trimStart', clip: 'v', frames: 113 },
+    { type: 'rippleTrim', clip: 'v', frames: 125 },
+    { type: 'trimSound', sound: 'voice', start: 106 },
+    { type: 'trimCaption', caption: 'caption', frames: 42 },
+  ])
+})
+
+it('commits a volume drag just once and adds a local gain key where the waveform was double-clicked', async () => {
+  const { page, props } = render()
+  await page.fire('pointermove', 'film-gain', {}, { getBoundingClientRect: () => ({ left: 20, width: 160, height: 40 }) })
+  await page.fire('pointerdown', 'film-volume-line', { pointerId: 1, clientX: 40, clientY: 100 })
+  await page.fire('pointermove', 'film-volume-line', { pointerId: 1, clientX: 40, clientY: 94 })
+  expect(props.onChange).not.toHaveBeenCalled()
+  expect(page.text()).toContain('160%')
+  await page.fire('pointerup', 'film-volume-line', { pointerId: 1, clientX: 40, clientY: 90 })
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith({ ...cut, sounds: [{ ...cut.sounds[0]!, volume: 2 }] })
+  await page.fire('dblclick', 'film-volume-line', { clientX: 100 })
+  expect(props.onChange).toHaveBeenLastCalledWith({ ...cut, sounds: [{ ...cut.sounds[0]!, keyframes: [{ frame: 40, volume: 1 }] }] })
+})
+
+it('moves gain points without crossing neighbours or losing unrelated key channels, and can remove the point by keyboard', async () => {
+  const sound = {
+    ...cut.sounds[0]!,
+    keyframes: [
+      { frame: 10, volume: 1, x: 0.5 },
+      { frame: 50, volume: 0 },
+    ],
+  }
+  const { page, props } = render({ cut: { ...cut, sounds: [sound] }, selected: sound.id })
+  await page.fire('pointermove', 'film-gain', {}, { getBoundingClientRect: () => ({ left: 20, width: 160, height: 40 }) })
+  await page.fire('pointerdown', 'film-gain-key', { pointerId: 2, clientX: 40, clientY: 100 })
+  await page.fire('pointerup', 'film-gain-key', { pointerId: 2, clientX: 160, clientY: 95 })
+  expect(props.onChange).toHaveBeenCalledWith({
+    ...cut,
+    sounds: [
+      {
+        ...sound,
+        keyframes: [
+          { frame: 10, x: 0.5 },
+          { frame: 49, volume: 1.5 },
+          { frame: 50, volume: 0 },
+        ],
+      },
+    ],
+  })
+  await page.fire('keydown', 'film-gain-key', { key: 'Delete' })
+  expect(props.onChange).toHaveBeenLastCalledWith({
+    ...cut,
+    sounds: [
+      {
+        ...sound,
+        keyframes: [
+          { frame: 10, x: 0.5 },
+          { frame: 50, volume: 0 },
+        ],
+      },
+    ],
+  })
+})
+
+it('places gain keys in the original sound even when its beginning lies before frame zero', async () => {
+  const sound: Cut['sounds'][number] = { ...cut.sounds[0]!, start: ['shot-1', -20] }
+  const { page, props } = render({ cut: { ...cut, sounds: [sound] }, selected: sound.id, frame: 12 })
+  await page.fire('keydown', 'film-volume-line', { key: 'Enter' })
+  expect(props.onChange).toHaveBeenCalledWith({ ...cut, sounds: [{ ...sound, keyframes: [{ frame: 32, volume: 1 }] }] })
+})
+
+it('blocks gain changes, cross-track moves and media drops to locked tracks', async () => {
+  const onDropSource = vi.fn()
+  const { page, props } = render({ cut: { ...cut, locked: ['dialogue', 'picture'] }, onDropSource })
+  await page.fire('keydown', 'film-volume-line', { key: 'ArrowDown' })
+  await page.fire('pointerdown', 'film-sound', { clientX: 100, pointerId: 1 })
+  await page.fire('pointerup', 'film-sound', { clientX: 150, pointerId: 1 })
+  await page.fire('drop', 'V1 画面 轨道', {
+    clientX: 300,
+    dataTransfer: { types: ['application/x-picreation-media'], getData: () => JSON.stringify(cut.clips[0]!.source) },
+  })
+  expect(props.onChange).not.toHaveBeenCalled()
+  expect(props.onEdit).not.toHaveBeenCalled()
+  expect(onDropSource).not.toHaveBeenCalled()
 })
