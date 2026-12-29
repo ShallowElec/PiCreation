@@ -773,7 +773,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}${port.picking ? ' picking' : ''}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}${port.picking ? ' picking' : ''}${link ? ' linking' : ''}`}
       style={{ '--perspective': `${PERSPECTIVE}px` } as CSSProperties}
       {...pointerHandlers}
       onPointerDown={(e) => {

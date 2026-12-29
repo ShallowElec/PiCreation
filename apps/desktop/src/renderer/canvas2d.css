@@ -3988,6 +3988,11 @@ p.start-words {
   right: 352px;
 }
 
+/* A wire can land behind the selected source's inspector. Keep its layout and scroll position through the drag. */
+.canvas.linking > :is(.inspector, .inspector-tab) {
+  visibility: hidden;
+}
+
 /*
  * A small window has no room left of the inspector for the zoom pill, which would stand in the canvas's middle: it keeps
  * its corner, and the inspector ends above it. The minimap is folded there unless it was opened (minimapModel.ts).

@@ -1316,7 +1316,9 @@ test("dragging a line's end to another socket changes what it does, and one undo
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // Apart, so the line runs between them, where the pointer finds it.
+    // At the minimum window width the source's inspector covers the centre of the target's 构图 zone.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
     await makePicture(window, [0.15, 0.3], '参考')
     await makePicture(window, [0.6, 0.3], '成图')
     const source = node(window, '参考')
@@ -1325,6 +1327,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await startWire(window, source)
     await aimInput(window, target, 'reference')
     await window.mouse.up()
+    await expect(inspectorOf(window).locator('.inspector-name')).toHaveText('参考')
     // A line's tag shows while the pointer is on the line.
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toHaveText('参考图')
@@ -1333,6 +1336,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await aimInput(window, target, 'control')
     await expect(target.locator('.drop-zone.target .drop-zone-name')).toHaveText('作为构图')
     await window.mouse.up()
+    await expect(inspectorOf(window)).toBeVisible()
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toContainText('构图')
     await window.mouse.click(120, 200)
