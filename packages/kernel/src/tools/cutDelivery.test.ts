@@ -581,6 +581,18 @@ it('asks once for all eight source thumbnails and identifies the receiving model
   expect(await reading).toMatchObject({ images: 8, isError: false })
 })
 
+it.each(['accept', 'decline'] as const)('does not replace a source-only review with instructions to export after %s', async (action) => {
+  kernel.connect(page.client, owner)
+  await save(await seaAtNight(12))
+  const { documentId, rev } = await kernel.session()
+  request = { name: 'inspect_cut_frames', args: { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', frames: [{ clip: 'sea' }] } }
+  const { turn } = (await kernel.dispatch('agentPrompt', ['只检查短片的素材中间帧，比较镜头，不看成片。'], page)) as { turn: string }
+  await decide(action)
+  const receipt = async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)
+  await expect.poll(receipt).toMatchObject(action === 'accept' ? { outcome: 'done', reply: '完成' } : { outcome: 'aborted' })
+  expect((await kernel.agentState()).creation).toBeUndefined()
+})
+
 it('sends no thumbnails if a clip is replaced while the batch is awaiting consent', async () => {
   kernel.connect(page.client, owner)
   const cut = await seaAtNight(12)

@@ -1507,6 +1507,14 @@ export class AgentService {
       inspections,
       inspections && (await this.#intents.keys(session, running.account)),
     )
+    if (
+      running.checksOnly &&
+      !running.task &&
+      !inspections &&
+      declined?.has('inspect_cut_frames') &&
+      tools.every((tool) => (tool.name === 'inspect_cut_frames' ? tool.isError : !tool.isError))
+    )
+      return { outcome: 'aborted', reply: '已取消查看素材画面。' }
     if (inspections && [...inspections.values()].some((check) => check.findings?.some((finding) => finding.key)))
       return { ...result, evidence: { summary: answer, checks: inspections } }
     // A completed render recorded by the main workbench is evidence even without a separate audit_cut report.

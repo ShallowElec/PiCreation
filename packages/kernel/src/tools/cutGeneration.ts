@@ -135,8 +135,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
   const selection = (ctx: ToolContext, args: z.infer<typeof input>) => {
     const { document, film, offering, cut } = current(ctx, args)
     let media: Map<string, FilmSource> | undefined
-    if (args.frames.some((s) => s.ref))
-      media = new Map(creationMedia(document, film, offering).map(({ ref, source }) => [ref, source]))
+    if (args.frames.some((s) => s.ref)) media = new Map(creationMedia(document, film, offering).map(({ ref, source }) => [ref, source]))
     const requests = args.frames.map((s) => target(ctx, cut, s, media))
     return { document, cut, requests, recipient: ctx.recipient }
   }
@@ -231,8 +230,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     does: [],
     title: '查看镜头画面',
     confirm: confirmFrames,
-    description:
-      `Compare sources before composition without editing. Request only the frames needed for one comparison together (up to ${MAX_IMAGES}); thumbnails follow request order. Copy documentId, rev, episodeId and cutId from read_cut. Pass both clip and picture to preview a candidate with that clip’s timing.`,
+    description: `Compare sources before composition without editing. Request only the frames needed for one comparison together (up to ${MAX_IMAGES}); thumbnails follow request order. Copy documentId, rev, episodeId and cutId from read_cut. Pass both clip and picture to preview a candidate with that clip’s timing.`,
     effect: 'read',
     input,
     source: 'builtin',
@@ -244,8 +242,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     does: ['canvas.paste'],
     title: '提取首尾帧',
     confirm: confirmFrames,
-    description:
-      `Like inspect_cut_frames; also saves up to ${MAX_EXTRACTED} full-size stills as independent input cards. For a bridge, use the outgoing last and incoming first as create_pictures(forCut:true) inputs first and last. To extend by generation use the outgoing last as first. No generation or change to the cut.`,
+    description: `Like inspect_cut_frames; also saves up to ${MAX_EXTRACTED} full-size stills as independent input cards. For a bridge, use the outgoing last and incoming first as create_pictures(forCut:true) inputs first and last. To extend by generation use the outgoing last as first. No generation or change to the cut.`,
     effect: 'edit',
     input: frameInput(MAX_EXTRACTED),
     source: 'builtin',
