@@ -9,6 +9,7 @@ import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kern
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as act from '../actions'
+import { marksOf } from '../agent/marks'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { commandsOf, mount } from '../fakeDom'
@@ -18,6 +19,7 @@ import { linOf, storyOf } from '../storyboard/fakeStory'
 import { endsInEdit } from '../unsaved'
 import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 import { drawnCost } from './prices'
+import { inputPort } from './wires'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -130,8 +132,8 @@ it.each<[string, Partial<ImageParams>, Freshness, string]>([
   ['how many edit steps it has', { steps: [step('s1'), step('s2')] }, 'fresh', '2 个编辑步骤'],
   ['that its recipe changed since its picture was made', {}, 'stale-recipe', '已改动'],
   ['that its current result is liked', { results: [{ ...result, liked: true }] }, 'fresh', '喜欢'],
-])('a card’s title row says %s', async (_, params, freshness, says) => {
-  const page = mount(card(storeWith(picture(params)), { freshness }))
+])('a selected card’s title row says %s', async (_, params, freshness, says) => {
+  const page = mount(card(storeWith(picture(params)), { selected: true, freshness }))
   await page.settle()
   expect(said(page)).toContain(says)
 })
@@ -169,14 +171,14 @@ it.each<[Freshness, string]>([
   ['stale-recipe', '提示词或参数已更改'],
   ['stale-inputs', '输入图片已更改'],
   ['stale-both', '提示词、参数和输入已更改'],
-])('a card %s says why on its 已改动 badge', async (freshness, why) => {
-  const page = mount(card(storeWith(picture()), { freshness }))
+])('a selected card %s says why on its 已改动 badge', async (freshness, why) => {
+  const page = mount(card(storeWith(picture()), { selected: true, freshness }))
   await page.settle()
   expect(page.tagged('span').find((a) => a.class === 'card2d-tag warn')?.['data-tip']).toBe(why)
 })
 
-it('a fresh picture made for nothing has only its name in its title row', async () => {
-  const page = mount(card(storeWith()))
+it('a selected fresh picture made for nothing has only its name in its title row', async () => {
+  const page = mount(card(storeWith(), { selected: true }))
   await page.settle()
   expect(page.tagged('span').filter((a) => a.class?.startsWith('card2d-tag') || a.class === 'card2d-liked')).toEqual([])
 })
@@ -275,14 +277,21 @@ it.each<[ComponentProps<typeof PictureCard>['tier'], { title: boolean; prompt: b
   ['compact', { title: true, prompt: false, picture: true }],
   ['block', { title: false, prompt: false, picture: true }],
   ['dot', { title: false, prompt: false, picture: false }],
-])('a card at the %s tier shows only what reads at that size', async (tier, shows) => {
-  const page = mount(card(storeWith(), { tier }))
+])('a selected card at the %s tier shows only what reads at that size', async (tier, shows) => {
+  const page = mount(card(storeWith(), { selected: true, tier }))
   await page.settle()
   expect({
     title: page.text().includes('黄昏灯塔'),
     prompt: page.text().includes('海边的灯塔'),
     picture: page.tagged('img').length > 0,
   }).toEqual(shows)
+})
+
+it('a compact video poster keeps its clip count instead of becoming a still', () => {
+  const clip = { ...result, kind: 'video' as const, asset: `${'b'.repeat(64)}.mp4`, poster: ASSET, duration: 4 }
+  const page = mount(card(storeWith(picture({ recipe: null, results: [clip, clip] })), { tier: 'compact' }))
+  expect(page.tagged('img')).toMatchObject([{ src: thumbUrl(ASSET, 256) }])
+  expect(page.text()).toContain('导入2')
 })
 
 it('a card keeps showing its thumbnail until the larger one it steps up to has decoded', async () => {
@@ -312,7 +321,8 @@ it('the card of a picture just brought in shows it as the page has it until its 
       decode = () => decoded.promise
     },
   )
-  vi.spyOn(act, 'inMemory').mockReturnValue('blob:1')
+  const local = vi.spyOn(act, 'inMemory').mockReturnValue('blob:1')
+  onTestFinished(() => void local.mockRestore())
   const page = mount(card(storeWith()))
   await page.settle()
   const first = page.tagged('img').map((a) => a.src)
@@ -341,6 +351,20 @@ it.each<[string, Partial<ImageParams>]>([
   expect(ports(page)).toEqual([])
 })
 
+it('a block marks each connected role once at its wire end without exposing interactive ports or text', () => {
+  const store = storeWith()
+  const rect = { x: 640, y: 420, w: 300, h: 180 }
+  const page = mount(card(store, { tier: 'block', rect, wired: 'reference:e1 reference:e2 init:e3' }))
+  const arrows = () => page.tagged('span').filter((a) => a.class === 'card2d-in-arrow')
+  const port = inputPort({ ...rect, x: 0, y: 0 }, 'reference')
+  expect(page.styleOf('card2d-in-arrow')).toMatchObject({ left: `${port.x}px`, top: `${port.y}px` })
+  expect(arrows().map((a) => String(a['aria-hidden']))).toEqual(['true', 'true'])
+  expect(ports(page)).toEqual([])
+  expect(page.text()).toBe('')
+  page.show(card(store, { tier: 'block', rect }))
+  expect(arrows()).toEqual([])
+})
+
 it('a connected anchor picks up its last line, counts its lines, and flags unsupported wired inputs as invalid', async () => {
   const page = mount(card(storeWith(), { wired: 'reference:e1 reference:e2 control:e3' }))
   await page.settle()
@@ -350,6 +374,21 @@ it('a connected anchor picks up its last line, counts its lines, and flags unsup
   ])
   expect(page.tagged('sup')).toHaveLength(1)
   expect(page.text()).toContain('当前模型没有可用的 ControlNet')
+})
+
+it('a finished still keeps an empty input warning until its source has a picture, without losing the anchor', async () => {
+  const store = storeWith()
+  const linked = (results: ImageParams['results']) => ({
+    nodes: { n1: picture(), s1: { ...picture({ name: '海岸', results }), id: 's1' } },
+    edges: { e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'init' } } },
+  })
+  store.set({ doc: linked([]) })
+  const page = mount(card(store, { wired: 'init:e1' }))
+  expect(page.text()).toContain('无图')
+  expect(page.said()).toContain('断开「海岸」')
+  await page.settle(() => store.set({ doc: linked([result]) }))
+  expect(page.said()).toEqual([])
+  expect(ports(page)).toMatchObject([{ end: 'e1', says: '底图：已连接 1' }])
 })
 
 it('while dragging a wire or file, a card reveals pills, named drop zones with an untagged center on multi-use cards, or refusal', async () => {
@@ -1630,9 +1669,43 @@ it.each<[string, Partial<Store['state']>, boolean]>([
   expect(page.said().includes('详情')).toBe(details)
 })
 
-it('a card shows its control row and heart while the pointer is on it, also where what the pointer was on is gone', async () => {
+it('a finished still keeps its picture and output alone on hover, revealing its results and settings only while selected', async () => {
+  const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' }, results: [result, result] }))
+  const props = { feeds: true, freshness: 'stale-recipe' } as const
+  const page = mount(card(store, props))
+  await page.settle()
+  const browsing = () => {
+    expect(page.tagged('img')).toMatchObject([{ alt: '黄昏灯塔', src: thumbUrl(ASSET, 256) }])
+    expect(page.tagged('span').some((a) => a['data-port'] === 'n1')).toBe(true)
+    expect(page.said()).toEqual([])
+    expect(page.text()).not.toMatch(/海边的灯塔|缺 1 项|已改动/)
+    expect(page.tagged('span').some((a) => a.class === 'card2d-count')).toBe(false)
+  }
+  browsing()
+  await page.fire('pointerover', 'card2d-stack')
+  browsing()
+  await page.settle(() => page.show(soloCard(store, props)))
+  expect(page.valueOf('描述你想要的画面，回车生成')).toBe('海边的灯塔')
+  expect(page.said()).toEqual(expect.arrayContaining(['浏览全部 2 个结果', '缺 1 项', expect.stringMatching(/^喜欢/)]))
+  expect(page.text()).toContain('已改动')
+  await page.settle(() => page.show(card(store, props)))
+  browsing()
+})
+
+it('an agent marking a resting still reveals its card only as long as the mark is present', async () => {
+  const store = storeWith()
+  const page = mount(card(store))
+  const marks = marksOf(store)
+  await page.settle(() => marks.ask('小派', undefined, new Map([['n1', '修改图片']]), store.state.doc))
+  expect(page.text()).toContain('小派 修改图片')
+  expect(page.text()).toContain('海边的灯塔')
+  await page.settle(() => marks.ask('小派', undefined, new Map(), store.state.doc))
+  expect(page.text()).not.toMatch(/小派|海边的灯塔/)
+})
+
+it('a failed card shows its control row and heart while the pointer is on it, also where what the pointer was on is gone', async () => {
   const around = createRef<HTMLDivElement>()
-  const page = mount(<div ref={around}>{card(storeWith())}</div>)
+  const page = mount(<div ref={around}>{card(storeWith(picture(), failed))}</div>)
   await page.settle()
   const shown = () => page.said().filter((b) => b.startsWith('参数面板') || b.startsWith('喜欢')).length
   // From a dot zoomed in to the card: with it gone, the browser says the pointer came from what held them both.
@@ -1643,9 +1716,9 @@ it('a card shows its control row and heart while the pointer is on it, also wher
   expect({ under, left: shown() }).toEqual({ under: 2, left: 0 })
 })
 
-it('⚙ on a card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {
+it('⚙ on an empty card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {
   actions.select.mockClear()
-  const store = storeWith()
+  const store = storeWith(picture({ results: [] }))
   store.set({ inspectorFolded: true })
   const page = mount(card(store))
   await page.settle()
@@ -1747,13 +1820,14 @@ it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so
 })
 
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, boolean, Scope[]]>([
-  ['hovered', {}, true, ['view', 'edit', 'run']],
-  ['not hovered', {}, false, ['view', 'edit', 'run']],
+  ['not yet made and hovered', {}, true, ['view', 'edit', 'run']],
+  ['not yet made and not hovered', {}, false, ['view', 'edit', 'run']],
   ['selected with another', { selected: true }, false, ['view', 'edit', 'run']],
   ['selected with another and hovered', { selected: true }, true, ['view', 'edit', 'run']],
   ['the one selected on a page that may only view', { selected: true, solo: true }, false, ['view']],
 ])('a picture that lacks its model, %s, says 缺 1 项', async (_, props, hovered, scopes) => {
-  const page = mount(card(storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [], scopes), props))
+  const node = picture({ recipe: { ...recipe, model: 'gone' }, ...(!props.selected && { results: [] }) })
+  const page = mount(card(storeWith(node, [], scopes), props))
   await page.settle()
   if (hovered) await page.fire('pointerover', 'card2d-stack')
   expect(page.text()).toContain('缺 1 项')
@@ -2263,8 +2337,8 @@ it.each<[string, TextMode | undefined, string, boolean]>([
   ['its own prompt, then the text’s name, its words going after', 'after', '海边的灯塔文本 1', true],
   ['the text’s name, then its own prompt, its words going before', 'before', '文本 1海边的灯塔', true],
   ['the text’s name and words in place of its own prompt, by a line drawn before lines joined', undefined, '文本 1雪中灯塔', false],
-])('a picture a text feeds shows %s', async (_, textMode, shown, own) => {
-  const page = mount(card(fed(textMode), { wired: 'prompt:e1' }))
+])('a picture selected with others that a text feeds shows %s', async (_, textMode, shown, own) => {
+  const page = mount(card(fed(textMode), { selected: true, wired: 'prompt:e1' }))
   await page.settle()
   expect({ shown: page.text().includes(shown), own: page.text().includes('海边的灯塔') }).toEqual({ shown: true, own })
 })
@@ -2279,8 +2353,8 @@ it.each<[string, TextMode | undefined, typeof wrapped]>([
     undefined,
     { shown: '文本 1一幅{prompt}的水彩画', marked: false, own: false, tip: '一幅{prompt}的水彩画' },
   ],
-])('a text with {prompt} in its words, on %s', async (_, textMode, look) => {
-  const page = mount(card(fed(textMode, '一幅{prompt}的水彩画'), { wired: 'prompt:e1' }))
+])('a text with {prompt} in its words on a picture selected with others, on %s', async (_, textMode, look) => {
+  const page = mount(card(fed(textMode, '一幅{prompt}的水彩画'), { selected: true, wired: 'prompt:e1' }))
   await page.settle()
   const spans = page.tagged('span')
   expect({
@@ -2300,10 +2374,15 @@ it.each<[string, TextMode | undefined, number]>([
   expect(page.tagged('textarea').length).toBe(fields)
 })
 
-it('taking a text away from a picture’s prompt takes its line away', async () => {
+it('a resting still keeps a linked text’s anchor, and selection reveals the prompt and the way to disconnect it', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(card(fed('after'), { wired: 'prompt:e1' }))
-  await page.settle()
+  const store = fed('after')
+  const page = mount(card(store, { wired: 'prompt:e1' }))
+  await page.fire('pointerover', 'card2d-stack')
+  expect(ports(page)).toMatchObject([{ end: 'e1', says: '文本：已连接 1' }])
+  expect(page.said()).not.toContain('断开')
+  await page.settle(() => page.show(soloCard(store, { wired: 'prompt:e1' })))
+  expect(page.text()).toContain('海边的灯塔，雪中灯塔')
   await page.click('断开')
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e1' } })
 })

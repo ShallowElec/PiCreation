@@ -269,7 +269,7 @@ export class Wires {
     springs: false,
   }
   private hovered: string | null = null
-  /** The card the pointer is over: a grid's cells show their own wires while it is their source or one of them. */
+  /** Hover traces a card's inputs and outputs and unfolds the bundles that include it. */
   private card: string | null = null
   /**
    * The port the wire being dragged snapped to last, `target port`, where its end was then and when: the end springs
@@ -317,7 +317,10 @@ export class Wires {
 
   private lit(line: Line): boolean {
     const { selected, wire } = this.state
-    return line.id === wire || line.id === this.hovered || selected.has(line.from) || selected.has(line.to)
+    // Panning can bring a different picture under the pointer. Keep tracing the selection until it changes.
+    if (line.id === wire || line.id === this.hovered) return true
+    if (selected.size || wire) return selected.has(line.from) || selected.has(line.to)
+    return this.card === line.from || this.card === line.to
   }
 
   /** Paints the wires with `ctx` for `camera`, at `ratio` device px to a CSS px, and moves the mid-labels with them. */

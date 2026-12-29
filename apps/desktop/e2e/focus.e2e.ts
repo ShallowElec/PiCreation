@@ -2,7 +2,7 @@ import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makeAt, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makeAt, makePicture, newHome, node, openSample, startWire, stillCamera, test, TWO_RUNS } from './app'
 
 /** The page's persistent tool or state panel at the right edge. */
 const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
@@ -238,9 +238,7 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
     await makePicture(window, [0.15, 0.4], '参考')
     await makePicture(window, [0.55, 0.4], '成图')
     const target = node(window, '成图')
-    await node(window, '参考').hover()
-    await node(window, '参考').locator('.card2d-out').hover()
-    await window.mouse.down()
+    await startWire(window, node(window, '参考'))
     await aimInput(window, target, 'reference')
     await window.mouse.up()
     await target.click()

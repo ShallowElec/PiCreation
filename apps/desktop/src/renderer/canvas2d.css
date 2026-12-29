@@ -6,7 +6,7 @@
 :root {
   --sr-canvas: #110e0b;
   /* Grid dots; drawn by canvas/Ground.tsx, which reads the colour from here. */
-  --sr-dot: #2e2b28;
+  --sr-dot: #454342;
   /* The rail, the top and bottom clusters, the inspector and the selection toolbar. */
   --sr-chrome: #14110e;
   --sr-card: #181411;
@@ -44,6 +44,10 @@ body,
   background: var(--sr-canvas);
 }
 
+.canvas {
+  --canvas-edge: color-mix(in srgb, var(--ui-ink) 16%, transparent);
+}
+
 /* The user's own backdrop stays untouched. Ground draws the dots at the camera's scale. */
 .backdrop-solid ~ .stage:not(.contrast-backdrop) .canvas {
   background: color-mix(in srgb, var(--ui-ground) 80%, transparent);
@@ -59,6 +63,9 @@ body,
 
 /* Behind the world, one window's size: it follows the camera by drawing, not by moving. */
 .ground {
+  /* Ground reads these once. Keep role hues and the independent dashed warning colour. */
+  --sr-line-rest: 0.61 0.02;
+  --sr-line-lit: 0.94 0.045;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -87,7 +94,16 @@ body,
   pointer-events: auto;
 }
 
+.node.card2d {
+  --port-ink: var(--sr-type-image);
+}
+
+.node.card2d.text {
+  --port-ink: var(--sr-type-text);
+}
+
 .node.card2d.selected {
+  --port-ink: var(--pia-sun);
   z-index: 1;
 }
 
@@ -139,9 +155,13 @@ body,
   }
 }
 
-/* Someone else has it selected: their name tag stands above the title, past what the card's own paint would keep. */
+/* A collaborator's name and the roles of incoming wires can extend past the card's paint bounds. */
 .node.card2d.seen {
   z-index: 1;
+}
+
+.node.card2d.seen,
+.node.card2d:not(.crowded):has(.port2d.connected) {
   contain: layout style;
 }
 
@@ -378,6 +398,62 @@ body,
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.node.card2d.still {
+  & .card2d-media {
+    border-radius: 0;
+  }
+
+  & .card2d-media > img:not(.card2d-preview),
+  & .card2d-strip img {
+    object-fit: contain;
+    border-radius: 0;
+  }
+
+  &.selected {
+    --sr-chip: var(--pia-paper);
+
+    & .card2d-peek {
+      opacity: 0.35;
+    }
+
+    & .card2d-over .card2d-strip {
+      background: var(--ui-pane);
+      box-shadow: inset 0 0 0 1px var(--canvas-edge);
+    }
+
+    & .card2d-all,
+    & .card2d-shared .chip:not(.warn, .unavailable) {
+      color: var(--ui-ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    & .card2d-body:is([data-prompt='beside'], [data-prompt='docked']) {
+      background: var(--ui-lift);
+    }
+
+    & .prompt-field.one-line {
+      background: var(--ui-ground);
+    }
+  }
+}
+
+/* Keep the title's space and the border width: the picture and its wire ends must not move on selection. */
+.node.card2d.artwork {
+  & > .card2d-title {
+    visibility: hidden;
+  }
+
+  & .card2d-box {
+    border-color: transparent;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  &:not(.see-through) .card2d-media {
+    background: transparent;
+  }
 }
 
 /*
@@ -1184,6 +1260,17 @@ body,
 .card2d-go.blocked {
   background: var(--sr-chip);
   color: var(--sr-t3);
+}
+
+/* A blocked run can still open a remedy; a viewer's unavailable button cannot. */
+:is(.node.card2d.selected, .inspector-foot) .card2d-go.blocked {
+  background: var(--pia-paper);
+  color: var(--ui-dim);
+
+  & .card2d-run:enabled:not([aria-disabled='true']):hover {
+    background: var(--pia-selection);
+    color: var(--ui-ink);
+  }
 }
 
 .card2d-run {
@@ -2205,21 +2292,33 @@ body,
   display: none;
 }
 
-.card2d-out.fed {
-  box-shadow: 0 0 0 1.5px var(--sr-type-image);
-}
-
 .card2d-out.text {
   background: var(--sr-type-text-rest);
   color: var(--sr-type-text);
 }
 
-.card2d-out.text.fed {
-  box-shadow: 0 0 0 1.5px var(--sr-type-text);
+.card2d-out.fed {
+  &:not(:hover) {
+    background: radial-gradient(circle, var(--ui-ground) 3px, var(--port-ink) 3.5px 5px, transparent 5.5px);
+
+    & > svg {
+      display: none;
+    }
+  }
+
+  &:hover {
+    box-shadow: 0 0 0 1.5px var(--port-ink);
+  }
+}
+
+/* Selecting another card would close the draft. Keep every source available until the draft is done. */
+.canvas:not(:has(.draft-card)) .artwork .card2d-out:not(.fed),
+.canvas.read-only .card2d-out:not(.fed) {
+  display: none;
 }
 
 .canvas.read-only .card2d-out {
-  display: none;
+  pointer-events: none;
 }
 
 /*
@@ -2417,6 +2516,8 @@ body,
 .port2d-tag {
   position: absolute;
   right: 30px;
+  scale: var(--port-scale, 1);
+  transform-origin: right center;
   display: none;
   align-items: center;
   gap: 6px;
@@ -2440,6 +2541,7 @@ body,
 .port2d.right .port2d-tag {
   right: auto;
   left: 30px;
+  transform-origin: left center;
 }
 
 .port2d-tag small {
@@ -2451,8 +2553,9 @@ body,
   color: var(--sr-warn);
 }
 
-/* Half as large at `compact`, a plain dot in the role's colour: at rest, or lit once connected. */
+/* Enlarge only the ink inside a compact port, not its hit area. The label still fits the 32 px between ports. */
 .card2d[data-tier='compact'] .port2d {
+  --port-scale: 2.5;
   scale: 0.5;
   background: oklch(var(--sr-port-rest) var(--hue));
   color: transparent;
@@ -2466,14 +2569,60 @@ body,
   background: var(--sr-warn);
 }
 
-.card2d[data-tier='compact'] .port2d-tag,
 .card2d[data-tier='compact'] .port2d sup,
 .card2d[data-tier='compact'] .card2d-drop-pills {
   display: none;
 }
 
+.node .port2d.connected:not(.invalid, .lit, .target) {
+  background: transparent;
+  box-shadow: none;
+  color: transparent;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 10px;
+    height: 12px;
+    background: var(--port-ink);
+    clip-path: polygon(0 0, 100% 50%, 0 100%, 20% 50%);
+    scale: var(--port-scale, 1);
+    pointer-events: none;
+  }
+
+  & > sup {
+    z-index: 1;
+  }
+
+  /* placeTag may leave .right behind after hover. The short name always ends at the arrow, never over the image. */
+  &:not(:hover, .crowded *) > .port2d-tag {
+    left: auto;
+    right: 4px;
+    transform-origin: calc(100% - 8px) center;
+    display: block;
+    box-sizing: border-box;
+    max-width: 63px;
+    height: 22px;
+    padding: 0 17px 0 6px;
+    border-radius: 5px;
+    background: var(--ui-lift);
+    color: var(--port-ink);
+    font-size: 13px;
+    line-height: 22px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    & > small {
+      display: none;
+    }
+  }
+}
+
+/* Viewers can still read the full role and any warning on hover, but cannot pick the wire up. */
 .canvas.read-only .port2d {
-  pointer-events: none;
+  cursor: default;
 }
 
 /* Picking the picture for an empty port: the pointer aims. */
@@ -2497,6 +2646,11 @@ body,
   left: 0;
   top: 0;
   z-index: 3;
+}
+
+/* An inline wrapper split around the flex button can take the click meant for the wire's menu. */
+.wire-label .edge-chip > .chip-wrap {
+  display: block;
 }
 
 .wire-label .edge-chip > .chip-wrap > .chip {
@@ -2716,6 +2870,16 @@ body:has(.canvas .nav-hint) .toasts.top {
   height: 100%;
 }
 
+.card2d-in-arrow {
+  position: absolute;
+  translate: -50% -50%;
+  width: 17px;
+  height: 16px;
+  background: var(--port-ink);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  pointer-events: none;
+}
+
 .card2d[data-tier='block'].queued .card2d-box::after,
 .card2d[data-tier='block'].running .card2d-box::after,
 .card2d[data-tier='block'].failed .card2d-box::after {
@@ -2831,12 +2995,24 @@ body:has(.canvas .nav-hint) .toasts.top {
 
 :is(.rail.cluster, .zoom-cluster, .toolbar2d .bar) {
   background: var(--ui-lift);
-  border-color: #ffffff20;
+  border-color: var(--canvas-edge, #ffffff20);
   border-radius: 10px;
   box-shadow: 0 4px 14px #0006;
 
   & .icon-button {
     border-radius: 6px;
+  }
+}
+
+:is(.toolbar2d .bar, .toolbar2d .bar-actions, .zoom-cluster) {
+  /* Share the 2 px gap without taking the neighbouring button's clicks. */
+  & > .icon-button::before {
+    inset-inline: -1px;
+  }
+
+  & > button:enabled:hover {
+    background: var(--pia-selection);
+    color: var(--ui-ink);
   }
 }
 
@@ -2870,10 +3046,9 @@ body:has(.canvas .nav-hint) .toasts.top {
   height: 18px;
 }
 
-.rail .icon-button[aria-pressed='true'] {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
-  box-shadow: inset 0 0 0 1px var(--pia-edge);
+.rail > .icon-button[aria-pressed='true'] {
+  background: linear-gradient(var(--pia-sun) 0 0) left center / 2px 14px no-repeat var(--pia-paper);
+  color: var(--ui-ink);
   border-radius: 7px;
 }
 
@@ -2978,11 +3153,18 @@ body:has(.canvas .nav-hint) .toasts.top {
   justify-content: center;
   gap: 2px;
   min-width: 52px;
+  min-height: 28px;
   padding: 0 4px;
-  color: var(--sr-t1);
+  border-radius: 6px;
+  color: var(--ui-ink);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.zoom-cluster > :is(.icon-button[aria-pressed='true'], .zoom-percent[aria-expanded='true']) {
+  background: var(--pia-paper);
+  color: var(--pia-sun);
 }
 
 .zoom-cluster > .flyout {
@@ -3736,16 +3918,33 @@ p.start-words {
 }
 
 .toolbar2d .icon-button.named + .icon-button:not(.named) {
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 
-.toolbar2d .icon-button.named + .icon-button:not(.named)::after {
-  content: '';
-  position: absolute;
-  left: -4px;
-  height: 14px;
-  border-left: 1px solid #ffffff30;
-  pointer-events: none;
+@media (width >= 900px) {
+  .toolbar2d .bar > .icon-button.named {
+    padding-inline: 7px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Editing, starting another result, and navigating. Which actions are present depends on permissions. */
+  .toolbar2d .bar > .named[aria-label^='编辑'] + .named,
+  .toolbar2d .bar > .named + .icon-button:not(.named) {
+    margin-inline-start: 8px;
+
+    &::after {
+      content: '';
+      position: absolute;
+      left: -5px;
+      top: 7px;
+      width: 0;
+      height: 14px;
+      clip-path: none;
+      border-left: 1px solid var(--canvas-edge);
+      pointer-events: none;
+    }
+  }
 }
 
 /*
@@ -3764,12 +3963,13 @@ p.start-words {
   flex-direction: column;
   width: 320px;
   max-height: calc(100% - 76px);
-  border: 1px solid var(--ui-hair);
+  border: 1px solid var(--canvas-edge);
   border-radius: 14px;
   background: var(--ui-pane);
   box-shadow: 0 8px 28px #0006;
   color: var(--ui-dim);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   user-select: text;
   animation: inspector-in 240ms var(--sr-drift);
 }
@@ -3815,7 +4015,7 @@ p.start-words {
 
 .inspector-head > svg {
   flex: none;
-  color: var(--ui-dim);
+  color: var(--pia-sun);
 }
 
 .inspector-head .card2d-icon {
@@ -3835,10 +4035,9 @@ p.start-words {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--pia-sun);
+  color: var(--ui-ink);
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3871,17 +4070,20 @@ p.start-words {
 }
 
 .inspector-body {
+  --section-space: clamp(8px, 1.35vh, 14px);
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--section-space);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 16px 16px;
+  gap: var(--section-space);
+  padding: var(--section-space) 16px 16px;
 }
 
-.inspector-body > .inspector-section:has(+ .inspector-section) {
-  padding-bottom: 10px;
+.inspector-body > .inspector-section:not(:last-child) {
+  padding-bottom: var(--section-space);
   border-bottom: 1px solid var(--ui-hair);
 }
 
@@ -3907,6 +4109,11 @@ p.start-words {
 .inspector-section-name[aria-expanded='true'] {
   color: var(--ui-ink);
   font-size: 15px;
+}
+
+.inspector .inspector-section-name {
+  font-size: 14px;
+  letter-spacing: normal;
 }
 
 .inspector-section:focus-within > .inspector-section-name,
@@ -4010,6 +4217,39 @@ p.start-words {
   color: inherit;
 }
 
+/* RecipeSections also appears on the picture's own page, outside this panel. */
+.canvas > .inspector .inspector-fields {
+  gap: 10px;
+
+  & textarea.card2d-field {
+    background: var(--ui-ground);
+    line-height: 1.6;
+
+    &:not(:focus) {
+      box-shadow: inset 0 0 0 1px var(--canvas-edge);
+    }
+  }
+
+  & > .field > textarea.card2d-field:not(:focus) {
+    color: var(--ui-dim);
+  }
+
+  & > .field > .chip-wrap > .chip:not(.warn, .unavailable) {
+    background: var(--pia-paper);
+    color: var(--ui-ink);
+
+    &:enabled:is(:hover, [aria-expanded='true']) {
+      background: var(--pia-selection);
+    }
+  }
+
+  & .need-ways .link {
+    color: var(--ui-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
 /* An empty section: what is missing, then in a quiet line how to add it. */
 .inspector-empty {
   display: flex;
@@ -4087,7 +4327,7 @@ p.start-words {
   width: 40px;
   max-height: 240px;
   padding: 12px 0;
-  border: 1px solid var(--sr-field);
+  border: 1px solid var(--canvas-edge);
   border-right: 0;
   border-radius: 14px 0 0 14px;
   background: var(--sr-chrome);
@@ -4106,7 +4346,14 @@ p.start-words {
 
 .inspector-fields:has(> .card2d-strip) {
   margin-top: 7px;
-  gap: 8px;
+}
+
+.inspector :is(.inspector-stats, .inspector-recipe) .ui-stat-label {
+  color: var(--ui-quiet);
+}
+
+.inspector .ui-stat-value {
+  color: var(--ui-ink);
 }
 
 .inspector-stats {
@@ -4161,6 +4408,12 @@ p.start-words {
 
 .inspector .card2d-strip .card2d-all {
   flex: none;
+  background: var(--pia-paper);
+  color: var(--ui-ink);
+
+  &:hover {
+    background: var(--pia-selection);
+  }
 }
 
 /* The inspector's stills only. The matching strip over the media keeps its world-space geometry. */
@@ -4192,12 +4445,7 @@ p.start-words {
     top: 0;
     right: 0;
     height: 24px;
-    color: var(--sr-t2);
     font-size: 12px;
-  }
-
-  & .card2d-all:hover {
-    background: var(--sr-field);
   }
 
   & .card2d-thumb > button[data-result] {
@@ -4208,7 +4456,9 @@ p.start-words {
     flex: 1;
     height: auto;
     background: none;
-    color: var(--sr-t2);
+    /* Even in a read-only project the images must be comparable at full brightness. */
+    opacity: 1;
+    color: var(--ui-dim);
     font-size: 12px;
     line-height: 17px;
     font-variant-numeric: tabular-nums;
@@ -4218,6 +4468,11 @@ p.start-words {
   & [data-result]::before {
     grid-area: 2 / 1;
     content: '第 ' attr(data-result) ' 张';
+  }
+
+  & [data-result]:is(.current, .peeking)::before {
+    color: var(--ui-ink);
+    font-weight: 600;
   }
 
   & .card2d-strip:has(.card2d-thumb:nth-child(4)) [data-result]::before {
@@ -4231,7 +4486,8 @@ p.start-words {
     aspect-ratio: 4 / 3;
     max-height: clamp(70px, 10vh, 100px);
     object-fit: contain;
-    background: var(--sr-canvas);
+    border-radius: 0;
+    background: var(--ui-ground);
   }
 
   & [data-result].current:not(:focus-visible) {
@@ -4250,8 +4506,7 @@ p.start-words {
 
   & [data-result]::after {
     grid-area: 2 / 2;
-    color: var(--sr-t3);
-    font-size: 11px;
+    color: var(--ui-quiet);
   }
 
   @media (hover: hover) {
@@ -4291,9 +4546,9 @@ p.start-words {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   padding: 13px;
-  border: 1px solid var(--sr-line-hi);
+  border: 1px solid var(--canvas-edge);
   border-radius: 14px;
-  background: var(--sr-chrome);
+  background: var(--ui-pane);
   box-shadow: 0 10px 32px #000a;
   pointer-events: none;
   user-select: none;
@@ -4309,6 +4564,8 @@ p.start-words {
     gap: 10px;
     margin: 0 2px 10px;
     color: var(--sr-t1);
+    font-size: 14px;
+    line-height: 20px;
     font-weight: 600;
   }
 
@@ -4317,7 +4574,7 @@ p.start-words {
   }
 
   & figcaption span {
-    color: var(--sr-t3);
+    color: var(--ui-dim);
     font-size: 12px;
     font-weight: 400;
   }
@@ -4325,10 +4582,9 @@ p.start-words {
   & img {
     display: block;
     width: 100%;
-    max-height: min(50vh, 440px);
+    max-height: min(35vh, 360px);
     object-fit: contain;
-    border-radius: 7px;
-    background: var(--sr-canvas);
+    background: var(--ui-ground);
   }
 
   @media (width < 900px) {
@@ -4387,6 +4643,22 @@ p.start-words {
 .inspector-use:disabled:hover {
   background: var(--sr-s2);
   color: var(--sr-t2);
+}
+
+.inspector .inspector-use:not(.primary) {
+  border-radius: 7px;
+  background: var(--ui-lift);
+  box-shadow: inset 0 0 0 1px var(--canvas-edge);
+  color: var(--ui-ink);
+
+  &:enabled:hover {
+    background: var(--pia-paper);
+  }
+
+  &:disabled {
+    opacity: 1;
+    color: var(--ui-quiet);
+  }
 }
 
 /*
@@ -4990,6 +5262,39 @@ p.start-words {
   background: color-mix(in oklch, var(--sr-star) 14%, transparent);
 }
 
+.inspector .inspector-recipe {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 10px;
+
+  & .inspector-made.wide .ui-stat-value {
+    line-height: 1.55;
+    white-space: pre-wrap;
+  }
+
+  & .inspector-made.differs {
+    border-radius: 6px;
+    background: var(--pia-paper);
+
+    & .ui-stat-label {
+      color: var(--pia-sun);
+    }
+  }
+}
+
+@media (height <= 720px), (width < 900px) {
+  .canvas > .inspector :is(.inspector-fields, .inspector-recipe) {
+    row-gap: 8px;
+  }
+
+  .inspector .inspector-fields .prompt-field {
+    --prompt-lines: 3;
+  }
+
+  .inspector .inspector-fields > .field > textarea.card2d-field {
+    --prompt-lines: 2;
+  }
+}
+
 /*
  * A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it, narrow.ts drawing the
  * same line for the script. What stands along the bottom goes above it, the minimap and the zoom pill, which have no
@@ -5075,7 +5380,7 @@ p.start-words {
     height: 40px;
     max-height: none;
     padding: 0 16px;
-    border: 1px solid var(--sr-field);
+    border: 1px solid var(--canvas-edge);
     border-bottom: 0;
     border-radius: 14px 14px 0 0;
     writing-mode: horizontal-tb;
@@ -5124,6 +5429,29 @@ p.start-words {
 @keyframes inspector-up {
   from {
     translate: 0 100%;
+  }
+}
+
+:is(.node.card2d.selected, .inspector, .toolbar2d, .zoom-cluster) button,
+.inspector-tab,
+.rail > .icon-button {
+  &:focus-visible {
+    outline: 2px dashed var(--pia-sun);
+    outline-offset: 1px;
+  }
+
+  &[data-result]:focus-visible {
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspector {
+    animation: none;
   }
 }
 

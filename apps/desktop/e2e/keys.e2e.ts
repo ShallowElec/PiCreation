@@ -81,8 +81,11 @@ test('L likes the selected picture, and F fades every picture not liked', async 
     // Making a picture selects it once its run has started, which can be after a click on another; so the one made last.
     await node(window, '乙').click()
     await window.keyboard.press('l')
-    await expect(node(window, '乙').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(1)
-    await expect(node(window, '甲').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(0)
+    const liked = node(window, '乙').getByRole('img', { name: '喜欢', exact: true })
+    await expect(liked).toBeVisible()
+    await media(window, '甲').click()
+    await expect(liked).toBeHidden()
+    await expect(node(window, '甲').getByRole('button', { name: /^喜欢/ })).toBeVisible()
     await window.keyboard.press('f')
     await expect(node(window, '甲')).toHaveCSS('opacity', '0.16')
     await expect(node(window, '乙')).toHaveCSS('opacity', '1')

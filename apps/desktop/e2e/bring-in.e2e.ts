@@ -245,9 +245,9 @@ test('a picture pasted at the window’s top left lands with its title clear of 
     await expect(node(window, '灯塔')).toHaveCount(2)
     const header = await window.locator('.frame-header').boundingBox()
     if (!header) throw new Error('no header')
-    for (const title of await node(window, '灯塔').locator('.card2d-title').all()) {
-      await expect.poll(async () => (await title.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(header.y + header.height)
-    }
+    // Pasting selects the copy; the original no longer shows its title.
+    const title = node(window, '灯塔').locator('.card2d-title:visible')
+    await expect.poll(async () => (await title.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(header.y + header.height)
   } finally {
     await app.close()
   }

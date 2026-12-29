@@ -343,6 +343,7 @@ test('a new picture still being written outlasts another project opened, and the
     // Kept as a press away keeps it: a picture not run.
     const cards = window.locator('.node')
     await expect(cards.locator('.card2d-prompt')).toHaveText('雾中灯塔')
+    await expect(cards.locator('.card2d-prompt')).toBeVisible()
     await expect(cards.locator('.card2d-media img')).toHaveCount(0)
 
     await draftAt(window, [0.7, 0.3])

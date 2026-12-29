@@ -128,11 +128,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [openNode, byId, view])
   /** The zoom in half steps, for the level of detail of the picture being edited. */
   const zoom = useView(view, (v) => halfStep(v.camera.z))
-  /**
-   * The settled zoom in half steps, for choosing the width of a picture's thumbnail, or its full file: a zoom in
-   * progress loads no size of a picture that it passes straight by.
-   */
-  const settledZoom = useView(view, (v) => halfStep(v.settledZoom))
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -837,6 +832,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             items={items}
             cards={cards}
             rectOf={restOf}
+            index={scene.index}
             hidden={hidden}
             selected={selected}
             solo={solo}
@@ -844,7 +840,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             moving={gesture?.kind === 'move' ? gesture.ids : []}
             near={layout.inReach}
             zoom={zoom}
-            settledZoom={settledZoom}
             actions={cardActions}
             editing={editing?.node ?? null}
             link={link}

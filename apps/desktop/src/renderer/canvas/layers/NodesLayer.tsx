@@ -14,7 +14,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import { holdsWords, NOTE } from '@picreation/kernel/shared/text'
-import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
+import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { recommendationOf } from '../../agent/results'
 import { useStore, type Store } from '../../store'
@@ -27,6 +27,7 @@ import { lodOf } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
 import { ArrivingCard, OtherCard, PictureCard, TextCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
+import type { SpatialIndex } from '../spatial'
 import type { RunningState } from '../stepState'
 import { useView, type Pulse, type View } from '../view'
 import { inputsByNode } from '../wires'
@@ -115,6 +116,7 @@ export function NodesLayer({
   items,
   cards,
   rectOf,
+  index,
   hidden,
   selected,
   solo,
@@ -122,7 +124,6 @@ export function NodesLayer({
   moving,
   near,
   zoom,
-  settledZoom,
   actions,
   editing,
   link,
@@ -146,6 +147,7 @@ export function NodesLayer({
   items: readonly Picture[]
   cards: readonly { node: NodeRecord }[]
   rectOf(id: string): Rect | null
+  index: SpatialIndex
   hidden: ReadonlyMap<string, string>
   selected: ReadonlySet<string>
   solo: string | null
@@ -157,8 +159,6 @@ export function NodesLayer({
   near: ReadonlySet<string>
   /** The zoom in half steps: a picture changes its level of detail only when it changes, not on every frame of a zoom. */
   zoom: number
-  /** The settled zoom in half steps, which picks the width of a picture's thumbnail once a zoom stops. */
-  settledZoom: number
   actions: CardActions
   /** The picture being edited on its own. */
   editing: string | null
@@ -191,10 +191,22 @@ export function NodesLayer({
     for (const person of clients) if (person.principalId !== me) for (const id of person.selected) if (!by.has(id)) by.set(id, person)
     return by
   }, [clients, me])
-  // Node cards, whose tiers follow the zoom once it settles. The picture whose page is open is drawn as the picture alone,
-  // which its 3D view covers.
+  // Use the exact zoom only once it settles: rounding down can leave even a block wider than its thumbnail.
   const settled = useView(view, (v) => v.settledZoom)
+  const dpr = window.devicePixelRatio
   const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
+  const crowded = useMemo(() => {
+    if (!inputs.size) return null
+    // Leave room for the input label (84 world px) and the neighbouring card's output (26).
+    const gap = 84 + 26
+    const ids = new Set<string>()
+    for (const { node, rect } of items) {
+      if (!inputs.has(node.id) || hidden.has(node.id)) continue
+      const left = index.query({ x: rect.x - gap, y: rect.y, w: gap, h: rect.h })
+      if (left.some((id) => id !== node.id && !hidden.has(id))) ids.add(node.id)
+    }
+    return ids
+  }, [inputs, index, hidden, items])
   const feeding = useMemo(() => new Set(Object.values(doc.edges).map((e) => e.from.node)), [doc.edges])
   // While a wire is drawn, each card lights the ports it may take it on, and one that may take it on none
   // steps back; while a port picks its picture, so does each card, picture or text, that cannot feed it.
@@ -265,13 +277,14 @@ export function NodesLayer({
             rect={rect}
             tier={tier}
             titled={titled}
-            thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
+            thumb={tier === 'dot' ? null : steppedWidth(rect.w * settled, dpr)}
             selected={selected.has(id)}
             solo={solo === id}
             recommended={recommendation?.node === id ? recommendation.asset : undefined}
             freshness={freshness(doc, id)}
             drop={zonesOn === id ? zones : null}
             wired={inputs.get(id) ?? ''}
+            crowded={(tier === 'full' || tier === 'compact') && !!crowded?.has(id)}
             feeds={feeding.has(id)}
             takes={takes && id !== drawnFrom ? (takes.get(id) ?? '') : null}
             away={(!!takes && id !== drawnFrom && !takes.get(id)) || pickedAway(id)}
@@ -295,7 +308,7 @@ export function NodesLayer({
         run={run}
         state={state}
         selected={selected.has(id)}
-        zoom={settledZoom}
+        zoom={settled}
         lod={lodOf(rect.w * zoom, true)}
         show={editing === id ? frame : undefined}
         quiet={quiet}

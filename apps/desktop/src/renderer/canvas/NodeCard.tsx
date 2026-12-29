@@ -20,16 +20,18 @@ import {
   type ImageParams,
   type Offering,
   type Role,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { studioSummary } from '@picreation/kernel/shared/studio'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
 import { AgentMark } from '../agent/AgentMark'
+import { marksOf } from '../agent/marks'
 import { updateOnCard } from '../film/settingPictures'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
@@ -39,7 +41,9 @@ import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
 import {
   BusyRun,
+  cardInputIssue,
   CardInputs,
+  castLack,
   chooseModel,
   ControlRow,
   Failed,
@@ -75,7 +79,7 @@ import { runLook } from './runLook'
 import { AudioStrip } from './studio/AudioStrip'
 import { StudioButton } from './studio/Studio'
 import type { Pulse } from './view'
-import { readInputs } from './wires'
+import { inputPort, readInputs } from './wires'
 
 export { ArrivingCard } from './cards/ArrivingCard'
 export { cardBox, drawnBox } from './cards/CardFrame'
@@ -98,6 +102,8 @@ interface CardProps extends CommonCardProps {
   wired: string
   /** It feeds another picture. */
   feeds: boolean
+  /** A card to its left leaves room for an arrow but not the input's name. */
+  crowded?: boolean
   /** While a wire is drawn: the ports it may land on here, space-separated; null while none is drawn. */
   takes: string | null
   /** It cannot take what is being connected, so it steps back. */
@@ -233,6 +239,7 @@ function PictureCardView(props: CardProps) {
   const served = still && tier !== 'dot' ? src(still) : undefined
   // One just brought in shows as the page has it until then.
   const shown = useDecodedSrc(still, served, served && (act.inMemory(still) ?? served))
+  const [failedSrc, setFailedSrc] = useState<string>()
   useEffect(() => {
     if (still && shown === served) act.seenFromKernel(still)
   }, [still, shown, served])
@@ -246,10 +253,9 @@ function PictureCardView(props: CardProps) {
   const needing = useNeeding(store, [id], solo && tier === 'full')
   const { provenance: made, note: first } = p?.results[p.current]?.made ?? {}
   // Of its edits the last that says something, as what is wrong there shows through those after it.
-  const note = (p && stepChain(p).findLast(({ step, used }) => step.on && used?.made.note)?.used?.made.note) ?? first
-  // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
-  const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
-  // That its model cannot make its recipe as it stands shows the same way, as a grid's cell the model cannot make.
+  const links = useMemo(() => p && stepChain(p), [p])
+  const note = links?.findLast(({ step, used }) => step.on && used?.made.note)?.used?.made.note ?? first
+  // A recipe the model cannot make needs attention even before the card is selected.
   const backend = useStore(store, (s) => s.backend)
   const plugins = useStore(store, (s) => s.plugins)
   const envs = useStore(store, (s) => s.envs)
@@ -261,7 +267,6 @@ function PictureCardView(props: CardProps) {
     const blocked = p?.recipe ? placeStop({ backend, plugins, envs, principal }, p.recipe) : null
     return blocked && (blocked.fix === 'wait' || blocked.fix === 'swap' || blocked.engine) ? blocked : null
   }, [backend, plugins, envs, principal, p])
-  const lacks = held?.engine ? 0 : lacked
   // A text that feeds its prompt shows by its own, before or after it, or in its place.
   const wiredInputs = useMemo(() => readInputs(wired), [wired])
   const from = wiredInputs.get(PROMPT)?.[0]
@@ -311,10 +316,41 @@ function PictureCardView(props: CardProps) {
     })
   }, [linkedKey, mayEdit, store])
   const cast = useCast(store, id)
+  const planned = useMemo(
+    () => (mayEdit && tier === 'full' && p?.recipe ? planForCard(backend, p.recipe, linkedInputs, cast) : null),
+    [mayEdit, tier, p, backend, linkedInputs, cast],
+  )
   const [justMade, seen] = useJustMade(p, run, selected)
+  const detailed = tier === 'full' || tier === 'compact'
+  const overview = justMade.length > 1 && detailed
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
+  const starting = useStore(store, (s) => s.starting.has(id))
   const stopped = useStopped(store, id)
+  // AgentMark follows the words and fade itself. Only gaining or losing the mark changes the card.
+  const marks = marksOf(store)
+  const marked = useSyncExternalStore(
+    useCallback((listener) => marks.listen(id, listener), [marks, id]),
+    () => !!marks.of(id),
+  )
+  const singleStill =
+    detailed && !!shown && shown !== failedSrc && !overview && !clip && !audio && (p?.recipe?.output ?? 'image') === 'image'
+  const recommended = !!props.recommended && props.recommended === result?.asset
+  const active = selected || renaming || seenBy || marked || drop || dragTakes !== null || away || choosing[0] || needing[0]
+  // A missing model or a changed recipe affects the next run, not the picture already made. Keep actual problems in view.
+  const attention = run || starting || awaited || stopped || note || held || unfit || recommended || planned?.plan.problem
+  const resting = singleStill && !active && !attention && !links?.some(({ step, fresh }) => step.on && !fresh)
+  const artwork = useMemo(() => {
+    if (!resting || !p?.recipe) return resting
+    // Use the same inputs as CardInputs, without reading every edge in the document for each card.
+    if (linkedInputs.some((i) => i.empty) || cast.some((one) => castLack(one, undefined)?.tone)) return false
+    const roles: Socket[] = linkedInputs.map((i) => i.role)
+    if (from) roles.push(PROMPT)
+    for (const one of cast) for (const _asset of one.adds) roles.push('reference')
+    return !cardInputIssue(backend, p.recipe, roles)
+  }, [resting, p, linkedInputs, cast, from, backend])
+  const lacked = useLacks(store, artwork ? null : (p?.recipe ?? null), made)?.needs.length ?? 0
+  const lacks = held?.engine ? 0 : lacked
   if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
   // Worded, in the run button's place in the control row, never at the prompt line's end: what the line ends with when
@@ -325,10 +361,11 @@ function PictureCardView(props: CardProps) {
   const sound = !!audio || (!result && p.recipe?.output === 'audio')
   const className =
     `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}` +
-    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}`
+    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}` +
+    `${singleStill ? ' still' : ''}${artwork ? ' artwork' : ''}${props.crowded ? ' crowded' : ''}`
   const dropHue = drop && !drop.choose && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
-  const mark = <AgentMark store={store} place={id} />
+  const mark = marked && <AgentMark store={store} place={id} />
   const media = { height: rect.h }
 
   if (tier === 'dot')
@@ -347,6 +384,11 @@ function PictureCardView(props: CardProps) {
           <div className="card2d-media">
             {audio ? <AudioStrip media={audio} name={p.name} compact /> : shown && <img src={shown} alt={p.name} draggable={false} />}
           </div>
+          {wiredInputs.size > 0 &&
+            Array.from(wiredInputs.keys(), (role) => {
+              const { x, y } = inputPort(rect, role)
+              return <span key={role} className="card2d-in-arrow" aria-hidden style={{ left: x - rect.x, top: y - rect.y }} />
+            })}
           {liked && <span className="card2d-liked-dot" role="img" aria-label="喜欢" />}
           {ring}
           {mark}
@@ -356,8 +398,9 @@ function PictureCardView(props: CardProps) {
 
   // Keep the automatic name in the document so a later prompt can still name the picture.
   const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? p.name) : p.name
-  const older = p.results.length - 1
-  const recipe = tier === 'full' ? p.recipe : null
+  const older = !artwork && p.results.length > 1
+  const body = !artwork && tier === 'full'
+  const recipe = body ? p.recipe : null
   const studio = recipe?.creation?.studio
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
@@ -400,12 +443,10 @@ function PictureCardView(props: CardProps) {
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
   const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined
-  // A run of several's results two by two in its picture's place, which show them all, as the strip and the count would.
-  const overview = justMade.length > 1 && (tier === 'full' || tier === 'compact')
-  const strip = controls && solo && older > 0 && !overview && stripFits(rect.h, !!clip || !!audio, !!failed)
+  const strip = controls && solo && older && !overview && stripFits(rect.h, !!clip || !!audio, !!failed)
   const over = strip || !!failed
-  // Status always shows: the count gives way only to the strip, whose 全部 says it; a failure's band carries it.
-  const count = older > 0 && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
+  // The strip's 全部 says the count; a failure's band carries it.
+  const count = older && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
       <TitleRow
@@ -416,27 +457,29 @@ function PictureCardView(props: CardProps) {
         titled={titled}
       >
         <SeenTag by={seenBy} />
-        {!overview && !busy && props.recommended && props.recommended === result?.asset && (
+        {!overview && !busy && recommended && (
           <span className="card2d-tag recommended" data-tip="Agent 推荐">
             推荐
           </span>
         )}
-        <Badges
-          store={store}
-          id={id}
-          p={p}
-          stale={busy ? null : staleWhy(freshness)}
-          busy={busy}
-          liked={liked}
-          lacks={lacksInRow ? 0 : lacks}
-          unfit={unfitInRow ? null : unfit}
-          held={heldInRow ? null : held}
-          compact={tier === 'compact'}
-        />
+        {!artwork && (
+          <Badges
+            store={store}
+            id={id}
+            p={p}
+            stale={busy ? null : staleWhy(freshness)}
+            busy={busy}
+            liked={liked}
+            lacks={lacksInRow ? 0 : lacks}
+            unfit={unfitInRow ? null : unfit}
+            held={heldInRow ? null : held}
+            compact={tier === 'compact'}
+          />
+        )}
       </TitleRow>
       <div className={`card2d-stack${dropHue ? ' drop' : ''}`} style={dropHue} {...hover}>
-        {older > 0 && <span className="card2d-peek far" />}
-        {older > 0 && <span className="card2d-peek" />}
+        {older && <span className="card2d-peek far" />}
+        {older && <span className="card2d-peek" />}
         <div className="card2d-box">
           {mark}
           <div className="card2d-media" style={media}>
@@ -466,7 +509,7 @@ function PictureCardView(props: CardProps) {
                 src={src}
               />
             ) : shown ? (
-              <img src={shown} alt={p.name} draggable={false} />
+              <img src={shown} alt={p.name} draggable={false} onError={() => setFailedSrc(shown)} onLoad={() => setFailedSrc(undefined)} />
             ) : (
               // A run's state takes the empty picture's place, and the prompt field below asks for a description; so does
               // the start it waits on, as it did on the new picture's card.
@@ -477,9 +520,9 @@ function PictureCardView(props: CardProps) {
                 <span className="card2d-empty">{sound ? <Headphones /> : video ? <Film /> : <Picture />}</span>
               ))
             )}
-            <RunOverlay store={store} id={id} run={run} badge={!titled ? null : tier === 'full' ? 'words' : 'dot'} />
+            {(run || starting) && <RunOverlay store={store} id={id} run={run} badge={!titled ? null : tier === 'full' ? 'words' : 'dot'} />}
             {!failed && count}
-            {hovered && mayEdit && tier === 'full' && result && !overview && <LikeButton store={store} id={id} liked={liked} />}
+            {hovered && mayEdit && body && result && !overview && <LikeButton store={store} id={id} liked={liked} />}
             {/* Over the media's foot, not under it: placing and tidying keep room below a card for its control row
                 alone (CONTROL_ROW), so the card grows by nothing else. No taller than the media, which would cut it
                 off from the top: a strip that does not fit gives way. The reason is cut to a line, so its tip has the
@@ -506,7 +549,7 @@ function PictureCardView(props: CardProps) {
               </div>
             )}
           </div>
-          {tier === 'full' && (
+          {body && (
             <div className="card2d-body">
               {/* What the result did not follow, one line whatever its length: it takes 24 px of the room below the card,
                   which the control row leaves it while it does not show, and the gap to the next card while it does. */}
@@ -557,12 +600,12 @@ function PictureCardView(props: CardProps) {
                   </>
                 )}
                 {mayEdit && !recipe && result && <StudioButton store={store} id={id} />}
-                {mayEdit && recipe && (
+                {planned && recipe && (
                   <ModelTools
                     key={id}
                     target={id}
                     asset={!clip && !audio ? result?.asset : undefined}
-                    planned={planForCard(backend, recipe, linkedInputs, cast)}
+                    planned={planned}
                     store={store}
                     recipe={recipe}
                     edit={act.pictureEdit(store, id)}

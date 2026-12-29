@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, startWire, test, TWO_RUNS } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
   const app = await launch()
@@ -201,8 +201,7 @@ test('the inspector of a picture with an input and a text for its prompt does no
     // The new snippet's field takes the keys; left, the drag below types nothing into it.
     await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
     await window.keyboard.press('Escape')
-    await lighthouse.locator('.card2d-out').hover()
-    await window.mouse.down()
+    await startWire(window, lighthouse)
     await aimInput(window, cabin, 'reference')
     await window.mouse.up()
     await cabin.locator('.card2d-media').click()
