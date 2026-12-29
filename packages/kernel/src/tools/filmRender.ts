@@ -18,6 +18,7 @@ import { KernelError } from '../shared/rpc'
 import { lengthText } from '../shared/shotLength'
 import { shotAt } from '../shared/shotPlaces'
 import { clipAt, pictureLength, playedCut, type Cut } from '../shared/timeline'
+import { exportCheck } from '../taskResult'
 import { installs, type Act } from './acts'
 import { asked } from './asked'
 import { checkDownload } from './compute'
@@ -174,6 +175,8 @@ export async function checkFilmExport(ctx: ToolContext, episodeId: string, recor
   if (!isFilmTarget(filmGoal, episodeId, cutId) || latestFilm(episode, cutId, filmGoal?.format)?.id !== record.id)
     return { available: true, note: 'Not the latest requested output. Check read_film before delivery.' }
   const status = await assessFilm(session, { ...filmGoal, episode: episodeId, cut: cutId }, ctx.offering?.(), ctx.exportIntents)
+  // A later timeline check cannot stand in for the file. Reading a previous turn's output is not a new export.
+  if (status.delivered && ctx.turn && session.activity?.get(record.id)?.turn === ctx.turn) ctx.inspection?.(exportCheck(episodeId, record))
   const note = status.delivered
     ? `已核对成片文件与当前剪辑。${status.next}`
     : `尚未通过交付核验：${status.reason ? `${status.reason}。` : ''}${status.next}。`
