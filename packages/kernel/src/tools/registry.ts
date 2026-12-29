@@ -169,7 +169,7 @@ export interface ToolResult {
 }
 
 /** A specific disclosure or editorial decision, in addition to the caller's mode and spend permissions. */
-type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger' | 'scope'>
+export type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger' | 'scope' | 'approver'>
 
 interface ToolBase<A> {
   /** snake_case and stable: models and prompt caches know a tool by it. */

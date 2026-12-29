@@ -83,8 +83,8 @@ function atStart(doc: ProjectDocument, kept: KeptRun, record: (from: ReturnType<
 }
 
 /** A production cap has no price leeway. Check the engine's last quote and the plugin's actual sending notice. */
-function withinQuote(limit: Cost | undefined, cost: Cost | undefined): void {
-  if (!limit || !cost || cost.currency !== limit.currency || !(cost.amount >= 0 && cost.amount <= limit.amount))
+function withinQuote(limit: Cost | undefined, cost: Cost | undefined, count = 1): void {
+  if (!limit || !cost || cost.currency !== limit.currency || !(cost.amount >= 0 && cost.amount * count <= limit.amount))
     throw new RunFailure('生成价格未知或超过本次确认的额度，未提交')
 }
 
@@ -146,7 +146,12 @@ export class GenerationRuns {
     const { more } = terms
     const weighed = terms.weighed?.get(node) ?? NOTHING
     const shown = terms.shown?.[node]
-    const told = terms.prices?.[node]
+    let told = terms.prices?.[node]
+    // The agent's anonymous speech estimate is a ceiling, even if the app closes before the script is sent.
+    if (job.recipe.speech && told === undefined) {
+      const cost = weighed.generation?.making.cost[0]
+      told = cost ? { cost } : null
+    }
     const places = this.#use.steps.namedFor(node, origin, shown)
     const kept: KeptRun = {
       job,
@@ -240,8 +245,9 @@ export class GenerationRuns {
       const { index: first, state, origin, told, press } = kept
       const sent = sentOf(kept, this.#use.costs.paid.all())
       let call: Followed | undefined
+      const capped = job.bound || job.recipe.speech
       let quoted: Cost | undefined
-      let ordered = false
+      let ordered = -1
       /** How many of its results came after it was called off. */
       let unseen = 0
       try {
@@ -255,15 +261,17 @@ export class GenerationRuns {
             ...(sent?.to ? { sent: { to: sent.to, ...(sent.request ? { request: sent.request } : {}) } } : {}),
           },
           ...(account ? { account } : {}),
-          ...(job.bound
+          ...(capped
             ? {
                 agreed: async (_, check) => {
+                  if (job.recipe.speech && !told?.cost) throw new RunFailure('尚未确认配音的固定价格，未提交')
                   const price = await orEnded(() => check(job.recipe), signal)
                   if (!price.ok || price.rate) throw new RunFailure('当前模型不能按确认的条件生成')
-                  if (!job.bound?.cost && (!price.cost || price.cost.amount === 0)) return
-                  withinQuote(job.bound?.cost, price.cost)
+                  if (job.bound && !job.bound.cost && (!price.cost || price.cost.amount === 0)) return
+                  const count = job.recipe.count - (job.skip ?? 0)
+                  withinQuote(job.bound ? job.bound.cost : told?.cost, price.cost, count)
                   // A discount seen by the spend gate may be all that fits in the remaining project budget.
-                  if (at.generation && price.cost?.amount !== 0) withinQuote(making.cost[0], price.cost)
+                  if (at.generation && price.cost?.amount !== 0) withinQuote(making.cost[0], price.cost, count)
                   quoted = price.cost
                 },
               }
@@ -284,12 +292,12 @@ export class GenerationRuns {
             // A generation ends on a request that fails, which counts as open from the same moment (`openCosts`).
             return {
               ...followed,
-              ...(job.bound &&
+              ...(capped &&
                 !known && {
                   sending: async (cost) => {
                     // Let the journal mark the first unanswered order as uncertain, even if a plugin retries.
-                    if (ordered) throw new Error('本次只批准了一次生成，不能重复提交')
-                    ordered = true
+                    if (index <= ordered) throw new Error('本次只批准了一次生成，不能重复提交')
+                    ordered = index
                     withinQuote(quoted, cost)
                     await followed.sending(cost)
                   },

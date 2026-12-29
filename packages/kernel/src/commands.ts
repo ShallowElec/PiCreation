@@ -102,6 +102,9 @@ function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
   const merged: Record<string, unknown> = { ...keptRecipe(tx.document, id, { ...p.recipe, ...recipe } as Recipe) }
+  // A partial model/output edit must not carry the old permission to speak into a different task.
+  if (p.recipe.speech && (merged['output'] !== 'audio' || (merged['model'] !== p.recipe.model && !recipe['speech'])))
+    delete merged['speech']
   for (const key of ['plugins', 'modelFields', 'creation']) if (equal(merged[key], {})) delete merged[key]
   const { source, ...rest } = merged
   const left = typeof source === 'object' && source !== null && (source as { model?: unknown }).model !== merged['model']

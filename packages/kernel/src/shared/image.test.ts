@@ -556,6 +556,23 @@ describe('runnableModels', () => {
     expect(fitRecipe({ ...recipe, output: 'audio', prompt: '风声' }, info).model).toBe('foley')
   })
 
+  it('keeps a dialogue card on its reader, even while unavailable, but never carries speech to a replacement model', () => {
+    const backend = { id: 'desk', name: 'Local', plugin: 'p', ready: true, offers: nothingOffered }
+    const info: BackendInfo = {
+      models: [{ id: 'sound', name: 'Wind', tiers: [], capabilities: ['text-to-audio'], backend: 'desk' }],
+      backends: [backend],
+      runsOn: {},
+    }
+    const heard: Recipe = { ...recipe, model: 'reader', output: 'audio', speech: { backend: 'desk', plugin: 'p' } }
+    expect(fitRecipe(heard, info)).toEqual(heard)
+    info.models.push({ id: 'reader', name: 'Reader', tiers: [], capabilities: ['text-to-speech'], backend: 'desk' })
+    expect(fitChange(heard, { prompt: '换一句' }, info)).toMatchObject({ model: 'reader', speech: heard.speech })
+    const sound = fitChange(heard, { model: 'sound' }, info)
+    expect(sound.model).toBe('sound')
+    expect(sound.speech).toBeUndefined()
+    expect(fitChange(heard, { output: 'image' }, info).speech).toBeUndefined()
+  })
+
   const b = (id: string, ready: boolean, missing?: string) => ({ id, ready, ...(missing ? { missing } : {}) })
   const draws = (id: string, backend: string) => ({ id, backend, capabilities: ['text-to-image'] })
   const models = [draws('sft', 'moss'), draws('flux', 'cloud'), { id: 'sam', backend: 'onnx', capabilities: ['segment'] }]

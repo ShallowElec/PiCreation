@@ -161,6 +161,7 @@ it.each(['image', 'freeze'])('samples distinct caption events over a static %s w
   const events = editEvents(played, episode)
   const clip = played.clips[0]!
   expect(eventSamples(events, clip, { start: 0, end: 100 }, 3)).toEqual([10, 70])
+  expect(eventSamples(events, clip, { start: 0, end: 100 }, 3, 'picture')).toEqual([10])
   expect(eventSamples(events, clip, { start: 0, end: 100 }, 1)).toEqual([10])
   expect(eventSamples(events, clip, { start: 11, end: 71 }, 3)).toEqual([70])
 })

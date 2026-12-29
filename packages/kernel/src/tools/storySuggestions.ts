@@ -55,7 +55,7 @@ export interface StoryToolsOptions {
 }
 
 /** A built-in turn belongs to its page. A caller without one follows their own last active page, never a collaborator's. */
-function activeStoryFor(ctx: ToolContext, { views }: Pick<StoryToolsOptions, 'views'>) {
+export function activeStoryFor(ctx: ToolContext, { views }: Pick<StoryToolsOptions, 'views'>) {
   const { document, rev } = ctx.session.bus
   const account = ctx.account ?? OWNER
   const view = (ctx.client === undefined ? undefined : views.of(ctx.client))?.view ?? views.active(account)?.view

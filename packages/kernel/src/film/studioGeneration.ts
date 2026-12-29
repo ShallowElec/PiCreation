@@ -165,7 +165,7 @@ function boardDraft(parts: KernelParts, session: Session, account: string, episo
 }
 
 /** Both production paths fit a single shot to the active cut, including its pinned settings and reference sockets. */
-function newShotDraft(
+export function newShotDraft(
   doc: ProjectDocument,
   episode: Episode,
   shot: StoryShot,
@@ -245,7 +245,7 @@ const route = ({ id: on, plugin, cloud, machine }: BackendSummary): Bound => ({
 const fingerprint = (job: Job, at: Bound, cost: Cost[]) =>
   `${receipt(job, at.on, at.plugin, cost)}:${hash([at.machine, at.cloud, at.design, job.drawing])}`
 
-function unresolved(session: Session, account: string, node: string, recipe: Recipe, prior?: GenerationCheckpoint) {
+export function unresolved(session: Session, account: string, node: string, recipe: Recipe, prior?: GenerationCheckpoint) {
   const related = (id: string) => {
     if (prior?.node === id) return false
     if (id === node) return true

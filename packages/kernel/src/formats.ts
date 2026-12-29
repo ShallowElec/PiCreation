@@ -114,7 +114,7 @@ const steps: Record<number, (file: Json) => Json> = {
   9: (file) => ({ ...file, version: 10 }),
   // Format 11 keeps a reusable model beside a rendered image or video, and freezes it in a scene's inputs.
   10: (file) => ({ ...file, version: 11 }),
-  // Format 12 adds optional editing controls, layers, production records, review evidence and export settings.
+  // Format 12 adds editing controls, production records and explicitly bound dialogue cards. Old audio remains sound.
   11: (file) => ({ ...file, version: 12 }),
 }
 
@@ -567,7 +567,27 @@ function experimentalDesigns(file: Json): Json {
 function to11(file: Json, changes = editingChanges(file)): { file: Json; lost: string[] } {
   const { lose, lost } = tally()
   const document = filmTo11(changes, lose)
-  return { file: { ...file, document, version: 11 }, lost: lost() }
+  const old = { ...file, document, version: 11 }
+  if (!changes.speech) return { file: old, lost: lost() }
+  // Dropping only the binding would let the older app send the script as a sound-effect prompt, even via a past take.
+  const pictures = mapParams(old, (params) =>
+    mapRecipes(
+      params,
+      (recipe) => {
+        if (recipe['speech'] === undefined) return recipe
+        lose('份文字配音参数和引擎绑定（旧版无法重跑）')
+        return null
+      },
+      (result) => {
+        const made = result['made']
+        if (!isObject(made) || !isObject(made['recipe']) || made['recipe']['speech'] === undefined) return result
+        lose('条文字配音生成记录和引擎绑定（保留录音）')
+        const { made: _record, ...rest } = result
+        return rest
+      },
+    ),
+  )
+  return { file: pictures, lost: lost() }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

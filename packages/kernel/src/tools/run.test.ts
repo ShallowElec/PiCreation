@@ -413,6 +413,7 @@ function serviceFor(
   if (!registry.get('canvas_view')) registry.register({ ...registry.get('look')!, name: 'canvas_view' })
   let turns = 0
   return new AgentService({
+    dataDir: dir,
     open: () => session,
     secrets: () => ({ get: unused, set: unused }),
     models: () => models,

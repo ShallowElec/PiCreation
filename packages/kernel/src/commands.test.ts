@@ -183,6 +183,18 @@ describe('image.setRecipe', () => {
     })
   })
 
+  it.each([{ model: 'sound' }, { output: 'video' }])('drops the speech binding only when changing the task with %j', (patch) => {
+    const bus = dropped()
+    const speech = { backend: 'desk', plugin: 'reader' }
+    set(bus, { model: 'kokoro', output: 'audio', speech })
+    set(bus, { prompt: '旁白' })
+    expect(recipeOf(bus)?.speech).toEqual(speech)
+    set(bus, patch)
+    expect(recipeOf(bus)?.speech).toBeUndefined()
+    bus.undo({ actor: 'user' })
+    expect(recipeOf(bus)).toMatchObject({ output: 'audio', model: 'kokoro', speech, prompt: '旁白' })
+  })
+
   it('changing a card’s prompt keeps its workflow source', () => {
     const bus = dropped()
     set(bus, { prompt: '夜景' })

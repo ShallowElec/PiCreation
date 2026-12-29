@@ -1,19 +1,42 @@
 /** Calls of the built-in agent; what it does reaches the pages on the `agent` channel, its questions on `asks`. */
 import { z } from 'zod'
-import type { AgentState } from '../agent'
+import type { AgentRecovery, AgentState } from '../agent'
+import { exportIntentDecisionSchema } from '../exportIntent'
+import { reviewTargetSchema, reviewNoteSchema, reviewSubmissionSchema, type ReviewHistory } from '../reviewArchive'
+import { assistSchema, type Assistance } from '../filmCreation'
+import { deskActionSchema, type CutDesk, type CutPreview, type DeskResult } from '../cutDesk'
+import { directionRefs, maxDirectionCalls, type DirectionResult } from '../directionEvidence'
+import type { Finding } from '../finish'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { PICTURE_ID } from '../mediaId'
 import type { Region } from '../regions'
 import { call, type CallTable } from '../rpc'
+import { outputOptions, saved } from './film'
 
 export const MODES_BATCH = 100
 
-const layoutId = z.string().regex(/^[0-9a-f]{32}$/)
+const consent = {
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  provider: z.string().min(1),
+  model: z.string().min(1),
+}
+const continuity = saved.extend({ ...consent, rev: z.int().nonnegative(), range: outputOptions.shape.range.unwrap() })
+export type ContinuityRequest = z.infer<typeof continuity>
+const direction = continuity.extend({
+  confirmed: z.literal(true),
+  billing: z.enum(['metered', 'plan']),
+  cap: z.strictObject({ amount: z.number().positive(), currency: z.literal('USD') }),
+  script: z.boolean(),
+  refs: directionRefs,
+  maxCalls: z.int().min(1).max(maxDirectionCalls),
+})
+export type DirectionRequest = z.infer<typeof direction>
+const filmAssist = saved.extend({ ...consent, rev: z.int().nonnegative(), task: assistSchema })
+export type FilmAssistRequest = z.infer<typeof filmAssist>
+
 const layout = z
   .strictObject({
-    id: layoutId,
-    provider: z.string().min(1),
-    model: z.string().min(1),
+    ...consent,
     width: z.int().min(64).max(4096),
     height: z.int().min(64).max(4096),
     prompt: z.string().trim().max(4000),
@@ -21,6 +44,10 @@ const layout = z
   })
   .refine(({ prompt, asset }) => !!prompt || !!asset, '请描述画面或选择一张图片')
 export type LayoutRequest = z.infer<typeof layout>
+
+const id = z.string().min(1).max(512)
+const cancelReview = (title: string) =>
+  ({ title: `取消${title}`, at: 'film', risks: ['interrupt'], undo: 'none', note: '已经发送的请求仍可能计费' }) as const
 
 export const agentCalls = {
   /** Stops an agent at work, by its id (`AgentAtWork`): what it does is aborted, its runs are called off, and its later calls refused. */
@@ -44,6 +71,91 @@ export const agentCalls = {
   agentModesHere: call('own', z.array(z.string().min(1)).max(MODES_BATCH)).returns<Record<string, ModeSet>>({
     plumbing: 'What the page draws the mode of an agent from that is not at work',
   }),
+  /** Stop or release only the exact active turn, never a later one on the same page. */
+  agentAbort: call('edit', id).returns({
+    title: '停止这一轮',
+    at: 'agent',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '已经提交的生成仍会继续，可能计费',
+  }),
+  agentPause: call({ scope: 'edit', spending: '发送' }, id, z.boolean()).returns({
+    title: '暂停或继续这一轮',
+    at: 'agent',
+    risks: ['interrupt', 'money', 'send'],
+    undo: 'again',
+    note: '在下一步前暂停，继续后可能向模型发送请求并计费',
+  }),
+  agentCutDesk: call('edit', id, id).returns<CutDesk>({ plumbing: 'The edits visible to the requesting page' }),
+  agentCutPreview: call('edit', id, id, id, z.int().nonnegative()).returns<CutPreview>({ plumbing: 'A specific edit before and after' }),
+  agentCutDecide: call({ scope: 'edit', spending: '发送' }, deskActionSchema).returns<DeskResult>({
+    title: '采用或还原剪辑改动',
+    at: 'film',
+    risks: ['money', 'send'],
+    undo: 'step',
+    note: '决定会释放等待中的任务，补充指令会发给模型，可能计费',
+  }),
+  agentReviewHistory: call('edit', reviewTargetSchema).returns<ReviewHistory>({ plumbing: 'Private notes and decisions on this cut' }),
+  agentReviewPreview: call('edit', reviewTargetSchema, id).returns<CutPreview>({ plumbing: 'A snapshot from the reviewer’s archive' }),
+  agentReviewNote: call('edit', reviewNoteSchema).returns<ReviewHistory>({
+    title: '添加或删除私人审片批注',
+    at: 'film',
+    risks: ['purge'],
+    undo: 'none',
+    note: '批注仅保存在本机，删除后无法找回',
+  }),
+  agentReviewSend: call({ scope: 'own', spending: '发送' }, reviewSubmissionSchema).returns<{ turn: string; history: ReviewHistory }>({
+    title: '按批注修改剪辑',
+    at: 'film',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '把选中的批注发送给确认的模型，可能计费；剪辑改动仍需审阅',
+  }),
+  agentContinuity: call({ scope: 'edit', spending: '发送' }, continuity).returns<{ findings: Finding[]; notices: string[] }>({
+    title: '检查画面连续性',
+    at: 'film',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '向指定模型发送所选范围内的画面缩略图，可能计费',
+  }),
+  agentContinuityAbort: call('edit', consent.id).returns(cancelReview('画面检查')),
+  agentDirection: call({ scope: 'edit', spending: '发送' }, direction).returns<DirectionResult>({
+    title: '导演审片',
+    at: 'film',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '按确认的范围、素材和请求次数向指定模型发送审片证据，可能计费',
+  }),
+  agentDirectionAbort: call('edit', consent.id).returns(cancelReview('导演审片')),
+  agentFilmAssist: call({ scope: 'edit', spending: '发送' }, filmAssist).returns<Assistance>({
+    title: '剪辑辅助',
+    at: 'film',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '向指定模型发送所选内容，画面检索会发送缩略图，可能计费',
+  }),
+  agentFilmAssistAbort: call('edit', consent.id).returns(cancelReview('剪辑辅助')),
+  agentExportDecision: call('own', exportIntentDecisionSchema).returns({
+    title: '确认或撤回成片意图',
+    at: 'film',
+    risks: [],
+    undo: 'again',
+  }),
+  agentRecoveries: call('edit', id).returns<AgentRecovery[]>({ plumbing: 'Interrupted tasks of this token holder and project' }),
+  agentResume: call({ scope: 'edit', spending: '发送' }, id, id).returns<{ turn: string }>({
+    title: '继续中断的任务',
+    at: 'agent',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '会把原始指令与已保存进度发给确认的模型，可能计费',
+  }),
+  agentDiscard: call('edit', id, id).returns({
+    title: '放弃续作',
+    at: 'agent',
+    risks: ['purge'],
+    undo: 'none',
+    note: '删除本机的续作指令与进度，不影响已完成的改动',
+  }),
   /** One draft, outside the conversation. Only pass an asset after consent to send it to this provider and model. */
   agentLayout: call({ scope: 'edit', spending: '发送' }, layout).returns<{ prompt: string; regions: Region[] }>({
     title: '规划画面布局',
@@ -52,7 +164,7 @@ export const agentCalls = {
     undo: 'none',
     note: '向选定模型发送描述或确认过的图片缩略图，可能计费。只返回草案，不改动画布',
   }),
-  agentLayoutAbort: call('edit', layoutId).returns({
+  agentLayoutAbort: call('edit', consent.id).returns({
     title: '取消布局规划',
     at: 'agent',
     risks: ['interrupt'],
@@ -83,9 +195,15 @@ export const agentCalls = {
   }),
   /**
    * Starts a turn on the calling page's conversation and answers at once with its id; while the page's turn runs, the
-   * text steers it instead. Refused with no provider logged in.
+   * text steers it instead. With a turn id it can only steer that turn, never start another. Review is a start-only
+   * choice; a skipped middle argument arrives as null over JSON.
    */
-  agentPrompt: call({ scope: 'edit', spending: '发送' }, z.string().trim().min(1).max(4000)).returns<{ turn: string }>({
+  agentPrompt: call(
+    { scope: 'edit', spending: '发送' },
+    z.string().trim().min(1).max(4000),
+    z.string().min(1).nullish(),
+    z.boolean().nullish(),
+  ).returns<{ turn: string }>({
     title: '发送',
     at: 'agent',
     risks: ['money', 'send'],

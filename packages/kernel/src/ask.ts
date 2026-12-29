@@ -24,18 +24,26 @@ export interface AskOptions {
    * Whether the page `client` is connected; with no client, whether any page is. With `scope`, one whose token holds it;
    * with `account`, one of that person's.
    */
-  present(client?: string, scope?: Scope, account?: string): boolean
+  present(client?: string, scope?: Scope, account?: string, principalId?: string): boolean
   /** Hands every question still waiting, oldest first, to the pages after each change. */
   emit(list: PendingAsk[]): void
   /** Refuses a question for no one in particular (`AskRequest.account`), as a server's kernel does. */
   accountNeeded?: boolean
 }
 
-/** Whether `principal` may answer `ask`; an in-process caller, with none, may answer any. */
-const mayAnswer = (ask: Pick<AskRequest, 'scope' | 'account'>, principal: Principal | undefined) =>
-  principal?.kind !== 'agent' &&
-  (ask.scope === undefined || refusal(principal, ask.scope) === null) &&
-  (principal === undefined || ask.account === undefined || ask.account === accountOf(principal))
+/** The same check protects both the disclosure and the decision, even when another device reuses a tab id. */
+function mayAnswer({ scope, account, approver }: AskRequest, principal: Principal | undefined) {
+  if (!principal) return !approver
+  if (principal.kind === 'agent' || (scope && refusal(principal, scope)) || (account !== undefined && account !== accountOf(principal)))
+    return false
+  return (
+    !approver ||
+    (principal.id === approver.id &&
+      principal.kind === approver.kind &&
+      principal.device?.id === approver.device &&
+      approver.scopes.every((required) => principal.scopes.includes(required)))
+  )
+}
 
 /**
  * The questions of `list` that the page `client` of `principal` may answer, the only ones it is shown; all of them for
@@ -65,7 +73,8 @@ export class Ask {
   #ask(request: AskRequest, signal?: AbortSignal, call?: CallRecord): Promise<AskAnswer> {
     if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
     if (this.#options.accountNeeded && request.account === undefined) return Promise.resolve({ action: 'unavailable' })
-    if (!this.#options.present(request.client, request.scope, request.account)) return Promise.resolve({ action: 'unavailable' })
+    if (!this.#options.present(request.client, request.scope, request.account, request.approver?.id))
+      return Promise.resolve({ action: 'unavailable' })
     const { timeoutMs: asked = DEFAULT_TIMEOUT_MS, ...rest } = request
     const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, asked))
     const at = Date.now()

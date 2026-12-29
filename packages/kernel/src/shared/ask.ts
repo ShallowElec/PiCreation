@@ -6,7 +6,7 @@ import type { Effect } from '@picreation/core'
 import type { Cost, Field } from '@picreation/plugin-api'
 import { MUST } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
-import type { Scope } from './auth'
+import type { PrincipalKind, Scope } from './auth'
 
 /** What a question asks the user to fill in: the plain field types every renderer can show. */
 export type AskField = Extract<Field, { type: 'text' | 'secret' | 'number' | 'boolean' | 'choice' }>
@@ -57,6 +57,8 @@ export interface AskRequest {
    * such pages are shown the question. Any page that hears questions when left out.
    */
   scope?: Scope
+  /** A tab id is self-reported. A private approval also requires the initiating token or device and every listed scope. */
+  approver?: { id: string; kind: PrincipalKind; device?: string; scopes: Scope[] }
   /** How long to wait for an answer, in ms; 5 minutes when left out. */
   timeoutMs?: number
 }

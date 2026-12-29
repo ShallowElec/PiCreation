@@ -984,7 +984,7 @@ const wav = ['-c:a', 'pcm_f32le', '-rf64', 'auto', '-map_metadata', '-1', '-map_
 const wavBytes = (samples: number) => samples * 8 + 256
 
 /** Long masks and automation can exceed even a single-frame command line. Reuse one script per serial render job. */
-function filterScripts(runtime: Pick<FilmRuntime, 'ffmpeg' | 'process'>, dir: string, signal?: CancelSignal) {
+export function filterScripts(runtime: Pick<FilmRuntime, 'ffmpeg' | 'process'>, dir: string, signal?: CancelSignal) {
   let scriptOption: string | undefined
   return async (args: string[]) => {
     const graph = args.indexOf('-filter_complex')

@@ -864,7 +864,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
     const base = original ? { ...original, ...(prompt !== undefined && { prompt }), seed: null } : newRecipe(prompt ?? '', personOf(ctx))
     const patch = given(fields)
-    if (ctx.compute && !base.creation?.studio) {
+    if (ctx.compute && !base.creation?.studio && !base.speech) {
       const lines = inputs ?? (variantOf === undefined ? [] : inputEdges(ctx.session.bus.document, variantOf))
       const wanted = { output: fields.output ?? base.output, model: fields.model, prompt: base.prompt }
       patch.model = chooseModel(
@@ -1331,7 +1331,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     if (compute) {
       for (const id of items) {
         const { recipe } = pictureOf(ctx, id)
-        if (!recipe || recipe.creation?.studio) continue
+        if (!recipe || recipe.creation?.studio || recipe.speech) continue
         const roles = inputEdges(ctx.session.bus.document, id).map((l) => l.role)
         const wanted = {
           output: fields.output ?? recipe.output,

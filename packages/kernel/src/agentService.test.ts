@@ -24,9 +24,11 @@ import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
-import { filmEdit, readFilm } from './shared/film'
-import { defaultRecipe, IMAGE } from './shared/image'
-import { emptyCut } from './shared/timeline'
+import type { CutDesk, DeskAction } from './shared/cutDesk'
+import { filmEdit, filmId, readFilm } from './shared/film'
+import { followCut, storedCut } from './shared/followCut'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from './shared/image'
+import { emptyCut, type Cut } from './shared/timeline'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
 import type { AgentMode } from './shared/agentMode'
@@ -149,6 +151,8 @@ async function setup(
     reply?: (ask: PendingAsk) => AskReply
     error?: (message: string) => void
     mode?: AgentMode
+    present?: (client: string, account: string) => boolean
+    holdRun?: boolean
   } = {},
 ) {
   const grants = new Grants()
@@ -278,9 +282,9 @@ async function setup(
         at: 0,
         actor: ctx.actor,
         turn: ctx.turn,
-        kind: 'llm',
-        title: '对话',
-        cost: [{ amount: 2, currency: 'USD' }],
+        kind: o.holdRun ? 'run' : 'llm',
+        title: o.holdRun ? '生成' : '对话',
+        cost: [{ amount: 2, currency: o.holdRun ? 'CNY' : 'USD' }],
         estimated: false,
       })
       return { text: 'paid' }
@@ -304,7 +308,9 @@ async function setup(
     set: async (namespace, entries) => void vaults.set(account, { ...vaults.get(account), [namespace]: entries }),
   })
   const agent = new AgentService({
+    dataDir: dir,
     open: () => current,
+    ...(o.present && { present: o.present }),
     secrets: (account) => vaultOf(account),
     models: (_providers, secrets) => o.make?.(secrets) ?? o.models ?? fauxAgentModels([]),
     registry,
@@ -344,10 +350,10 @@ async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
     keptSource: async () => undefined,
     routes: {
       checkFilm: unused,
-      finishFilm: unused,
-      composeFilm: unused,
       cancelFilm: unused,
       exportFilm: unused,
+      finishFilm: unused,
+      composeFilm: unused,
       transcribeFilmSound: unused,
       filmHasSound: unused,
       studioMediaInfo: unused,
@@ -357,12 +363,13 @@ async function filmAgent(models: AgentModels, mode: AgentMode = 'auto') {
   return service
 }
 
+const api = (agent: AgentService) => bindCalls(agentCalls, agentRoutes(agent, {} as Parameters<typeof agentRoutes>[1], unused, unused))
+
 describe('agentLayout', () => {
   const request = { id: 'a'.repeat(32), provider: 'faux', model: 'faux-opus', width: 1024, height: 768, prompt: '做一张灯塔海报' }
   const region = { label: 'text', caption: '白色手写标题', text: '海岸\n灯塔', bbox: [0.15, 0.1, 0.9, 0.3] }
   const draft = { prompt: '明亮的灯塔海报', regions: [region] }
   const caller = { client: 'tab', principal: { ...holder('ann-token'), account: 'ann' } }
-  const api = (agent: AgentService) => bindCalls(agentCalls, agentRoutes(agent, {} as Parameters<typeof agentRoutes>[1], unused, unused))
 
   it('keeps scripted creation calls out of one-off layout drafts', async () => {
     const { agent, receipt } = await setup({ models: fakeAgentModels() })
@@ -532,7 +539,496 @@ describe('agentLayout', () => {
   })
 })
 
+async function filmTurn(steps: FauxResponseStep[], review = true) {
+  const models = fauxAgentModels(steps)
+  const stream = vi.spyOn(models, 'stream')
+  const { agent, session, registry, receipt, release } = await setup({ models, holdRun: true })
+  const { dispatch } = api(agent)
+  const page = { client: 'cut-page', principal: holder('editor') }
+  const { documentId, bus } = session
+  const episodeId = 'episode-1'
+  const current = () => {
+    const episode = readFilm(bus.document.nodes).film.episodes[0]!
+    return followCut(bus.document, episode, episode.cuts[0]!, NOTHING_OFFERED)
+  }
+  const save = (cut: Cut, baseRev = bus.rev, turn?: string) => {
+    const { id, ...params } = storedCut(cut)
+    const result = bus.execute({
+      command: 'film.save',
+      args: { put: [{ id: filmId('cut', episodeId, id), params: { ...params, created: 1 } }], remove: [] },
+      baseRev,
+      actor: turn ? 'agent:builtin' : 'user',
+      ...(turn && { turn }),
+    })
+    if (!result.ok) throw new Error(result.message)
+    return result.rev
+  }
+  save({
+    ...emptyCut('cut-1'),
+    captions: ['甲', '乙', '丙'].map((text, i) => ({ id: `private-${i}`, text, start: i * 24, frames: 12 })),
+  })
+  let inserted = 0
+  const word = z.string().optional()
+  registry.register({
+    name: 'edit_lines',
+    title: '字幕',
+    description: 'Edit subtitle cues.',
+    effect: 'edit',
+    input: z.object({ first: word, second: word, third: word, insert: word, together: word }),
+    source: 'builtin',
+    does: [],
+    async run({ first, second, third, insert, together }, ctx) {
+      if (!ctx.cutEdit) throw new Error('No cut editor')
+      const before = current()
+      const rev = bus.rev
+      const captions = before.captions.map((cue, i) => ({ ...cue, text: [first, second, third][i] ?? cue.text }))
+      if (insert) captions.push({ id: `private-insert-${++inserted}`, text: insert, start: 96, frames: 12 })
+      ctx.progress('准备改动', { rev, episodeId, cutId: before.id, frame: 0 })
+      const written = await ctx.cutEdit({
+        before,
+        after: { ...before, captions },
+        episodeId,
+        cutId: before.id,
+        title: '调整字幕',
+        reason: '对齐 /private/name.mov',
+        rev,
+        ...(together === 'linked'
+          ? { coupled: '两条字幕要同时采用' }
+          : together && { atomic: '连同剧本一起修改', approved: together === 'confirmed' }),
+        current,
+        commit: (cut) => save(cut, rev, ctx.turn),
+        restore: save,
+      })
+      ctx.progress('准备好的全部字幕', { rev: written, episodeId, cutId: before.id, frame: 0, clip: captions[0]!.id })
+      return { text: JSON.stringify({ rev: written, proposed: captions.map((cue) => cue.id) }) }
+    },
+  })
+  const prompt = review ? ['改字幕', null, true] : ['改字幕']
+  const { turn } = (await dispatch('agentPrompt', prompt, page)) as { turn: string }
+  const live = async () => (await agent.state(OWNER)).running.find((r) => r.turn === turn)
+  const desk = () => agent.cutDesk(documentId, turn, page)
+  const pending = async () => {
+    await expect.poll(live).toMatchObject({ desk: { pending: true } })
+    return desk()
+  }
+  const choose = (d: CutDesk, groups: string[], instruction?: string, index = 0): DeskAction => {
+    const visit = d.visits[index]!
+    return {
+      documentId,
+      turn,
+      visit: visit.id,
+      version: d.version,
+      rev: bus.rev,
+      action: visit.state === 'pending' ? 'accept' : 'restore',
+      groups,
+      ...(instruction && { instruction }),
+    }
+  }
+  const decide = (action: DeskAction) => dispatch('agentCutDecide', [action], page)
+  const words = () => current().captions.map(({ text }) => text)
+  return {
+    agent,
+    page,
+    turn,
+    bus,
+    documentId,
+    release,
+    desk,
+    live,
+    pending,
+    choose,
+    decide,
+    dispatch,
+    current,
+    words,
+    save,
+    stream,
+    receipt,
+  }
+}
+
+describe('the calling page’s cut decisions', () => {
+  const revise = { first: '新甲', second: '新乙' }
+  const group = (desk: CutDesk, item: number) => desk.visits[0]!.groups.find((g) => g.marks.some((m) => m.item === `private-${item}`))!.id
+
+  it('does not start a review after the page left while its login was being checked', async () => {
+    let connected = true
+    const { agent } = await setup({ present: () => connected })
+    const prompt = agent.prompt('调整字幕', { client: 'tab' }, undefined, true)
+    connected = false
+    agent.disconnected('tab')
+    await expect(prompt).rejects.toThrow('已断开')
+    expect((await agent.state(OWNER)).running).toEqual([])
+  })
+
+  it('keeps proposals private and reports only the accepted subset, even with a queued instruction', async () => {
+    const t = await filmTurn([calls(['edit_lines', revise]), replySeeing('继续下一段')])
+    const desk = await t.pending()
+    expect(t.words()).toEqual(['甲', '乙', '丙'])
+    expect(JSON.stringify(await t.live())).not.toContain('private')
+    const selected = group(desk, 1)
+    const action = { ...t.choose(desk, [selected], '继续下一段'), decision: '留住第一句的迟疑' }
+    const preview = [t.documentId, t.turn, action.visit, action.version]
+    for (const other of [
+      { ...t.page, client: 'other' },
+      { ...t.page, principal: holder('other') },
+    ]) {
+      await expect(t.dispatch('agentCutDesk', [t.documentId, t.turn], other)).rejects.toThrow('这个页面')
+      await expect(t.dispatch('agentCutPreview', preview, other)).rejects.toThrow('这个页面')
+      await expect(t.dispatch('agentCutDecide', [action], other)).rejects.toThrow('这个页面')
+    }
+    await expect(t.dispatch('agentCutDesk', ['another-document', t.turn], t.page)).rejects.toThrow('项目')
+    await expect(t.dispatch('agentPrompt', ['改成实时', t.turn, false], t.page)).rejects.toThrow('开始新一轮')
+    await expect(t.decide({ ...action, groups: ['unknown'] })).rejects.toThrow('变更')
+    await expect(t.dispatch('agentCutDecide', [{ ...action, after: t.current() }], t.page)).rejects.toThrow()
+    expect(await t.dispatch('agentCutPreview', preview, t.page)).toMatchObject({
+      before: { captions: [{ text: '甲' }, { text: '乙' }, { text: '丙' }] },
+      after: { captions: [{ text: '新甲' }, { text: '新乙' }, { text: '丙' }] },
+    })
+    expect(await t.decide(action)).toEqual({ rev: t.bus.rev, applied: [selected] })
+    expect(await t.receipt(t.turn)).toMatchObject({ outcome: 'done', reply: '看到了：继续下一段', wrote: true })
+    expect(t.words()).toEqual(['甲', '新乙', '丙'])
+    const sent = JSON.stringify(t.stream.mock.calls.at(-1)![1].messages)
+    expect(sent).toContain('Do not reapply')
+    expect(sent).not.toContain('private')
+    expect(sent).not.toContain(action.decision)
+    const target = { documentId: t.documentId, episodeId: 'episode-1', cutId: 'cut-1' }
+    expect(await t.dispatch('agentReviewHistory', [target], t.page)).toMatchObject({
+      records: [{ decision: action.decision, visit: { applied: [selected] } }],
+    })
+    expect(await t.dispatch('agentReviewHistory', [target], { ...t.page, principal: holder('other') })).toEqual({ notes: [], records: [] })
+    expect((await t.receipt(t.turn)).step).toMatchObject({ frame: 24, clip: 'private-1', reason: '调整字幕' })
+    expect(JSON.stringify(await t.receipt(t.turn))).not.toContain('/private/name.mov')
+    await expect(t.dispatch('agentCutPreview', preview, t.page)).rejects.toThrow('变更')
+    await expect(t.decide(action)).rejects.toThrow()
+    expect(t.desk().visits[0]!.applied).toEqual([selected])
+  })
+
+  it('restores one live change without stopping the turn, blocks re-edits and keeps later independent edits', async () => {
+    const t = await filmTurn(
+      [
+        calls(['edit_lines', revise], ['hold', {}]),
+        calls(['edit_lines', { first: '强行重做' }], ['edit_lines', { third: '新丙' }]),
+        replySeeing('余下照常'),
+      ],
+      false,
+    )
+    await expect.poll(t.live).toMatchObject({ status: '等待' })
+    const desk = t.desk()
+    expect(t.words()).toEqual(['新甲', '新乙', '丙'])
+    t.save({ ...t.current(), name: '手改的片名' })
+    await t.decide(t.choose(desk, [group(desk, 0)], '余下照常'))
+    expect(t.words()).toEqual(['甲', '新乙', '丙'])
+    t.release()
+    const ended = await t.receipt(t.turn)
+    expect(ended).toMatchObject({ outcome: 'done', reply: '看到了：余下照常' })
+    expect(t.words()).toEqual(['甲', '新乙', '新丙'])
+    expect(t.desk().visits).toHaveLength(2)
+    const rest = t.choose(t.desk(), [group(desk, 1)])
+    await expect(t.decide({ ...rest, instruction: '不要重启' })).rejects.toThrow('已结束')
+    await expect(t.decide({ ...rest, groups: [group(desk, 0)] })).rejects.toThrow('变更')
+    await t.decide(rest)
+    expect(t.words()).toEqual(['甲', '乙', '新丙'])
+    expect(t.current().name).toBe('手改的片名')
+    expect((await t.receipt(t.turn)).desk?.version).toBeGreaterThan(ended.desk!.version)
+    expect(t.stream).toHaveBeenCalledTimes(3)
+    t.agent.reset(t.page)
+    expect(() => t.desk()).toThrow('这个页面')
+    expect((await t.receipt(t.turn)).desk).toBeUndefined()
+  })
+
+  it('withdraws a pending edit when the person limits the rest of the turn to inspection', async () => {
+    const t = await filmTurn([calls(['edit_lines', revise]), replySeeing('只检查')])
+    const desk = await t.pending()
+    const accept = t.choose(desk, [group(desk, 1)])
+    await t.agent.prompt('只检查，不再改动', t.page, t.turn)
+    await expect(t.decide(accept)).rejects.toMatchObject({ code: 'conflict' })
+    expect(await t.receipt(t.turn)).toMatchObject({ outcome: 'done', wrote: false, reply: '看到了：只检查' })
+    expect(t.words()).toEqual(['甲', '乙', '丙'])
+  })
+
+  it('rejects stale acceptance but lets the page skip, without retrying the same insertion under a fresh id', async () => {
+    const insert = calls(['edit_lines', { insert: '片尾' }])
+    const t = await filmTurn([insert, calls(['edit_lines', { insert: '片尾' }]), fauxAssistantMessage('完成')])
+    const desk = await t.pending()
+    const action = t.choose(
+      desk,
+      desk.visits[0]!.groups.map((g) => g.id),
+    )
+    t.save({ ...t.current(), name: '手改的片名' })
+    await expect(t.decide(action)).rejects.toThrow('项目已变更')
+    await expect(t.decide({ ...action, rev: t.bus.rev })).rejects.toThrow('过期')
+    expect(await t.decide(t.choose(desk, []))).toEqual({ rev: t.bus.rev, applied: [] })
+    const ended = await t.receipt(t.turn)
+    expect(ended).toMatchObject({ outcome: 'error', wrote: false, message: expect.stringContaining('字幕') })
+    expect(ended.step).toBeUndefined()
+    expect(t.desk().visits.map((v) => v.state)).toEqual(['skipped'])
+    expect(t.words()).toEqual(['甲', '乙', '丙'])
+  })
+
+  it('restores all linked timeline changes together without losing a later independent change', async () => {
+    const t = await filmTurn([calls(['edit_lines', { ...revise, together: 'linked' }]), fauxAssistantMessage('完成')])
+    const desk = await t.pending()
+    const linked = group(desk, 0)
+    expect(group(desk, 1)).toBe(linked)
+    await t.decide(t.choose(desk, [linked]))
+    await t.receipt(t.turn)
+    expect(t.words()).toEqual(['新甲', '新乙', '丙'])
+    t.save({ ...t.current(), name: '手改的片名' })
+    await t.decide(t.choose(t.desk(), [linked]))
+    expect(t.words()).toEqual(['甲', '乙', '丙'])
+    expect(t.current().name).toBe('手改的片名')
+  })
+
+  it('requires one decision for a mixed edit and never offers to undo just its timeline', async () => {
+    const t = await filmTurn([
+      calls(['edit_lines', { ...revise, together: 'review' }]),
+      calls(['edit_lines', { third: '新丙', together: 'confirmed' }]),
+      fauxAssistantMessage('完成'),
+    ])
+    const desk = await t.pending()
+    await expect(t.decide(t.choose(desk, [group(desk, 0)]))).rejects.toThrow('整组')
+    expect(t.words()).toEqual(['甲', '乙', '丙'])
+    await t.decide(
+      t.choose(
+        desk,
+        desk.visits[0]!.groups.map((g) => g.id),
+      ),
+    )
+    expect((await t.receipt(t.turn)).outcome).toBe('done')
+    expect(t.words()).toEqual(['新甲', '新乙', '新丙'])
+    await expect(t.decide(t.choose(t.desk(), [group(desk, 0)]))).rejects.toThrow('不能单独还原')
+  })
+
+  it.each(['abort', 'disconnect', 'reset'])('drops a pending proposal on %s and refuses late approval', async (stop) => {
+    const t = await filmTurn([calls(['edit_lines', revise]), fauxAssistantMessage('不应发送')])
+    const desk = await t.pending()
+    const action = t.choose(desk, [group(desk, 0)])
+    t.agent.disconnected('some-other-page')
+    expect((await t.live())?.desk?.pending).toBe(true)
+    if (stop === 'abort') t.agent.abort(t.page)
+    else if (stop === 'disconnect') t.agent.disconnected(t.page.client)
+    else t.agent.reset(t.page)
+    const ended = await t.receipt(t.turn)
+    expect(ended).toMatchObject({ outcome: 'aborted', wrote: false })
+    expect(ended.step).toBeUndefined()
+    const [record] = await Promise.allSettled([t.dispatch('agentCutDesk', [t.documentId, t.turn], t.page)])
+    const forgotten = { status: 'rejected', reason: { message: expect.stringContaining('这个页面') } }
+    const skipped = { status: 'fulfilled', value: { visits: [{ state: 'skipped' }] } }
+    expect(record).toMatchObject(stop === 'reset' ? forgotten : skipped)
+    await expect(t.decide(action)).rejects.toThrow()
+    expect(t.words()).toEqual(['甲', '乙', '丙'])
+    expect(t.stream).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('AgentService', () => {
+  it('keeps the editing scope in the model request but out of the person’s undo label', async () => {
+    const scope = '\n\n【剪辑定位】当前剪辑 14–20 帧'
+    const { agent, receipt, session } = await setup({
+      models: fauxAgentModels([calls(['add_note', { name: '剪辑' }]), replySeeing('【剪辑定位】')]),
+    })
+    const turn = await agent.prompt(`检查画面${scope}`)
+    expect((await receipt(turn.turn)).reply).toBe('看到了：【剪辑定位】')
+    expect(session.bus.undoPreview({ steps: session.bus.stepsOf(turn.turn) })?.label).toBe('Agent：检查画面')
+  })
+
+  it('resumes the same paid turn once and undoes both its edits around a manual edit without taking that one', async () => {
+    const models = fauxAgentModels([
+      calls(['add_note', { name: '灯塔' }], ['hold', {}], ['add_note', { name: '海' }]),
+      replySeeing('再加一张'),
+    ])
+    const { agent, session, receipt, release } = await setup({ models, holdRun: true })
+    const { dispatch } = api(agent)
+    const page = { client: 'tab', principal: holder('editor') }
+    const { turn } = await agent.prompt(PROMPT, page)
+    const live = async () => (await agent.state(OWNER)).running[0]
+    await expect.poll(live).toMatchObject({ status: '等待' })
+    await dispatch('agentPause', [turn, true], page)
+    release()
+    await expect.poll(live).toMatchObject({ pause: 'paused' })
+    await expect(dispatch('agentPause', [turn, false], { ...page, client: 'other' })).rejects.toThrow('这个页面')
+    await expect(dispatch('agentPause', [turn, false], { ...page, principal: holder('other') })).rejects.toThrow('这个页面')
+    expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '手写' } } }, undefined)
+    await dispatch('agentPrompt', ['再加一张', turn], page)
+    await dispatch('agentPause', [turn, false], page)
+    const result = await receipt(turn)
+    expect(result).toMatchObject({ outcome: 'done', reply: '看到了：再加一张', counts: { created: 2 } })
+    expect(result.entries.filter((e) => e.kind === 'run')).toHaveLength(1)
+    await expect(dispatch('agentPrompt', ['再加一张', turn], page)).rejects.toThrow('已结束')
+    expect(undoTask(session, { actor: 'user' }, { task: turn })).toMatchObject({ ok: true })
+    expect(Object.keys(session.bus.document.nodes)).toEqual(['node-2'])
+  })
+
+  it('takes over from a paused turn without calling the next tool or asking the model again', async () => {
+    const models = fauxAgentModels([calls(['hold', {}], ['add_note', { name: '海' }]), fauxAssistantMessage('不应发送')])
+    const stream = vi.spyOn(models, 'stream')
+    const { agent, session, receipt, release } = await setup({ models, holdRun: true })
+    const page = { client: 'tab' }
+    const { turn } = await agent.prompt(PROMPT, page)
+    const live = async () => (await agent.state(OWNER)).running[0]
+    await expect.poll(live).toMatchObject({ status: '等待' })
+    agent.pause(turn, true, page)
+    release()
+    await expect.poll(live).toMatchObject({ pause: 'paused' })
+    await api(agent).dispatch('agentAbort', [turn], page)
+    expect((await receipt(turn)).outcome).toBe('aborted')
+    expect(session.bus.document.nodes).toEqual({})
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a paused page’s pending edit on disconnect and refuses a late resume', async () => {
+    const page = { client: 'tab' }
+    const response: FauxResponseStep = () => {
+      agent.pause('turn-1', true, page)
+      return fauxAssistantMessage(fauxToolCall('add_note', { name: '渡轮' }), { stopReason: 'toolUse' })
+    }
+    const models = fauxAgentModels([response, fauxAssistantMessage('不应发送')])
+    const { agent, session, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, page)
+    await expect.poll(async () => (await agent.state(OWNER)).running[0]).toMatchObject({ pause: 'paused' })
+    agent.disconnected('another-tab')
+    expect((await agent.state(OWNER)).running[0]?.pause).toBe('paused')
+    agent.disconnected(page.client)
+    expect(() => agent.pause(turn, false, page)).toThrow('这个页面')
+    expect((await receipt(turn)).outcome).toBe('aborted')
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('keeps the card and reason selected by a tool instead of its generic last write', async () => {
+    const { agent, registry, receipt } = await setup({ models: fauxAgentModels([calls(['prepare', {}]), fauxAssistantMessage('好')]) })
+    registry.register({
+      name: 'prepare',
+      title: '准备素材',
+      description: 'Prepare two cards.',
+      effect: 'edit',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      async run(_args, ctx) {
+        for (const name of ['远景', '近景']) {
+          const result = ctx.session.bus.execute({
+            command: 'node.create',
+            args: { type: 'note', position: { x: 0, y: 0 }, params: { name } },
+            actor: ctx.actor,
+            turn: ctx.turn!,
+          })
+          if (!result.ok) throw new Error(result.message)
+        }
+        ctx.cardProgress?.('核对远景', 'node-1', '对照光线')
+        return { text: 'ready' }
+      },
+    })
+    const { turn } = await agent.prompt('准备远近两张卡片')
+    expect((await receipt(turn)).step).toMatchObject({ node: 'node-1', label: '核对远景', reason: '对照光线', rev: 2 })
+  })
+
+  it('keeps a precise timeline visit on the receipt without sending the tool caller to the page', async () => {
+    const { agent, receipt, registry } = await setup({ models: fauxAgentModels([calls(['visit', {}]), fauxAssistantMessage('好')]) })
+    const target = { episodeId: 'episode', cutId: 'trailer', frame: 121, clip: 'ferry', rev: 3 }
+    const page = { client: 'tab', principal: holder('editor'), remote: true as const }
+    registry.register({
+      name: 'visit',
+      title: '定位镜头',
+      description: 'Locate a clip.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      async run(_args, ctx) {
+        if (ctx.callContext?.remote && ctx.callContext.principal?.id === page.principal.id) ctx.progress('剪辑 · 渡轮', target)
+        return { text: 'located' }
+      },
+    })
+    const { turn } = await agent.prompt(PROMPT, page)
+    const ended = await receipt(turn)
+    expect(ended.step).toMatchObject({ ...target, label: '剪辑 · 渡轮' })
+    expect(ended).not.toHaveProperty('caller')
+  })
+
+  it('does not authorize a second submission on recovery, even under a changed request, and still lets remaining local work finish', async () => {
+    const models = fauxAgentModels([
+      calls(['order', { take: 'first' }]),
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'offline' }),
+      calls(['order', { take: 'again' }], ['add_note', { name: '检查已交付的文件' }]),
+      fauxAssistantMessage('已处理'),
+    ])
+    const { agent, session, registry, receipt } = await setup({ models })
+    const orders: string[] = []
+    registry.register({
+      name: 'order',
+      title: '提交配音',
+      description: 'Submit one voice recording.',
+      input: z.object({ take: z.string() }),
+      source: 'builtin',
+      does: [],
+      effect: 'run',
+      async run({ take }) {
+        orders.push(take)
+        return { text: 'ok' }
+      },
+    })
+    const by = { client: 'author', principal: holder('operator') }
+    const { turn } = await agent.prompt('做完配音再检查', by)
+    await receipt(turn)
+    const [work] = await agent.recoveries(session.documentId, by)
+    expect(work).toMatchObject({ blockedSpend: true, completed: ['提交配音'] })
+    const continued = await agent.resume(session.documentId, work!.id, by)
+    expect(await receipt(continued.turn)).toMatchObject({ outcome: 'partial', counts: { created: 1 } })
+    expect(orders).toEqual(['first'])
+  })
+
+  it('only the original principal may review or discard an interrupted task and a stale decision never starts it', async () => {
+    const models = fauxAgentModels([fauxAssistantMessage('[partial] 还差一个镜头')])
+    const { agent, session, receipt } = await setup({ models })
+    const by = { client: 'tab', principal: holder('editor') }
+    const other = { client: 'tab', principal: holder('guest') }
+    const { turn } = await agent.prompt('补齐雨夜车站', by)
+    await receipt(turn)
+    const doc = session.documentId
+    const [task] = await agent.recoveries(doc, by)
+    expect(await agent.recoveries(doc, other)).toEqual([])
+    expect(await agent.recoveries(doc, { principal: { ...by.principal, account: 'other' } })).toEqual([])
+    await expect(agent.discard(doc, task!.id, other)).rejects.toMatchObject({ code: 'conflict' })
+    await expect(agent.resume('closed', task!.id, by)).rejects.toMatchObject({ code: 'conflict' })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '新安排' } } }, undefined)
+    await expect(agent.resume(doc, task!.id, by)).rejects.toMatchObject({ code: 'conflict' })
+    const [updated] = await agent.recoveries(doc, by)
+    expect(updated).toMatchObject({ changed: true })
+    await agent.discard(doc, updated!.id, by)
+    expect(await agent.recoveries(doc, by)).toEqual([])
+    expect((await agent.state(OWNER)).running).toEqual([])
+  })
+
+  it.each([
+    ['没有读到剧本。请把三行剧本（含原样字幕）贴过来。', 'waiting', '没有读到剧本。请把三行剧本（含原样字幕）贴过来。'],
+    ['[waiting] 哪一版是定稿？', 'waiting', '哪一版是定稿？'],
+    ['[partial] 已整理素材，还没配音。', 'partial', '已整理素材，还没配音。'],
+    ['[unverified] 结尾仍然遮住了塔灯。', 'unverified', '结尾仍然遮住了塔灯。'],
+    ['已导出成片。', 'unverified', '已导出成片。'],
+    ['画布里目前没有图片。', 'done', '画布里目前没有图片。'],
+  ])('reports the task state rather than the end of the response: %s', async (text, outcome, reply) => {
+    const { agent, receipt } = await setup({ models: fauxAgentModels([calls(['canvas_view', {}]), fauxAssistantMessage(text)]) })
+    const { turn } = await agent.prompt(outcome === 'done' ? '画布里有什么？' : '根据现有剧本制作短片')
+    expect(await receipt(turn)).toMatchObject({ outcome, reply, wrote: false })
+  })
+
+  it('keeps successful work but does not let a final read or a success claim hide a failed edit', async () => {
+    const { agent, receipt } = await setup({
+      models: fauxAgentModels([
+        calls(['add_note', { name: '海' }], ['rename', { id: 'missing' }], ['canvas_view', {}]),
+        fauxAssistantMessage('完成'),
+      ]),
+    })
+    const { turn } = await agent.prompt(PROMPT)
+    expect(await receipt(turn)).toMatchObject({
+      outcome: 'partial',
+      wrote: true,
+      counts: { created: 1 },
+      message: expect.stringContaining('改名'),
+    })
+  })
   it('stops an alternating search with the actual compute blocker before it spends the turn budget', async () => {
     const discovery = ['prepare_compute', 'find_models', 'read_app', 'find_action']
     const models = fauxAgentModels(
@@ -1303,6 +1799,7 @@ describe('AgentService', () => {
     }
     const warned: string[] = []
     const agent = new AgentService({
+      dataDir: dir,
       open: () => null,
       secrets: () => ({ get: async () => ({}), set: unused }),
       registry: new ToolRegistry(),

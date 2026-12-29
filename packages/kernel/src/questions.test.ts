@@ -490,6 +490,17 @@ it.each<[string, object, boolean]>([
   expect(isDeepStrictEqual(of({ ...drawn, ...change }), of(drawn))).toBe(same)
 })
 
+it('never carries a sound approval over to speech or another reader of the same script', () => {
+  const audio = { ...recipe, output: 'audio', prompt: '风声' }
+  const of = (change: object) => runsOf(doc({ ...drawn, recipe: { ...audio, ...change } }, {}), 'generate', ['p'])
+  const speech = { backend: 'local', plugin: 'reader' }
+  const reading = of({ speech })
+  expect(reading).not.toEqual(of({}))
+  expect(reading).not.toEqual(of({ speech: { ...speech, plugin: 'other' } }))
+  expect(reading).not.toEqual(of({ speech: { ...speech, backend: 'worker' } }))
+  expect(reading).not.toEqual(of({ speech, plugins: { reader: { voice: 'zm_yunxi' } } }))
+})
+
 it('does not lift a refusal of the first step when only a later step changed', () => {
   const limited = (steps: typeof drawn.steps) => runsOf(doc({ ...drawn, steps }, {}), 'steps', ['p'], { until: step.id })
   const later = { ...step, id: 'later' }

@@ -2,7 +2,18 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BackendInfo, BackendModel, BackendSummary } from './shared/api'
 import type { ComputeTarget, CreationBrief } from './shared/creation'
 import { creativePlan } from './shared/creativePlan'
-import { canMake, canMakeFromText, inputIssue, placeOf, runnableModels, type Offering, type Recipe, type Role } from './shared/image'
+import {
+  canMake,
+  canMakeFromText,
+  inputIssue,
+  placeOf,
+  runnableModels,
+  speechBlocker,
+  speechModels,
+  type Offering,
+  type Recipe,
+  type Role,
+} from './shared/image'
 import { costsNothing } from './shared/models'
 import { KernelError } from './shared/rpc'
 
@@ -52,7 +63,12 @@ export function selectedOffering(
   choice?: string | ReadonlyMap<string, string>,
 ): BackendInfo {
   if (!located(info)) throw computeRefusal(target)
-  const models = computeModels(info, target).filter(({ id, backend }) =>
+  const allowed = computeModels(info, target)
+  for (const reader of speechModels(info)) {
+    const backend = info.backends.find((b) => b.id === reader.backend)
+    if (!allowed.includes(reader) && !backend?.library?.unsupported && matchesCompute(backend, target)) allowed.push(reader)
+  }
+  const models = allowed.filter(({ id, backend }) =>
     typeof choice === 'string' ? choice === backend : (choice?.get(id) ?? placeOf(info, id)) === backend,
   )
   return { ...info, models }
@@ -66,6 +82,11 @@ export function chooseModel(
   preferred?: string,
   inputs?: readonly Role[],
 ): string {
+  if ('speech' in requested && requested.speech) {
+    const problem = speechBlocker(info, requested)
+    if (problem) throw new KernelError('refused', problem)
+    return requested.model
+  }
   // A studio recipe uses its frozen sources, never a generic model chosen by output type.
   if ('creation' in requested && requested.creation?.studio) {
     const { problem } = creativePlan(info, requested, [])

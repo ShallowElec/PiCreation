@@ -2082,6 +2082,38 @@ describe('sharing a project', () => {
     expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ account: { id: memberId }, scopes })
   })
 
+  const forwardedPerson = async (response: Response) => {
+    const { headers } = (await response.json()) as { headers: Record<string, string> }
+    return JSON.parse(headers['x-picreation-principal']!) as { device: { id: string }; agentTicket?: string }
+  }
+
+  it.each(['agentPrompt', 'agentResume', 'agentReviewSend'])('gives %s only the editor’s gateway rights', async (call) => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, cookie)
+    const path = `/p/${project}/rpc/${call}`
+    const { agentTicket: ticket, device } = await forwardedPerson(await post(url, path, cookie))
+    const action = { op: 'agentAction', ticket, device: device.id }
+    expect(await ask(url, project, cookie, { ...action, name: 'server.disk', args: [] })).toMatchObject({ value: space })
+    expect(await ask(url, project, cookie, { ...action, name: 'projects.members', args: [project] })).toMatchObject({
+      error: { code: 'forbidden' },
+    })
+    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
+    expect(await forwardedPerson(await post(url, path, cookie))).not.toHaveProperty('agentTicket')
+  })
+
+  it.each([
+    ['GET', 'agentResume'],
+    ['POST', 'resumeAgent'],
+    ['POST', 'agentRecoveries'],
+    ['POST', 'agentReviewNote'],
+  ])('passes no built-in turn ticket on %s %s', async (method, call) => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const send = method === 'GET' ? get : post
+    expect(await forwardedPerson(await send(url, `/p/${ids[0]}/rpc/${call}`, cookie))).not.toHaveProperty('agentTicket')
+  })
+
   it('closes the pages of someone it is no longer shared with, and lets them in no more', async () => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')

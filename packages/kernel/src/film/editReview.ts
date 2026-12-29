@@ -25,6 +25,19 @@ function measured(black: boolean, frame: number, end: number, item?: string): Ed
   }
 }
 
+export function reviewWithin(findings: EditFinding[], range: FilmRange): EditFinding[] {
+  const result: EditFinding[] = []
+  for (const issue of findings) {
+    if (issue.frame >= range.end) continue
+    if (issue.end === undefined) {
+      if (issue.frame >= range.start) result.push(issue)
+    } else if (issue.end > range.start) {
+      result.push(measured(issue.code === 'gap', Math.max(issue.frame, range.start), Math.min(issue.end, range.end), issue.item))
+    }
+  }
+  return result
+}
+
 /** Partition at picture edits, not equal time slices. Tail titles and sounds can outlive the picture. */
 function sections(cut: PlayedCut, episode: Episode, end: number, missing: Set<string>): Section[] {
   const board = new Map(episode.story.shots.map((shot) => [shot.id, shot]))

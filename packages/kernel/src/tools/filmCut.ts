@@ -4,8 +4,9 @@ import { nameIn } from '../plain'
 import { withoutSecrets } from '../said'
 import { changeRate, copyCut, pictureClip, renameCut } from '../shared/assemble'
 import { beforeClip, lengthFrom, lengthTo, transitionTo, withClipProperties, withTrack } from '../shared/clipProperties'
+import type { CutMark } from '../shared/cutDesk'
 import { changedLock, editCut, lockText } from '../shared/editCut'
-import { FIRST_CUT, filmId, filmRecords, replaceEpisode, type Episode } from '../shared/film'
+import { FIRST_CUT, cutInEdit, filmId, filmRecords, replaceEpisode, type Episode, type FilmEdit } from '../shared/film'
 import { followAgain, followCut, storedCut, takeShots, whyNotFollow } from '../shared/followCut'
 import { worded } from '../shared/reason'
 import { reviewPlace, withReview, withReviewStatus } from '../shared/reviews'
@@ -62,6 +63,7 @@ const words = {
   status: '修改审阅状态',
   mix: '混音',
 }
+const statuses = { open: '待修改', changed: '待复核', approved: '已通过' }
 const op = <T extends keyof typeof words>(name: T) => asked('操作', z.literal(name), { words })
 const offset = asked('偏移帧数', z.int().describe('Signed number of frames.'))
 const index = z.int().nonnegative().describe('Zero-based final clip index, including excluded clips.')
@@ -151,7 +153,7 @@ const cutOperation = z.discriminatedUnion('op', [
   z.strictObject({
     op: op('status'),
     review: asked('审阅意见', handle('w')),
-    status: asked('状态', filmRecords.review.shape.status, { words: { open: '待修改', changed: '待复核', approved: '已通过' } }),
+    status: asked('状态', filmRecords.review.shape.status, { words: statuses }),
   }),
 ])
 
@@ -444,6 +446,24 @@ function captionMoveNote(was: Layout, now: Layout, frames: number, item: ItemHan
   return `captions 只列字幕编号，以下帧区间按播放顺序排列：片段 ${clips.join('、')}；${captions}`
 }
 
+/** These records are part of the same decision, but are not timeline items that cutChanges could compare. */
+function batchMarks(operations: Operation[], copy: string | undefined, cut: Cut, episode: Episode): CutMark[] {
+  const marks: CutMark[] = []
+  if (copy) marks.push({ track: 'cut', item: 'copy', kind: 'add', name: '另存版本', detail: `另存为「${cut.name}」，原版不变` })
+  for (const edit of operations) {
+    if (edit.op === 'review') {
+      const detail = `第 ${edit.at + 1} 帧：${edit.text}${edit.assignee ? `（指派给${edit.assignee}）` : ''}`
+      marks.push({ track: 'cut', item: `review:${edit.at}`, kind: 'add', name: '添加审阅意见', detail })
+    }
+    if (edit.op === 'status') {
+      const review = episode.reviews.find((item) => item.id === edit.review)!
+      const detail = `${review.text}：${statuses[review.status]} → ${statuses[edit.status]}`
+      marks.push({ track: 'cut', item: edit.review, kind: 'change', name: '修改审阅状态', detail })
+    }
+  }
+  return marks
+}
+
 type Apply<T> = (work: TimelineEdit, op: T) => Cut | Promise<Cut>
 
 async function saveBatch<T extends Operation>(
@@ -518,8 +538,37 @@ async function saveBatch<T extends Operation>(
     const cuts = copy ? [...episode.cuts, stored] : episode.cuts.map((one) => (one.id === stored.id ? stored : one))
     next = { ...next, cuts }
   }
-  if (next !== episode && !equal(next, episode)) await saveFilm(ctx, at, replaceEpisode(at.film, next))
-  else sawFilm(ctx, at)
+  if (next !== episode && !equal(next, episode)) {
+    const { cutEdit } = ctx
+    const review =
+      cutEdit &&
+      ((edit: FilmEdit, commit: () => number) => {
+        const stored = cutInEdit(edit, episode.id, cut.id)
+        const after = stored ? followCut(doc, next, stored, offering) : before
+        return cutEdit({
+          episodeId: episode.id,
+          cutId: before.id,
+          rev: ctx.session.bus.rev,
+          title: apply === applyCut ? '编辑剪辑' : '编辑字幕与声音',
+          reason: '',
+          atomic: '这批操作在同一版本上依次执行，需整组采用或跳过。',
+          before,
+          // Compare a copy against its source, which is still the only version on the page.
+          after: copy ? { ...after, id: before.id } : after,
+          batch: () => batchMarks(operations, copy, cut, episode),
+          current() {
+            const now = filmAt(ctx, options, args)
+            return followCut(now.doc, now.episode, now.cut, now.offering)
+          },
+          commit() {
+            work.check()
+            return commit()
+          },
+        })
+      })
+    const applied = await saveFilm(ctx, at, replaceEpisode(at.film, next), undefined, review)
+    if (!applied) return { text: '已跳过这批修改，原版未变。' }
+  } else sawFilm(ctx, at)
   const version = (id: string) => ctx.handles.of('c', filmId('cut', episode.id, id))
   const item = ({ id }: { id: string }) => ctx.handles.of('i', id)
   const receipt = {

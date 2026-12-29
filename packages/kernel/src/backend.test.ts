@@ -44,6 +44,7 @@ import {
   type RunProgress,
   type TaskCall,
 } from './backend'
+import { KeptRuns } from './keptRuns'
 import { libraryModels } from './modelQuery'
 import { wholeRun } from './redraw'
 import { ProviderHealth } from './providerHealth'
@@ -125,6 +126,35 @@ describe('requestFor', () => {
       expect(asked.duration).toBe(4)
     },
   )
+
+  it('projects only supported controls for an explicitly selected voice, including native pauses and breaths', () => {
+    const model: ModelChoice = {
+      id: 'm',
+      name: 'Voice',
+      tiers: [],
+      capabilities: ['text-to-speech', 'text-to-audio'],
+      takes: ['prompt'],
+      fields: [
+        ...['voice', 'emotion', 'path'].map((id) => ({ id, title: id, field: { type: 'text' as const, title: id } })),
+        ...['speed', 'pauseMs', 'breath'].map((id) => ({ id, title: id, field: { type: 'number' as const, title: id } })),
+      ],
+    }
+    const engine = { ...catalog, ready: true, models: [model], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [] }
+    const params = { voice: 'zm_yunxi', emotion: '低声', speed: 1.2, pauseMs: 250, breath: 0.3 }
+    const speech = { backend: 'reader', plugin: 'voice' }
+    const plugins = { voice: { ...params, path: '/private', unknown: 5 }, other: { voice: 'ryan' } }
+    const asked = job([], { output: 'audio', prompt: '海风', speech, plugins })
+    const sent = requestFor(asked, 0, engine, files, '/tmp/run')
+    expect(sent).toMatchObject({ kind: 'audio', task: 'text-to-speech', prompt: '海风' })
+    expect(sent.params).toEqual(params)
+    expect(sent.plugins).toBeUndefined()
+    expect(sent.duration).toBeUndefined()
+    model.fields = model.fields!.slice(0, 1)
+    model.takes = ['prompt', 'duration']
+    const timed = requestFor(asked, 0, engine, files, '/tmp/run')
+    expect(timed.duration).toBe(5)
+    expect(timed.params).toEqual({ voice: params.voice })
+  })
 
   it('gives each input picture to the backend as a file, in the place its role says', () => {
     const r = requestFor(
@@ -1519,6 +1549,80 @@ describe('Backends', () => {
       await expect(backends.runner(files).generate(asked, hooks)).rejects.toThrow(reason)
       expect(check).not.toHaveBeenCalled()
       expect(generate).not.toHaveBeenCalled()
+    })
+
+    it.each(['backend', 'plugin', 'capability'] as const)('refuses a changed speech %s before a price check or upload', async (change) => {
+      const { backends, generate, check } = places({ a: [], b: [] })
+      const reader = { ...catalogOf(['m']), capabilities: ['text-to-speech'] }
+      backends.catalog('a', reader)
+      const queued = job([], { count: 1, prompt: '仅限已确认的引擎', output: 'audio', speech: { backend: 'a', plugin: 'pa' } })
+      const file = join(requests.root, `speech-${change}.json`)
+      const open = () =>
+        KeptRuns.open(file, (error) => {
+          throw error
+        })
+      await (await open()).set({ job: queued, results: [], index: 0 })
+      await (await open()).save()
+      const asked = (await open()).list()[0]!.job
+      if (change === 'backend') {
+        backends.catalog('b', reader)
+        await backends.runOn('m', 'b', OWNER)
+      } else if (change === 'plugin') {
+        backends.attach([{ id: 'a', name: 'A', plugin: 'replacement', version: '1' }], { check, generate } as unknown as BackendCalls)
+      } else backends.catalog('a', { ...reader, capabilities: ['text-to-audio'] })
+      await expect(backends.check(asked, files)).rejects.toThrow('重新确认')
+      await expect(
+        backends.runner(files).generate(asked, {
+          signal: new AbortController().signal,
+          progress: () => {},
+          preview: () => {},
+          submitted: () => {},
+          made: async () => {},
+        }),
+      ).rejects.toThrow('重新确认')
+      expect(check).not.toHaveBeenCalled()
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('quotes a remote dialogue card without pre-sending script or voice, then dispatches the approved task', async () => {
+      const { backends, generate, check } = places({ a: [], b: [] })
+      backends.catalog('a', {
+        ...catalogOf([]),
+        capabilities: ['text-to-speech'],
+        models: [
+          { id: 'm', name: 'Reader', tiers: ['high'], fields: [{ id: 'voice', title: '音色', field: { title: '音色', type: 'text' } }] },
+        ],
+      })
+      const asked = job([], {
+        count: 1,
+        output: 'audio',
+        prompt: '未经确认的对白',
+        negative: '不发出',
+        speech: { backend: 'a', plugin: 'pa' },
+        plugins: { pa: { voice: '角色甲' } },
+      })
+      expect(await backends.check(asked, files)).toMatchObject({ ok: true })
+      expect(check).toHaveBeenCalledWith(
+        'a',
+        expect.objectContaining({ task: 'text-to-speech', prompt: '字'.repeat(asked.recipe.prompt.length) }),
+        {},
+      )
+      expect(JSON.stringify(check.mock.calls)).not.toMatch(/不发出|角色甲|对白/)
+      generate.mockImplementation(async (_: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'audio', file: join(request.dir, 'speech.wav'), mime: 'audio/wav', duration: 2 }],
+      }))
+      await backends.runner(files).generate(asked, {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      })
+      expect(generate).toHaveBeenCalledWith(
+        'a',
+        expect.objectContaining({ task: 'text-to-speech', prompt: asked.recipe.prompt, params: { voice: '角色甲' } }),
+        expect.anything(),
+      )
     })
 
     it('does not send a sound prompt when the priced backend becomes a paid reader during approval', async () => {
