@@ -100,7 +100,16 @@ export type Offering =
 type AllOffered = {
   models: (ModelChoice & { backend: string; capabilities: Capability[] })[]
   /** A backend of a remote machine says which, by id, and a cloud platform's that it is one. */
-  backends: { id: string; name?: string; offers: Offers; machine?: string; cloud?: boolean; local?: true }[]
+  backends: {
+    id: string
+    name?: string
+    offers: Offers
+    machine?: string
+    cloud?: boolean
+    local?: true
+    plugin?: string
+    machineOffline?: true
+  }[]
 }
 
 /**
@@ -187,6 +196,8 @@ const CFG_RANGE = { min: 0, max: 30 }
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
   output: z.enum(mediaKinds).default('image'),
+  /** Only an explicitly prepared dialogue card may speak its prompt, and only where its voice was selected. */
+  speech: z.strictObject({ backend: z.string().min(1), plugin: z.string().min(1) }).optional(),
   prompt: z.string(),
   negative: z.string(),
   model: z.string(),
@@ -265,6 +276,7 @@ export function withLayout(recipe: Recipe, from: 'picture' | 'map' = 'picture'):
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {
   output: '类型',
+  speech: { title: '配音', fields: { backend: '运行位置', plugin: '插件' } },
   prompt: '提示词',
   negative: '反向提示词',
   model: '模型',
@@ -989,6 +1001,7 @@ export function blockerButWords(doc: ProjectDocument, node: string, info: Offeri
   const sent = sendable(doc, inputs)
   if (typeof sent === 'string') return sent
   if (!info.models.some((m) => m.id === recipe.model)) return null
+  if (recipe.speech) return speechBlocker(info, recipe)
   if (recipe.creation?.studio) return creativePlan(info, recipe, creativeInputs(doc, node, recipe, info)).problem ?? null
   const reason = inputIssue(info, recipe.model, output, runSockets(doc, node, recipe, info))
   if (reason || (!recipe.creation && !inputs.some((i) => i.role === 'control'))) return reason
@@ -1298,12 +1311,36 @@ export const runnableModels = <M extends Offer>(info: { models: M[] } & Pick<Bac
     (m) => (m.capabilities.some((c) => MAKING.has(c)) || (includeStudio && !!m.creative?.studio)) && available(m, info.backends),
   )
 
+const reads = (model: ModelChoice, defaults?: Capability[]) =>
+  (model.capabilities ?? defaults)?.includes('text-to-speech') && (!model.takes || model.takes.includes('prompt'))
+
+/** A held script must not move with the user's model preference or a replacement plugin. */
+export function speechBlocker(info: Offering, recipe: Recipe, owner?: Pick<BackendSummary, 'id' | 'plugin' | 'machineOffline'>) {
+  const { speech } = recipe
+  if (!speech) return null
+  const model = info.models.find((m) => m.id === recipe.model)
+  const backend = owner ?? ('backends' in info ? info.backends.find((b) => b.id === model?.backend) : undefined)
+  if (
+    recipe.output !== 'audio' ||
+    recipe.creation?.studio ||
+    !model ||
+    model.unfit !== undefined ||
+    model.lacking?.length ||
+    ('approval' in model && model.approval) ||
+    !reads(model, 'capabilities' in info ? info.capabilities : undefined) ||
+    backend?.id !== speech.backend ||
+    backend.plugin !== speech.plugin ||
+    backend.machineOffline
+  )
+    return '配音模型、插件或运行位置已变，请重新确认配音'
+  return null
+}
+
 /** Casting is explicit. A reader is not a general sound generator or a reason to enable the picture canvas. */
 export const speechModels = (info: BackendInfo) =>
   info.models.filter(
     (m) =>
-      m.capabilities.includes('text-to-speech') &&
-      (!m.takes || m.takes.includes('prompt')) &&
+      reads(m) &&
       available(m, info.backends) &&
       placeOf(info, m.id) === m.backend &&
       !info.backends.find((b) => b.id === m.backend)?.machineOffline,
@@ -1425,7 +1462,10 @@ export const USUAL_SIZES = [
  */
 export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model): Recipe {
   if (recipe.creation?.studio) return recipe
-  const able = catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
+  // A missing reader is not a request to make a sound effect on the first available audio model.
+  const able = recipe.speech
+    ? catalog.models.filter((m) => m.id === recipe.model && reads(m, 'capabilities' in catalog ? catalog.capabilities : undefined))
+    : catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
   const model = able.find((m) => m.id === recipe.model) ?? able[0]
   if (!model) return recipe
   const tier = tierAtLevel(
@@ -1482,6 +1522,7 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
  */
 export function fitChange(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
   const changed = { ...recipe, ...patch }
+  if (recipe.speech && (changed.output !== recipe.output || changed.model !== recipe.model)) delete changed.speech
   const fitted = fitRecipe(changed, catalog, 'tier' in patch ? changed.model : recipe.model)
   if (fitted.model === recipe.model) return fitted
   const family = catalog.models.find((m) => m.id === fitted.model)?.family

@@ -14,6 +14,7 @@ import { currentInputs, readImage } from '../shared/image'
 import { shotShows } from '../shared/shots'
 import { boardClips, emptyCut, type Cut } from '../shared/timeline'
 import * as registration from '../routes/studioBatch'
+import { voiceCards } from '../tools/cutVoice'
 import {
   batchDisclosure,
   batchEstimate,
@@ -186,78 +187,147 @@ it('does not spend the original quote again when only a discount fit the project
   expect(session.ledger.total()).toEqual([])
 })
 
-it('keeps remote planning anonymous, verifies each sending notice and leaves an unanswered charge for recovery', async () => {
-  const { parts, session, image, quote, checkpoint, saved } = await project()
-  const still = await generateShot(
-    parts,
-    session,
-    {},
-    episode,
-    board,
-    image,
-    yuan(0),
-    fresh(),
-    checkpoint,
-    undefined,
-    (await quote(image)).fingerprint,
-  )
-  const target = { ...board, imageIds: [still.node] }
-  const checks: GenerateRequest[] = []
-  const sent: GenerateRequest[] = []
-  let price = 0.505
-  let finalQuote = 0.5
-  // A local stand-in for the remote check/sending boundary; nothing leaves the process.
-  const calls: BackendCalls = {
-    check: async (_, request) => {
-      checks.push(request)
-      return { ok: true, cost: yuan(request.prompt === board.action ? finalQuote : 0.5) }
-    },
-    async generate(_, request, call) {
-      if (!call.paid) throw new Error('Missing payment journal')
-      await call.paid.sending(yuan(price))
-      sent.push(request)
-      await call.paid.sending(yuan(price))
-      sent.push(request)
-      throw new Error('Connection closed before job id')
-    },
-    describe: async () => null,
-    balance: async () => null,
-    libraryCall: async () => {
-      throw new Error('Unexpected installation')
-    },
-  }
-  parts.backends.declare({ id: 'test@fixture', machine: 'fixture', name: '测试机', plugin: 'test.studio', version: '1.0.0' }, calls, {
-    ready: true,
-    cloud: true,
-    models: [{ id: 'picture', name: '测试图像', tiers: ['high'], prices: [{ tier: 'high', per: 'run', ...yuan(0.5) }] }],
-    capabilities: ['text-to-image', 'references'],
-    controls: [],
-    loras: [],
-    vaes: [],
-    samplers: [],
-    schedulers: [],
-  })
-  const generator = batchGenerators(parts, session, {}).find((g) => g.name.includes('测试图像'))!.id
-  const approved = await batchEstimate(parts, session, {}, episode, target, generator)
-  expect(checks[0]?.prompt).not.toContain(board.action)
-  expect(checks[0]?.references).toEqual(['input.png'])
-  expect(JSON.stringify(checks)).not.toContain(still.source.asset)
-  const submit = (prior?: GenerationCheckpoint) =>
-    generateShot(parts, session, {}, episode, target, generator, yuan(0.5), fresh(), checkpoint, prior, approved.fingerprint)
-  await expect(submit()).rejects.toThrow('额度')
-  expect(sent).toEqual([])
-  finalQuote = 0.4
-  price = 0.45
-  await expect(submit()).rejects.toThrow('额度')
-  expect(sent).toEqual([])
-  price = finalQuote
-  await expect(submit()).rejects.toThrow()
-  const pending = saved.at(-1)!
-  expect(session.openRequests('owner')).toMatchObject([{ node: pending.node, status: 'unknown' }])
-  await expect(submit(pending)).rejects.toThrow('不能重复提交')
-  await expect(submit()).rejects.toThrow('不能重复提交')
-  expect(sent.map((r) => r.prompt)).toEqual([board.action])
-})
+it.each([false, true])(
+  'keeps remote planning anonymous and journals unanswered charges even when the plugin retries: %s',
+  async (retry) => {
+    const { parts, session, image, quote, checkpoint, saved } = await project()
+    const still = await generateShot(
+      parts,
+      session,
+      {},
+      episode,
+      board,
+      image,
+      yuan(0),
+      fresh(),
+      checkpoint,
+      undefined,
+      (await quote(image)).fingerprint,
+    )
+    const target = { ...board, imageIds: [still.node] }
+    const checks: GenerateRequest[] = []
+    const sent: GenerateRequest[] = []
+    let price = 0.505
+    let finalQuote = 0.5
+    // A local stand-in for the remote check/sending boundary; nothing leaves the process.
+    const calls: BackendCalls = {
+      check: async (_, request) => {
+        checks.push(request)
+        return { ok: true, cost: yuan(request.prompt === board.action ? finalQuote : 0.5) }
+      },
+      async generate(_, request, call) {
+        if (!call.paid) throw new Error('Missing payment journal')
+        await call.paid.sending(yuan(price))
+        sent.push(request)
+        if (retry) {
+          await call.paid.sending(yuan(price))
+          sent.push(request)
+        }
+        throw new Error('Connection closed before job id')
+      },
+      describe: async () => null,
+      balance: async () => null,
+      libraryCall: async () => {
+        throw new Error('Unexpected installation')
+      },
+    }
+    parts.backends.declare({ id: 'test@fixture', machine: 'fixture', name: '测试机', plugin: 'test.studio', version: '1.0.0' }, calls, {
+      ready: true,
+      cloud: true,
+      models: [{ id: 'picture', name: '测试图像', tiers: ['high'], prices: [{ tier: 'high', per: 'run', ...yuan(0.5) }] }],
+      capabilities: ['text-to-image', 'references'],
+      controls: [],
+      loras: [],
+      vaes: [],
+      samplers: [],
+      schedulers: [],
+    })
+    const generator = batchGenerators(parts, session, {}).find((g) => g.name.includes('测试图像'))!.id
+    const approved = await batchEstimate(parts, session, {}, episode, target, generator)
+    expect(checks[0]?.prompt).not.toContain(board.action)
+    expect(checks[0]?.references).toEqual(['input.png'])
+    expect(JSON.stringify(checks)).not.toContain(still.source.asset)
+    const submit = (prior?: GenerationCheckpoint) =>
+      generateShot(parts, session, {}, episode, target, generator, yuan(0.5), fresh(), checkpoint, prior, approved.fingerprint)
+    await expect(submit()).rejects.toThrow('额度')
+    expect(sent).toEqual([])
+    finalQuote = 0.4
+    price = 0.45
+    await expect(submit()).rejects.toThrow('额度')
+    expect(sent).toEqual([])
+    price = finalQuote
+    await expect(submit()).rejects.toThrow()
+    const pending = saved.at(-1)!
+    expect(session.openRequests('owner')).toMatchObject([{ node: pending.node, status: 'unknown' }])
+    await expect(submit(pending)).rejects.toThrow('不能重复提交')
+    await expect(submit()).rejects.toThrow('不能重复提交')
+    expect(sent.map((r) => r.prompt)).toEqual([board.action])
+  },
+)
+
+it.each(['check', 'sending'] as const)(
+  'holds a restarted reading to its anonymous quote at %s',
+  async (rise) => {
+    const first = await project()
+    const cue = { id: 'line', speaker: '岚', text: '仅限已批准的配音稿', start: 0, frames: 24 }
+    const sent: string[] = []
+    const checked: string[] = []
+    const calls: BackendCalls = {
+      check: async (_, request) => {
+        checked.push(request.prompt)
+        return { ok: true, cost: yuan(request.prompt === cue.text && rise === 'check' ? 3 : 1) }
+      },
+      async generate(_, request, call) {
+        if (!call.paid) throw new Error('Missing payment journal')
+        await call.paid.sending(yuan(3))
+        sent.push(request.prompt)
+        throw new Error('Order sent')
+      },
+      describe: async () => null,
+      balance: async () => null,
+      libraryCall: async () => {
+        throw new Error('Unexpected installation')
+      },
+    }
+    const register = ({ parts }: typeof first) => {
+      parts.backends.declare({ id: 'reading@fixture', machine: 'fixture', name: '测试机', plugin: 'test.reader', version: '1' }, calls, {
+        ready: true,
+        cloud: true,
+        models: [{ id: 'reader', name: '配音', tiers: ['high'], prices: [{ tier: 'high', per: 'run', ...yuan(1) }] }],
+        capabilities: ['text-to-speech'],
+        controls: [],
+        loras: [],
+        vaes: [],
+        samplers: [],
+        schedulers: [],
+      })
+    }
+    register(first)
+    const info = first.parts.backends.info('owner')
+    const model = info.models.find((m) => m.backend === 'reading@fixture')!.id
+    const { params } = voiceCards(info, emptyCut('cut'), [cue], { model, lines: [{ cue: cue.id }] }).candidates[0]!
+    const created = await first.kernel.execute({ command: 'node.create', args: { type: 'image', position: { x: 0, y: 0 }, params } })
+    if (!created.ok) throw new Error(created.message)
+    const node = Object.values(first.session.bus.document.nodes).find((n) => n.type === 'image')!.id
+    const estimate = await first.session.estimate(node, 'generate', 'owner')
+    expect(estimate.cost).toEqual([yuan(1)])
+    first.session.runs.hold(true)
+    first.session.generate([node], { actor: 'agent:a', account: 'owner' }, { weighed: new Map([[node, estimate]]) })
+    await first.session.flush()
+    const next = await first.start()
+    register(next)
+    expect(next.session.runs.states()).toMatchObject([{ node, paused: true }])
+    expect(checked).not.toContain(cue.text)
+    next.session.continueRuns([node], 'owner')
+    await vi.waitFor(() =>
+      expect(next.session.runs.states()).toMatchObject([{ node, state: 'failed', message: expect.stringContaining('额度') }]),
+    )
+    expect(checked).toContain(cue.text)
+    expect(sent).toEqual([])
+    expect(next.session.ledger.total()).toEqual([])
+  },
+  15000,
+)
 
 it('discloses only active designs to the person and requires new approval if the engine changes layout support', async () => {
   const { kernel, parts, session, checkpoint } = await project()

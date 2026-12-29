@@ -55,6 +55,7 @@ import {
   runnableModels,
   samplingControls,
   shownFor,
+  speechBlocker,
   sumCosts,
   type Input,
   type MadeCast,
@@ -77,7 +78,7 @@ import {
   type ChoiceKind,
   type LibraryEntry,
 } from './shared/models'
-import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
+import { currentValues, droppedFields, droppedWords, fieldsProblem } from './shared/modelFields'
 import { creativePlan } from './shared/creativePlan'
 import { studioNativeSize } from './shared/studio'
 import { annotate } from './annotation'
@@ -685,8 +686,22 @@ export function requestFor(
   const adapter = control && (r.control.adapter || plan.control?.id || controlFor(info, r.model, catalog.controls, on, r.control.kind)?.id)
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
   const plugins = withoutLegacyDesign(currentValues(r))
+  const speech = r.output === 'audio' && !r.creation?.studio && r.speech
+  const reader = speech ? info?.models.find((m) => m.id === r.model && (!('backend' in m) || m.backend === speech.backend)) : undefined
+  const values = speech && plugins?.[speech.plugin]
+  let params: GenerateRequest['params']
+  if (values) {
+    for (const { id, field } of reader?.fields ?? []) {
+      const value = values[id]
+      const text = (id === 'voice' || id === 'emotion') && (field.type === 'choice' || field.type === 'text') && typeof value === 'string'
+      const number = (id === 'speed' || id === 'pauseMs' || id === 'breath') && field.type === 'number' && typeof value === 'number'
+      if (text || number) (params ??= {})[id] = value
+    }
+  }
   return {
     kind: r.output,
+    ...(speech && { task: 'text-to-speech' }),
+    ...(params && { params }),
     ...sampling(r),
     prompt: plan.prompt,
     ...(plan.creation && { creation: plan.creation }),
@@ -702,7 +717,9 @@ export function requestFor(
     seed: r.seed === null ? null : (r.seed + index) % 2 ** 32,
     width: geometry.width,
     height: geometry.height,
-    ...(r.output !== 'image' && geometry.duration !== undefined && { duration: geometry.duration }),
+    ...(r.output !== 'image' &&
+      geometry.duration !== undefined &&
+      (!speech || reader?.takes?.includes('duration')) && { duration: geometry.duration }),
     ...(r.output === 'video' && { fps: geometry.fps ?? r.fps }),
     ...(init ? { init: { path: path(init), strength: r.strength } } : {}),
     ...(references.length ? { references: references.map(path) } : {}),
@@ -720,7 +737,7 @@ export function requestFor(
       : {}),
     ...(first ? { firstFrame: path(first) } : {}),
     ...(last ? { lastFrame: path(last) } : {}),
-    ...(plugins && Object.keys(plugins).length ? { plugins } : {}),
+    ...(!speech && plugins && Object.keys(plugins).length ? { plugins } : {}),
     dir,
   }
 }
@@ -1825,7 +1842,8 @@ export class Backends {
     const asked = requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run'))
     const request = owner === undefined ? asked : this.#inOwnIds(owner, asked)
     const made = this.provenance(job)
-    const description = owner !== undefined && this.#reachable(owner) ? await this.#calls.describe(owner, request) : null
+    const description =
+      !job.recipe.speech && owner !== undefined && this.#reachable(owner) ? await this.#calls.describe(owner, request) : null
     const secrets = Object.values(this.#credentialsOf(declared, job.account).values)
     // Named as the request it shows names them, the backend's own ids, so the page finds each file the request uses.
     const names = owner === undefined ? undefined : this.#names.get(owner)
@@ -1855,7 +1873,7 @@ export class Backends {
     assetPath: (asset: string) => string | null,
   ): Promise<RequestDescription | null> {
     const declared = this.#declared.find((d) => d.id === backend)
-    if (!declared || !this.#reachable(backend)) return null
+    if (!declared || !this.#reachable(backend) || job.recipe.speech) return null
     const asked = requestFor(job, 0, this.#catalogOf(backend), assetPath, join(this.#requests.root, 'run'))
     // The seed the result was made with, where the recipe may leave it to each run.
     const request = seed === undefined ? asked : { ...asked, seed }
@@ -2015,7 +2033,7 @@ export class Backends {
     const on = this.#ready(asked.recipe, asked.account)
     this.#checkBound(job, asked, on)
     // Even a paused queue entry is priced on reopening. Its words and files stay here until explicit dispatch.
-    const probe = !!asked.bound && (!on.catalog.local || asked.bound.cloud || asked.bound.machine !== undefined)
+    const probe = !!(asked.bound || asked.recipe.speech) && (!on.catalog.local || on.catalog.cloud || this.#proxies.has(on.backend))
     return this.#checkOn(on, asked, assetPath, probe)
   }
 
@@ -2027,10 +2045,11 @@ export class Backends {
     const request = requestFor(asked, 0, catalog, probe ? () => 'input.png' : assetPath, join(this.#requests.root, 'check'))
     checkDesign(asked, request)
     if (probe) {
-      request.prompt = '画面'
+      request.prompt = asked.recipe.speech ? '字'.repeat(request.prompt.length) : '画面'
       request.negative = ''
       delete request.creation
       delete request.plugins
+      delete request.params
     }
     // Only the source PNG exists at this point. It is replaced by the resized drawing before execution.
     if (asked.drawing) request.planning = true
@@ -2659,8 +2678,12 @@ export class Backends {
     }
     const to = this.#to(owner)
     if (!to.edit) throw new KernelError('invalid', NO_EDITOR)
-    const { catalog } = this.#reach(owner, job.account)
-    return to.edit(owner, await this.#handed(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run'))))
+    const on = this.#reach(owner, job.account)
+    const problem = speechBlocker(on.catalog, job.recipe, declared)
+    if (problem) throw new KernelError('refused', problem)
+    const request = await this.#handed(owner, requestFor(job, 0, on.catalog, assetPath, join(this.#requests.root, 'run')))
+    this.#verify(job, on)?.()
+    return to.edit(owner, request)
   }
 
   /** The plugin that declares `backend`; none until the plugins are found. */
@@ -3026,7 +3049,8 @@ export class Backends {
   #inputIssue(catalog: BackendCatalog, job: Job): string | null {
     // Text snippets have already been composed into the recipe prompt; only image roles travel in a queued job.
     if (job.recipe.creation?.studio) return creativePlan(catalog, job.recipe, job.inputs).problem ?? null
-    if (job.recipe.output === 'audio' && !canMake(catalog, job.recipe.model, 'audio')) return '当前模型不支持生成音效，请重新选择模型'
+    if (job.recipe.output === 'audio' && !job.recipe.speech && !canMake(catalog, job.recipe.model, 'audio'))
+      return '当前模型不支持生成音效，请重新选择模型'
     return (
       inputIssue(
         catalog,
@@ -3358,8 +3382,14 @@ export class Backends {
       () => this.#coming({ model, on: backend }),
     )
     const paid = [catalog, this.#catalogOf(backend)].some((c) => charges(c, model))
-    if (!paid && !job.bound) return
-    if (job.bound && (!agreed || (paid && !job.bound.cost) || (catalog.cloud && !journal)))
+    if (!paid && !job.bound) {
+      if (job.recipe.speech) {
+        const price = await this.#checkOn(this.#reach(backend, job.account), job, assetPath)
+        if (!price.ok || price.rate || (price.cost && price.cost.amount !== 0)) throw new RunFailure('配音不再免费或不可用，需重新确认')
+      }
+      return
+    }
+    if ((job.bound || job.recipe.speech) && (!agreed || (paid && job.bound && !job.bound.cost) || (catalog.cloud && !journal)))
       throw new RunFailure('缺少本次生成的价格或授权，未提交')
     await agreed?.(index, async (recipe) => this.#checkOn(this.#reach(backend, job.account), { ...job, recipe }, assetPath))
   }
@@ -3376,8 +3406,15 @@ export class Backends {
 
   #checkBound(asked: Job, job: Job, { backend, catalog }: Ready): void {
     const { bound } = asked
-    if (!bound) return
+    if (!bound && !job.recipe.speech) return
     const declared = this.#declared.find((d) => d.id === backend)
+    if (job.recipe.speech) {
+      const problem = speechBlocker(catalog, job.recipe, declared)
+      if (problem) throw new RunFailure(problem)
+      if (asked.recipe.model !== job.recipe.model || droppedFields(job.recipe, catalog.models).length)
+        throw new RunFailure('配音模型或音色设置已变，请重新确认配音')
+    }
+    if (!bound) return
     const model = catalog.models.find((m) => m.id === job.recipe.model)
     if (
       bound.on !== backend ||

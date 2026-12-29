@@ -413,6 +413,7 @@ function serviceFor(
   if (!registry.get('canvas_view')) registry.register({ ...registry.get('look')!, name: 'canvas_view' })
   let turns = 0
   return new AgentService({
+    dataDir: dir,
     open: () => session,
     secrets: () => ({ get: unused, set: unused }),
     models: () => models,
@@ -465,8 +466,14 @@ it.each(['estimate', 'approval'])('honours a local-only steer while a cloud gene
       return release
     })
   }
+  // The turn also persists the steer and its checkpoint. Wait for its end, not a polling deadline during those writes.
+  const ended = Promise.withResolvers<string>()
+  session.activity!.listen((entry) => {
+    if (entry?.kind === 'end' && entry.turn) ended.resolve(entry.turn)
+  })
   const { turn } = await service.prompt(stage === 'estimate' ? '做一个短片。' : '做一个短片，允许用云端。')
-  await expect.poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('仅允许在本机运行')
+  expect(await ended.promise).toBe(turn)
+  expect((await service.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('仅允许在本机运行')
   expect(queued()).toEqual([])
   expect(session.generated(turn)).toBe(0)
 })

@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import { referencedAssets } from './assetUsage'
 import { filmId, filmPlace, filmRecords, FIRST_CUT, visualRisk } from './shared/film'
 import { unedited } from './shared/followCut'
+import { IMAGE, recipeSchema } from './shared/image'
 import { mediaKindOf } from './shared/mediaId'
 import type { Caption, CutRecord, FilmSource, StoredClip } from './shared/timeline'
 
@@ -83,14 +84,32 @@ function newerRecord(record: Record12): boolean {
   }
 }
 
+function speechRecipe(value: unknown, version: unknown): boolean {
+  if (!isObject(value) || value['speech'] === undefined) return false
+  const recipe = recipeSchema.safeParse(value)
+  if (version !== 12 || !recipe.success || recipe.data.output !== 'audio' || recipe.data.creation?.studio)
+    throw new Error('项目格式与配音数据不符，已保留原文件。请检查配音卡或恢复备份')
+  return true
+}
+
 /** A format number alone cannot distinguish the two writers. One unreadable record rules out converting the entire file. */
 export function editingChanges(file: Json) {
   const document = file['document']
   if (!isObject(document) || !isObject(document['nodes'])) throw new Error('项目文件已损坏，无法读取')
   const records: Record12[] = []
   const beforeFilm = typeof file['version'] === 'number' && file['version'] < 6
-  for (const [id, node] of Object.entries(document['nodes'])) if (checked(id, node) && (beforeFilm || newerRecord(node))) records.push(node)
-  return { document, records }
+  let speech = false
+  for (const [id, node] of Object.entries(document['nodes'])) {
+    if (checked(id, node) && (beforeFilm || newerRecord(node))) records.push(node)
+    if (!isObject(node) || node['type'] !== IMAGE || !isObject(node['params'])) continue
+    const { recipe, results } = node['params']
+    if (speechRecipe(recipe, file['version'])) speech = true
+    if (Array.isArray(results)) {
+      for (const result of results)
+        if (isObject(result) && isObject(result['made']) && speechRecipe(result['made']['recipe'], file['version'])) speech = true
+    }
+  }
+  return { document, records, speech }
 }
 
 function itemLoss(item: Controls, lose: Lose) {

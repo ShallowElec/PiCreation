@@ -150,6 +150,31 @@ describe('designs in format 6', () => {
   })
 })
 
+it('retains ordinary audio and recordings on rollback, but never lets an old app rerun a bound reading as sound', () => {
+  const audio = { ...recipe, output: 'audio', prompt: '风声', model: 'reader' }
+  const reading = { ...audio, speech: { backend: 'desk', plugin: 'tts' } }
+  const take = { asset: asset(8, 'wav'), width: 1024, height: 256, kind: 'audio', duration: 1.5, liked: true }
+  const made = { recipe: reading, inputs: [], at: 1 }
+  const old = { ...take, asset: asset(9, 'wav'), made: { ...made, recipe: audio } }
+  const params = { name: '对白', size: 256, current: 0, recipe: reading, results: [{ ...take, made }, old] }
+  const a = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const b = { ...a, id: 'b', params: { ...params, recipe: audio, results: [old] } }
+  const original = { ...plain, document: { nodes: { a, b }, edges: {} } }
+  const down = downgrade(original, 11)
+  expect(down.lost).toEqual([expect.stringContaining('配音参数和引擎绑定'), expect.stringContaining('配音生成记录和引擎绑定')])
+  const up = migrate(down.file)
+  const doc = up['document'] as ProjectDocument
+  expect(doc.nodes['b']).toEqual(b)
+  expect(readImage(doc.nodes['a'])).toMatchObject({ recipe: null, results: [take, old] })
+  expect(readImage(doc.nodes['a'])!.results[0]!.made).toBeUndefined()
+  expect(readImage(doc.nodes['b'])!.recipe?.speech).toBeUndefined()
+  expect(downgrade(original, 10).lost).toEqual(down.lost)
+  expect(() => migrate({ ...original, version: 11 })).toThrow('配音数据')
+  expect(() =>
+    downgrade({ ...plain, document: { nodes: { a: { ...a, params: { ...params, recipe: { ...reading, speech: {} } } } } } }, 11),
+  ).toThrow('配音数据')
+})
+
 it('keeps 3D previews and compatible attachments in format 10 but removes models and every way of rerunning their recipes', () => {
   const image = { kind: 'image' as const, ...picture(1) }
   const modelRecipe = { ...recipe, creation: { studio: studioDefault('model3d', image) } }

@@ -6,6 +6,9 @@ import { APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AgentStandings } from './agentModes'
 import { modeHeld, modeSetter, modesHere } from './modeSetter'
+import { continuityInput } from './agentContinuity'
+import { directionInput } from './agentDirection'
+import { filmAssistInput } from './agentFilmAssist'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, refusal } from './auth'
@@ -102,6 +105,18 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
+import { registerCutTools } from './tools/cut'
+import { registerCutDelivery } from './tools/cutDelivery'
+import { registerCutGeneration } from './tools/cutGeneration'
+import { registerCutPatch } from './tools/cutPatch'
+import { registerCutProduction } from './tools/cutProduction'
+import { registerBatchTools } from './tools/studioBatch'
+import { registerCutVoice } from './tools/cutVoice'
+import { registerCutAudio } from './tools/cutAudio'
+import { registerCutVisuals } from './tools/cutVisuals'
+import { registerCutProbe } from './tools/cutProbe'
+import { registerCutListen } from './tools/cutListen'
+import { registerEditReview } from './tools/editReview'
 import { Dispatcher, finishTask, startTask } from './tools/dispatcher'
 import { checkReach, registerGeneral, type Invoke } from './tools/general'
 import { actionRoutes } from './tools/actionRoutes'
@@ -490,7 +505,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
   const asks = new Ask({
-    present: (client, scope, account) => clients.present(client, scope, account),
+    present: (client, scope, account, principalId) => clients.present(client, scope, account, principalId),
     emit: (list) => emit('asks', list),
     accountNeeded: options.principalHeader ?? false,
   })
@@ -516,10 +531,13 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   const clients = new Clients(
     (client) => {
       asks.cancel((ask) => ask.client === client)
-      views.forget(client)
       void collaboration.disconnected(client).catch((error) => logs.add('kernel', 'warn', String(error)))
     },
     (present) => emit('clients', present),
+    (client, principal) => {
+      views.forget(client)
+      agent.disconnected(client, principal)
+    },
   )
   const grants = new Grants()
   const spend = new SpendGate({
@@ -611,7 +629,12 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     newId: randomUUID,
   })
   const agent = new AgentService({
+    dataDir,
     open: () => session,
+    present: (client, account, principalId) => clients.present(client, 'edit', account, principalId),
+    continuityInput: (request, session, signal, caller) => continuityInput(parts, processes, request, session, signal, caller),
+    directionInput: (request, session, signal, caller) => directionInput(parts, processes, request, session, signal, caller),
+    filmAssistInput: (request, session, signal, caller) => filmAssistInput(parts, processes, request, session, signal, caller),
     secrets: (account) => plugins.agentSecrets(account),
     ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
@@ -688,7 +711,9 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views, catalog })
+  const filmTools = { newId: randomUUID, now: Date.now, views, catalog }
+  registerStoryTools(tools, filmTools)
+  registerCutTools(tools, filmTools)
   registerRunTools(tools, { spend })
   const unfinished = new Unfinished(join(dataDir, 'unfinished'), (message) => logs.add('kernel', 'warn', message))
   const projects = new Projects({
@@ -923,10 +948,23 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
 
   const { routes: filmHandlers, render } = filmRoutes(parts, processes)
   registerComputeTools(tools, parts, (wake) => common.on('backend', wake))
-  registerFilmTools(tools, { views, newId: randomUUID, now: Date.now, catalog, newRecipe, keptSource, routes: filmHandlers, render })
+  registerFilmTools(tools, { ...filmTools, newRecipe, keptSource, routes: filmHandlers, render })
   const workprints = workprintRoutes(parts, processes, prepared)
   const production = productionRoutes(parts, processes, prepared)
   const batch = studioBatchRoutes(parts, processes)
+  registerCutProduction(tools, parts, production, agent)
+  registerBatchTools(tools, parts, batch)
+  registerCutDelivery(tools, parts, processes, workprints)
+  registerCutGeneration(tools, parts, processes)
+  registerCutPatch(tools, parts, processes)
+  registerCutVoice(tools, parts)
+  registerCutVisuals(tools, parts)
+  registerCutAudio(tools, parts, processes)
+  const reviewing = ({ client, principal }: CallContext) =>
+    !!client && clients.unambiguous(client) && clients.present(client, 'own', accountOf(principal), principal?.id)
+  registerCutProbe(tools, parts, processes, reviewing)
+  registerCutListen(tools, parts, processes, reviewing)
+  registerEditReview(tools, parts, production.editReview)
   const siteHandlers = sitesRoutes(parts)
   // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
   for (const tool of siteTools({

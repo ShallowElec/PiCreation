@@ -272,7 +272,13 @@ export function editEvents(cut: PlayedCut, episode: Episode): EditEvent[] {
 }
 
 /** Select distinct poses within the confirmed intersection. Keep the two clean sides of a cut and spend the remaining budget on events. */
-export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, range: FilmRange, limit: number): number[] {
+export function eventSamples(
+  events: readonly EditEvent[],
+  clip: PlayedClip,
+  range: FilmRange,
+  limit: number,
+  view: 'programme' | 'picture' = 'programme',
+): number[] {
   const start = Math.max(clip.start, range.start)
   const end = Math.min(endOf(clip), range.end)
   if (start >= end || limit < 1) return []
@@ -323,7 +329,9 @@ export function eventSamples(events: readonly EditEvent[], clip: PlayedClip, ran
     selected.add(last)
   }
   // A still needs no extra handles, but later cues can change what is on screen.
-  const seen = moving ? undefined : new Set<EditEvent>()
+  // A picture-only review omits the captions themselves, so the same still is enough for all its cues.
+  if (!moving && view === 'picture') limit = 1
+  const seen = moving || limit === 1 ? undefined : new Set<EditEvent>()
   for (const { event, frame } of candidates) {
     if (selected.size >= limit) break
     if (frame < first || frame > last || seen?.has(event)) continue

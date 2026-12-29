@@ -64,7 +64,7 @@ function hints(text: string, explicit: boolean): Cue[] {
 }
 
 /** A storyboard clock is relative to the shot, not to its position after a trim or reversal. Never parse a speaker's words as effects. */
-function boardFoley(shot: Pick<StoryShot, 'sound' | 'action'> | undefined, clip: PlayedClip, fps: number) {
+export function boardFoley(shot: Pick<StoryShot, 'sound' | 'action'> | undefined, clip: PlayedClip, fps: number) {
   const timed: Event[] = []
   const cues: Cue[] = []
   for (const raw of shot?.sound.split('\n') ?? []) {
@@ -266,7 +266,7 @@ async function sync(input: ProductionInput, playing: PlayedCut, op: Spot): Promi
   return { notices, points, ...(added.length && { cut: finishEdit(cut, { ...cut, sounds: cut.sounds.concat(added) }) }) }
 }
 
-function ambienceGaps(playing: PlayedCut, range: FilmRange) {
+export function ambienceGaps(playing: PlayedCut, range: FilmRange) {
   const occupied = [...playing.sounds.filter((s) => s.track === 'ambience'), ...playing.clips.filter((clip) => clip.protected)]
   const gaps: FilmRange[] = []
   let start = range.start

@@ -23,7 +23,7 @@ function poolFor(presets: string[], text: string) {
 }
 
 /** Resolve auto to a concrete preset once, before saving or preparing cards. Index all cues, not only this batch. */
-function castVoices(
+export function castVoices(
   model: ModelChoice,
   cues: VoiceCue[],
   lines: { speaker: string; text?: string; voice?: string }[],

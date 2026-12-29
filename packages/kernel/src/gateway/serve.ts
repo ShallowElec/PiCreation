@@ -983,7 +983,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The project may have been unshared from them while the disk was checked.
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
-      if (req.method === 'POST' && rest === '/rpc/agentPrompt') person.agentTicket = agentActions.prompt(project, who.device)
+      // Review submissions need both personal access and an editable project: even viewers have `own`.
+      if (
+        req.method === 'POST' &&
+        person.scopes.includes('edit') &&
+        (rest === '/rpc/agentPrompt' || rest === '/rpc/agentResume' || (rest === '/rpc/agentReviewSend' && person.scopes.includes('own')))
+      )
+        person.agentTicket = agentActions.prompt(project, who.device)
       passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', upload, body })
     }
 

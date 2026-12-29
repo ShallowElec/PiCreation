@@ -11,6 +11,15 @@ import { equal, type Actor, type Change, type ProjectDocument } from '@picreatio
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import { MESSAGES } from '@picreation/provider-kit'
 import { Inspections, openingStatus, PictureReview } from './agentChecks'
+import { parseContinuity, type ContinuityInput } from './agentContinuity'
+import { AgentRecoveryStore, type AgentTask } from './agentRecovery'
+import { ReviewArchive } from './reviewArchive'
+import type { ReviewTarget, ReviewNoteAction, ReviewSubmission } from './shared/reviewArchive'
+import { ExportIntents } from './exportIntents'
+import type { ExportIntentDecision } from './shared/exportIntent'
+import type { DirectionInput } from './agentDirection'
+import type { FilmAssistInput } from './agentFilmAssist'
+import { CutEdits } from './cutDesk'
 import { layoutInput, parseLayout } from './agentLayout'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
@@ -30,21 +39,33 @@ import type { CreationSnapshot } from './shared/creation'
 import type { Offering } from './shared/image'
 import type { Views } from './views'
 import { agentKey } from './agentModes'
-import { accountOf, OWNER, refusal } from './auth'
+import { accountOf, OWNER, refusal, requireScope } from './auth'
 import { askerOf, isNo, titleOf, type Question } from './questions'
 import { inNews } from './tools/questions'
 import type { Session } from './session'
-import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
+import {
+  builtinAgent,
+  type AgentRecovery,
+  type AgentState,
+  type AgentStep,
+  type AgentTurn,
+  type CutTarget,
+  type Receipt,
+  type ReceiptCounts,
+} from './shared/agent'
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
-import type { LayoutRequest } from './shared/calls/agent'
+import type { ContinuityRequest, DirectionRequest, FilmAssistRequest, LayoutRequest } from './shared/calls/agent'
+import type { CutDesk, CutPreview, DeskAction, DeskResult } from './shared/cutDesk'
+import type { Finding } from './shared/finish'
 import { messageOf, worded } from './shared/reason'
 import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
 import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
-import type { CallerContext, ToolRegistry } from './tools/registry'
+import type { CallerContext, ToolDef, ToolRegistry, ToolResult } from './tools/registry'
+import { taskResult, type Inspection } from './taskResult'
 import { withoutPaths } from './withoutPaths'
 
 type Interaction = Parameters<AgentModels['login']>[2]
@@ -68,7 +89,11 @@ const LABEL_LENGTH = 20
 const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
 const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
 const CHANGED_MODEL = 'Agent 的提供商或模型已变更，请重新确认后再试'
-const CANCELLED_LAYOUT = '已取消布局规划'
+type OneShot = '布局规划' | '画面检查' | '导演审片' | '剪辑辅助'
+type Send = (
+  message: Pick<Parameters<typeof BuiltInAgent.once>[2], 'systemPrompt' | 'text' | 'image'>,
+  current?: () => void,
+) => Promise<string>
 const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
 /** The questions a turn puts to its page, which go with the turn when it stops. */
 const TURN_ASKS = new Set<AskOrigin['kind']>(['agent'])
@@ -95,6 +120,7 @@ function failedText({ failure }: Pick<TurnSummary, 'failure'>, name: string, oau
 }
 
 export interface AgentServiceOptions {
+  dataDir: string
   /** The open project's session; null while none is open. */
   open(): Session | null
   /** The agent's part of `account`'s vault, where pi keeps their logins. */
@@ -104,6 +130,11 @@ export interface AgentServiceOptions {
   registry: Pick<ToolRegistry, 'list' | 'schema' | 'get'>
   catalog?(account: string): Offering
   views?: Pick<Views, 'of' | 'active'>
+  /** A review needs a page that can still receive and decide it. */
+  present?(client: string, account: string, principalId?: string): boolean
+  continuityInput?(request: ContinuityRequest, session: Session, signal: AbortSignal, caller: CallContext): Promise<ContinuityInput>
+  directionInput?(request: DirectionRequest, session: Session, signal: AbortSignal, caller: CallContext): DirectionInput
+  filmAssistInput?(request: FilmAssistRequest, session: Session, signal: AbortSignal, caller: CallContext): Promise<FilmAssistInput>
   dispatcher: Pick<Dispatcher, 'call'>
   /** Hears of each turn as it begins and ends, and stops one. */
   live?: Pick<Live, 'turnBegan' | 'turnEnded'>
@@ -125,6 +156,8 @@ interface Conversation {
   agent: BuiltInAgent
   /** Whose page it is, and who it is to the questions it asks (`askerOf`). */
   caller: CallContext
+  /** A plan answer may continue this request, never grant a fresh one its consent. */
+  request?: { turn: string; text: string; review: boolean }
   asker: string
   running?: Running
   task?: CreationTask
@@ -146,10 +179,25 @@ interface Running {
   conversation: Conversation
   task?: CreationTask
   client?: string
-  /** The principal whose page asked for it; only it steers or stops the turn. */
-  owner?: string
+  /** The principal and page that asked for it, kept in the kernel only. */
+  caller: CallContext
   label: string
   status: string
+  pause?: PromiseWithResolvers<void> & { waiting: boolean }
+  step?: AgentStep
+  review: boolean
+  edits?: CutEdits
+  recipient?: { name: string; visual: boolean }
+  inspections?: Map<string, Inspection>
+  recovery?: AgentTask
+  interrupted?: boolean
+  /** The agent has closed its steering queue, even if its receipt is still being prepared. */
+  ended?: true
+  /** A precise timeline target takes precedence over the generic record ids in this tool's ledger entry. */
+  showedCut?: boolean
+  /** An explicit no is a resolved choice, not a failed step to retry. */
+  declined?: Set<string>
+  delivered?: boolean
   waitingSince?: number
   checks: Inspections
   pictures: PictureReview
@@ -173,7 +221,13 @@ interface Running {
  * A receipt as the turn left it, with the account it was for; what the ledger and the runs still add is read as the
  * receipt is.
  */
-type Ended = Omit<Receipt, 'entries' | 'total' | 'counts'> & { counts: Omit<ReceiptCounts, 'generated'>; account: string }
+type Ended = Omit<Receipt, 'entries' | 'total' | 'counts' | 'desk'> & {
+  counts: Omit<ReceiptCounts, 'generated'>
+  account: string
+  wrote: boolean
+  edits?: CutEdits
+  evidence?: { summary: Pick<TurnSummary, 'text' | 'tools'>; checks: Map<string, Inspection> }
+}
 
 /**
  * One person's agent: the models of the login providers over their vault, the logins under way, by provider, with what
@@ -215,10 +269,15 @@ function recordUsage(running: ModelTurn, title: string, cost: Cost, billing: Non
  * A page's conversation, by who asks and from which page: a client id is the caller's own word, so it never reaches
  * another principal's conversation (ruling 31).
  */
-const keyOf = (caller: CallContext) => JSON.stringify([caller.principal?.id ?? null, caller.client ?? null])
-const layoutKey = (caller: CallContext, id: string) =>
-  JSON.stringify([accountOf(caller.principal), caller.principal?.id, caller.client, id])
-const isOf = (running: Running, caller: CallContext) => running.client === caller.client && running.owner === caller.principal?.id
+const keyOf = (caller: CallContext) =>
+  JSON.stringify([accountOf(caller.principal), caller.principal?.kind ?? null, caller.principal?.id ?? null, caller.client ?? null])
+const oneShotKey = (caller: CallContext, task: OneShot, id: string) =>
+  JSON.stringify([accountOf(caller.principal), caller.principal?.kind, caller.principal?.id, caller.client, task, id])
+const isOf = (running: Running, caller: CallContext) =>
+  running.client === caller.client &&
+  running.caller.principal?.kind === caller.principal?.kind &&
+  running.caller.principal?.id === caller.principal?.id &&
+  running.account === accountOf(caller.principal)
 
 /**
  * The nodes `changes` added and the ones already there that they changed, by each node's first write: one added and
@@ -346,24 +405,31 @@ export class AgentService {
   /** The conversations of each open project, by principal and page; a project opened again starts them afresh. */
   readonly #conversations = new WeakMap<Session, Map<string, Conversation>>()
   readonly #turns = new Map<string, Running>()
-  readonly #layouts = new Map<string, { account: string; provider: string; stop: AbortController }>()
+  readonly #oneShots = new Map<string, { account: string; page: string; client?: string; provider: string; stop: AbortController }>()
   /** The turns that ended in each project, newest first. */
   readonly #ended = new WeakMap<Session, Ended[]>()
   readonly #listened = new WeakSet<Session>()
   /** A page keeps its own constraints. Only explicit continuation can pick up another page's saved work. */
   readonly #films = new WeakMap<Session, Map<string, CreationTask | null>>()
   #emitting: Promise<void> = Promise.resolve()
+  #queued = false
   readonly #host: ToolHost
+  readonly #tasks: AgentRecoveryStore
+  readonly #intents: ExportIntents
+  readonly #reviews: ReviewArchive
 
   constructor(options: AgentServiceOptions) {
     this.#o = options
+    this.#tasks = new AgentRecoveryStore(options.dataDir, options.views)
+    this.#intents = new ExportIntents(options.dataDir)
+    this.#reviews = new ReviewArchive(options.dataDir, options.catalog, (target, caller) => this.#reviewSession(target, caller))
     this.#make = options.models ?? ((providers, secrets) => createAgentModels({ providers, secrets }))
     this.#host = {
       tools: () =>
         options.registry.list('builtin').map((def) => ({
           name: def.name,
           label: def.title,
-          description: def.description,
+          description: def.builtinDescription ?? def.description,
           parameters: options.registry.schema(def),
         })),
       call: (name, args, turn, signal) => this.#call(name, args, turn.turn, signal),
@@ -400,9 +466,9 @@ export class AgentService {
    * page already running is steered with `text` instead. Refused while another principal runs a turn under the same
    * client id, whose questions go to that page.
    */
-  async prompt(text: string, caller: CallContext = {}): Promise<{ turn: string }> {
+  async prompt(text: string, caller: CallContext = {}, steer?: string, review?: boolean): Promise<{ turn: string }> {
     const { questions } = this.#open()
-    const begun = await this.#prompt(text, caller, text)
+    const begun = await this.#prompt(text, caller, text, undefined, steer, review)
     // They may want by now what they said no to.
     await questions?.heard(askerOf({ ...agentOf(caller.principal), client: caller.client }))
     return begun
@@ -466,6 +532,7 @@ export class AgentService {
     const current = running.task
     if (running.checksOnly) {
       running.pendingWork?.abort(new KernelError('refused', '本轮只做检查，已停止待执行的操作'))
+      running.edits?.close()
       if (current) current.checksOnly = true
     }
     if (
@@ -500,24 +567,48 @@ export class AgentService {
     this.#filmsOf(session).set(account, task)
   }
 
-  async #prompt(text: string, caller: CallContext, title: string, continuedFrom?: string): Promise<{ turn: string }> {
+  async #prompt(text: string, caller: CallContext, title: string, continuedFrom?: string, steer?: string, review?: boolean) {
     const session = this.#open()
     const conversation = this.#conversation(session, caller)
-    if (conversation.running) return this.#steer(conversation.running, text, continuedFrom !== undefined)
+    if (steer !== undefined && conversation.running?.turn !== steer) throw new KernelError('conflict', '这一轮已结束，补充内容未发送')
+    if (conversation.running) return this.#steer(conversation.running, text, continuedFrom !== undefined, review)
     const account = accountOf(caller.principal)
-    const { choice } = await this.#choose(account)
+    const { choice, chosen } = await this.#choose(account)
+    if (session !== this.#o.open() || this.#conversations.get(session)?.get(keyOf(caller)) !== conversation)
+      throw new KernelError('conflict', '项目或对话已变更，请重新确认后再发送')
     // Another prompt of the page may have started a turn while the logins were looked at.
-    if (conversation.running) return this.#steer(conversation.running, text, continuedFrom !== undefined)
+    if (conversation.running) return this.#steer(conversation.running, text, continuedFrom !== undefined, review)
     if ([...this.#turns.values()].some((r) => r.client === caller.client && !isOf(r, caller))) throw new KernelError('conflict', TAKEN)
-    const owner = caller.principal?.id
+    // The last stream may have closed while checking the login, before disconnected() could see this turn.
+    if (review && caller.client !== undefined && this.#o.present?.(caller.client, account, caller.principal?.id) === false)
+      throw new KernelError('unavailable', '发起审阅的页面已断开，未开始这一轮')
+    const previous = conversation.request
+    const inherited = previous && previous.turn === continuedFrom ? previous.review : false
+    return this.#start(session, conversation, text, caller, choice, chosen.latest, review ?? inherited, { title, continuedFrom })
+  }
+
+  #start(
+    session: Session,
+    conversation: Conversation,
+    text: string,
+    caller: CallContext,
+    choice: Choice,
+    latest: string | null,
+    review: boolean,
+    options: { title?: string; continuedFrom?: string | undefined; recovery?: AgentTask } = {},
+  ) {
+    const account = accountOf(caller.principal)
+    const { title = text, continuedFrom, recovery } = options
     const running: Running = {
       turn: this.#o.newId(),
       ...agentOf(caller.principal),
       session,
       conversation,
       ...(caller.client === undefined ? {} : { client: caller.client }),
-      ...(owner === undefined ? {} : { owner }),
-      label: `Agent：${[...title].slice(0, LABEL_LENGTH).join('')}`,
+      caller,
+      review,
+      ...(recovery && { recovery }),
+      label: `Agent：${[...title.split('\n\n【剪辑定位】', 1)[0]!].slice(0, LABEL_LENGTH).join('')}`,
       status: '正在获取项目视图',
       waitingSince: Date.now(),
       checks: new Inspections(),
@@ -532,6 +623,8 @@ export class AgentService {
     }
     // Queued work keeps its turn's limits, not the instructions of a later turn on the same page.
     const approval = continuedFrom !== undefined
+    const instruction = approval ? (conversation.request?.text ?? title) : text
+    conversation.request = { turn: running.turn, text: instruction, review }
     const sameRequest = approval || continuesOrder(text)
     const pictures = sameRequest && conversation.limits.pictures
     conversation.limits = { ...conversation.limits, pictures: pictures || { ordered: 0 } }
@@ -546,7 +639,7 @@ export class AgentService {
     const agent = { turn, actor, account, standing: this.#o.mode(account), ...(accountName === undefined ? {} : { accountName }) }
     this.#o.live?.turnBegan(agent, session, () => this.#stop(running))
     this.#changed()
-    void this.#run(running, text, choice, approval)
+    void this.#run(running, text, choice, latest, approval)
     return { turn: running.turn }
   }
 
@@ -572,27 +665,275 @@ export class AgentService {
     tell().catch((error: unknown) => this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`))
   }
 
+  #current(documentId: string, caller: CallContext) {
+    requireScope(caller.principal, 'edit')
+    if (caller.principal?.kind === 'agent') throw new KernelError('forbidden', '请从自己的项目页面操作')
+    const session = this.#o.open()
+    if (!session || session.documentId !== documentId) throw new KernelError('conflict', '项目已切换，请刷新后再操作')
+    return session
+  }
+
+  #reviewSession(target: ReviewTarget, caller: CallContext) {
+    const session = this.#current(target.documentId, caller)
+    if (caller.client && this.#o.present?.(caller.client, accountOf(caller.principal), caller.principal?.id) === false)
+      throw new KernelError('unavailable', '审片页面已断开，请重试')
+    return session
+  }
+
+  async reviewHistory(target: ReviewTarget, caller: CallContext) {
+    return this.#reviews.list(this.#reviewSession(target, caller), caller, target)
+  }
+
+  async reviewPreview(target: ReviewTarget, id: string, caller: CallContext) {
+    return this.#reviews.preview(this.#reviewSession(target, caller), caller, target, id)
+  }
+
+  async reviewNote(action: ReviewNoteAction, caller: CallContext) {
+    return this.#reviews.note(this.#reviewSession(action, caller), caller, action)
+  }
+
+  async reviewSend(request: ReviewSubmission, caller: CallContext) {
+    requireScope(caller.principal, 'own')
+    const session = this.#reviewSession(request, caller)
+    const account = accountOf(caller.principal)
+    const conversation = this.#conversation(session, caller)
+    const { choice, chosen, prefs } = await this.#choose(account)
+    if (
+      choice.provider !== request.provider ||
+      (choice.model ?? chosen.latest) !== request.model ||
+      chosen.billing !== request.billing ||
+      prefs.turnCap.currency !== request.cap.currency ||
+      prefs.turnCap.amount !== request.cap.amount
+    )
+      throw new KernelError('conflict', CHANGED_MODEL)
+    const check = () => {
+      if (
+        this.#reviewSession(request, caller) !== session ||
+        session.bus.rev !== request.rev ||
+        this.#conversations.get(session)?.get(keyOf(caller)) !== conversation ||
+        JSON.stringify(prefs) !== JSON.stringify(this.#o.preferences(account)) ||
+        !this.#tasks.checkTarget(session, caller, request)
+      )
+        throw new KernelError('conflict', '项目、剪辑或模型已变更，请重新确认批注')
+      if (conversation.running || [...this.#turns.values()].some((r) => r.client === caller.client))
+        throw new KernelError('conflict', '请等小派完成当前任务')
+    }
+    check()
+    return this.#reviews.submit(session, caller, request, () => {
+      check()
+      return this.#start(session, conversation, request.text, caller, { ...choice, model: request.model }, chosen.latest, true)
+    })
+  }
+
+  async exportDecision(input: ExportIntentDecision, caller: CallContext) {
+    const session = this.#current(input.documentId, caller)
+    if (caller.client && this.#o.present?.(caller.client, accountOf(caller.principal), caller.principal?.id) === false)
+      throw new KernelError('unavailable', '验片页面已断开，请重新确认')
+    await this.#intents.decide(session, caller, input)
+    this.#changed()
+  }
+
+  async #pending(documentId: string, caller: CallContext) {
+    const session = this.#current(documentId, caller)
+    const account = accountOf(caller.principal)
+    const { chosen, prefs } = await this.#selection(account)
+    const model = prefs.provider !== null && prefs.model !== null ? prefs.model : chosen?.latest
+    const selected = chosen && model ? { provider: chosen.id, model } : undefined
+    const tasks = await this.#tasks.pending(session, caller, prefs, selected)
+    this.#current(documentId, caller)
+    return { session, tasks, prefs }
+  }
+
+  async recoveries(documentId: string, caller: CallContext): Promise<AgentRecovery[]> {
+    return (await this.#pending(documentId, caller)).tasks.map((t) => t.info)
+  }
+
+  async discard(documentId: string, id: string, caller: CallContext) {
+    const { session, tasks } = await this.#pending(documentId, caller)
+    const task = tasks.find((t) => t.info.id === id)
+    if (!task) throw new KernelError('conflict', '任务已变更或结束，请刷新列表')
+    await session.alongside(() => task.discard())
+    this.#changed()
+  }
+
+  async resume(documentId: string, id: string, caller: CallContext) {
+    const { session, tasks, prefs } = await this.#pending(documentId, caller)
+    const task = tasks.find((t) => t.info.id === id)
+    if (!task) throw new KernelError('conflict', '任务、项目或模型已变更，请重新确认')
+    if (!task.resume) throw new KernelError('refused', task.info.stopped)
+    const { info } = task
+    if (info.stopped) throw new KernelError('refused', info.stopped)
+    if ([...this.#turns.values()].some((r) => r.client === caller.client)) throw new KernelError('conflict', '请先结束当前任务')
+    const account = accountOf(caller.principal)
+    if (caller.client && this.#o.present?.(caller.client, account, caller.principal?.id) === false)
+      throw new KernelError('unavailable', '发起续作的页面已断开')
+    if (
+      this.#current(documentId, caller) !== session ||
+      JSON.stringify(prefs) !== JSON.stringify(this.#o.preferences(account)) ||
+      !this.#tasks.checkTarget(session, caller, info.target)
+    )
+      throw new KernelError('conflict', '项目或模型已变更，请重新确认')
+    // Never steer a page's old conversation with recovered work, or grant a new turn the old plan.
+    const claimed = task.resume()
+    this.#conversations.get(session)?.delete(keyOf(caller))
+    return this.#start(
+      session,
+      this.#conversation(session, caller),
+      info.instruction!,
+      caller,
+      { provider: info.provider, model: info.model, effort: prefs.effort },
+      info.model,
+      info.review,
+      { recovery: claimed, title: '继续中断任务' },
+    )
+  }
+
   /**
    * Stops the turns of the calling page with the questions they put to that page: after 新对话 the turn before it may
    * still be ending while a new one runs.
    */
-  abort(caller: CallContext = {}): void {
-    for (const running of this.#turns.values()) if (isOf(running, caller)) this.#stop(running)
+  abort(caller: CallContext = {}, turn?: string): void {
+    for (const running of this.#turns.values())
+      if ((turn === undefined || running.turn === turn) && isOf(running, caller)) this.#stop(running)
   }
 
-  /** A page supplies a cancellation id, never a ledger turn id or the credentials to use. */
-  async layout(request: LayoutRequest, caller: CallContext = {}) {
+  /** Only the requesting page can resume a turn. Don't keep its project busy forever after that page leaves. */
+  disconnected(client: string, principal?: Principal): void {
+    for (const running of this.#turns.values())
+      if (running.client === client && (!principal || isOf(running, { client, principal })) && (running.pause || running.review))
+        this.#stop(running, true)
+    for (const job of this.#oneShots.values())
+      if (job.client === client && (!principal || job.page === keyOf({ client, principal }))) job.stop.abort()
+  }
+
+  #desk(documentId: string, turn: string, caller: CallContext) {
+    const session = this.#current(documentId, caller)
+    const running = this.#turns.get(turn)
+    const owner = running ?? this.#ended.get(session)?.find((receipt) => receipt.turn === turn)
+    if (
+      !owner?.edits ||
+      (running && running.session !== session) ||
+      owner.account !== accountOf(caller.principal) ||
+      owner.edits.page !== keyOf(caller)
+    )
+      throw new KernelError('not-found', '这个页面没有这一轮的剪辑记录')
+    return { session, running, edits: owner.edits }
+  }
+
+  cutDesk(documentId: string, turn: string, caller: CallContext = {}): CutDesk {
+    return this.#desk(documentId, turn, caller).edits.desk(documentId, turn)
+  }
+
+  cutPreview(documentId: string, turn: string, visit: string, version: number, caller: CallContext = {}): CutPreview {
+    return this.#desk(documentId, turn, caller).edits.preview(visit, version)
+  }
+
+  async cutDecide(action: DeskAction, caller: CallContext = {}): Promise<DeskResult> {
+    const { session, running, edits } = this.#desk(action.documentId, action.turn, caller)
+    if (running?.stop.signal.aborted || running?.ended || (!running && action.instruction))
+      throw new KernelError('conflict', '这一轮已结束，补充内容未发送')
+    if (session.bus.rev !== action.rev) throw new KernelError('conflict', '项目已变更，请刷新后再试')
+    return session.alongside(async () => {
+      const result = edits.decide(action)
+      const { visit, preview } = edits.settled(action.visit)
+      const record = this.#reviews.record(session, caller, action.turn, visit, preview, action.decision)
+      this.#changed()
+      const note = action.action === 'restore' ? '我已还原选中的改动。请重新读取剪辑，不要再改动还原的部分，继续处理其他部分。' : ''
+      // Queue instructions synchronously, before the waiting call can release the model.
+      const steer =
+        running && (note || action.instruction) ? this.#steer(running, [note, action.instruction].filter(Boolean).join('\n')) : undefined
+      await Promise.all([record, steer])
+      return result
+    })
+  }
+
+  /** Hold the same turn at its next boundary. Already submitted requests finish once and keep their results. */
+  pause(turn: string, paused: boolean, caller: CallContext = {}): void {
+    const running = this.#turns.get(turn)
+    if (!running || !isOf(running, caller) || running.session !== this.#o.open() || running.stop.signal.aborted)
+      throw new KernelError('conflict', '这个页面没有在进行这一轮')
+    if (paused === !!running.pause) return
+    if (paused) running.pause = { ...Promise.withResolvers<void>(), waiting: false }
+    else this.#release(running)
+    this.#changed()
+  }
+
+  #release(running: Running): void {
+    running.pause?.resolve()
+    delete running.pause
+  }
+
+  async #checkpoint(running: Running): Promise<void> {
+    while (running.pause) {
+      running.pause.waiting = true
+      this.#changed()
+      await running.pause.promise
+    }
+  }
+
+  layout(request: LayoutRequest, caller: CallContext = {}) {
+    return this.#once('布局规划', request, caller, async (session, _signal, send) => {
+      const input = await layoutInput(request, session.project, caller.principal)
+      return parseLayout(await send(input))
+    })
+  }
+
+  continuity(request: ContinuityRequest, caller: CallContext = {}) {
+    return this.#once('画面检查', request, caller, async (session, signal, send) => {
+      if (!this.#o.continuityInput) throw new KernelError('unavailable', '当前项目无法检查画面')
+      const { sheets, check, notices } = await this.#o.continuityInput(request, session, signal, caller)
+      const findings: Finding[] = []
+      for await (const { message, panels } of sheets) findings.push(...parseContinuity(await send(message, check), panels))
+      check()
+      return { findings, notices }
+    })
+  }
+
+  direction(request: DirectionRequest, caller: CallContext = {}) {
+    // The built-in tool calls this entry directly after approval, without going through the page RPC.
+    requireScope(caller.principal, 'edit')
+    if (request.confirmed !== true) throw new KernelError('refused', '请先确认导演审片的发送范围和费用')
+    return this.#once('导演审片', request, caller, async (session, signal, send) => {
+      if (!this.#o.directionInput) throw new KernelError('unavailable', '当前项目无法使用导演审片')
+      const review = this.#o.directionInput(request, session, signal, caller)
+      return review(send)
+    })
+  }
+
+  filmAssist(request: FilmAssistRequest, caller: CallContext = {}) {
+    return this.#once('剪辑辅助', request, caller, async (session, signal, send) => {
+      if (!this.#o.filmAssistInput) throw new KernelError('unavailable', '当前项目无法使用剪辑辅助')
+      const { message, check, parse } = await this.#o.filmAssistInput(request, session, signal, caller)
+      const reply = await send(message, check)
+      check()
+      return parse(reply)
+    })
+  }
+
+  /** A page supplies a cancellation id, never credentials or a ledger id. All sheets share one turn and cap. */
+  async #once<T>(
+    task: OneShot,
+    request: LayoutRequest | ContinuityRequest | DirectionRequest | FilmAssistRequest,
+    caller: CallContext,
+    work: (session: Session, signal: AbortSignal, send: Send) => Promise<T>,
+  ) {
     const session = this.#open()
     const { actor, account } = agentOf(caller.principal)
-    const key = layoutKey(caller, request.id)
-    if (this.#layouts.has(key)) throw new KernelError('conflict', '这次布局规划已在进行中')
+    const key = oneShotKey(caller, task, request.id)
+    if (this.#oneShots.has(key)) throw new KernelError('conflict', `这次${task}已在进行中`)
     return session.alongside(async (ending) => {
       const stop = new AbortController()
       const signal = AbortSignal.any([ending, stop.signal])
       const check = () => {
-        if (signal.aborted || session !== this.#o.open()) throw new KernelError('refused', CANCELLED_LAYOUT)
+        if (signal.aborted || session !== this.#o.open()) throw new KernelError('refused', `已取消${task}`)
       }
-      this.#layouts.set(key, { account, provider: request.provider, stop })
+      this.#oneShots.set(key, {
+        account,
+        page: keyOf(caller),
+        ...(caller.client !== undefined && { client: caller.client }),
+        provider: request.provider,
+        stop,
+      })
       try {
         const person = this.#person(account)
         if (person.logins.has(request.provider)) throw new KernelError('conflict', 'Agent 正在登录，请稍后再试')
@@ -603,57 +944,74 @@ export class AgentService {
           throw new KernelError('conflict', CHANGED_MODEL)
         const model = await models.resolve(choice.provider, choice.model)
         if (model.id !== request.model) throw new KernelError('conflict', CHANGED_MODEL)
-        if (request.asset && !model.input.includes('image'))
-          throw new KernelError('refused', '当前 Agent 模型不支持看图，请在「设置 › Agent」换用支持图片的模型，或改用文字规划')
-        check()
-        const input = await layoutInput(request, session.project, caller.principal)
-        check()
-        const billing = await models.billing(choice.provider)
-        check()
-        // Reading a large image can outlive a project, login or settings change. Never redirect the consent to a new model.
-        const now = this.#o.preferences(account)
-        if (person.models !== models || chosen.billing !== billing || now.provider !== prefs.provider || now.model !== prefs.model)
-          throw new KernelError('conflict', CHANGED_MODEL)
-        const running = { actor, account, session, turn: this.#o.newId(), modelCap: prefs.turnCap }
-        const reply = await BuiltInAgent.once(models, model, { ...input, effort: choice.effort, signal })
-        // Even a late or malformed answer can cost money. Record it before deciding whether the page may use it.
-        await recordUsage(running, '布局规划', reply.cost, billing).catch(() => {
-          throw new KernelError('unavailable', '这次布局规划的费用记录未能保存，请检查项目所在磁盘，不要重复发送')
-        })
-        check()
-        if (reply.stopReason === 'aborted') throw new KernelError('refused', CANCELLED_LAYOUT)
-        if (this.#reached(running)) throw new KernelError('refused', '布局规划已达到每轮模型花费上限，请在「设置 › Agent」调整上限')
-        if (reply.failure) {
-          if (reply.failure === 'key') {
-            person.refused.add(chosen.id)
-            this.#changed()
-          }
-          throw new KernelError('refused', failedText(reply, chosen.name, chosen.loggedIn === 'oauth'))
+        const picture = 'task' in request ? request.task.type === 'vision' : 'range' in request || request.asset
+        if (picture && !model.input.includes('image'))
+          throw new KernelError('refused', '当前 Agent 模型不支持看图，请在「设置 › Agent」换用支持图片的模型')
+        const verify = () => {
+          check()
+          const now = this.#o.preferences(account)
+          if (person.models !== models || now.provider !== prefs.provider || now.model !== prefs.model)
+            throw new KernelError('conflict', CHANGED_MODEL)
+          if (
+            'confirmed' in request &&
+            (chosen.billing !== request.billing ||
+              now.turnCap.amount !== request.cap.amount ||
+              now.turnCap.currency !== request.cap.currency)
+          )
+            throw new KernelError('conflict', '计费方式或花费上限已变更，请重新确认')
         }
-        if (reply.stopReason === 'error') throw new KernelError('unavailable', 'Agent 请求失败，请检查模型设置后重试')
-        return parseLayout(reply.text)
+        verify()
+        const running = { actor, account, session, turn: this.#o.newId(), modelCap: 'cap' in request ? request.cap : prefs.turnCap }
+        const result = await work(session, signal, async (input, current) => {
+          verify()
+          const billing = await models.billing(choice.provider)
+          // Reading pictures can outlive a login, project or settings change. Never redirect the person's consent.
+          verify()
+          if (chosen.billing !== billing) throw new KernelError('conflict', CHANGED_MODEL)
+          current?.()
+          const reply = await BuiltInAgent.once(models, model, { ...input, effort: choice.effort, signal })
+          // A late or malformed answer can cost money. Record it before deciding whether the page may use it.
+          await recordUsage(running, task, reply.cost, billing).catch(() => {
+            throw new KernelError('unavailable', `这次${task}的费用记录未能保存，请检查项目所在磁盘，不要重复发送`)
+          })
+          verify()
+          if (reply.stopReason === 'aborted') throw new KernelError('refused', `已取消${task}`)
+          if (this.#reached(running, 'confirmed' in request))
+            throw new KernelError('refused', `${task}已达到每轮模型花费上限，请在「设置 › Agent」调整上限`)
+          if (reply.failure) {
+            if (reply.failure === 'key') {
+              person.refused.add(chosen.id)
+              this.#changed()
+            }
+            throw new KernelError('refused', failedText(reply, chosen.name, chosen.loggedIn === 'oauth'))
+          }
+          if (reply.stopReason === 'error') throw new KernelError('unavailable', 'Agent 请求失败，请检查模型设置后重试')
+          return reply.text
+        })
+        verify()
+        return result
       } catch (error) {
         check()
         if (error instanceof KernelError) throw error
         // Provider and parser errors can quote the request, including the picture.
-        throw new KernelError('unavailable', '布局规划失败，请检查 Agent 设置后重试')
+        throw new KernelError('unavailable', `${task}失败，请检查 Agent 设置后重试`)
       } finally {
-        this.#layouts.delete(key)
+        this.#oneShots.delete(key)
       }
     })
   }
 
-  abortLayout(id: string, caller: CallContext = {}): void {
-    this.#layouts.get(layoutKey(caller, id))?.stop.abort()
+  abortOnce(task: OneShot, id: string, caller: CallContext = {}): void {
+    this.#oneShots.get(oneShotKey(caller, task, id))?.stop.abort()
   }
 
-  #stopLayouts(account: string, provider?: string): void {
-    for (const job of this.#layouts.values()) if (job.account === account && (!provider || job.provider === provider)) job.stop.abort()
+  #stopOneShots(account: string, provider?: string): void {
+    for (const job of this.#oneShots.values()) if (job.account === account && (!provider || job.provider === provider)) job.stop.abort()
   }
 
   /** Stops the turns of `account`'s agent, with the questions they put, as for a person the server's owner disabled. */
   stopAccount(account: string): void {
-    this.#stopLayouts(account)
+    this.#stopOneShots(account)
     for (const running of this.#turns.values()) if (running.account === account) this.#stop(running)
   }
 
@@ -662,14 +1020,20 @@ export class AgentService {
     this.abort(caller)
     const session = this.#o.open()
     if (!session) return
-    this.#conversations.get(session)?.delete(keyOf(caller))
+    const page = keyOf(caller)
+    this.#conversations.get(session)?.delete(page)
+    for (const running of this.#turns.values()) if (running.edits?.page === page) delete running.edits
+    for (const receipt of this.#ended.get(session) ?? []) if (receipt.edits?.page === page) delete receipt.edits
     this.#filmsOf(session).set(accountOf(caller.principal), null)
     this.#changed()
     const asker = askerOf({ ...agentOf(caller.principal), client: caller.client })
-    void session.questions?.withdraw(({ who }) => who === asker, 'gone')
-    session.questions
-      ?.forget(asker)
-      .catch((error: unknown) => this.#o.warn(`could not save that a conversation is over: ${messageOf(error)}`))
+    const { questions } = session
+    if (questions)
+      void session
+        .alongside(async () => {
+          await Promise.all([questions.withdraw(({ who }) => who === asker, 'gone'), questions.forget(asker)])
+        })
+        .catch((error: unknown) => this.#o.warn(`could not save that a conversation is over: ${messageOf(error)}`))
   }
 
   /**
@@ -752,7 +1116,7 @@ export class AgentService {
         })
       },
     }
-    this.#stopLayouts(account, id)
+    this.#stopOneShots(account, id)
     logins.set(id, '等待登录')
     this.#changed()
     try {
@@ -777,7 +1141,7 @@ export class AgentService {
     const { models, refused } = this.#person(account)
     const provider = (await models.status()).find((p) => p.id === id)
     if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
-    this.#stopLayouts(account, id)
+    this.#stopOneShots(account, id)
     await models.logout(id)
     refused.delete(id)
     this.#changed()
@@ -804,6 +1168,7 @@ export class AgentService {
     const theirs = <T extends { account: string }>(list: T[]) => list.filter((t) => t.account === account)
     const task = this.#latest(session, account)
     const creation = task && (await this.#snapshot(session, account, task, refresh))
+    const accepted = await this.#intents.keys(session, account)
     if (session !== this.#o.open()) return { providers, running: [], receipts: [] }
     return {
       providers,
@@ -811,11 +1176,19 @@ export class AgentService {
         task === this.#latest(session, account) && {
           creation: { ...creation, spent: session.ledger.turn(creation.turn).total },
         }),
+      ...(accepted.size && { exportIntents: [...accepted] }),
       running: theirs([...this.#turns.values()].filter((r) => r.session === session)).map((r) => this.#turnState(r)),
-      receipts: theirs(this.#ended.get(session) ?? []).map(({ account: _account, ...ended }) => {
+      receipts: theirs(this.#ended.get(session) ?? []).map(({ account: _account, edits, evidence, ...ended }) => {
         const { entries, total } = session.ledger.turn(ended.turn)
+        const desk = edits?.hint
+        if (evidence) {
+          delete ended.message
+          delete ended.exportId
+          Object.assign(ended, taskResult(evidence.summary, ended.wrote, evidence.checks, accepted))
+        }
         return {
           ...ended,
+          ...(desk && { desk }),
           counts: { ...ended.counts, generated: session.generated(ended.turn) },
           entries: entries.map(({ kind, title, targets, cost, estimated, billing }) => ({
             kind,
@@ -853,11 +1226,16 @@ export class AgentService {
     const { currency } = running.modelCap
     const llm = entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
     const { cap } = running.session.questions?.given(askerOf(this.#caller(running, running.stop.signal)), running.turn) ?? {}
+    const desk = running.edits?.hint
     return {
       turn: running.turn,
       ...(running.client === undefined ? {} : { client: running.client }),
       label: running.label,
-      status: running.status,
+      ...(desk && { desk }),
+      status: desk?.pending ? '等待确认剪辑' : running.status,
+      ...(running.pause && { pause: running.pause.waiting ? 'paused' : 'requested' }),
+      ...(running.stop.signal.aborted && { stopping: true }),
+      ...(running.step && { step: running.step }),
       ...(running.waitingSince === undefined && !running.stop.signal.aborted && running.pictures.progress),
       ...(running.waitingSince !== undefined && { waitingSince: running.waitingSince }),
       ...(running.checks.count && { inspections: running.checks.count }),
@@ -868,10 +1246,15 @@ export class AgentService {
   }
 
   /** The provider, model and effort `account` chose, among the providers they logged in to. */
-  async #choose(account: string) {
-    const prefs = this.#o.preferences(account)
+  async #selection(account: string) {
     const status = await this.#person(account).models.status()
+    const prefs = this.#o.preferences(account)
     const chosen = status.find((p) => p.loggedIn !== null && (prefs.provider === null || p.id === prefs.provider))
+    return { prefs, chosen }
+  }
+
+  async #choose(account: string) {
+    const { prefs, chosen } = await this.#selection(account)
     if (!chosen) throw new KernelError('refused', NO_PROVIDER)
     // A model is one of the provider's; with no provider chosen, it is that provider's newest.
     const model = prefs.provider !== null && prefs.model !== null ? { model: prefs.model } : {}
@@ -887,7 +1270,12 @@ export class AgentService {
     // page's conversation is its principal's, whose account's logins it runs on.
     const person = () => this.#person(accountOf(caller.principal)).models
     const models: ConstructorParameters<typeof BuiltInAgent>[0]['models'] = {
-      resolve: (id, model) => person().resolve(id, model),
+      resolve: async (id, model) => {
+        const resolved = await person().resolve(id, model)
+        if (conversation.running)
+          conversation.running.recipient = { name: `${id} · ${resolved.id}`, visual: resolved.input.includes('image') }
+        return resolved
+      },
       billing: (id) => person().billing(id),
       stream: (model, context, options) => {
         conversation.running?.pictures.request(model.input.includes('image'), context.messages)
@@ -913,10 +1301,12 @@ export class AgentService {
             running.status = '回复中断，正在续接'
           } else if (event.type === 'tool_start') {
             delete running.waitingSince
+            running.showedCut = false
             running.status =
               running.checks.start(event.tool, event.args, conversation.limits.compute, running.session.bus.rev) ?? event.label
           } else if (event.type === 'tool_end' && running.waitingSince === undefined)
             running.status = running.checks.summary ?? `${event.isError ? '未成功' : '上一步'}：${event.label}`
+          else if (event.type === 'done' || event.type === 'aborted' || event.type === 'error') running.ended = true
           else return
           this.#changed()
         },
@@ -933,7 +1323,11 @@ export class AgentService {
     return conversation
   }
 
-  #steer(running: Running, text: string, approval: boolean): { turn: string } {
+  async #steer(running: Running, text: string, approval = false, review?: boolean): Promise<{ turn: string }> {
+    if (review !== undefined) throw new KernelError('conflict', '只能在开始新一轮时选择是否先审阅')
+    if (running.stop.signal.aborted || running.ended) throw new KernelError('conflict', '这一轮正在停止，补充内容未发送')
+    const saved = approval ? undefined : running.recovery?.steer(text)
+    if (!approval && running.conversation.request) running.conversation.request.text += '\n\n' + text
     running.checks.reset()
     if (!approval) this.#request(running, text)
     running.waitingSince = Date.now()
@@ -947,44 +1341,82 @@ export class AgentService {
     this.#changed()
     if (running.started) running.conversation.agent.steer(text)
     else running.steers.push(text)
+    await saved
     return { turn: running.turn }
   }
 
-  async #run(running: Running, text: string, choice: Choice, approval: boolean): Promise<void> {
+  async #run(running: Running, text: string, choice: Choice, latest: string | null, approval: boolean): Promise<void> {
     const { turn, session, conversation } = running
     running.pictures.syncVariant(session)
     const stopWatching = session.watchGenerated(turn, (batch) => running.pictures.added(batch))
     const stopTracking = session.runs.listen((states) => {
       if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
     })
-    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure'>
+    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure' | 'exportId' | 'evidence'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
     try {
-      const viewNote = await this.#viewNote(running)
-      if (session !== this.#o.open()) this.#stop(running)
-      if (running.stop.signal.aborted) ended = stopped('')
-      else {
-        if (!running.steers.length) {
-          running.status = openingStatus(
-            approval ? 'approval' : 'model',
-            approval ? '' : text,
-            running.checksOnly,
-            !!running.task,
-            conversation.limits.compute,
-          )
-          this.#changed()
+      ended = await session.alongside(async (ending) => {
+        const stop = () => this.#stop(running, true)
+        ending.addEventListener('abort', stop)
+        let keep = true
+        try {
+          if (!running.recovery) {
+            // Save only the person's request, not the provider or tool data carried by a plan answer.
+            const request = conversation.request!
+            const original = request.text
+            running.recovery = await this.#tasks.create(session, running.caller, original, running.review, {
+              provider: choice.provider,
+              model: choice.model ?? latest ?? '',
+            })
+            if (request.text !== original) await running.recovery.steer(request.text.slice(original.length + 2))
+          }
+          const task = running.recovery
+          const instruction = task.resumed ? task.continuation() : text
+          await task.start()
+          if (running.stop.signal.aborted) {
+            keep = !!running.interrupted
+            return stopped('')
+          }
+          const viewNote = await this.#viewNote(running)
+          if (session !== this.#o.open()) this.#stop(running, true)
+          if (running.stop.signal.aborted) {
+            keep = !!running.interrupted
+            return stopped('')
+          }
+          if (!running.steers.length) {
+            running.status = openingStatus(
+              approval ? 'approval' : 'model',
+              approval ? '' : text,
+              running.checksOnly,
+              !!running.task,
+              conversation.limits.compute,
+            )
+            this.#changed()
+          }
+          const summary = await conversation.agent.prompt(instruction, {
+            turn,
+            ...(running.client === undefined ? {} : { client: running.client }),
+            ...choice,
+            viewNote,
+            checkpoint: () => this.#checkpoint(running),
+          })
+          running.ended = true
+          if (running.stalled) return { outcome: 'error' as const, reply: '', message: running.stalled }
+          if (summary.aborted || running.stop.signal.aborted) {
+            keep = !!(running.interrupted || running.capped)
+            return stopped(summary.text)
+          }
+          if (summary.error !== undefined) return await this.#failed(running.account, choice.provider, summary)
+          const result = await this.#result(running, summary, approval)
+          keep = result.outcome === 'partial' || (result.outcome === 'error' && task.resumed)
+          return result
+        } finally {
+          running.ended = true
+          ending.removeEventListener('abort', stop)
+          await running.recovery?.close(keep)
         }
-        const summary = await conversation.agent.prompt(text, {
-          turn,
-          ...(running.client === undefined ? {} : { client: running.client }),
-          ...choice,
-          viewNote,
-        })
-        if (running.stalled) ended = { outcome: 'error', reply: '', message: running.stalled }
-        else if (summary.error !== undefined) ended = await this.#failed(running.account, choice.provider, summary)
-        else ended = summary.aborted ? stopped(summary.text) : { outcome: 'done', reply: summary.text }
-      }
+      })
     } catch (error) {
       // Such as the model no longer there: the receipt says so, the log keeps it.
       this.#o.error(`the agent's turn failed: ${messageOf(error)}`)
@@ -992,6 +1424,7 @@ export class AgentService {
       ended = { outcome: 'error', reply: '', message, ...(detail && { detail: withoutPaths(detail, []) }) }
     } finally {
       stopTracking()
+      running.edits?.close()
       stopWatching()
       session.bus.endTurn(turn)
       this.#turns.delete(turn)
@@ -1003,7 +1436,9 @@ export class AgentService {
       }
     }
     const { actor, account, label, task } = running
-    if (ended.outcome === 'done') ended = await running.pictures.reply(session, turn, ended.reply)
+    const changes = session.bus.turnChanges(turn)
+    if (ended.outcome === 'error' && changes.length) ended.outcome = 'partial'
+    if (ended.outcome === 'done') Object.assign(ended, await running.pictures.reply(session, turn, ended.reply))
     if (task && ended.outcome !== 'done') {
       task.interrupted = ended.outcome === 'aborted'
       task.failure = ended.message
@@ -1027,7 +1462,6 @@ export class AgentService {
       ...(ended.detail === undefined ? {} : { detail: ended.detail }),
       ...(ended.reply ? { said: ended.reply.slice(0, MAX_REPLY) } : {}),
     })
-    const changes = session.bus.turnChanges(turn)
     const receipt: Ended = {
       turn,
       account: running.account,
@@ -1035,11 +1469,47 @@ export class AgentService {
       label: running.label,
       at: Date.now(),
       ...ended,
+      ...(running.edits?.hint && { edits: running.edits }),
+      ...(running.step && { step: running.step }),
       // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
       counts: nodeCounts(changes, session.bus.document),
+      wrote: changes.length > 0,
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()
+  }
+
+  async #result(
+    running: Running,
+    summary: TurnSummary,
+    approval: boolean,
+  ): Promise<Pick<Ended, 'outcome' | 'message' | 'reply' | 'exportId' | 'evidence'>> {
+    const { session, turn, inspections, declined } = running
+    // Refusing an extra variant or a premature pick doesn't invalidate the batch. PictureReview verifies
+    // the actual files and which previews reached this model; failed orders and timeline edits still count.
+    const compared = running.pictures.candidates && session.generated(turn) > 0
+    const tools =
+      running.checksOnly || (approval && declined) || compared
+        ? summary.tools.filter(({ name, isError }) => {
+            if (!isError) return true
+            if (running.checksOnly && this.#o.registry.get(name)?.effect !== 'read') return false
+            if (approval && declined?.has(name)) return false
+            return !compared || (name !== 'create_pictures' && name !== 'show')
+          })
+        : summary.tools
+    const answer = { text: summary.text, tools }
+    const result = taskResult(
+      answer,
+      session.bus.turnChanges(turn).length > 0,
+      inspections,
+      inspections && (await this.#intents.keys(session, running.account)),
+    )
+    if (inspections && [...inspections.values()].some((check) => check.findings?.some((finding) => finding.key)))
+      return { ...result, evidence: { summary: answer, checks: inspections } }
+    // A completed render recorded by the main workbench is evidence even without a separate audit_cut report.
+    if (running.delivered && !inspections && result.outcome === 'unverified' && !summary.text.trimStart().startsWith('[unverified]'))
+      return { outcome: 'done', reply: result.reply }
+    return result
   }
 
   /**
@@ -1118,8 +1588,12 @@ export class AgentService {
       running.pendingWork = new AbortController()
       signal = AbortSignal.any([signal, running.pendingWork.signal])
     }
-    const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), this.#scope(running))
-    delete running.pendingWork
+    let result: ToolResult
+    try {
+      result = await this.#dispatch(running, name, args, signal)
+    } finally {
+      delete running.pendingWork
+    }
     if (task && task === running.task && name === 'write_script' && !result.isError && result.createdEpisode)
       task.bindEpisode(running.session, result.createdEpisode)
     if (task && name === 'prepare_compute' && args && typeof args === 'object' && 'capability' in args && args.capability === 'video')
@@ -1142,10 +1616,106 @@ export class AgentService {
     }
   }
 
+  async #dispatch(running: Running, name: string, args: unknown, signal: AbortSignal): Promise<ToolResult> {
+    const { turn } = running
+    signal.throwIfAborted()
+    const caller = this.#caller(running, signal)
+    const previous = running.step
+    const { progress } = caller
+    let reviewed: string | undefined
+    // Tools may report the whole planned edit after saving. Only the selected changes can determine where to follow.
+    caller.progress = (text, target) => {
+      if (!reviewed) progress(text, target)
+    }
+    caller.cutEdit = async (draft) => {
+      if (signal.aborted || running.stop.signal.aborted || running.ended || this.#o.open() !== running.session)
+        throw new KernelError('refused', '项目已变更或本轮已停止')
+      const edits = (running.edits ??= new CutEdits(keyOf(running.caller)))
+      const leaveProposal = () => {
+        if (previous) running.step = previous
+        else delete running.step
+      }
+      let choice
+      try {
+        const version = edits.hint?.version
+        const decision = edits.edit(draft, running.session.bus.rev, running.review)
+        this.#changed()
+        if (typeof decision === 'number') {
+          if (edits.hint?.version !== version) {
+            const { visit, preview } = edits.settled()
+            await this.#reviews.record(running.session, running.caller, turn, visit, preview)
+          }
+          return decision
+        }
+        choice = await decision
+      } catch (error) {
+        leaveProposal()
+        throw error
+      }
+      const { rev, applied, skipped, first, reason } = choice
+      running.showedCut = true
+      if (first) {
+        progress(`剪辑 · 已采用 ${applied} 组${skipped ? `，跳过 ${skipped} 组` : ''}`, {
+          rev,
+          episodeId: draft.episodeId,
+          cutId: draft.cutId,
+          frame: first.after?.start ?? first.before?.start ?? 0,
+          ...(first.after && { clip: first.item }),
+          reason,
+        })
+      } else {
+        leaveProposal()
+        progress('剪辑 · 已跳过这一步')
+      }
+      reviewed = JSON.stringify({
+        changed: applied > 0,
+        rev,
+        applied,
+        skipped,
+        message:
+          'Read the cut again before continuing. Do not reapply skipped changes: the person chose the original. That decision is final, not unfinished work. Verify only the approved changes.',
+      })
+      return applied ? rev : draft.rev
+    }
+    const task = running.recovery!
+    caller.exportIntents = await this.#intents.keys(running.session, running.account)
+    if (this.#o.open() !== running.session) throw new KernelError('conflict', '项目已切换')
+    caller.exportDecision = async (input) => {
+      signal.throwIfAborted()
+      await this.exportDecision(input, running.caller)
+      caller.exportIntents = await this.#intents.keys(running.session, running.account)
+    }
+    let executed: ToolDef | undefined
+    let changed = false
+    caller.committed = () => {
+      changed = true
+    }
+    caller.beforeSubmit = () => task.beforeSubmit()
+    caller.beforeTool = async (def, resolved) => {
+      if (task.resumed && !this.#tasks.checkTarget(running.session, running.caller, task.target))
+        throw new KernelError('conflict', '续作目标已变更，请切回原剧集和剪辑')
+      await task.before(def, resolved)
+      executed = def
+    }
+    const result = await this.#o.dispatcher.call(name, args, caller, this.#scope(running))
+    if (executed) await task.after(executed, !result.isError, changed, running.step, running.inspections)
+    return reviewed && !result.isError ? { text: reviewed } : result
+  }
+
   #caller(running: Running, signal: AbortSignal): CallerContext {
     const { limits } = running.conversation
+    const progress = (text: string, target?: CutTarget | { node: string; rev: number; reason: string }) => {
+      if (signal.aborted || running.stop.signal.aborted || running.ended) return
+      if (target) {
+        running.showedCut = true
+        running.step = { ...target, index: (running.step?.index ?? 0) + 1, label: text }
+      }
+      if (running.waitingSince === undefined) running.status = running.checks.progress(text)
+      this.#changed()
+    }
     return {
       actor: running.actor,
+      callContext: running.caller,
       limits,
       comparison: running.pictures,
       ...(running.task && { filmGoal: running.task.brief.goal }),
@@ -1167,11 +1737,14 @@ export class AgentService {
       turn: running.turn,
       turnLabel: running.label,
       signal,
-      progress: (text) => {
-        if (running.waitingSince !== undefined || running.stop.signal.aborted) return
-        running.status = running.checks.progress(text)
-        this.#changed()
+      progress,
+      ...(running.recipient && { textRecipient: running.recipient.name }),
+      ...(running.recipient?.visual && { recipient: running.recipient.name }),
+      inspection: (evidence) => {
+        const checks = (running.inspections ??= new Map())
+        checks.set(evidence.scope, evidence)
       },
+      cardProgress: (text, node, reason) => progress(text, { node, rev: running.session.bus.rev, reason }),
     }
   }
 
@@ -1179,12 +1752,16 @@ export class AgentService {
    * Stops `running` with the questions it put to its page: a budget question of the spend gate is not passed the
    * turn's signal, so it is ended here by who asked it.
    */
-  #stop(running: Running): void {
+  #stop(running: Running, interrupted = false): void {
+    if (running.stop.signal.aborted) return
+    running.interrupted = interrupted
     delete running.waitingSince
     running.status = '正在停止'
     running.stop.abort()
-    this.#changed()
+    running.edits?.close()
     running.conversation.agent.abort()
+    this.#release(running)
+    this.#changed()
     this.#o.asks.cancel((ask) => TURN_ASKS.has(ask.origin.kind) && ask.client === running.client)
     void running.session.questions?.withdraw(({ turn }, line) => turn === running.turn && !isNo(line), 'stopped')
   }
@@ -1199,7 +1776,15 @@ export class AgentService {
     }
     session.activity?.listen((entry) => {
       if (!entry?.turn || !entry.account) return
-      if (entry.kind === 'run' && !entry.outside && entry.targets?.length) this.#turns.get(entry.turn)?.pictures.observe(entry)
+      const running = this.#turns.get(entry.turn)
+      if (running && entry.kind === 'tool' && entry.tool) {
+        if (entry.outcome === 'declined') (running.declined ??= new Set()).add(entry.tool)
+        else running.declined?.delete(entry.tool)
+      }
+      if (running && entry.kind === 'run') {
+        if (!entry.outside && entry.targets?.length) running.pictures.observe(entry)
+        if (entry.outside && entry.outcome === 'done' && (entry.filmProof || entry.targets?.length)) running.delivered = true
+      }
       const task = this.#films.get(session)?.get(entry.account)
       if (task?.turn !== entry.turn) return
       task.observe(entry)
@@ -1213,8 +1798,12 @@ export class AgentService {
     session.ledger.listen((entry) => {
       if (entry.turn === undefined) return
       const running = this.#turns.get(entry.turn)
+      if (running && entry.kind === 'tool' && !running.showedCut && !running.stop.signal.aborted) {
+        const node = entry.targets?.findLast((id) => session.bus.document.nodes[id])
+        if (node) running.step = { node, rev: session.bus.rev, index: (running.step?.index ?? 0) + 1, label: entry.title }
+      }
       // A turn stopped already, as by 新对话, is not stopped again: its page's questions may be those of the next turn.
-      if (running && !running.stop.signal.aborted && this.#reached(running)) {
+      if (running && !running.stop.signal.aborted && this.#reached(running, running.review)) {
         running.capped = true
         this.#stop(running)
       }
@@ -1226,9 +1815,10 @@ export class AgentService {
    * Whether the model calls of `running` reached their cap. What else it spends is asked about before it is spent
    * (`tools/consent.ts`), so it stops no turn.
    */
-  #reached(running: ModelTurn): boolean {
+  #reached(running: ModelTurn, confirmed = false): boolean {
     const { actor, account, session } = running
-    if ((modeNow(session.modes?.of(agentKey({ actor, account }))) ?? modeNow(this.#o.mode(account))) === 'bypass') return false
+    if (!confirmed && (modeNow(session.modes?.of(agentKey({ actor, account }))) ?? modeNow(this.#o.mode(account))) === 'bypass')
+      return false
     const llm = session.ledger.turn(running.turn).entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
     return amountIn(llm, running.modelCap.currency) >= running.modelCap.amount
   }
@@ -1249,8 +1839,12 @@ export class AgentService {
    * pages to be shown (`shown`).
    */
   #changed(): void {
+    // Several operations of a batch can finish before the queued read starts. It will already see the latest one.
+    if (this.#queued) return
+    this.#queued = true
     this.#emitting = this.#emitting
       .then(async () => {
+        this.#queued = false
         for (const [account, person] of this.#people) if (account !== OWNER) person.shown = await this.#state(account)
         this.#o.emit(await this.#state(OWNER))
       })

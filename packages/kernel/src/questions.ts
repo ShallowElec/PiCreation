@@ -268,6 +268,7 @@ type Prepared = ReturnType<ReturnType<Session['jobsForQuestion']>>
 
 /** A decision sees what runs, not hidden text, the names of files or coordinates from a private sketch. */
 function designFact({ job, offering, on }: NonNullable<Prepared>): string {
+  if (job.recipe.speech) return '文字配音（朗读提示词）'
   if (!job.recipe.creation && !job.drawing) return ''
   const { creation, tools, inactive } = creativePlan(offering, job.recipe, job.inputs, on)
   const parts: string[] = []
@@ -378,8 +379,9 @@ function generation(document: ProjectDocument, id: string, recipe: Recipe, prepa
   // A draft can still lack its adapter. There is no request to compare until the model can run.
   if (layout && !recipe.control.adapter && !controls.length) return [prepared?.on, job]
   const skip = job.skip ?? 0
-  if (!prepared && recipe.creation?.studio) return [job, recipe.count - skip]
+  if (!prepared && (recipe.creation?.studio || recipe.speech)) return [job, recipe.count - skip]
   const request = requestFor(job, skip, prepared ?? { controls }, (asset) => asset, '')
+  if (recipe.speech) return [prepared?.on, recipe.speech, request, recipe.count - skip]
   // Queued inputs are read again by source, after upstream runs may have replaced the picture they show.
   const sources = job.inputs.flatMap(({ role, node }) => (isSettingNode(node) ? [] : [[role, node] as const]))
   // Each role has its own request field. Keep the order within one field, notably the list of references.

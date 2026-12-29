@@ -922,10 +922,12 @@ async function journal(dir: string, entries: object[]): Promise<string> {
   return file
 }
 
-it('preserves a held production take rather than dropping its approval constraints on rollback', async () => {
+it.each([
+  ['a dialogue card', { ...plain, recipe: { ...recipe, output: 'audio', speech: { backend: 'desk', plugin: 'reader' } } }],
+  ['a single production take', { ...plain, bound: { on: 'cloud', plugin: 'platform', cloud: true, cost: { amount: 1, currency: 'CNY' } } }],
+] as const)('keeps a held order for %s intact rather than losing its approval constraints on rollback to 11', async (_, job) => {
   const dir = await project(join(folder, 'Held'), '未打开', [picture(1, 256)])
-  const bound = { on: 'cloud', plugin: 'platform', cloud: true, cost: { amount: 1, currency: 'CNY' } }
-  const file = await journal(dir, [{ ...run, job: { ...plain, bound } }])
+  const file = await journal(dir, [{ ...run, job }])
   const before = await readFile(file, 'utf8')
   await expect(library.downgrade(11, true, root)).rejects.toThrow(/未打开.*完成或取消/)
   expect(await readFile(file, 'utf8')).toBe(before)

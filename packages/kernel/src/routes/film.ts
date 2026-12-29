@@ -124,7 +124,7 @@ export async function filmLabel(
   return aiLabel(APP, id.digest('hex').slice(0, 32))
 }
 
-function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRuntime['process'] {
+export function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRuntime['process'] {
   return {
     async run({ signal, onLine, ...spec }) {
       if (signal?.aborted) throw new KernelError('refused', '已取消导出')

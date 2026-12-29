@@ -14,6 +14,7 @@ import {
   readFilm,
   type Episode,
   type Film,
+  type FilmEdit,
   type JoinedShot,
   type OpenFilm,
 } from '../shared/film'
@@ -195,7 +196,7 @@ export function filmSource(ctx: ToolContext, asset: string): FilmSource {
 const STALE = 'Not changed: someone changed this part of the film. Call read_film again before editing it.'
 
 /** Check the actual writes inside the transaction, including changes to cards and cuts made by the shot commands. */
-export async function writeFilm(ctx: ToolContext, at: FilmAt, command: string, args: unknown): Promise<unknown> {
+function commitFilm(ctx: ToolContext, at: FilmAt, command: string, args: unknown) {
   const { session, handles, actor } = ctx
   const { bus } = session
   ctx.signal.throwIfAborted()
@@ -260,18 +261,39 @@ export async function writeFilm(ctx: ToolContext, at: FilmAt, command: string, a
   for (const { table, id, before, after } of own)
     if (table === 'nodes' && (!before || !after)) handles.saw([id], { document: bus.document, rev: outcome.rev })
   sawFilm(ctx, at)
-  if (own.length)
-    await session.written(bus.rev).catch(() => {
-      throw new KernelError(
-        'unavailable',
-        'Changed in memory but not saved to disk. Check the project folder and read_film before doing anything again.',
-      )
-    })
+  return { rev: outcome.rev, result: outcome.result, changed: own.length > 0 }
+}
+
+async function written(ctx: ToolContext, rev: number) {
+  await ctx.session.written(rev).catch(() => {
+    throw new KernelError(
+      'unavailable',
+      'Changed in memory but not saved to disk. Check the project folder and read_film before doing anything again.',
+    )
+  })
+}
+
+export async function writeFilm(ctx: ToolContext, at: FilmAt, command: string, args: unknown): Promise<unknown> {
+  const outcome = commitFilm(ctx, at, command, args)
+  if (outcome.changed) await written(ctx, outcome.rev)
   return outcome.result
 }
 
-export async function saveFilm(ctx: ToolContext, at: FilmAt, next: Film, joined?: JoinedShot[]): Promise<void> {
+export async function saveFilm(
+  ctx: ToolContext,
+  at: FilmAt,
+  next: Film,
+  joined?: JoinedShot[],
+  review?: (edit: FilmEdit, commit: () => number) => Promise<number>,
+): Promise<boolean> {
   const edit = filmChange(at.doc, at.film, next, at.offering, at.now)
   if (joined?.length) edit.joined = joined
-  await writeFilm(ctx, at, 'film.save', edit)
+  if (review) {
+    // The desk must see the exact revision committed by its decision, before waiting for the asynchronous disk write.
+    const before = ctx.session.bus.rev
+    const rev = await review(edit, () => commitFilm(ctx, at, 'film.save', edit).rev)
+    if (rev === before) return false
+    await written(ctx, rev)
+  } else await writeFilm(ctx, at, 'film.save', edit)
+  return true
 }

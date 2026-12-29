@@ -744,13 +744,22 @@ export class Dispatcher {
             if (callUnderWay.getStore() === record) made ??= changes.find((c) => c.table === 'nodes' && c.before === undefined)?.id
             else for (const id of cardsOf(changes)) others.add(id)
           })
-    const run = runCompute.run(compute, () => def.run(args, ctx)).finally(() => off?.())
-    const ran = await run.catch((error: unknown) => {
+    let ran: ToolResult
+    let changes: readonly Change[]
+    try {
+      ran = await runCompute.run(compute, () => def.run(args, ctx))
+    } catch (error) {
       // It stopped at the question, whatever a plugin's tool made of that on the way.
       const waits = consent.waits
       if (!waits || caller.signal.aborted) throw error
-      return waits
-    })
+      ran = waits
+    } finally {
+      off?.()
+      // Saving a review receipt can fail after the edit. Recovery still has to guard that write.
+      changes = caller.turn === undefined ? [] : session.bus.turnChanges(caller.turn).slice(written)
+      if (changes.length) caller.committed?.()
+      if (action && changes.length) action.wroteDocument = true
+    }
     if (line !== undefined) await questions?.went(record.id, { before, after: session.bus.document, made, others })
     const { spent, ...result } = ran
     if (ran === consent.waits) {
@@ -763,9 +772,6 @@ export class Dispatcher {
       return { ...ran, ...consent.waits, text: `${consent.waits.text}\n\n${ran.text}` }
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
     // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
-    const changes = caller.turn === undefined ? [] : session.bus.turnChanges(caller.turn).slice(written)
-    if (changes.length) caller.committed?.()
-    if (action && changes.length) action.wroteDocument = true
     const changed = cardsOf(changes)
     const named = changed.length || def.effect === 'read' ? changed : targets
     // Every call goes in the turn's receipt, with what it spent itself; what its runs spend is in their own entries.
