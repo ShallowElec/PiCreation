@@ -10,12 +10,20 @@
 
     & > h2 {
       font-size: 15px;
+
+      &:has(+ .edit-context) {
+        flex: initial;
+      }
     }
 
     & > svg {
       width: 17px;
       height: 17px;
       margin-right: 7px;
+
+      &:has(~ .edit-context) {
+        color: var(--pia-sun);
+      }
     }
 
     & .icon-button {
@@ -47,22 +55,26 @@
 
 .edit-context {
   max-width: 50%;
-  margin-inline: 5px;
+  margin-inline: 8px auto;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid #ffffff29;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ui-dim);
   font-size: 12px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
 
 .edit-fields {
   --sr-star: var(--pia-sun);
   --sr-star-ink: var(--pia-sun-ink);
+  --field-gap: 17px;
 
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 17px;
+  gap: var(--field-gap);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -76,6 +88,23 @@
     color: var(--ui-dim);
     font-size: 13px;
     font-weight: 500;
+  }
+
+  & .field:focus-within > .label {
+    color: var(--ui-ink);
+  }
+
+  & > .step-model:not(:first-child) {
+    position: relative;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: calc(var(--field-gap) / -2) 0 auto;
+      height: 1px;
+      background: var(--ui-hair);
+      pointer-events: none;
+    }
   }
 
   & :is(.slider .num, input.number, .step-model .chip) {
@@ -507,7 +536,7 @@
   }
 
   .edit-fields {
-    gap: 12px;
+    --field-gap: 12px;
 
     & .field {
       gap: 5px;

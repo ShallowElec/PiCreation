@@ -10,6 +10,7 @@
   box-shadow: inset 0 -1px var(--ui-hair);
 }
 .side-panel:has(.film-inspector-name) > header h2 {
+  color: var(--ui-dim);
   font-size: 15px;
 }
 .side-body:has(.film-inspector) {
@@ -22,8 +23,7 @@
 
 .film-inspector-section {
   margin: 0;
-  padding-bottom: 13px;
-  border-bottom: 1px solid var(--ui-hair);
+  padding-bottom: 14px;
 }
 .film-inspector-section > h3 {
   margin: 0 0 8px;
@@ -32,8 +32,21 @@
   line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
+.film-inspector-section > h3:not(.film-inspector-name) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  &::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--ui-hair);
+  }
+}
 .film-inspector-section > .film-inspector-name {
   margin: 10px 0 5px;
+  color: var(--pia-sun);
   font-size: 16px;
   line-height: 1.6;
   text-wrap: pretty;
@@ -53,6 +66,10 @@
   border-inline-start: 1px solid var(--ui-hair);
   font-size: 13px;
 }
+.film-inspector-source > .film-inspector-link:not(:hover, :focus-visible) {
+  color: var(--ui-ink);
+  text-decoration-color: var(--ui-quiet);
+}
 
 .film-inspector-note,
 .film-inspector-warning,
@@ -63,7 +80,9 @@
 }
 
 .film-inspector-note {
-  color: var(--sr-t3, #827b73);
+  color: var(--ui-quiet);
+  font-size: 12px;
+  line-height: 19px;
 }
 .film-inspector-timing {
   color: var(--sr-t2, #bbb4aa);
@@ -96,7 +115,8 @@
   min-height: 29px;
   color: var(--ui-dim);
 }
-.film-inspector-field:focus-within {
+.film-inspector-field:focus-within,
+.film-inspector-field:focus-within > small {
   color: var(--pia-sun);
 }
 /* Speed lines up with the source frames even though it has no suffix. */
@@ -129,6 +149,9 @@
 }
 .film-inspector-field > input[type='number'] {
   padding-inline: 6px;
+  border-color: #ffffff24;
+  font-family: ui-monospace, monospace;
+  font-weight: 500;
   text-align: end;
 }
 
@@ -266,10 +289,14 @@
   min-height: 25px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--sr-t2, #bbb4aa);
   background: transparent;
   font: inherit;
+}
+.film-inspector-source ~ .film-inspector-actions button {
+  background: var(--ui-lift);
+  color: var(--ui-ink);
 }
 
 .film-inspector-actions button:hover:not(:disabled) {
