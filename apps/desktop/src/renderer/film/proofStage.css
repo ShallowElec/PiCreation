@@ -290,6 +290,10 @@
     &:last-child {
       justify-content: end;
     }
+    /* Across so low a picture the label is where the fade is still light. */
+    &::before {
+      background: #070707c4;
+    }
     & svg {
       margin: 0;
     }
