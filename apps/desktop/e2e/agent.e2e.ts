@@ -391,6 +391,18 @@ test('in 全部审核 the agent asks with a plan, and does the line the person l
 
     await asks.click()
     await expect(sheet).toContainText('先加两张图')
+    // 小派's line opens beside the question and covers none of it.
+    const ask = window.getByRole('button', { name: '问小派', exact: true })
+    if ((await ask.getAttribute('aria-expanded')) === 'false') await ask.click()
+    const panel = window.locator('.ask-panel')
+    await expect(panel.locator('.agent-line')).toBeVisible()
+    for (const width of [1920, 1280, 1024]) {
+      await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, 720), width)
+      await expect.poll(() => window.evaluate(() => innerWidth)).toBe(width)
+      const [opened, question] = [(await panel.boundingBox())!, (await sheet.boundingBox())!]
+      expect(opened.x + opened.width <= question.x, `at ${width} px`).toBe(true)
+    }
+    await ask.click()
     await expect(window.locator('.node')).toHaveCount(0)
     const second = sheet.getByRole('checkbox').nth(1)
     await second.press('Space')
