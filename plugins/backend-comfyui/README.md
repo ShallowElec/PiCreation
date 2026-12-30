@@ -26,6 +26,14 @@ Draw on the centred crop (832×480, or 480×832 in portrait). Each radius is a f
 
 To exercise the native nodes without weights, set `PICREATION_COMFYUI_ROOT` to the local release folder and `PICREATION_COMFYUI_PYTHON` to its environment's Python executable, and run `pnpm exec vitest run plugins/backend-comfyui/host/wanMove.test.ts`. The test starts an isolated, offline CPU server with no custom nodes.
 
+## Single-image reconstruction
+
+图片建模 offers TRELLIS.2 and Pixal3D on a managed ComfyUI or a loopback URL you entered in 引擎与平台. Both use native nodes, not imported workflows. The plugin checks the nodes, primary CUDA device (at least 12 GB VRAM), system memory (at least 12 GB) and model files before uploading the still.
+
+On the managed engine, choose a model in 图片建模 and use 一键安装 to fetch only its missing weights. With an external instance, put the listed files in their respective `models` folders and refresh. The two models share the image encoder, background remover and VAEs; Pixal3D also uses MoGe. Review the [DINOv3 licence](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) before use.
+
+The project keeps the 768×768 preview and the self-contained GLB together. The GLB is also written to ComfyUI's output folder. Unlike the resumable image workflows below, reconstruction is a local studio job: it is not resubmitted automatically after a restart.
+
 ## Imported workflows
 
 Each `.json` file in the folders under the plugin's setting 工作流文件夹 is a model of its own, named after the file: a workflow in API format (saved from ComfyUI with Export (API)) as it is, and one saved in the editor's format, with `nodes` and `links`, converted on every refresh as a template is (below). A file that is neither, cannot be read or cannot be converted is listed all the same, with the note 不支持; checking a run of it says why, and a run fails with that before anything is uploaded:

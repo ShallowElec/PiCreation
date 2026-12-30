@@ -380,6 +380,24 @@ describe('the ComfyUI client', () => {
     })
   })
 
+  it('rejects an oversized 3D transfer, a truncated GLB and a mislabeled preview before publishing files', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-mesh-'))
+    const follow = { signal: new AbortController().signal, progress: () => {} }
+    const client = new Comfy('http://127.0.0.1:8188', () => {}, 'mesh')
+    const model = { filename: 'mesh_00001.glb', subfolder: 'PiCreation', type: 'output' }
+    const render = { filename: 'ComfyUI_temp_abcde_00001_.png', subfolder: '', type: 'temp' }
+    try {
+      vi.stubGlobal('fetch', async () => new Response('', { headers: { 'content-length': String(96 * 1024 ** 2 + 1) } }))
+      await expect(client.download(model, join(folder, 'mesh.glb'), follow)).rejects.toThrow('96 MiB')
+      vi.stubGlobal('fetch', async () => new Response('glTF'))
+      await expect(client.download(model, join(folder, 'mesh.glb'), follow)).rejects.toThrow('GLB 2.0')
+      await expect(client.download(render, join(folder, 'preview.png'), follow)).rejects.toThrow('768×768')
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(folder, { recursive: true })
+    }
+  })
+
   describe('fetches a finished picture', () => {
     const cut = () => new Response(new ReadableStream({ start: (body) => body.error(new TypeError('terminated')) }))
     const fetched = async (...answers: (() => Response)[]) => {

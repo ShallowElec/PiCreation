@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses, modelOffers } from '@picreation/kernel/testing'
 import type { ModelEntry, ModelKind, ModelFormat } from '@picreation/plugin-api'
 import { ComfyBackend } from './index.ts'
 import { CHANNEL, ENV, LATEST, libraryFile, Managed, modelPaths, RELEASE, type Services } from './managed.ts'
@@ -297,8 +297,10 @@ const checkpoint = async (name: string) => {
 }
 
 /** The backend on a managed ComfyUI, as the plugin puts them together. */
-const backendOn = (runner: Managed) =>
-  new ComfyBackend(
+const backendOn = (runner: Managed) => {
+  const models = { dir: '', list: () => [], onChange: () => () => {} }
+  const downloads = { enqueue: async () => '', list: () => [], onProgress: () => () => {}, cancel: () => {} }
+  return new ComfyBackend(
     {
       credentials: { get: () => undefined, onChange: () => () => {} },
       settings: { get: () => undefined, onChange: () => () => {} },
@@ -306,13 +308,14 @@ const backendOn = (runner: Managed) =>
       ask: async () => false,
       process: processes!,
       components: { need: (id) => Promise.reject(new Error(`no ${id} here`)) },
-      models: { dir: '', list: () => [] },
-      downloads: { enqueue: async () => '', list: () => [], onProgress: () => () => {}, cancel: () => {} },
+      models: { ...models, offers: (list) => modelOffers({ models, downloads, dataDir: dir!, log: () => {} }, list) },
+      downloads,
       dataDir: dir!,
       log: () => {},
     },
     runner,
   )
+}
 
 describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
   it('installs the pinned release and its environment, and runs it from there on a free port with the library’s folders', async () => {
@@ -409,7 +412,14 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     })
     library.models = [await checkpoint('turbo.safetensors')]
     await backend.refresh()
-    expect(backend.catalog()).toMatchObject({ ready: true, models: [{ id: 'turbo.safetensors' }] })
+    expect(backend.catalog()).toMatchObject({
+      ready: true,
+      models: [
+        { id: 'turbo.safetensors' },
+        { id: 'studio:trellis2', unfit: expect.stringContaining('ComfyUI') },
+        { id: 'studio:pixal3d', unfit: expect.stringContaining('ComfyUI') },
+      ],
+    })
   })
 
   it('shows a ComfyUI that went down as failed, and starts it again on a refresh after 30 s', async () => {

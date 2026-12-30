@@ -130,6 +130,43 @@ it.each<[StudioKind, StudioMedia | null]>([
   expect(store.state.place.place).toBe('canvas')
 })
 
+const reconstructions = [
+  ['trellis2', 'TRELLIS.2 · 高质量建模'],
+  ['pixal3d', 'Pixal3D · 忠实还原'],
+] as const
+
+it.each(reconstructions)('installs only the selected %s group alongside the other modeling tools', async (method, label) => {
+  const { info, store } = source('model3d')
+  const items: LibraryItem[] = []
+  for (const [reconstruction, name] of reconstructions) {
+    const id = `studio:${reconstruction}`
+    items.push({ id, name, kind: 'model', state: 'available' })
+    info.models.push({
+      id,
+      name,
+      backend: 'comfyui',
+      tiers: [],
+      capabilities: ['studio-image'],
+      creative: { studio: { kind: 'model3d', reconstruction } },
+      lacking: ['建模文件'],
+    })
+  }
+  info.backends.push({
+    id: 'comfyui',
+    plugin: 'comfyui',
+    name: 'ComfyUI',
+    local: true,
+    ready: true,
+    offers: info.backends[0]!.offers,
+    library: { items },
+  })
+  const page = mount(<Menu store={store} />)
+  await page.settle()
+  expect(page.said()).toContain('一键安装图片建模')
+  await page.click(`一键安装${label}`)
+  expect(api.libraryCall).toHaveBeenCalledExactlyOnceWith('download', [`studio:${method}`], 'comfyui')
+})
+
 it('keeps permission in front of the native toolbox and never starts a second request after a refusal', async () => {
   const { store } = source('clean')
   const request = Promise.withResolvers<void>()
@@ -190,6 +227,31 @@ it('restores a missing environment by the original offer, not the imported file 
   await page.click('一键安装智能提线')
   expect(api.libraryCall).toHaveBeenCalledExactlyOnceWith('download', [item.id], backend)
   expect(page.text()).toContain('运行环境')
+})
+
+it('keeps the ComfyUI setup route discoverable when TripoSR is already usable', () => {
+  const { store, info, item } = source('model3d')
+  info.backends[0]!.ready = true
+  delete info.models[0]!.lacking
+  item.state = 'installed'
+  const page = mount(<Menu store={store} />)
+  expect(page.text()).toContain('TRELLIS.2、Pixal3D')
+  expect(page.text()).toContain('在「引擎与平台」安装 ComfyUI')
+  expect(page.text()).toContain('「图片建模」一键安装权重')
+})
+
+it('shows the local server’s own missing-file instructions when it cannot install a managed group', () => {
+  const { store, info } = source('model3d')
+  info.backends[0]!.ready = true
+  const model = info.models[0]!
+  model.id = 'studio:pixal3d'
+  delete model.offer
+  model.creative = { studio: { kind: 'model3d', reconstruction: 'pixal3d' } }
+  model.note = '请把 pixal3d.safetensors 放入本机 ComfyUI 的 models 文件夹后刷新'
+  const choice = studioChoices(info, store.state.envs)[0]!
+  const page = mount(<StudioInstall choice={choice} store={store} online />)
+  expect(page.text()).toContain(model.note)
+  expect(page.said().filter((label) => label.startsWith('一键安装'))).toEqual([])
 })
 
 it('keeps the restrictions and source available for an imported model without an install action', () => {
