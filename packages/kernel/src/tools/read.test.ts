@@ -824,6 +824,15 @@ describe('find_models', () => {
     expect(await selected('scribble')).toContain('No model matches')
   })
 
+  it('describes the model-specific settings needed to build a PBR mesh rather than offering vertex colors', async () => {
+    const models: BackendModel[] = [
+      { ...model('pixal', 'moss', ['studio-image']), creative: { studio: { kind: 'model3d', reconstruction: 'pixal3d' } } },
+    ]
+    const backends: BackendInfo['backends'] = [{ ...info.backends[0]!, local: true }]
+    const result = await tools(undefined, { ...info, models, backends })('find_models', { capability: 'model3d' })
+    expect(result.text).toContain('PBR: resolution 1024')
+    expect(result.text).not.toContain('vertex colors')
+  })
   it('finds uninstalled local 3D tools by offer and gives the approved setup call only for compatible hardware', async () => {
     const reconstruction: BackendModel = {
       ...model('local-reconstruction', 'build', ['studio-image']),

@@ -41,6 +41,25 @@ const mark = { shape: 'brush' as const, color: '#fa0304', text: '移除', diamet
 describe('a local studio run', () => {
   const model = { ...first, mesh: 'a'.repeat(64) + '.glb' }
   const secondModel = { ...video, mesh: 'b'.repeat(64) + '.glb' }
+  it.each(['trellis2', 'pixal3d'] as const)('keeps the PBR settings of %s separate from TripoSR', (reconstruction) => {
+    const tool: StudioTool = { kind: 'model3d', reconstruction }
+    const info = catalog(tool)
+    const draft = studioDefault('model3d', first, reconstruction)
+    const recipe = studioRecipe(source, 'tool', draft, '', info)
+    const request = requestFor({ node: 'n', inputs: [], recipe }, 0, info, (a) => '/media/' + a, 'out')
+    expect(request).toMatchObject({
+      media: ['/media/' + first.asset],
+      creation: { studio: { kind: 'model3d', resolution: 1024, background: 'remove' } },
+      width: 768,
+      height: 768,
+    })
+    expect(() => studioRecipe(source, 'tool', draft, '', catalog({ kind: 'model3d' }))).toThrow('网格')
+    const tripo = studioDefault('model3d', first)
+    expect(studioProblem(tripo, tool, 'image')).toContain('1024')
+    if (draft.spec.kind !== 'model3d') throw new Error('Expected a reconstruction')
+    for (const patch of [{ texture: 0 }, { texture: 512 }, { background: 'alpha' }, { background: 'keep' }] as const)
+      expect(studioProblem({ spec: { ...draft.spec, ...patch }, media: draft.media }, tool, 'image')).toContain('1024')
+  })
   it('sends the scene objects in order without disclosing file identities in the controls', () => {
     const spec = newScene()
     const a = spec.objects[0]!

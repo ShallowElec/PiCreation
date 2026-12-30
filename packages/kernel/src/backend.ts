@@ -65,6 +65,7 @@ import {
 } from './shared/image'
 import { isPictureAsset } from './shared/mediaId'
 import { projectMesh } from './project'
+import { levelMesh, type LevelPlacement } from './shared/levelMesh'
 import {
   autoV2,
   costsNothing,
@@ -3294,10 +3295,17 @@ export class Backends {
         }
         if (spec?.kind === 'scene3d') {
           // Check the bytes once per distinct model, not on every preview edit or for each copy in the scene.
-          for (const file of new Set(request.meshes)) {
+          const meshes = request.meshes!
+          const corrections = new Map<string, LevelPlacement>()
+          const enabled = spec.objects.map((o) => o.autoLevel && !o.rig)
+          for (const file of new Set(meshes)) {
             signal.throwIfAborted()
-            await projectMesh(file, basename(file))
+            const { bytes } = await projectMesh(file, basename(file))
+            if (!meshes.some((m, i) => m === file && enabled[i])) continue
+            const placement = levelMesh(bytes)
+            if (placement) corrections.set(file, placement)
           }
+          if (corrections.size) request.meshPlacements = meshes.map((file, i) => (enabled[i] && corrections.get(file)) || null)
         }
         const restore = spec?.kind === 'annotate' ? await annotate(request, spec) : undefined
         const started = Date.now()

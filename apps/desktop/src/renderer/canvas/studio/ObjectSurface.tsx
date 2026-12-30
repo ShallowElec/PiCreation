@@ -152,8 +152,8 @@ function Joints({ fit, joint, selectJoint, joints, change }: Selection & { joint
 const original = sceneObject('主体').material
 const percent = (v: number) => `${Math.round(v * 100)}%`
 const finishes = [
-  ['roughness', '粗糙度'],
-  ['metalness', '金属度'],
+  ['roughness', '粗糙度', 0.6],
+  ['metalness', '金属度', 0],
   ['relief', '凹凸强度'],
 ] as const
 
@@ -176,6 +176,17 @@ export function ObjectSurface({ store, spec, media, set, index, fit, joint, sele
       if (issue) throw new Error(issue)
     }
     set(next, files)
+  }
+  const setTexture = (texture?: SceneEntry['texture']) => {
+    if (!material.replaceSurface) return replace({ texture })
+    const { replaceSurface: _, ...next } = material
+    replace({ object: { ...object, material: next }, texture })
+  }
+  const restore = (key: 'roughness' | 'metalness') => {
+    const next = { ...material }
+    delete next[key]
+    delete next.replaceSurface
+    edit({ material: next })
   }
   const toggle = () => {
     if (rig) {
@@ -201,34 +212,47 @@ export function ObjectSurface({ store, spec, media, set, index, fit, joint, sele
         </div>
         <div className="studio-picture-row scene-texture">
           {texture ? <DirectorAsset key={texture.asset} item={texture} label="材质贴图" /> : <small>模型原色</small>}
-          <MediaPicker
-            store={store}
-            kinds={['image']}
-            label={texture ? '更换贴图' : '选择贴图'}
-            onPick={(texture) => replace({ texture })}
-          />
+          <MediaPicker store={store} kinds={['image']} label={texture ? '更换贴图' : '选择贴图'} onPick={setTexture} />
           {texture && (
-            <button type="button" className="btn" onClick={() => replace({ texture: undefined })}>
+            <button type="button" className="btn" onClick={() => setTexture()}>
               移除贴图
             </button>
           )}
         </div>
         {texture && <small>贴图长边最多保留 2048 像素，忽略透明度。没有 UV 时按面投影，可能出现接缝。</small>}
+        {material.replaceSurface && <small>旧配方的贴图替换了整套材质。更换贴图或恢复原参数后，将保留模型的其他贴图。</small>}
         <StudioColor label="材质染色" value={material.color} change={(color) => paint({ color })} />
-        {finishes.map(([key, label]) => (
-          <Field key={key} label={label}>
-            <Slider
-              name={label}
-              min={0}
-              max={key === 'relief' ? 2 : 1}
-              step={0.01}
-              scale={100}
-              format={percent}
-              value={material[key]}
-              onCommit={(n) => paint({ [key]: n })}
-            />
-          </Field>
-        ))}
+        {finishes.map(([key, label, initial]) => {
+          const value = material[key]
+          return (
+            <Field key={key} label={label}>
+              {value === undefined ? (
+                <small className="scene-original">原材质</small>
+              ) : (
+                <Slider
+                  name={label}
+                  min={0}
+                  max={key === 'relief' ? 2 : 1}
+                  step={0.01}
+                  scale={100}
+                  format={percent}
+                  value={value}
+                  onCommit={(n) => paint({ [key]: n })}
+                />
+              )}
+              {key !== 'relief' && (
+                <button
+                  type="button"
+                  className="btn small"
+                  aria-label={value === undefined ? `自定义${label}` : `恢复原${label}`}
+                  onClick={() => (value === undefined ? paint({ [key]: initial }) : restore(key))}
+                >
+                  {value === undefined ? '自定义' : '恢复'}
+                </button>
+              )}
+            </Field>
+          )
+        })}
         <small>染色与底色相乘。按底色明暗生成凹凸，不改变轮廓。</small>
       </section>
       <section aria-label="骨骼绑定">

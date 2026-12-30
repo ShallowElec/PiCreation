@@ -53,13 +53,25 @@ def _parameters(p):
                 and _number(light['power'], 0, 20)):
             fail(4)
     index = len(objects)
+    placements = p.get('meshPlacements')
+    if 'meshPlacements' in p and not (isinstance(placements, list) and len(placements) == index):
+        fail(4)
     rig = None
-    for obj in objects:
+    for i, obj in enumerate(objects):
         name, mat = obj['name'], obj['material']
         if not (isinstance(name, str) and 1 <= len(name) <= 60 and name.strip() == name
                 and len(name.splitlines()) == 1 and _vector(obj['position']) and _vector(obj['rotation'], 360)
-                and _number(obj['scale'], 0.01, 10) and _color(mat['color']) and _number(mat['metalness'], 0, 1)
-                and _number(mat['roughness'], 0, 1) and _number(mat['relief'], 0, 2)):
+                and _number(obj['scale'], 0.01, 10) and type(obj.get('autoLevel', False)) is bool
+                and _color(mat['color']) and _number(mat['relief'], 0, 2)
+                and all(key not in mat or _number(mat[key], 0, 1) for key in ('metalness', 'roughness'))):
+            fail(4)
+        if 'replaceSurface' in mat and not (mat['replaceSurface'] is True and
+                                            {'texture', 'metalness', 'roughness'} <= mat.keys()):
+            fail(4)
+        placement = placements[i] if placements else None
+        if placement is not None and not (obj.get('autoLevel') and 'rig' not in obj
+                and isinstance(placement, dict) and placement.keys() == {'rotation', 'position'}
+                and _vector(placement['rotation'], 360) and _vector(placement['position'], 5)):
             fail(4)
         if 'texture' in mat:
             if type(mat['texture']) is not int or mat['texture'] != index:
@@ -93,7 +105,18 @@ def _embedded(node):
 
 
 def _objects_only(doc, data):
-    if not any('camera' in n or 'KHR_lights_punctual' in n.get('extensions', {}) for n in doc['nodes']):
+    # Blender fabricates a Principled material for bare vertex paint. Supply the same
+    # fallback as an unassigned mesh before that distinction is lost on import.
+    fallback = None
+    for mesh in doc['meshes']:
+        for primitive in mesh['primitives']:
+            if 'material' not in primitive and 'COLOR_0' in primitive['attributes']:
+                if fallback is None:
+                    materials = doc.setdefault('materials', [])
+                    fallback = len(materials)
+                    materials.append({'pbrMetallicRoughness': {'metallicFactor': 0, 'roughnessFactor': 0.6}})
+                primitive['material'] = fallback
+    if fallback is None and not any('camera' in n or 'KHR_lights_punctual' in n.get('extensions', {}) for n in doc['nodes']):
         return data
     # Keep transforms and children, but not a second camera or light rig.
     doc.pop('cameras', None)
@@ -187,9 +210,10 @@ def run(p):
     progress(0.05)
     with TemporaryDirectory(dir=p['dir']) as scratch:
         staging = Path(scratch) / 'source.glb'
-        for obj, path in zip(p['spec']['objects'], p['meshes'], strict=True):
+        placements = p.get('meshPlacements')
+        for i, (obj, path) in enumerate(zip(p['spec']['objects'], p['meshes'], strict=True)):
             _mesh(path, staging)
-            renderer.place(scene, staging, obj, p)
+            renderer.place(scene, staging, obj, p, placement=placements[i] if placements else None)
             staging.unlink()
         progress(0.32)
         target = output_path(p['dir'], 'scene.glb', 'glb')

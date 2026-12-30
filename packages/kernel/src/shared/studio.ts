@@ -127,12 +127,13 @@ export function studioAccepts(tool: StudioTool, media?: StudioMedia): boolean {
 }
 
 /** Inputs can be incomplete while editing; the stored recipe is validated separately on apply. */
-export function studioDefault(kind: StudioKind, first?: StudioMedia): Studio {
+export function studioDefault(kind: StudioKind, first?: StudioMedia, reconstruction?: StudioTool['reconstruction']): Studio {
   if (kind === 'voice') return { media: [], spec: { kind, description: '', language: 'zh' } }
   if (!first) throw new Error('请先选择创作素材')
   const media = [first]
   switch (kind) {
     case 'model3d':
+      if (reconstruction) return { media, spec: { kind, resolution: 1024, texture: 2048, fill: 1 / 1.1, background: 'remove' } }
       return { media, spec: { kind, resolution: 128, texture: 1024, fill: 0.85, background: 'remove' } }
     case 'scene3d':
       return { media, spec: newScene() }
@@ -445,6 +446,10 @@ export function studioProblem(studio: Studio, tool: StudioTool, output: 'image' 
   switch (spec.kind) {
     case 'model3d':
       if (media.length !== 1 || first.kind !== 'image') return '请使用一张主体清晰的图片建模'
+      if (tool.reconstruction) {
+        if (spec.resolution !== 1024 || spec.texture < 1024 || spec.background !== 'remove')
+          return '此模型需要 1024 网格、1024 或 2048 像素贴图和自动去背景'
+      } else if (spec.resolution === 1024) return '此模型只支持 96、128、192 或 256 网格，请重新选择建模精度'
       return Math.min(first.width, first.height) < 32 ||
         Math.max(first.width, first.height) > 8192 ||
         first.width * first.height > 4096 ** 2
@@ -658,7 +663,7 @@ export function studioSummary({ spec, media }: Studio): string {
   const title = studioTitle[spec.kind]
   switch (spec.kind) {
     case 'model3d':
-      return `${title} · 网格 ${spec.resolution} · ${spec.texture ? `${spec.texture} 像素贴图` : '顶点色'}`
+      return `${title} · 网格 ${spec.resolution} · ${spec.texture ? `${spec.texture} 像素${spec.resolution === 1024 ? ' PBR ' : ''}贴图` : '顶点色'}`
     case 'scene3d': {
       const rig = spec.objects.find((o) => o.rig)?.rig
       return `${title} · ${spec.objects.length} 个物体 · ${spec.lights.length} 盏灯${rig ? (rig.motion !== undefined ? ' · 动作迁移' : ' · 骨骼绑定') : ''} · ${spec.width}×${spec.height} · ${spec.output === 'video' ? `${spec.seconds} 秒 · ${spec.fps} 帧/秒` : `第 ${spec.frame + 1} 帧`}`

@@ -195,7 +195,7 @@ function fullHome(): string {
       Array.from({ length: i }, (_, n) => [`p${n}`, { id: `p${n}`, type: 'image', position: { x: 0, y: 0 }, params: {} }]),
     )
     const file = join(dir, 'project.json')
-    writeFileSync(file, JSON.stringify({ version: 12, name: `第 ${i} 个`, document: { nodes, edges: {} } }))
+    writeFileSync(file, JSON.stringify({ version: 13, name: `第 ${i} 个`, document: { nodes, edges: {} } }))
     // Each a day older than the last, so that their cards say so in words of different widths.
     const saved = new Date(Date.now() - i * 86_400_000)
     utimesSync(file, saved, saved)

@@ -121,6 +121,11 @@
     min-width: 0;
   }
 
+  /* The default 40px hit area crosses the 5px gap and the inspector's right edge. */
+  & > aside .icon-button.small::before {
+    inset-inline: -2px;
+  }
+
   & .scene-pair .label {
     min-width: 2em;
   }

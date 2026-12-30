@@ -168,16 +168,13 @@ const op = <T extends z.ZodType>(field: T) => asked('创作工具', field, { wor
 const spec = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: op(model3d.kind),
-    resolution: asked('网格分辨率', model3d.resolution.describe('TripoSR extraction grid. Start at 128.')),
-    texture: asked(
-      '贴图分辨率',
-      model3d.texture.describe('Bake a square color texture (start at 1024 px); 0 keeps vertex colors instead.'),
-    ),
-    fill: asked('主体占比', model3d.fill.describe('Subject fill ratio, usually 0.85.')),
+    resolution: asked('网格分辨率', model3d.resolution.describe('TRELLIS.2 and Pixal3D: 1024. TripoSR: 96, 128, 192 or 256.')),
+    texture: asked('贴图分辨率', model3d.texture.describe('PBR: 1024 or 2048 px. TripoSR also supports 512 or 0 for vertex colors.')),
+    fill: asked('主体占比', model3d.fill.describe('Subject fill ratio, usually 0.91 for PBR or 0.85 for TripoSR.')),
     background: asked(
       '建模背景',
       model3d.background.describe(
-        'One still, 32–8192 px per side and ≤4096² pixels. remove: use alpha or remove background; alpha: require transparency; keep: isolated subject on a neutral backdrop.',
+        'One still, 32–8192 px per side and ≤4096² pixels. Use remove for PBR. TripoSR also accepts alpha (require transparency) or keep (isolated subject on a neutral backdrop).',
       ),
       { words: { remove: '自动去背景', alpha: '使用透明通道', keep: '保留背景' } },
     ),
@@ -189,6 +186,7 @@ const spec = z.discriminatedUnion('kind', [
       scene3d.objects.describe(
         'One GLB result per object in media order, then one image per replacement texture in object order, then optional single-person motion video. material.texture and rig.motion are absolute zero-based media indices. ' +
           'Right-handed XYZ, Y up, +Z toward viewer. Each imported model or assembly is centered on the floor at t=0 with longest side 2 before placement. Intrinsic XYZ degrees. Color #RRGGBB multiplies albedo; relief is derived from luminance. ' +
+          'Use autoLevel:true to correct a reliable static base before manual transforms. Omit roughness and metalness to keep their source maps and factors; a number overrides that channel. Omit replaceSurface unless restoring a legacy texture swap. ' +
           'Bind at most one upright, unrigged humanoid. joints: [] to auto-fit or 18 local points before placement: hips,chest,neck,head,leftShoulder,leftElbow,leftWrist,rightShoulder,rightElbow,rightWrist,leftHip,leftKnee,leftAnkle,leftToe,rightHip,rightKnee,rightAnkle. Anatomical left is +X. ' +
           'Motion: 64–4096 px per side, 1–60 fps, ≤60 s. Shorter clips hold the last pose. travel follows root movement; mirror swaps sides.',
       ),
@@ -940,7 +938,7 @@ export function studioFacts(args: Args, ctx: ToolContext): string[] {
   if (operation?.kind === 'model3d') facts.push('生成可复用的 GLB 模型和 768×768 预览图')
   if (operation?.kind === 'scene3d') {
     facts.push('将前面的模型按顺序放入场景，渲染后另存组合 GLB，不改动原模型')
-    for (const [i, { position, rotation, scale, material: m, rig }] of operation.objects.entries()) {
+    for (const [i, { position, rotation, scale, material: m, rig, autoLevel }] of operation.objects.entries()) {
       const texture = m.texture === undefined ? '保留原色图' : `贴图取素材 ${m.texture + 1}`
       const motion =
         rig?.motion === undefined
@@ -948,7 +946,7 @@ export function studioFacts(args: Args, ctx: ToolContext): string[] {
           : `，动作取素材 ${rig.motion + 1}，强度 ${rig.strength}${rig.travel ? '，跟随位移' : ''}${rig.mirror ? '，镜像' : ''}`
       const binding = rig ? `；${rig.joints.length ? '手动关节' : '自动绑定'}${motion}` : ''
       facts.push(
-        `模型 ${i + 1}：位置 ${position.join(', ')}，旋转 ${rotation.join(', ')}°，缩放 ${scale}；${texture}，着色 ${m.color}，金属度 ${m.metalness}，粗糙度 ${m.roughness}，凹凸 ${m.relief}${binding}`,
+        `模型 ${i + 1}：${autoLevel && !rig ? '有可靠底面时自动扶正接地，' : ''}位置 ${position.join(', ')}，旋转 ${rotation.join(', ')}°，缩放 ${scale}；${texture}，着色 ${m.color}，金属度 ${m.metalness ?? '沿用原材质'}，粗糙度 ${m.roughness ?? '沿用原材质'}，凹凸 ${m.relief}${binding}`,
       )
     }
     for (const light of operation.lights)

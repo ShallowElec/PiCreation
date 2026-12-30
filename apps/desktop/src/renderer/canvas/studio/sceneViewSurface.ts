@@ -58,12 +58,14 @@ function reliefMap(map: Texture) {
 }
 
 /** A UV seam can cut through a shared vertex. Only expand indices when projecting a new map. */
-function project(source: BufferGeometry, atlas: boolean) {
+function project(source: BufferGeometry, atlas: boolean, swap = false) {
   const geometry = source.index ? source.toNonIndexed() : source.clone()
   const pos = geometry.getAttribute('position')
   const uv = new BufferAttribute(new Float32Array(2 * pos.count), 2)
-  geometry.setAttribute('uv', uv)
-  geometry.deleteAttribute('tangent')
+  // Never overwrite UVs still sampled by a baked normal atlas or a packed surface map.
+  let channel = 0
+  while (!swap && geometry.hasAttribute(channel ? `uv${channel}` : 'uv')) channel++
+  geometry.setAttribute(channel ? `uv${channel}` : 'uv', uv)
   if (atlas) {
     const side = Math.ceil(Math.sqrt(pos.count / 3))
     const pixels = new Uint8Array(4 * side * side)
@@ -79,8 +81,9 @@ function project(source: BufferGeometry, atlas: boolean) {
       uv.setXY(i + 2, (x + 0.25) / side, (y + 0.25) / side)
     }
     const relief = new DataTexture(pixels, side, side)
+    relief.channel = channel
     relief.needsUpdate = true
-    return { geometry, relief }
+    return { geometry, relief, channel }
   }
   geometry.computeBoundingBox()
   const box = geometry.boundingBox!
@@ -103,7 +106,7 @@ function project(source: BufferGeometry, atlas: boolean) {
       uv.setXY(j, side ? a.z / (size.z || 1) : a.x / (size.x || 1), top ? a.z / (size.z || 1) : 1 - a.y / (size.y || 1))
     }
   }
-  return { geometry, relief: null }
+  return { geometry, relief: null, channel }
 }
 
 /** Each placement has independent PBR settings. The imported geometry and maps stay shared and immutable. */
@@ -117,23 +120,31 @@ export function surface(mesh: Mesh) {
       : new MeshStandardMaterial({
           vertexColors: source.vertexColors,
           map: source.map,
+          aoMap: source.aoMap,
+          aoMapIntensity: source.aoMapIntensity,
+          roughness: 0.6,
           side: source.side,
           transparent: source.transparent,
           opacity: source.opacity,
           alphaTest: source.alphaTest,
           flatShading: !original.hasAttribute('normal'),
         })
+  const { roughness: sourceRoughness, metalness: sourceMetalness, roughnessMap, metalnessMap } = material
   const originalNormal = material.normalMap
   const originalScale = material.normalScale.clone()
   mesh.material = material
   let projected: ReturnType<typeof project> | undefined
   let relief: DataTexture | undefined
   let replacement: Texture | undefined
+  let mapped: Texture | undefined
+  let replaceSurface = false
   let raised = false
   function release() {
     projected?.geometry.dispose()
     projected?.relief?.dispose()
     relief?.dispose()
+    mapped?.dispose()
+    mapped = undefined
     projected = undefined
     relief = undefined
   }
@@ -142,24 +153,39 @@ export function surface(mesh: Mesh) {
       const { color, roughness, metalness } = settings
       material.color.set(color)
       if (!texture) material.color.multiply(source.color)
-      material.roughness = roughness
-      material.metalness = metalness
-      material.roughnessMap = material.metalnessMap = null
-      if (texture !== replacement || raised !== settings.relief > 0) {
+      material.roughness = roughness ?? sourceRoughness
+      material.metalness = metalness ?? sourceMetalness
+      const roughMap = roughness === undefined ? roughnessMap : null
+      const metalMap = metalness === undefined ? metalnessMap : null
+      if (material.roughnessMap !== roughMap || material.metalnessMap !== metalMap) {
+        material.roughnessMap = roughMap
+        material.metalnessMap = metalMap
+        material.needsUpdate = true
+      }
+      const swap = !!texture && !!settings.replaceSurface
+      if (texture !== replacement || replaceSurface !== swap || raised !== settings.relief > 0) {
         release()
         replacement = texture
+        replaceSurface = swap
         raised = settings.relief > 0
         const vertexOnly = source.vertexColors && !source.map
-        if (texture && (!original.hasAttribute('uv') || (vertexOnly && originalNormal))) projected = project(original, false)
+        if (texture && (!original.hasAttribute('uv') || (vertexOnly && originalNormal))) projected = project(original, false, swap)
         else if (!texture && raised && vertexOnly && !originalNormal) projected = project(original, true)
+        if (projected && (raised || swap || !originalNormal)) projected.geometry.deleteAttribute('tangent')
         mesh.geometry = projected?.geometry ?? original
         material.vertexColors = !texture && source.vertexColors
-        material.map = texture ?? source.map
+        const channel = swap ? 0 : (projected?.channel ?? source.map?.channel ?? 0)
+        if (texture && texture.channel !== channel) {
+          mapped = texture.clone()
+          mapped.channel = channel
+        }
+        material.map = mapped ?? texture ?? source.map
         material.opacity = texture ? 1 : source.opacity
         material.alphaTest = texture ? 0 : source.alphaTest
         material.transparent = !texture && source.transparent
-        if (material.map && raised) relief = reliefMap(material.map)
-        material.normalMap = relief ?? projected?.relief ?? (texture ? null : originalNormal)
+        material.aoMap = swap ? null : source.aoMap
+        if (material.map && raised && (texture || !originalNormal)) relief = reliefMap(material.map)
+        material.normalMap = relief ?? projected?.relief ?? (swap ? null : originalNormal)
         material.needsUpdate = true
       }
       if (raised) material.normalScale.set(settings.relief, mesh.geometry.hasAttribute('tangent') ? settings.relief : -settings.relief)

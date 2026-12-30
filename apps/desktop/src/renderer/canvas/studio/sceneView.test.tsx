@@ -107,6 +107,45 @@ it('previews the final orbit frame at output aspect and saves a dragged view as 
   expect(spec.camera.position).toEqual([1, 2, 6])
 })
 
+it('uses the workshop surface for primitives without a material', async () => {
+  const source = await decodeModel(triangle())
+  const model = source.place(true)
+  model.apply(sceneObject('模型'), 0)
+  expect(model.meshes[0]!.material).toMatchObject({ roughness: 0.6, metalness: 0 })
+  model.dispose()
+  source.dispose()
+})
+
+it('overrides each packed surface channel independently and restores it on the same placement', () => {
+  const packed = new Texture()
+  const normal = new Texture()
+  const albedo = new Texture()
+  const source = new MeshStandardMaterial({
+    roughness: 0.35,
+    metalness: 0.75,
+    roughnessMap: packed,
+    metalnessMap: packed,
+    aoMap: packed,
+    normalMap: normal,
+  })
+  const mesh = new Mesh(new BufferGeometry(), source)
+  mesh.geometry.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2))
+  const panel = surface(mesh)
+  const settings = sceneObject('模型').material
+  panel.update({ ...settings, metalness: 0 })
+  expect(mesh.material).toMatchObject({ metalness: 0, metalnessMap: null, roughness: 0.35, roughnessMap: packed })
+  panel.update({ ...settings, roughness: 0 }, albedo)
+  expect(mesh.material).toMatchObject({ roughness: 0, roughnessMap: null, metalness: 0.75, metalnessMap: packed })
+  expect(mesh.material.normalMap).toBe(normal)
+  expect(mesh.material.aoMap).toBe(packed)
+  panel.update({ ...settings, roughness: 0.6, metalness: 0, replaceSurface: true }, albedo)
+  expect(mesh.material).toMatchObject({ roughness: 0.6, metalness: 0, roughnessMap: null, metalnessMap: null, normalMap: null })
+  expect(source.roughnessMap).toBe(packed)
+  panel.update(settings)
+  expect(mesh.material).toMatchObject({ roughness: 0.35, metalness: 0.75, roughnessMap: packed, metalnessMap: packed, normalMap: normal })
+  panel.dispose()
+})
+
 it('projects a replacement over a vertex-painted mesh and restores its painted relief without changing the source', () => {
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
@@ -133,6 +172,32 @@ it('projects a replacement over a vertex-painted mesh and restores its painted r
   expect(mesh.material.normalMap).toBeNull()
   panel.dispose()
   map.dispose()
+})
+
+it('keeps a baked vertex normal atlas separate from the projected albedo on subsequent replacements', () => {
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+  const atlas = [0.25, 0.75, 0.75, 0.75, 0.25, 0.25]
+  geometry.setAttribute('uv', new Float32BufferAttribute(atlas, 2))
+  const normal = new Texture()
+  const source = new MeshStandardMaterial({ vertexColors: true, normalMap: normal })
+  const mesh = new Mesh(geometry, source)
+  const panel = surface(mesh)
+  const settings = sceneObject('模型').material
+  const replacement = new Texture()
+  panel.update(settings, replacement)
+  expect(mesh.material.normalMap).toBe(normal)
+  expect([...mesh.geometry.getAttribute('uv').array]).toEqual(atlas)
+  expect(mesh.material.map!.channel).toBe(1)
+  expect([...mesh.geometry.getAttribute('uv1').array]).toEqual([0, 1, 1, 1, 0, 0])
+  expect(replacement.channel).toBe(0)
+  const reopened = new Mesh(mesh.geometry, mesh.material)
+  const next = surface(reopened)
+  next.update(settings, new Texture())
+  expect(reopened.material.map!.channel).toBe(1)
+  expect(reopened.material.normalMap!.channel).toBe(0)
+  next.dispose()
+  panel.dispose()
 })
 
 it('drags a fitted joint in object space with one undoable edit and discards a cancelled camera drag', async () => {
