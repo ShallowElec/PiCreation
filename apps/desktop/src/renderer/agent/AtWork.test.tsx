@@ -8,6 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AskCard } from '../ask/AskCard'
 import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
+import { useStay } from '../modal'
+import { placeAt } from '../places/places'
 import { Store } from '../store'
 import { AgentsFrame, AgentsSlot, doingText, stoppedText } from './AtWork'
 
@@ -140,6 +142,25 @@ it('follows an agent from the list, and leads to where it works when that is not
   await click('Agent：Claude Code')
   await click('在模型库')
   expect(store.state.place).toMatchObject({ place: 'models' })
+})
+
+it.each(['跟随', '在模型库'])('does not take the window from a page that keeps it by %s', async (way) => {
+  const { store, click, show } = page([agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } })])
+  const at = placeAt('external-agents')
+  const refused = vi.fn()
+  function Keeps() {
+    useStay(refused)
+    return null
+  }
+  store.set({ place: at })
+  show(
+    <AgentsFrame store={store}>
+      <Keeps />
+    </AgentsFrame>,
+  )
+  await click('Agent：Codex')
+  await click(way)
+  expect([store.state.place, store.state.following, refused.mock.calls.length]).toEqual([at, null, 1])
 })
 
 it('shows the batch progress and opens the running picture rather than the last edit in the list', async () => {

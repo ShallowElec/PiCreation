@@ -29,8 +29,9 @@ import { api, client } from '../bridge'
 import { PanelButton } from '../chrome/PanelButton'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
+import { stayed } from '../modal'
 import { goTo } from '../pages'
-import { CANVAS, jump, placeAt, PLACE_NAMES, type Away, type Where } from '../places/places'
+import { jump, placeAt, PLACE_NAMES, type Away, type Where } from '../places/places'
 import { listAgentTokens, type ListedToken } from '../chrome/settings/agentTokens'
 import { useNow } from '../chrome/settings/Machines'
 import { holds, useStore, type Store } from '../store'
@@ -574,7 +575,7 @@ function AgentList({
   const manages = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
   const go = (to: Where) => {
     close()
-    jump(store, to)
+    if (!stayed()) jump(store, to)
   }
   const last = resultsOf(useStore(store, (s) => s.results))
   const toResult = ({ end }: TaskResult) => (
@@ -666,7 +667,8 @@ function AgentList({
                       // Closed first: the press that closes it later would let go again.
                       close()
                       goTo(store, {})
-                      store.set({ following: agent.id, place: CANVAS })
+                      // A page that keeps the window, such as a token shown once, has refused.
+                      if (store.state.place.place === 'canvas') store.set({ following: agent.id })
                     }}
                   >
                     <icon.Eye />

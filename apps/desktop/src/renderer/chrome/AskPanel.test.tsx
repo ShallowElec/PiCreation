@@ -3,6 +3,8 @@ import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appCont
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { useStay } from '../modal'
+import { placeAt } from '../places/places'
 import { Store, type State } from '../store'
 import { AskPanel } from './AskPanel'
 
@@ -70,6 +72,25 @@ it('keeps what is not sent yet when it is closed, and stays open from one page t
   const closed = hasLine()
   await page.settle(() => store.set({ openAgent: true }))
   expect([turned, closed, page.valueOf('让 Agent 做')]).toEqual(['把雨声改小', false, '把雨声改小'])
+})
+
+it('stays by 去设置 on a page that keeps the window, such as a token shown once', async () => {
+  const at = placeAt('external-agents')
+  const { store, page } = panel({ place: at, agent: { providers: [], running: [], receipts: [] } as never })
+  await page.settle(() => store.set({ openAgent: true }))
+  const refused = vi.fn()
+  function Keeps() {
+    useStay(refused)
+    return null
+  }
+  page.show(
+    <>
+      <AskPanel store={store} />
+      <Keeps />
+    </>,
+  )
+  await page.click('去设置')
+  expect([store.state.place, store.state.agentLine, refused.mock.calls.length]).toEqual([at, true, 1])
 })
 
 it('has the caret after the words left unsent as it opens again', async () => {

@@ -10,6 +10,7 @@ import { api, client } from '../bridge'
 import { timecode } from '../film/assemble'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
+import { stayed } from '../modal'
 import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
@@ -264,6 +265,7 @@ export function PromptLine({
             <button
               className="link"
               onClick={() => {
+                if (stayed()) return
                 close()
                 jump(store, placeAt('agent'))
               }}
