@@ -37,7 +37,7 @@ export function PromptLine({
 }: {
   store: Store
   open: boolean
-  close(): void
+  close(byKey?: boolean): void
   /** The field, which / puts the keys back in while the line is open. */
   field: RefObject<HTMLTextAreaElement | null>
   /** A question, export or another panel has the space above the line. */
@@ -223,7 +223,7 @@ export function PromptLine({
     )
   }
   return (
-    <Line closing={!open} onGone={gone} onEscape={close} field={field}>
+    <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field}>
       {proposal && (
         <div className="agent-proposal">
           <label>

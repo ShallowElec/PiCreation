@@ -1,7 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { useStay } from '../modal'
 import { placeAt } from '../places/places'
@@ -72,6 +72,22 @@ it('keeps what is not sent yet when it is closed, and stays open from one page t
   const closed = hasLine()
   await page.settle(() => store.set({ openAgent: true }))
   expect([turned, closed, page.valueOf('让 Agent 做')]).toEqual(['把雨声改小', false, '把雨声改小'])
+})
+
+it.each([
+  ['its button on a page by Escape', { workspace: 'script' }, true, 1],
+  ['its button over a place by Escape', { place: { place: 'models' } }, true, 1],
+  ['nothing on the canvas, where Space moves the picture', { workspace: 'canvas' }, true, 0],
+  ['nothing as anything else closes it', { workspace: 'script' }, false, 0],
+] as const)('leaves the keys to %s', async (_, at, byKey, times) => {
+  const { store, page, hasLine } = panel(at)
+  await page.settle(() => store.set({ openAgent: true }))
+  const focus = vi.fn()
+  vi.spyOn(document, 'querySelector').mockImplementation((query) => (query === '.ask-agent' ? ({ focus } as never) : null))
+  onTestFinished(() => void vi.restoreAllMocks())
+  if (byKey) await page.fire('keydown', 'agent-line', { key: 'Escape' })
+  else await page.settle(() => store.set({ agentLine: false }))
+  expect([hasLine(), focus.mock.calls.length]).toEqual([false, times])
 })
 
 it('stays by 去设置 on a page that keeps the window, such as a token shown once', async () => {

@@ -22,7 +22,17 @@ export function AskPanel({ store }: { store: Store }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const exporting = useStore(store, (s) => !!s.exportDialog)
   const field = useRef<HTMLTextAreaElement>(null)
-  const close = useCallback(() => store.set({ agentLine: false }), [store])
+  const close = useCallback(
+    (byKey = false) => {
+      store.set({ agentLine: false })
+      // The keys go on from its button, but on the canvas, which hears its own with nothing focused: Space would press the
+      // button there instead of moving the canvas.
+      const { workspace, place } = store.state
+      if (byKey && (workspace !== 'canvas' || place.place !== 'canvas'))
+        document.querySelector<HTMLElement>('.ask-agent')?.focus({ preventScroll: true })
+    },
+    [store],
+  )
   // It stays open from one page to the next. The project page has a field of its own, and a place comes with its own tools
   // where it would open.
   const was = useRef(away)
