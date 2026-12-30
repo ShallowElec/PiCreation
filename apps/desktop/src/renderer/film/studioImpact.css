@@ -3,7 +3,7 @@
   border-inline-start: 2px solid var(--ui-hair);
 }
 .studio-impact .impact-flow > li:has(input:checked) {
-  border-inline-start-color: var(--pia-sun, #fff0be);
+  border-inline-start-color: var(--pia-sun);
 }
 .studio-impact .impact-flow strong {
   flex: 1 1 140px;

@@ -108,7 +108,7 @@
 }
 .film-usage-file:focus-within,
 .film-usage :is(button, select, input[type='search']):focus-visible {
-  outline: 2px solid #fff0be;
+  outline: 2px solid var(--pia-sun);
   outline-offset: 1px;
 }
 .film-usage :disabled,

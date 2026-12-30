@@ -118,7 +118,7 @@ details.studio-section > :not(summary) {
   resize: vertical;
 }
 .film-studio input {
-  accent-color: var(--pia-sun, #fff0be);
+  accent-color: var(--pia-sun);
   margin: 0;
   min-width: 0;
   vertical-align: middle;
@@ -188,7 +188,7 @@ details.studio-section > :not(summary) {
 }
 .film-studio button.studio-primary:enabled:not(.film-monitor *) {
   color: var(--ui-ground);
-  background: var(--pia-sun, #fff0be);
+  background: var(--pia-sun);
   font-weight: 600;
 }
 .film-studio button.studio-primary:enabled:hover {
@@ -282,7 +282,7 @@ div.studio-note,
   margin-bottom: 3px;
 }
 .film-studio :is(.studio-point time, .studio-warning) {
-  color: var(--pia-sun, #fff0be);
+  color: var(--pia-sun);
 }
 .film-studio :is([role='alert'], .studio-error) {
   color: #f0a18e;

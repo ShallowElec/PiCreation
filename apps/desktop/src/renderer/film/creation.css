@@ -85,7 +85,7 @@
 }
 .film-create input {
   margin: 0;
-  accent-color: var(--pia-sun, #fff0be);
+  accent-color: var(--pia-sun);
   vertical-align: middle;
 }
 .film-create :is(select, textarea, input):disabled {
@@ -122,7 +122,7 @@
 .film-create button.primary:enabled {
   font-weight: 600;
   color: var(--ui-ground);
-  background: var(--pia-sun, #fff0be);
+  background: var(--pia-sun);
 }
 .film-create button.primary:enabled:hover {
   filter: brightness(1.06);
@@ -169,7 +169,7 @@
   padding: 6px 4px;
 }
 .create-point time {
-  color: var(--pia-sun, #fff0be);
+  color: var(--pia-sun);
 }
 .create-audition .film-monitor {
   height: clamp(100px, 20vh, 180px);

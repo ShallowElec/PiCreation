@@ -45,13 +45,13 @@
   padding: clamp(24px, 8cqh, 72px);
   box-sizing: border-box;
   background: radial-gradient(circle at 52% 43%, oklch(0.24 0.025 70 / 0.32), transparent 46%), #050504;
-  color: var(--sr-t1, #f2ede5);
+  color: var(--sr-t1);
   text-align: center;
 }
 
 .film-monitor-animatic span,
 .film-monitor-animatic small {
-  color: var(--sr-t3, #827b73);
+  color: var(--sr-t3);
   font-size: clamp(10px, 1.5cqh, 13px);
   letter-spacing: 0.08em;
 }
@@ -67,7 +67,7 @@
 }
 
 .film-monitor-animatic small {
-  color: var(--sr-star, #e6bd67);
+  color: var(--sr-star);
   letter-spacing: 0.03em;
 }
 

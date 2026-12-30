@@ -68,8 +68,8 @@
   padding: 0;
   border: 1px solid var(--line, #2f2c29);
   border-radius: var(--sr-r10);
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s0, #110e0b);
+  color: var(--sr-t1);
+  background: var(--sr-s0);
 }
 .peer-cut[open] {
   display: grid;
@@ -96,7 +96,7 @@
   margin-left: auto;
 }
 .peer-cut [role='alert'] {
-  color: var(--sr-warn, #e7b66c);
+  color: var(--sr-warn);
 }
 .peer-player {
   display: flex;

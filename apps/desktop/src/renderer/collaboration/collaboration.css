@@ -13,7 +13,7 @@
   max-height: min(720px, calc(100vh - 32px));
   overflow: auto;
   padding: 18px;
-  background: var(--panel, #181411);
+  background: var(--panel);
   border: 1px solid var(--line, #2f2c29);
   border-radius: var(--sr-r16);
 }
@@ -52,7 +52,7 @@
   min-height: 48px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line, #2f2c29);
-  background: var(--panel, #181411);
+  background: var(--panel);
 }
 
 .collaboration-shared-head strong {
@@ -90,7 +90,7 @@
   min-height: 40px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line, #2f2c29);
-  background: var(--panel, #181411);
+  background: var(--panel);
 }
 
 .collaboration-views button {

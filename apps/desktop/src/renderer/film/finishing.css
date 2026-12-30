@@ -59,7 +59,7 @@
 .film-finish .finish-primary:enabled {
   font-weight: 600;
   color: var(--ui-ground);
-  background: var(--pia-sun, #fff0be);
+  background: var(--pia-sun);
 }
 .film-finish .finish-primary:enabled:hover {
   filter: brightness(1.06);
@@ -96,7 +96,7 @@
 }
 .finish-inline input {
   margin: 0;
-  accent-color: var(--pia-sun, #fff0be);
+  accent-color: var(--pia-sun);
 }
 .finish-field {
   display: grid;
@@ -129,7 +129,7 @@
 .film-finish li[data-focused='true'] {
   background: var(--ui-lift);
   border-radius: var(--sr-r6);
-  box-shadow: inset 2px 0 var(--pia-sun, #fff0be);
+  box-shadow: inset 2px 0 var(--pia-sun);
 }
 .film-finish li .finish-inline > button {
   min-height: 24px;
@@ -146,7 +146,7 @@
   background: var(--sr-s2);
 }
 .finish-link time {
-  color: var(--pia-sun, #fff0be);
+  color: var(--pia-sun);
 }
 .finish-link > span {
   display: block;

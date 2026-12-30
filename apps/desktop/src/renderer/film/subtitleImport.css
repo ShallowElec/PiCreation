@@ -2,8 +2,8 @@
   display: grid;
   gap: 7px;
   padding: 10px 12px;
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s1, #181411);
+  color: var(--sr-t1);
+  background: var(--sr-s1);
   border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
   font-size: var(--sr-f12);
 }
@@ -18,7 +18,7 @@
 }
 .film-caption-import header small,
 .film-caption-import-note {
-  color: var(--sr-t3, #827b73);
+  color: var(--sr-t3);
 }
 .film-caption-import header small {
   margin-left: auto;
@@ -31,7 +31,7 @@
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
   border-radius: var(--sr-r4);
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
   background: transparent;
   font: inherit;
 }
@@ -49,7 +49,7 @@
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
   border-radius: var(--sr-r4);
   color: inherit;
-  background: var(--sr-s0, #110e0b);
+  background: var(--sr-s0);
   font: inherit;
   line-height: 1.45;
   resize: vertical;

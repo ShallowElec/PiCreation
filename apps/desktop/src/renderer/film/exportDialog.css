@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: 16px;
-  background: color-mix(in srgb, var(--sr-void, #110e0b) 74%, transparent);
+  background: color-mix(in srgb, var(--sr-void) 74%, transparent);
 }
 .film-export-dialog {
   display: grid;
@@ -15,8 +15,8 @@
   overflow: hidden;
   border: 1px solid var(--sr-line, #2f2c29);
   border-radius: var(--sr-r10);
-  background: var(--sr-s0, #181411);
-  color: var(--sr-t1, #f4efe7);
+  background: var(--sr-s0);
+  color: var(--sr-t1);
   box-shadow: 0 20px 64px #0008;
 }
 /* Keep the mode buttons under the pointer as each view replaces the body and footer. */
@@ -45,7 +45,7 @@
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  background: var(--sr-s1, #1c1815);
+  background: var(--sr-s1);
 }
 .film-export-dialog h2 {
   margin: 0;
@@ -97,7 +97,7 @@
   background: var(--ui-lift);
 }
 .film-export-modes button[aria-pressed='true'] {
-  color: #fff0be;
+  color: var(--pia-sun);
   background: #343437;
 }
 .film-export-modes button:disabled {
@@ -105,7 +105,7 @@
   color: var(--ui-quiet);
 }
 .film-export-dialog :is(button, input, select, a):focus-visible {
-  outline: 2px solid #fff0be;
+  outline: 2px solid var(--pia-sun);
   outline-offset: 1px;
 }
 .film-export-full {
@@ -228,7 +228,7 @@
 }
 .film-export-choice input {
   margin: 0;
-  accent-color: #fff0be;
+  accent-color: var(--pia-sun);
 }
 .film-export-choice label:has(input:disabled),
 .film-export-dimension select:disabled {
@@ -267,10 +267,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  color: var(--sr-warn, #d8aa55);
+  color: var(--sr-warn);
 }
 .film-export-ok {
-  color: var(--sr-ok, #9dc28d);
+  color: var(--sr-ok);
 }
 .film-export-findings {
   display: grid;
@@ -308,7 +308,7 @@
 }
 [data-intended] .film-export-intent {
   background: #343437;
-  color: #fff0be;
+  color: var(--pia-sun);
 }
 .film-export-intent[aria-disabled='false']:hover {
   border-color: var(--ui-quiet);
@@ -319,7 +319,7 @@
 }
 .film-export-seek {
   white-space: nowrap;
-  color: #fff0be;
+  color: var(--pia-sun);
   font-variant-numeric: tabular-nums;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -356,7 +356,7 @@
 .film-export-errors {
   display: grid;
   gap: 5px;
-  color: var(--sr-err, #e2887f);
+  color: var(--sr-err);
 }
 .film-export-errors button {
   padding: 5px 0;
@@ -376,7 +376,7 @@
 }
 .film-export-warnings button {
   padding: 0;
-  color: var(--sr-warn, #d8aa55);
+  color: var(--sr-warn);
   text-align: left;
 }
 .film-export-warnings button:disabled {
@@ -517,7 +517,7 @@
   max-width: 260px;
   padding: 5px 7px;
   border-radius: var(--sr-r6);
-  background: var(--sr-s2, #24201c);
+  background: var(--sr-s2);
   color: inherit;
 }
 @media (min-width: 701px) {

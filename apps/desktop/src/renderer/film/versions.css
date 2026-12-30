@@ -27,7 +27,7 @@
   align-items: center;
   gap: 8px;
   min-height: 29px;
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
 }
 .film-versions-section-head h3 {
   grid-column: 1;
@@ -43,8 +43,8 @@
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
   border-radius: var(--sr-r4);
   padding: 4px 6px;
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s2, #211b17);
+  color: var(--sr-t1);
+  background: var(--sr-s2);
   font: inherit;
 }
 .film-versions-section textarea {
@@ -81,7 +81,7 @@
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
   border-radius: var(--sr-r4);
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
   background: transparent;
   font: inherit;
 }
@@ -89,8 +89,8 @@
 .film-versions-actions button:hover:not(:disabled),
 .film-versions-switch button:hover:not(:disabled),
 .film-versions-reviews li > div button:hover:not(:disabled) {
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s3, #302925);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
 }
 .film-versions-restore:disabled,
 .film-versions-actions button:disabled,
@@ -147,23 +147,23 @@
   padding: 6px;
   border: 0;
   border-radius: var(--sr-r4);
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
   background: transparent;
   text-align: left;
   font: inherit;
 }
 .film-versions-differences > li > button:first-child:hover,
 .film-versions-review-main:hover {
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s2, #211b17);
+  color: var(--sr-t1);
+  background: var(--sr-s2);
 }
 .film-versions-differences time,
 .film-versions-review-main time {
-  color: var(--sr-star, #e6bd67);
+  color: var(--sr-star);
   font-variant-numeric: tabular-nums;
 }
 .film-versions-differences b {
-  color: var(--sr-t3, #827b73);
+  color: var(--sr-t3);
 }
 .film-versions-differences span,
 .film-versions-review-main span {
@@ -179,7 +179,7 @@
 }
 .film-versions-reviews small {
   display: block;
-  color: var(--sr-t3, #827b73);
+  color: var(--sr-t3);
 }
 .film-versions-reviews li > div {
   display: flex;
@@ -190,7 +190,7 @@
 .film-versions-reviews li > div b {
   padding: 2px 5px;
   border-radius: var(--sr-r4);
-  color: var(--sr-star, #e6bd67);
+  color: var(--sr-star);
   background: var(--ui-lift);
   font-size: var(--sr-f12);
 }
@@ -200,7 +200,7 @@
 }
 .film-versions-empty {
   margin: 8px 0 0;
-  color: var(--sr-t3, #827b73);
+  color: var(--sr-t3);
 }
 .film-versions-error {
   position: sticky;
