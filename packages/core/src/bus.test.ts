@@ -988,6 +988,21 @@ describe('CommandBus', () => {
     expect(bus.document.nodes[a]?.params).toEqual({ results: ['kept', 'new'] })
   })
 
+  it('refuses a redo naming a step that another’s edit has ended, and leaves the older one of the same name to redo', () => {
+    const { bus, run, create } = setup()
+    const [a, b] = [create(), create()]
+    run('node.delete', { ids: [a] })
+    run('node.delete', { ids: [b] })
+    bus.undo({ actor: 'user' })
+    const older = bus.redoRevOf(undefined)
+    const undone = bus.undo({ actor: 'user' })
+    expect([undone, bus.redoRevOf(undefined)]).toMatchObject([{ ok: true, result: { rev: undone.rev } }, undone.rev])
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, { actor: 'agent:s1' })
+    expect(bus.redoRevOf(undefined)).toBe(older)
+    expect(bus.redo({ actor: 'user', step: undone.rev })).toMatchObject({ ok: false, code: 'other_step' })
+    expect(Object.keys(bus.document.nodes)).toEqual(expect.arrayContaining([a, b]))
+  })
+
   it('takes back the step an undo names under a turn’s with nothing left to take back, which then has something again', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const

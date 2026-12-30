@@ -878,6 +878,8 @@ export interface History {
   /** The revision the step `undo` names last wrote at, which tells it from another step of the same name. */
   undoRev?: number
   redo?: string
+  /** The revision at which the step `redo` names was last taken back, as `undoRev` tells it apart. */
+  redoRev?: number
 }
 
 /**

@@ -4171,10 +4171,10 @@ describe('Session', () => {
       })
       // Another picture: renaming ann's would leave her step nothing to take back, and her undo nothing to name.
       const snow = session.execute(set({ name: '雪景' }, other), pageOf('bob', 'bob'))
-      session.bus.undoByAccount('ann', { actor: ann.actor })
+      const undone = session.bus.undoByAccount('ann', { actor: ann.actor })
       expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
-        { undo: undefined, undoRev: undefined, redo: '修改' },
-        { undo: '修改', undoRev: snow.rev, redo: undefined },
+        { undo: undefined, undoRev: undefined, redo: '修改', redoRev: undone.rev },
+        { undo: '修改', undoRev: snow.rev, redo: undefined, redoRev: undefined },
       ])
     })
 

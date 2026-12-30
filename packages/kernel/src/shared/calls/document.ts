@@ -34,6 +34,9 @@ export type EditedSince = { ok: false; code: 'edited'; message: string; edits: A
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
 
+/** The one step an undo or a redo is for, by the revision it last wrote at. */
+const step = z.strictObject({ step: z.int().positive() }).optional()
+
 /** A command a page runs, without the actor, which the kernel fills in. */
 export const request = z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })
 
@@ -73,14 +76,14 @@ export const documentCalls = {
    * deletes what someone else edited since, it asks them first. With `step`, the revision the step the page means last
    * wrote at (`History.undoRev`), it is refused as `other_step` when it would take back another.
    */
-  undo: call({ scope: 'edit', offline: 'each' }, baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>({
+  undo: call({ scope: 'edit', offline: 'each' }, baseRev, step).returns<UndoOutcome>({
     title: '撤销',
     at: 'canvas',
     risks: [],
     undo: { by: 'redo' },
   }),
-  /** Does again what the person's `undo` took back last. */
-  redo: call({ scope: 'edit', offline: 'each' }, baseRev).returns<Outcome>({
+  /** Does again what the person's `undo` took back last; with `step` (`History.redoRev`), only that, as `undo` does. */
+  redo: call({ scope: 'edit', offline: 'each' }, baseRev, step).returns<Outcome>({
     title: '重做',
     at: 'canvas',
     risks: [],

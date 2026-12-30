@@ -10,6 +10,8 @@ const WORDED = /^[^：]*(参数|设置)无效：/
 
 /** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
 export const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
+/** The same of 重做. */
+export const NOT_REDONE = '之后又改过项目，未重做'
 
 /** Whether a command made of the project at revision `rev` was refused though it may fit what the project is by now. */
 export const isOutdated = (outcome: { code: string; rev: number }, rev: number): boolean =>
@@ -21,7 +23,7 @@ export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, tra
   // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
   if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
-  if (outcome.code === 'other_step') return STEP_BY_STEP
+  if (outcome.code === 'other_step') return travel === '撤销' ? STEP_BY_STEP : NOT_REDONE
   if (outcome.code === 'conflict' && outcome.held) return `没有撤销「${outcome.label}」：卡片有生成的图片或正在生成，已保留`
   if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`

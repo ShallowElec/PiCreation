@@ -38,12 +38,12 @@ import { goTo } from '../pages'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, writerName, type State, type Store } from '../store'
-import { dismiss, toast, type ToastAction } from '../toast'
+import { dismiss, toast } from '../toast'
 import { inTime, leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { allRects } from './added'
 import { changedAt } from './changedAt'
-import { explain, isOutdated, STEP_BY_STEP } from './refusal'
+import { explain, isOutdated, NOT_REDONE, STEP_BY_STEP } from './refusal'
 
 /** Only error reporting and its links use the mounted page. Document edits always name their store. */
 let pageStore: Store | undefined
@@ -284,20 +284,22 @@ export const UNDO_MS = 8000
  */
 let stepNoticed: (() => void) | undefined
 
-/**
- * Shows `said` with 撤销, which takes back the step the person's command made at revision `rev` (`undoStep`), under the
- * name `label`. The notice goes once another step is the person's newest, as a later change of theirs or an undo from
- * the toolbar makes one: its 撤销 would no longer take back what it says.
- */
-function undoNotice(store: Store, said: string, rev: number, label = '撤销'): void {
-  // Until the page has the step, the history it has is of before it.
-  const isNewest = () => store.state.rev < rev || store.state.history.undoRev === rev
-  stepNotice(store, said, isNewest, { label, run: () => void undoStep(store, rev) })
-}
+/** Which way 撤销 or 重做 on a notice takes its step. */
+type Way = 'undo' | 'redo'
 
-/** Shows `said` with `action`, which is for one step, until the person takes another one and `isNext` holds no longer. */
-function stepNotice(store: Store, said: string, isNext: () => boolean, { label, run }: ToastAction): void {
+/** The revision by which the kernel knows the step that the person's undo or redo takes next. */
+const nextRev = ({ state: { history } }: Store, way: Way) => (way === 'undo' ? history.undoRev : history.redoRev)
+
+/**
+ * Shows `said` with an action `label` for the person's step that last wrote at revision `rev`: 撤销 takes it back, and
+ * with `way` as `redo` 重做 does it again. The notice goes once another step is the next one that way, as a later change
+ * of theirs or an undo from the toolbar makes one: its action would no longer take what it says.
+ */
+function stepNotice(store: Store, said: string, rev: number, label: '撤销' | '重做' = '撤销', way: Way = 'undo'): void {
   stepNoticed?.()
+  // Until the page has the step, the history it has is of before it.
+  const isNext = () => store.state.rev < rev || nextRev(store, way) === rev
+  if (!isNext()) return void toast(said)
   const { current } = store.operation()
   const gone = () => {
     off()
@@ -307,7 +309,7 @@ function stepNotice(store: Store, said: string, isNext: () => boolean, { label, 
     label,
     run: () => {
       gone()
-      if (current()) run()
+      if (current()) void takeStep(store, way, rev)
     },
   })
   // The toasts do not say when the notice times out, so this watches on till the next step or notice; each notice ends
@@ -318,50 +320,35 @@ function stepNotice(store: Store, said: string, isNext: () => boolean, { label, 
   stepNoticed = gone
 }
 
-/** How many times 撤销 on a notice tries while steps keep landing between its look and its undo, before it says so. */
+/** How many times the action of a notice tries while steps keep landing between its look and its request, before it says so. */
 const UNDO_TRIES = 3
 
 /**
- * Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back
- * (`History.undoRev`), looking once the page has that revision, as the notice comes with the command's answer, which
+ * Takes back, or does again, the person's step that last wrote at revision `rev` while it is still the next one that way
+ * (`nextRev`), looking once the page has that revision, as the notice comes with the command's answer, which
  * may be before the page has the step. Based on the revision the page has, so a step that lands meanwhile, which the
- * page has not seen, is never taken back in its stead: the kernel refuses the undo as stale then, and the page looks
+ * page has not seen, is never taken in its stead: the kernel refuses it as stale then, and the page looks
  * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
- * back (`other_step`), as an older one is once this one has nothing left to take back.
+ * (`other_step`), as an older one is once this one has nothing left to take back.
  */
-export async function undoStep(store: Store, rev: number): Promise<void> {
-  // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
+async function takeStep(store: Store, way: Way, rev: number): Promise<void> {
+  // The project may have been made view-only for the person since, which the kernel would refuse it for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
   const operation = store.operation()
   if (store.state.rev < rev && !(await store.received(operation.documentId, rev))) return
   for (let tries = 1; operation.current(); tries++) {
-    if (store.state.history.undoRev !== rev) return void toast(STEP_BY_STEP)
+    if (nextRev(store, way) !== rev) return void toast(way === 'undo' ? STEP_BY_STEP : NOT_REDONE)
     const baseRev = store.state.rev
-    const outcome = await store.noteSending(api.undo(baseRev, { step: rev }).catch(failed))
+    const outcome = await store.noteSending(api[way](baseRev, { step: rev }).catch(failed))
     if (!operation.current()) return
     if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES)
-      return void undone(operation, outcome)
+      return void (await (way === 'undo' ? undone : redone)(operation, outcome))
     if (!(await store.received(operation.documentId, outcome.rev))) return
   }
 }
 
-/**
- * Does again the step an undo took back, while `isNext` says that it is still the one a redo takes. The kernel's redo
- * names no step, so it is sent for the very revision that was looked at: with anything written since it is refused, and
- * the page looks again once it has that.
- */
-async function redoStep(store: Store, isNext: () => boolean): Promise<void> {
-  if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
-  const operation = store.operation()
-  for (let tries = 1; operation.current(); tries++) {
-    if (!isNext()) return void toast('之后又改过项目，未重做')
-    const baseRev = store.state.rev
-    const outcome = await store.noteSending(api.redo(baseRev).catch(failed))
-    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES)
-      return redone(operation, outcome)
-    if (!(await store.received(operation.documentId, outcome.rev))) return
-  }
-}
+/** Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back. */
+export const undoStep = (store: Store, rev: number): Promise<void> => takeStep(store, 'undo', rev)
 
 /**
  * The results each page has on their way out, by picture, file and run, until its copy no longer shows them: a removal
@@ -373,7 +360,7 @@ const removing = new WeakMap<Store, Set<string>>()
 /**
  * Removes the chosen results of picture `id` as one undo step, and says with 撤销 what `said` makes of
  * the results it sent, which leave out those already on their way out, as 撤销 brings back only the ones sent. 撤销 takes
- * the step back while it is still the person's newest (`undoNotice`).
+ * the step back while it is still the person's newest (`stepNotice`).
  */
 async function removeResults(store: Store, id: string, p: ImageParams, results: Result[], said: (sent: Result[]) => string): Promise<void> {
   const pending = removing.get(store) ?? new Set<string>()
@@ -394,13 +381,13 @@ async function removeResults(store: Store, id: string, p: ImageParams, results: 
     return
   }
   void store.caughtUp().then(gone)
-  undoNotice(store, said(sent), outcome.rev)
+  stepNotice(store, said(sent), outcome.rev)
 }
 
 /**
  * Deletes the cards `ids` as one undo step, and says so with 撤销, as a key or a menu leaves nothing in sight where
  * they were: 「已删除「name」」 for one card, 「已删除 N 张」 for more. 撤销 takes the step back while it is still the
- * person's newest (`undoNotice`). Those gone already are left out, for which all would be refused. The notice also says
+ * person's newest (`stepNotice`). Those gone already are left out, for which all would be refused. The notice also says
  * which of them were `edited`: `unsure` where there may be more, `mine` where nobody but this person did that.
  */
 export async function removeCards(store: Store, ids: string[], edited?: { ids: string[]; unsure: boolean; mine: boolean }): Promise<void> {
@@ -420,7 +407,7 @@ export async function removeCards(store: Store, ids: string[], edited?: { ids: s
         ? `，含${edited?.mine ? '你' : ''}之后的修改`
         : `，含${edited?.mine ? '你' : '之后'}改过的${edited?.unsure ? '卡片' : ` ${howMany(changed)}`}`
   const name = nodes.length === 1 ? (nodes[0]!.params as { name?: unknown }).name : undefined
-  undoNotice(store, `${typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`}${also}`, outcome.rev)
+  stepNotice(store, `${typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`}${also}`, outcome.rev)
 }
 
 /**
@@ -648,27 +635,20 @@ async function showTidied(store: Store, target: TidyTarget, moves: readonly Move
 
 /**
  * Goes to the page that shows what an undo or a redo changed, which brought the document to `rev`, with its episode and
- * cut open, unless the person sees some of it where they are. `told` tells them then, with the action that takes it back;
- * left out where a toast has told of it already. Who has moved on meanwhile, or is in a place such as 设置, is told and left there.
+ * cut open, unless the person sees some of it where they are. `tell` tells them then, left out where a toast has told of
+ * it already. Who has moved on meanwhile, or is in a place such as 设置, is told and left there.
  */
-async function showChanged(
-  operation: Operation,
-  { nodes, label }: Undone,
-  rev: number,
-  told?: { said: string; back: '撤销' | '重做' },
-): Promise<void> {
+async function showChanged(operation: Operation, nodes: readonly string[], rev: number, tell?: () => void): Promise<void> {
   const { store, here, documentId, doc: before } = operation
+  const isCovered = () => store.state.home || store.state.place.place !== 'canvas'
   // The canvas draws every card and line, so nothing has to arrive first to tell that they show.
-  if (store.state.workspace === 'canvas' && !(nodes.length && nodes.every(filmPlace))) return
+  if (!isCovered() && store.state.workspace === 'canvas' && !(nodes.length && nodes.every(filmPlace))) return
   if (!(await store.received(documentId, rev))) return
   const { state } = store
   const { spots, seen } = changedAt(state, before, nodes)
-  if (seen) return
+  if (seen && !isCovered()) return
   const { pages, episode, cut } = spots.find((s) => s.pages.includes(state.workspace)) ?? spots[0]!
-  // Read before the page turns: what lands after this may be another step.
-  const { undoRev, redo: next } = state.history
-  const isLatest = state.rev === rev
-  if (here() && !state.home && state.place.place === 'canvas') {
+  if (here() && !isCovered()) {
     if (episode !== undefined)
       store.set({ opened: { episode, cuts: { ...state.opened.cuts, ...(cut !== undefined && { [episode]: cut }) } } })
     if (!pages.includes(state.workspace)) {
@@ -676,24 +656,17 @@ async function showChanged(
       goTo(store, { workspace: pages[0], sight: pages[0] === 'canvas' ? cards.map(({ id }) => id) : [] })
     }
   }
-  if (!told) return
-  const { said, back } = told
-  // A redo, and an undo of an agent's task, is a step of the person's own, which their undo takes back.
-  if (undoRev === rev) return undoNotice(store, said, rev, back)
-  if (!isLatest || next !== label) return void toast(said)
-  const { cuts } = store
-  // A connection lost in between can hide a step and its undo, after which another of the same name may be next.
-  const isNext = () => store.cuts === cuts && store.state.history.undoRev === undoRev && store.state.history.redo === next
-  stepNotice(store, said, isNext, { label: back, run: () => void redoStep(store, isNext) })
+  tell?.()
 }
 
 /**
  * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen. `what` is
  * what was undone where that is not all of the step. An undo of 撤销 of an agent's task says that it brought that back.
  * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
- * undid a step.
+ * undid a step. `back` is the way that brings it back: an undo of an agent's task is a step of the person's own, which
+ * their undo takes back.
  */
-async function undone(operation: Operation, outcome: UndoOutcome | void, what?: string): Promise<boolean> {
+async function undone(operation: Operation, outcome: UndoOutcome | void, what?: string, back: Way = 'redo'): Promise<boolean> {
   if (!outcome || !operation.current()) return false
   const { store } = operation
   if (outcome.ok) {
@@ -717,7 +690,8 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
       if (pictures.length) toast(said, UNDO_MS, { label: '删除', run: drop })
       else toast(said)
     }
-    await showChanged(operation, result, outcome.rev, result.restored || kept.length ? undefined : { said: took, back: '重做' })
+    const tell = () => stepNotice(store, took, result.rev, '重做', back)
+    await showChanged(operation, result.nodes, outcome.rev, result.restored || kept.length ? undefined : tell)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
 }
@@ -832,7 +806,7 @@ export async function undoTask(
   const keptAll = edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
   if (edited?.choice === 'keep' && !all && (outcome?.ok || keptAll))
     store.set({ keptCards: new Map(store.state.keptCards).set(task, [...(store.state.keptCards.get(task) ?? []), ...cards]) })
-  if (!keptAll) await undone(operation, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined)
+  if (!keptAll) await undone(operation, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined, 'undo')
   return undefined
 }
 
@@ -843,10 +817,10 @@ export async function redo(store: Store): Promise<void> {
 }
 
 /** Shows what a redo changed, or tells why it did not happen. */
-async function redone(operation: Operation, outcome: Outcome | void): Promise<void> {
+async function redone(operation: Operation, outcome: UndoOutcome | void): Promise<void> {
   if (!outcome || !operation.current()) return
   if (outcome.ok) {
     const result = outcome.result as Undone
-    await showChanged(operation, result, outcome.rev, { said: `已重做「${result.label}」`, back: '撤销' })
+    await showChanged(operation, result.nodes, outcome.rev, () => stepNotice(operation.store, `已重做「${result.label}」`, result.rev))
   } else if (outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }

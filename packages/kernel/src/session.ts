@@ -390,8 +390,8 @@ export class Session {
     return this.#edits.execute(request, principal)
   }
 
-  redo(actor: Actor, baseRev?: number, account?: string, grant?: string): Outcome {
-    return this.#edits.redo(actor, baseRev, account, grant)
+  redo(actor: Actor, baseRev?: number, account?: string, grant?: string, step?: number): Outcome {
+    return this.#edits.redo(actor, baseRev, account, grant, step)
   }
 
   fillRefs(info: Offering, models: ModelEntry[]): void {
