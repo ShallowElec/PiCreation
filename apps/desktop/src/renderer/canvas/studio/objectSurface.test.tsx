@@ -112,7 +112,9 @@ it('paints with a preview without adding its model and restores the old map inde
   expect(read().media).toEqual([animated, model, picture('a'), fabric, dance])
   expect(read().spec.objects[1]).toMatchObject({ material: { texture: 3 }, rig: { motion: 4 } })
   await page.type('材质染色', '#fca302')
+  await page.click('自定义粗糙度')
   await commit('粗糙度数值', 24)
+  await page.click('自定义金属度')
   await commit('金属度数值', 88)
   await commit('凹凸强度数值', 147)
   await pick('更换贴图', 'fabric')
@@ -124,6 +126,21 @@ it('paints with a preview without adding its model and restores the old map inde
   await pick('选择贴图', 'model')
   await page.click('重置材质')
   expect(read()).toEqual(pair())
+})
+
+it.each(['更换贴图', '移除贴图', '恢复原金属度', '重置材质'])('leaves legacy whole-surface replacement on %s', async (action) => {
+  const spec = newScene()
+  spec.objects[0]!.material = { color: '#FFFFFF', relief: 0, texture: 1, replaceSurface: true, metalness: 0, roughness: 0.6 }
+  const { page, pick, read } = open({ spec, media: [model, fabric] })
+  expect(page.valueOf('金属度数值')).toBe('0%')
+  if (action === '更换贴图') await pick(action, 'model')
+  else await page.click(action)
+  const scene = read()
+  const material = scene.spec.objects[0]!.material
+  expect(material.replaceSurface).toBeUndefined()
+  expect(material.roughness).toBe(action === '重置材质' ? undefined : 0.6)
+  expect(material.metalness).toBe(action === '重置材质' || action === '恢复原金属度' ? undefined : 0)
+  expect(sceneProblem(scene.spec, scene.media)).toBeNull()
 })
 
 it('uses actual fitted dimensions for manual corrections and follows joint selection in both directions', async () => {

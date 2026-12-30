@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
 import { readFilm } from './shared/film'
 import { freshness, IMAGE, NOTHING_OFFERED, PROMPT, readImage, runBlocker, runRecipe, stepChain, type Recipe } from './shared/image'
+import { newScene } from './shared/scene3d'
 import { studioDefault, studioTitle, type Studio, type StudioMedia } from './shared/studio'
 import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
 import { boardClips, emptyCut } from './shared/timeline'
@@ -175,13 +176,80 @@ it('retains ordinary audio and recordings on rollback, but never lets an old app
   ).toThrow('配音数据')
 })
 
+const placed = { name: '船', position: [1, 0, 0], rotation: [5, 20, 0], scale: 0.8 }
+const paint = { color: '#AABBCC', roughness: 0, metalness: 0.7, relief: 0.2 }
+
+describe('3D scenes in format 13', () => {
+  const image = { kind: 'image' as const, ...picture(1) }
+  const model = { ...image, asset: asset(2), mesh: asset(3, 'glb') }
+  const second = { ...image, asset: asset(4), mesh: asset(5, 'glb') }
+  const render = { ...image, asset: asset(6), mesh: asset(7, 'glb'), liked: true }
+  const scene = (objects: object[]) => ({
+    ...recipe,
+    creation: { studio: { spec: { ...newScene(), objects }, media: [model, second, image] } },
+  })
+  const fileOf = (current: object, results: object[]) => {
+    const params = { name: '船', size: 256, current: 0, recipe: current, results }
+    return { ...plain, document: { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } }
+  }
+  const withHistory = (current: object) => fileOf(current, [{ ...render, made: { recipe: current, inputs: [], at: 3 } }])
+
+  it.each([11, 12])('preserves the look of format %i, marking only the texture that replaced the entire surface', (version) => {
+    const withTexture = (extra: object) =>
+      scene([
+        { ...placed, material: paint },
+        { ...placed, material: { ...paint, texture: 2, ...extra } },
+      ])
+    const old = { ...withHistory(withTexture({})), version }
+    const current = migrate(old)
+    expect(current).toEqual(withHistory(withTexture({ replaceSurface: true })))
+    expect(pictureOf(current)?.recipe).toEqual(withTexture({ replaceSurface: true }))
+    expect(downgrade(current, version)).toEqual({ file: old, lost: [] })
+  })
+
+  it('keeps every model, manual transform and explicit channel on live and historical scenes when going back to 12', () => {
+    const { metalness: _metalness, ...first } = paint
+    const { roughness: _roughness, ...other } = paint
+    const current = scene([
+      { ...placed, autoLevel: true, material: first },
+      { ...placed, autoLevel: false, material: { ...other, texture: 2 } },
+    ])
+    const old = scene([
+      { ...placed, material: { ...first, metalness: 0 } },
+      { ...placed, material: { ...other, texture: 2, roughness: 0.6 } },
+    ])
+    const down = downgrade(withHistory(current), 12)
+    expect(down.file).toEqual({ ...withHistory(old), version: 12 })
+    expect(down.lost).toEqual([
+      expect.stringMatching(/^2 .*自动调平/),
+      expect.stringMatching(/^2 .*金属度/),
+      expect.stringMatching(/^2 .*粗糙度/),
+      expect.stringMatching(/^2 .*换贴图/),
+    ])
+    expect(pictureOf(migrate(down.file))?.results[0]?.mesh).toBe(render.mesh)
+  })
+
+  it.each(['trellis2', 'pixal3d'] as const)('keeps %s models but offers no way to rerun them as TripoSR in 12', (engine) => {
+    const old = { ...recipe, creation: { studio: studioDefault('model3d', image) } }
+    const current = { ...recipe, model: `studio:${engine}`, creation: { studio: studioDefault('model3d', image, engine) } }
+    const earlier = { ...model, made: { recipe: old, inputs: [], at: 1 } }
+    const results = [{ ...render, made: { recipe: current, inputs: [], at: 2 } }, earlier, second]
+    const down = downgrade(fileOf(current, results), 12)
+    expect(down.lost).toEqual([expect.stringMatching(/1024.*旧版无法重跑/), expect.stringMatching(/1024.*保留预览和模型/)])
+    expect(pictureOf(migrate(down.file))).toMatchObject({ recipe: null, results: [render, earlier, second] })
+    expect(pictureOf(down.file)?.results[0]?.made).toBeUndefined()
+    expect(pictureOf(downgrade(fileOf(old, results), 12).file)?.recipe).toEqual(old)
+  })
+})
+
 it('keeps 3D previews and compatible attachments in format 10 but removes models and every way of rerunning their recipes', () => {
   const image = { kind: 'image' as const, ...picture(1) }
   const modelRecipe = { ...recipe, creation: { studio: studioDefault('model3d', image) } }
   const preview = { ...image, asset: asset(2) }
   const model = { ...preview, mesh: asset(3, 'glb') }
   const studio = studioDefault('scene3d', model)
-  const sceneRecipe = { ...recipe, output: 'video', creation: { studio: { ...studio, spec: { ...studio.spec, output: 'video' } } } }
+  const spec = { ...studio.spec, objects: [{ ...placed, material: paint }], output: 'video' }
+  const sceneRecipe = { ...recipe, output: 'video', creation: { studio: { ...studio, spec } } }
   const video = {
     kind: 'video',
     asset: asset(4, 'webm'),

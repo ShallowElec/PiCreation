@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KeptRuns, lacks } from './keptRuns'
 import { defaultRecipe } from './shared/image'
+import { newScene } from './shared/scene3d'
 import { studioDefault } from './shared/studio'
 
 /** Which writes, and which renames from one path to another, fail as on a full disk, or as the app is killed before them. */
@@ -232,6 +233,41 @@ describe('KeptRuns.open', () => {
     expect(lacks(doc, { ...finished, results: [{ ...result, mesh: model.mesh }] })).toBe(true)
   })
 
+  it('distinguishes a legacy full-surface swap from a new texture with the same overrides across restarts', async () => {
+    const file = join(dir, 'runs.json')
+    const image = { kind: 'image' as const, asset: `${'a'.repeat(64)}.png`, width: 768, height: 768 }
+    const media = [{ ...image, mesh: `${'b'.repeat(64)}.glb` }, image]
+    const scene = newScene()
+    const { autoLevel: _auto, ...object } = scene.objects[0]!
+    const material = { ...object.material, roughness: 0.5, metalness: 0, texture: 1 }
+    const swap = (legacy: boolean) => {
+      const objects = [{ ...object, material: legacy ? { ...material, replaceSurface: true as const } : material }]
+      return { ...recipe, creation: { studio: { spec: { ...scene, objects }, media } } }
+    }
+    const queued = (node: string, source: typeof recipe) => ({
+      job: { ...job, node, recipe: source },
+      results: [{ ...image, made: { recipe: source, inputs: [], at: 3 } }],
+      index: 1,
+    })
+    const modern = swap(false)
+    const old = queued('a', modern)
+    const finished = { node: 'b', results: old.results, shown: 1 }
+    const failed = { node: 'c', kind: 'generate', message: '中断', from: { recipe: { ...modern, count: 0 }, inputs: [] } }
+    await writeFile(file, JSON.stringify([old, { finished }, { failed }]))
+    const open = () => KeptRuns.open(file, (error) => expect.fail(String(error)))
+    const recovered = await open()
+    const legacy = queued('a', swap(true))
+    const fresh = queued('new', modern)
+    await recovered.set(fresh)
+    for (let i = 0; i < 2; i++) {
+      const kept = await open()
+      expect(kept.list()).toEqual([legacy, fresh])
+      expect(kept.finished()).toEqual([{ ...finished, results: legacy.results }])
+      expect(kept.failures()[0]?.from).toEqual({ recipe: { ...swap(true), count: 0 }, inputs: [] })
+      await kept.save()
+    }
+  })
+
   it('quarantines 3D platform orders without losing unrelated paid requests or the original journal', async () => {
     const file = join(dir, 'runs.json')
     const valid = { ...paid, status: 'sent', state: run.state }
@@ -240,6 +276,7 @@ describe('KeptRuns.open', () => {
     const scene = { ...job, recipe: { ...recipe, creation: { studio } } }
     const invalid = [
       { request: { meshes: [model.mesh] } },
+      { request: { meshPlacements: [null] } },
       { request: { creation: { studio: studio.spec } } },
       { of: { ...paid.of, job: scene } },
       { made: { outputs: [], mesh: model.mesh } },

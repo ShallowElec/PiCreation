@@ -15,6 +15,7 @@ import { Project } from './project'
 import { MOVING_NOW, Projects } from './projects'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE, NOTHING_OFFERED } from './shared/image'
+import { newScene, type SceneObject } from './shared/scene3d'
 import { studioDefault } from './shared/studio'
 import { emptyCut } from './shared/timeline'
 import { Workspace } from './workspace'
@@ -237,6 +238,7 @@ it('taking back the first project ever opened leaves none as the last', async ()
 it.each([
   ['other JSON', { hello: 1 }],
   ['a list', []],
+  ['a damaged format 12 node table', { version: 12, name: 'A', document: { nodes: [], edges: {} } }],
   ['a document with a card that is none', { version: FORMAT, name: 'A', document: { nodes: { a: 1 }, edges: {} } }],
 ])('lists a project whose file holds %s as damaged, as opening it says', async (_, json) => {
   const dir = await project(join(folder, 'A'))
@@ -735,7 +737,7 @@ it('empties trash older than 30 days', async () => {
   expect(await readdir(join(folder, '.trash'))).toEqual([batch])
 })
 
-it.each([9, 10])('blocks rollback to %i until new jobs and unwritten results are safe, without blocking earlier jobs', async (to) => {
+it.each([9, 10, 12])('blocks rollback to %i until new jobs and unwritten results are safe, without blocking earlier jobs', async (to) => {
   const one = await project(join(folder, 'One'), '甲', [picture(1, 100)])
   const two = await project(join(folder, 'Two'), '乙', [picture(2, 100)])
   const file = KeptRuns.fileOf(root, two)
@@ -745,7 +747,8 @@ it.each([9, 10])('blocks rollback to %i until new jobs and unwritten results are
   })
   const base = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, NOTHING_OFFERED)
   const media = { kind: 'image' as const, width: 64, height: 64, asset: asset(2) }
-  const recipe = { ...base, creation: { studio: studioDefault(to === 10 ? 'model3d' : 'ink', media) } }
+  const studio = to === 12 ? studioDefault('model3d', media, 'trellis2') : studioDefault(to === 10 ? 'model3d' : 'ink', media)
+  const recipe = { ...base, creation: { studio } }
   await kept.set({ job: { node: 'p2', recipe, inputs: [] }, results: [], index: 0 })
   const queued = await readFile(file, 'utf8')
   await expect(library.downgrade(to, true, root)).rejects.toThrow('完成或取消待处理的任务')
@@ -756,7 +759,7 @@ it.each([9, 10])('blocks rollback to %i until new jobs and unwritten results are
   await expect(library.downgrade(to, false, root)).rejects.toThrow('恢复生成结果')
   for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT })
   await kept.written(finished)
-  const previous = { ...base, creation: { studio: studioDefault(to === 10 ? 'ink' : 'ocr', media) } }
+  const previous = { ...base, creation: { studio: studioDefault(to === 12 ? 'model3d' : to === 10 ? 'ink' : 'ocr', media) } }
   const job = { node: 'p2', recipe: previous, inputs: [] }
   await kept.set({ job, results: [result], index: 1 })
   await expect(library.downgrade(to, true, root)).rejects.toThrow('恢复生成结果')
@@ -765,6 +768,32 @@ it.each([9, 10])('blocks rollback to %i until new jobs and unwritten results are
   await library.downgrade(to, false, root)
   expect(await readFile(file, 'utf8')).toBe(compatible)
   for (const dir of [one, two]) expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: to })
+})
+
+it('allows legacy scene jobs in 12 but protects new placement and surface choices even after restoring an older file', async () => {
+  const dir = await project(join(folder, 'Scene'), '船', [picture(1, 100)])
+  const image = { kind: 'image' as const, asset: asset(1), width: 768, height: 768 }
+  const model = { ...image, mesh: `${'b'.repeat(64)}.glb` }
+  const scene = newScene()
+  const { autoLevel: _auto, ...item } = scene.objects[0]!
+  const swap = { ...item, material: { ...item.material, roughness: 0, metalness: 0.5, texture: 1 } }
+  const queued = (object: SceneObject) => {
+    const media = object.material.texture === undefined ? [model] : [model, image]
+    const studio = { media, spec: { ...scene, objects: [object] } }
+    return { job: { node: 'p1', recipe: { ...recipe, creation: { studio } }, inputs: [] }, results: [], index: 0 }
+  }
+  const file = await journal(dir, [queued(swap)])
+  const kept = await KeptRuns.open(file, (error) => expect.fail(String(error)))
+  await kept.save()
+  await library.downgrade(12, false, root)
+  expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')).version).toBe(12)
+  const fixed = { ...swap, material: { ...swap.material, replaceSurface: true as const } }
+  for (const current of [swap, { ...fixed, autoLevel: false }, { ...item, material: { color: '#ffffff', relief: 0, metalness: 0 } }]) {
+    await kept.set(queued(current))
+    const before = await readFile(file, 'utf8')
+    await expect(library.downgrade(12, true, root)).rejects.toThrow('完成或取消待处理的任务')
+    expect(await readFile(file, 'utf8')).toBe(before)
+  }
 })
 
 it.each(['queued', 'damaged'])('protects a %s scene journal when the project file alone was restored to format 10', async (state) => {
@@ -882,7 +911,7 @@ it('backs up the original experimental number before opening a cut and preserves
   await Project.open(dir, '海边', '1.2.3')
   expect(await readFile(join(dir, 'project.v10.json'), 'utf8')).toBe(JSON.stringify(before))
   const current = await readFile(file, 'utf8')
-  expect(JSON.parse(current)).toEqual({ ...before, version: 12, app: '1.2.3' })
+  expect(JSON.parse(current)).toEqual({ ...before, version: FORMAT, app: '1.2.3' })
   const reopened = await Project.open(dir, '海边', '2.0.0')
   expect(readFilm(reopened.document.nodes).film.episodes[0]?.cuts[0]).toMatchObject({ direction, memory: params.memory })
   expect(await readFile(file, 'utf8')).toBe(current)

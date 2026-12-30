@@ -41,14 +41,26 @@ const item = z.strictObject({
   position,
   rotation: vector(360),
   scale: z.number().min(0.01).max(10),
-  material: z.strictObject({ color, metalness: unit, roughness: unit, relief: z.number().min(0).max(2), texture: source.optional() }),
+  autoLevel: z.boolean().optional(),
+  material: z
+    .strictObject({
+      color,
+      // A missing channel retains its original factor and map. Zero is an explicit override.
+      metalness: unit.optional(),
+      roughness: unit.optional(),
+      relief: z.number().min(0).max(2),
+      texture: source.optional(),
+      // Older texture edits replaced the entire surface, not just its base colour.
+      replaceSurface: z.literal(true).optional(),
+    })
+    .refine((m) => !m.replaceSurface || (m.texture !== undefined && m.metalness !== undefined && m.roughness !== undefined)),
   rig: rig.optional(),
 })
 const side = z.int().min(128).max(1920).multipleOf(2)
 
 export const model3dSchema = z.strictObject({
   kind: z.literal('model3d'),
-  resolution: z.literal([96, 128, 192, 256]),
+  resolution: z.literal([96, 128, 192, 256, 1024]),
   texture: z.literal([0, 512, 1024, 2048]),
   fill: z.number().min(0.5).max(1),
   background: z.enum(['remove', 'alpha', 'keep']),

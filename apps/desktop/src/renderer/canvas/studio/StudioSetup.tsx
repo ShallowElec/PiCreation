@@ -13,6 +13,8 @@ import { holds, useStore, type Store } from '../../store'
 import type { Choice } from './actions'
 import './StudioSetup.css'
 
+const reconstructionSetup = '请使用托管的 ComfyUI 或你已明确信任的本机 ComfyUI（仅限回环地址），并手动安装对应模型权重。'
+
 /** Some engines have no downloadable offer: the model owner must obtain the files and accept the licence. */
 const guides: [StudioKind[], string][] = [
   [['ocr'], 'PP-OCRv6 · CPU。在「获取模型」下载检测与识别模型。'],
@@ -113,6 +115,7 @@ export function StudioInstall({ choice, store, online }: { choice: Choice; store
     return (
       <>
         {licence && <ModelLicence licence={licence} />}
+        {owner && choice.blocked && choice.tool.reconstruction && <p>{reconstructionSetup}</p>}
         {!owner && choice.blocked && <p>请联系所有者安装本地模型。</p>}
       </>
     )

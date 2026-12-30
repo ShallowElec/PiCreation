@@ -62,6 +62,34 @@ class Materials(unittest.TestCase):
         with Image.open(BytesIO(self.data[start:start + view['byteLength']])) as pixels:
             return np.asarray(pixels.convert('RGB'))
 
+    def coords(self, texture):
+        channel = texture.get('texCoord', 0)
+        uv = self.doc['accessors'][self.attributes[f'TEXCOORD_{channel}']]
+        view = self.doc['bufferViews'][uv['bufferView']]
+        offset = view.get('byteOffset', 0) + uv.get('byteOffset', 0)
+        coords = np.ndarray((3, 2), '<f4', self.data, offset, (view.get('byteStride', 8), 4))
+        return sorted(map(tuple, coords))
+
+    def test_replacing_baked_vertex_paint_keeps_the_atlas_separate_across_glb_round_trips(self):
+        apply(self.root, SURFACE, {})
+        normal = self.export()['normalTexture']
+        atlas = self.coords(normal)
+        pixels = self.pixels(normal)
+        image = self.folder / 'albedo.png'
+        for color in ['red', 'blue']:
+            replacement = Image.new('RGB', (4, 4), color)
+            replacement.save(image)
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            bpy.ops.import_scene.gltf(filepath=str(self.path))
+            apply(bpy.data.objects['Assembly'], dict(color='#FFFFFF', texture=0, relief=0), {'media': [str(image)]})
+            material = self.export()
+            normal = material['normalTexture']
+            self.assertEqual(self.coords(normal), atlas)
+            np.testing.assert_array_equal(self.pixels(normal), pixels)
+            texture = material['pbrMetallicRoughness']['baseColorTexture']
+            self.assertEqual(self.coords(texture), [(0, 0), (0, 1), (1, 1)])
+            np.testing.assert_array_equal(self.pixels(texture), np.asarray(replacement))
+
     def test_vertex_paint_survives_tint_and_drives_an_embedded_normal_map(self):
         apply(self.root, SURFACE, {})
         material = self.export()
@@ -80,6 +108,32 @@ class Materials(unittest.TestCase):
         self.assertGreater(green, 145)
         self.assertGreater(blue, 128)
 
+    def test_overrides_only_the_requested_channel_of_a_packed_glb_surface(self):
+        image = self.folder / 'channels.png'
+        Image.new('RGB', (4, 4), (64, 128, 192)).save(image)
+        apply(self.root, dict(SURFACE, texture=0), {'media': [str(image)]})
+        material = self.export()
+        # Reuse the embedded pixels as a glTF occlusion/roughness/metallic texture.
+        pbr = material['pbrMetallicRoughness']
+        pbr['metallicRoughnessTexture'] = material['occlusionTexture'] = pbr.pop('baseColorTexture')
+        header = json.dumps(self.doc).encode()
+        header += b' ' * (-len(header) % 4)
+        source = self.folder / 'source.glb'
+        source.write_bytes(struct.pack('<4sIII4s', b'glTF', 2, 28 + len(header) + len(self.data), len(header), b'JSON')
+                           + header + struct.pack('<I4s', len(self.data), b'BIN\0') + self.data)
+        for edits, green, blue in [({}, 128, 192), ({'metalness': 0}, 128, 255), ({'roughness': 0.2, 'texture': 0}, 255, 192)]:
+            with self.subTest(edits=edits):
+                bpy.ops.wm.read_factory_settings(use_empty=True)
+                bpy.ops.import_scene.gltf(filepath=str(source))
+                apply(bpy.data.objects['Assembly'], dict(color='#FFFFFF', relief=0, **edits), {'media': [str(image)]})
+                result = self.export()
+                self.assertAlmostEqual(result['normalTexture']['scale'], 1.5)
+                self.assertEqual(self.pixels(result['occlusionTexture'])[0, 0, 0], 64)
+                pbr = result['pbrMetallicRoughness']
+                self.assertAlmostEqual(pbr['roughnessFactor'], edits.get('roughness', 0.35))
+                self.assertAlmostEqual(pbr['metallicFactor'], edits.get('metalness', 0.75))
+                np.testing.assert_array_equal(self.pixels(pbr['metallicRoughnessTexture'])[0, 0, 1:], [green, blue])
+
     def test_replacement_projects_real_uv_without_repainting_other_instances_or_losing_weights(self):
         other = bpy.data.objects.new('Other instance', self.panel.data)
         preview, replacement = self.folder / 'preview.png', self.folder / 'private-name.png'
@@ -94,12 +148,8 @@ class Materials(unittest.TestCase):
         material = self.export()
         self.assertNotIn('private-name', json.dumps(self.doc))
         self.assertNotIn('COLOR_0', self.attributes)
-        uv = self.doc['accessors'][self.attributes['TEXCOORD_0']]
-        view = self.doc['bufferViews'][uv['bufferView']]
-        offset = view.get('byteOffset', 0) + uv.get('byteOffset', 0)
-        coords = np.ndarray((3, 2), '<f4', self.data, offset, (view.get('byteStride', 8), 4))
-        self.assertEqual(sorted(map(tuple, coords)), [(0, 0), (0, 1), (1, 1)])
         texture = material['pbrMetallicRoughness']['baseColorTexture']
+        self.assertEqual(self.coords(texture), [(0, 0), (0, 1), (1, 1)])
         np.testing.assert_array_equal(self.pixels(texture)[:, :, 0], ramp)
         normal = self.pixels(material['normalTexture'])
         self.assertLess(normal[1, 1, 0], 80)
