@@ -220,12 +220,22 @@ export const CREATION_STATUS: Record<CreationSnapshot['state'], { word: string; 
   delivered: { word: '成片已交付', tone: 'ok' },
 }
 
+export const deliveryOf = (progress: CreationSnapshot | undefined) =>
+  progress?.steps.find(({ done, delivery }) => delivery && progress.state === (done ? 'delivered' : 'partial'))?.delivery
+
+const REVIEW = { word: '已导出，待复核', tone: 'warn' } as const
+
+/** A historical snapshot records what existed then. The live plan also checks the file against the open project. */
+export function creationStatus(progress: CreationSnapshot, available = !!deliveryOf(progress)) {
+  return progress.state === 'partial' && available ? REVIEW : CREATION_STATUS[progress.state]
+}
+
 /** How `entry` ended in a word, for what did not simply come to be done. */
 export function outcomeOf(entry: ActivityView): { word: string; tone: Tone } | undefined {
   const { kind, outcome, reason, outside } = entry
   if (kind === 'end' && outcome === 'done' && entry.creation) {
     if (entry.creation.checksOnly) return { word: '检查已结束', tone: 'neutral' }
-    if (entry.creation.state !== 'running') return CREATION_STATUS[entry.creation.state]
+    if (entry.creation.state !== 'running') return creationStatus(entry.creation)
   }
   const word = requestWord(entry)
   if (word === '询问已取消' || word === '已有相同申请') return { word, tone: 'neutral' }

@@ -39,6 +39,7 @@ import {
 } from './creationTask'
 import type { TurnLimits } from './computeTarget'
 import type { CreationSnapshot } from './shared/creation'
+import { readFilm } from './shared/film'
 import type { FilmIssue } from './shared/filmExport'
 import type { Offering } from './shared/image'
 import type { Views } from './views'
@@ -69,7 +70,7 @@ import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
 import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolDef, ToolRegistry, ToolResult } from './tools/registry'
-import { taskResult, type Inspection } from './taskResult'
+import { exportCheck, taskResult, type Inspection } from './taskResult'
 import { withoutPaths } from './withoutPaths'
 
 type Interaction = Parameters<AgentModels['login']>[2]
@@ -771,8 +772,20 @@ export class AgentService {
     const session = this.#current(input.documentId, caller)
     if (caller.client && this.#o.present?.(caller.client, accountOf(caller.principal), caller.principal?.id) === false)
       throw new KernelError('unavailable', '验片页面已断开，请重新确认')
-    await this.#intents.decide(session, caller, input)
-    this.#films.get(session)?.get(accountOf(caller.principal))?.reviewChanged()
+    const account = accountOf(caller.principal)
+    await this.#intents.decide(session, caller, input, async () => {
+      const task = this.#latest(session, account)
+      if (!task) return false
+      const accepted = await this.#intents.keys(session, account)
+      const { delivery } = await task.assess(session, () => this.#o.catalog?.(account), true, accepted)
+      return (
+        task === this.#latest(session, account) &&
+        delivery?.episodeId === input.episodeId &&
+        delivery.exportId === input.exportId &&
+        !!delivery.reviewPoints?.some((point) => point.intentKey === input.key)
+      )
+    })
+    this.#films.get(session)?.get(account)?.reviewChanged()
     this.#changed()
   }
 
@@ -1506,7 +1519,8 @@ export class AgentService {
     if (ended.outcome === 'done') Object.assign(ended, await running.pictures.reply(session, turn, ended.reply))
     if (task && ended.outcome !== 'done') {
       task.interrupted = ended.outcome === 'aborted'
-      task.failure = ended.message
+      // Re-evaluate file findings on every decision. A stale warning must not mask a broken or replaced file.
+      if (!(ended.outcome === 'unverified' && ended.evidence)) task.failure = ended.message
     }
     const creation =
       task && !session.closed ? await this.#snapshot(session, account, task, await this.#intents.keys(session, account), true) : undefined
@@ -1583,12 +1597,36 @@ export class AgentService {
       }
     }
     const answer = { text: summary.text, tools }
-    const result = taskResult(
-      answer,
-      session.bus.turnChanges(turn).length > 0,
-      inspections,
-      inspections && (await this.#intents.keys(session, running.account)),
-    )
+    const accepted = inspections && (await this.#intents.keys(session, running.account))
+    const review = running.task?.brief.goal.review
+    if (inspections && review && running.task) {
+      const { delivery } = await running.task.assess(session, () => this.#o.catalog?.(running.account), true, accepted)
+      if (delivery?.reviewPoints?.length) {
+        // A queued export with its own warning can finish before the cut is checked. Keep both sets of
+        // evidence on the same file so resolving one never clears the other. Don't credit a past export.
+        let file: Inspection | undefined
+        if (session.activity?.get(delivery.exportId)?.turn === turn) {
+          const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === delivery.episodeId)
+          const record = episode?.exports.find((r) => r.id === delivery.exportId && r.video.asset === delivery.asset)
+          if (record) {
+            file = exportCheck(delivery.episodeId, record)
+            file.reviewPoints = delivery.reviewPoints
+            file.reviewBlocker = delivery.reviewBlocker
+            inspections.set(file.scope, file)
+          }
+        }
+        for (const [scope, entry] of inspections) {
+          if (entry.program?.stamp !== review.stamp || !entry.program.points?.length) continue
+          if (file) inspections.delete(scope)
+          else {
+            entry.reviewPoints = delivery.reviewPoints
+            entry.reviewBlocker = delivery.reviewBlocker
+            delete entry.issue
+          }
+        }
+      }
+    }
+    const result = taskResult(answer, session.bus.turnChanges(turn).length > 0, inspections, accepted)
     if (
       running.checksOnly &&
       !running.task &&
@@ -1597,8 +1635,12 @@ export class AgentService {
       tools.every((tool) => (tool.name === 'inspect_cut_frames' ? tool.isError : !tool.isError))
     )
       return { outcome: 'aborted', reply: '已取消查看素材画面。' }
-    if (inspections && [...inspections.values()].some((check) => check.findings?.some((finding) => finding.key)))
-      return { ...result, evidence: { summary: answer, checks: inspections } }
+    if (inspections) {
+      for (const check of inspections.values()) {
+        if (check.reviewPoints?.some((p) => p.intentKey) || check.findings?.some((f) => f.key))
+          return { ...result, evidence: { summary: answer, checks: inspections } }
+      }
+    }
     // A completed render recorded by the main workbench is evidence even without a separate audit_cut report.
     if (running.delivered && !inspections && result.outcome === 'unverified' && !summary.text.trimStart().startsWith('[unverified]'))
       return { outcome: 'done', reply: result.reply }

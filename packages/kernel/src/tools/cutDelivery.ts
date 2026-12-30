@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { accountOf, requireScope } from '../auth'
+import { assessFilm } from '../filmAcceptance'
 import type { KernelParts } from '../parts'
 import type { ProcessSupervisor } from '../processes'
 import { filmRoutes, resolveAsset } from '../routes/film'
@@ -183,6 +184,7 @@ function dialogue(cut: Cut, soundId: string, captionIds?: string[]) {
 /** A saved record is evidence about that export, not proof the cut has not changed since. */
 async function inspection(
   ctx: ToolContext,
+  episodeId: string,
   record: FilmExport,
   range: Range,
   images: Images | undefined,
@@ -221,10 +223,24 @@ async function inspection(
       ...(key && { key, accepted: ctx.exportIntents?.has(key) ?? false }),
     })
   }
+  const goal = ctx.filmGoal
+  if (goal?.review?.episodeId === episodeId && goal.review.cutId === record.cutId) {
+    const { delivery } = await assessFilm(ctx.session, goal, ctx.offering?.(), ctx.exportIntents)
+    if (delivery?.episodeId === episodeId && delivery.exportId === exportId && delivery.asset === video.asset) {
+      const points = delivery.reviewPoints
+      if (range.start === origin && range.end === origin + frames) {
+        check.reviewPoints = points
+        if (delivery.reviewBlocker) check.reviewBlocker = delivery.reviewBlocker
+      } else check.reviewPoints = points?.filter((p) => p.frame >= range.start && p.frame < range.end)
+    }
+  }
   const issue = inspectionIssue(check, ctx.exportIntents)
   return {
     exportId,
     ...(issue && { needsReview: issue }),
+    ...(check.reviewPoints?.some((p) => p.intentKey && !ctx.exportIntents?.has(p.intentKey)) && {
+      reviewAction: '已导出，切点仍待本人复核。请在成片的「本地检测」中核对后标为创作意图，或修改剪辑。',
+    }),
     created: record.created,
     asset: video.asset,
     width: video.width,
@@ -540,7 +556,7 @@ export function registerCutDelivery(
         ctx.progress(`剪辑 · 检查成片「${record.name}」`)
         const findings: object[] = []
         const images: Images | undefined = args.includeStills ? [] : undefined
-        const historicalExport = await inspection(ctx, record, range, images, findings, check)
+        const historicalExport = await inspection(ctx, before.episode.id, record, range, images, findings, check)
         if (images && !images.length) {
           // Never substitute frames outside consent or frames of the current cut.
           const frame = Math.floor((range.start + range.end) / 2)
@@ -837,7 +853,7 @@ export function registerCutDelivery(
           name: record.name,
           format: params.format,
           captions: params.captions,
-          ...(await inspection(ctx, record, range, images, findings, check)),
+          ...(await inspection(ctx, selected.episode.id, record, range, images, findings, check)),
         })
       }
       return report({ sourceRev: before.rev, rev: ctx.session.bus.rev, exports }, findings, images)

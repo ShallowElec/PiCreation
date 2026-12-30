@@ -64,6 +64,46 @@ it.each(['duration-drift', 'incomplete-media', 'visual-unchecked', 'caption-size
   },
 )
 
+it('reports an intentional-looking transition as a draft note, never as evidence of an export', () => {
+  const points = [{ frame: 204, reason: '请确认色彩变化', transition: 'colour' as const }]
+  const program = { episodeId: 'first', cutId: 'final', whole: true, stamp: 'rough', points }
+  const check = { scope: 'programme', issue: '第 205 帧：请确认色彩变化', program }
+  const checks = new Map([[check.scope, check]])
+  expect(taskResult({ text: '初剪已保存。', tools: [] }, true, checks)).toMatchObject({
+    outcome: 'done',
+    reply: expect.stringContaining(check.issue),
+  })
+  expect(taskResult({ text: '已导出。', tools: [] }, true, checks).outcome).toBe('unverified')
+  expect(taskResult({ text: '已检查。', tools: [] }, false, checks).outcome).toBe('unverified')
+})
+
+it('does not excuse an independent review concern when the owner confirms the colour change', () => {
+  const check = { scope: 'cut', exportId: 'movie', reviewPoints: [{ frame: 5, reason: '冷暖变化', intentKey: 'key' }] }
+  const checks = new Map([[check.scope, check]])
+  const result = (text: string) => taskResult({ text, tools: [] }, true, checks, new Set(['key']))
+  expect(result('[unverified] 第 6 帧：冷暖变化').outcome).toBe('done')
+  expect(result('[unverified] 第 6 帧：冷暖变化，结尾没有画面').outcome).toBe('unverified')
+})
+
+it('reopens an earlier cut on revocation and never forgets a measurement that is still missing', () => {
+  const check = exportCheck('first', record)
+  check.reviewPoints = [
+    { frame: 7, reason: '亮度变化', intentKey: 'early' },
+    { frame: 50, reason: '色彩变化', intentKey: 'late' },
+  ]
+  check.reviewBlocker = '未实测'
+  const answers = new Set(accepted)
+  const result = () => taskResult({ text: '已导出', tools: [] }, true, new Map([[check.scope, check]]), answers)
+  answers.add('early')
+  expect(result().message).toContain('第 51 帧')
+  answers.add('late')
+  expect(result()).toMatchObject({ outcome: 'unverified', message: '未实测' })
+  answers.delete('early')
+  expect(result().message).toContain('第 8 帧')
+  answers.clear()
+  expect(result().message).toContain('黑场')
+})
+
 it('reconciles only a prior echo of the confirmed finding and restores it on revocation', () => {
   const check = exportCheck('first', record)
   const checks = new Map([[check.scope, check]])

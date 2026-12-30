@@ -13,7 +13,7 @@ import { Lines, UndoAll, useNames } from '../activity/Lines'
 import { countsOf, failuresOf, hasFailed, hasSettled, linesOf, runWord, type Line } from '../activity/outcome'
 import { isAgent, modelCostOf, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
-import { clock, saidText, taskCostText, titleOf } from '../activity/words'
+import { clock, deliveryOf, saidText, taskCostText, titleOf } from '../activity/words'
 import { wants } from '../ask/agreeing'
 import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
@@ -26,7 +26,7 @@ import { jump, placeAt } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat, Status } from '../ui/labels'
 import { CreationFacts } from './Creation'
-import { CutReceipt } from './CutReceipt'
+import { CutReceipt, useReceiptDelivery } from './CutReceipt'
 import { editingStep } from './follow'
 import { agentHue } from './marks'
 import { canRetry, costsText, cutOutcome } from './receiptText'
@@ -120,6 +120,7 @@ function standing(
   task: ReturnType<typeof tasksOf>[number] | undefined,
   lines: readonly Line[],
   settled: boolean,
+  verdict?: Pick<TaskResult, 'word' | 'tone'>,
 ): Pick<TaskResult, 'word' | 'tone'> {
   if (!settled) {
     const running = lines.filter(({ run }) => run?.outcome === 'running')
@@ -134,7 +135,7 @@ function standing(
       if (count) return { word: `${word} ${count}`, tone: word === '已取消' ? 'neutral' : 'warn' }
     }
   }
-  return turnResult(end)
+  return verdict ?? turnResult(end)
 }
 
 function useReceipt(store: Store, end: ActivityView) {
@@ -165,9 +166,10 @@ function Ended({
   // An agent can finish before the pictures or background jobs it started.
   const settled = !task || hasSettled(task.entries)
   const receipt = useReceipt(store, end)
+  const { verdict } = useReceiptDelivery(store, receipt)
   const edit = settled && receipt && cutOutcome(receipt.outcome)
   const accepted = receipt?.exportId && receipt.outcome === 'done' && end.outcome === 'failed'
-  const { word, tone } = edit || standing(accepted ? { ...end, outcome: 'done' } : end, task, lines, settled)
+  const { word, tone } = edit ? (verdict ?? edit) : standing(accepted ? { ...end, outcome: 'done' } : end, task, lines, settled, verdict)
   useEffect(() => setResult(store, id, { word, tone, background: !settled }), [store, id, word, tone, settled])
 
   const ready = !offered && !!task && isWhole && settled
@@ -461,6 +463,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   // The sheet already gives the counts and a way to the reviewed picture. Keep the full record for other turns.
   const assessment = end.outcome === 'done' && receipt?.outcome === 'done' ? receipt.assessment : undefined
   const said = edit ? undefined : assessment || (receipt?.client === client && receipt.reply) || end.said
+  const priorReview = receipt?.exportId && end.creation?.state === 'partial' && deliveryOf(end.creation)?.exportId === receipt.exportId
   const pick = useStore(store, (s) => (receipt && s.agentPrompts[0]?.turn === end.turn ? recommendationOf(s) : undefined))
   const node = useStore(store, (s) => pick && s.doc.nodes[pick.node])
   const picture = useMemo(() => readImage(node), [node])
@@ -516,7 +519,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
       ))}
       {said && (
         <div className="task-said">
-          {saidText({ name: end.name ?? 'Agent' })}
+          {priorReview ? '小派原话：' : saidText({ name: end.name ?? 'Agent' })}
           {reply(said)}
         </div>
       )}

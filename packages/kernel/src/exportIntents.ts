@@ -51,7 +51,7 @@ export class ExportIntents {
     return (await this.#book(session, account)).keys
   }
 
-  async decide(session: Session, caller: CallContext, input: ExportIntentDecision): Promise<void> {
+  async decide(session: Session, caller: CallContext, input: ExportIntentDecision, currentReview: () => Promise<boolean>): Promise<void> {
     requireScope(caller.principal, 'own')
     requireScope(caller.principal, 'edit')
     if (caller.principal?.kind === 'agent') throw new KernelError('forbidden', '创作意图需要本人确认')
@@ -64,8 +64,11 @@ export class ExportIntents {
         current()
         const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === episodeId)
         const record = episode?.exports.find((r) => r.id === exportId)
-        if (!record || !exportIntentWarnings(record).some((warning) => exportIntentKey(episodeId, record, warning) === key))
-          throw new KernelError('conflict', '找不到这条可确认的成片提示，请重新核对')
+        if (!record) throw new KernelError('conflict', '找不到对应的成片记录，请重新核对')
+        const known = key.startsWith('cut:')
+          ? await currentReview()
+          : exportIntentWarnings(record).some((warning) => exportIntentKey(episodeId, record, warning) === key)
+        if (!known) throw new KernelError('conflict', '找不到这条可确认的成片提示，请重新核对')
         if (intentional && !(await resolveAsset(session)(record.video.asset))) throw new KernelError('not-found', '找不到已导出的成片文件')
         const book = await this.#book(session, accountOf(caller.principal))
         const failed = (cause: unknown) => {

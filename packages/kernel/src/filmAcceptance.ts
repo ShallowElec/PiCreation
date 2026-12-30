@@ -14,7 +14,7 @@ import { mediaKindOf } from './shared/mediaId'
 import { shotAt } from './shared/shotPlaces'
 import { cardOfShot } from './shared/shots'
 import { audible, captionLines, endOf, filmLength, playedCut, type Cut, type PlayedClip, type PlayedCut } from './shared/timeline'
-import { exportCheck, inspectionIssue } from './taskResult'
+import { exportCheck, inspectionIssue, reviewIssue } from './taskResult'
 
 /** Bind a copy-only request to the stored edit, not to the media the storyboard currently resolves for it. */
 export const cutStamp = (cut: Episode['cuts'][number]) => createHash('sha256').update(JSON.stringify(cut)).digest('hex')
@@ -267,37 +267,41 @@ export async function assessFilm(
   if (record.warnings?.some(({ code }) => code === 'incomplete-media')) return needs('导出检测到素材不完整', '替换损坏的素材后重新导出')
   if (!(await filmAvailable(session, record))) return needs('成片文件缺失、已更改或无法读取', exportAgain)
   if (document !== session.bus.document || session.films.exporting(episode.id, cut.id)) return needs('核验期间项目已更改', checkCut)
-  if (accepted && (record.black.length || record.warnings?.length)) {
-    const issue = inspectionIssue(exportCheck(episode.id, record), accepted)
-    if (issue) return needs(issue, '请核对成片提示，确认创作意图或修改后重新导出')
-  }
   const review = goal.music !== undefined && record.audio ? '仅核对了配乐轨，素材内的音乐和观感仍需预览确认' : '内容和观感仍需预览确认'
-  const delivery = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
+  const delivery: NonNullable<FilmAssessment['delivery']> = { episodeId: episode.id, exportId: record.id, asset: record.video.asset }
   const finding = goal.review
   if (finding?.episodeId === episode.id && finding.cutId === cut.id && finding.stamp === reviewStamp(episode.id, played)) {
     // Titles remain in the picture even when dialogue subtitles were omitted from the file.
     const omitted = !captioned && new Set(played.captions.filter((cue) => !cue.lane).map((cue) => cue.id))
-    const reviewPoints = []
-    const seen = new Set<string>()
-    let unlocated: string | undefined
+    const points = new Map<string, NonNullable<typeof delivery.reviewPoints>[number]>()
     for (const issue of finding.findings) {
-      if (!issue.points?.length) unlocated ??= issue.reason
-      for (const { frame, reason, caption } of issue.points ?? []) {
+      if (!issue.points?.length) delivery.reviewBlocker ??= issue.reason
+      for (const { frame, reason, caption, transition } of issue.points ?? []) {
         if (omitted && caption && omitted.has(caption)) continue
         if (frame >= record.frames) {
-          unlocated ??= issue.reason
+          delivery.reviewBlocker ??= issue.reason
           continue
         }
         const key = `${frame}:${reason}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        reviewPoints.push({ frame, reason })
+        // A fresh measurement of an old marker adds evidence; its wording alone cannot confer authority.
+        if (transition) {
+          const identity = JSON.stringify([finding.stamp, record.video.asset, frame, transition, reason])
+          const intentKey = `cut:${createHash('sha256').update(identity).digest('hex')}`
+          points.set(key, { frame, reason, intentKey })
+        } else if (!points.has(key)) points.set(key, { frame, reason })
       }
     }
-    reviewPoints.sort((a, b) => a.frame - b.frame)
-    const first = reviewPoints[0]
-    const reason = first ? `第 ${first.frame + 1} 帧：${first.reason}` : unlocated
-    if (reason) return { ...needs(reason, '查看成片并核对剪辑提示'), delivery: first ? { ...delivery, reviewPoints } : delivery }
+    // Keep the evidence chronological, independent of the owner's current answers.
+    if (points.size) delivery.reviewPoints = [...points.values()].sort((a, b) => a.frame - b.frame)
   }
+  if (accepted && (record.black.length || record.warnings?.length)) {
+    const issue = inspectionIssue(exportCheck(episode.id, record), accepted)
+    if (issue) {
+      const status = needs(issue, '请核对成片提示，确认创作意图或修改后重新导出')
+      return delivery.reviewPoints?.length || delivery.reviewBlocker ? { ...status, delivery } : status
+    }
+  }
+  const issue = reviewIssue(delivery, accepted)
+  if (issue) return { ...needs(issue, '查看成片并核对剪辑提示'), delivery }
   return { ...facts, delivered: true, delivery, next: `可交付成片；${review}` }
 }

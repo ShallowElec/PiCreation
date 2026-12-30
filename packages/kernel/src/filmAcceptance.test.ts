@@ -296,6 +296,47 @@ it('accepts a saved proof from before picture layers for an unchanged basic film
   expect(await assessFilm(session, { ...goal, captions: true })).toMatchObject({ delivered: true, shots: 1, captions: 1 })
 })
 
+it('accepts one cut transition without clearing another point or a technical warning', async () => {
+  const { session, goal, cut } = await archived()
+  const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === goal.episode)!
+  const stamp = reviewStamp(episode.id, playedCut(followCut(session.bus.document, episode, cut, NOTHING_OFFERED)))
+  const task = new CreationTask('review', { title: '海港', goal }, false)
+  const program = { episodeId: episode.id, cutId: cut.id, whole: true, stamp }
+  const points = [
+    { frame: 5, reason: '冷暖变化', transition: 'colour' as const },
+    { frame: 5, reason: '亮度变化', transition: 'light' as const },
+    { frame: 15, reason: '素材缺失' },
+  ]
+  task.reviewed(session, { program: { ...program, points }, scope: 'whole', issue: '冷暖变化' })
+  const accepted = new Set<string>()
+  const read = () => task.assess(session, () => undefined, true, accepted)
+  const [colour, light, missing] = (await read()).delivery!.reviewPoints!
+  expect(missing?.intentKey).toBeUndefined()
+  accepted.add(colour!.intentKey!)
+  const next = await read()
+  expect(next.delivery?.reviewPoints).toContainEqual(light)
+  expect(next.reason).toContain('亮度变化')
+  accepted.add(light!.intentKey!)
+  expect(await read()).toMatchObject({ delivered: false, reason: expect.stringContaining('素材缺失') })
+})
+
+it('uses fresh cut measurements for old markers but keeps an unmeasured range pending', async () => {
+  const { session, goal, cut } = await archived()
+  const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === goal.episode)!
+  const stamp = reviewStamp(episode.id, playedCut(followCut(session.bus.document, episode, cut, NOTHING_OFFERED)))
+  const task = new CreationTask('review', { title: '海港', goal }, false)
+  const program = { episodeId: episode.id, cutId: cut.id, stamp, whole: false }
+  const point = { frame: 4, reason: '色彩变化' }
+  task.reviewed(session, { scope: 'old', program: { ...program, points: [point] }, issue: point.reason })
+  task.reviewed(session, { scope: 'other', program, issue: '未完成声音实测' })
+  const read = (keys?: string[]) => task.assess(session, () => undefined, true, new Set(keys))
+  expect((await read()).delivery?.reviewPoints).toEqual([point])
+  task.reviewed(session, { scope: 'cut', program: { ...program, points: [{ ...point, transition: 'colour' }] }, issue: point.reason })
+  const key = (await read()).delivery?.reviewPoints?.[0]?.intentKey
+  expect(key).toBeTruthy()
+  expect(await read([key!])).toMatchObject({ delivered: false, reason: '未完成声音实测' })
+})
+
 it('keeps the second range pending when a continuation clears only the first', async () => {
   const { session, goal, cut } = await archived()
   const episode = readFilm(session.bus.document.nodes).film.episodes.find((e) => e.id === goal.episode)!

@@ -3,7 +3,7 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { ComputeTarget, CreationProgress, CreationSnapshot } from '@picreation/kernel/shared/creation'
 import { useState } from 'react'
 import { askAgent } from '../actions'
-import { CREATION_STATUS } from '../activity/words'
+import { CREATION_STATUS, creationStatus, deliveryOf } from '../activity/words'
 import { visibleAsks } from '../ask/asks'
 import { client } from '../bridge'
 import { MenuButton } from '../home/MenuButton'
@@ -13,7 +13,7 @@ import { jump, placeAt, PLACE_NAMES } from '../places/places'
 import { drafterOf, holds, useProjectSpent, useStore, type Store } from '../store'
 import { Stat, Status, StatusDot } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { useDelivery, type Delivery } from './CutReceipt'
+import { useDelivery } from './CutReceipt'
 import { Progress } from './Progress'
 import { costsText, turnCosts, turnText } from './receiptText'
 import { hasSheet, openQuestion } from './results'
@@ -41,19 +41,16 @@ export function CreationEntry({ store }: { store: Store }) {
 }
 
 function DeliveryStep({
-  store,
-  target,
+  delivery,
   label,
   done,
   close,
 }: {
-  store: Store
-  target: Delivery
+  delivery: ReturnType<typeof useDelivery>
   label: string
   done: boolean
   close(): void
 }) {
-  const delivery = useDelivery(store, target, !done)
   const action = delivery ? '查看成片' : '成片记录不可用'
   const tip = done ? '查看已验收的成片，不切换剪辑版本' : '查看待复核的成片，不切换剪辑版本'
   return (
@@ -79,6 +76,8 @@ function DeliveryStep({
 
 function Turn({ store, agent, progress }: { store: Store; agent: AgentState; progress: CreationProgress }) {
   const { turn, title, state, steps, action, ready, shots } = progress
+  const target = deliveryOf(progress)
+  const file = useDelivery(store, target)
   const work = useStore(store, (s) => s.agents.find((a) => a.id === turn))
   const result = useStore(store, (s) => s.results.findLast(({ end }) => end.turn === turn))
   const project = useProjectSpent(store)
@@ -102,7 +101,7 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
       ? CREATION_STATUS.waiting
       : background
         ? { word: '后台进行中', tone: 'info' as const }
-        : CREATION_STATUS[state]
+        : creationStatus(progress, !!file)
   const inspecting =
     !waiting && !stopped && !background && state === 'running' && !work?.runs
       ? agent.running.find((t) => t.turn === turn && (t.inspections || t.status === action))
@@ -146,8 +145,8 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
               <ol>
                 {steps.map(({ at, label, done, delivery }) => (
                   <li key={label}>
-                    {delivery && (done ? state === 'delivered' : state === 'partial') ? (
-                      <DeliveryStep store={store} target={delivery} label={label} done={done} close={close} />
+                    {delivery && delivery === target ? (
+                      <DeliveryStep delivery={file} label={label} done={done} close={close} />
                     ) : (
                       <button
                         type="button"
@@ -276,7 +275,7 @@ export function CreationFacts({ progress, historical, current }: { progress: Cre
   const { ready, shots, captions, seconds, action, reads, reason, next, compute } = progress
   return (
     <div className="creation-facts">
-      {historical && <strong>本轮结束时：{CREATION_STATUS[progress.state].word}</strong>}
+      {historical && <strong>本轮结束时：{creationStatus(progress).word}</strong>}
       <div className="creation-stats">
         <Stat label="画面就绪" mono>
           {shots ? `${ready}/${shots} 镜` : '暂无镜头'}
@@ -297,8 +296,16 @@ export function CreationFacts({ progress, historical, current }: { progress: Cre
       <span>
         {historical ? '当时' : '当前'}：{current ?? action}
       </span>
-      {reason && <span className="creation-reason">原因：{reason}</span>}
-      {next && <strong>下一步：{next}</strong>}
+      {reason && (
+        <span className="creation-reason">
+          {historical && '当时'}原因：{reason}
+        </span>
+      )}
+      {next && (
+        <strong>
+          {historical && '当时的'}下一步：{next}
+        </strong>
+      )}
     </div>
   )
 }

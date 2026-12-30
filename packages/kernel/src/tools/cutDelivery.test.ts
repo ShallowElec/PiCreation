@@ -815,7 +815,7 @@ it('delivers the requested language and length of each version without switching
   expect(episode.activeCut).toBe(first.id)
 })
 
-async function seaAtNight(frames: number) {
+async function seaAtNight(frames: number, night = '#000000') {
   const sharp = await loadSharp()
   const picture = async (background: string): Promise<FilmSource> => ({
     kind: 'image',
@@ -826,7 +826,7 @@ async function seaAtNight(frames: number) {
         .toBuffer(),
     ),
   })
-  return { ...value(), clips: [clip('sea', await picture('#396d9b')), { ...clip('night', await picture('#000000')), frames }] }
+  return { ...value(), clips: [clip('sea', await picture('#396d9b')), { ...clip('night', await picture(night)), frames }] }
 }
 
 const useTool = (name: string, args: ToolArgs = {}) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' })
@@ -1226,7 +1226,11 @@ it.each(['same', 'previous'])(
     const { creation, receipts } = await kernel.agentState()
     expect(creation?.steps.at(-1)?.delivery?.reviewPoints, creation?.reason).toMatchObject([{ frame: 6 }])
     expect(creation?.reason).toContain('第 7 帧')
-    expect(receipts[0]?.message).toBe(when === 'same' ? creation?.reason : undefined)
+    expect(receipts[0]).toMatchObject({
+      outcome: 'unverified',
+      message: creation?.reason,
+      exportId: creation?.steps.at(-1)?.delivery?.exportId,
+    })
   },
   15_000,
 )
@@ -1247,6 +1251,101 @@ it('clears an earlier range finding after a clean review of the updated programm
   kernel.connect(page.client, owner)
   const { turn } = (await kernel.dispatch('agentPrompt', ['复查剪辑字幕'], page)) as { turn: string }
   await expect.poll(async () => (await kernel.agentState()).receipts[0], { timeout: 8000 }).toMatchObject({ turn, outcome: 'done' })
+}, 15_000)
+
+it('keeps a hard colour cut and its export receipt in sync through confirmation, revocation and restart', async () => {
+  await kernel.close()
+  kernel = await start([inspectEvents(), () => useTool(request.name, request.args), answer])
+  kernel.connect(page.client, owner)
+  // Swap red and blue at the cut without introducing a second warning for brightness.
+  const cut = await seaAtNight(12, '#9b6d39')
+  await save(cut)
+  const output = await call('export_cut', { outputs: wholeCopy('cut-1') }, page, 'unverified', '复查剪辑后，导出完整短片 WebM。')
+  const { turn } = output.receipt
+  const { id: episodeId, exports } = await saved()
+  const { id: exportId, video } = exports[0]!
+  const issue = expect.stringContaining('色彩变化')
+  const pending = { turn, state: 'partial', reason: issue }
+  const warning = { turn, exportId, outcome: 'unverified', message: issue }
+  expect(JSON.parse(output.text)).toMatchObject({ exports: [{ exportId, needsReview: issue }] })
+  expect(output.receipt).toMatchObject(warning)
+  const { creation } = await kernel.agentState()
+  expect(creation).toMatchObject(pending)
+  const step = creation!.steps.at(-1)!
+  expect(step).toMatchObject({
+    done: false,
+    delivery: { episodeId, exportId, asset: video.asset, reviewPoints: [{ frame: 12, reason: issue, intentKey: expect.any(String) }] },
+  })
+  const key = step.delivery!.reviewPoints![0]!.intentKey!
+  const mark = async (intentional: boolean, intentKey = key) => {
+    const { documentId, rev } = await kernel.session()
+    return kernel.dispatch('agentExportDecision', [{ documentId, rev, episodeId, exportId, key: intentKey, intentional }], page)
+  }
+  await expect(mark(true, key + 'other')).rejects.toMatchObject({ code: 'conflict' })
+  await mark(true)
+  const accepted = await kernel.agentState()
+  expect(accepted.creation).toMatchObject({ turn, state: 'delivered' })
+  expect(accepted.creation?.steps.at(-1)).toMatchObject({ done: true, delivery: step.delivery })
+  expect(accepted.receipts[0]).toMatchObject({ turn, exportId, outcome: 'done' })
+  expect(accepted.receipts[0]?.message).toBeUndefined()
+  await mark(false)
+  const revoked = await kernel.agentState()
+  expect(revoked.creation).toMatchObject(pending)
+  expect(revoked.creation?.steps.at(-1)).toEqual(step)
+  expect(revoked.receipts[0]).toMatchObject(warning)
+
+  await mark(true)
+  await kernel.close()
+  kernel = await start()
+  kernel.connect(page.client, owner)
+  const restored = await kernel.agentState()
+  expect(restored.exportIntents).toContain(key)
+  expect(restored.creation).toMatchObject({ turn, state: 'delivered' })
+  expect(restored.creation?.steps.at(-1)).toMatchObject({ done: true, delivery: step.delivery })
+  const audit = (review?: 'unverified') => call('audit_cut', { exportId }, page, review, '检查已导出的短片。')
+  const checked = await audit()
+  expect(checked.receipt.exportId).toBe(exportId)
+  expect(JSON.parse(checked.text)).not.toHaveProperty('historicalExport.needsReview')
+  await mark(false)
+  expect(JSON.parse((await audit('unverified')).text)).toMatchObject({ historicalExport: { exportId, needsReview: issue } })
+
+  await save({ ...cut, clips: cut.clips.slice(1) })
+  await expect(mark(true)).rejects.toMatchObject({ code: 'conflict' })
+}, 15_000)
+
+it('keeps the black tail on a queued export when a later colour review is accepted', async () => {
+  await kernel.close()
+  kernel = await start([
+    useTool('read_film'),
+    useTool('export_film', { format: 'webm' }),
+    useTool('wait_for_run', { runs: ['j1'] }),
+    inspectEvents({ start: 10, end: 16 }),
+    fauxAssistantMessage('已导出。'),
+  ])
+  kernel.connect(page.client, owner)
+  const cut = await seaAtNight(12, '#9b6d39')
+  const black = (await seaAtNight(6)).clips[1]!
+  await save({ ...cut, clips: [...cut.clips, { ...black, id: 'tail' }] })
+  const { turn } = (await kernel.dispatch('agentPrompt', ['导出短片 WebM，再复查剪辑。'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+  const { id: episodeId, exports } = await saved()
+  const record = exports[0]!
+  const tail = exportIntentKey(
+    episodeId,
+    record,
+    record.warnings!.find((w) => w.code === 'black')!,
+  )!
+  const point = (await kernel.agentState()).creation?.steps.at(-1)?.delivery?.reviewPoints?.[0]
+  expect(point?.reason).toContain('色彩变化')
+  const { documentId, rev } = await kernel.session()
+  const decide = async (key: string, intentional: boolean) => {
+    await kernel.dispatch('agentExportDecision', [{ documentId, rev, episodeId, exportId: record.id, key, intentional }], page)
+    return (await kernel.agentState()).receipts[0]
+  }
+  const pending = { outcome: 'unverified', message: expect.stringContaining('黑场') }
+  expect(await decide(point!.intentKey!, true)).toMatchObject(pending)
+  expect(await decide(tail, true)).toMatchObject({ outcome: 'done', exportId: record.id })
+  expect(await decide(tail, false)).toMatchObject(pending)
 }, 15_000)
 
 it('keeps a copy’s measured warning until the person confirms it and reopens it on revocation', async () => {

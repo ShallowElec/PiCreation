@@ -1,6 +1,6 @@
 import type { TurnSummary } from '@picreation/agent'
 import type { Receipt } from './shared/agent'
-import type { FilmGoal } from './shared/creation'
+import type { FilmAssessment, FilmGoal } from './shared/creation'
 import { exportIntentKey, exportIntentWarnings, exportWarningRange } from './shared/exportIntent'
 import { visualRisk, type ExportWarning, type FilmExport } from './shared/film'
 import type { FilmIssue } from './shared/filmExport'
@@ -13,8 +13,10 @@ interface Finding {
   blackTail?: number
 }
 
+type ReviewEvidence = Pick<NonNullable<FilmAssessment['delivery']>, 'reviewPoints' | 'reviewBlocker'>
+
 /** Reported by the local tool, never inferred from the model's claim that a file was written. */
-export interface Inspection {
+export interface Inspection extends ReviewEvidence {
   scope: string
   exportId?: string
   /** A failed check, not a creative choice. */
@@ -37,6 +39,12 @@ export function inspectionIssue(check: Inspection, accepted?: ReadonlySet<string
   if (check.issue) return check.issue
   const finding = check.findings?.find(({ code, key }) => code !== 'encoder' && (!key || !accepted?.has(key)))
   if (finding) return `「${check.name}」${finding.message}`
+  return reviewIssue(check, accepted)
+}
+
+export function reviewIssue(check: ReviewEvidence, accepted?: ReadonlySet<string>): string | undefined {
+  const point = check.reviewPoints?.find((p) => !p.intentKey || !accepted?.has(p.intentKey))
+  return point ? `第 ${point.frame + 1} 帧：${point.reason}` : check.reviewBlocker
 }
 
 /** Only another check of the same output can clear this finding. A clean trailer cannot clear a problem in the feature. */
@@ -80,6 +88,11 @@ function echoesDecision(reply: string, checks?: ReadonlyMap<string, Inspection>,
       text.replace(/\s+/gu, ''),
     )
   for (const check of checks.values()) {
+    for (const point of check.reviewPoints ?? []) {
+      if (!point.intentKey || !accepted.has(point.intentKey)) continue
+      const reason = point.reason.replace(/[。.!！]+$/u, '')
+      if (text === reason || text === `第 ${point.frame + 1} 帧：${reason}`) return true
+    }
     for (const finding of check.findings ?? []) {
       if (!finding.key || !accepted.has(finding.key)) continue
       const message = finding.message.replace(/[。.!！]+$/u, '')
@@ -101,8 +114,14 @@ export function taskResult(
 ): Result {
   let inspection: Inspection | undefined
   let issue: string | undefined
+  let draftNote: string | undefined
   if (checks)
     for (const check of checks.values()) {
+      // A successful edit can leave an artistic choice for the person. It is not a failed export.
+      if (wrote && check.issue && check.program?.points?.length && check.program.points.every((p) => p.transition)) {
+        draftNote ??= check.issue
+        continue
+      }
       issue = inspectionIssue(check, accepted)
       if (check.exportId || issue) inspection = check
       if (issue) break
@@ -112,6 +131,7 @@ export function taskResult(
   const stated = marker?.[1]
   const answer = { reply, ...(inspection?.exportId && { exportId: inspection.exportId }) }
   if (issue) return { ...answer, outcome: 'unverified', message: issue }
+  if (draftNote && inspection?.exportId) return { ...answer, outcome: 'unverified', message: draftNote }
   if (stated === 'unverified' && !echoesDecision(reply, checks, accepted)) return { ...answer, outcome: 'unverified' }
   if (stated === 'waiting') return { ...answer, outcome: 'waiting' }
   if (stated === 'partial') return { ...answer, outcome: 'partial' }
@@ -143,5 +163,6 @@ export function taskResult(
     )
   )
     return { ...answer, outcome: 'unverified', message: '这一轮没有可核对的成片记录，请先查看导出结果。' }
+  if (draftNote) return { ...answer, outcome: 'done', reply: `${reply}\n\n剪辑待复核：${draftNote}` }
   return { ...answer, outcome: 'done' }
 }

@@ -711,6 +711,36 @@ function inspectHistory() {
 
 const markBorder = `标为创作意图：疑似持续黑边 ${warningSpan}`
 const undoBorder = `撤销创作意图标记：疑似持续黑边 ${warningSpan}`
+const cutPoint = { frame: 103, reason: '请确认明暗变化', intentKey: 'light-cut' }
+const markPoint = '标为创作意图：第 104 帧：请确认明暗变化 00:00:00:07'
+
+it('seeks the first unresolved point on reopening, keeping a confirmed cut reversible and an unkeyed risk read-only', async () => {
+  const { page, record, prompt } = inspectHistory()
+  const reviewPoints = [cutPoint, { frame: 120, reason: '请核对字幕位置' }]
+  await page.settle(() => store.set({ exportDialog: null }))
+  await page.settle(() =>
+    store.set({ agent: { ...store.state.agent!, exportIntents: [cutPoint.intentKey] }, exportDialog: { record, reviewPoints } }),
+  )
+  let position: (() => number) | undefined
+  await page.fire(
+    'loadedmetadata',
+    '已导出成片',
+    {},
+    {
+      pause(this: HTMLVideoElement) {
+        position = () => this.currentTime
+      },
+    },
+  )
+  expect(position?.()).toBe(1)
+  expect(page.said().filter((name) => name.includes('创作意图') && name.includes('帧'))).toEqual([
+    '撤销创作意图标记：第 104 帧：请确认明暗变化 00:00:00:07',
+  ])
+  expect(page.text()).toContain('第 121 帧：请核对字幕位置')
+  await page.click('定位成片 00:00:00:07')
+  expect(position?.()).toBe(7 / 24)
+  expect(prompt).not.toHaveBeenCalled()
+})
 
 it('keeps a pending intent exclusive across two records of the same output and respects a newer channel decision', async () => {
   const { page, story, record } = inspectHistory()
@@ -761,8 +791,10 @@ it.each(['owner', 'editor', 'project', 'account', 'record', 'workspace', 'connec
   'leaves evidence available but refuses an intent after a change of %s',
   async (change) => {
     const { page, story, record, prompt } = inspectHistory()
+    await page.settle(() => store.set({ exportDialog: { record, reviewPoints: [cutPoint] } }))
     const decide = vi.spyOn(api, 'agentExportDecision')
     expect(page.said()).toContain(markBorder)
+    expect(page.said()).toContain(markPoint)
     await page.settle(() => {
       const { principal } = store.state
       if (change === 'owner') store.set({ principal: { ...principal, scopes: ['view', 'edit'] } })
@@ -774,9 +806,11 @@ it.each(['owner', 'editor', 'project', 'account', 'record', 'workspace', 'connec
       if (change === 'connection') store.set({ online: false })
     })
     await page.click(markBorder)
+    await page.click(markPoint)
     expect(decide).not.toHaveBeenCalled()
     expect(prompt).not.toHaveBeenCalled()
     expect(page.said()).toContain(`定位成片 ${warningSpan}`)
+    expect(page.said()).toContain('定位成片 00:00:00:07')
   },
 )
 
