@@ -157,7 +157,7 @@ it.each<[string, Omit<StepCheck, 'id'>, string]>([
 
 it.each<[string, { cost?: ReturnType<typeof usd>; seconds?: number }, string, string]>([
   ['what it costs', { cost: usd(0.8), seconds: 32 }, '变体 约 US$0.80', '约 32 秒'],
-  ['how long it takes where it is free', { seconds: 32 }, '变体 约 32 秒', ''],
+  ['how long it takes, where it is free, only in its tip', { seconds: 32 }, '变体', '约 32 秒'],
 ])('变体 says %s on its button', async (_, check, label, tip) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, ...check })
@@ -165,7 +165,7 @@ it.each<[string, { cost?: ReturnType<typeof usd>; seconds?: number }, string, st
   await toolbar.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const button = toolbar.tagged('button').find((b) => String(b['aria-label'] ?? b['data-tip']).startsWith('变体'))
-  expect(toolbar.text()).toContain(label)
+  expect(toolbar.text()).toBe(`${label}用作参考做同款`)
   expect(String(button?.['data-tip'])).toContain(tip)
 })
 
@@ -244,13 +244,57 @@ it('the video shortcut follows the compatible location until the user chooses an
   expect(toolbar.said().some((name) => name.startsWith('图生视频'))).toBe(false)
 })
 
-it('a picture without a result offers no shortcuts that need an image', () => {
-  const store = withInputs()
+/** Sets params of picture `p`. */
+function setParams(store: Store, params: object) {
   const p = store.state.doc.nodes.p!
-  store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, results: [] } } } } })
-  const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, ...params } } } } })
+}
+
+it('the toolbar holds the same buttons in the same places before, during and after the run that makes its picture', async () => {
+  const store = withInputs()
+  const { results } = store.state.doc.nodes.p!.params
+  const [imageToVideo, reference] = [vi.fn(), vi.fn()]
+  const verbs = { variant: none, same: none, reference, imageToVideo, focus: none, edit: none }
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
-  expect(toolbar.said().filter((name) => /^(图生视频|用作参考)/.test(name))).toEqual([])
+  const shown = async (change: () => void) => {
+    await toolbar.settle(change)
+    const buttons = toolbar.tagged('button').map((b) => [String(b['aria-label']).split(/[： ]/)[0], b['aria-disabled'] === 'true'])
+    return { buttons, words: toolbar.text() }
+  }
+  const names = ['变体', '编辑', '图生视频', '用作参考', '做同款', '聚焦', '更多']
+  const words = '变体编辑图生视频用作参考做同款'
+  const awaited = { buttons: names.map((name) => [name, name === '图生视频' || name === '用作参考']), words }
+  expect(await shown(() => setParams(store, { results: [] }))).toEqual(awaited)
+  expect(await shown(() => store.set({ runs: new Map([['p', { node: 'p', state: 'running' } as never]]) }))).toEqual(awaited)
+  await toolbar.click('图生视频：生成图片后可用')
+  await toolbar.click('用作参考：生成图片后可用')
+  expect([imageToVideo.mock.calls, reference.mock.calls]).toEqual([[], []])
+  const after = await shown(() => {
+    setParams(store, { results })
+    store.set({ runs: new Map() })
+  })
+  expect(after).toEqual({ buttons: names.map((name) => [name, false]), words })
+})
+
+it('on a phone 做同款 waits in ⋯ from before the picture is there', async () => {
+  const store = withInputs()
+  setParams(store, { results: [] })
+  const toolbar = mount(null)
+  // After the fake DOM's, which match no width.
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: none, removeEventListener: none }))
+  const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
+  toolbar.show(<CardTools store={store} id="p" verbs={verbs} />)
+  expect(toolbar.said().map((name) => name.split(/[： ]/)[0])).toEqual(['变体', '图生视频', '用作参考', '更多'])
+})
+
+it.each([
+  ['makes a picture shows them greyed, saying why', {}, ['生成图片后可用', '生成图片后可用']],
+  ['makes a video has neither', { output: 'video' }, []],
+])('the right-click menu of a card not run yet that %s', async (_, recipe, why) => {
+  const store = withInputs()
+  setParams(store, { results: [], recipe: { ...(store.state.doc.nodes.p!.params['recipe'] as object), ...recipe } })
+  const menu = await menuOf(store, ['p'], { verbs: () => ({ variant: none, same: none, reference: none, imageToVideo: none }) })
+  expect(['图生视频', '用作参考'].flatMap((name) => entry(menu, name)?.disabled ?? [])).toEqual(why)
 })
 
 it('图生视频, 用作参考 and 做同款 are visible picture actions in that order', async () => {

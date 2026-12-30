@@ -856,6 +856,7 @@ export function IconButton({
   pressed,
   expanded,
   disabled,
+  unavailable,
   name,
   onClick,
   ref,
@@ -870,6 +871,8 @@ export function IconButton({
   expanded?: boolean
   /** Greyed out, with `label` saying why. */
   disabled?: boolean
+  /** The same, but as `Unavailable` (ui/labels.tsx) it keeps its place in the tab order, and so its tip for the keyboard. */
+  unavailable?: boolean
   /** Shown beside the icon, for an action that starts a task, which a newcomer should find without hovering for it. */
   name?: string
   onClick(event: MouseEvent<HTMLButtonElement>): void
@@ -879,13 +882,14 @@ export function IconButton({
   return (
     <button
       ref={ref}
-      className={`icon-button${name ? ' named' : ''}${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}`}
+      className={`icon-button${name ? ' named' : ''}${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}${unavailable ? ' unavailable' : ''}`}
       aria-label={label}
+      aria-disabled={unavailable ? 'true' : undefined}
       data-tip={label === name ? undefined : label}
       aria-pressed={pressed}
       aria-expanded={expanded}
       disabled={disabled}
-      onClick={onClick}
+      onClick={unavailable ? undefined : onClick}
     >
       {children}
       {name && <span className="button-name">{name}</span>}

@@ -126,12 +126,13 @@ export function MoreMenu({
 /** Task actions have visible names. Compact tools keep their names in tooltips. */
 const NAMED = new Set(['edit', 'variant', 'compare', 'imageToVideo', 'reference', 'same'])
 
-/** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key. */
+/** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key, or why it cannot be used now. */
 export function ActionButton({ action: a, compact = false }: { action: CardAction; compact?: boolean }) {
   const named = !compact && NAMED.has(a.id)
   return (
     <icon.IconButton
-      label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
+      label={a.disabled ? `${a.label}：${a.disabled}` : [a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
+      unavailable={!!a.disabled}
       {...(named && { name: a.label })}
       onClick={(e) => a.run(e.currentTarget)}
     >
@@ -201,7 +202,7 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   const check = useActionsCheck(store, id, useContext(Seen))
   if (!node) return null
   const actions = cardActions(store, [id], verbs, key, null, check)
-  // On a phone, 图生视频 wins the last free spot over 做同款; if it is unavailable, 做同款 remains visible.
+  // On a phone, 图生视频 wins the last free spot over 做同款; where no model makes a video of a picture, 做同款 remains visible.
   const demoteSame = narrow && actions.some((a) => a.id === 'imageToVideo')
   return (
     <div className="bar">
