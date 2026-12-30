@@ -467,6 +467,44 @@ it('compares two takes within the frame of a portrait film', async () => {
   expect(shown.styleOf('proof-frame')).toMatchObject({ '--film-aspect': '1080 / 1920' })
 })
 
+it('keeps the words typed and the work running in the panels while comparing takes', async () => {
+  const { project, cut } = withAlternate()
+  cut.captions = [{ id: 'cue', text: '潮水来了', start: 18, frames: 16 }]
+  const { shown } = editing(project)
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const composed = Promise.withResolvers<Awaited<ReturnType<typeof api.composeFilm>>>()
+  vi.spyOn(api, 'composeFilm').mockReturnValue(composed.promise)
+  const editor = () => shown.tagged('main').find((main) => main['aria-label'] === '剪辑')
+  await shown.click('灯塔，48 帧')
+  await shown.click('创作')
+  await shown.click('配音')
+  await shown.type('目标语言', '英语')
+  await shown.click('比稿试剪')
+  expect(editor()).toHaveProperty('inert')
+  await shown.click('返回剪辑')
+  expect(editor()).not.toHaveProperty('inert')
+  expect(shown.valueOf('目标语言')).toBe('英语')
+  await shown.click('节奏')
+  await shown.click('预览节奏优化')
+  await shown.click('比稿试剪')
+  await shown.settle(() => composed.resolve({ cut: { ...emptyCut('cut', '初剪'), clips: [] }, notices: ['收紧停顿'], points: [] }))
+  await shown.click('返回剪辑')
+  expect(cancelFilm).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('收紧停顿')
+})
+
+it('stops a sound played from the library as the takes are compared', async () => {
+  const { project } = withAlternate()
+  const source = { asset: asset('d', 'wav'), kind: 'audio' as const, name: '潮声', duration: 2 }
+  project.materials.push({ id: 'tide', source, tags: [], collection: '', origin: '', created: 1 })
+  const { store, shown } = editing(project)
+  await shown.settle(() => openPanel(store, 'left', true))
+  const pause = vi.fn()
+  await shown.fire('play', '试听 潮声', {}, { pause })
+  await shown.click('比稿试剪')
+  expect(pause).toHaveBeenCalled()
+})
+
 it('returns to the same clip without applying a hidden timeline shortcut while comparing takes', async () => {
   const { shown, store, cut } = editing(film())
   await shown.click('渡轮，48 帧')

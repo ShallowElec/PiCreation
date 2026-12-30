@@ -138,6 +138,9 @@ class FakeNode {
   closest = () => null
   // Nor below one: a menu, which focuses a control of its own as it opens, finds none.
   querySelector = () => null
+  // But what it holds is found by tag, as a page finds the players it stops.
+  querySelectorAll = (tags: string): FakeNode[] =>
+    this.children.flatMap((n) => [...(tags.split(',').includes(n.nodeName.toLowerCase()) ? [n] : []), ...n.querySelectorAll(tags)])
   classList = { add: () => undefined, remove: () => undefined, toggle: () => false, contains: () => false }
   // Nor is anything scrolled: a part brought into view, as a card opened for its plugin is, stays where it is, and only
   // counts how often it was asked to. It answers a promise, as Chromium's does.

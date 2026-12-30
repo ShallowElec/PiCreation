@@ -218,10 +218,18 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const { markers, setMarkers, marked, loop, zoom, setZoom } = head
   const playing = head.direction === 'forward'
   const reverse = head.direction === 'reverse'
+  const [proofCut, setProofCut] = useState<string>()
+  const proofIndex = proofCut === cut.id ? played.clips.findIndex((c) => c.id === selected) : -1
+  const comparing = proofIndex >= 0
+  const page = useRef<HTMLElement>(null)
+  // A file's own player, as a sound's in the library, hears of no other playback.
+  useLayoutEffect(() => {
+    if (comparing) for (const player of page.current!.querySelectorAll<HTMLMediaElement>('audio,video')) player.pause()
+  }, [comparing])
   // Both side panels can be open. Starting either audition takes the sound without moving the other playheads.
   const [audition, setAudition] = useState<'source' | 'preview'>()
   const previewAudio = {
-    playing: playing || reverse || audition === 'source',
+    playing: playing || reverse || comparing || audition === 'source',
     onPause: useCallback(() => {
       pause()
       setAudition('preview')
@@ -256,8 +264,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const canGroup = selectedIds.length > 1 && (groups.size > 1 || !grouped)
   const chosen = pictures.find((c) => c.id === selected)
   const chosenOverlay = cut.overlays?.find((c) => c.id === selected)
-  const [proofCut, setProofCut] = useState<string>()
-  const proofIndex = proofCut === cut.id ? played.clips.findIndex((c) => c.id === selected) : -1
   const agentSeeking = useStore(store, (s) => !!s.agentSeek)
   if (proofCut && (proofIndex < 0 || exporting || review || agentSeeking)) setProofCut(undefined)
   const current = useMemo(() => (selected ? selectedTimelineItem(cut, selected) : undefined), [cut, selected])
@@ -727,7 +733,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
 
   useEffect(() => {
-    if (proofCut) return
+    if (comparing) return
     const handler = (e: KeyboardEvent) => {
       if (
         store.state.exportDialog ||
@@ -834,707 +840,712 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     head.locate(id)
     setProofCut(cut.id)
   }
-  if (proofIndex >= 0) {
-    return (
-      <TakeDesk
-        key={selected}
-        store={store}
-        editor={editor}
-        episode={episode}
-        cut={cut}
-        played={played}
-        index={proofIndex}
-        readOnly={readOnly}
-        onSelect={compareTake}
-        onEdit={edit}
-        onChange={update}
-        onClose={() => setProofCut(undefined)}
-      />
-    )
-  }
   const take = (chosen && !chosenOverlay && !chosen.excluded ? chosen : range?.clip) ?? played.clips[0]
   return (
-    <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
-      <div className="film-commandbar">
-        <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
-          {episode.cuts.map((c) => (
-            <option value={c.id} key={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        {cut.follows && length > 0 && <Chip tip="画面按分镜排列，编辑后不再跟随">跟随分镜</Chip>}
-        {!readOnly && (
-          <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
-            <icon.Copy />
-          </button>
-        )}
-        {mayFollow && (
-          <IconMenu label="更多" icon={<icon.More />}>
-            {(close) => (
-              <MenuAction
-                icon={<icon.Shots />}
-                label="重新跟随分镜"
-                {...(followBlocked && { disabled: followBlocked })}
-                onPick={() => {
-                  close()
-                  if (lost()) setAsking(cut)
-                  else follow()
+    <>
+      {comparing && (
+        <TakeDesk
+          key={selected}
+          store={store}
+          editor={editor}
+          episode={episode}
+          cut={cut}
+          played={played}
+          index={proofIndex}
+          readOnly={readOnly}
+          onSelect={compareTake}
+          onEdit={edit}
+          onChange={update}
+          onClose={() => setProofCut(undefined)}
+        />
+      )}
+      {/* Under the desk the panels go on with their work and keep what was typed in them. */}
+      <main ref={page} className="film-workspace" aria-label="剪辑" inert={comparing} onDragEnd={() => setDropTarget(undefined)}>
+        <div className="film-commandbar">
+          <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
+            {episode.cuts.map((c) => (
+              <option value={c.id} key={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {cut.follows && length > 0 && <Chip tip="画面按分镜排列，编辑后不再跟随">跟随分镜</Chip>}
+          {!readOnly && (
+            <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
+              <icon.Copy />
+            </button>
+          )}
+          {mayFollow && (
+            <IconMenu label="更多" icon={<icon.More />}>
+              {(close) => (
+                <MenuAction
+                  icon={<icon.Shots />}
+                  label="重新跟随分镜"
+                  {...(followBlocked && { disabled: followBlocked })}
+                  onPick={() => {
+                    close()
+                    if (lost()) setAsking(cut)
+                    else follow()
+                  }}
+                />
+              )}
+            </IconMenu>
+          )}
+          {board.lacking.length > 0 && length > 0 && !readOnly && (
+            <button type="button" className="film-tool" onClick={() => assemble(board.lacking)}>
+              添加 {board.lacking.length} 镜
+            </button>
+          )}
+          {board.gone.length > 0 && !readOnly && (
+            <button type="button" className="film-tool film-alert" data-tip="定位下一个已删除的镜头" onClick={() => next(board.gone)}>
+              {board.gone.length} 镜已删除
+            </button>
+          )}
+          {placeholders.length > 0 && (
+            <button
+              type="button"
+              className="film-tool film-alert"
+              aria-label={placeholders.length + ' 镜待补画面'}
+              data-tip="定位下一个缺少画面的镜头"
+              onClick={() => next(placeholders)}
+            >
+              {placeholders.length} 镜待补画面
+            </button>
+          )}
+          {!right && !region?.boxing && range && !range.clip.source && !readOnly && head.direction === 'paused' && !dropTarget && (
+            <div className="film-fill" role="group" aria-label="当前镜头">
+              <button
+                type="button"
+                className="film-tool"
+                onClick={() => {
+                  jump(range.clip.id)
+                  setLibrary(true)
                 }}
-              />
-            )}
-          </IconMenu>
-        )}
-        {board.lacking.length > 0 && length > 0 && !readOnly && (
-          <button type="button" className="film-tool" onClick={() => assemble(board.lacking)}>
-            添加 {board.lacking.length} 镜
-          </button>
-        )}
-        {board.gone.length > 0 && !readOnly && (
-          <button type="button" className="film-tool film-alert" data-tip="定位下一个已删除的镜头" onClick={() => next(board.gone)}>
-            {board.gone.length} 镜已删除
-          </button>
-        )}
-        {placeholders.length > 0 && (
-          <button
-            type="button"
-            className="film-tool film-alert"
-            aria-label={placeholders.length + ' 镜待补画面'}
-            data-tip="定位下一个缺少画面的镜头"
-            onClick={() => next(placeholders)}
-          >
-            {placeholders.length} 镜待补画面
-          </button>
-        )}
-        {!right && !region?.boxing && range && !range.clip.source && !readOnly && head.direction === 'paused' && !dropTarget && (
-          <div className="film-fill" role="group" aria-label="当前镜头">
+              >
+                选择画面
+              </button>
+              {range.clip.shotId && (
+                <button type="button" className="film-tool" onClick={() => showShot(range.clip.id, range.clip.shotId)}>
+                  查看分镜
+                </button>
+              )}
+            </div>
+          )}
+          {library && chosen && !readOnly && (
+            <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
+              <option value="keep">保持时长</option>
+              <option value="ripple">波纹替换</option>
+            </select>
+          )}
+          {take && (
             <button
               type="button"
               className="film-tool"
               onClick={() => {
-                jump(range.clip.id)
-                setLibrary(true)
+                if (review) store.set({ agentVisit: null })
+                setRegion(undefined)
+                setAudition(undefined)
+                compareTake(take.id)
               }}
             >
-              选择画面
+              <icon.Compare />
+              比稿试剪
             </button>
-            {range.clip.shotId && (
-              <button type="button" className="film-tool" onClick={() => showShot(range.clip.id, range.clip.shotId)}>
-                查看分镜
-              </button>
-            )}
-          </div>
-        )}
-        {library && chosen && !readOnly && (
-          <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
-            <option value="keep">保持时长</option>
-            <option value="ripple">波纹替换</option>
-          </select>
-        )}
-        {take && (
-          <button
-            type="button"
-            className="film-tool"
-            onClick={() => {
-              if (review) store.set({ agentVisit: null })
-              setRegion(undefined)
-              setAudition(undefined)
-              compareTake(take.id)
-            }}
-          >
-            <icon.Compare />
-            比稿试剪
-          </button>
-        )}
-        <span className="film-spacer" />
-        <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>
-          {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
-        </PanelButton>
-        <PanelButton className="film-tool" {...opens('creation')}>
-          创作
-        </PanelButton>
-        <PanelButton className="film-tool" {...opens('finishing')}>
-          精修
-        </PanelButton>
-        <PanelButton className="film-tool" {...opens('production')}>
-          制作
-        </PanelButton>
-        <PanelButton className="film-tool" {...opens('versions')}>
-          版本与审阅{openReviews.length > 0 && <b>{openReviews.length}</b>}
-        </PanelButton>
-        {mayEdit && (
-          <PanelButton className="film-tool" aria-label="导演审片" {...opens('review')}>
-            审片
+          )}
+          <span className="film-spacer" />
+          <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>
+            {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
           </PanelButton>
+          <PanelButton className="film-tool" {...opens('creation')}>
+            创作
+          </PanelButton>
+          <PanelButton className="film-tool" {...opens('finishing')}>
+            精修
+          </PanelButton>
+          <PanelButton className="film-tool" {...opens('production')}>
+            制作
+          </PanelButton>
+          <PanelButton className="film-tool" {...opens('versions')}>
+            版本与审阅{openReviews.length > 0 && <b>{openReviews.length}</b>}
+          </PanelButton>
+          {mayEdit && (
+            <PanelButton className="film-tool" aria-label="导演审片" {...opens('review')}>
+              审片
+            </PanelButton>
+          )}
+          {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
+          <PanelButton
+            className="icon-button"
+            aria-label="检视器"
+            data-tip={selected ? '检视器' : '先在时间线上选择片段'}
+            disabled={!selected}
+            {...opens('inspector')}
+          >
+            <icon.SidePanel />
+          </PanelButton>
+        </div>
+        {mayFollow && !followBlocked && asking === cut && (
+          <ConfirmBar
+            question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
+            onClose={() => setAsking(undefined)}
+          />
         )}
-        {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
-        <PanelButton
-          className="icon-button"
-          aria-label="检视器"
-          data-tip={selected ? '检视器' : '先在时间线上选择片段'}
-          disabled={!selected}
-          {...opens('inspector')}
-        >
-          <icon.SidePanel />
-        </PanelButton>
-      </div>
-      {mayFollow && !followBlocked && asking === cut && (
-        <ConfirmBar
-          question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
-          onClose={() => setAsking(undefined)}
-        />
-      )}
-      <div className="film-upper">
-        {library && (
-          <SidePart id="panel library" label="设定与素材" close={() => setLibrary(false)}>
-            <Library
-              store={store}
-              film={film}
-              onChange={editor.change}
-              readOnly={!mayEdit}
-              useLabel={chosen ? (chosen.source ? '替换画面' : '填入镜头') : '追加到末尾'}
-              onUse={(file) => add(file)}
-              onPreview={(file) => {
-                pause()
-                setSourceAsset(file.asset)
-              }}
-              preview={
-                source && (
-                  <SourceMonitor
-                    key={sourceKey}
-                    source={source}
-                    cut={cut}
-                    marks={zones[sourceKey] ?? {}}
-                    onMark={(marks) => setZones((zones) => ({ ...zones, [sourceKey]: marks }))}
-                    {...(replacement && { replaceId: replacement })}
-                    pastPicture={frame > pictureEnd}
-                    readOnly={readOnly}
-                    playing={playing || reverse || audition === 'preview'}
-                    onPlay={() => {
-                      pause()
-                      setAudition('source')
-                    }}
-                    onPlace={(file, destination, take) => place(file, frame, destination, take)}
-                  />
-                )
-              }
-              onClose={() => setLibrary(false)}
-              {...(chosen?.shotId ? { shotId: chosen.shotId } : {})}
-            />
-          </SidePart>
-        )}
-        <section className="film-program" ref={program}>
-          <div className="film-monitor-wrap" {...(!right && !region?.boxing && dropEvents(true))}>
-            {!right && dropTarget && (
-              <span className="film-drop">{dropTarget === 'append' ? '追加到末尾' : ripple ? '波纹替换' : '替换画面 · 保持时长'}</span>
-            )}
-            {comparison && right ? (
-              <CompareMonitor
-                left={played}
-                right={right}
-                mode={comparison.mode}
-                frame={displayFrame}
-                playing={playing}
-                onSeek={setFrame}
-                onPause={pause}
-                resolution={resolution}
-                {...(loop && { loop })}
+        <div className="film-upper">
+          {library && (
+            <SidePart id="panel library" label="设定与素材" close={() => setLibrary(false)}>
+              <Library
+                store={store}
+                film={film}
+                onChange={editor.change}
+                readOnly={!mayEdit}
+                useLabel={chosen ? (chosen.source ? '替换画面' : '填入镜头') : '追加到末尾'}
+                onUse={(file) => add(file)}
+                onPreview={(file) => {
+                  pause()
+                  setSourceAsset(file.asset)
+                }}
+                preview={
+                  source && (
+                    <SourceMonitor
+                      key={sourceKey}
+                      source={source}
+                      cut={cut}
+                      marks={zones[sourceKey] ?? {}}
+                      onMark={(marks) => setZones((zones) => ({ ...zones, [sourceKey]: marks }))}
+                      {...(replacement && { replaceId: replacement })}
+                      pastPicture={frame > pictureEnd}
+                      readOnly={readOnly}
+                      playing={playing || reverse || comparing || audition === 'preview'}
+                      onPlay={() => {
+                        pause()
+                        setAudition('source')
+                      }}
+                      onPlace={(file, destination, take) => place(file, frame, destination, take)}
+                    />
+                  )
+                }
+                onClose={() => setLibrary(false)}
+                {...(chosen?.shotId ? { shotId: chosen.shotId } : {})}
               />
-            ) : length ? (
-              <PreviewCache store={store} episode={episode} cut={cut} {...(marked && { range: marked })}>
-                <Monitor
-                  cut={played}
+            </SidePart>
+          )}
+          <section className="film-program" ref={program}>
+            <div className="film-monitor-wrap" {...(!right && !region?.boxing && dropEvents(true))}>
+              {!right && dropTarget && (
+                <span className="film-drop">{dropTarget === 'append' ? '追加到末尾' : ripple ? '波纹替换' : '替换画面 · 保持时长'}</span>
+              )}
+              {comparison && right ? (
+                <CompareMonitor
+                  left={played}
+                  right={right}
+                  mode={comparison.mode}
                   frame={displayFrame}
-                  boxing={!!region?.boxing}
-                  {...(box && { box })}
-                  {...(!readOnly && boxTarget && { onBox: markBox })}
                   playing={playing}
                   onSeek={setFrame}
                   onPause={pause}
                   resolution={resolution}
                   {...(loop && { loop })}
-                  {...(selected && { selected })}
-                  onSelect={(id) => {
-                    select(id)
-                    inspectSelection()
-                  }}
-                  {...(!reviewing &&
-                    !readOnly &&
-                    !reverse &&
-                    !chosen?.protected &&
-                    !cut.locked.includes('picture') && { onTransform: transform })}
-                  {...(!reviewing &&
-                    !readOnly &&
-                    !cut.locked.includes('captions') && {
-                      onCaptionHeight: (captionHeight: number) => update({ ...cut, captionHeight }),
-                      onCaptionPosition: (id, y, x, delta) =>
-                        update({
-                          ...cut,
-                          captions: cut.captions.map((c) => (c.id === id ? placeCaption(c, { x, y }, delta) : c)),
-                        }),
-                    })}
                 />
-              </PreviewCache>
-            ) : (
-              <div className="film-start">
-                <icon.Film />
-                <h2>{story.shots.length ? '从分镜开始剪辑' : '添加素材'}</h2>
-                {!readOnly && (
-                  <div>
-                    {story.shots.length > 0 ? (
-                      <button type="button" className="film-export-button" onClick={() => assemble(story.shots)}>
-                        添加 {story.shots.length} 个镜头
+              ) : length ? (
+                <PreviewCache store={store} episode={episode} cut={cut} {...(marked && { range: marked })}>
+                  <Monitor
+                    cut={played}
+                    frame={displayFrame}
+                    boxing={!!region?.boxing}
+                    {...(box && { box })}
+                    {...(!readOnly && boxTarget && { onBox: markBox })}
+                    playing={playing}
+                    onSeek={setFrame}
+                    onPause={pause}
+                    resolution={resolution}
+                    {...(loop && { loop })}
+                    {...(selected && { selected })}
+                    onSelect={(id) => {
+                      select(id)
+                      inspectSelection()
+                    }}
+                    {...(!reviewing &&
+                      !readOnly &&
+                      !reverse &&
+                      !chosen?.protected &&
+                      !cut.locked.includes('picture') && { onTransform: transform })}
+                    {...(!reviewing &&
+                      !readOnly &&
+                      !cut.locked.includes('captions') && {
+                        onCaptionHeight: (captionHeight: number) => update({ ...cut, captionHeight }),
+                        onCaptionPosition: (id, y, x, delta) =>
+                          update({
+                            ...cut,
+                            captions: cut.captions.map((c) => (c.id === id ? placeCaption(c, { x, y }, delta) : c)),
+                          }),
+                      })}
+                  />
+                </PreviewCache>
+              ) : (
+                <div className="film-start">
+                  <icon.Film />
+                  <h2>{story.shots.length ? '从分镜开始剪辑' : '添加素材'}</h2>
+                  {!readOnly && (
+                    <div>
+                      {story.shots.length > 0 ? (
+                        <button type="button" className="film-export-button" onClick={() => assemble(story.shots)}>
+                          添加 {story.shots.length} 个镜头
+                        </button>
+                      ) : (
+                        <button type="button" className="film-export-button" onClick={() => setLibrary(true)}>
+                          导入素材
+                        </button>
+                      )}
+                      <button type="button" className="film-tool" onClick={toBoard}>
+                        查看分镜
                       </button>
-                    ) : (
-                      <button type="button" className="film-export-button" onClick={() => setLibrary(true)}>
-                        导入素材
-                      </button>
-                    )}
-                    <button type="button" className="film-tool" onClick={toBoard}>
-                      查看分镜
-                    </button>
-                  </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="film-transport">
+              {fullscreen && (
+                <input
+                  type="range"
+                  aria-label="全屏播放头"
+                  min={0}
+                  max={length}
+                  value={frame}
+                  aria-valuetext={timecode(frame, cut.fps)}
+                  onChange={(e) => seek(Number(e.target.value))}
+                />
+              )}
+              {head.transport}
+              <div className="film-edit-tools">
+                {!readOnly && !right && (
+                  <button
+                    type="button"
+                    className="film-tool film-box-toggle"
+                    aria-label="框选画面"
+                    aria-pressed={!!region?.boxing}
+                    data-tip={
+                      region?.boxing
+                        ? '取消框选'
+                        : !boxTarget
+                          ? '请先定位到有画面的帧'
+                          : panel === 'production'
+                            ? '框选制作区域'
+                            : reviewing
+                              ? '框选批注区域'
+                              : '框选画面，交给小派或精修'
+                    }
+                    disabled={!boxTarget}
+                    onClick={toggleBox}
+                  >
+                    <icon.Area />
+                    <span>框选</span>
+                  </button>
                 )}
-              </div>
-            )}
-          </div>
-          <div className="film-transport">
-            {fullscreen && (
-              <input
-                type="range"
-                aria-label="全屏播放头"
-                min={0}
-                max={length}
-                value={frame}
-                aria-valuetext={timecode(frame, cut.fps)}
-                onChange={(e) => seek(Number(e.target.value))}
-              />
-            )}
-            {head.transport}
-            <div className="film-edit-tools">
-              {!readOnly && !right && (
+                {head.markTools}
+                <select
+                  aria-label="预览分辨率"
+                  data-tip="预览分辨率"
+                  value={resolution}
+                  onChange={(e) => setResolution(Number(e.target.value))}
+                >
+                  <option value={1}>全分辨率</option>
+                  <option value={0.5}>1/2</option>
+                  <option value={0.25}>1/4</option>
+                </select>
                 <button
                   type="button"
-                  className="film-tool film-box-toggle"
-                  aria-label="框选画面"
-                  aria-pressed={!!region?.boxing}
-                  data-tip={
-                    region?.boxing
-                      ? '取消框选'
-                      : !boxTarget
-                        ? '请先定位到有画面的帧'
-                        : panel === 'production'
-                          ? '框选制作区域'
-                          : reviewing
-                            ? '框选批注区域'
-                            : '框选画面，交给小派或精修'
-                  }
-                  disabled={!boxTarget}
-                  onClick={toggleBox}
+                  className="film-tool"
+                  aria-label={fullscreen ? '退出全屏' : '全屏预览'}
+                  data-tip={fullscreen ? '退出全屏 Esc' : '全屏预览 F'}
+                  disabled={!length && !fullscreen}
+                  onClick={() => void toggleFullscreen()}
                 >
-                  <icon.Area />
-                  <span>框选</span>
+                  {fullscreen ? <icon.Close /> : <icon.Viewfinder />}
                 </button>
-              )}
-              {head.markTools}
-              <select
-                aria-label="预览分辨率"
-                data-tip="预览分辨率"
-                value={resolution}
-                onChange={(e) => setResolution(Number(e.target.value))}
-              >
-                <option value={1}>全分辨率</option>
-                <option value={0.5}>1/2</option>
-                <option value={0.25}>1/4</option>
-              </select>
-              <button
-                type="button"
-                className="film-tool"
-                aria-label={fullscreen ? '退出全屏' : '全屏预览'}
-                data-tip={fullscreen ? '退出全屏 Esc' : '全屏预览 F'}
-                disabled={!length && !fullscreen}
-                onClick={() => void toggleFullscreen()}
-              >
-                {fullscreen ? <icon.Close /> : <icon.Viewfinder />}
-              </button>
+              </div>
             </div>
-          </div>
-        </section>
-        {review && desk && (
-          <SidePart id="panel agent changes" label="小派改动" at={review.id} close={closeSide}>
-            <AgentChanges
-              key={`${desk.turn}:${review.id}`}
-              store={store}
-              desk={desk}
-              visit={review}
-              refreshing={loading}
-              cut={review === local ? cut : undefined}
-              pointed={pointed?.request === request ? pointed?.mark : undefined}
-              readOnly={readOnly}
-              {...previewAudio}
-              onLocate={locateChange}
-              onClose={closeSide}
-            />
-          </SidePart>
-        )}
-        {panel === 'inspector' && selected && (
-          <SidePart id="panel inspector" label="检视器" at={selected} close={closeSide}>
-            <Inspector
-              cut={cut}
-              selected={selected}
-              showWords={edited?.piece === selected}
-              selectedIds={selectedIds}
-              {...(marked && { range: marked })}
-              {...(own &&
-                !readOnly && {
-                  onTrackMask: (id: string, index: number) => analyze({ type: 'trackMask', id, index }),
-                  onMatchCut: (id: string) => analyze({ type: 'matchCut', id }),
-                })}
-              frame={frame}
-              onSeek={seek}
-              onChange={update}
-              onEdit={edit}
-              readOnly={readOnly}
-              onShot={(shot) => showShot(selected, shot)}
-              onClose={closeSide}
-              versions={chosen?.shotId ? shotVersions(doc, chosen.shotId) : []}
-              soundSources={film.materials.map((material) => material.source)}
-              onDetachAudio={detachAudio}
-              silent={silent}
-              {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
-            />
-          </SidePart>
-        )}
-        {panel === 'creation' && (
-          <SidePart id="panel creation" label="创作" at={cut.id} close={closeSide}>
-            <Creation
-              {...editView}
-              {...previewTools}
-              {...(analysis && { analysis, onStarted: () => setAnalysis(undefined) })}
-              onImportCaptions={() => show('settings')}
-            />
-          </SidePart>
-        )}
-        {panel === 'finishing' && (
-          <SidePart id="panel finishing" label="精修" at={cut.id} close={closeSide}>
-            <Finishing {...editView} {...(finding && { finding })} />
-          </SidePart>
-        )}
-        {panel === 'production' && (
-          <SidePart id="panel production" label="制作" at={cut.id} close={closeSide}>
-            <Production
-              {...editView}
-              {...previewTools}
-              tab={studio}
-              onTab={setStudio}
-              onRange={setMarkers}
-              onZoom={(range) => setZoom({ ...range })}
-              {...(!readOnly && boxTarget && { onBox: toggleBox })}
-              onHandoff={() => void showExport(true)}
-            />
-          </SidePart>
-        )}
-        {reviewer && (
-          <SidePart id="panel review" label="审片" at={cut.id} close={closeSide}>
-            <DirectorReview
-              key={reviewer}
-              {...editView}
-              reviewer={reviewer}
-              length={length}
-              {...previewAudio}
-              onSeek={seekReview}
-              boxing={!!region?.boxing}
-              {...(!readOnly && boxTarget && { onBox: toggleBox })}
-            />
-          </SidePart>
-        )}
-        {panel === 'versions' && (
-          <SidePart id="panel versions" label="版本与审阅" at={episode.id} close={closeSide}>
-            <Versions
-              store={store}
-              episode={episode}
-              seen={seen}
-              frame={frame}
-              author={principal.name}
-              readOnly={readOnly}
-              onChange={changeVersions}
-              onSeek={seek}
-              onReview={openReview}
-              {...(comparison && { compare: comparison })}
-              onCompare={setComparison}
-              onClose={closeSide}
-            />
-          </SidePart>
-        )}
-        {panel === 'settings' && (
-          <SidePart id="panel settings" label="剪辑设置" at={cut.id} close={closeSide}>
-            {() => (
-              <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
-                <div className="film-settings">
-                  <label data-tip={protectedPicture && '先解除镜头保护'}>
-                    分辨率
-                    <select
-                      aria-label="分辨率"
-                      disabled={readOnly || !!protectedPicture}
-                      value={cut.width + 'x' + cut.height}
-                      onChange={(e) => {
-                        const [width, height] = e.target.value.split('x').map(Number)
-                        update({ ...cut, width: width!, height: height! })
-                      }}
-                    >
-                      {sizes.map(([w, h]) => (
-                        <option key={w + 'x' + h} value={w + 'x' + h}>
-                          {w} × {h}
-                        </option>
+          </section>
+          {review && desk && (
+            <SidePart id="panel agent changes" label="小派改动" at={review.id} close={closeSide}>
+              <AgentChanges
+                key={`${desk.turn}:${review.id}`}
+                store={store}
+                desk={desk}
+                visit={review}
+                refreshing={loading}
+                cut={review === local ? cut : undefined}
+                pointed={pointed?.request === request ? pointed?.mark : undefined}
+                readOnly={readOnly}
+                {...previewAudio}
+                onLocate={locateChange}
+                onClose={closeSide}
+              />
+            </SidePart>
+          )}
+          {panel === 'inspector' && selected && (
+            <SidePart id="panel inspector" label="检视器" at={selected} close={closeSide}>
+              <Inspector
+                cut={cut}
+                selected={selected}
+                showWords={edited?.piece === selected}
+                selectedIds={selectedIds}
+                {...(marked && { range: marked })}
+                {...(own &&
+                  !readOnly && {
+                    onTrackMask: (id: string, index: number) => analyze({ type: 'trackMask', id, index }),
+                    onMatchCut: (id: string) => analyze({ type: 'matchCut', id }),
+                  })}
+                frame={frame}
+                onSeek={seek}
+                onChange={update}
+                onEdit={edit}
+                readOnly={readOnly}
+                onShot={(shot) => showShot(selected, shot)}
+                onClose={closeSide}
+                versions={chosen?.shotId ? shotVersions(doc, chosen.shotId) : []}
+                soundSources={film.materials.map((material) => material.source)}
+                onDetachAudio={detachAudio}
+                silent={silent}
+                {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
+              />
+            </SidePart>
+          )}
+          {panel === 'creation' && (
+            <SidePart id="panel creation" label="创作" at={cut.id} close={closeSide}>
+              <Creation
+                {...editView}
+                {...previewTools}
+                {...(analysis && { analysis, onStarted: () => setAnalysis(undefined) })}
+                onImportCaptions={() => show('settings')}
+              />
+            </SidePart>
+          )}
+          {panel === 'finishing' && (
+            <SidePart id="panel finishing" label="精修" at={cut.id} close={closeSide}>
+              <Finishing {...editView} {...(finding && { finding })} />
+            </SidePart>
+          )}
+          {panel === 'production' && (
+            <SidePart id="panel production" label="制作" at={cut.id} close={closeSide}>
+              <Production
+                {...editView}
+                {...previewTools}
+                tab={studio}
+                onTab={setStudio}
+                onRange={setMarkers}
+                onZoom={(range) => setZoom({ ...range })}
+                {...(!readOnly && boxTarget && { onBox: toggleBox })}
+                onHandoff={() => void showExport(true)}
+              />
+            </SidePart>
+          )}
+          {reviewer && (
+            <SidePart id="panel review" label="审片" at={cut.id} close={closeSide}>
+              <DirectorReview
+                key={reviewer}
+                {...editView}
+                reviewer={reviewer}
+                length={length}
+                {...previewAudio}
+                onSeek={seekReview}
+                boxing={!!region?.boxing}
+                {...(!readOnly && boxTarget && { onBox: toggleBox })}
+              />
+            </SidePart>
+          )}
+          {panel === 'versions' && (
+            <SidePart id="panel versions" label="版本与审阅" at={episode.id} close={closeSide}>
+              <Versions
+                store={store}
+                episode={episode}
+                seen={seen}
+                frame={frame}
+                author={principal.name}
+                readOnly={readOnly}
+                onChange={changeVersions}
+                onSeek={seek}
+                onReview={openReview}
+                {...(comparison && { compare: comparison })}
+                onCompare={setComparison}
+                onClose={closeSide}
+              />
+            </SidePart>
+          )}
+          {panel === 'settings' && (
+            <SidePart id="panel settings" label="剪辑设置" at={cut.id} close={closeSide}>
+              {() => (
+                <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
+                  <div className="film-settings">
+                    <label data-tip={protectedPicture && '先解除镜头保护'}>
+                      分辨率
+                      <select
+                        aria-label="分辨率"
+                        disabled={readOnly || !!protectedPicture}
+                        value={cut.width + 'x' + cut.height}
+                        onChange={(e) => {
+                          const [width, height] = e.target.value.split('x').map(Number)
+                          update({ ...cut, width: width!, height: height! })
+                        }}
+                      >
+                        {sizes.map(([w, h]) => (
+                          <option key={w + 'x' + h} value={w + 'x' + h}>
+                            {w} × {h}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label data-tip={protectedPicture && '先解除镜头保护'}>
+                      帧率
+                      <select
+                        aria-label="帧率"
+                        value={cut.fps}
+                        disabled={readOnly || cut.locked.length > 0 || !!protectedPicture}
+                        onChange={(e) => {
+                          try {
+                            update(changeRate(cut, Number(e.target.value)))
+                          } catch (error) {
+                            message(error)
+                          }
+                        }}
+                      >
+                        {[24, 25, 30, 48, 50, 60].map((f) => (
+                          <option key={f}>{f}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {!readOnly && (
+                      <>
+                        <button
+                          type="button"
+                          className="film-tool"
+                          data-tip="对白出现时降低背景声和配乐音量"
+                          disabled={!played.sounds.length}
+                          onClick={() => {
+                            const next = apply(() => balanceAudio(cut))
+                            if (next && equal(cut, next)) toast('没有需要压低的背景声或配乐')
+                          }}
+                        >
+                          <icon.Headphones />
+                          自动混音
+                        </button>
+                        <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />
+                      </>
+                    )}
+                    {pictures
+                      .filter((c) => c.excluded)
+                      .map((c) => (
+                        <button
+                          type="button"
+                          className="film-tool"
+                          key={c.id}
+                          disabled={readOnly || c.protected}
+                          onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                        >
+                          恢复「{c.name}」
+                        </button>
                       ))}
-                    </select>
-                  </label>
-                  <label data-tip={protectedPicture && '先解除镜头保护'}>
-                    帧率
-                    <select
-                      aria-label="帧率"
-                      value={cut.fps}
-                      disabled={readOnly || cut.locked.length > 0 || !!protectedPicture}
-                      onChange={(e) => {
-                        try {
-                          update(changeRate(cut, Number(e.target.value)))
-                        } catch (error) {
-                          message(error)
-                        }
-                      }}
+                  </div>
+                  {cut.captions.length > 0 && (
+                    <div className="film-inspector">
+                      <AllCaptions cut={cut} disabled={readOnly || cut.locked.includes('captions')} change={update} fail={toast} />
+                    </div>
+                  )}
+                </SidePanel>
+              )}
+            </SidePart>
+          )}
+        </div>
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-label="调整时间线高度"
+          aria-orientation="horizontal"
+          aria-valuemin={30}
+          aria-valuemax={60}
+          aria-valuenow={height}
+          className="film-size"
+          onPointerDown={resize}
+          onPointerMove={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId))
+              setHeight(Math.min(60, Math.max(30, 100 - (e.clientY / window.innerHeight) * 100)))
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault()
+              setHeight(Math.min(60, Math.max(30, height + (e.key === 'ArrowUp' ? 1 : -1))))
+            }
+          }}
+        />
+        <div className="film-lower" style={{ height: height + 'vh' }} {...dropEvents(false)}>
+          <Timeline
+            mark={(id) => <AgentMark store={store} place={filmPiece(id)} />}
+            agentButton={
+              desk && latest ? (
+                <PanelButton
+                  side="right"
+                  className="film-tool film-agent-open"
+                  aria-label="小派改动"
+                  data-tip={`${latest.name} · ${latest.title}`}
+                  open={review === latest}
+                  disabled={loading}
+                  set={(open) => (open ? openCutVisit(store, desk.turn, latest) : closeSide())}
+                >
+                  <icon.Spark />
+                  {latest.state === 'pending' ? <b>待确认 {latest.groups.length} 组</b> : `小派改动 ${desk.visits.length} 步`}
+                </PanelButton>
+              ) : error ? (
+                <button type="button" className="film-tool" data-tip={error} onClick={() => store.set({ agentDesk: null })}>
+                  重试读取小派改动
+                </button>
+              ) : loading ? (
+                <span role="status">正在读取改动…</span>
+              ) : null
+            }
+            {...(local && { changes: { visit: local, open: locateChange } })}
+            tools={
+              !readOnly && (
+                <>
+                  <button
+                    type="button"
+                    className="film-tool"
+                    onClick={split}
+                    disabled={!inside || ('protected' in target && target.protected)}
+                    data-tip="分割 C"
+                  >
+                    <icon.Scissors />
+                    分割
+                  </button>
+                  <button type="button" className="film-tool" onClick={() => addCaption(false)}>
+                    字幕
+                  </button>
+                  <button type="button" className="film-tool" onClick={() => addCaption(true)} data-tip="添加独立标题轨">
+                    标题
+                  </button>
+                  <button
+                    type="button"
+                    className="film-tool"
+                    data-tip="把当前播放帧、选段和选框交给小派"
+                    disabled={!length && !selectedIds.length}
+                    onClick={() => void askAgent()}
+                  >
+                    <icon.Spark />
+                    指哪改哪
+                  </button>
+                  {selectedIds.length > 1 && <span className="film-selection-count">已选 {selectedIds.length}</span>}
+                  {canGroup && (
+                    <button
+                      type="button"
+                      className="film-tool"
+                      aria-label="编组"
+                      disabled={protectedSelection}
+                      data-tip={`编组 ${chordText('Mod+G')}`}
+                      onClick={() => group(true)}
                     >
-                      {[24, 25, 30, 48, 50, 60].map((f) => (
-                        <option key={f}>{f}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {!readOnly && (
+                      <icon.Link />
+                    </button>
+                  )}
+                  {grouped && (
+                    <button
+                      type="button"
+                      className="film-tool"
+                      aria-label="取消编组"
+                      disabled={protectedSelection}
+                      data-tip={`取消编组 ${chordText('Mod+Shift+G')}`}
+                      onClick={() => group(false)}
+                    >
+                      <icon.Unlink />
+                    </button>
+                  )}
+                  {selected && (
                     <>
                       <button
                         type="button"
                         className="film-tool"
-                        data-tip="对白出现时降低背景声和配乐音量"
-                        disabled={!played.sounds.length}
-                        onClick={() => {
-                          const next = apply(() => balanceAudio(cut))
-                          if (next && equal(cut, next)) toast('没有需要压低的背景声或配乐')
-                        }}
+                        aria-label="复制片段"
+                        data-tip={`复制片段 ${chordText('Mod+D')}`}
+                        onClick={duplicate}
                       >
-                        <icon.Headphones />
-                        自动混音
+                        <icon.Copy />
                       </button>
-                      <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />
-                    </>
-                  )}
-                  {pictures
-                    .filter((c) => c.excluded)
-                    .map((c) => (
                       <button
                         type="button"
                         className="film-tool"
-                        key={c.id}
-                        disabled={readOnly || c.protected}
-                        onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                        aria-label="删除所选"
+                        data-tip="删除所选 Delete"
+                        disabled={protectedSelection}
+                        onClick={remove}
                       >
-                        恢复「{c.name}」
+                        <icon.Trash />
                       </button>
-                    ))}
-                </div>
-                {cut.captions.length > 0 && (
-                  <div className="film-inspector">
-                    <AllCaptions cut={cut} disabled={readOnly || cut.locked.includes('captions')} change={update} fail={toast} />
-                  </div>
-                )}
-              </SidePanel>
-            )}
-          </SidePart>
+                    </>
+                  )}
+                </>
+              )
+            }
+            cut={cut}
+            frame={frame}
+            {...(selected ? { selected } : {})}
+            selectedIds={selectedIds}
+            findings={findings}
+            {...(marked && { range: marked })}
+            {...(zoom && { zoom })}
+            onRange={setMarkers}
+            onChapters={() => {
+              setStudio('章节')
+              show('production')
+            }}
+            onFinding={(id) => {
+              const review = openReviews.find((r) => r.id === id)
+              if (review) openReview(review, cut)
+            }}
+            onSelect={jump}
+            onToggle={toggle}
+            onMoveItems={(ids, delta) => {
+              const next = apply(() => moveItems(cut, ids, delta))
+              if (!next) return
+              const primary = selected && ids.includes(selected) ? selected : ids[0]
+              if (primary) {
+                const moved = selectedTimelineItem(next, primary)?.item
+                if (moved) setFrame(moved.start)
+              }
+            }}
+            onDropSource={(file, at, destination) => {
+              setDropTarget(undefined)
+              const material = film.materials.find((m) => equal(m.source, file))
+              if (!material) {
+                toast('请先将素材加入当前项目')
+                return
+              }
+              if (destination.kind === 'picture') place(material.source, at, { kind: 'insert' })
+              else if (destination.kind === 'overlay') place(material.source, at, { kind: 'overlay', lane: destination.lane })
+              else
+                place(material.source, at, {
+                  kind: 'audio',
+                  lane: destination.lane,
+                  ...(destination.track && { track: destination.track }),
+                })
+            }}
+            onSeek={seek}
+            onEdit={edit}
+            onChange={update}
+            readOnly={readOnly}
+            audioUrl={audioUrl}
+            silent={silent}
+          />
+        </div>
+        {exporting && (
+          <ExportDialog
+            store={store}
+            episode={episode}
+            handoff={handoff}
+            readOnly={readOnly}
+            {...(marked && { range: marked })}
+            onClose={() => store.set({ exportDialog: null })}
+            onSelect={jump}
+          />
         )}
-      </div>
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-label="调整时间线高度"
-        aria-orientation="horizontal"
-        aria-valuemin={30}
-        aria-valuemax={60}
-        aria-valuenow={height}
-        className="film-size"
-        onPointerDown={resize}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setHeight(Math.min(60, Math.max(30, 100 - (e.clientY / window.innerHeight) * 100)))
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-            e.preventDefault()
-            setHeight(Math.min(60, Math.max(30, height + (e.key === 'ArrowUp' ? 1 : -1))))
-          }
-        }}
-      />
-      <div className="film-lower" style={{ height: height + 'vh' }} {...dropEvents(false)}>
-        <Timeline
-          mark={(id) => <AgentMark store={store} place={filmPiece(id)} />}
-          agentButton={
-            desk && latest ? (
-              <PanelButton
-                side="right"
-                className="film-tool film-agent-open"
-                aria-label="小派改动"
-                data-tip={`${latest.name} · ${latest.title}`}
-                open={review === latest}
-                disabled={loading}
-                set={(open) => (open ? openCutVisit(store, desk.turn, latest) : closeSide())}
-              >
-                <icon.Spark />
-                {latest.state === 'pending' ? <b>待确认 {latest.groups.length} 组</b> : `小派改动 ${desk.visits.length} 步`}
-              </PanelButton>
-            ) : error ? (
-              <button type="button" className="film-tool" data-tip={error} onClick={() => store.set({ agentDesk: null })}>
-                重试读取小派改动
-              </button>
-            ) : loading ? (
-              <span role="status">正在读取改动…</span>
-            ) : null
-          }
-          {...(local && { changes: { visit: local, open: locateChange } })}
-          tools={
-            !readOnly && (
-              <>
-                <button
-                  type="button"
-                  className="film-tool"
-                  onClick={split}
-                  disabled={!inside || ('protected' in target && target.protected)}
-                  data-tip="分割 C"
-                >
-                  <icon.Scissors />
-                  分割
-                </button>
-                <button type="button" className="film-tool" onClick={() => addCaption(false)}>
-                  字幕
-                </button>
-                <button type="button" className="film-tool" onClick={() => addCaption(true)} data-tip="添加独立标题轨">
-                  标题
-                </button>
-                <button
-                  type="button"
-                  className="film-tool"
-                  data-tip="把当前播放帧、选段和选框交给小派"
-                  disabled={!length && !selectedIds.length}
-                  onClick={() => void askAgent()}
-                >
-                  <icon.Spark />
-                  指哪改哪
-                </button>
-                {selectedIds.length > 1 && <span className="film-selection-count">已选 {selectedIds.length}</span>}
-                {canGroup && (
-                  <button
-                    type="button"
-                    className="film-tool"
-                    aria-label="编组"
-                    disabled={protectedSelection}
-                    data-tip={`编组 ${chordText('Mod+G')}`}
-                    onClick={() => group(true)}
-                  >
-                    <icon.Link />
-                  </button>
-                )}
-                {grouped && (
-                  <button
-                    type="button"
-                    className="film-tool"
-                    aria-label="取消编组"
-                    disabled={protectedSelection}
-                    data-tip={`取消编组 ${chordText('Mod+Shift+G')}`}
-                    onClick={() => group(false)}
-                  >
-                    <icon.Unlink />
-                  </button>
-                )}
-                {selected && (
-                  <>
-                    <button
-                      type="button"
-                      className="film-tool"
-                      aria-label="复制片段"
-                      data-tip={`复制片段 ${chordText('Mod+D')}`}
-                      onClick={duplicate}
-                    >
-                      <icon.Copy />
-                    </button>
-                    <button
-                      type="button"
-                      className="film-tool"
-                      aria-label="删除所选"
-                      data-tip="删除所选 Delete"
-                      disabled={protectedSelection}
-                      onClick={remove}
-                    >
-                      <icon.Trash />
-                    </button>
-                  </>
-                )}
-              </>
-            )
-          }
-          cut={cut}
-          frame={frame}
-          {...(selected ? { selected } : {})}
-          selectedIds={selectedIds}
-          findings={findings}
-          {...(marked && { range: marked })}
-          {...(zoom && { zoom })}
-          onRange={setMarkers}
-          onChapters={() => {
-            setStudio('章节')
-            show('production')
-          }}
-          onFinding={(id) => {
-            const review = openReviews.find((r) => r.id === id)
-            if (review) openReview(review, cut)
-          }}
-          onSelect={jump}
-          onToggle={toggle}
-          onMoveItems={(ids, delta) => {
-            const next = apply(() => moveItems(cut, ids, delta))
-            if (!next) return
-            const primary = selected && ids.includes(selected) ? selected : ids[0]
-            if (primary) {
-              const moved = selectedTimelineItem(next, primary)?.item
-              if (moved) setFrame(moved.start)
-            }
-          }}
-          onDropSource={(file, at, destination) => {
-            setDropTarget(undefined)
-            const material = film.materials.find((m) => equal(m.source, file))
-            if (!material) {
-              toast('请先将素材加入当前项目')
-              return
-            }
-            if (destination.kind === 'picture') place(material.source, at, { kind: 'insert' })
-            else if (destination.kind === 'overlay') place(material.source, at, { kind: 'overlay', lane: destination.lane })
-            else
-              place(material.source, at, { kind: 'audio', lane: destination.lane, ...(destination.track && { track: destination.track }) })
-          }}
-          onSeek={seek}
-          onEdit={edit}
-          onChange={update}
-          readOnly={readOnly}
-          audioUrl={audioUrl}
-          silent={silent}
-        />
-      </div>
-      {exporting && (
-        <ExportDialog
-          store={store}
-          episode={episode}
-          handoff={handoff}
-          readOnly={readOnly}
-          {...(marked && { range: marked })}
-          onClose={() => store.set({ exportDialog: null })}
-          onSelect={jump}
-        />
-      )}
-    </main>
+      </main>
+    </>
   )
 }

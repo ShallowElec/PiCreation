@@ -9,6 +9,10 @@
   font-size: 13px;
   min-width: 0;
 }
+/* Laid out as before, so that its scrolling and measures are kept. */
+.film-workspace[inert] {
+  visibility: hidden;
+}
 .film-workspace :where(button, input, select, textarea):focus-visible {
   outline: 2px solid var(--pia-sun);
   outline-offset: 2px;
