@@ -13,7 +13,7 @@ import { client } from '../bridge'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
-import { useMenu } from '../registry'
+import { useKeyOf, useMenu } from '../registry'
 import { backToLocal, servers, shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { homeOf } from './homes'
@@ -31,6 +31,8 @@ export interface Entry {
   bad?: boolean
   /** ☰ leaves it to the entry: the canvas says it too, where it matters. */
   quiet?: boolean
+  /** Its name with the key that opens it. */
+  tip?: string | undefined
   current: boolean
   open(): void
 }
@@ -90,6 +92,7 @@ export function useEntries(store: Store): Entry[] {
   const onServer = useStore(store, (s) => s.server !== undefined)
   const updates = useStore(store, (s) => s.updates)
   const news = usePlaceNews(store)
+  const homeKey = useKeyOf(store)('library')
   const entries = useMenu(store, 'star.row').flatMap((command): Entry[] => {
     const id = contributionId(command)
     if (homeOf(id) !== 'places') return []
@@ -113,6 +116,7 @@ export function useEntries(store: Store): Entry[] {
       key: 'home',
       name: '首页',
       icon: <icon.Home />,
+      tip: homeKey ? `首页 ${homeKey}` : undefined,
       current: home && place === 'canvas',
       open: () => {
         if (home && place === 'canvas') document.querySelector('.home-scroll')?.scrollTo({ top: 0 })

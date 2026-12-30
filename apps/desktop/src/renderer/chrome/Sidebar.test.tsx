@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
+import { APP_COMMANDS, APP_KEYBINDINGS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
@@ -42,6 +42,7 @@ function open(at: Partial<State> = {}, more: object = {}) {
     contributions: {
       entries: [
         ...APP_COMMANDS.map((data) => ({ ...entry, kind: 'commands', id: data.id, data })),
+        ...APP_KEYBINDINGS.map((data) => ({ ...entry, kind: 'keybindings', id: data.command, data })),
         ...APP_MENUS.map((data, i) => ({ ...entry, kind: 'menus', id: String(i), data })),
       ],
     },
@@ -146,6 +147,15 @@ it('opens 模型库 at the tab it was left at before a restart', async () => {
   const { page, store } = open({ home: true }, { preferences: { keys: {}, remoteMachines: false, budget: null, modelsTab: 'sites' } })
   await page.click('模型库')
   expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
+})
+
+it.each([
+  ['its key', {}, '首页 Shift+P'],
+  ['the key it was given instead', { library: ['Shift+L'] }, '首页 Shift+L'],
+  ['no key once it has none', { library: [] }, undefined],
+])('names %s on 首页', (_, keys, tip) => {
+  const { page } = open({}, { preferences: { keys, remoteMachines: false, budget: null } })
+  expect(page.tagged('button').find((b) => b['aria-label'] === '首页')?.['data-tip']).toBe(tip)
 })
 
 it('leads from a place to the project page', async () => {

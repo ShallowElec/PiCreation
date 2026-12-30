@@ -48,7 +48,7 @@ export function Sidebar({ store }: { store: Store }) {
           className="icon-button side-entry"
           aria-label={entry.news ? `${entry.name}：${entry.news}` : entry.name}
           aria-current={entry.current ? 'page' : undefined}
-          data-tip={entry.news}
+          data-tip={entry.news ?? entry.tip}
           onClick={() => {
             // A page that shows something once, such as a token just made, keeps the window until it is done with.
             if (stayed()) return
