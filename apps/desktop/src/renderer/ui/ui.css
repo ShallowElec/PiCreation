@@ -2,24 +2,6 @@
  * The shared control kit (ui/*.tsx). Each tone sets three colours that its control picks from: words, the soft ground
  * under them, and the solid fill of a dot or a bar.
  */
-:root {
-  /* The names home/*.css still uses. */
-  --ui-ground: var(--sr-s1);
-  --ui-inset: var(--sr-s1);
-  --ui-pane: var(--sr-s2);
-  --ui-lift: var(--sr-s3);
-  --ui-hair: var(--sr-hair);
-  --ui-ink: var(--sr-t1);
-  --ui-dim: var(--sr-t2);
-  --ui-quiet: var(--sr-t3);
-  --pia-paper: var(--sr-s4);
-  --pia-sun: var(--sr-star);
-  --pia-sun-hover: var(--sr-star-hover);
-  --pia-sun-pressed: var(--sr-star-pressed);
-  --pia-sun-ink: var(--sr-star-ink);
-  --pia-edge: var(--sr-star);
-}
-
 .ui-neutral {
   --tone-ink: var(--sr-t2);
   --tone-soft: oklch(0.975 0.014 85 / 0.08);
