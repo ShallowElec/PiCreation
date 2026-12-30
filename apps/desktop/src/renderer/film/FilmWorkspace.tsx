@@ -222,6 +222,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const proofIndex = proofCut === cut.id ? played.clips.findIndex((c) => c.id === selected) : -1
   const comparing = proofIndex >= 0
   const page = useRef<HTMLElement>(null)
+  const compareButton = useRef<HTMLButtonElement>(null)
+  // The desk can also give way to an export or to the agent, which keep the focus.
+  const left = useRef(false)
+  useLayoutEffect(() => {
+    if (!comparing && left.current) compareButton.current?.focus({ preventScroll: true })
+    left.current = false
+  }, [comparing])
   // A file's own player, as a sound's in the library, hears of no other playback.
   useLayoutEffect(() => {
     if (comparing) for (const player of page.current!.querySelectorAll<HTMLMediaElement>('audio,video')) player.pause()
@@ -845,7 +852,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     <>
       {comparing && (
         <TakeDesk
-          key={selected}
           store={store}
           editor={editor}
           episode={episode}
@@ -856,7 +862,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           onSelect={compareTake}
           onEdit={edit}
           onChange={update}
-          onClose={() => setProofCut(undefined)}
+          onClose={() => {
+            left.current = true
+            setProofCut(undefined)
+          }}
         />
       )}
       {/* Under the desk the panels go on with their work and keep what was typed in them. */}
@@ -939,6 +948,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           )}
           {take && (
             <button
+              ref={compareButton}
               type="button"
               className="film-tool"
               onClick={() => {

@@ -58,6 +58,8 @@ function Cells({ clip, fps, width }: { clip: PlayedClip; fps: number; width: num
 function Reel({ cut, index, frame, length, hasTake, trial, viewing, playing, problem, onSelect, onJump, onPlay }: Props) {
   const { clips, fps } = cut
   const reel = useRef<HTMLDivElement>(null)
+  const chosen = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => chosen.current?.focus({ preventScroll: true }), [])
   const [width, setWidth] = useState(960)
   const [page, setPage] = useState(0)
   useLayoutEffect(() => {
@@ -117,6 +119,7 @@ function Reel({ cut, index, frame, length, hasTake, trial, viewing, playing, pro
         return (
           <button
             key={clip.id}
+            ref={i === index ? chosen : undefined}
             type="button"
             className="take-clip"
             data-clip={clip.id}

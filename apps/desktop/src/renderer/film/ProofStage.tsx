@@ -172,8 +172,8 @@ export function ProofStage({
                 data-wipe={wipe}
                 style={{ '--proof-split': `${split}%`, '--film-aspect': `${cut.width} / ${cut.height}` } as CSSProperties}
               >
-                <Still key={current.source?.asset} cut={cut} index={index} frame={frame} />
-                <Still key={candidate.source?.asset} cut={compare} index={index} frame={frame} onLoad={onLoad} />
+                <Still key={`${current.id}:${current.source?.asset}`} cut={cut} index={index} frame={frame} />
+                <Still key={`${candidate.id}:${candidate.source?.asset}`} cut={compare} index={index} frame={frame} onLoad={onLoad} />
                 {wipe && (
                   <>
                     <input

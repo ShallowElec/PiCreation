@@ -88,6 +88,16 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
   const [audition, setAudition] = useState<string>()
   const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [view, setView] = useState<Viewing>()
+  // What was chosen is for one shot. The desk around it stays, with its focus and its way of comparing.
+  const [shown, setShown] = useState(clip.id)
+  if (shown !== clip.id) {
+    setShown(clip.id)
+    setPicked(undefined)
+    setFormer(undefined)
+    setAudition(undefined)
+    setLoad('loading')
+    setView(undefined)
+  }
   const away = useStore(store, (s) => s.place.place !== 'canvas' || !!s.exportDialog)
   const { current, suggested, sources } = useMemo(
     () => options(store, editor.doc, editor.film.materials, clip, former),
