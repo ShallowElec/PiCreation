@@ -39,6 +39,7 @@
 .card2d-strip .studio-listen > span {
   font-size: var(--sr-f12);
   line-height: 1;
+  white-space: nowrap;
 }
 .card2d-strip .studio-listen > span > svg {
   display: none;

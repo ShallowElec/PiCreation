@@ -81,7 +81,7 @@ const thinned = (n: number): number => 0.25 + 0.55 * 0.75 ** (n - 1)
 const CLIP_STILL_BELOW = 360
 
 /** A length in seconds as a clock shows it, e.g. 0:04. */
-const clock = (seconds: number): string => {
+export const clock = (seconds: number): string => {
   const s = Math.max(0, Math.round(seconds))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
