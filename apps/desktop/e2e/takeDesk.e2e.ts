@@ -76,6 +76,24 @@ test('scrubbing within a context pass resumes to the comparison, while seeking t
   }
 })
 
+test('a portrait film is compared in its own shape', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await threeShots(page)
+    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剪辑', exact: true }).click()
+    await page.getByRole('button', { name: '剪辑设置', exact: true }).click()
+    await page.getByLabel('分辨率', { exact: true }).selectOption('1080x1920')
+    await page.locator('.film-video').nth(1).click()
+    await page.getByRole('button', { name: '对比画面', exact: true }).click()
+    await expect(page.getByRole('slider', { name: '在用与备选的分割线' })).toBeVisible()
+    const { width, height } = (await page.locator('.proof-frame').boundingBox())!
+    expect(width / height).toBeCloseTo(9 / 16, 1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('auditioning a take preserves the cut; choosing it changes only the middle clip and one undo restores it', async () => {
   const app = await launch()
   try {

@@ -450,10 +450,10 @@ it.each(['镜头保护', '画面轨锁定', '仅查看'] as const)('keeps the ta
   expect(api.execute).not.toHaveBeenCalled()
 })
 
-/** The film of `film()` with a second picture to compare its first shot with. */
+/** The film of `film()` with a video to compare its first shot with. */
 function withAlternate() {
   const project = film()
-  const alternate = { ...picture, asset: asset('c', 'png'), name: '夜景' }
+  const alternate = { ...record.video, asset: asset('c', 'mp4'), name: '夜景' }
   project.materials = [{ id: 'night', source: alternate, tags: [], collection: '', origin: '导入', created: 1 }]
   return { project, alternate, cut: project.episodes[0]!.cuts[0]! }
 }
@@ -521,6 +521,44 @@ it('waits for the alternate with every way to play, but not once the monitor has
   expect(shown.said()).toContain('暂停')
 })
 
+it('says that a take cannot be loaded and does not let it replace the picture', async () => {
+  const { project, alternate } = withAlternate()
+  const { shown } = editing(project)
+  await shown.click('对比画面')
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  await shown.fire('error', '夜景')
+  const reason = '备选画面加载失败，请检查素材或选择其他版本'
+  expect(shown.text()).toContain(reason)
+  expect(shown.tagged('button').find((button) => button['aria-label'] === '替换画面')).toMatchObject({ disabled: '', 'data-tip': reason })
+})
+
+it('lengthens only the compared clip, by a second', async () => {
+  const { shown, cut } = editing(withAlternate().project)
+  await shown.click('对比画面')
+  await shown.click('延长一秒')
+  expect(cut().clips.map((clip) => clip.frames)).toEqual([72, 48])
+})
+
+it('offers the same take again once its use is undone', async () => {
+  const { project, alternate } = withAlternate()
+  const { store, shown, cut } = editing(project)
+  const { doc } = store.state
+  const replace = async () => {
+    await shown.fire('loadeddata', '夜景')
+    await shown.click('替换画面')
+    await act(() => saveAll())
+    expect(cut().clips[0]!.source).toEqual(alternate)
+    expect(shown.text()).toContain('在用 · 夜景')
+    expect(shown.said()).toContain('替换画面')
+  }
+  await shown.click('对比画面')
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  await replace()
+  await shown.settle(() => store.set({ doc }))
+  expect(shown.text()).toContain('在用 · 灯塔')
+  await replace()
+})
+
 it('keeps the focus and the way of comparing from shot to shot, and gives the focus back as it closes', async () => {
   const { project, alternate } = withAlternate()
   const { store, shown } = editing(project)
@@ -528,7 +566,6 @@ it('keeps the focus and the way of comparing from shot to shot, and gives the fo
   await shown.click('对比画面')
   expect(shown.focused()).toBe('第 1 镜，灯塔，48 帧')
   await compare()
-  await shown.fire('load', '夜景')
   await shown.fire('focus', '在用与备选的分割线', {}, { valueAsNumber: 30 })
   await shown.type('在用与备选的分割线', '30')
   await shown.click('并排')
