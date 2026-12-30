@@ -29,7 +29,7 @@ import { closesOnEscape, held } from '../modal'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { useKeymap, useKeyOf, useWhenContext } from '../registry'
-import { holds, useProjectSpent, useStore, type State, type Store, type Workspace } from '../store'
+import { holds, PAGES, useProjectSpent, useStore, type State, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
@@ -45,13 +45,6 @@ import { ServerStatus } from './ServerStatus'
 import { SidebarButton } from './Sidebar'
 import { Item, RenameField } from './ViewMenu'
 import './header.css'
-
-const PAGES: readonly [Workspace, string][] = [
-  ['canvas', '画布'],
-  ['script', '剧本'],
-  ['board', '分镜'],
-  ['edit', '剪辑'],
-]
 
 export function Header({ store }: { store: Store }) {
   const editor = useFilm(store)

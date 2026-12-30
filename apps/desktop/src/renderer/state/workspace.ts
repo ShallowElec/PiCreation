@@ -58,6 +58,14 @@ export interface ToRemove {
 
 export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
 
+/** The pages of a project by name, in the order every page shows them. */
+export const PAGES: readonly (readonly [Workspace, string])[] = [
+  ['canvas', '画布'],
+  ['script', '剧本'],
+  ['board', '分镜'],
+  ['edit', '剪辑'],
+]
+
 /** Of each page the panels the person opened or closed, and whether they show. */
 export type Panels = Partial<Record<Workspace, Partial<Record<'left' | 'right', boolean>>>>
 

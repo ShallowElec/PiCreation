@@ -6,7 +6,7 @@ import { readWords } from '@picreation/kernel/shared/text'
 import type { Added } from '../actions/added'
 import type { Draft } from '../actions/image'
 import type { State, Store } from '../store'
-import type { AwaitedStart, Panels, StartDraft } from './workspace'
+import { PAGES, type AwaitedStart, type Panels, type StartDraft, type Workspace } from './workspace'
 
 type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -74,6 +74,27 @@ export function keepShot(store: Store, storage: DeviceStorage): void {
     last = focusShot
     storage.setItem(key, focusShot ?? '')
   })
+}
+
+const pageKey = (state: Pick<State, 'project'>) => projectKey('page', state)
+
+/** The page of the open project that this device showed last; none before it showed any. */
+export function lastPage(state: Pick<State, 'project'>): Workspace | undefined {
+  const kept = localStorage.getItem(pageKey(state))
+  return PAGES.find(([page]) => page === kept)?.[0]
+}
+
+/** Keeps on this device which page of the project shows, for the project page, which has the canvas under it instead. */
+export function keepPage(store: Store): void {
+  let last: Workspace | undefined
+  const keep = () => {
+    const { home, workspace } = store.state
+    if (home || workspace === last) return
+    last = workspace
+    localStorage.setItem(pageKey(store.state), workspace)
+  }
+  keep()
+  store.subscribe(keep)
 }
 
 /** Where a window keeps how the person started the project in `dir` (`keepStart`). */
