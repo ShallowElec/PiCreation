@@ -299,6 +299,18 @@ it('opens another episode from the list of them, though something here cannot be
   expect(store.state.opened.episode).toBe('episode-2')
 })
 
+it.each([
+  ['the owner', OWNER],
+  ['one who may only look', ['view']],
+])('has the episodes in the project’s menu for %s where their own has no room', async (_, scopes) => {
+  fitsFrom(3)
+  const store = page({ episodes: 2, scopes })
+  const shown = mount(<Header store={store} />)
+  await shown.click('海边灯塔')
+  await shown.click('第 2 集')
+  expect(store.state.opened.episode).toBe('episode-2')
+})
+
 it('makes an episode under the name asked for in the menu, with the next number as its first', async () => {
   const sent = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 3, result: null })
   const shown = mount(<Header store={page({ episodes: 2 })} />)

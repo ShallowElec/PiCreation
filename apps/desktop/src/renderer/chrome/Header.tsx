@@ -128,8 +128,9 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
   const people = tight >= PEOPLE_AWAY && there
   const spend = tight >= SPEND_AWAY && spent
   const half = useRef<HTMLDivElement>(null)
-  const historyAway = useTight(half, HISTORY_AWAY) === HISTORY_AWAY
+  const steps = useTight(half, HISTORY_AWAY)
   const { episodes } = editor.film
+  const episodesAway = steps >= EPISODES_AWAY && episodes.length > 1
   const open = activeEpisode(editor.film)
   const listed = { dir: project.dir, name: project.name, open: true }
   const rename = (name: string) => {
@@ -145,13 +146,26 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
       }}
     />
   )
+  const episodeRows = (close: () => void) =>
+    episodes.map(({ id, name }) => (
+      <MenuItem
+        key={id}
+        picked={id === open.id}
+        onPick={() => {
+          close()
+          if (id !== open.id) void editor.open(id)
+        }}
+      >
+        {name}
+      </MenuItem>
+    ))
   return (
     <div className="header-left" ref={half}>
       {/* In a place the sidebar stands under it. */}
       {away ? <span className="header-mark" /> : <SidebarButton store={store} />}
       {renaming ? (
         <RenameField name={project.name} label="项目名称" done={rename} />
-      ) : mayOwn || mayEdit || people || spend ? (
+      ) : mayOwn || mayEdit || people || spend || episodesAway ? (
         <MenuButton
           look="home-nav-btn header-project"
           label={project.name}
@@ -165,7 +179,8 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
                   {spend}
                 </div>
               )}
-              {mayEdit && historyAway && <HistoryRows store={store} close={close} />}
+              {mayEdit && steps === HISTORY_AWAY && <HistoryRows store={store} close={close} />}
+              {episodesAway && <div className="home-menu-rows">{episodeRows(close)}</div>}
               <ProjectMenu store={store} close={close} button={button} rename={() => setRenaming(true)}>
                 {mayEdit && newEpisode(close)}
               </ProjectMenu>
@@ -187,18 +202,7 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
           align="left"
           menu={(close) => (
             <div className="home-menu-rows">
-              {episodes.map(({ id, name }) => (
-                <MenuItem
-                  key={id}
-                  picked={id === open.id}
-                  onPick={() => {
-                    close()
-                    if (id !== open.id) void editor.open(id)
-                  }}
-                >
-                  {name}
-                </MenuItem>
-              ))}
+              {episodeRows(close)}
               {mayEdit && newEpisode(close)}
             </div>
           )}
@@ -456,6 +460,8 @@ function useTight(half: RefObject<HTMLElement | null>, most: number): number {
 
 /** The last level of the left half, where undo and redo are in the project's menu: a phone's browser has no room for them. */
 const HISTORY_AWAY = 5
+/** Its first level that hides the episode's own menu, when a save failed; without one it goes on to the next, which always does. */
+const EPISODES_AWAY = 2
 /** The levels of the right half from which the people there, then the spend, are in the project's menu instead. */
 const PEOPLE_AWAY = 4
 const SPEND_AWAY = 5
