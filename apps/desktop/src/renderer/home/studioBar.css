@@ -24,12 +24,12 @@
   width: 36px;
   height: 36px;
   border-radius: var(--sr-round);
-  background: oklch(from var(--sr-void) l c h / 0.6);
-  color: var(--ui-ink);
+  background: var(--sr-shade);
+  color: var(--sr-t1);
 }
 
 .home-studio > .home-still:hover {
-  background: oklch(from var(--sr-void) l c h / 0.82);
+  background: var(--sr-s3);
 }
 
 .home-still svg {

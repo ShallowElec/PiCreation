@@ -136,16 +136,6 @@
     "radius": 5,
     "hex": 3
   },
-  "home/home.css": {
-    "font": 16,
-    "radius": 12,
-    "hex": 3
-  },
-  "home/studio.css": {
-    "font": 21,
-    "radius": 8,
-    "hex": 14
-  },
   "shell.css": {
     "font": 242,
     "radius": 156,

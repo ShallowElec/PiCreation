@@ -65,15 +65,13 @@ it('a late board reveal cannot take the camera back after another visit to the c
   expect(store.state).toMatchObject({ showNode: 'other', bringIntoSight: null })
 })
 
-it('a viewer can inspect the cut from home but cannot open a composer or start editing shots', () => {
+it('a viewer cannot open a composer or start editing shots from home', () => {
   const store = new Store({ runs: [], principal: { scopes: ['view'] } } as unknown as Session, { state: 'idle' })
   goTo(store, { home: true })
   for (const action of ['image', 'video', 'agent', 'board', 'script'] as const) {
     startFromHome(store, action)
     expect(store.state).toMatchObject({ home: true, homeAction: null, openAgent: false })
   }
-  startFromHome(store, 'edit')
-  expect(store.state).toMatchObject({ home: false, workspace: 'edit' })
 })
 
 it('leaves a place for the page it goes to, unless a page of the place keeps the window', () => {

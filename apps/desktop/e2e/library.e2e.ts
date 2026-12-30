@@ -217,7 +217,7 @@ test('the list of projects has rows of one height as wide as the head, with what
     await expect(home.getByRole('article')).toHaveCount(14)
     expect(await measured(home.getByRole('article'), 'height')).toEqual([68])
     expect(await measured(home.locator('.home-card-open'), 'left')).toEqual(await measured(home.locator('h1'), 'left'))
-    expect(await measured(home.locator('.home-card-tools'), 'right')).toEqual(await measured(home.locator('.btn.primary'), 'right'))
+    expect(await measured(home.locator('.home-card-tools'), 'right')).toEqual(await measured(home.locator('.home-head-end'), 'right'))
     for (const column of ['.pictures', 'time']) expect(await measured(home.locator(column), 'left')).toHaveLength(1)
   } finally {
     await app.close()
@@ -271,7 +271,8 @@ test('a click anywhere in a row of the list opens its project, but not one that 
     // The open one's canvas is there by the second click of a double-click, which starts no picture on it.
     await openProjects(page)
     await expect(home.getByRole('article').first()).toContainText('海边')
-    await page.mouse.dblclick(...beside)
+    const row = (await home.locator('.home-card.current time').boundingBox())!
+    await page.mouse.dblclick(row.x + row.width / 2, row.y + row.height / 2)
     await expect(page.locator('.canvas')).toBeVisible()
     await expect(page.locator('.draft-card')).toHaveCount(0)
   } finally {

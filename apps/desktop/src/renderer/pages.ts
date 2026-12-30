@@ -30,14 +30,28 @@ export interface Target {
   sight?: readonly string[]
 }
 
-type Shortcut = NonNullable<State['homeAction']> | 'edit' | 'agent'
+/** What a project can start with. */
+export type Start = NonNullable<State['homeAction']>
 
-/** Shortcuts open editors on the loaded project. Only the editor's own submit action starts work. */
-export function startFromHome(store: Store, action?: Shortcut): void {
-  if (!action) return goTo(store, { workspace: store.state.workspace })
-  if (action !== 'edit' && !holds(store.state, 'edit')) return
-  const workspace = action === 'image' || action === 'video' || action === 'agent' ? 'canvas' : action
-  open(store, { workspace }, action)
+/** The page `action` starts on. */
+export const pageOf = (action: Start | 'agent'): Workspace => (action === 'script' || action === 'board' ? action : 'canvas')
+
+/** Opens an editor on the loaded project. Only the editor's own submit action starts work. */
+export function startFromHome(store: Store, action: Start | 'agent'): void {
+  if (holds(store.state, 'edit')) open(store, { workspace: pageOf(action) }, action)
+}
+
+/** Where a page keeps, over the reload, what the new project it opens starts with; per tab, as the reload is. */
+const START_NEXT = 'picreation.startNext'
+
+/** Has the page that loads next, with a new project open, start with `action`. */
+export const startNext = (action: Start): void => sessionStorage.setItem(START_NEXT, action)
+
+/** Starts with what the page before this one was asked for, once. */
+export function startAsked(store: Store): void {
+  const action = sessionStorage.getItem(START_NEXT) as Start | null
+  sessionStorage.removeItem(START_NEXT)
+  if (action) startFromHome(store, action)
 }
 
 const isStory = (page: Workspace) => page === 'script' || page === 'board'
@@ -50,7 +64,7 @@ export function goTo(store: Store, target: Target): void {
   open(store, target)
 }
 
-function open(store: Store, target: Target, action?: Shortcut): void {
+function open(store: Store, target: Target, action?: Start | 'agent'): void {
   const away = store.state.place.place !== 'canvas'
   if (away && stayed()) return
   const { workspace = 'canvas', home = false, shot, card, cards, sight, edit } = target
@@ -60,7 +74,7 @@ function open(store: Store, target: Target, action?: Shortcut): void {
     workspace,
     home,
     ...(away && { place: CANVAS }),
-    homeAction: action === 'agent' || action === 'edit' ? null : (action ?? null),
+    homeAction: action === 'agent' ? null : (action ?? null),
     ...(action && { openAgent: action === 'agent' }),
     exportDialog: null,
     scriptJump: !home && workspace === 'script' ? (target.passage ?? (shot ? { shot } : null)) : null,

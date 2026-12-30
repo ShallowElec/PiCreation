@@ -1,5 +1,5 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
-import { libraryThumbUrl, thumbUrl, type ProjectSummary, type RunState, type Session } from '@picreation/kernel/shared/api'
+import { libraryThumbUrl, thumbUrl, type Navigation, type ProjectSummary, type RunState, type Session } from '@picreation/kernel/shared/api'
 import { activeEpisode, replaceEpisode } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
@@ -11,8 +11,9 @@ import { api } from '../bridge'
 import { useHosting } from '../collaboration/Collaboration'
 import { mount } from '../fakeDom'
 import { useFilm, type FilmEditor } from '../film/project'
+import { goTo, startAsked } from '../pages'
 import * as shell from '../shell'
-import { Store } from '../store'
+import { keepPage, Store } from '../store'
 import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
 import { homeOrganizationKey, type HomeOrganization } from './home'
@@ -187,7 +188,7 @@ it('does not go into a project by a click on its star, in its menu or in its nam
 
 it.each([
   ['stops a double-click on a card at the project page', 'home-card', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
-  ['stops a double-click on a shortcut at the project page', '图片生成', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
+  ['stops a double-click on a page of the open project at the project page', '剪辑', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
   ['leaves the canvas a double-click of its own', 'home-card', ['click 1', 'click 2', 'dblclick 2'], ['click 1', 'click 2', 'dblclick 2']],
 ] as const)('%s', async (_, part, clicks, reaching) => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
@@ -208,9 +209,9 @@ it('keeps the open project within reach when the gallery is filtered to another 
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
   await page.type('搜索项目', '雾港')
-  expect(page.headings()).toEqual(['项目', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港'])
 
-  await page.click('继续创作「海边灯塔」')
+  await page.click('打开「海边灯塔」')
   expect([store.state.home, store.state.project.name]).toEqual([false, '海边灯塔'])
 })
 
@@ -235,19 +236,98 @@ it('keeps an unsent idea through IME confirmation, a newline, Escape and a retur
   expect(send).not.toHaveBeenCalled()
 })
 
-it('hides the idea and blocks creation shortcuts when edit access is lost, but still opens the timeline', async () => {
+it('greys 问小派 in a project shared to be looked at, whose pages open and beside which the person starts their own', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true, owner: '阿明', role: 'view' })])
+  const create = vi.spyOn(act.projects, 'create').mockResolvedValue(undefined)
+  const store = homeStore({ principal: { scopes: ['view', 'own'] } })
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  expect(page.tagged('textarea')).toEqual([])
+  expect(
+    page
+      .tagged('button')
+      .filter((b) => b['aria-disabled'])
+      .map((b) => [b['aria-label'], b['data-tip']]),
+  ).toEqual([['问小派', '仅查看：不能修改或生成']])
+  await page.click('剪辑')
+  expect([store.state.home, store.state.workspace]).toEqual([false, 'edit'])
+  await page.click('新建项目：剧本')
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('greys every way to make or bring in a project where the page may not', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const create = vi.spyOn(act.projects, 'create')
+  const page = mount(<ProjectsHome store={homeStore({ principal: { scopes: ['view', 'edit', 'run'] } })} />)
+  await page.settle()
+  const starts = ['新建项目', '新建项目：图片', '新建项目：视频', '新建项目：剧本', '新建项目：分镜', '打开']
+  for (const start of starts) await page.click(start)
+  expect(create).not.toHaveBeenCalled()
+  expect(
+    page
+      .tagged('button')
+      .filter((b) => b['data-tip'] === '仅所有者')
+      .map((b) => b['aria-label']),
+  ).toEqual(starts)
+})
+
+it.each<[string, () => Promise<Navigation | null>, object]>([
+  [
+    'the page of the new project starts with it, once',
+    () => Promise.resolve({ navigate: '/p/fedcba9876543210/' }),
+    { workspace: 'board', homeAction: 'board' },
+  ],
+  [
+    'no page starts with it when no project was made',
+    () => Promise.reject(new Error('磁盘已满')),
+    { workspace: 'canvas', homeAction: null },
+  ],
+])('starts 分镜 in a new project, never in the open one: %s', async (_, made, there) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.stubGlobal('location', { ...location, assign: () => undefined })
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  vi.spyOn(api, 'newProject').mockImplementation(made)
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.click('新建项目：分镜')
+  await page.settle()
+  expect(store.state).toMatchObject({ home: true, workspace: 'canvas', homeAction: null })
+
+  const [next, later] = [homeStore(), homeStore()]
+  startAsked(next)
+  startAsked(later)
+  expect([next.state, later.state]).toMatchObject([there, { workspace: 'canvas', homeAction: null }])
+})
+
+it('says which page the open project was left on, and its card goes back there, after a restart too', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const before = homeStore()
+  before.set({ home: false })
+  keepPage(before)
+  goTo(before, { workspace: 'board' })
+  goTo(before, { home: true })
+
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  expect(page.text()).toContain('停在分镜')
+  await page.click('打开「海边灯塔」')
+  expect(store.state).toMatchObject({ home: false, workspace: 'board' })
+})
+
+it.each([
+  ['画布', 'canvas'],
+  ['剧本', 'script'],
+  ['分镜', 'board'],
+  ['剪辑', 'edit'],
+])('goes straight to %s of the open project', async (label, workspace) => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
   const store = homeStore()
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
-  await page.type('问小派', '海上的灯塔')
-  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'own'] } }))
-  expect(page.tagged('textarea')).toEqual([])
-  expect(page.said()).not.toContain('问小派')
-  await page.click('图片生成')
-  expect([store.state.home, store.state.agentDraft]).toEqual([true, '海上的灯塔'])
-  await page.click('做剪辑')
-  expect([store.state.home, store.state.workspace]).toEqual([false, 'edit'])
+  await page.click(label)
+  expect(store.state).toMatchObject({ home: false, workspace, homeAction: null })
 })
 
 it('remembers when the studio was paused while the project was open', async () => {
@@ -279,7 +359,11 @@ it('filters projects by search query and lets the user clear an empty search', a
   expect(page.text()).toContain('雾港')
 })
 
-it.each(['新建项目', '新建画布'])('%s reuses the open empty project until it holds something or has a name', async (start) => {
+it.each([
+  ['新建项目', { workspace: 'canvas', homeAction: null }],
+  ['新建项目：图片', { workspace: 'canvas', homeAction: 'image' }],
+  ['新建项目：剧本', { workspace: 'script', homeAction: 'script' }],
+])('%s reuses the open empty project until it holds something or has a name', async (start, there) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined }),
@@ -292,9 +376,9 @@ it.each(['新建项目', '新建画布'])('%s reuses the open empty project unti
   expect(page.headings()).toEqual(['项目', '雾港'])
 
   await page.click(start)
-  expect([store.state.home, create.mock.calls.length]).toEqual([false, 0])
+  expect([store.state, create.mock.calls.length]).toMatchObject([{ home: false, ...there }, 0])
   await page.settle(() => store.set({ project: { ...empty, name: '海边灯塔' } }))
-  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港'])
   await page.click(start)
   expect(create).toHaveBeenCalledOnce()
 })
@@ -313,7 +397,7 @@ it.each<[string, (store: Store) => void]>([
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
-  expect(page.headings()).toEqual(['项目', '未命名项目'])
+  expect(page.headings()).toEqual(['未命名项目', '项目'])
   await page.click('新建项目')
   expect(create).toHaveBeenCalledOnce()
 })
@@ -326,7 +410,7 @@ it('offers one new project button and the sample instead of gallery filters whil
   await page.settle()
 
   expect(page.tagged('article')).toEqual([])
-  expect(page.said().filter((name) => ['打开', '新建项目', '打开示例', '排序'].includes(name))).toEqual(['打开', '新建项目', '打开示例'])
+  expect(page.said().filter((name) => ['打开', '新建项目', '打开示例', '排序'].includes(name))).toEqual(['新建项目', '打开', '打开示例'])
   await page.click('打开示例')
   expect(sample).toHaveBeenCalledOnce()
 })
@@ -456,7 +540,7 @@ it.each([
   const anew = mount(<ProjectsHome store={homeStore({ project: { name, dir } })} />)
   await anew.settle()
   await anew.click('收藏')
-  expect(anew.headings()).toEqual(['项目', '旧稿'])
+  expect(anew.headings()).toEqual([name, '项目', '旧稿'])
 })
 
 const gone = { ...harbor, missing: true as const }
@@ -547,15 +631,15 @@ it.each([
     </>,
   )
   await page.settle()
-  expect([page.headings(), trash.mock.calls.length, list.mock.calls.length]).toEqual([['项目', '雾港'], forget ? 0 : 1, 1])
+  expect([page.headings(), trash.mock.calls.length, list.mock.calls.length]).toEqual([['雾港', '项目'], forget ? 0 : 1, 1])
 
   await page.settle(() => toasts.findLast((toast) => toast.text.includes('旧稿'))?.action?.run())
-  expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+  expect(page.headings()).toEqual(['雾港', '项目', '旧稿'])
   // Shown again later, as after a look at the canvas, the page has nothing left to remove.
   page.show(null)
   page.show(<ProjectsHome store={store} />)
   await page.settle()
-  expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+  expect(page.headings()).toEqual(['雾港', '项目', '旧稿'])
 })
 
 it.each<[string, Partial<HomeOrganization>]>([
@@ -612,11 +696,11 @@ it('keeps its list when that cannot be read again, and reads it as the connectio
   list.mockRejectedValue(new Error('Failed to fetch'))
   await page.settle(() => window.dispatchEvent(new Event('focus')))
   await page.settle(() => store.set({ online: false }))
-  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港'])
 
   list.mockResolvedValue([{ ...harbor, name: '夜港' }])
   await page.settle(() => store.set({ online: true }))
-  expect(page.headings()).toEqual(['项目', '海边灯塔', '夜港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '夜港'])
 })
 
 it('asks for the projects again as the connection comes back, not as it goes', async () => {
@@ -670,12 +754,13 @@ it('blocks owner-only actions on a project shared with the person', async () => 
 })
 
 it.each([
-  ['with its filter, while that was on', '短片', ['项目', '雾港']],
-  ['and leaves all projects shown, while they were', '全部', ['项目', '海边灯塔', '雾港']],
+  ['with its filter, while that was on', '短片', ['海边灯塔', '项目', '雾港']],
+  ['and leaves all projects shown, while they were', '全部', ['海边灯塔', '项目', '雾港', '夜航']],
 ])('makes a group from a project’s menu, and brings it back once deleted %s', async (_, shown, headings) => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
+    item({ key: 'k3', dir: '/projects/night', name: '夜航' }),
   ])
   const page = mount(
     <>
@@ -695,7 +780,7 @@ it.each([
   await page.click('更多操作：雾港')
   await page.click('移到分组短片 ›')
   await page.click('删除分组「短片」')
-  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港', '夜航'])
   await page.settle(() => toasts.findLast((toast) => toast.text === '已删除分组「短片」')?.action?.run())
   expect(page.said()).toContain('短片')
   expect(page.headings()).toEqual(headings)
@@ -723,6 +808,7 @@ it('stars a project on its cover, and shows the starred ones by a filter, over o
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
+    item({ key: 'k3', dir: '/projects/night', name: '夜航' }),
   ])
   const page = mount(<ProjectsHome store={homeStore()} />)
   await page.settle()
@@ -730,12 +816,12 @@ it('stars a project on its cover, and shows the starred ones by a filter, over o
   expect(page.said()).not.toContain('收藏')
   await page.click('收藏「雾港」')
   await page.click('收藏')
-  expect(page.headings()).toEqual(['项目', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港'])
   await page.click('取消收藏「雾港」')
-  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港', '夜航'])
   // The next one starred does not bring the filter back by itself.
   await page.click('收藏「海边灯塔」')
-  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  expect(page.headings()).toEqual(['海边灯塔', '项目', '雾港', '夜航'])
 })
 
 it('keeps the chosen search, order, layout and scroll position for a return to the project page', async () => {
@@ -758,7 +844,7 @@ it('keeps the chosen search, order, layout and scroll position for a return to t
   const again = mount(<ProjectsHome store={store} />)
   await again.settle()
   expect(again.valueOf('搜索项目')).toBe('灯塔')
-  expect(again.headings()).toEqual(['项目', '灯塔 1', '灯塔 2', '海边灯塔'])
+  expect(again.headings()).toEqual(['海边灯塔', '项目', '灯塔 1', '灯塔 2', '海边灯塔'])
   expect(again.tagged('div').map((div) => div.class)).toContain('home-grid list')
   // Where it stands is what it keeps as it scrolls.
   const kept = vi.spyOn(sessionStorage, 'setItem')

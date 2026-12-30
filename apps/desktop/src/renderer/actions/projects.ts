@@ -179,10 +179,10 @@ export const projects = {
     await go(locating)
   },
 
-  /** Opens a new project. */
-  async create(): Promise<void> {
+  /** Opens a new project; `prepare` is called as the page that then loads anew with it is certain to. */
+  async create(prepare?: () => void): Promise<void> {
     await readyToOpen()
-    await go(api.newProject())
+    await go(api.newProject(), prepare)
   },
 
   async rename(store: Store, p: Listed, name: string): Promise<void> {

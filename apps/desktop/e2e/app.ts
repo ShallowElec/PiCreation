@@ -313,12 +313,13 @@ async function canvasKeys(page: Page): Promise<void> {
 }
 
 /**
- * Goes from the project page into the open project as a returning owner does: by its card, or, not listed while it is
+ * Goes from the project page into the open project as a returning owner does: by its row, or, not listed while it is
  * empty and never named, by 新建项目. The canvas has the keys then, as most tests press its own.
  */
 export async function openCurrentProject(page: Page): Promise<void> {
   const home = page.getByRole('main', { name: '项目', exact: true })
-  await home.locator('.home-grid').waitFor()
+  // Not to be pressed before the projects are read.
+  await home.locator('.home-create:enabled').waitFor()
   const name = await page.evaluate(async () => {
     const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
     return ((await res.json()) as { project: { name: string } }).project.name
