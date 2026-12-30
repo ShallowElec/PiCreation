@@ -1,9 +1,3 @@
-.agent-dock,
-.agent-task-menu,
-.frame-header .ask-agent {
-  --agent-selected: #36383b;
-}
-
 .frame-header .ask-agent {
   padding-inline: 6px;
   gap: 4px;
@@ -18,48 +12,6 @@
 .frame-header .ask-agent.lit {
   color: var(--pia-sun);
   background: var(--ui-lift);
-}
-
-/* The film pages have controls all the way to the bottom edge. Give the line its own room under the page tabs. */
-.agent-dock.on-film:has(> .agent-line, > .agent-glance) {
-  inset: 48px 0 auto;
-  transform: none;
-  background: var(--ui-pane);
-}
-
-#root:has(.agent-dock.on-film:not([hidden]) :is(.agent-line, .agent-glance)) :is(.film-workspace, .story-workspace, .library-side) {
-  top: calc(48px + var(--agent-height, 44px));
-}
-
-@media (width >= 900px) {
-  body:has(.agent-dock.on-film:not([hidden]) :is(.agent-line, .agent-glance)) .page-sheet {
-    top: calc(48px + var(--agent-height, 44px));
-  }
-
-  body:has(.film-commandbar):has(.agent-dock.on-film:not([hidden]) :is(.agent-line, .agent-glance)) .page-sheet {
-    top: calc(94px + var(--agent-height, 44px));
-  }
-}
-
-.agent-dock.on-film :is(.agent-line, .agent-glance) {
-  width: 100%;
-  max-width: none;
-  max-height: 42vh;
-  overflow-y: auto;
-  padding-inline: clamp(10px, 2vw, 36px);
-  border-radius: 0;
-  box-shadow: inset 0 -1px var(--ui-hair);
-  background: var(--ui-inset);
-}
-
-.on-film .agent-line:focus-within {
-  box-shadow: inset 0 -1px var(--sr-mute);
-}
-
-.on-film .agent-field {
-  flex: 1 1 16em;
-  max-height: min(20vh, 5lh);
-  resize: none;
 }
 
 .agent-review,
@@ -130,9 +82,7 @@
   color: var(--pia-sun);
 }
 
-.agent-dock :is(.agent-cut-scope, .agent-review, .agent-changes-link):disabled,
-.agent-review:disabled > span,
-.agent-dock .agent-line button:disabled svg {
+.agent-review:disabled > span {
   color: var(--ui-quiet);
   background: var(--ui-lift);
 }
@@ -143,20 +93,6 @@
   color: var(--pia-sun);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-}
-
-.agent-dock .agent-desk-error {
-  color: var(--sr-err);
-}
-
-.agent-dock .agent-glance .icon-button {
-  pointer-events: auto;
-  margin-inline-start: auto;
-  transform: rotate(180deg);
-}
-
-.on-film .agent-glance .icon-button {
-  transform: none;
 }
 
 .menu.agent-task-menu {
@@ -237,21 +173,6 @@
   opacity: 1;
 }
 
-.agent-dock:not(.on-film) .agent-line.folded:not(:has(.agent-activity)) {
-  width: fit-content;
-  padding: 4px;
-}
-
-.agent-dock.on-film .folded {
-  justify-content: flex-end;
-}
-
-.agent-dock .agent-line {
-  pointer-events: auto;
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
 .agent-activity,
 .agent-actions {
   display: flex;
@@ -264,14 +185,6 @@
   min-width: 0;
   flex-wrap: wrap;
   padding-block: 2px;
-}
-
-.on-film .agent-activity {
-  flex-basis: 580px;
-}
-
-.on-film .agent-activity:has(.agent-changes-link) {
-  flex-basis: 760px;
 }
 
 .agent-activity-text {
@@ -347,15 +260,9 @@
 }
 
 @media (width < 640px) {
-  .agent-dock .agent-line,
   .agent-actions,
   .agent-activity {
     column-gap: 6px;
-  }
-
-  .on-film .agent-field {
-    flex-basis: 100%;
-    max-height: 3lh;
   }
 
   .agent-activity-text {
