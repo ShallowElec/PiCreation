@@ -111,7 +111,7 @@
   }
 }
 .film-commandbar > .panel-button[aria-expanded='true'] {
-  --sr-t1: var(--sr-star);
+  color: var(--sr-star);
 }
 .film-settings select {
   max-width: 170px;

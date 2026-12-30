@@ -565,6 +565,16 @@
       var(--sr-f12)/16px ui-monospace,
       monospace;
     opacity: 0.82;
+    /* A time that does not fit whole wraps below the empty first item, out of sight, so none is ever cut short. */
+    display: flex;
+    flex-wrap: wrap;
+    height: 16px;
+    overflow: hidden;
+    white-space: nowrap;
+    &::before {
+      content: '';
+      height: 16px;
+    }
   }
   @container pia-clip (width >= 220px) {
     & > b {
@@ -588,7 +598,7 @@
       grid-column: 1 / -1;
       margin-inline: 2px 7px;
       font-size: var(--sr-f12);
-      text-align: center;
+      justify-content: center;
     }
   }
 }

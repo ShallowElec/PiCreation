@@ -32,6 +32,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  /* Buttons are 36 or 28 px high but for these, which leave the 48 px header 8 px above and below. */
   height: 32px;
   padding: 0 10px;
   border-radius: var(--sr-r6);

@@ -20,6 +20,8 @@ function parts(value) {
   })
   return cut.join('').split('\0').filter(Boolean)
 }
+/** The names tokens.css gives a value, which no stylesheet gives another. */
+const defined = new Set([...tokens.matchAll(/^\s*(--sr-[\w-]+)\s*:/gm)].map((m) => m[1]))
 const KEYWORD = /^(?:0|inherit|initial|unset|revert|revert-layer)$/
 
 /** Whether `part` is a step of the scale, alone or times one variable, as what keeps its size on the canvas is. */
@@ -28,6 +30,12 @@ function onScale(part, kind) {
   const step = `var\\(--sr-(?:${names.join('|')})\\)`
   const factor = 'var\\(--[\\w-]+\\)'
   return new RegExp(`^(?:${step}|calc\\(\\s*(?:${step}\\s*\\*\\s*${factor}|${factor}\\s*\\*\\s*${step})\\s*\\))$`).test(part)
+}
+
+/** Whether the size in `font` value is a step: it is the first part after the style and weight, so a step later on is no size. */
+function fontOnScale(value) {
+  const size = parts(value).find((part) => !/^(?:\d{1,4}|normal|italic|oblique|bold|bolder|lighter|small-caps)$/.test(part))
+  return !!size && onScale(size, 'font')
 }
 
 function use(value, kind) {
@@ -49,18 +57,17 @@ function findings(css) {
     const all = parts(value.replace('!important', ''))
     const add = (kind, value, use) => found.push({ kind, line, value: value.trim().replace(/\s+/g, ' '), use })
     if (name === 'font-size' && !all.every((part) => KEYWORD.test(part) || onScale(part, 'font'))) add('font', value, use(value, 'font'))
-    if (name === 'font' && !KEYWORD.test(value.trim()) && !parts(value.replace(/\/\s*\S+/, '')).some((part) => onScale(part, 'font')))
-      add('font', value, use(value, 'font'))
+    if (name === 'font' && !KEYWORD.test(value.trim()) && !fontOnScale(value)) add('font', value, use(value, 'font'))
     if (/^(-webkit-)?border(-\w+)*-radius$/.test(name) && !all.every((part) => KEYWORD.test(part) || onScale(part, 'radius')))
       add('radius', value, use(value, 'radius'))
-    if (/^--sr-(?:[fr]\d|round$)/.test(name)) add(name.startsWith('--sr-f') ? 'font' : 'radius', written, 'it as tokens.css defines it')
+    if (defined.has(name) || /^--sr-[fr]\d/.test(name)) add('token', written, 'it as tokens.css defines it')
     for (const [hex] of value.replace(/url\([^)]*\)/g, '').matchAll(/#[\da-f]{3,8}\b/gi))
       add('hex', hex, 'a colour variable of packages/starry/src/tokens.css')
   }
   return found
 }
 
-const KINDS = ['font', 'radius', 'hex']
+const KINDS = ['font', 'radius', 'hex', 'token']
 const count = (css, kind) => findings(css).filter((f) => f.kind === kind).length
 
 /** What is wrong with `files` (stylesheets by path) beside the `allowed` counts; empty when all is well. */

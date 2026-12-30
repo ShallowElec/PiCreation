@@ -301,7 +301,7 @@
 
 .film-inspector-actions button:hover:not(:disabled) {
   color: var(--sr-t1);
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 .film-inspector-actions button[aria-pressed='true'] {
   color: var(--sr-t1);

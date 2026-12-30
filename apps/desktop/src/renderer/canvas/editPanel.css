@@ -181,12 +181,24 @@
   font-weight: 400;
 }
 
+button.edit-action.quiet:is(:hover, [aria-pressed='true']) {
+  background: var(--sr-s4);
+}
+
+button.edit-action.quiet[aria-pressed='true'] {
+  color: var(--sr-star);
+}
+
 .edit-page .edit-action:not(.quiet) {
   background: var(--sr-star);
   color: var(--sr-star-ink);
+
+  &:hover {
+    background: var(--sr-star-hover);
+  }
 }
 
-.edit-page .edit-action:is(:disabled, [aria-disabled='true']) {
+.edit-page .edit-action.edit-action:is(:disabled, [aria-disabled='true']) {
   background: var(--sr-s4);
   color: var(--sr-t3);
   box-shadow: var(--edit-line);

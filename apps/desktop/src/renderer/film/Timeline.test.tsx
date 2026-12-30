@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { mount } from '../fakeDom'
-import { snapToTimeline, timelineFitScale, timelineMoveIndex, timelineRulerTime, Timeline } from './Timeline'
+import { rulerInterval, snapToTimeline, timelineFitScale, timelineMoveIndex, timelineRulerTime, Timeline } from './Timeline'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 
 vi.hoisted(() => {
@@ -193,6 +193,18 @@ it('does not start a picture drag when the picture track is locked', async () =>
 it('fits a twelve-second cut to the available lane and labels ruler time as minutes and seconds', () => {
   expect(timelineFitScale(12 * 24, 1436)).toBeCloseTo((1436 - 188 - 36) / (12 * 24))
   expect(timelineRulerTime(2 * 24, 24)).toBe('0:02')
+})
+
+// Widths as Inter sets them at 13 px: a digit 8.43, the colon 3.5, and 6 for the line and padding before them.
+it.each([
+  { minutes: 1, label: 3 * 8.43 + 9.5 },
+  { minutes: 59, label: 4 * 8.43 + 9.5 },
+  { minutes: 130, label: 5 * 8.43 + 9.5 },
+])('keeps the ruler times of a $minutes-minute film apart at every zoom', ({ minutes, label }) => {
+  for (let scale = 0.01; scale < 24; scale *= 1.05) {
+    const unit = 24 * Math.max(1, Math.ceil(6 / (24 * scale)))
+    expect(rulerInterval(minutes * 60 * 24, 24, scale, unit) * scale).toBeGreaterThan(label)
+  }
 })
 
 it.each([

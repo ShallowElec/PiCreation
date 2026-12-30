@@ -58,7 +58,7 @@
   cursor: pointer;
 }
 .film-library button:hover:not(.card2d-run, [aria-pressed='true']) {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 .film-library button[aria-pressed='true'] {
   background: var(--sr-s4);
@@ -606,6 +606,9 @@
   color: var(--sr-t1);
   font-size: var(--sr-f12);
   cursor: pointer;
+}
+.setting-picture-ways > :is(button:enabled, label:not(:has(:disabled))):hover {
+  background: var(--sr-s4);
 }
 .setting-picture-ways > button:disabled {
   opacity: 0.45;
