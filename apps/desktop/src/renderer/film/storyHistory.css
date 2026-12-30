@@ -67,6 +67,10 @@
   background: var(--sr-s3);
   color: var(--sr-t1);
   min-height: 28px;
+
+  &:enabled:hover {
+    background: var(--sr-s4);
+  }
 }
 .story-history-apply button:first-child,
 .story-history-confirm .primary {

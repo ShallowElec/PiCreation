@@ -890,6 +890,10 @@
   color: var(--sr-t2);
 }
 
+.board-view-wrap > .story-btn[aria-expanded='true'] {
+  background: var(--sr-s4);
+}
+
 .board-view-wrap,
 .shot-menu-wrap {
   position: relative;

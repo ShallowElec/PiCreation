@@ -316,7 +316,7 @@ function paint(model: MapModel, size: Viewport, still: HTMLCanvasElement, runnin
   const star = token(c, style, '--sr-star', 'rgb(255, 240, 190)')
   const err = token(c, style, '--sr-err', 'rgb(222, 168, 163)')
   const liked = token(c, style, '--liked', 'rgb(255, 144, 149)')
-  const font = `10px ${getComputedStyle(document.body).fontFamily}`
+  const font = `12px ${getComputedStyle(document.body).fontFamily}`
   const k = scaleOf(model, size)
 
   c.lineWidth = 1
@@ -330,7 +330,7 @@ function paint(model: MapModel, size: Viewport, still: HTMLCanvasElement, runnin
     c.strokeRect(Math.round(at.x) + 0.5, Math.round(at.y) + 0.5, Math.max(1, Math.round(w) - 1), Math.max(1, Math.round(h) - 1))
     if (h >= 16 && c.measureText(f.name).width <= w - 6) {
       c.globalAlpha = 0.6
-      c.fillText(f.name, at.x + 3, at.y + 11)
+      c.fillText(f.name, at.x + 3, at.y + 12)
     }
   }
 

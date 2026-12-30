@@ -180,6 +180,15 @@ export const timelineRulerTime = (frame: number, fps: number) => {
   const seconds = Math.floor(frame / fps)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
+/**
+ * How many frames apart the ruler's times stand, an even count of `unit`: as far as the widest of them, the one at
+ * `end`, needs at 13 px, with its line and padding and a gap before the next.
+ */
+export const rulerInterval = (end: number, fps: number, scale: number, unit: number) => {
+  const digits = timelineRulerTime(end, fps).length - 1
+  const room = digits * 8.5 + 4 + 6 + 8
+  return 2 * unit * Math.max(1, Math.ceil(room / 2 / (unit * scale)))
+}
 /** A nearby playhead or edit point wins only inside the eight-screen-pixel magnetic threshold. */
 export const snapToTimeline = (frame: number, candidates: readonly number[], pixelsPerFrame: number, bypass = false) => {
   const rounded = Math.max(0, Math.round(frame))
@@ -599,7 +608,7 @@ export function Timeline({
   const minor = coarse ? cut.fps * Math.ceil(6 / x(cut.fps)) : tickFrames(cut.fps, scale, 6)
   const major = coarse ? minor * Math.ceil(20 / x(minor)) : tickFrames(cut.fps, scale, 20, minor)
   const unit = coarse ? major : cut.fps
-  const interval = 2 * unit * Math.max(1, Math.ceil(22 / x(unit)))
+  const interval = rulerInterval(rulerEnd, cut.fps, scale, unit)
   const rulerLabels = useMemo(
     () =>
       Array.from({ length: Math.floor(rulerEnd / interval) + 1 }, (_, i) => (

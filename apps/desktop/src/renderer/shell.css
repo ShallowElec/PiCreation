@@ -8548,7 +8548,6 @@ p.offline button {
   background: var(--sr-star-hover);
 }
 
-/* One that cannot be pressed does not call for the click: faded, its fill would still read as lit. */
 /* One primary to a page: where several cards or parts each offer one, the first keeps it. */
 .engine-grid > :has(.pill.primary) ~ * .engine-install.primary,
 .engines-part:has(.pill.primary) ~ .engines-part .ui-empty-ways > .pill.primary,
@@ -8563,6 +8562,7 @@ p.offline button {
   }
 }
 
+/* One that cannot be pressed does not call for the click: faded, its fill would still read as lit. */
 .pill.primary:disabled {
   background: var(--sr-s3);
   color: var(--sr-t3);
