@@ -37,7 +37,7 @@ style.textContent = `
   }
   [role='menu'][hidden] { display: none; }
   .title { padding: 8px 10px 4px; color: oklch(0.96 0.01 80); font-weight: 600; overflow-wrap: anywhere; }
-  .heading { padding: 10px 10px 4px; color: oklch(0.54 0.012 70); font-size: 12px; }
+  .heading { padding: 10px 10px 4px; color: oklch(0.634 0.012 70); font-size: 12px; }
   [role='menuitem'] {
     display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px;
     background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
