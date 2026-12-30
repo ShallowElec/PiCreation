@@ -514,6 +514,9 @@ const DELETED: History = { undo: '删除', undoRev: 1 }
 /** What 撤销 on a notice says once its step is no longer the person's newest. */
 const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
 
+/** Resolves once the action pressed on a notice has gone through, as far as nothing it waits for is still on its way. */
+const acted = () => new Promise((resolve) => setTimeout(resolve))
+
 /** What the toasts after the first, the notice, said. */
 const toldAfter = () =>
   vi
@@ -554,6 +557,7 @@ it.each([
   const [said, , action] = vi.mocked(toast).mock.calls[0] ?? []
   landed(store, rev, history)
   action?.run()
+  await acted()
   expect({ said, undos: undo.mock.calls, told: toldAfter() }).toEqual({ said: '已删除这张结果', undos, told })
 })
 
@@ -614,6 +618,7 @@ it.each([
   const [notice, , action] = vi.mocked(toast).mock.calls[0] ?? []
   landed(store, newest, { undo: '删除', undoRev: newest })
   action?.run()
+  await acted()
   expect({ sent: execute.mock.calls.map(([request]) => request), notice, undos: undo.mock.calls, told: toldAfter() }).toEqual({
     sent: [{ command: 'node.delete', args: { ids } }],
     notice: said,
@@ -730,6 +735,7 @@ it('撤销 on the notice of a deletion, once the project is view-only for the pe
   landed(store, 1, DELETED)
   store.set({ principal: { ...store.state.principal, scopes: ['view'] } })
   action?.run()
+  await acted()
   expect({ undos: undo.mock.calls.length, told: toldAfter() }).toEqual({ undos: 0, told: ['仅查看：向所有者申请编辑'] })
 })
 
@@ -993,7 +999,15 @@ function onBus(workspace: Page) {
     document: { nodes: { ...others, q: { ...ofShot!, id: 'q' } }, edges: {} },
   })
   keepWordsOnUndo(bus)
-  const session = { documentId: 'opening', document: bus.document, rev: 0, history: {}, runs: [], principal: EDITS }
+  const session = {
+    documentId: 'opening',
+    project: { dir: '/sea' },
+    document: bus.document,
+    rev: 0,
+    history: {},
+    runs: [],
+    principal: EDITS,
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ workspace })
   let held: (() => void)[] | undefined
@@ -1008,6 +1022,7 @@ function onBus(workspace: Page) {
     vi.spyOn(api, way).mockImplementation((baseRev, options) =>
       Promise.resolve(bus[way]({ actor: 'user', ...(baseRev !== undefined && { baseRev }), ...options })),
     )
+  vi.spyOn(api, 'execute').mockImplementation(({ command, args }) => Promise.resolve(bus.execute({ command, args, actor: 'user' })))
   const run = (command: string, args: unknown, actor: Actor = 'user') =>
     expect(bus.execute({ command, args, actor })).toMatchObject({ ok: true })
   return {
@@ -1063,6 +1078,28 @@ it('撤销 on the toast of a redo takes that step back, though the app wrote to 
   expect(action?.label).toBe('撤销')
   action?.run()
   await vi.waitFor(() => expect(shots()).toEqual(['s1']))
+})
+
+it('重做 on the toast of an undo keeps the words still being typed on the card that its step deletes', async () => {
+  const { store, bus, run } = onBus('script')
+  store.set({ online: true })
+  run('node.delete', { ids: ['p'] })
+  await undo(store)
+  const action = vi.mocked(toast).mock.lastCall?.[2]
+  expect(action?.label).toBe('重做')
+  setRecipe(store, 'p', { prompt: '雪夜的灯塔' })
+  action?.run()
+  await vi.waitFor(() => expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('之后又改过项目，未重做'))
+  expect(bus.document.nodes['p']?.params).toMatchObject({ recipe: { prompt: '雪夜的灯塔' } })
+})
+
+it('撤销 on the notice of a deletion from a list leaves the person on their page', async () => {
+  const { store, bus } = onBus('edit')
+  await removeCards(store, ['p'], undefined, true)
+  vi.mocked(toast).mock.lastCall?.[2]?.run()
+  await vi.waitFor(() => expect(bus.document.nodes['p']).toBeDefined())
+  await store.settled()
+  expect([store.state.workspace, toldAfter()]).toEqual(['edit', []])
 })
 
 it('重做 on the toast of an undo, whose answer is lost, does its step again once however often it is pressed', async () => {
@@ -1147,6 +1184,7 @@ it.each<[string, History, number[], boolean]>([
   landed(store, 3, history)
   expect(vi.mocked(dismiss).mock.calls).toEqual(isGone ? [[7]] : [])
   if (!isGone) action?.run()
+  await acted()
   expect(redoing.mock.calls).toEqual(sent.map((baseRev) => [baseRev, { step: 2 }]))
 })
 
@@ -1168,8 +1206,10 @@ it('撤销 on the toast of a redo takes back that step and no later one', async 
   const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 2 })
   const action = vi.mocked(toast).mock.calls[0]?.[2]
   action?.run()
+  await acted()
   landed(store, 3, { undo: '改动', undoRev: 3 })
   action?.run()
+  await acted()
   expect(undoing.mock.calls).toEqual([[2, { step: 2 }]])
 })
 

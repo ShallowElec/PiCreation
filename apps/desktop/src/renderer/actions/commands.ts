@@ -293,9 +293,9 @@ const nextRev = ({ state: { history } }: Store, way: Way) => (way === 'undo' ? h
 /**
  * Shows `said` with an action for the person's step that last wrote at revision `rev`: 撤销 takes it back, and with `way`
  * as `redo` 重做 does it again. The notice goes once another step is the next one that way, as a later change
- * of theirs or an undo from the toolbar makes one: its action would no longer take what it says.
+ * of theirs or an undo from the toolbar makes one: its action would no longer take what it says. `isListed` is as for `undone`.
  */
-function stepNotice(store: Store, said: string, rev: number, way: Way = 'undo'): void {
+function stepNotice(store: Store, said: string, rev: number, way: Way = 'undo', isListed = false): void {
   stepNoticed?.()
   // Until the page has the step, the history it has is of before it.
   const isNext = () => store.state.rev < rev || nextRev(store, way) === rev
@@ -305,11 +305,16 @@ function stepNotice(store: Store, said: string, rev: number, way: Way = 'undo'):
     off()
     dismiss(id)
   }
+  const label = way === 'undo' ? '撤销' : '重做'
+  // What is still being typed may be on a card that the step deletes. Once saved it is the newest step, so that is refused.
+  const take = async () => {
+    if ((await allSaved(label)) && current()) await takeStep(store, way, rev, isListed)
+  }
   const id = toast(said, UNDO_MS, {
-    label: way === 'undo' ? '撤销' : '重做',
+    label,
     run: () => {
       gone()
-      if (current()) void takeStep(store, way, rev)
+      if (current()) void take()
     },
   })
   // The toasts do not say when the notice times out, so this watches on till the next step or notice; each notice ends
@@ -391,9 +396,15 @@ async function removeResults(store: Store, id: string, p: ImageParams, results: 
  * Deletes the cards `ids` as one undo step, and says so with 撤销, as a key or a menu leaves nothing in sight where
  * they were: 「已删除「name」」 for one card, 「已删除 N 张」 for more. 撤销 takes the step back while it is still the
  * person's newest (`stepNotice`). Those gone already are left out, for which all would be refused. The notice also says
- * which of them were `edited`: `unsure` where there may be more, `mine` where nobody but this person did that.
+ * which of them were `edited`: `unsure` where there may be more, `mine` where nobody but this person did that. `isListed`
+ * is as for `undone`, of its 撤销.
  */
-export async function removeCards(store: Store, ids: string[], edited?: { ids: string[]; unsure: boolean; mine: boolean }): Promise<void> {
+export async function removeCards(
+  store: Store,
+  ids: string[],
+  edited?: { ids: string[]; unsure: boolean; mine: boolean },
+  isListed = false,
+): Promise<void> {
   const nodes = ids.flatMap((id) => store.state.doc.nodes[id] ?? [])
   if (!nodes.length) return
   const { current } = store.operation()
@@ -410,7 +421,13 @@ export async function removeCards(store: Store, ids: string[], edited?: { ids: s
         ? `，含${edited?.mine ? '你' : ''}之后的修改`
         : `，含${edited?.mine ? '你' : '之后'}改过的${edited?.unsure ? '卡片' : ` ${howMany(changed)}`}`
   const name = nodes.length === 1 ? (nodes[0]!.params as { name?: unknown }).name : undefined
-  stepNotice(store, `${typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`}${also}`, outcome.rev)
+  stepNotice(
+    store,
+    `${typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`}${also}`,
+    outcome.rev,
+    'undo',
+    isListed,
+  )
 }
 
 /**
@@ -689,7 +706,7 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
       toast(`已恢复「${result.label}」`)
     } else if (kept.length) {
       const said = [took, ...kept].join('，')
-      const drop = () => void (operation.current() && removeCards(store, made))
+      const drop = () => void (operation.current() && removeCards(store, made, undefined, isListed))
       if (pictures.length) toast(said, UNDO_MS, { label: '删除', run: drop })
       else toast(said)
     }
