@@ -104,7 +104,8 @@ export function RunButton({
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || inputLabel || refusal) && (
+        {/* What it lacks is said beside it, and is why the check fails too. */}
+        {(blocked || inputLabel || (refusal && !needs)) && (
           <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
         )}
       </button>

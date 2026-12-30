@@ -10,11 +10,11 @@ import { useEffect, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { Minus, Plus, Settings } from '../icons'
-import { tierName } from '../labels'
+import { modelTitle, tierName } from '../labels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { BLOCKED } from '../ui/labels'
-import { choicesOf, editedShape, ModelChip, PlaceChip, ShapeChip, shapeWord, TierChip } from './cardControls/RecipeChips'
+import { choicesOf, editedShape, ModelChip, PlaceChip, placeWord, ShapeChip, shapeWord, TierChip } from './cardControls/RecipeChips'
 import { RunButton } from './cardControls/RunButtons'
 import { useRunGo, type RunText } from './cardControls/runCheck'
 import { LacksMenu } from './cardControls/RunMenus'
@@ -99,18 +99,24 @@ const ICON = 19
 /** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
 const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
 
-/** The world px run button `t` takes: with its estimate, unless not `priced`, and closer, as a `tight` row sets it. */
-function runWidth(t: RunText, tight = false, priced = true): number {
+/** The dot a `brief` row draws of the run button's badge (canvas2d.css). */
+const DOT = 8
+
+/**
+ * The world px run button `t` takes: with its estimate, unless not `priced`, its badge a dot if `brief`, and closer, as
+ * a `tight` row sets it.
+ */
+function runWidth(t: RunText, tight = false, priced = true, brief = false): number {
   const gap = tight ? GO.tightGap : GO.gap
   const estimate = priced && t.estimate ? gap + textWidth(t.estimate, 12) : 0
-  const badge = t.badge ? gap + 16 + textWidth(t.badge, 12) : 0
+  const badge = t.badge ? gap + (brief ? DOT : 16 + textWidth(t.badge, 12)) : 0
   return Math.max(GO.least, (tight ? GO.tightPad : GO.pad) + GO.icon + gap + textWidth(t.word, 13) + estimate + badge)
 }
 
 /**
  * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: first its gaps
- * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then, from BARE on, a
- * row of two moves the run button's 缺 N 项 to the first row; then 比例 or 时长 goes, then the word 不支持 of a 质量 the
+ * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then, from BARE on, its
+ * badge is a dot, whose words its tip says, or, for 缺 N 项 of a row of two, goes to the first row; then 比例 or 时长 goes, then the word 不支持 of a 质量 the
  * model has none of, whose colour and tip still say it, then 质量. What went, 更多参数 holds (`LeftOut`), so ⚙ never goes.
  */
 const GIVING = [
@@ -260,7 +266,8 @@ export function ControlRow({
       parts
     )
   // The rows count the longest word the run button says of the recipe, without an estimate, whether it shows or not,
-  // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not.
+  // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not; and its 缺 N 项, which
+  // two rows have more room for.
   const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
@@ -272,27 +279,33 @@ export function ControlRow({
   const shapeWidth = sized && chipWidth(edited ?? shapeWord(recipe))
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
+  // One row only where both names show whole: 运行于 takes up to half of what the two share (canvas2d.css).
+  const title = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
+  const [modelWidth, placeWidth] = [title, placeWord(backend, recipe)].map((n) => ICON + chipWidth(n)) as [number, number]
+  const names = placed ? [Math.max(modelWidth, placeWidth), placeWidth] : [modelWidth]
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
+  const whole = apart && shown.badge ? { ...longest, badge: shown.badge } : longest
+  const one = fits([...names, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(whole)], w)
   // Of two rows, the first gives where it is too narrow, so ⚙ stands there, which leaves the second room for the price
   // and the settings.
-  const aloft = !one && fits([...first, gearWidth], w)
+  const aloft = !one && fits([...first, !!apart && !!shown.badge && 18 + textWidth(shown.badge, 12), gearWidth], w)
   // Give a measured time priority in a single row. With two rows it can move beside the engine instead.
   const ways = GIVING.map((g, i) => ({
     ...g,
     priced: g.priced || (one && !!shown.timing),
     apart: !one && !!apart && i >= BARE,
+    brief: !apart && i >= BARE,
   }))
   const room =
     ways.find((g) =>
       fits(
         [
-          ...(one ? first : []),
+          ...(one ? names : []),
           PART.count,
           g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
           g.shape && shapeWidth,
           !aloft && gearWidth,
-          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced),
+          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced, g.brief),
         ],
         w,
         g.tight ? TIGHT : GAP,
@@ -308,7 +321,12 @@ export function ControlRow({
   const gear = menu ? settings({ shape: shapeLeft, tier: tierLeft }) : settings
   const row = (
     <div
-      className={['card2d-row', room.tight && 'tight', room.tight && room.priced && shown.estimate && !stop && 'priced']
+      className={[
+        'card2d-row',
+        room.tight && 'tight',
+        room.brief && !!shown.badge && !stop && 'brief',
+        room.tight && room.priced && shown.estimate && !stop && 'priced',
+      ]
         .filter(Boolean)
         .join(' ')}
     >

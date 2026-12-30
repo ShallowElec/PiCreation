@@ -514,12 +514,12 @@ it.each<[string, Scope[], string[]]>([
 it.each([
   [273, [''], ['card2d-row', 'card2d-row tight']],
   [274, [''], ['card2d-row', 'card2d-row']],
-  [461, [''], ['card2d-row', 'card2d-row']],
-  [462, [''], ['card2d-row']],
+  [481, [''], ['card2d-row', 'card2d-row']],
+  [482, [''], ['card2d-row']],
   [344, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
   [345, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [532, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [533, ['fast', 'high'], ['card2d-row']],
+  [553, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [554, ['fast', 'high'], ['card2d-row']],
 ])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
   // Of a tier the model has, so the run button says its word rather than 不支持.
@@ -581,21 +581,17 @@ it.each([
 )
 
 it.each([
-  [384, ['card2d-row tight'], false],
-  [426, ['card2d-row tight'], true],
-  [444, ['card2d-row'], true],
-])(
-  'a card %i px wide, in one row, that lacks its model fits 缺 1 项 by closing the row, then by leaving out 比例, never ⚙: %j, 比例 %s',
-  async (w, rows, shape) => {
-    const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w, h: 240 } }))
-    await page.settle()
-    expect({
-      rows: page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : [])),
-      shape: page.tagged('button').some((b) => b['data-tip'] === '尺寸 512 × 512'),
-      gear: page.said().some((b) => b.startsWith('更多参数')),
-    }).toEqual({ rows, shape, gear: true })
-  },
-)
+  [456, ['card2d-row', 'card2d-row']],
+  [457, ['card2d-row']],
+])('a card %i px wide that lacks its model takes a second row rather than leave out 比例 or ⚙ for 缺 1 项: %j', async (w, rows) => {
+  const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w, h: 240 } }))
+  await page.settle()
+  expect({
+    rows: page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : [])),
+    shape: page.tagged('button').some((b) => b['data-tip'] === '尺寸 512 × 512'),
+    gear: page.said().some((b) => b.startsWith('更多参数')),
+  }).toEqual({ rows, shape: true, gear: true })
+})
 
 it('a card’s controls show their tips in the app’s style, none in the browser’s', async () => {
   const page = mount(soloCard(storeWith()))
@@ -1820,6 +1816,32 @@ it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so
   expect({ lacks: said.slice(0, said.indexOf('少一张')).includes('缺 1 项'), run: said.includes('再生成 1 张') }).toEqual({
     lacks: true,
     run: true,
+  })
+})
+
+// 300 is the sample board's, the narrowest the app makes; a document may hold a narrower one.
+it.each([
+  [300, 'm', { brief: true, shape: true }],
+  [300, 'gone', { brief: false, shape: true }],
+  [230, 'm', { brief: true, shape: false }],
+])('a card %i px wide of model %s whose check fails gives the badge’s words up before 比例: %j', async (w, model, keeps) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockRejectedValue(new Error('ECONNRESET'))
+  const node = picture({ size: w, recipe: { ...recipe, model, prompt: '海边的灯塔' } })
+  const page = mount(soloCard(storeWith(node), { rect: { x: 0, y: 0, w, h: w } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const lacks = model === 'gone'
+  expect({
+    brief: page.tagged('div').some((a) => a.class?.split(' ').includes('brief')),
+    shape: page.tagged('button').some((b) => b['data-tip'] === '尺寸 512 × 512'),
+    // What it lacks is the one reason said; else the failed check, whose tip has the rest.
+    badges: ['缺 1 项', '未能预检'].filter((word) => page.text().includes(word)),
+    tip: page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip'],
+  }).toEqual({
+    ...keeps,
+    badges: [lacks ? '缺 1 项' : '未能预检'],
+    tip: lacks ? '缺 1 项：补齐后才能生成' : '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。',
   })
 })
 

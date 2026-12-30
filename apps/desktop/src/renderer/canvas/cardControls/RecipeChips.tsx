@@ -182,6 +182,12 @@ export function ModelChip({
   )
 }
 
+/** What a recipe's 运行于 chip says: where its model runs, or 选择位置 until it is told. */
+export function placeWord(backend: BackendInfo, recipe: Recipe): string {
+  const at = placeOf(backend, recipe.model)
+  return at === undefined ? '选择位置' : placeName(backend, at).name
+}
+
 /**
  * A recipe's 运行于 chip, on its card and in the inspector alike: where its model runs, by the kind of place, or
  * 选择位置 until it is told, opening the chooser. `choosing` opens and closes it from elsewhere too.
@@ -201,7 +207,7 @@ export function PlaceChip({
   const at = placeOf(backend, recipe.model)
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const blocked = runBlocker(backend, recipe.model, envs)
-  const place = at === undefined ? '选择位置' : placeName(backend, at).name
+  const place = placeWord(backend, recipe)
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
   return (
     <Chip

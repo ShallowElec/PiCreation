@@ -1330,6 +1330,21 @@ body,
   background: var(--sr-field);
 }
 
+/* A row too narrow for a badge's words (`brief`, ControlRow) keeps its dot; the button's tip says them. */
+.card2d-row.brief .card2d-value ~ .card2d-warn {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  background: var(--sr-warn);
+  text-indent: 8px;
+}
+
+/* The warning's yellow does not show on the bright button. */
+.card2d-row.brief .card2d-go:not(.blocked) .card2d-value ~ .card2d-warn {
+  background: var(--sr-ink);
+}
+
 /* What the recipe lacks sits at the button's right end, its menu of what gets each. */
 .card2d-go .readiness {
   display: flex;
