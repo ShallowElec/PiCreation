@@ -7,14 +7,14 @@
   height: var(--surface-height, clamp(240px, 46dvh, 520px));
   padding: 16px;
   border-radius: var(--sr-r10);
-  background: var(--ui-ground);
+  background: var(--sr-s1);
 
   & > span {
     position: absolute;
     padding: 5px 9px;
     border-radius: var(--sr-r6);
-    background: var(--ui-pane);
-    color: var(--ui-dim);
+    background: var(--sr-s2);
+    color: var(--sr-t2);
   }
 
   & > [role='alert'] {
@@ -59,19 +59,19 @@
   }
 
   & > aside > section + section {
-    border-top: 1px solid var(--ui-hair);
+    border-top: 1px solid var(--sr-hair);
     padding-top: 10px;
   }
 
   & .btn[aria-pressed='true'] {
-    background: color-mix(in srgb, var(--pia-sun) 12%, transparent);
-    color: var(--pia-sun);
+    background: color-mix(in srgb, var(--sr-star) 12%, transparent);
+    color: var(--sr-star);
   }
 
   & small {
     font-size: var(--sr-f12);
     line-height: 1.5;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     overflow-wrap: anywhere;
   }
 
@@ -87,7 +87,7 @@
 
   & .slider input[type='range'] {
     min-width: 0;
-    accent-color: var(--pia-sun);
+    accent-color: var(--sr-star);
   }
 
   & .slider input.num {
@@ -111,8 +111,8 @@
     width: 35px;
     height: 28px;
     padding: 2px;
-    background: var(--ui-inset);
-    border: 1px solid var(--ui-hair);
+    background: var(--sr-s1);
+    border: 1px solid var(--sr-hair);
     border-radius: var(--sr-r6);
     cursor: pointer;
   }
@@ -123,7 +123,7 @@
 
   & input::-webkit-color-swatch {
     border-radius: var(--sr-r4);
-    border: 1px solid var(--ui-hair);
+    border: 1px solid var(--sr-hair);
   }
 }
 

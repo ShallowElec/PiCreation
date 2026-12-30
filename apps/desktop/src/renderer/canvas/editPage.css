@@ -1,15 +1,15 @@
 /* The page that edits one picture: what stands round the picture, which keeps the room editPage.ts `editArea` gives it. */
 .edit-page {
   --page-left: 0px;
-  --edit-surface: #191919;
-  --edit-line: inset 0 0 0 1px var(--ui-hair);
-  --edit-edge: var(--edit-line), 0 3px 10px #0003;
+  --edit-surface: var(--sr-s1);
+  --edit-line: inset 0 0 0 1px var(--sr-hair);
+  --edit-edge: var(--edit-line), 0 3px 10px var(--sr-shadow);
 
   position: absolute;
   inset: 48px 0 0 var(--page-left);
   z-index: 8;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   pointer-events: none;
 }
 
@@ -50,8 +50,8 @@
 }
 
 .edit-page :is(.edit-back, .edit-view, .edit-marks, .edit-rail, .edit-zoom, .side-unfold, .mark-status) {
-  background: #202020;
-  color: var(--ui-ink);
+  background: var(--sr-s2);
+  color: var(--sr-t1);
   box-shadow: var(--edit-edge);
 }
 
@@ -62,7 +62,7 @@
 }
 
 .edit-page :is(.edit-back, .side-unfold):hover {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
 }
 
 .edit-page .side-unfold {
@@ -75,7 +75,7 @@
 }
 
 .edit-page :is(.edit-back, .edit-view > button, .edit-rail button, .edit-marks > button, .states button, .edit-zoom button):focus-visible {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: 1px;
 }
 
@@ -100,7 +100,7 @@
   justify-self: start;
   min-width: 72px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
 }
 
 .edit-view {
@@ -111,7 +111,7 @@
   gap: 2px;
   height: 36px;
   padding-inline: 3px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
 }
 
 .edit-page.folded .edit-head {
@@ -129,7 +129,7 @@
   position: relative;
   height: 30px;
   padding-inline: 11px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
 }
 
 .edit-view > button + button::before,
@@ -139,7 +139,7 @@
   left: -2px;
   width: 1px;
   height: 15px;
-  background: var(--ui-hair);
+  background: var(--sr-hair);
   pointer-events: none;
 }
 
@@ -147,19 +147,19 @@
 .edit-marks > button:enabled:not([aria-disabled], .on):hover,
 .edit-rail button:enabled:not(.on):hover,
 .edit-zoom > button:enabled:hover {
-  background: #ffffff0e;
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .edit-view > button[aria-pressed='true'],
 .edit-marks > button.on {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  background: var(--sr-s4);
+  color: var(--sr-star);
   box-shadow: var(--edit-line);
 }
 
 :is(.edit-view, .edit-rail, .edit-marks, .edit-zoom) button:is(:disabled, [aria-disabled='true']) {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
   opacity: 1;
 }
 
@@ -176,11 +176,11 @@
   left: max(var(--x) - var(--page-left) + 12px, 106px);
   top: max(var(--y) + 12px, 60px);
   padding: 4px 10px;
-  border-radius: 8px;
-  background: #181818;
-  color: var(--pia-sun);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  color: var(--sr-star);
   box-shadow: var(--edit-edge);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   pointer-events: none;
 }
 
@@ -197,7 +197,7 @@
   box-sizing: border-box;
   width: 72px;
   padding: 6px 5px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
 }
 
 .edit-rail > div {
@@ -210,7 +210,7 @@
   width: 46px;
   height: 1px;
   margin: 3px auto 2px;
-  background: var(--ui-hair);
+  background: var(--sr-hair);
 }
 
 .edit-rail > div button {
@@ -222,9 +222,9 @@
   gap: 4px;
   width: 100%;
   height: 49px;
-  border-radius: 8px;
-  color: #d5d5d1;
-  font-size: 12px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
   line-height: 14px;
   white-space: nowrap;
 }
@@ -235,13 +235,13 @@
 }
 
 .edit-rail button.on {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
   box-shadow: var(--edit-line);
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-weight: 600;
 
   & > svg {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 
   &::before {
@@ -252,14 +252,14 @@
     translate: 0 -50%;
     width: 3px;
     height: 16px;
-    border-radius: 3px;
-    background: var(--pia-sun);
+    border-radius: var(--sr-r4);
+    background: var(--sr-star);
     pointer-events: none;
   }
 }
 
 .edit-zoom > .icon-button {
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: inherit;
 }
 
@@ -308,7 +308,7 @@
   gap: 2px;
   height: 36px;
   padding: 0 5px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   transition: opacity var(--sr-quick);
 }
 
@@ -323,12 +323,12 @@
   gap: 6px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   white-space: nowrap;
 }
 
 .edit-marks > button:not(.on, :disabled, [aria-disabled]) {
-  color: #dddeda;
+  color: var(--sr-t1);
 }
 
 .edit-marks > button.square {
@@ -344,7 +344,7 @@
   width: 1px;
   height: 18px;
   margin: 0 6px;
-  background: #ffffff26;
+  background: var(--sr-line-hi);
 }
 
 /* Where the percentage won't fit, the two dots still show which end is larger. */
@@ -360,7 +360,7 @@
   content: '';
   width: 5px;
   height: 5px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-t3);
 }
 
@@ -371,7 +371,7 @@
 
 .edit-size > input {
   width: 92px;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 
 .edit-size > span {
@@ -386,7 +386,7 @@
   .edit-size > span {
     display: inline;
     width: 29px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
@@ -410,8 +410,8 @@
   align-items: baseline;
   gap: 4px 10px;
   padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--sr-r10);
+  font-size: var(--sr-f12);
 }
 
 @container edit-head (width <= 1016px) {
@@ -524,7 +524,7 @@
   width: max-content;
   max-width: calc(100% - var(--states-clearance) - 2 * var(--draft-extension));
   padding: 6px 8px 4px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   translate: -50%;
 
   &::before {
@@ -532,7 +532,7 @@
     position: absolute;
     z-index: -1;
     inset: 0 calc(-1 * var(--draft-extension)) 0 0;
-    border-radius: 12px;
+    border-radius: var(--sr-r10);
     background: var(--edit-surface);
     box-shadow: var(--edit-edge);
   }
@@ -595,11 +595,11 @@
 }
 
 .edit-page .state-card[data-step] {
-  --step-wire: var(--ui-dim);
+  --step-wire: var(--sr-t2);
   counter-increment: edit-step;
 
   &.on:not(.off, .waits) {
-    --step-wire: var(--pia-sun);
+    --step-wire: var(--sr-star);
   }
 
   &::before,
@@ -631,14 +631,14 @@
 
   & .state-name::before {
     content: counter(edit-step, decimal-leading-zero);
-    color: var(--ui-dim);
-    font-size: 11px;
+    color: var(--sr-t2);
+    font-size: var(--sr-f12);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
 
   &.on .state-name::before {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 }
 
@@ -646,7 +646,7 @@
   display: block;
   width: 100%;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 16px;
   text-align: center;
 }
@@ -657,8 +657,8 @@
   height: var(--state-height);
   margin-bottom: 5px;
   overflow: hidden;
-  border-radius: 6px;
-  background: var(--ui-lift);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
 }
 
 .state-face > img {
@@ -677,20 +677,20 @@
   position: absolute;
   inset: 0;
   border: 1.5px dashed oklch(0.975 0.014 85 / 0.6);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 
 .edit-page .state-open {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .edit-page .state-open:enabled:hover,
 .edit-page .state-card.on .state-open {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .edit-page .state-card:not(.on) .state-open:enabled:hover .state-face {
-  outline: 1px solid #ffffff65;
+  outline: 1px solid var(--sr-t3);
   outline-offset: 1px;
 }
 
@@ -700,7 +700,7 @@
   }
 
   & .state-face {
-    outline: 2px solid var(--pia-sun);
+    outline: 2px solid var(--sr-star);
     outline-offset: 1px;
   }
 }
@@ -737,10 +737,10 @@
   height: 17px;
   padding: 0 4px;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: oklch(0.12 0.008 64 / 0.86);
   color: var(--sr-t1);
-  font-size: 10px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -770,7 +770,7 @@
 .state-card > .icon-menu > .icon-button {
   width: 21px;
   height: 21px;
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: oklch(0.12 0.008 64 / 0.86);
 }
 
@@ -828,14 +828,14 @@
     white-space: nowrap;
     line-height: var(--state-height);
     font-weight: 500;
-    border-radius: 6px;
-    outline: 1px dashed #ffffff52;
+    border-radius: var(--sr-r6);
+    outline: 1px dashed var(--sr-t3);
     outline-offset: -1px;
   }
 
   & > small {
-    color: var(--ui-dim);
-    font-size: 12px;
+    color: var(--sr-t2);
+    font-size: var(--sr-f12);
   }
 }
 
@@ -846,7 +846,7 @@
   top: 23px;
   right: 100%;
   width: 8px;
-  border-top: 1px dashed var(--ui-dim);
+  border-top: 1px dashed var(--sr-t2);
   pointer-events: none;
 }
 
@@ -858,16 +858,16 @@
   height: 28px;
   margin: 13px 4px 0 8px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s4);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
 .edit-page .states-update {
-  background: var(--pia-paper);
-  color: var(--ui-ink);
+  background: var(--sr-s4);
+  color: var(--sr-t1);
 }
 
 .states-update:not([aria-disabled]):hover {
@@ -880,7 +880,7 @@
 }
 
 .edit-page .states-update[aria-disabled] {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .states-update > svg {
@@ -890,7 +890,7 @@
 
 .states-update > small {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* The same row in the canvas's own panel, which is narrower: the time gives way and what is free does, a price never. */
@@ -933,7 +933,7 @@
   gap: 1px;
   height: 36px;
   padding: 0 4px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
 }
 
 .edit-zoom > .icon-button {
@@ -951,7 +951,7 @@
 
 .edit-percent {
   width: 44px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -1048,7 +1048,7 @@
 }
 
 .mask-line {
-  flood-color: #fff;
+  flood-color: var(--sr-white);
 }
 
 .mask-fill {

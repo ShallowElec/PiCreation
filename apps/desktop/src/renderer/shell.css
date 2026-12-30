@@ -1,6 +1,4 @@
 :root {
-  /* The plain colour of panels that hold settings. */
-  --panel: oklch(0.19 0.008 64);
   /* A liked picture's warm mark, wherever it shows: its heart, its block far away, the minimap. */
   --liked: oklch(0.78 0.14 18);
 }
@@ -13,7 +11,7 @@ body,
   overflow: hidden;
   color: var(--sr-t1);
   font:
-    13px/1.45 Inter,
+    var(--sr-f13)/1.45 Inter,
     'PingFang SC',
     'Noto Sans SC',
     system-ui,
@@ -48,6 +46,35 @@ button:disabled {
   opacity: 0.4;
 }
 
+/*
+ * Every list to choose from looks the same and stays the browser's own, whose popup and keys read best. The marks of
+ * importance hold off the grounds and edges that the forms give all their fields at once.
+ */
+select {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 26px 0 10px !important;
+  border: 0 !important;
+  border-radius: var(--sr-r6) !important;
+  appearance: none;
+  background: var(--select-ground, var(--sr-s3))
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a09f98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    right 8px center / 12px no-repeat !important;
+  color: var(--sr-t1);
+  font-size: var(--sr-f13);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:enabled:hover {
+  --select-ground: var(--sr-s4);
+}
+
+select:disabled {
+  color: var(--sr-t3);
+  cursor: default;
+}
+
 /* Only read out: what the eye sees from the rest of the page. */
 .sr-only {
   position: absolute;
@@ -68,7 +95,7 @@ a.link {
 :focus-visible {
   outline: 1.5px solid var(--sr-star);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
 }
 
 /* ---- the canvas ---- */
@@ -134,7 +161,7 @@ a.link {
 .backdrop-sky {
   background:
     radial-gradient(120% 90% at 8% 0%, oklch(0.28 0.06 255 / 0.72), transparent 62%),
-    radial-gradient(100% 110% at 92% 100%, oklch(0.2 0.06 290 / 0.54), transparent 68%), #07101c;
+    radial-gradient(100% 110% at 92% 100%, oklch(0.2 0.06 290 / 0.54), transparent 68%), oklch(0.17 0.024 250);
 }
 
 .world {
@@ -145,6 +172,8 @@ a.link {
   height: 0;
   transform-origin: 0 0;
   --inv: 1;
+  /* Far out a corner stops growing with the zoom, so a small picture is never round. */
+  --corner: min(1, var(--inv) * 2);
   --name-scale: 1;
   --depth: 0;
 }
@@ -170,11 +199,11 @@ a.link {
   align-items: baseline;
   gap: 6px;
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.2 0.03 var(--hue) / 0.92);
   box-shadow: var(--sr-float);
   color: oklch(0.88 0.08 var(--hue));
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 
@@ -198,7 +227,7 @@ a.link {
   width: 8px;
   height: 8px;
   margin-right: 8px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.8 0.11 var(--hue));
 }
 
@@ -238,7 +267,7 @@ a.link {
   inset: 0;
   width: 100%;
   height: 100%;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r10) * var(--corner));
   overflow: hidden;
   background: var(--sr-s1);
   box-shadow: 0 18px 50px oklch(0.06 0.008 60 / 0.6);
@@ -275,8 +304,8 @@ a.link {
   transform: translate(-10px, 10px) scale(var(--inv));
   transform-origin: 100% 0;
   padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--sr-round);
+  font-size: var(--sr-f12);
   line-height: 20px;
   font-variant-numeric: tabular-nums;
   color: var(--sr-t1);
@@ -343,7 +372,7 @@ a.link {
 .frame > .pulse {
   position: absolute;
   inset: calc(-4px * var(--inv));
-  border-radius: calc(13px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r16) * var(--corner));
   pointer-events: none;
   box-shadow:
     0 0 0 calc(2px * var(--inv)) var(--sr-star),
@@ -354,7 +383,7 @@ a.link {
 }
 
 .frame > .pulse {
-  border-radius: calc(21px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r16) * var(--corner));
 }
 
 .node > .pulse.still,
@@ -367,7 +396,7 @@ a.link {
 .chip-wrap > .pulse {
   position: absolute;
   inset: -3px;
-  border-radius: 11px;
+  border-radius: var(--sr-r10);
   pointer-events: none;
   box-shadow:
     0 0 0 2px var(--sr-star),
@@ -385,7 +414,7 @@ a.link {
 
 .bar-status,
 .run-vram {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-warn);
 }
 
@@ -421,7 +450,7 @@ a.link {
   min-width: 0;
   box-sizing: border-box;
   padding: 6px 6px 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
 }
 
@@ -432,7 +461,7 @@ a.link {
   overscroll-behavior: contain;
   color: var(--sr-t2);
   font:
-    11.5px/1.5 ui-monospace,
+    var(--sr-f12)/1.5 ui-monospace,
     Menlo,
     Consolas,
     'Noto Sans Mono CJK SC',
@@ -470,7 +499,7 @@ a.link {
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
   transition:
     background var(--sr-quick),
@@ -498,13 +527,11 @@ a.link {
 .icon-button.primary {
   background: var(--sr-star);
   color: var(--sr-star-ink);
-  box-shadow: 0 0 22px oklch(0.975 0.014 85 / 0.3);
 }
 
 .icon-button.primary:hover:not(:disabled) {
-  background: var(--sr-star);
+  background: var(--sr-star-hover);
   color: var(--sr-star-ink);
-  box-shadow: 0 0 32px oklch(0.975 0.014 85 / 0.5);
 }
 
 .icon-button.small {
@@ -523,8 +550,8 @@ a.link {
   gap: 5px;
   width: auto;
   padding: 0 11px 0 8px;
-  border-radius: 999px;
-  font-size: 12.5px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -556,11 +583,11 @@ a.link {
   width: max-content;
   max-width: min(420px, calc(100vw - 16px));
   padding: 5px 9px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 400;
   line-height: 1.45;
   white-space: pre-line;
@@ -586,7 +613,7 @@ a.link {
   box-sizing: border-box;
   width: clamp(280px, calc(var(--w) / var(--inv) + 48px), 520px);
   padding: 12px 14px 12px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.18 0.008 64 / 0.86);
   backdrop-filter: blur(18px);
   box-shadow: var(--sr-float);
@@ -598,7 +625,7 @@ a.link {
 
 .quiet-inline {
   margin-left: 6px;
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -608,7 +635,7 @@ a.link {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px 8px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -617,16 +644,16 @@ a.link {
   align-items: center;
   gap: 2px;
   padding: 1px 2px 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t2);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
 }
 
 .trigger button {
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   color: var(--sr-t4);
 }
 
@@ -658,10 +685,10 @@ a.link {
 
 .chip {
   padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--sr-s2);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
   transition:
     background var(--sr-quick),
@@ -670,7 +697,7 @@ a.link {
 
 .chip:hover,
 .chip[aria-expanded='true'] {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
 
@@ -683,8 +710,8 @@ a.link {
 /* The small name of what a chip sets, before its value: 模型, 运行于, 档位. */
 .chip-name {
   margin-right: 6px;
-  color: var(--sr-t4);
-  font-size: 11px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
 }
 
 .chip.quiet {
@@ -697,7 +724,7 @@ a.link {
 }
 
 .chip.quiet[aria-pressed='true'] {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   color: var(--sr-t1);
 }
 
@@ -716,8 +743,8 @@ a.link {
 }
 
 .sweep-label {
-  font-size: 12px;
-  color: var(--sr-t4);
+  font-size: var(--sr-f12);
+  color: var(--sr-t3);
 }
 
 /* A field as the canvas's other inputs are (input.number), so a hint in it never reads as values already set. */
@@ -726,15 +753,15 @@ a.link {
   min-width: 120px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   outline: none;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
 }
 
 .sweep-values::placeholder {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 .sweep-foot {
@@ -774,7 +801,7 @@ a.link {
   max-width: calc(100vw - 28px);
   min-width: 180px;
   padding: 6px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   display: flex;
@@ -806,10 +833,10 @@ a.link {
   justify-content: space-between;
   gap: 16px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -910,7 +937,7 @@ a.link {
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
 }
 
@@ -942,7 +969,7 @@ a.link {
 .picker-fix .link {
   flex: none;
   margin-right: 8px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .picker-main {
@@ -970,7 +997,7 @@ a.link {
 .places-note {
   margin: 0;
   color: var(--sr-t4);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   white-space: normal;
 }
 
@@ -986,7 +1013,7 @@ a.link {
 .picker-more {
   align-self: flex-start;
   margin: 6px 10px 2px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* The chooser of where a model runs: per backend, its name and chips, then what a run costs and takes there. */
@@ -999,7 +1026,7 @@ a.link {
 .place-row .link {
   flex: none;
   margin-right: 8px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .place-pick {
@@ -1052,7 +1079,7 @@ a.link {
   gap: 8px;
   padding: 6px 10px 4px;
   color: var(--sr-t3);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -1116,7 +1143,7 @@ a.link {
   gap: 16px;
   padding: 6px 10px;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -1157,12 +1184,12 @@ a.link {
 }
 
 input.rename {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   padding: 2px 6px;
   outline: none;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .field {
@@ -1172,7 +1199,7 @@ input.rename {
 }
 
 .field .label {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1207,10 +1234,10 @@ input.rename {
     box-sizing: border-box;
     height: 8px;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     background:
-      linear-gradient(to right, #3b3b3b var(--from), var(--sr-star) 0 var(--to), #3b3b3b 0) padding-box,
-      linear-gradient(to right, #858585 var(--from), var(--sr-star) 0 var(--to), #858585 0) padding-box border-box;
+      linear-gradient(to right, var(--sr-s5) var(--from), var(--sr-star) 0 var(--to), var(--sr-s5) 0) padding-box,
+      linear-gradient(to right, var(--sr-t4) var(--from), var(--sr-star) 0 var(--to), var(--sr-t4) 0) padding-box border-box;
   }
 
   .slider input.signed::-webkit-slider-thumb {
@@ -1218,7 +1245,7 @@ input.rename {
     width: 16px;
     height: 16px;
     margin-top: -5px;
-    border-radius: 50%;
+    border-radius: var(--sr-round);
     background: var(--sr-star);
   }
 
@@ -1232,7 +1259,7 @@ input.rename {
   text-align: right;
   font-variant-numeric: tabular-nums;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 /* A slider's value, a field to type in that reads as its number until it has the keys. */
@@ -1241,17 +1268,17 @@ input.num {
   width: 3.2em;
   padding: 2px 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: none;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
   outline: none;
 }
 
 input.num:hover,
 input.num:focus {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
 }
 
 /* What the ends of a slider's track mean, under it; the value beside the track keeps its width clear of them. */
@@ -1261,7 +1288,7 @@ input.num:focus {
   margin-top: 2px;
   padding-right: 43px;
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 /* Under a field in a column that spaces its rows apart, it keeps to the track it is about. */
@@ -1271,9 +1298,9 @@ input.num:focus {
 
 input.number {
   width: 140px;
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   padding: 6px 10px;
   outline: none;
 }
@@ -1286,10 +1313,10 @@ input.number {
 
 .choice button {
   padding: 5px 11px;
-  border-radius: 8px;
-  background: var(--sr-s2);
-  color: var(--sr-t3);
-  font-size: 12.5px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
@@ -1301,13 +1328,13 @@ input.number {
 
 /* What was measured of a choice, such as a source's speed, quieter than its name. */
 .choice-aside {
-  font-size: 11px;
+  font-size: var(--sr-f12);
   opacity: 0.7;
 }
 
 .choice button[aria-checked='true'] {
-  background: var(--sr-t1);
-  color: var(--sr-star-ink);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 /* 显示全部 beside a picker that hides choices made for other base models; lit while it lists them. */
@@ -1321,7 +1348,7 @@ input.number {
   align-self: flex-start;
   padding: 2px 0;
   color: var(--sr-t4);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   transition: color var(--sr-quick);
 }
 
@@ -1339,7 +1366,7 @@ input.number {
   grid-template-columns: minmax(0, 8em) 1fr auto;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .lora-name {
@@ -1365,7 +1392,7 @@ input.number {
   grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .input-name {
@@ -1393,11 +1420,11 @@ input.number {
   align-self: flex-start;
   height: 120px;
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
   background: var(--sr-s2);
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .depth-map img {
@@ -1413,10 +1440,10 @@ input.number {
   display: inline-flex;
   align-items: center;
   padding: 1px 9px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.2 0.03 var(--hue));
   color: oklch(0.88 0.08 var(--hue));
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1436,7 +1463,7 @@ input.number {
 .input-row .thumb-empty {
   width: 44px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
 }
 
@@ -1466,11 +1493,11 @@ input.number {
   display: grid;
   grid-template-columns: 64px 1fr;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .flow-name {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1505,7 +1532,7 @@ input.number {
 
 .flow-hash {
   margin-left: 8px;
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-family: ui-monospace, Menlo, Consolas, monospace;
   color: var(--sr-t3);
 }
@@ -1520,10 +1547,10 @@ input.number {
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
   font:
-    11.5px/1.5 ui-monospace,
+    var(--sr-f12)/1.5 ui-monospace,
     Menlo,
     Consolas,
     'Noto Sans Mono CJK SC',
@@ -1534,7 +1561,7 @@ input.number {
 
 .flow-problem {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-err);
 }
 
@@ -1545,7 +1572,7 @@ input.number {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .flow-older .focus-diffs {
@@ -1565,7 +1592,7 @@ input.number {
 
 .results button {
   aspect-ratio: 4 / 3;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
   opacity: 0.7;
   transition: opacity var(--sr-quick);
@@ -1589,7 +1616,7 @@ input.number {
 
 .quiet {
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   margin: 0;
 }
 
@@ -1599,7 +1626,7 @@ input.number {
   position: absolute;
   background: oklch(0.975 0.014 85 / 0.06);
   box-shadow: inset 0 0 0 1px oklch(0.975 0.014 85 / 0.35);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   pointer-events: none;
 }
 
@@ -1632,11 +1659,11 @@ input.number {
   width: 15em;
   padding: 7px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   user-select: text;
   animation: search-unfold var(--sr-medium) var(--sr-drift) both;
 }
@@ -1665,7 +1692,7 @@ input.number {
   box-sizing: border-box;
   width: var(--agent-width);
   padding: 4px 6px 4px 14px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   /* A ring and a lighter fill than the canvas, so the line reads as a field wherever it lies. */
   box-shadow:
@@ -1696,7 +1723,7 @@ input.number {
   padding: 8px 6px 10px 0;
   border-bottom: 1px solid var(--sr-field);
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .agent-proposal label {
@@ -1713,7 +1740,7 @@ input.number {
   padding: 6px 8px;
   resize: vertical;
   border: 1px solid var(--sr-field);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: none;
   color: var(--sr-t1);
   font: inherit;
@@ -1738,7 +1765,7 @@ input.number {
   outline: none;
   background: none;
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   user-select: text;
 }
 
@@ -1757,7 +1784,7 @@ input.number {
 .agent-spend {
   flex: none;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -1782,15 +1809,14 @@ input.number {
 
 .agent-spend .ui-stat-value {
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .agent-line .pill {
-  display: inline-flex;
   flex: none;
-  align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 4px 10px;
+  min-height: 28px;
 }
 
 .agent-line .pill svg {
@@ -1807,7 +1833,7 @@ input.number {
   content: '';
   position: absolute;
   inset: calc(-5px * var(--inv));
-  border-radius: calc(13px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r16) * var(--corner));
   pointer-events: none;
   box-shadow: 0 0 0 calc(1.5px * var(--inv)) oklch(0.8 0.045 240 / 0.55);
 }
@@ -1832,7 +1858,7 @@ input.number {
   grid-row: span 2;
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
 }
 
@@ -1864,7 +1890,7 @@ input.number {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1883,10 +1909,10 @@ input.number {
   height: 15px;
   padding: 0 4px;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
-  font-size: 10px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   line-height: 15px;
 }
@@ -1922,7 +1948,7 @@ input.number {
   max-height: 70vh;
   overflow: auto;
   padding: 8px;
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: oklch(0.18 0.008 64 / 0.9);
   backdrop-filter: blur(20px);
   box-shadow: var(--sr-float);
@@ -1948,7 +1974,7 @@ input.number {
   justify-content: space-between;
   gap: 24px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t2);
 }
@@ -1993,7 +2019,7 @@ input.number {
 
 .flyout h3 {
   margin: 10px 0 4px;
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   color: var(--sr-t3);
   letter-spacing: 0.04em;
@@ -2029,14 +2055,6 @@ input.number {
   word-break: break-all;
 }
 
-.flyout select {
-  background: var(--sr-s2);
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 10px;
-  outline: none;
-}
-
 /* A picture's name stays on one line, cut short where it is long, so each row keeps its shape. */
 .flyout .run > :is(.link, .run-gone) {
   min-width: 0;
@@ -2047,12 +2065,12 @@ input.number {
 
 /* The name of a picture deleted since its run ended: words where its link was, as there is nothing left to show. */
 .flyout .run-gone {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
 .flyout .run button {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
   transition: color var(--sr-quick);
 }
@@ -2115,7 +2133,7 @@ input.number {
 .flyout .run-request-text {
   grid-column: 1 / -1;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.45;
 }
 
@@ -2146,7 +2164,7 @@ input.number {
 .flyout .saved-view input.rename {
   flex: 1;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   font-size: inherit;
 }
 
@@ -2176,16 +2194,16 @@ input.number {
   align-items: center;
   gap: 8px;
   padding: 9px 10px;
-  border-radius: 7px;
-  color: var(--ui-dim);
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
   text-decoration: none;
   transition: color var(--sr-quick);
 }
 
 .site-link:hover {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .site-link .plugin-image {
@@ -2194,7 +2212,7 @@ input.number {
 }
 
 .site-glyph {
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -2228,13 +2246,13 @@ input.number {
 }
 
 .place .extension .quiet {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .place .extension .path {
   padding: 0;
-  font-size: 14px;
-  color: var(--ui-ink);
+  font-size: var(--sr-f14);
+  color: var(--sr-t1);
 }
 
 @media (width >= 640px) {
@@ -2282,23 +2300,23 @@ input.number {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 7px;
-  background: var(--ui-lift);
-  color: var(--ui-dim);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+  color: var(--sr-t2);
 }
 
 .site-finder .site-address:not(:placeholder-shown) + .icon-button,
 .site-finder .site-address-row .icon-button:hover {
-  color: var(--pia-sun-ink);
-  background: var(--pia-sun);
+  color: var(--sr-t1);
+  background: var(--sr-s4);
 }
 
 .site-finder .offer-name {
   margin-top: 0;
   padding-top: 14px;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   color: var(--sr-t1);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
@@ -2315,7 +2333,7 @@ input.number {
 }
 
 .site-finder .offer-facts kbd {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 /* A question from the kernel (ask/AskCard.tsx): out of its corner like a panel, over settings and every other card,
@@ -2354,7 +2372,7 @@ input.number {
   min-width: 0;
   margin: 0 var(--pref-inset) var(--pref-inset);
   padding: var(--pref-inset);
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   gap: 12px;
 }
 
@@ -2363,30 +2381,24 @@ input.number {
 }
 
 .flyout .pill.ask-copy {
-  display: inline-flex;
   align-self: flex-start;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 14px;
-  border-radius: 7px;
-  color: var(--pia-sun-ink);
-  background: var(--pia-sun);
-  font-size: 14px;
+  color: var(--sr-star-ink);
+  background: var(--sr-star);
   font-weight: 600;
 }
 
 .flyout .pill.ask-copy:hover {
-  background: var(--pia-sun-hover);
+  background: var(--sr-star-hover);
 }
 
 .flyout .pill.ask-copy:active {
-  background: var(--pia-sun-pressed);
+  background: var(--sr-star-pressed);
 }
 
 .flyout.ask h3 {
   margin: 0;
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .ask-head,
@@ -2484,7 +2496,7 @@ input.number {
 .ask-image {
   max-width: 100%;
   max-height: 200px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   object-fit: contain;
 }
 
@@ -2497,14 +2509,14 @@ input.number {
 .ask-diff h4 {
   margin: 0 0 4px;
   color: var(--sr-t4);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: normal;
 }
 
 .ask-field input {
   padding: 6px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   outline: none;
 }
@@ -2558,7 +2570,7 @@ input.number {
   overflow: auto;
   user-select: text;
   font:
-    12px/1.55 ui-monospace,
+    var(--sr-f12)/1.55 ui-monospace,
     'JetBrains Mono',
     'Cascadia Mono',
     Menlo,
@@ -2580,7 +2592,7 @@ input.number {
   gap: 0 12px;
   padding: 3px 8px;
   margin-bottom: 1px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
 }
 
@@ -2645,10 +2657,10 @@ input.number {
   box-sizing: border-box;
   margin: 0;
   padding: 7px 14px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: oklch(0.2 0.008 64 / 0.9);
   box-shadow: var(--sr-float);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   animation: toast-in 360ms var(--sr-drift);
   /* Each toast takes the pointer, which stops its time while it rests there; the gaps between them do not. */
   pointer-events: auto;
@@ -2660,7 +2672,7 @@ input.number {
   flex-basis: 100%;
   margin-top: 6px;
   color: var(--sr-t3);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   overflow-wrap: anywhere;
   white-space: pre-line;
   user-select: text;
@@ -2698,7 +2710,7 @@ input.number {
   min-width: 0;
   padding: 0;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   word-break: break-all;
 }
 
@@ -2720,17 +2732,17 @@ input.number {
 }
 
 .place[data-place='models'] .place-head .ui-tabs > button {
-  border-radius: 7px;
-  color: var(--ui-dim);
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
 }
 
 .place[data-place='models'] .place-head .ui-tabs > button:hover {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .place[data-place='models'] .place-head .ui-tabs > button[aria-selected='true'] {
-  color: var(--pia-sun);
-  background: var(--pia-paper);
+  color: var(--sr-star);
+  background: var(--sr-s4);
   font-weight: 600;
 }
 
@@ -2742,15 +2754,15 @@ input.number {
   margin-inline: auto;
   width: 16px;
   height: 3px;
-  border-radius: 3px;
-  background: var(--pia-sun);
+  border-radius: var(--sr-r4);
+  background: var(--sr-star);
   pointer-events: none;
 }
 
 .place[data-place='models'] :focus-visible,
 .place[data-place='settings'] .place-main :focus-visible,
 .engines-part :focus-visible {
-  outline-color: var(--pia-sun);
+  outline-color: var(--sr-star);
 }
 
 .models-bar {
@@ -2765,22 +2777,22 @@ input.number {
 .models > .models-bar {
   gap: 10px;
   padding-bottom: 14px;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
 }
 
 .models > .models-bar .ui-search {
   min-height: 40px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .models > .models-bar .ui-search input {
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .models > .models-bar :is(.choice button, .chip, .icon-button.named) {
   min-height: 36px;
-  border-radius: 7px;
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f14);
 }
 
 .models-bar .choice button[aria-checked='true'] {
@@ -2788,13 +2800,13 @@ input.number {
 }
 
 .models > .models-bar .icon-button.named:enabled:not(.unavailable) {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
   font-weight: 500;
 }
 
 .models > .models-bar .icon-button.named:enabled:not(.unavailable):hover {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .models-search {
@@ -2853,14 +2865,14 @@ input.number {
 @media (width >= 900px) {
   .model-facet + .model-facet {
     padding-top: 12px;
-    border-top: 1px solid var(--ui-hair);
+    border-top: 1px solid var(--sr-hair);
   }
 }
 
 .model-facet h3 {
   margin: 0;
-  color: var(--ui-ink);
-  font-size: 15px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -2875,9 +2887,9 @@ input.number {
 .model-facets .model-facet button {
   max-width: 100%;
   padding: 5px 9px;
-  border-radius: 6px;
-  color: var(--ui-dim);
-  font-size: 13.5px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -2885,15 +2897,15 @@ input.number {
 }
 
 .model-facets .model-facet button:hover {
-  color: var(--ui-ink);
-  background: var(--ui-lift);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
 }
 
 .model-facet-count {
   flex: none;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   font-weight: 400;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2924,7 +2936,7 @@ input.number {
   flex-wrap: wrap;
   gap: 4px 12px;
   margin: 0 0 16px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -2951,7 +2963,7 @@ input.number {
 /* One card a row's height less the gap under it (GRID in Models.tsx), so the rows can be counted without measuring. */
 .model-cell {
   height: 260px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   cursor: default;
 }
 
@@ -2966,12 +2978,12 @@ input.number {
   padding: 0;
   overflow: hidden;
   border-radius: inherit;
-  background: var(--ui-pane);
+  background: var(--sr-s2);
   transition: background var(--sr-quick);
 }
 
 .model-cell:is(:hover, :focus-within) .model-card {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 
 .model-cover {
@@ -2995,10 +3007,10 @@ input.number {
 
 .model-cover .ui-status {
   padding: 2px 8px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--ui-ground) 86%, transparent);
-  color: var(--ui-ink);
-  font-size: 13px;
+  border-radius: var(--sr-r4);
+  background: color-mix(in srgb, var(--sr-s1) 86%, transparent);
+  color: var(--sr-t1);
+  font-size: var(--sr-f13);
   font-weight: 500;
 }
 
@@ -3009,7 +3021,7 @@ input.number {
   right: 14px;
   width: 22px;
   height: 22px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.16 0.008 64 / 0.6);
   box-shadow: inset 0 0 0 2px oklch(0.975 0.014 85 / 0.7);
   opacity: 0;
@@ -3023,7 +3035,7 @@ input.number {
 }
 
 .model-pick[aria-checked='true'] {
-  background: var(--pia-sun);
+  background: var(--sr-star);
   box-shadow: none;
 }
 
@@ -3034,7 +3046,7 @@ input.number {
   top: 4px;
   width: 5px;
   height: 10px;
-  border: solid var(--pia-sun-ink);
+  border: solid var(--sr-star-ink);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -3065,8 +3077,8 @@ input.number {
 
 .model-body .ui-meter-head {
   gap: 6px;
-  color: var(--ui-dim);
-  font-size: 12px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
   line-height: 17px;
 }
 
@@ -3084,15 +3096,15 @@ input.number {
 .model-name {
   min-width: 0;
   overflow: hidden;
-  color: var(--ui-ink);
-  font-size: 15px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .model-title .model-name {
-  font-size: 16px;
+  font-size: var(--sr-f16);
   line-height: 22px;
 }
 
@@ -3112,8 +3124,8 @@ input.number {
 
 .model-size {
   flex: none;
-  color: var(--ui-dim);
-  font-size: 12.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   /* A price such as US$0.025/百万像素 is read as one: it never breaks between its amount and its unit. */
   white-space: nowrap;
 }
@@ -3127,17 +3139,17 @@ input.number {
 /* Two 20px lines of metadata fit the fixed row heights measured by Models.tsx. */
 .models-window :is(.model-chips, .model-runs) .ui-chip {
   padding-inline: 6px;
-  border-radius: 5px;
-  font-size: 13px;
+  border-radius: var(--sr-r4);
+  font-size: var(--sr-f13);
   line-height: 18px;
 }
 
 .models-window :is(.model-chips, .model-runs) .ui-chip.ui-neutral {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .place .model-runs .link {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 /* What runs it, along the card's foot, with its folder at the end. */
@@ -3154,7 +3166,7 @@ input.number {
 }
 
 .models-window .icon-button.small {
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 
   & > svg {
     width: 16px;
@@ -3171,10 +3183,10 @@ input.number {
   min-height: 40px;
   margin-top: auto;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* The state's column holds a dot, or the pill of a state that keeps a model from running, whose dot lines up with it. */
@@ -3186,8 +3198,8 @@ input.number {
   box-sizing: border-box;
   height: 52px;
   padding: 0 12px;
-  border-radius: 6px;
-  box-shadow: inset 0 -1px var(--ui-hair);
+  border-radius: var(--sr-r6);
+  box-shadow: inset 0 -1px var(--sr-hair);
 }
 
 .model-line > .ui-status {
@@ -3196,7 +3208,7 @@ input.number {
 }
 
 .model-line:is(:hover, :focus-within) {
-  background: var(--ui-pane);
+  background: var(--sr-s2);
 }
 
 .model-line .model-pick {
@@ -3205,7 +3217,7 @@ input.number {
 }
 
 .model-line .model-pick[aria-checked='false'] {
-  box-shadow: inset 0 0 0 1.5px var(--ui-quiet);
+  box-shadow: inset 0 0 0 1.5px var(--sr-t3);
 }
 
 .model-line > .ui-dot {
@@ -3256,33 +3268,33 @@ input.number {
   justify-content: center;
   gap: 8px;
   background: oklch(0.975 0.014 85 / 0.02);
-  color: var(--ui-dim);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
-  font-size: 14px;
+  color: var(--sr-t2);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
+  font-size: var(--sr-f14);
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
 }
 
 .model-import:is(:hover, :focus-visible) {
-  background: var(--ui-pane);
-  color: var(--pia-sun);
+  background: var(--sr-s2);
+  color: var(--sr-star);
 }
 
 .model-import > span {
-  font-size: 26px;
+  font-size: var(--sr-f24);
   line-height: 1;
 }
 
 .model-line.model-import {
   flex-direction: row;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   justify-content: flex-start;
   padding-left: 48px;
 }
 
 .model-line.model-import > span {
-  font-size: 18px;
+  font-size: var(--sr-f20);
 }
 
 /* What can be done to the selected models, kept in view at the foot of the window as the list scrolls. The details
@@ -3294,7 +3306,7 @@ input.number {
   display: flex;
   flex-direction: column;
   margin-top: 16px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   box-shadow: var(--sr-float);
 }
 
@@ -3332,7 +3344,7 @@ input.number {
   gap: 8px;
   margin-right: auto;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .models-switch,
@@ -3341,7 +3353,7 @@ input.number {
   align-items: center;
   gap: 8px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .models-about {
@@ -3353,7 +3365,7 @@ input.number {
 
 .models-about h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--sr-f16);
   font-weight: 500;
 }
 
@@ -3408,17 +3420,17 @@ input.number {
 
 .models-offered .library-name {
   flex-wrap: wrap;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   overflow-wrap: anywhere;
 }
 
 .models-offered .settings-group > h3 .ui-chip {
   min-width: 0;
-  border-radius: 5px;
-  color: var(--ui-dim);
-  font-size: 13px;
+  border-radius: var(--sr-r4);
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   font-weight: 500;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -3430,13 +3442,13 @@ input.number {
 
 .models-offered .library-item:not(.downloading) > .links > .link:enabled:not(.unavailable, .bad, .quiet-link) {
   padding: 7px 14px;
-  border-radius: 6px;
-  background: var(--ui-lift);
-  color: var(--pia-sun);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+  color: var(--sr-star);
   font-weight: 500;
 
   &:hover {
-    background: var(--pia-paper);
+    background: var(--sr-s4);
     text-decoration: none;
   }
 }
@@ -3458,8 +3470,8 @@ input.number {
 
 .model-alternatives {
   width: 100%;
-  border-radius: 8px;
-  background: var(--ui-inset);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
   overflow-wrap: anywhere;
 }
 
@@ -3473,9 +3485,9 @@ input.number {
 }
 
 .model-alternatives strong {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .model-measurements {
@@ -3508,9 +3520,9 @@ input.number {
   gap: 8px;
   padding: 6px 10px;
   margin-left: -10px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 500;
 }
 
@@ -3530,7 +3542,7 @@ input.number {
 .models-unrecognised-body > p {
   margin: 0 0 8px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .model-type {
@@ -3549,36 +3561,28 @@ input.number {
 
 .place[data-place='models'] .ui-empty {
   padding: clamp(20px, 2.4vw, 32px);
-  background: var(--ui-pane);
-  border-radius: 10px;
+  background: var(--sr-s2);
+  border-radius: var(--sr-r10);
 }
 
 .place[data-place='models'] .ui-empty h3 {
-  font-size: 22px;
-  color: var(--ui-ink);
+  font-size: var(--sr-f20);
+  color: var(--sr-t1);
 }
 
 .place[data-place='models'] .ui-empty p {
-  color: var(--ui-dim);
-  font-size: 14.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
 }
 
-.place[data-place='models'] .ui-empty-ways > .pill,
-.place[data-place='servers'] .pill {
-  border-radius: 7px;
-  font-size: 14px;
-}
-
-.place[data-place='models'] .ui-empty-ways > .pill:first-child:enabled:not(.unavailable),
-.place[data-place='engines'] .engine-install.primary:enabled:not(.unavailable),
-.place[data-place='servers'] .add-actions .pill.primary:enabled:not([aria-disabled='true']) {
-  background: var(--pia-sun);
-  color: var(--pia-sun-ink);
+.place[data-place='models'] .ui-empty-ways > .pill:first-child:enabled:not(.unavailable) {
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
   font-weight: 600;
   box-shadow: none;
 
   &:hover {
-    background: var(--pia-sun-hover);
+    background: var(--sr-star-hover);
   }
 }
 
@@ -3589,7 +3593,7 @@ input.number {
   gap: 4px;
   margin: 8px 0 0;
   padding: 12px 0 0;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   list-style: none;
 }
 
@@ -3648,7 +3652,7 @@ input.number {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   user-select: text;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   --measure: 1100px;
   --nav: 200px;
   /* As wide in every place, so the heading and its way back stay put moving from one place to another. */
@@ -3726,7 +3730,7 @@ input.number {
 
 .place-head h1 {
   margin: 0;
-  font-size: 30px;
+  font-size: var(--sr-f24);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -3820,7 +3824,7 @@ input.number {
   justify-content: center;
   gap: 0;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   background: none;
   color: var(--sr-t2);
   cursor: pointer;
@@ -3859,17 +3863,17 @@ input.number {
   margin: 0 0 6px;
   padding: 0 14px;
   color: var(--sr-t4);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   letter-spacing: 0.06em;
 }
 
 .place-nav-group button {
   padding: 9px 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t3);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
   transition:
     color var(--sr-quick),
     background var(--sr-quick);
@@ -3881,28 +3885,28 @@ input.number {
 }
 
 .place-nav-group button[aria-current='true'] {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
 }
 
 .place[data-place='settings'] .place-nav-group h3 {
   margin-bottom: 3px;
-  color: var(--ui-quiet);
-  font-size: 13px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f13);
   line-height: 18px;
 }
 
 .place[data-place='settings'] .place-nav button {
   min-height: var(--nav-height);
   padding: 6px 14px;
-  border-radius: 7px;
-  color: var(--ui-dim);
-  font-size: 15px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
   outline-offset: -2px;
 }
 
 .place[data-place='settings'] .place-nav button:hover {
-  color: var(--ui-ink);
-  background: var(--ui-pane);
+  color: var(--sr-t1);
+  background: var(--sr-s2);
 }
 
 /* Keep the mark out of the row's layout, including the fixed-height grid in the model list. */
@@ -3916,10 +3920,10 @@ input.number {
 .engine-grid > [data-found] > .engine-card,
 .engine-log[data-found] {
   position: relative;
-  background: var(--pia-paper);
+  background: var(--sr-s4);
 
   &:is(button) {
-    color: var(--pia-sun);
+    color: var(--sr-star);
     font-weight: 600;
   }
 
@@ -3931,8 +3935,8 @@ input.number {
     translate: 0 -50%;
     width: 3px;
     height: 16px;
-    border-radius: 3px;
-    background: var(--pia-sun);
+    border-radius: var(--sr-r4);
+    background: var(--sr-star);
     pointer-events: none;
   }
 }
@@ -3947,32 +3951,32 @@ input.number {
   min-width: 0;
   height: var(--nav-height);
   padding-inline: 12px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 :is(.settings-finder, .keys-filter) > .ui-search input {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   padding-block: 6px;
 }
 
 .place[data-place='settings'] :is(.settings-finder, .keys-filter) > .ui-search,
 .place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input),
 .place[data-place='engines'] :is(.platform-key-field input, .machine-name-field, .engine-details .credential input) {
-  border-radius: 7px;
-  background: var(--ui-inset);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
 
 .place[data-place='settings'] :is(.settings-finder, .keys-filter) > .ui-search:focus-within,
 .place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input):focus-within,
 .place[data-place='engines'] .engines-part :is(.platform-key-field input, .credential input, .machine-name-field):focus {
-  box-shadow: inset 0 0 0 1px var(--pia-sun);
+  box-shadow: inset 0 0 0 1px var(--sr-star);
 }
 
 :is(.settings-finder, .keys-filter, .models-search, .site-finder, .platform-key-field) input::placeholder,
 .place[data-place='models'] .credential input::placeholder,
 .place[data-place='servers'] .add-input ::placeholder {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .settings-hits {
@@ -4000,45 +4004,45 @@ input.number {
 }
 
 .settings-hits button > span:first-child {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .settings-hits button .ui-chip {
   background: none;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
   padding: 0;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .settings-hits-none {
   margin: 0;
   padding: 0 14px;
-  color: var(--ui-dim);
-  font-size: 13px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
 }
 
 .settings-modified {
   padding: 12px 0 0;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 
 .place[data-place='settings'] .settings-modified button {
   width: 100%;
   justify-content: space-between;
   background: none;
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .settings-modified .ui-count.ui-accent {
-  background: var(--pia-sun);
-  color: var(--pia-sun-ink);
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
 }
 
 /* A setting a search chose stays lit until another section or search is chosen. */
 .pref[data-found],
 .library-item[data-found] {
-  border-radius: 12px;
-  background: var(--pia-paper);
+  border-radius: var(--sr-r10);
+  background: var(--sr-s4);
 }
 
 .pref-name {
@@ -4132,10 +4136,10 @@ input.number {
 /* Changing a shortcut: the cap that waits for the new chord, red while the one pressed is refused. */
 .key-recorder {
   padding: 3px 12px;
-  border-radius: 7px;
-  background: var(--pia-paper);
-  color: var(--pia-sun);
-  font-size: 13px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s4);
+  color: var(--sr-star);
+  font-size: var(--sr-f13);
 }
 
 .key-recorder.bad {
@@ -4146,7 +4150,7 @@ input.number {
 .settings-head h2 {
   margin: 0;
   width: fit-content;
-  font-size: 24px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -4155,20 +4159,20 @@ input.number {
   max-width: 62ch;
   margin: 10px 0 0;
   color: var(--sr-t3);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.6;
 }
 
 .place[data-place='settings'] .settings-head h2 {
-  font-size: 23px;
+  font-size: var(--sr-f20);
   line-height: 1.35;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .place:is([data-place='settings'], [data-place='engines'], [data-place='servers']) .settings-head p {
   max-width: none;
   margin: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   text-wrap: balance;
 }
 
@@ -4178,7 +4182,7 @@ input.number {
 
 .place[data-place='models'] .settings-head p {
   margin-top: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 /* A titled group: its heading and a sentence above, its rows on one quiet field of tone. */
@@ -4193,7 +4197,7 @@ input.number {
   gap: 8px;
   margin: 0 0 4px 22px;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f16);
   font-weight: 600;
   letter-spacing: 0.04em;
 }
@@ -4207,7 +4211,7 @@ input.number {
 .settings-group > p {
   margin: 0 0 4px 22px;
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .settings-group-body {
@@ -4217,27 +4221,27 @@ input.number {
 
 .place:is([data-place='models'], [data-place='settings'], [data-place='servers']) .settings-group-body {
   padding: 0;
-  border-radius: 9px;
-  background: var(--ui-pane);
+  border-radius: var(--sr-r10);
+  background: var(--sr-s2);
 }
 
 .place:is([data-place='models'], [data-place='settings']) .settings-group > h3 {
   margin-left: 0;
-  color: var(--ui-ink);
-  font-size: 17px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   letter-spacing: 0.015em;
 }
 
 .place:is([data-place='models'], [data-place='settings']) .settings-group > p {
   margin-left: 0;
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
   line-height: 22px;
 }
 
 .place:is([data-place='models'], [data-place='settings']) :is(.library-item + .library-item, .pref + .pref),
 .engines-part .settings-group :is(.library-item + .library-item, .pref + .pref) {
-  box-shadow: inset 0 1px var(--ui-hair);
+  box-shadow: inset 0 1px var(--sr-hair);
 }
 
 .place[data-place='models'] .settings-group {
@@ -4251,14 +4255,14 @@ input.number {
 
 .place[data-place='models'] .settings-group :is(.library-text, .pref-label) small:not(.bad, .library-blocked),
 .place[data-place='settings'] .pref-label > small:not(.bad) {
-  color: var(--ui-dim);
-  font-size: 13.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   line-height: 21px;
 }
 
 .place[data-place='models'] .settings-group .pref-name {
   font-weight: 500;
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='models'] .library-facts .ui-stat {
@@ -4270,16 +4274,16 @@ input.number {
 .place[data-place='models'] .settings-group .library-foot {
   margin: 0 18px;
   padding-block: 12px;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 
 .place[data-place='models'] :is(.settings-group, .models-disk, .downloads-queue) :is(.ui-stat-label, .ui-meter-head, .ui-legend) {
-  color: var(--ui-dim);
-  font-size: 13px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='models'] .settings-group:has(.site-finder) > h3 {
-  font-size: 22px;
+  font-size: var(--sr-f20);
 }
 
 /* Pairing and account settings follow the site finder, with their names in a separate column. */
@@ -4308,7 +4312,7 @@ input.number {
 
 .place[data-place='settings'] .settings-group > h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--sr-f16);
   letter-spacing: 0.01em;
 }
 
@@ -4337,13 +4341,13 @@ input.number {
 
 .pref-label > span {
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .pref-label small {
   max-width: 42em;
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.55;
 }
 
@@ -4392,7 +4396,7 @@ input.number {
   gap: 8px 18px;
   min-width: 0;
   margin-left: auto;
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='settings'] :is(.pref, .library-item) {
@@ -4401,10 +4405,10 @@ input.number {
 }
 
 .place[data-place='settings'] .pref:is([data-found], :hover, :focus-within) {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
 
   &:not([data-found]) {
-    background: var(--ui-lift);
+    background: var(--sr-s3);
   }
 }
 
@@ -4417,16 +4421,16 @@ input.number {
 }
 
 .place[data-place='settings'] :is(.pref-label > .pref-name, .library-name) {
-  color: var(--ui-ink);
-  font-size: 15px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   line-height: 22px;
   font-weight: 500;
 }
 
 .place[data-place='settings'] .pref-name .ui-chip.ui-accent {
-  border-radius: 4px;
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  border-radius: var(--sr-r4);
+  background: var(--sr-s4);
+  color: var(--sr-star);
   font-weight: 400;
 }
 
@@ -4442,8 +4446,8 @@ input.number {
 }
 
 .place[data-place='settings'] .pref-detail .ui-stat-label {
-  color: var(--ui-quiet);
-  font-size: 13px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='settings'] .pref-control {
@@ -4459,7 +4463,7 @@ input.number {
 .place[data-place='settings'] .pref-control .ui-status {
   padding: 0;
   background: none;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='settings'] .pref-control .chip-wrap {
@@ -4468,30 +4472,30 @@ input.number {
 }
 
 .place[data-place='settings'] .pref-control :is(.chip:not(.warn), input.pref-input) {
-  border-radius: 7px;
-  font-size: 14px;
-  color: var(--ui-ink);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f14);
+  color: var(--sr-t1);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
 
 .place[data-place='settings'] .pref-control .chip:not(.warn) {
   padding: 8px 12px;
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 
 .place[data-place='settings'] .pref-control .chip:not(.warn):is(:hover, [aria-expanded='true']) {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .place[data-place='settings'] .pref-control input.pref-input {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
 }
 
 .place[data-place='settings'] .pref-control input.pref-input:focus {
-  box-shadow: inset 0 0 0 1px var(--pia-sun);
+  box-shadow: inset 0 0 0 1px var(--sr-star);
 }
 
 .place[data-place='settings'] .pref-control input.pref-input[aria-invalid='true'] {
@@ -4519,7 +4523,7 @@ input.number {
   grid-row: span 3;
   height: 126px;
   border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 42%);
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   overflow: hidden;
 }
 
@@ -4538,20 +4542,20 @@ input.number {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
 }
 
 .background-image-actions {
   justify-self: start;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .background-image-actions button {
   padding: 6px 10px;
   border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 25%);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
 }
 
@@ -4565,19 +4569,19 @@ input.number {
   height: 28px;
   padding: 2px;
   border: 1px solid var(--sr-line-hi);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-field);
 }
 
 .background-brightness input {
   flex: 1;
   min-width: 0;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 
 .background-brightness output {
   min-width: 3.1em;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -4600,13 +4604,13 @@ input.number {
 
 .place .choice button {
   padding: 7px 14px;
-  background: var(--ui-lift);
-  font-size: 13.5px;
+  background: var(--sr-s3);
+  font-size: var(--sr-f13);
 }
 
 .place .choice button[aria-checked='true'] {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 /* A keyboard focus ring remains distinct from the chosen value. */
@@ -4615,15 +4619,15 @@ input.number {
   max-width: 100%;
   gap: 3px;
   padding: 3px;
-  border-radius: 8px;
-  background: var(--ui-inset);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
 }
 
 .place:is([data-place='settings'], [data-place='servers']) .choice > button {
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: none;
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='settings'] .choice > button {
@@ -4634,14 +4638,14 @@ input.number {
 }
 
 .place:is([data-place='settings'], [data-place='servers']) .choice > button:hover {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .place:is([data-place='settings'], [data-place='servers']) .choice > button[aria-checked='true'] {
-  color: var(--pia-sun);
-  background: var(--pia-paper);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  color: var(--sr-star);
+  background: var(--sr-s4);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
   font-weight: 600;
 }
 
@@ -4677,7 +4681,7 @@ input.number {
 
 .place .path {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   word-break: break-all;
 }
 
@@ -4695,7 +4699,7 @@ input.number {
 
 .place .link {
   color: var(--sr-star);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -4709,7 +4713,7 @@ input.number {
 
 .place .quiet {
   color: var(--sr-t4);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .place .ok {
@@ -4750,12 +4754,12 @@ input.number {
   gap: 10px;
   min-width: 0;
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .library-text small {
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.5;
 }
 
@@ -4788,10 +4792,10 @@ input.number {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.5 0.1 var(--hue));
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -4822,8 +4826,8 @@ input.number {
   flex-wrap: wrap;
   gap: 8px 18px;
   margin: 16px 0 0;
-  color: var(--ui-quiet);
-  font-size: 13.5px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -4835,17 +4839,17 @@ input.number {
   gap: 16px 36px;
   margin-bottom: 18px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
 }
 
 :is(.downloads-head, .download-actions) .icon-button:enabled:not(.unavailable) {
-  border-radius: 7px;
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 :is(.downloads-head, .download-actions) .icon-button:enabled:not(.unavailable):hover {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .downloads-speed {
@@ -4880,8 +4884,8 @@ input.number {
 }
 
 .download.ui-card {
-  border-radius: 9px;
-  background: var(--ui-pane);
+  border-radius: var(--sr-r10);
+  background: var(--sr-s2);
 }
 
 .download.failed {
@@ -4893,7 +4897,7 @@ input.number {
   place-items: center;
   width: 64px;
   height: 64px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
   color: var(--sr-t3);
 }
@@ -4911,14 +4915,14 @@ input.number {
   align-items: center;
   gap: 5px 8px;
   min-width: 0;
-  color: var(--ui-ink);
-  font-size: 16px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .download-name .ui-status {
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f13);
   font-weight: 500;
 }
 
@@ -4937,7 +4941,7 @@ input.number {
 .download-problem {
   margin: 0;
   color: var(--sr-err);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -4962,8 +4966,8 @@ input.number {
 }
 
 .download-facts .ui-chip.ui-neutral:not(.ui-status) {
-  border-radius: 5px;
-  color: var(--ui-dim);
+  border-radius: var(--sr-r4);
+  color: var(--sr-t2);
 }
 
 .download-actions {
@@ -4978,7 +4982,7 @@ input.number {
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   box-shadow: none;
 }
 
@@ -4991,8 +4995,8 @@ input.number {
   align-items: center;
   gap: 12px;
   padding: 10px 20px;
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
 }
 
 .downloads-done-head .link {
@@ -5038,14 +5042,14 @@ input.number {
   justify-content: space-between;
   align-items: baseline;
   gap: 6px 18px;
-  color: var(--ui-ink);
-  font-size: 14.5px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   overflow-wrap: anywhere;
 }
 
 .gpu-head small {
-  color: var(--ui-dim);
-  font-size: 13px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5057,7 +5061,7 @@ input.number {
   display: flex;
   height: 8px;
   margin-top: 10px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: oklch(0.975 0.014 85 / 0.08);
   overflow: hidden;
 }
@@ -5091,8 +5095,8 @@ input.number {
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  color: var(--ui-dim);
-  font-size: 12.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5106,7 +5110,7 @@ input.number {
   flex: none;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.975 0.014 85 / 0.16);
 }
 
@@ -5127,7 +5131,7 @@ input.number {
   gap: 24px;
   margin: 16px 22px 0;
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .library-foot .bad {
@@ -5150,7 +5154,7 @@ input.number {
 .provider-menu .menu-item {
   flex: none;
   padding-block: 8px;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   outline-offset: -2px;
 }
 
@@ -5169,11 +5173,11 @@ input.number {
 .place .pref-input,
 .card-field input {
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .place .pref-input {
@@ -5204,8 +5208,8 @@ input.number {
 .engines-head > .ui-chip {
   padding: 0;
   background: none;
-  color: var(--ui-dim);
-  font-size: 13.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
 }
 
 .engines-vram {
@@ -5239,8 +5243,8 @@ input.number {
 .engines-part > h3,
 .add-machine-head h3 {
   margin: 0;
-  color: var(--ui-ink);
-  font-size: 21px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.015em;
 }
@@ -5266,8 +5270,8 @@ input.number {
 .engines-part :is(.engine-card, .machine-card, .ui-empty, .machine-add) {
   gap: var(--engine-gap);
   padding: var(--engine-pad);
-  border-radius: 9px;
-  background: var(--ui-pane);
+  border-radius: var(--sr-r10);
+  background: var(--sr-s2);
 }
 
 .engine-card,
@@ -5287,8 +5291,8 @@ input.number {
 
 .engine-card-head h4 {
   margin: 0;
-  color: var(--ui-ink);
-  font-size: 17px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -5301,8 +5305,8 @@ input.number {
   gap: 6px;
   padding: 0;
   background: none;
-  color: var(--ui-dim);
-  font-size: 13.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   font-weight: 500;
 
   &:has(> .ui-dot.ui-ok) {
@@ -5347,12 +5351,12 @@ input.number {
 
 .engines-vram .ui-meter-head,
 .engines-part :is(.ui-stat-label, .ui-meter-head, .machine-label) {
-  color: var(--ui-quiet);
-  font-size: 13px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f13);
 }
 
 .engine-stats .ui-stat-value {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
@@ -5360,7 +5364,7 @@ input.number {
 /* Only a version has its full value in a tip. Costs in different currencies must remain visible. */
 .engine-stats .ui-stat-value:has(> [data-tip]) {
   overflow: hidden;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5374,7 +5378,7 @@ input.number {
 .engine-problem {
   margin: 0;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5394,19 +5398,19 @@ input.number {
 /* What the engine is for and when to pick it, as its plugin says (`description`). */
 .engine-about {
   margin: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   line-height: 1.6;
 }
 
 .place[data-place='engines'] :is(.engine-about, .engine-problem) {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 22px;
   overflow-wrap: anywhere;
 }
 
 .place[data-place='engines'] .engine-problem:not(.bad),
 .engines-part .quiet {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 /* A lone or unfolded engine has room for facts opposite its name. Keep downloads beside their progress. */
@@ -5443,7 +5447,7 @@ input.number {
 .engine-card:not(.platform) > .engine-actions,
 .machine-card > .engine-actions {
   padding-top: 8px;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   gap: 6px 18px;
 }
 
@@ -5452,7 +5456,7 @@ input.number {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='engines'] .engine-action {
@@ -5461,7 +5465,7 @@ input.number {
 }
 
 .place[data-place='engines'] .engine-action[aria-expanded='false']:not(:hover) svg {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 span.engine-action {
@@ -5470,7 +5474,7 @@ span.engine-action {
 
 .place[data-place='engines'] .engine-action:is(.on, :enabled:hover),
 .platform-key-row .link:not(.quiet-link) {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .engine-action svg {
@@ -5485,31 +5489,12 @@ span.engine-action {
   gap: 8px;
   margin-left: auto;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .engine-install {
-  display: inline-flex;
   align-self: flex-start;
-  align-items: baseline;
-  gap: 10px;
   margin-top: auto;
-}
-
-.place[data-place='engines'] .engines-part :is(.engine-install, .ui-empty-ways .pill) {
-  border-radius: 7px;
-  box-shadow: none;
-}
-
-.place[data-place='engines'] .engines-part .engine-install:enabled:not(.primary, .unavailable),
-.place[data-place='servers'] .pref .pill:enabled:not(.danger, .unavailable) {
-  background: var(--ui-lift);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
-
-  &:hover {
-    color: var(--pia-sun);
-    background: var(--pia-paper);
-  }
 }
 
 .engines-part .ui-empty-ways {
@@ -5528,7 +5513,7 @@ span.engine-action {
 /* The download's size, beside 安装 on the pill's own colour, a step quieter. */
 .engine-install .ui-mono {
   opacity: 0.7;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* A card unfolded to its builds takes the whole row, so the rows read at the page's width. A platform's own fields,
@@ -5539,7 +5524,7 @@ span.engine-action {
 }
 
 .engine-log[data-found] {
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
 }
 
 /* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
@@ -5553,13 +5538,13 @@ span.engine-action {
 
 .engine-log .log-list {
   padding: 6px;
-  border-radius: 7px;
-  background: var(--ui-inset);
-  font-size: 13px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  font-size: var(--sr-f13);
 }
 
 .engine-log :is(.log-line time, .log-source) {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .engine-log .log-head {
@@ -5589,7 +5574,7 @@ span.engine-action {
 .engines-part .engine-details:not(.platform-fields),
 .engine-card > .engine-log {
   padding-top: 14px;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 
 .engines-part > .settings-group,
@@ -5600,19 +5585,19 @@ span.engine-action {
 .engines-part .settings-group > h3,
 .engine-log .log-head h3 {
   margin-left: 0;
-  color: var(--ui-ink);
-  font-size: 16px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   letter-spacing: 0.01em;
 }
 
 .engines-part .settings-group > p {
   margin-left: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   line-height: 1.55;
 }
 
 .engines-part .settings-group-body {
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   padding-block: 0;
 }
 
@@ -5630,13 +5615,13 @@ span.engine-action {
 }
 
 .engines-part :is(.library-text, .pref-label) small:not(.bad, .library-blocked) {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 /* A platform's own fields, such as BFL's region, line up with its key row above them, in the card's own inset. */
 .platform-fields .pref {
   padding: 10px 0 0;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   gap: 8px 12px;
 }
 
@@ -5650,7 +5635,7 @@ span.engine-action {
 
 .platform-key {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .platform-key-field {
@@ -5677,13 +5662,13 @@ span.engine-action {
   border: 0;
   outline: none;
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .platform-key-help small {
   flex: 1 1 12em;
-  color: var(--ui-dim);
-  font-size: 13px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -5697,15 +5682,15 @@ span.engine-action {
 }
 
 .platform-key-help .link {
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   text-decoration: underline;
-  text-decoration-color: var(--ui-quiet);
+  text-decoration-color: var(--sr-t3);
   text-underline-offset: 3px;
 
   &:hover {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 }
 
@@ -5748,8 +5733,8 @@ span.engine-action {
   align-items: center;
   gap: 8px;
   padding: 0;
-  color: var(--ui-ink);
-  font-size: 17px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -5765,7 +5750,7 @@ span.engine-action {
   border: 0;
   outline: none;
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .machine-host,
@@ -5774,12 +5759,12 @@ span.engine-action {
   align-items: center;
   gap: 5px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   overflow-wrap: anywhere;
 }
 
 .machine-host {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .machine-host svg,
@@ -5833,9 +5818,9 @@ span.engine-action {
   min-width: 0;
   padding: 6px 8px;
   border: 0;
-  border-radius: 8px;
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .colab-plan input {
@@ -5851,7 +5836,7 @@ span.engine-action {
   align-items: center;
   gap: 8px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .machine-remove {
@@ -5872,7 +5857,7 @@ span.engine-action {
   flex-basis: 100%;
   margin: 0;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5881,10 +5866,10 @@ span.engine-action {
   display: grid;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5905,31 +5890,31 @@ span.engine-action {
   align-content: center;
   gap: 5px 12px;
   min-height: 86px;
-  color: var(--ui-ink);
-  font-size: 14px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   text-align: left;
   transition: background var(--sr-quick);
 }
 
 .engines-part .machine-add:hover {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 
 .machine-add > svg {
   width: 20px;
   height: 20px;
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .machine-add > span:not(.ui-chip) {
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .machine-add small {
   grid-area: 2 / 2 / 3 / -1;
-  color: var(--ui-dim);
-  font-size: 13.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5993,7 +5978,7 @@ span.engine-action {
   align-items: center;
   gap: 6px;
   padding: 6px 6px 6px 14px;
-  border-radius: 20px;
+  border-radius: var(--sr-r10);
   background: oklch(0.18 0.008 64 / 0.9);
   backdrop-filter: blur(20px);
   box-shadow: var(--sr-float);
@@ -6013,7 +5998,7 @@ span.engine-action {
 }
 
 .billing-pill-main .ui-stat-value.ui-digits {
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* The machine is paid for while the pill shows: its dot breathes, as a recording light does, while it is connected. */
@@ -6044,9 +6029,9 @@ span.engine-action {
   width: auto;
   height: 36px;
   padding: 0 10px;
-  border-radius: 12px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .billing-pill .icon-button svg {
@@ -6057,7 +6042,7 @@ span.engine-action {
 .billing-more {
   display: inline-flex;
   padding: 6px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
 }
 
 /* ---- adding a machine: its three steps abreast as wide as the page allows, each opening once the one before is done ---- */
@@ -6086,7 +6071,7 @@ span.engine-action {
 }
 
 .add-step.open {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
 }
 
 .add-step-title {
@@ -6094,7 +6079,7 @@ span.engine-action {
   align-items: center;
   gap: 10px;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 500;
 }
 
@@ -6103,15 +6088,15 @@ span.engine-action {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.975 0.014 85 / 0.12);
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .add-step.open .add-step-n {
-  background: var(--pia-sun);
-  color: var(--pia-sun-ink);
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
 }
 
 .add-field-label {
@@ -6119,7 +6104,7 @@ span.engine-action {
   align-items: center;
   gap: 6px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .add-field-label svg {
@@ -6138,7 +6123,7 @@ span.engine-action {
   flex-direction: column;
   gap: 4px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-ok-soft);
   overflow-wrap: anywhere;
 }
@@ -6162,11 +6147,11 @@ span.engine-action {
   min-height: 40px;
   padding: 8px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.05);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .add-input-box {
@@ -6240,7 +6225,7 @@ span.engine-action {
   align-items: center;
   gap: 10px;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .add-actions {
@@ -6252,13 +6237,6 @@ span.engine-action {
 /* Each as wide as its words: a full-width bar outweighs the form above it, the more so greyed. */
 .add-actions .pill:is(:disabled, [aria-disabled='true']) {
   opacity: 0.45;
-  box-shadow: none;
-}
-
-/* One greyed until the form has what it needs does not glow under the pointer, which only finds its tip. */
-.add-actions .pill.primary[aria-disabled='true']:hover {
-  box-shadow: none;
-  cursor: default;
 }
 
 .add-disk {
@@ -6267,16 +6245,16 @@ span.engine-action {
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   text-align: left;
   transition: background var(--sr-quick);
 }
 
 .add-disk:not(:disabled):hover,
 .add-disk.chosen {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
 }
 
 .add-row {
@@ -6316,7 +6294,7 @@ span.engine-action {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 500;
 }
 
@@ -6329,14 +6307,14 @@ span.engine-action {
   margin: 0;
   padding: 16px 22px;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 1.7;
 }
 
 .settings-text code {
   color: var(--sr-t1);
   font:
-    12.5px ui-monospace,
+    var(--sr-f13) ui-monospace,
     'JetBrains Mono',
     'Cascadia Mono',
     Menlo,
@@ -6362,11 +6340,11 @@ span.engine-action {
 .mcp-config {
   margin: 6px 0 0;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t1);
   font:
-    12.5px ui-monospace,
+    var(--sr-f13) ui-monospace,
     'JetBrains Mono',
     'Cascadia Mono',
     Menlo,
@@ -6381,7 +6359,7 @@ span.engine-action {
 .pair-code {
   margin: 6px 0 4px;
   color: var(--sr-t1);
-  font-size: 44px;
+  font-size: var(--sr-f24);
   font-weight: 300;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.12em;
@@ -6401,8 +6379,8 @@ span.engine-action {
 
 .place[data-place='servers'] .settings-head p {
   padding-bottom: var(--server-gap);
-  border-bottom: 1px solid var(--ui-hair);
-  font-size: 15px;
+  border-bottom: 1px solid var(--sr-hair);
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .settings-page :focus-visible {
@@ -6419,15 +6397,15 @@ span.engine-action {
 
 .place[data-place='servers'] .settings-group > h3 {
   margin: 11px 0 0;
-  color: var(--ui-ink);
-  font-size: 21px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   letter-spacing: 0.01em;
 }
 
 .place[data-place='servers'] .settings-group > p {
   margin: 0;
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
@@ -6443,7 +6421,7 @@ span.engine-action {
 }
 
 .place[data-place='servers'] .pref ~ .pref {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 
 .place[data-place='servers'] .pref-label {
@@ -6451,21 +6429,21 @@ span.engine-action {
 }
 
 .place[data-place='servers'] .pref-name {
-  color: var(--ui-ink);
-  font-size: 16px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .place[data-place='servers'] .pref-label small {
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
 }
 
 /* Only the current location has a status chip directly inside the control. */
 .place[data-place='servers'] .pref:has(> .pref-control > .ui-chip.ui-ok) {
   justify-content: flex-start;
   gap: 12px;
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
 
   & .pref-label {
     flex: 0 1 auto;
@@ -6477,8 +6455,8 @@ span.engine-action {
 
   & .ui-chip.ui-ok {
     padding: 2px 9px;
-    border-radius: 5px;
-    font-size: 13px;
+    border-radius: var(--sr-r4);
+    font-size: var(--sr-f13);
     font-weight: 600;
   }
 }
@@ -6499,7 +6477,7 @@ span.engine-action {
 .servers-add .choice:first-child {
   justify-content: flex-start;
   gap: 0 26px;
-  box-shadow: inset 0 -1px var(--ui-hair);
+  box-shadow: inset 0 -1px var(--sr-hair);
 }
 
 .place[data-place='servers'] .choice:first-child > button {
@@ -6507,7 +6485,7 @@ span.engine-action {
   padding-inline: 2px;
   border-radius: 0;
   background: none;
-  font-size: 16px;
+  font-size: var(--sr-f16);
 }
 
 .place[data-place='servers'] .choice:first-child > button[aria-checked='true'] {
@@ -6518,8 +6496,8 @@ span.engine-action {
 .servers-add .choice + .choice {
   align-self: flex-start;
   padding: 3px;
-  border-radius: 7px;
-  background: var(--ui-inset);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
 }
 
 .place[data-place='servers'] .add-keys {
@@ -6527,8 +6505,8 @@ span.engine-action {
 }
 
 .place[data-place='servers'] .add-field-label {
-  color: var(--ui-ink);
-  font-size: 15px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -6540,17 +6518,17 @@ span.engine-action {
 .place[data-place='servers'] .mcp-config {
   min-width: 0;
   padding: 11px 14px;
-  border-radius: 7px;
-  background: var(--ui-inset);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
-  color: var(--ui-ink);
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .place[data-place='servers'] .add-input-box input {
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .add-input textarea {
@@ -6558,7 +6536,7 @@ span.engine-action {
 }
 
 .place[data-place='servers'] .add-input > :is(input, textarea, .add-input-box):focus-within {
-  box-shadow: inset 0 0 0 1px var(--pia-sun);
+  box-shadow: inset 0 0 0 1px var(--sr-star);
 }
 
 .place[data-place='servers'] .settings-group-body > :is(.add-keys, .machine-problem, .machine-remove, .said) {
@@ -6573,12 +6551,12 @@ span.engine-action {
 }
 
 .place[data-place='servers'] .add-keys .ui-stat-label {
-  color: var(--ui-dim);
-  font-size: 13px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='servers'] .add-keys .ui-mono {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.65;
 }
 
@@ -6588,23 +6566,21 @@ span.engine-action {
 }
 
 .place[data-place='servers'] :is(.add-confirm, .machine-remove p) {
-  color: var(--ui-ink);
-  font-size: 14px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .machine-problem {
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .add-actions .pill.primary {
   min-width: min(100%, 96px);
-  font-weight: 600;
-  box-shadow: none;
 }
 
 .place[data-place='servers'] .add-actions .pill.primary:is(:disabled, [aria-disabled='true']) {
-  background: var(--pia-paper);
-  color: var(--ui-quiet);
+  background: var(--sr-s4);
+  color: var(--sr-t3);
   opacity: 1;
 }
 
@@ -6617,8 +6593,8 @@ span.engine-action {
 }
 
 .place[data-place='servers'] .copyable .link {
-  color: var(--pia-sun);
-  font-size: 14px;
+  color: var(--sr-star);
+  font-size: var(--sr-f14);
 }
 
 @media (height < 720px) {
@@ -6678,7 +6654,7 @@ span.engine-action {
   align-items: center;
   gap: 12px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .card-field input {
@@ -6738,14 +6714,14 @@ span.engine-action {
 
 .plugin-page-title h2 {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .plugin-page-title small {
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .plugin-page-title small.bad {
@@ -6764,7 +6740,7 @@ span.engine-action {
 .plugin-page-title .plugin-about {
   margin: 0;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.6;
 }
 
@@ -6773,7 +6749,7 @@ span.engine-action {
   align-items: center;
   gap: 10px;
   color: var(--sr-t3);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 /* A part of a plugin's page that is not a row of settings, such as its own component. */
@@ -6843,8 +6819,8 @@ span.engine-action {
 /* What the pointer does is words, not keys: each on a line of its own, so two never read as one. */
 .key-gesture {
   flex-basis: 100%;
-  color: var(--ui-dim);
-  font-size: 13.5px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   text-align: right;
 }
 
@@ -6853,14 +6829,14 @@ span.engine-action {
   min-width: 32px;
   max-width: 100%;
   padding: 3px 9px 5px;
-  border-radius: 5px;
-  background: var(--pia-paper);
+  border-radius: var(--sr-r4);
+  background: var(--sr-s4);
   box-shadow:
-    inset 0 0 0 1px var(--ui-hair),
+    inset 0 0 0 1px var(--sr-hair),
     inset 0 -2px var(--sr-s6);
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font:
-    500 14px/20px ui-monospace,
+    500 var(--sr-f14)/20px ui-monospace,
     Menlo,
     Consolas,
     monospace;
@@ -6875,7 +6851,7 @@ span.engine-action {
 
 ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.14) padding-box;
 }
 
@@ -6943,8 +6919,8 @@ span.engine-action {
   top: 0;
   box-sizing: border-box;
   border: 1px solid var(--sr-field);
-  border-radius: 18px;
-  background: #ffffff05;
+  border-radius: var(--sr-r16);
+  background: color-mix(in srgb, var(--sr-t1) 2%, transparent);
 }
 
 .frame:hover {
@@ -6972,7 +6948,7 @@ span.engine-action {
   transform: scale(var(--name-scale));
   transform-origin: 0 100%;
   padding: 0 2px 6px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 16px;
   font-weight: 500;
   color: var(--sr-t2);
@@ -6992,7 +6968,7 @@ span.engine-action {
   text-overflow: ellipsis;
   transform: translate(-50%, -50%);
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -7007,7 +6983,7 @@ span.engine-action {
 input.frame-name {
   background: var(--sr-s2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   outline: none;
   padding: 2px 6px;
 }
@@ -7023,7 +6999,7 @@ input.frame-name {
   align-items: center;
   gap: 14px;
   padding: 14px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
 }
 
@@ -7036,7 +7012,7 @@ input.frame-name {
   width: 64px;
   height: 64px;
   object-fit: cover;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   box-shadow: 0 0 0 2px var(--sr-card);
 }
 
@@ -7057,7 +7033,7 @@ input.frame-name {
   width: 22px;
   height: 22px;
   transform: translate(35%, 35%) scale(var(--inv));
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-star);
   box-shadow: 0 0 0 4px oklch(0.13 0.007 62 / 0.8);
   cursor: nwse-resize;
@@ -7072,13 +7048,13 @@ input.frame-name {
   gap: 6px;
   padding: 18px;
   box-sizing: border-box;
-  background: var(--panel);
+  background: var(--sr-s2);
   color: var(--sr-t2);
 }
 
 .missing-node strong {
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 500;
 }
 
@@ -7140,10 +7116,10 @@ input.frame-name {
   height: 18px;
   padding: 0;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   background: var(--sr-err);
   color: var(--sr-star-ink);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 700;
   line-height: 18px;
   cursor: pointer;
@@ -7180,7 +7156,7 @@ input.frame-name {
   box-shadow: var(--sr-float);
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--sr-r10);
   cursor: pointer;
   touch-action: none;
 }
@@ -7229,7 +7205,7 @@ input.frame-name {
   position: absolute;
   left: 0;
   top: 0;
-  border-radius: 3px;
+  border-radius: var(--sr-r4);
   background: oklch(0.975 0.014 85 / 0.13);
   cursor: grab;
 }
@@ -7256,7 +7232,7 @@ input.frame-name {
 }
 
 .canvas.editing .node.selected .card {
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
   box-shadow: none;
 }
 
@@ -7272,10 +7248,10 @@ input.frame-name {
   align-items: center;
   gap: 8px 14px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.5;
 }
 
@@ -7321,7 +7297,7 @@ input.frame-name {
 
 .first-use .link {
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
@@ -7347,7 +7323,7 @@ input.frame-name {
 
 .step-unit-suffix {
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .pad-grid input.number {
@@ -7387,7 +7363,7 @@ input.frame-name {
 .mask-paint,
 .mask-tint {
   filter: url('#mask-look');
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
 }
 
 .mask-tint {
@@ -7406,13 +7382,13 @@ input.frame-name {
 
 .mask-lasso polygon {
   fill: oklch(0.62 0.25 322 / 0.24);
-  stroke: #fff;
+  stroke: var(--sr-white);
   stroke-width: 1.7;
 }
 
 .mask-lasso .under {
   fill: none;
-  stroke: #0009;
+  stroke: var(--sr-shade);
   stroke-width: 3.4;
 }
 
@@ -7425,10 +7401,10 @@ input.frame-name {
 .mask-ring {
   position: absolute;
   aspect-ratio: 1;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   box-shadow:
-    inset 0 0 0 calc(1.5px * var(--inv)) #fff,
-    0 0 0 calc(1px * var(--inv)) #0009;
+    inset 0 0 0 calc(1.5px * var(--inv)) var(--sr-white),
+    0 0 0 calc(1px * var(--inv)) var(--sr-shade);
   pointer-events: none;
   translate: -50% -50%;
 }
@@ -7440,8 +7416,8 @@ input.frame-name {
   left: 50%;
   width: calc(10px * var(--inv));
   height: calc(1.5px * var(--inv));
-  background: #fff;
-  box-shadow: 0 0 0 calc(1px * var(--inv)) #0009;
+  background: var(--sr-white);
+  box-shadow: 0 0 0 calc(1px * var(--inv)) var(--sr-shade);
   translate: -50% -50%;
 }
 
@@ -7451,13 +7427,13 @@ input.frame-name {
   width: calc(16px * var(--inv));
   height: calc(16px * var(--inv));
   transform: translate(-50%, -50%);
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   display: grid;
   place-items: center;
-  font-size: calc(13px * var(--inv));
+  font-size: calc(var(--sr-f13) * var(--inv));
   font-weight: 600;
   line-height: 1;
-  color: #fff;
+  color: var(--sr-white);
   background: oklch(0.62 0.17 150);
   box-shadow: 0 0 0 calc(1.5px * var(--inv)) oklch(0.15 0 0 / 0.6);
   pointer-events: none;
@@ -7489,7 +7465,7 @@ input.frame-name {
   position: absolute;
   pointer-events: auto;
   background: var(--sr-star);
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
 }
 
 .pad-handle.left,
@@ -7547,8 +7523,9 @@ input.frame-name {
   position: absolute;
   inset: 0;
   --third:
-    transparent calc(100% / 3 - 0.5px * var(--inv)), #fff5 0 calc(100% / 3 + 0.5px * var(--inv)),
-    transparent 0 calc(200% / 3 - 0.5px * var(--inv)), #fff5 0 calc(200% / 3 + 0.5px * var(--inv)), transparent 0;
+    transparent calc(100% / 3 - 0.5px * var(--inv)), oklch(from var(--sr-white) l c h / 0.33) 0 calc(100% / 3 + 0.5px * var(--inv)),
+    transparent 0 calc(200% / 3 - 0.5px * var(--inv)), oklch(from var(--sr-white) l c h / 0.33) 0 calc(200% / 3 + 0.5px * var(--inv)),
+    transparent 0;
   background: linear-gradient(90deg, var(--third)), linear-gradient(var(--third));
 }
 
@@ -7558,7 +7535,7 @@ input.frame-name {
   width: calc(12px * var(--inv));
   height: calc(12px * var(--inv));
   translate: -50% -50%;
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
   background: var(--sr-star);
 }
 
@@ -7619,10 +7596,10 @@ input.frame-name {
 :is(.crop-size, .edit-value) {
   position: absolute;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.12 0.01 60 / 0.75);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
@@ -7670,7 +7647,7 @@ input.frame-name {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r10) * var(--corner));
   visibility: hidden;
 }
 
@@ -7690,7 +7667,7 @@ input.frame-name {
   position: absolute;
   bottom: 0;
   height: calc(6px * var(--inv));
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.84 0.12 70 / 0.85);
   box-shadow: 0 0 calc(10px * var(--inv)) oklch(0.84 0.12 70 / 0.6);
 }
@@ -7703,7 +7680,7 @@ input.frame-name {
   translate: -50% 0;
   pointer-events: auto;
   cursor: ew-resize;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.84 0.12 70);
   box-shadow: 0 0 calc(12px * var(--inv)) oklch(0.84 0.12 70 / 0.7);
 }
@@ -7743,11 +7720,11 @@ input.frame-name {
   width: min(440px, calc(100vw - 32px));
   padding: 22px 24px;
   border: 0;
-  border-radius: 18px;
-  background: var(--panel);
+  border-radius: var(--sr-r16);
+  background: var(--sr-s2);
   color: var(--sr-t2);
   box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .leave-question::backdrop {
@@ -7757,7 +7734,7 @@ input.frame-name {
 .leave-question h2 {
   margin: 0 0 10px;
   color: var(--sr-t1);
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
@@ -7796,11 +7773,11 @@ input.frame-name {
   grid-template-columns: 210px 1fr;
   width: min(880px, calc(100vw - 64px));
   height: min(600px, calc(100vh - 80px));
-  border-radius: 24px;
-  background: var(--panel);
+  border-radius: var(--sr-r16);
+  background: var(--sr-s2);
   box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   animation: files-in var(--sr-medium) var(--sr-drift);
 }
 
@@ -7826,14 +7803,14 @@ input.frame-name {
 .files-roots h2 {
   margin: 0 0 14px;
   padding: 0 12px;
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .files-roots button,
 .files-trail button {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t3);
   transition:
@@ -7884,12 +7861,12 @@ input.frame-name {
   min-width: 0;
   padding: 6px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.1);
   color: var(--sr-t1);
   font:
-    13px ui-monospace,
+    var(--sr-f13) ui-monospace,
     Menlo,
     Consolas,
     monospace;
@@ -7919,7 +7896,7 @@ input.frame-name {
   justify-content: space-between;
   gap: 24px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   cursor: pointer;
   transition: background var(--sr-quick);
 }
@@ -7943,7 +7920,7 @@ input.frame-name {
   align-items: center;
   gap: 8px;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   cursor: pointer;
 }
 
@@ -7970,7 +7947,7 @@ input.frame-name {
 .files-entry small,
 .files-problem {
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .files-problem {
@@ -7991,7 +7968,7 @@ input.frame-name {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .files-foot .link {
@@ -7999,11 +7976,13 @@ input.frame-name {
 }
 
 .files-pick {
-  padding: 8px 20px;
-  border-radius: 999px;
+  padding: 0 14px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
   font-weight: 600;
+  height: 36px;
+  font-size: var(--sr-f14);
 }
 
 /* The page cannot go on (its project went, its device was signed out, it could not start): why in the middle of an
@@ -8015,7 +7994,7 @@ input.frame-name {
   gap: 20px;
   min-height: 100vh;
   color: var(--sr-t2);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 /*
@@ -8032,11 +8011,11 @@ p.offline {
   align-items: center;
   gap: 12px;
   padding: 7px 7px 7px 16px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
   box-shadow: var(--sr-float);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   animation: toast-in 360ms var(--sr-drift);
 }
 
@@ -8050,11 +8029,12 @@ p.offline {
 }
 
 p.offline button {
-  padding: 3px 12px;
-  border-radius: 999px;
+  padding: 0 10px;
+  border-radius: var(--sr-r6);
   background: var(--sr-warn);
   color: var(--sr-star-ink);
   font-weight: 600;
+  height: 28px;
 }
 
 /* A liked picture: a small warm heart on its corner, the same size at any zoom. */
@@ -8121,7 +8101,7 @@ p.offline button {
 .compare-slot {
   position: absolute;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s1);
   box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.7);
   transform-origin: 0 0;
@@ -8153,7 +8133,7 @@ p.offline button {
   flex-direction: column;
   gap: 6px;
   line-height: 26px;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
 }
@@ -8209,12 +8189,12 @@ p.offline button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
-  border-radius: 999px;
-  background: var(--sr-s2);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
   color: var(--sr-t1);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   opacity: 0;
   transition: opacity var(--sr-quick);
 }
@@ -8223,7 +8203,7 @@ p.offline button {
 .compare-zoom kbd {
   color: var(--sr-t4);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .compare-item:hover .compare-focus,
@@ -8251,9 +8231,9 @@ p.offline button {
 }
 
 .compare-zoom .pill {
-  display: inline-flex;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 4px 10px;
+  min-height: 28px;
 }
 
 .compare-foot {
@@ -8265,7 +8245,7 @@ p.offline button {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t4);
   transition: opacity var(--sr-medium);
 }
@@ -8281,9 +8261,9 @@ p.offline button {
 .compare-pager button {
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 18px;
+  font-size: var(--sr-f20);
 }
 
 .compare-pager button:hover:not(:disabled) {
@@ -8311,14 +8291,14 @@ p.offline button {
 .review-slot {
   position: absolute;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s1);
   box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.7);
   transform-origin: 0 0;
 }
 
 .review.grid .review-slot {
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   cursor: pointer;
 }
 
@@ -8369,7 +8349,7 @@ p.offline button {
   justify-content: center;
   gap: 14px;
   color: var(--sr-t3);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .review-foot {
@@ -8381,7 +8361,7 @@ p.offline button {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
 }
@@ -8414,7 +8394,7 @@ p.offline button {
   display: inline-flex;
   justify-content: center;
   width: calc(4em + 36px);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 /* Sets the view switches apart from the actions on the shown result. */
@@ -8434,7 +8414,7 @@ p.offline button {
 }
 
 .review-hint {
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t4);
 }
 
@@ -8451,19 +8431,13 @@ p.offline button {
   align-items: center;
   gap: 8px 12px;
   margin: 0 0 16px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
-}
-
-.engine-offer .pill {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
 }
 
 .engine-offer .ui-mono {
   opacity: 0.7;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* The ways to start in a run button's menu (firstRun/start.tsx), as the empty canvas offers them (canvas2d.css). */
@@ -8472,17 +8446,17 @@ p.offline button {
   padding: 10px;
 }
 
-/* A plain button: an action with its word, white (`primary`) where it is the one to take next. */
+/* A button: an action with its word. `primary` is the one to take next, at most one in a view. */
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 34px;
-  padding: 0 13px;
-  border-radius: 8px;
-  background: var(--sr-s2);
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f14);
   font-weight: 500;
   white-space: nowrap;
   transition: background var(--sr-quick);
@@ -8496,8 +8470,7 @@ p.offline button {
 .btn.small {
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
-  font-size: 12px;
+  font-size: var(--sr-f13);
 }
 
 .btn[aria-disabled='true'] {
@@ -8507,7 +8480,7 @@ p.offline button {
 
 .btn:hover:not(:disabled, [aria-disabled='true']),
 .btn[aria-expanded='true'] {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 
 .btn.primary {
@@ -8517,48 +8490,54 @@ p.offline button {
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: var(--sr-star);
-  filter: brightness(1.04);
+  background: var(--sr-star-hover);
+}
+
+:is(.btn, .pill).primary:active:not(:disabled) {
+  background: var(--sr-star-pressed);
 }
 
 :root[data-motion='off'] .btn {
   transition: none;
 }
 
+/* As a `.btn`, for words long enough to take a second line. */
 .pill {
-  padding: 9px 18px;
-  border-radius: 999px;
-  background: var(--sr-s2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f14);
+  font-weight: 500;
   text-decoration: none;
   transition: background var(--sr-quick);
 }
 
 .pill:hover {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 
 .pill.primary {
   background: var(--sr-star);
-  color: oklch(0.15 0.01 60);
-  box-shadow: 0 0 24px oklch(0.975 0.014 85 / 0.35);
-  transition:
-    background var(--sr-quick),
-    box-shadow var(--sr-quick);
+  color: var(--sr-star-ink);
+  font-weight: 600;
 }
 
-/* Its own hover, as `.pill:hover` above would turn it grey: it glows brighter, as the primary icon button does. */
+/* Its own hover, as `.pill:hover` above would turn it grey. */
 .pill.primary:hover:not(:disabled, .unavailable) {
-  background: var(--sr-star);
-  box-shadow: 0 0 34px oklch(0.975 0.014 85 / 0.55);
+  background: var(--sr-star-hover);
 }
 
-/* One that cannot be pressed does not call for the click: faded, its star fill and glow would still read as lit. */
+/* One that cannot be pressed does not call for the click: faded, its fill would still read as lit. */
 .pill.primary:disabled {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   color: var(--sr-t3);
-  box-shadow: none;
 }
 
 /* ---- getting pictures out: the export, contact sheet and share card ---- */
@@ -8585,11 +8564,11 @@ p.offline button {
   max-height: calc(100vh - 32px);
   overflow: auto;
   padding: 22px 20px 18px;
-  border-radius: 24px;
-  background: var(--panel);
+  border-radius: var(--sr-r16);
+  background: var(--sr-s2);
   box-shadow: 0 40px 110px oklch(0.04 0.006 60 / 0.68);
   user-select: text;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .deliver-head {
@@ -8599,7 +8578,7 @@ p.offline button {
 
 .deliver-head h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -8610,7 +8589,7 @@ p.offline button {
   gap: 8px;
   margin: 3px 0 0;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .deliver-close {
@@ -8623,7 +8602,7 @@ p.offline button {
   display: flex;
   flex-direction: column;
   padding: 4px 0;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.975 0.014 85 / 0.028);
 }
 
@@ -8665,7 +8644,7 @@ p.offline button {
 .deliver-option small {
   grid-column: 1 / -1;
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   line-height: 1.55;
 }
 
@@ -8676,12 +8655,12 @@ p.offline button {
 .deliver-card .choice button {
   padding: 6px 12px;
   background: oklch(0.975 0.014 85 / 0.06);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .deliver-card .choice button[aria-checked='true'] {
-  background: var(--sr-t1);
-  color: var(--sr-star-ink);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 .deliver-card .slider {
@@ -8695,7 +8674,7 @@ p.offline button {
   min-width: 0;
   padding: 7px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   outline: none;
   transition: background var(--sr-quick);
@@ -8716,7 +8695,7 @@ p.offline button {
   width: 240px;
   padding: 6px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   outline: none;
   transition: background var(--sr-quick);
@@ -8747,7 +8726,7 @@ p.offline button {
   margin: 0;
   padding: 6px 16px 10px;
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -8760,7 +8739,7 @@ p.offline button {
   height: 250px;
   margin-bottom: 10px;
   padding: 14px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.1 0.006 60 / 0.8);
   overflow: hidden;
 }
@@ -8837,12 +8816,12 @@ p.offline button {
   gap: 20px;
   margin-bottom: -18px;
   padding: 16px 0 18px;
-  background: var(--panel);
+  background: var(--sr-s2);
 }
 
 .deliver-card .link {
   color: var(--sr-star);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -8851,17 +8830,18 @@ p.offline button {
 }
 
 .deliver-primary {
-  padding: 9px 20px;
-  border-radius: 999px;
+  padding: 0 14px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
   font-weight: 600;
-  box-shadow: 0 0 24px oklch(0.975 0.014 85 / 0.22);
-  transition: box-shadow var(--sr-quick);
+  transition: background var(--sr-quick);
+  height: 36px;
+  font-size: var(--sr-f14);
 }
 
 .deliver-primary:hover:not(:disabled) {
-  box-shadow: 0 0 34px oklch(0.975 0.014 85 / 0.42);
+  background: var(--sr-star-hover);
 }
 
 /* The links given out, under the share card's options: a row each, what it holds under its name, its actions at the right. */
@@ -8875,14 +8855,14 @@ p.offline button {
   gap: 8px;
   margin: 0 4px 8px;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   font-weight: 600;
 }
 
 .deliver-shares ul {
   margin: 0;
   padding: 4px 0;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.975 0.014 85 / 0.028);
   list-style: none;
 }
@@ -8945,7 +8925,7 @@ p.offline button {
   display: block;
   width: 56px;
   height: 56px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
   background: var(--sr-s2);
 }
@@ -8958,10 +8938,10 @@ p.offline button {
   align-items: center;
   gap: 3px;
   padding: 1px 6px 1px 4px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.12 0.006 60 / 0.82);
   color: oklch(0.82 0.1 20);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .share-likes svg {
@@ -9010,7 +8990,7 @@ p.offline button {
   position: absolute;
   left: 0;
   top: 0;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r10) * var(--corner));
   background: radial-gradient(ellipse at 50% 42%, oklch(0.975 0.014 85 / 0.3), oklch(0.975 0.014 85 / 0.08) 75%);
   box-shadow:
     0 0 calc(64px * var(--inv)) oklch(0.975 0.014 85 / 0.32),
@@ -9053,10 +9033,10 @@ p.offline button {
   left: 50%;
   transform: translate(-50%, calc(-100% - 12px * var(--inv)));
   padding: calc(4px * var(--inv)) calc(9px * var(--inv));
-  border-radius: calc(12px * var(--inv));
+  border-radius: calc(var(--sr-r10) * var(--inv));
   color: oklch(0.85 0.12 25);
   background: oklch(0.2 0.04 25);
-  font-size: calc(12px * var(--inv));
+  font-size: calc(var(--sr-f12) * var(--inv));
   line-height: calc(16px * var(--inv));
   white-space: nowrap;
 }
@@ -9242,7 +9222,7 @@ p.offline button {
   }
 
   .place-head h1 {
-    font-size: 24px;
+    font-size: var(--sr-f24);
   }
 
   .pref {

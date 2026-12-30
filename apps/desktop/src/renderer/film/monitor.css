@@ -156,7 +156,7 @@
 
 .film-monitor-bounds {
   box-shadow:
-    inset 0 0 0 1px var(--pia-sun),
+    inset 0 0 0 1px var(--sr-star),
     inset 0 0 0 2px #0007;
 }
 
@@ -175,7 +175,7 @@
   content: '';
   width: 7px;
   height: 7px;
-  background: var(--pia-sun);
+  background: var(--sr-star);
   border: 1px solid #242424;
   border-radius: 0;
 }
@@ -235,7 +235,7 @@
 
 .film-monitor-transform span:is(:focus-visible, :hover, :active) {
   background: #474747;
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .film-box-tool,
@@ -267,7 +267,7 @@
   position: absolute;
   box-sizing: border-box;
   box-shadow:
-    inset 0 0 0 2px var(--pia-sun),
+    inset 0 0 0 2px var(--sr-star),
     inset 0 0 0 3px #0009,
     0 0 0 1px #0009;
 }
@@ -278,7 +278,7 @@
 
 .film-box-area.suggested {
   pointer-events: none;
-  border: 1px dashed var(--pia-sun);
+  border: 1px dashed var(--sr-star);
   box-shadow: 0 0 0 1px #0008;
 }
 
@@ -319,7 +319,7 @@
 }
 
 .film-box-clear:hover {
-  color: var(--pia-sun);
+  color: var(--sr-star);
   background: #404040;
 }
 

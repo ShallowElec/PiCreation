@@ -6,8 +6,8 @@
   gap: 4px;
   min-width: 0;
   height: 100%;
-  color: var(--ui-dim);
-  background: var(--ui-inset);
+  color: var(--sr-t2);
+  background: var(--sr-s1);
   & > span {
     display: flex;
     justify-content: center;

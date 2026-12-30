@@ -7,8 +7,8 @@
 
   & .direction-reel button[aria-pressed='true'],
   & .btn[aria-pressed='true'] {
-    background: var(--ui-lift);
-    color: var(--pia-sun);
+    background: var(--sr-s3);
+    color: var(--sr-star);
   }
 
   & .direction-board {
@@ -23,7 +23,7 @@
   }
 
   & .studio-surface-board:focus-visible {
-    outline: 2px solid var(--pia-edge);
+    outline: 2px solid var(--sr-star);
     outline-offset: 3px;
   }
 }
@@ -45,7 +45,7 @@
     width: 100%;
     height: clamp(85px, 14dvh, 145px);
     object-fit: contain;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
     border-radius: var(--sr-r6);
   }
 
@@ -60,11 +60,11 @@
   width: 31px;
   height: 29px;
   border-radius: var(--sr-r6);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
 
   &:hover,
   &[aria-pressed='true'] {
-    outline: 2px solid var(--pia-sun);
+    outline: 2px solid var(--sr-star);
     outline-offset: 1px;
   }
 }

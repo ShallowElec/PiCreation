@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: var(--sr-f12);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -23,23 +23,22 @@
   grid-template-columns: 0.8fr 1.2fr 1fr;
   gap: 2px;
   padding: 3px;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   border-radius: var(--sr-r6);
   box-shadow: 0 0 0 4px var(--sr-s0);
 }
 .film-finish :where(button, select) {
   min-width: 0;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font: inherit;
   border-radius: var(--sr-r6);
-  border: 1px solid var(--ui-hair);
-  background: var(--ui-pane);
+  border: 1px solid var(--sr-hair);
+  background: var(--sr-s3);
   min-height: 28px;
   padding: 3px 9px;
 }
 .film-finish select {
   max-width: 100%;
-  background: var(--ui-inset);
 }
 .film-finish select:disabled {
   opacity: 0.5;
@@ -48,21 +47,22 @@
   border-radius: var(--sr-r4);
   border: 0;
   padding-inline: 2px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   background: none;
 }
 .finish-tabs button[aria-pressed='true'],
 .film-finish button:enabled:hover {
-  color: var(--ui-ink);
-  background: var(--ui-lift);
+  color: var(--sr-t1);
+  background: var(--sr-s4);
 }
 .film-finish .finish-primary:enabled {
   font-weight: 600;
-  color: var(--ui-ground);
-  background: var(--pia-sun);
+  color: var(--sr-star-ink);
+  background: var(--sr-star);
 }
 .film-finish .finish-primary:enabled:hover {
-  filter: brightness(1.06);
+  color: var(--sr-star-ink);
+  background: var(--sr-star-hover);
 }
 .finish-actions > button {
   flex: 1 1 auto;
@@ -76,7 +76,7 @@
   gap: 9px;
 }
 .finish-sections > section + section {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   padding-top: 13px;
   margin-top: 4px;
 }
@@ -92,44 +92,44 @@
 }
 .finish-inline small {
   font-size: var(--sr-f12);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .finish-inline input {
   margin: 0;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 .finish-field {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   gap: 8px;
   align-items: center;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-finish :where(p, ol) {
   margin: 0;
   padding: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-finish time {
   font:
     var(--sr-f12)/1.5 ui-monospace,
     monospace;
   font-variant-numeric: tabular-nums;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .film-finish ol {
   list-style: none;
 }
 .film-finish li {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   padding: 8px 5px;
   display: grid;
   gap: 4px;
 }
 .film-finish li[data-focused='true'] {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   border-radius: var(--sr-r6);
-  box-shadow: inset 2px 0 var(--pia-sun);
+  box-shadow: inset 2px 0 var(--sr-star);
 }
 .film-finish li .finish-inline > button {
   min-height: 24px;
@@ -143,10 +143,10 @@
   scroll-margin-top: 42px;
 }
 .film-finish .finish-link:enabled:hover {
-  background: var(--sr-s2);
+  background: var(--sr-s4);
 }
 .finish-link time {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .finish-link > span {
   display: block;
@@ -162,16 +162,16 @@
   gap: 5px;
   border-radius: var(--sr-r6);
   padding: 9px 10px;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   scroll-margin-top: 42px;
 }
 .finish-provider strong,
 .finish-response p {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .finish-prompt {
   white-space: pre-wrap;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   padding-top: 6px;
 }
 .film-finish [role='alert'] {

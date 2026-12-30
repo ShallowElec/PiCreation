@@ -3,7 +3,7 @@
   height: 40px;
   gap: 12px;
   padding-inline: 10px 6px;
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }

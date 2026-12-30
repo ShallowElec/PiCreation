@@ -7,7 +7,7 @@
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
   & small {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: var(--sr-f12);
   }
   & p {
@@ -39,7 +39,7 @@
 .speech-stack {
   & summary {
     cursor: pointer;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: var(--sr-f13);
     margin-bottom: 10px;
   }
@@ -63,11 +63,11 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
   & :is(b, strong) {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
   & label {
     display: inline-flex;
@@ -85,12 +85,12 @@
     margin-inline-start: 0;
   }
   & button[aria-pressed='true'] {
-    background: var(--ui-lift);
-    color: var(--pia-sun);
+    background: var(--sr-s3);
+    color: var(--sr-star);
   }
 }
 .speech-script {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: var(--sr-f13);
   gap: 6px;
   & textarea {
@@ -106,9 +106,9 @@
   align-self: stretch;
   padding: 24px;
   min-height: 100px;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   border-radius: var(--sr-r10);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .speech-comparison {
   display: grid;
@@ -119,9 +119,9 @@
   padding: 12px;
   gap: 9px;
   border-radius: var(--sr-r10);
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   &[data-chosen='true'] {
-    box-shadow: inset 0 2px var(--pia-sun);
+    box-shadow: inset 0 2px var(--sr-star);
   }
   & p,
   & > small {
@@ -131,7 +131,7 @@
   }
 }
 .speech-destination {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   padding-top: 12px;
 }
 .speech-player {
@@ -141,7 +141,7 @@
     width: 100%;
   }
   & video {
-    background: var(--ui-ground);
+    background: var(--sr-s1);
     object-fit: contain;
     height: clamp(120px, 21dvh, 240px);
     border-radius: var(--sr-r6);
@@ -150,7 +150,7 @@
     height: 38px;
   }
   & .studio-wave i {
-    --cue: var(--ui-dim);
+    --cue: var(--sr-t2);
     font-size: 0;
   }
 }
@@ -165,7 +165,7 @@
   scrollbar-width: thin;
   padding: 7px;
   border-radius: var(--sr-r6);
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   user-select: none;
   & button {
     padding: 4px 6px;
@@ -174,20 +174,20 @@
     font-size: var(--sr-f14);
     line-height: 1.5;
     cursor: text;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     border-radius: var(--sr-r4);
     &[aria-pressed='true'],
     &:hover {
-      color: var(--ui-ink);
-      background: var(--ui-lift);
+      color: var(--sr-t1);
+      background: var(--sr-s3);
     }
     &[data-uncertain='true'] {
       text-decoration: underline wavy var(--sr-warn);
       text-underline-offset: 4px;
     }
     &[aria-current='true'] {
-      background: var(--pia-sun);
-      color: var(--ui-ground);
+      background: var(--sr-star);
+      color: var(--sr-s1);
     }
   }
 }

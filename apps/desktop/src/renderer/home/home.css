@@ -137,7 +137,7 @@
   box-sizing: border-box;
   width: clamp(155px, 19vw, 240px);
   min-width: 0;
-  height: 34px;
+  height: 36px;
   padding: 0 11px;
   gap: 8px;
   border-radius: var(--sr-r6);
@@ -167,8 +167,8 @@
 .home-sort {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--sr-r6);
   color: var(--sr-t2);
 }
@@ -569,14 +569,6 @@ time.home-fact {
   display: flex;
   flex: none;
   gap: 10px;
-}
-
-.home-pages .btn {
-  background: var(--sr-s3);
-}
-
-.home-pages .btn:enabled:hover {
-  background: var(--sr-s4);
 }
 
 /* ---- As a list: a row for each, its columns the page's, so that what they hold stands under each other ---- */

@@ -3,7 +3,7 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 3px 12px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: var(--sr-f13);
   line-height: 1.55;
   overflow-wrap: anywhere;

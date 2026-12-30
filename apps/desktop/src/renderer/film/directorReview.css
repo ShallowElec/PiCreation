@@ -26,7 +26,7 @@
 }
 .film-director-review .review-note button:disabled {
   opacity: 1;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-director-review .review-note button:disabled time {
   color: inherit;
@@ -39,7 +39,7 @@
   font-variant-numeric: tabular-nums;
 }
 .film-director-review .review-reason {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   white-space: pre-wrap;
 }
 /* The confirmation keeps its actions outside the scrolling text, including on the short timeline split. */
@@ -80,14 +80,14 @@
   white-space: pre-wrap;
   line-height: 1.65;
   border-radius: var(--sr-r6);
-  background: var(--ui-inset);
+  background: var(--sr-s1);
 }
 .review-words li,
 .review-words.studio-prompt {
   padding: 9px 10px;
 }
 .review-words li + li {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 .review-words li > div {
   display: flex;
@@ -96,10 +96,10 @@
   gap: 2px 9px;
   margin-bottom: 3px;
   font-size: var(--sr-f12);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-director-review .review-words time {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 /* Keep the picture and transport reachable when the side sheet would cover the drawing surface. */
 @media (width < 900px) {

@@ -10,12 +10,12 @@
   gap: 12px;
   height: 48px;
   padding: 0 14px;
-  background: var(--ui-pane);
-  box-shadow: inset 0 -1px var(--ui-hair);
+  background: var(--sr-s2);
+  box-shadow: inset 0 -1px var(--sr-hair);
 }
 
 .frame-header :focus-visible {
-  outline-color: var(--pia-sun);
+  outline-color: var(--sr-star);
 }
 
 .header-pages {
@@ -29,7 +29,7 @@
   width: 60px;
   height: 32px;
   border-radius: var(--sr-r6);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: var(--sr-f14);
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -40,13 +40,13 @@
 
 .header-pages button:hover,
 .frame-header button.header-project:hover {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .header-pages [aria-current]:not([aria-busy]) {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  background: var(--sr-s4);
+  color: var(--sr-star);
   font-weight: 650;
 }
 
@@ -119,7 +119,7 @@
   width: 8px;
   height: 8px;
   border-radius: var(--sr-round);
-  background: var(--pia-sun);
+  background: var(--sr-star);
 }
 
 .menu-news.bad {
@@ -175,14 +175,14 @@
 }
 
 .header-left .header-project {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: var(--sr-f16);
   font-weight: 650;
   letter-spacing: 0.01em;
 }
 
 .header-left .header-project > svg {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 span.header-project {
@@ -256,7 +256,7 @@ span.header-project > span {
   width: 1px;
   height: 20px;
   margin: 0 6px;
-  background: var(--ui-hair);
+  background: var(--sr-hair);
 }
 
 .header-history .home-nav-btn {
@@ -337,7 +337,7 @@ span.header-project > span {
 
 .frame-header .home-nav-btn.lit {
   background: #ffffff12;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 /* The bar is the surface: a pill in it is only what it holds, not a floating card. */
@@ -507,8 +507,8 @@ span.header-project > span {
   box-sizing: border-box;
   width: 300px;
   padding-bottom: 64px;
-  background: var(--ui-pane);
-  box-shadow: inset -1px 0 var(--ui-hair);
+  background: var(--sr-s2);
+  box-shadow: inset -1px 0 var(--sr-hair);
 }
 
 .library-side ~ .story-workspace {

@@ -55,10 +55,10 @@ function ShotProgress({ path, amount, seconds }: Shot) {
         <small>落幅 · {distance(path, amount)}</small>
       </div>
       <svg aria-hidden="true" viewBox="0 0 200 74" preserveAspectRatio="none">
-        <path d="M4 6H196 M4 37H196 M4 68H196" stroke="var(--ui-hair)" />
-        <path d={`M4 68C68 68 132 ${end} 196 ${end}`} stroke="var(--ui-dim)" strokeWidth="2" />
-        <path d={`M${4 + 192 * t} 68V${68 - 62 * travel}`} stroke="var(--pia-sun)" />
-        <circle cx={4 + 192 * t} cy={68 - 62 * travel} r="3" fill="var(--pia-sun)" />
+        <path d="M4 6H196 M4 37H196 M4 68H196" stroke="var(--sr-hair)" />
+        <path d={`M4 68C68 68 132 ${end} 196 ${end}`} stroke="var(--sr-t2)" strokeWidth="2" />
+        <path d={`M${4 + 192 * t} 68V${68 - 62 * travel}`} stroke="var(--sr-star)" />
+        <circle cx={4 + 192 * t} cy={68 - 62 * travel} r="3" fill="var(--sr-star)" />
       </svg>
       <div className="studio-picture-row">
         <button type="button" className="btn" aria-label={origin === undefined ? '演示运镜' : '暂停运镜'} onClick={toggle}>

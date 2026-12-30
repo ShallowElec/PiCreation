@@ -12,8 +12,8 @@
   position: relative;
   box-sizing: border-box;
   container-type: size;
-  background: var(--ui-ground);
-  color: var(--ui-dim);
+  background: var(--sr-s1);
+  color: var(--sr-t2);
   border-radius: var(--sr-r10);
   height: var(--surface-height, clamp(240px, 46dvh, 520px));
   min-width: 0;
@@ -21,7 +21,7 @@
 
   & > canvas {
     display: block;
-    box-shadow: 0 0 0 1px var(--ui-hair);
+    box-shadow: 0 0 0 1px var(--sr-hair);
     touch-action: none;
     cursor: grab;
 
@@ -29,7 +29,7 @@
       cursor: grabbing;
     }
     &:focus-visible {
-      outline: 2px solid var(--pia-sun);
+      outline: 2px solid var(--sr-star);
       outline-offset: 2px;
     }
     &[aria-hidden='true'] {
@@ -52,15 +52,15 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: var(--sr-f12);
   gap: 5px;
   min-width: 0;
 
   & .btn[aria-pressed='true'] {
-    background: var(--ui-lift);
-    color: var(--pia-sun);
-    box-shadow: inset 0 0 0 1px var(--ui-hair);
+    background: var(--sr-s3);
+    color: var(--sr-star);
+    box-shadow: inset 0 0 0 1px var(--sr-hair);
   }
   & small {
     margin-inline-start: auto;

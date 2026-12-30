@@ -82,7 +82,7 @@
   margin-left: auto;
   padding: 3px;
   border-radius: var(--sr-r6);
-  background: var(--ui-inset);
+  background: var(--sr-s1);
 }
 .film-export-modes button {
   min-height: 30px;
@@ -93,19 +93,19 @@
   white-space: nowrap;
 }
 .film-export-modes button:enabled:hover {
-  color: var(--ui-ink);
-  background: var(--ui-lift);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
 }
 .film-export-modes button[aria-pressed='true'] {
-  color: var(--pia-sun);
+  color: var(--sr-star);
   background: #343437;
 }
 .film-export-modes button:disabled {
   cursor: default;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-export-dialog :is(button, input, select, a):focus-visible {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: 1px;
 }
 .film-export-full {
@@ -139,7 +139,7 @@
   font-size: var(--sr-f12);
 }
 .film-export-list small {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-export-dialog :is(.film-export-choice label, .film-export-list, .film-export-warning, .film-export-errors, .film-export-result-head) {
   overflow-wrap: anywhere;
@@ -180,18 +180,7 @@
 }
 .film-export-dimension select {
   min-width: 0;
-  height: 31px;
-  padding-inline: 7px;
-  border: 1px solid var(--ui-hair);
-  border-radius: var(--sr-r6);
-  background: var(--ui-inset);
-  color: var(--ui-ink);
-  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.film-export-dimension select:enabled:hover {
-  border-color: var(--ui-quiet);
 }
 .film-export-choice {
   min-width: 0;
@@ -216,7 +205,7 @@
   min-height: 29px;
   padding: 0 8px;
   border-radius: var(--sr-r6);
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   color: var(--sr-t2);
   font-size: var(--sr-f13);
   cursor: pointer;
@@ -224,22 +213,22 @@
 .film-export-choice label:has(input:checked),
 .film-export-choice label:has(input:enabled):hover {
   background: #343437;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .film-export-choice input {
   margin: 0;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 .film-export-choice label:has(input:disabled),
 .film-export-dimension select:disabled {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
   cursor: default;
 }
 .film-export-choice input:disabled {
-  accent-color: var(--ui-quiet);
+  accent-color: var(--sr-t3);
 }
 .film-export-note {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-variant-numeric: tabular-nums;
 }
 .film-export-choice + .film-export-note {
@@ -300,26 +289,26 @@
   min-height: 27px;
   padding-inline: 8px;
   white-space: nowrap;
-  border: 1px solid var(--ui-hair);
+  border: 1px solid var(--sr-hair);
   border-radius: var(--sr-r6);
-  background: var(--ui-inset);
-  color: var(--ui-ink);
+  background: var(--sr-s1);
+  color: var(--sr-t1);
   font-size: inherit;
 }
 [data-intended] .film-export-intent {
   background: #343437;
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-export-intent[aria-disabled='false']:hover {
-  border-color: var(--ui-quiet);
+  border-color: var(--sr-t3);
 }
 .film-export-intent[aria-disabled='true'] {
   cursor: default;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-export-seek {
   white-space: nowrap;
-  color: var(--pia-sun);
+  color: var(--sr-star);
   font-variant-numeric: tabular-nums;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -329,7 +318,7 @@
   gap: 8px;
   padding: 12px;
   border-radius: var(--sr-r6);
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   color: var(--sr-t2);
   font-size: var(--sr-f12);
   line-height: 1.5;
@@ -339,7 +328,7 @@
   margin: 0;
 }
 .film-export-review h3 {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
@@ -425,33 +414,33 @@
   min-width: 0;
   height: clamp(156px, 32vh, 210px);
   overflow: hidden;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   border-radius: var(--sr-r6);
 }
 .film-export-preview-strip .film-monitor {
   background: var(--sr-void);
 }
 .film-export-preview-strip .film-monitor-screen {
-  box-shadow: 0 0 0 1px var(--ui-hair);
+  box-shadow: 0 0 0 1px var(--sr-hair);
 }
 .film-export-preview-bar {
   display: flex;
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }
 .film-export-preview-bar > span {
-  color: var(--pia-sun);
+  color: var(--sr-star);
   white-space: nowrap;
 }
 .film-export-preview-bar input {
   flex: 1;
   min-width: 0;
   margin: 0;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 .film-export-preview-bar button {
   display: grid;
@@ -461,12 +450,12 @@
   border-radius: var(--sr-r4);
 }
 .film-export-preview-bar button:enabled:hover {
-  color: var(--ui-ink);
-  background: var(--ui-lift);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
 }
 .film-export-preview-bar button:disabled {
   cursor: default;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-export-preview-bar svg {
   width: 15px;
@@ -515,10 +504,6 @@
 .film-export-history select {
   min-width: 0;
   max-width: 260px;
-  padding: 5px 7px;
-  border-radius: var(--sr-r6);
-  background: var(--sr-s2);
-  color: inherit;
 }
 @media (min-width: 701px) {
   .film-export-body:has(.film-export-list, .film-export-result) {

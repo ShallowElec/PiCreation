@@ -12,7 +12,7 @@
 
 .task-recommendation.btn {
   max-width: 100%;
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .task-recommendation span {

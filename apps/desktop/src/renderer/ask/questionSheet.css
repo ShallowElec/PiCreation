@@ -258,7 +258,7 @@
 
 /* With nothing ticked it agrees to nothing. */
 .page-sheet > .side-panel > footer .btn.primary[aria-disabled='true'] {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   color: var(--sr-t4);
 }
 
@@ -266,7 +266,7 @@
 .page-sheet > .side-panel > footer .btn.primary {
   min-width: 0;
   height: auto;
-  min-height: 34px;
+  min-height: 36px;
   padding-block: 7px;
   white-space: normal;
   overflow-wrap: anywhere;

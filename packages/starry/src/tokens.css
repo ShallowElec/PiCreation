@@ -5,22 +5,32 @@
 :root {
   /* What the browser draws itself, a list's popup, a scrollbar or a field's controls, is dark too. */
   color-scheme: dark;
-  --sr-void: oklch(0.13 0.007 62);
-  --sr-s0: oklch(0.155 0.007 63);
-  --sr-s1: oklch(0.18 0.008 64);
-  --sr-s2: oklch(0.212 0.008 66);
-  --sr-s3: oklch(0.25 0.008 68);
-  --sr-s4: oklch(0.295 0.007 70);
-  --sr-s5: oklch(0.345 0.006 72);
-  --sr-s6: oklch(0.43 0.005 74);
+  /* The page is s1 and wells in it, panels s2, controls s3, what is chosen or pointed at s4. */
+  --sr-void: oklch(0.13 0.002 107);
+  --sr-s0: oklch(0.155 0.002 107);
+  --sr-s1: oklch(0.177 0.002 107);
+  --sr-s2: oklch(0.221 0.004 107);
+  --sr-s3: oklch(0.259 0.005 107);
+  --sr-s4: oklch(0.308 0.007 107);
+  --sr-s5: oklch(0.35 0.007 107);
+  --sr-s6: oklch(0.43 0.005 107);
+  --sr-hair: oklch(1 0 0 / 0.094);
 
-  --sr-t1: oklch(0.96 0.01 80);
-  --sr-t2: oklch(0.81 0.012 76);
-  --sr-t3: oklch(0.69 0.013 72);
-  --sr-t4: oklch(0.634 0.012 70);
+  --sr-t1: oklch(0.958 0.011 90);
+  --sr-t2: oklch(0.773 0.01 94);
+  /* On s4 no fainter than this, on s3 no fainter than t4: 4.5:1. */
+  --sr-t3: oklch(0.69 0.01 107);
+  --sr-t4: oklch(0.634 0.01 107);
 
-  --sr-star: oklch(0.975 0.014 85);
-  --sr-star-ink: oklch(0.18 0.008 64);
+  /* The one accent: the primary button, what is chosen, the focus. */
+  --sr-star: #fff0be;
+  --sr-star-hover: #fff8df;
+  --sr-star-pressed: #ffecb3;
+  --sr-star-ink: oklch(0.24 0.01 89);
+
+  /* A video's mark: pictures carry no colour of their own in the chrome, so a second kind of work needs one hue. */
+  --sr-video: oklch(0.83 0.06 280);
+  --sr-video-soft: oklch(0.26 0.03 280);
 
   --sr-ok: oklch(0.82 0.05 165);
   --sr-warn: oklch(0.85 0.055 85);
@@ -44,6 +54,19 @@
   --sr-r16: 16px;
   --sr-round: 999px;
 
+  /* On a picture: the ground under words and buttons, its own frame, and the lines drawn over it. */
+  --sr-shade: oklch(0.155 0.002 107 / 0.78);
+  --sr-black: #000;
+  --sr-white: #fff;
+
+  /* A clip by what it holds. */
+  --sr-clip-image: #29495a;
+  --sr-clip-video: #35404a;
+  --sr-clip-caption: #513e2d;
+  --sr-clip-sound: #294b42;
+
+  /* What a small thing casts, and all that floats. */
+  --sr-shadow: oklch(0 0 0 / 0.4);
   --sr-float: 0 14px 36px oklch(0.07 0.008 60 / 0.55);
 
   /* Motion: three curves, five durations. Exits run about a third faster than entries. */
