@@ -43,7 +43,7 @@ def _linear(byte):
     return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
 
 
-def _image_node(tree, pixels, *, normal=False):
+def _image(pixels, *, normal=False):
     import bpy
 
     # Use the same packed-file representation as Blender's GLB importer. No
@@ -55,6 +55,10 @@ def _image_node(tree, pixels, *, normal=False):
     image.pack(data=data, data_len=len(data))
     image.source = 'FILE'
     image.colorspace_settings.name = 'Non-Color' if normal else 'sRGB'
+    return image
+
+
+def _image_node(tree, image):
     node = tree.nodes.new('ShaderNodeTexImage')
     node.image = image
     return node
@@ -146,25 +150,27 @@ def _tint(tree, base, color):
     base.default_value = (*[x * y for x, y in zip(base.default_value, color)], 1)
 
 
-def _relief(tree, shader, mesh, pixels, strength):
+def _relief(tree, shader, mesh, image, strength):
     normal = shader.inputs['Normal']
-    if normal.is_linked:
-        # A nested scene already carries its baked map.
-        normal.links[0].from_node.inputs['Strength'].default_value = strength
-        return
-    base = shader.inputs['Base Color']
-    while base.is_linked:
-        source = base.links[0].from_node
-        if source.type == 'MIX':
-            base = source.inputs[6]
-            continue
-        if source.type == 'TEX_IMAGE' and pixels is None:
-            pixels = _read(BytesIO(source.image.packed_file.data))
-        break
-    if pixels is not None:
-        texture = _image_node(tree, _texture_normals(pixels), normal=True)
+    if image is None:
+        if normal.is_linked:
+            # A nested scene already carries its baked map.
+            normal.links[0].from_node.inputs['Strength'].default_value = strength
+            return
+        base = shader.inputs['Base Color']
+        while base.is_linked:
+            source = base.links[0].from_node
+            if source.type == 'MIX':
+                base = source.inputs[6]
+                continue
+            if source.type == 'TEX_IMAGE':
+                pixels = _read(BytesIO(source.image.packed_file.data))
+                image = _image(_texture_normals(pixels), normal=True)
+            break
+    if image is not None:
+        texture = _image_node(tree, image)
     elif mesh.color_attributes:
-        texture = _image_node(tree, _vertex_normals(mesh), normal=True)
+        texture = _image_node(tree, _image(_vertex_normals(mesh), normal=True))
         texture.interpolation = 'Closest'
     else:
         return  # Uniform albedo has no slope.
@@ -174,7 +180,7 @@ def _relief(tree, shader, mesh, pixels, strength):
     tree.links.new(mapping.outputs['Normal'], normal)
 
 
-def _surface(mesh, source, settings, tint, pixels):
+def _surface(mesh, source, settings, tint, albedo, relief):
     import bpy
 
     mat = source if source is not None else bpy.data.materials.new('Surface')
@@ -184,8 +190,12 @@ def _surface(mesh, source, settings, tint, pixels):
     tree = mat.node_tree
     shader = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
     base = shader.inputs['Base Color']
-    if pixels is not None:
-        tree.links.new(_image_node(tree, pixels).outputs['Color'], base)
+    if albedo is not None:
+        tree.links.new(_image_node(tree, albedo).outputs['Color'], base)
+        alpha = shader.inputs['Alpha']
+        if alpha.is_linked:
+            tree.links.remove(alpha.links[0])
+        alpha.default_value = 1
     elif source is None:
         if mesh.color_attributes:
             vertex = tree.nodes.new('ShaderNodeVertexColor')
@@ -193,19 +203,26 @@ def _surface(mesh, source, settings, tint, pixels):
             tree.links.new(vertex.outputs['Color'], base)
         else:
             base.default_value = (1, 1, 1, 1)
-    for key, name in (('metalness', 'Metallic'), ('roughness', 'Roughness')):
+    for key, name, fallback in (('metalness', 'Metallic', 0), ('roughness', 'Roughness', 0.6)):
+        if source is not None and key not in settings:
+            continue
         socket = shader.inputs[name]
         if socket.is_linked:
             tree.links.remove(socket.links[0])
-        socket.default_value = settings[key]
+        socket.default_value = settings.get(key, fallback)
     if settings['relief']:
-        _relief(tree, shader, mesh, pixels, settings['relief'])
+        _relief(tree, shader, mesh, relief, settings['relief'])
     _tint(tree, base, tint)
     return mat
 
 
 def apply(root, material, p):
-    pixels = _read(p['media'][material['texture']]) if 'texture' in material else None
+    albedo = relief = None
+    if 'texture' in material:
+        pixels = _read(p['media'][material['texture']])
+        albedo = _image(pixels)
+        if material['relief']:
+            relief = _image(_texture_normals(pixels), normal=True)
     tint = tuple(_linear(value) for value in bytes.fromhex(material['color'][1:]))
     meshes = {}
     for child in root.children_recursive:
@@ -218,9 +235,9 @@ def apply(root, material, p):
             mesh = mesh.copy()
             for child in owners:
                 child.data = mesh
-        if pixels is not None:
-            # An old vertex-relief atlas is not an albedo unwrap.
-            if not mesh.uv_layers or (mesh.color_attributes and any(
+        if albedo is not None:
+            # Legacy swaps discarded the whole material, including any vertex-relief atlas.
+            if not mesh.uv_layers or (material.get('replaceSurface') and mesh.color_attributes and any(
                     node.type == 'NORMAL_MAP' for mat in mesh.materials if mat and mat.use_nodes
                     for node in mat.node_tree.nodes)):
                 _box_project(mesh)
@@ -228,12 +245,12 @@ def apply(root, material, p):
             # COLOR_0. Replacement discards that albedo on this instance only.
             while mesh.color_attributes:
                 mesh.color_attributes.remove(mesh.color_attributes[0])
-            if replacement is None:
-                replacement = _surface(mesh, None, material, tint, pixels)
+            if material.get('replaceSurface') and replacement is None:
+                replacement = _surface(mesh, None, material, tint, albedo, relief)
         if not mesh.materials:
-            mesh.materials.append(replacement or _surface(mesh, None, material, tint, None))
+            mesh.materials.append(replacement or _surface(mesh, None, material, tint, albedo, relief))
         else:
             for i, source in enumerate(mesh.materials):
-                edited = replacement or _surface(mesh, source, material, tint, None)
+                edited = replacement or _surface(mesh, source, material, tint, albedo, relief)
                 if edited != source:
                     mesh.materials[i] = edited

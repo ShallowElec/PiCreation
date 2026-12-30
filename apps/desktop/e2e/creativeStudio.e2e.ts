@@ -105,6 +105,7 @@ test('carries an image reconstruction into a lit scene and reopens the editable 
     await studio.locator('[data-studio-handoff="scene3d"]').click()
     await field(page, '对象名称').fill('青石')
     await studio.getByRole('radio', { name: '材质与绑定', exact: true }).click()
+    await button(studio, '自定义粗糙度').click()
     const roughness = field(page, '粗糙度数值')
     await roughness.fill('37')
     await roughness.press('Enter')

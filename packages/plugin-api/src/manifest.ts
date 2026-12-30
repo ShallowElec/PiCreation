@@ -34,8 +34,9 @@ import { explainIssues } from './issues'
  * 0.7.11 adds image reconstruction and scene rendering with reusable binary glTF assets.
  * 0.7.12 lets models suggest initial step counts and guidance scales for new pictures.
  * 0.7.13 adds a pixel limit for masked redraws and the provider template's binary mask.
+ * 0.7.14 adds PBR reconstruction, source material channels and automatic scene placement.
  */
-export const API_VERSION = '0.7.13'
+export const API_VERSION = '0.7.14'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

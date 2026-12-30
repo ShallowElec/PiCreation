@@ -117,18 +117,23 @@ export function surface(mesh: Mesh) {
       : new MeshStandardMaterial({
           vertexColors: source.vertexColors,
           map: source.map,
+          aoMap: source.aoMap,
+          aoMapIntensity: source.aoMapIntensity,
+          roughness: 0.6,
           side: source.side,
           transparent: source.transparent,
           opacity: source.opacity,
           alphaTest: source.alphaTest,
           flatShading: !original.hasAttribute('normal'),
         })
+  const { roughness: sourceRoughness, metalness: sourceMetalness, roughnessMap, metalnessMap } = material
   const originalNormal = material.normalMap
   const originalScale = material.normalScale.clone()
   mesh.material = material
   let projected: ReturnType<typeof project> | undefined
   let relief: DataTexture | undefined
   let replacement: Texture | undefined
+  let replaceSurface = false
   let raised = false
   function release() {
     projected?.geometry.dispose()
@@ -142,15 +147,23 @@ export function surface(mesh: Mesh) {
       const { color, roughness, metalness } = settings
       material.color.set(color)
       if (!texture) material.color.multiply(source.color)
-      material.roughness = roughness
-      material.metalness = metalness
-      material.roughnessMap = material.metalnessMap = null
-      if (texture !== replacement || raised !== settings.relief > 0) {
+      material.roughness = roughness ?? sourceRoughness
+      material.metalness = metalness ?? sourceMetalness
+      const roughMap = roughness === undefined ? roughnessMap : null
+      const metalMap = metalness === undefined ? metalnessMap : null
+      if (material.roughnessMap !== roughMap || material.metalnessMap !== metalMap) {
+        material.roughnessMap = roughMap
+        material.metalnessMap = metalMap
+        material.needsUpdate = true
+      }
+      const swap = !!texture && !!settings.replaceSurface
+      if (texture !== replacement || replaceSurface !== swap || raised !== settings.relief > 0) {
         release()
         replacement = texture
+        replaceSurface = swap
         raised = settings.relief > 0
         const vertexOnly = source.vertexColors && !source.map
-        if (texture && (!original.hasAttribute('uv') || (vertexOnly && originalNormal))) projected = project(original, false)
+        if (texture && (!original.hasAttribute('uv') || (swap && vertexOnly && originalNormal))) projected = project(original, false)
         else if (!texture && raised && vertexOnly && !originalNormal) projected = project(original, true)
         mesh.geometry = projected?.geometry ?? original
         material.vertexColors = !texture && source.vertexColors
@@ -158,8 +171,9 @@ export function surface(mesh: Mesh) {
         material.opacity = texture ? 1 : source.opacity
         material.alphaTest = texture ? 0 : source.alphaTest
         material.transparent = !texture && source.transparent
-        if (material.map && raised) relief = reliefMap(material.map)
-        material.normalMap = relief ?? projected?.relief ?? (texture ? null : originalNormal)
+        material.aoMap = swap ? null : source.aoMap
+        if (material.map && raised && (texture || !originalNormal)) relief = reliefMap(material.map)
+        material.normalMap = relief ?? projected?.relief ?? (swap ? null : originalNormal)
         material.needsUpdate = true
       }
       if (raised) material.normalScale.set(settings.relief, mesh.geometry.hasAttribute('tangent') ? settings.relief : -settings.relief)

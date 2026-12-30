@@ -316,6 +316,8 @@ export interface GenerateRequest {
   media?: string[]
   /** Local binary glTF inputs in scene-object order, separate from their ordinary previews in `media`. */
   meshes?: string[]
+  /** Automatic corrections in normalized Y-up space, before manual placement. Null keeps the authored orientation. */
+  meshPlacements?: ({ position: [number, number, number]; rotation: [number, number, number] } | null)[]
   /** What a task takes beyond the fields here, such as `segment`'s points or how many frames to add between two. */
   params?: Record<string, JobState>
   /**

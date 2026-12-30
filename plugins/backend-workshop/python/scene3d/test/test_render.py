@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 FFMPEG = os.environ.get('PICREATION_FFMPEG') or shutil.which('ffmpeg')
 
 
-def box(path, *, animated=False, extra=None):
+def box(path, *, animated=False, painted=False, extra=None):
     # Offset, non-unit 2 x 4 x 0.5 box. Its normalized silhouette must be 1 x 2 from the front.
     data = bytearray()
     views, accessors = [], []
@@ -35,6 +35,8 @@ def box(path, *, animated=False, extra=None):
 
     positions = [[x, y, z] for z in (-0.25, 0.25) for x, y in [(-1, 2), (1, 2), (1, 6), (-1, 6)]]
     attributes = {'POSITION': add(positions, 'VEC3', min=[-1, 2, -0.25], max=[1, 6, 0.25])}
+    if painted:
+        attributes['COLOR_0'] = add([[1, 0, 0]] * 8, 'VEC3')
     indices = add([4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2, 0, 4, 7, 0, 7, 3, 5, 1, 2, 5, 2, 6,
                    3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4], 'SCALAR', 5123)
     doc = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'accessors': accessors,
@@ -131,6 +133,44 @@ class SceneRender(unittest.TestCase):
             with self.subTest(extra=extra):
                 box(self.mesh, extra=extra)
                 self.worker(30)
+
+    def test_preflight_restricts_corrections_to_auto_levelled_objects_without_rigs(self):
+        from scene3d import inference
+
+        self.obj.update(autoLevel=True, material={'color': '#FFFFFF', 'relief': 0})
+        placement = {'rotation': [0, 0, 90], 'position': [1, 0.5, 0]}
+        self.p.update(check=True, meshPlacements=[placement])
+        inference.inspect(self.p)
+        rig = {'joints': [], 'strength': 1, 'mirror': False, 'travel': False}
+        for entries, changes in [([], {}), ([dict(placement, position=[0, 6, 0])], {}),
+                                 ([dict(placement, rotation=[0, 361, 0])], {}),
+                                 ([placement], {'autoLevel': False}), ([placement], {'rig': rig}),
+                                 ([None], {'material': dict(self.obj['material'], metalness=None)})]:
+            with self.subTest(entries=entries, changes=changes):
+                job = dict(self.p, meshPlacements=entries, spec=dict(self.spec, objects=[dict(self.obj, **changes)]))
+                with self.assertRaises(SystemExit) as failure:
+                    inference.inspect(job)
+                self.assertEqual(failure.exception.code, 4)
+
+    def test_vertex_paint_without_a_material_uses_the_workshop_surface(self):
+        box(self.mesh, painted=True)
+        self.obj['material'] = {'color': '#FFFFFF', 'relief': 0}
+        y, _ = red_pixels(self.still())
+        self.assertAlmostEqual(np.ptp(y), 56, delta=4)
+        doc, _ = exported(self.out / 'scene.glb')
+        pbr = doc['materials'][0]['pbrMetallicRoughness']
+        self.assertAlmostEqual(pbr['roughnessFactor'], 0.6)
+        self.assertEqual(pbr['metallicFactor'], 0)
+
+    def test_levelled_box_is_scaled_and_moved_in_manual_object_space(self):
+        # Rotate the normalized box onto its side, then center its new base on the floor.
+        self.p['meshPlacements'] = [{'rotation': [0, 0, 90], 'position': [1, 0.5, 0]}]
+        self.obj.update(autoLevel=True, position=[0.75, 0.75, 0], scale=0.5)
+        y, x = red_pixels(self.still())
+        self.assertAlmostEqual(x.mean(), 116, delta=2)
+        self.assertAlmostEqual(y.mean(), 63.5, delta=2)
+        self.assertAlmostEqual(np.ptp(x), 27, delta=2)
+        self.assertAlmostEqual(np.ptp(y), 13, delta=2)
 
     def test_preflight_rejects_vertical_camera_and_invalid_frame(self):
         self.p['check'] = True

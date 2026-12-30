@@ -9,6 +9,7 @@ import { MediaPicker, type EditorProps } from './fields'
 import { ObjectSurface, VectorField } from './ObjectSurface'
 import { StudioColor } from './PictureSurface'
 import { packScene, sceneEntries } from './sceneMedia'
+import type { Placement } from './sceneViewModel'
 import { SceneViewport } from './SceneViewport'
 import './motionTools.css'
 import './scene3d.css'
@@ -135,6 +136,13 @@ function ObjectName({ value, rename }: { value: string; rename(name: string): vo
   )
 }
 
+function levelHint(object: SceneObject, fit?: Placement['fit']) {
+  if (!object.autoLevel) return '已关闭自动调整。'
+  if (object.rig || fit?.bound) return '含骨骼或动画，已跳过自动调整。'
+  if (!fit) return '仅在能可靠识别静态模型的底面时自动调整。'
+  return fit.levelled ? '已按底面校正。' : '无需校正或底面不明确，保留原朝向。'
+}
+
 function Objects({
   spec,
   set,
@@ -144,7 +152,8 @@ function Objects({
   index,
   select,
   surface,
-}: Props & { index: number; select(index: number, model?: StudioMedia): void; surface: boolean }) {
+  fit,
+}: Props & { index: number; select(index: number, model?: StudioMedia): void; surface: boolean; fit?: Placement['fit'] }) {
   const { objects } = spec
   const object = objects[index]!
   const count = objects.length
@@ -252,6 +261,16 @@ function Objects({
               重置变换
             </button>
           </div>
+          <label className="studio-alpha">
+            <input
+              type="checkbox"
+              aria-label="自动扶正并接地"
+              checked={!!object.autoLevel}
+              onChange={(e) => edit({ autoLevel: e.target.checked })}
+            />
+            自动扶正并接地
+          </label>
+          <small role="status">{levelHint(object, fit)}仍可手动变换，不修改原模型。</small>
           <VectorField label="位置" value={object.position} limit={20} step={0.01} onCommit={(position) => edit({ position })} />
           <VectorField label="旋转" value={object.rotation} limit={360} step={1} onCommit={(rotation) => edit({ rotation })} />
           <Field label="缩放">
@@ -431,7 +450,7 @@ export function Scene3dEditor(props: Props) {
   const [page, open] = useState('object')
   const inspector = useRef<HTMLElement>(null)
   const [selection, select] = useState({ index: 0, model: media[0]! })
-  const [fits, fit] = useState<{ width: number; height: number; bound: boolean }[]>([])
+  const [fits, fit] = useState<Placement['fit'][]>([])
   const [joint, point] = useState<number>()
   // Model references survive transform edits and history navigation, including an undo of reordering.
   const slot = media[selection.index] === selection.model ? selection.index : media.indexOf(selection.model)
@@ -469,7 +488,7 @@ export function Scene3dEditor(props: Props) {
         <div className="scene-panels">
           <Choice options={panels} label="场景设置" value={page} onChange={panel} />
         </div>
-        {(page === 'object' || surface) && <Objects {...props} index={index} select={choose} surface={surface} />}
+        {(page === 'object' || surface) && <Objects {...props} index={index} select={choose} surface={surface} fit={fits[index]} />}
         {surface && <ObjectSurface key={index} {...props} index={index} fit={fits[index]} joint={active} selectJoint={selectJoint} />}
         {page === 'camera' && <Camera spec={spec} set={set} />}
         {page === 'lights' && <Lighting spec={spec} set={set} />}

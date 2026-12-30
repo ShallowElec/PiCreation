@@ -12,7 +12,8 @@ export function sceneObject(name: string): SceneObject {
     position: [0, 0, 0],
     rotation: [0, 0, 0],
     scale: 1,
-    material: { color: '#FFFFFF', roughness: 0.6, metalness: 0, relief: 0 },
+    autoLevel: true,
+    material: { color: '#FFFFFF', relief: 0 },
   }
 }
 export function newScene(): SceneSpec {

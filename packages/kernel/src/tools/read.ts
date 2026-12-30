@@ -426,7 +426,12 @@ function studioGuide(model: BackendModel, backend: BackendSummary | undefined, p
     )
   if (!local || !backend || !makesMesh(kind)) return lines
   if (kind === 'model3d')
-    lines.push('One still → textured or vertex-colored GLB + 768×768 PNG. Use the result in scene3d or export_studio glb.')
+    lines.push(
+      'One still → GLB + 768×768 PNG. Use the result in scene3d or export_studio glb.',
+      model.creative?.studio?.reconstruction
+        ? 'PBR: resolution 1024, texture 1024 or 2048, fill 0.91, background "remove".'
+        : 'TripoSR: resolution 96/128/192/256, texture 0 (vertex colors) or 512/1024/2048, fill 0.85, background "remove", "alpha" or "keep".',
+    )
   if (kind === 'scene3d')
     lines.push(
       'Find GLB results with find_items mesh:true. Place 1–6 models, edit materials, lights and camera, optionally rig one humanoid and transfer motion. FFmpeg required for motion or video. Render PNG or silent WebM + assembled GLB.',

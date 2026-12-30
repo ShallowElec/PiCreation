@@ -584,7 +584,7 @@ function register(context: PluginContext, tool: Tool, probe: () => Promise<GpuDe
         check: !job,
         spec,
         media,
-        ...(spec.kind === 'scene3d' && { meshes: r.meshes }),
+        ...(spec.kind === 'scene3d' && { meshes: r.meshes, meshPlacements: r.meshPlacements }),
         dir,
         ffmpeg,
         device: cuda ? 'cuda' : 'cpu',

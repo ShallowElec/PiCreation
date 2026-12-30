@@ -13,6 +13,8 @@ import { holds, useStore, type Store } from '../../store'
 import type { Choice } from './actions'
 import './StudioSetup.css'
 
+const reconstructionSetup = '请使用托管的 ComfyUI 或你已明确信任的本机 ComfyUI（仅限回环地址），并手动安装对应模型权重。'
+
 /** Some engines have no downloadable offer: the model owner must obtain the files and accept the licence. */
 const guides: [StudioKind[], string][] = [
   [['ocr'], 'PP-OCRv6 · CPU。在「获取模型」下载检测与识别模型。'],
@@ -31,7 +33,7 @@ const guides: [StudioKind[], string][] = [
     'One-to-All 1.3B-v2 · Windows 或 Linux x64，支持 BF16 的 NVIDIA 显卡，显存至少 12 GiB，系统内存至少 16 GiB（推荐 24 GiB）。模型文件约占 30.16 GB，另需运行环境与缓存空间。',
   ],
   [['spatial'], 'DA3 Small · CPU。下载模型并安装 FFmpeg。'],
-  [['model3d'], 'TripoSR · 安装建模和前景分离模型。'],
+  [['model3d'], `TRELLIS.2（高质量）和 Pixal3D（还原优先）：${reconstructionSetup}TripoSR 需安装建模和前景分离模型。`],
   [['scene3d'], '本机渲染与姿态识别。输出视频或从视频迁移动作需要 FFmpeg。'],
   [
     ['videoEdit', 'remake'],
@@ -113,6 +115,7 @@ export function StudioInstall({ choice, store, online }: { choice: Choice; store
     return (
       <>
         {licence && <ModelLicence licence={licence} />}
+        {owner && choice.blocked && choice.tool.reconstruction && <p>{reconstructionSetup}</p>}
         {!owner && choice.blocked && <p>请联系所有者安装本地模型。</p>}
       </>
     )
@@ -172,14 +175,16 @@ export function StudioSetup({
     split || info.starting
       ? []
       : bundled.filter((kind) => studioAccepts({ kind, video: true, audio: true }, media) && !choices.some((c) => c.tool.kind === kind))
+  const configured = (kind: StudioKind) =>
+    kind === 'model3d'
+      ? ['trellis2', 'pixal3d', undefined].every((method) =>
+          choices.some((c) => c.tool.kind === kind && c.tool.reconstruction === method && !c.blocked),
+        )
+      : choices.some((c) => c.tool.kind === kind && !c.blocked)
   const missing =
     split || info.starting
       ? []
-      : guides.filter(([kinds]) =>
-          kinds.some(
-            (kind) => studioAccepts({ kind, video: true, audio: true }, media) && !choices.some((c) => c.tool.kind === kind && !c.blocked),
-          ),
-        )
+      : guides.filter(([kinds]) => kinds.some((kind) => studioAccepts({ kind, video: true, audio: true }, media) && !configured(kind)))
   const empty = !choices.some((choice) => !choice.blocked)
   return (
     <div className="studio-install">

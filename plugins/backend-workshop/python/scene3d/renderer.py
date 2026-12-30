@@ -104,7 +104,14 @@ def _normalize(anchor, objects):
     bpy.context.view_layer.update()
 
 
-def place(scene, path, obj, p):
+def _transform(obj):
+    # Three's intrinsic XYZ order is Rx Ry Rz, expressed here in Blender's basis.
+    x, y, z = map(radians, obj['rotation'])
+    return (Matrix.Translation(_point(obj['position'])) @ Matrix.Rotation(x, 4, 'X')
+            @ Matrix.Rotation(y, 4, 'Z') @ Matrix.Rotation(-z, 4, 'Y'))
+
+
+def place(scene, path, obj, p, *, placement):
     before, actions = set(scene.objects), set(bpy.data.actions)
     scene.frame_set(1)
     try:
@@ -131,10 +138,8 @@ def place(scene, path, obj, p):
     material.apply(root, obj['material'], p)
     if 'rig' in obj:
         binding.bind(root, obj['rig'], p)
-    # Three's intrinsic XYZ order is Rx Ry Rz, expressed here in Blender's basis.
-    x, y, z = map(radians, obj['rotation'])
-    root.matrix_world = (Matrix.Translation(_point(obj['position'])) @ Matrix.Rotation(x, 4, 'X')
-                         @ Matrix.Rotation(y, 4, 'Z') @ Matrix.Rotation(-z, 4, 'Y') @ Matrix.Scale(obj['scale'], 4))
+    transform = _transform(obj) @ Matrix.Scale(obj['scale'], 4)
+    root.matrix_world = transform @ _transform(placement) if placement else transform
     scene.frame_set(1)
 
 

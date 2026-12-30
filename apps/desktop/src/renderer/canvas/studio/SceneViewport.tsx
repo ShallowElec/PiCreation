@@ -4,6 +4,7 @@ import type { StudioMedia } from '@picreation/kernel/shared/studio'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Preview } from './Preview'
 import { jointNames } from './sceneMedia'
+import type { Placement } from './sceneViewModel'
 import type { openView } from './sceneViewStage'
 import './sceneViewport.css'
 
@@ -15,7 +16,7 @@ type Props = {
   select?(index: number): void
   selectJoint?(joint: number | undefined): void
   change?(next: SceneSpec): void
-  onFit?(bounds: { width: number; height: number; bound: boolean }[]): void
+  onFit?(bounds: Placement['fit'][]): void
 }
 const modes = [
   ['translate', '移动'],

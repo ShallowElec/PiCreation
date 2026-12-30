@@ -14,6 +14,7 @@ import { projectFile } from './projectFiles'
 import type { ProjectDocument } from '@picreation/core'
 import type { GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import type { Job } from './backend'
+import { journalScene } from './formats'
 import { ledgerEntrySchema } from './ledger'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
@@ -55,11 +56,29 @@ export interface Finished {
   shown: number
 }
 
+const readRecipe = (recipe: unknown) => journalScene(migrateCreation(recipe), 'read')
+
 // A failed run's comparison key also holds a recipe, with count zero, so it is not itself a run or a result.
-function migrateRecord(record: unknown): unknown {
+function mapRecord(record: unknown, change: (recipe: unknown) => unknown): unknown {
   if (typeof record !== 'object' || !record || !('recipe' in record)) return record
-  const recipe = migrateCreation(record.recipe)
+  const recipe = change(record.recipe)
   return recipe === record.recipe ? record : { ...record, recipe }
+}
+
+const migrateRecord = (record: unknown) => mapRecord(record, readRecipe)
+const storeRecipe = (recipe: unknown) => journalScene(recipe, 'write')
+const storeRecord = (record: unknown) => mapRecord(record, storeRecipe)
+
+function storeRun(run: KeptRun | Finished) {
+  const job = 'job' in run ? storeRecord(run.job) : undefined
+  let results: unknown[] | undefined
+  for (const [i, result] of run.results.entries()) {
+    if (!result.made) continue
+    const made = storeRecord(result.made)
+    if (made !== result.made) (results ??= run.results.slice())[i] = { ...result, made }
+  }
+  if (!results && (!('job' in run) || job === run.job)) return run
+  return { ...run, ...(job !== undefined && { job }), ...(results && { results }) }
 }
 
 // Migrate the record before checking the complete result, including restrictions on its linked files.
@@ -73,7 +92,7 @@ const savedResults = z.array(
 
 const jobSchema = z.object({
   node: z.string(),
-  recipe: z.preprocess(migrateCreation, recipeSchema),
+  recipe: z.preprocess(readRecipe, recipeSchema),
   drawing: drawingSchema.optional(),
   ownPrompt: z.string().optional(),
   followed: z.string().optional(),
@@ -187,6 +206,7 @@ const paidSchema = z
   .refine(({ of, request, made }) => {
     return (
       request?.meshes === undefined &&
+      request?.meshPlacements === undefined &&
       made?.mesh === undefined &&
       !localScene(request?.creation?.studio?.kind) &&
       !(of?.kind === 'generate' && localScene(of.job.recipe.creation?.studio?.spec.kind))
@@ -572,9 +592,12 @@ export class KeptRuns {
   /** Saves one after another, so an older list never lands after a newer one. */
   #save(): Promise<void> {
     const data = JSON.stringify([
-      ...this.list(),
-      ...this.finished().map((finished) => ({ finished })),
-      ...this.#failures.map((failed) => ({ failed })),
+      ...Array.from(this.#runs.values(), storeRun),
+      ...this.finished().map((finished) => ({ finished: storeRun(finished) })),
+      ...this.#failures.map((failed) => {
+        const from = storeRecord(failed.from)
+        return { failed: from === failed.from ? failed : { ...failed, from } }
+      }),
       ...this.paid().map((paid) => ({ paid })),
       ...this.due().map((due) => ({ due })),
     ])

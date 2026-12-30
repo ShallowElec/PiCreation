@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-workshop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "name": "本机图像、视频与 3D 工坊",
   "description": "在本机提线、追踪、矢量化、调色、试衣、抠像、消除、拆解漫画、补间，或用图片建模、编辑 3D 场景并渲染图片和视频。每项工具可单独安装，部分模型限制商用，请先确认许可。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-workshop",
-  "engines": { "@picreation/plugin-api": "^0.7.11" },
+  "engines": { "@picreation/plugin-api": "^0.7.14" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [

@@ -80,6 +80,32 @@ class Materials(unittest.TestCase):
         self.assertGreater(green, 145)
         self.assertGreater(blue, 128)
 
+    def test_overrides_only_the_requested_channel_of_a_packed_glb_surface(self):
+        image = self.folder / 'channels.png'
+        Image.new('RGB', (4, 4), (64, 128, 192)).save(image)
+        apply(self.root, dict(SURFACE, texture=0), {'media': [str(image)]})
+        material = self.export()
+        # Reuse the embedded pixels as a glTF occlusion/roughness/metallic texture.
+        pbr = material['pbrMetallicRoughness']
+        pbr['metallicRoughnessTexture'] = material['occlusionTexture'] = pbr.pop('baseColorTexture')
+        header = json.dumps(self.doc).encode()
+        header += b' ' * (-len(header) % 4)
+        source = self.folder / 'source.glb'
+        source.write_bytes(struct.pack('<4sIII4s', b'glTF', 2, 28 + len(header) + len(self.data), len(header), b'JSON')
+                           + header + struct.pack('<I4s', len(self.data), b'BIN\0') + self.data)
+        for edits, green, blue in [({}, 128, 192), ({'metalness': 0}, 128, 255), ({'roughness': 0.2, 'texture': 0}, 255, 192)]:
+            with self.subTest(edits=edits):
+                bpy.ops.wm.read_factory_settings(use_empty=True)
+                bpy.ops.import_scene.gltf(filepath=str(source))
+                apply(bpy.data.objects['Assembly'], dict(color='#FFFFFF', relief=0, **edits), {'media': [str(image)]})
+                result = self.export()
+                self.assertAlmostEqual(result['normalTexture']['scale'], 1.5)
+                self.assertEqual(self.pixels(result['occlusionTexture'])[0, 0, 0], 64)
+                pbr = result['pbrMetallicRoughness']
+                self.assertAlmostEqual(pbr['roughnessFactor'], edits.get('roughness', 0.35))
+                self.assertAlmostEqual(pbr['metallicFactor'], edits.get('metalness', 0.75))
+                np.testing.assert_array_equal(self.pixels(pbr['metallicRoughnessTexture'])[0, 0, 1:], [green, blue])
+
     def test_replacement_projects_real_uv_without_repainting_other_instances_or_losing_weights(self):
         other = bpy.data.objects.new('Other instance', self.panel.data)
         preview, replacement = self.folder / 'preview.png', self.folder / 'private-name.png'

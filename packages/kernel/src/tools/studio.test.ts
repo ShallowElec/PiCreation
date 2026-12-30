@@ -360,6 +360,8 @@ it('shows the linked model and changes before approval, rejects forged and stale
   const facts = questions[0]!.lines[0]!.facts.join(' ')
   expect(facts).toContain('第 2 个结果')
   expect(facts).toContain('自动绑定')
+  expect(facts).toContain('粗糙度 沿用原材质')
+  expect(facts).not.toContain('自动扶正')
   expect(facts).toContain('方向光')
   expect(JSON.stringify(questions)).not.toContain(file)
   expect(session.bus.document).toBe(before)

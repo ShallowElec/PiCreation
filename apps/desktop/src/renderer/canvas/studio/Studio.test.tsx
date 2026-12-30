@@ -169,6 +169,56 @@ it('offers modeling, not a scene, on an ordinary image and keeps the original pi
   expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'model3d' }, media: [first] })
 })
 
+function reconstructionCatalog(missing: string[] = []): BackendInfo {
+  const models = (['pixal3d', 'trellis2'] as const).map((reconstruction) => ({
+    ...tools(['model3d'], 'studio-image')[0]!,
+    id: `studio:${reconstruction}`,
+    name: reconstruction === 'trellis2' ? 'TRELLIS.2' : 'Pixal3D',
+    creative: { studio: { kind: 'model3d' as const, reconstruction } },
+    ...(missing.includes(reconstruction) && { lacking: ['模型权重'] }),
+  }))
+  return { ...models3d, models: [...models3d.models, ...models] }
+}
+
+it.each([
+  { missing: [], expected: 'studio:trellis2' },
+  { missing: ['trellis2'], expected: 'studio:pixal3d' },
+  { missing: ['trellis2', 'pixal3d'], expected: 'model3d' },
+])('offers one modeling tool and starts with $expected when $missing are unavailable', async ({ missing, expected }) => {
+  const { page, added } = await toolbox(imported, undefined, reconstructionCatalog(missing))
+  expect(page.said().filter((name) => name === '图片建模')).toEqual(['图片建模'])
+  await page.click('图片建模')
+  await page.click('另存为新卡')
+  const recipe = added()?.recipe
+  expect(recipe?.model).toBe(expected)
+  expect(recipe?.creation?.studio?.spec).toMatchObject(expected === 'model3d' ? { resolution: 128 } : { texture: 2048, fill: 1 / 1.1 })
+})
+
+it('undoes incompatible model changes in one step and keeps crop and texture when moving between PBR models', async () => {
+  const { page, added } = await toolbox(imported, undefined, reconstructionCatalog())
+  await page.click('图片建模')
+  const choose = (index: number) => page.fire('change', '本地模型', {}, { value: page.tagged('option')[index]!.value })
+  await choose(2)
+  await page.click('保留背景')
+  await page.click('顶点色')
+  await choose(0)
+  expect(page.said()).not.toContain('保留背景')
+  expect(page.said()).not.toContain('512')
+  expect(page.said()).not.toContain('顶点色')
+  await page.click('撤销修改')
+  expect(String(page.tagged('button')[page.said().indexOf('顶点色')]?.['aria-checked'])).toBe('true')
+  await page.click('重做修改')
+  await page.type('主体占比数值', '72')
+  await page.press('主体占比数值', 'Enter')
+  await page.click('1024')
+  await choose(1)
+  await page.click('另存为新卡')
+  expect(added()?.recipe).toMatchObject({
+    model: 'studio:pixal3d',
+    creation: { studio: { media: [first], spec: { kind: 'model3d', background: 'remove', resolution: 1024, texture: 1024, fill: 0.72 } } },
+  })
+})
+
 it.each(['编辑原场景', '用模型新建场景'])('uses the selected historical movie for %s, not the current model or recipe', async (action) => {
   const { studio, picture } = stage()
   const { page, added } = await toolbox(picture, 0, models3d)
