@@ -240,7 +240,12 @@ export class ProjectEdits {
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
   history(actor: Actor = 'user', account?: string): History {
     const target = undoTarget(actor, this.stepAccount(account).account)
-    return { undo: this.bus.undoLabelOf(target), undoRev: this.bus.undoRevOf(target), redo: this.bus.redoLabelOf(target) }
+    return {
+      undo: this.bus.undoLabelOf(target),
+      undoRev: this.bus.undoRevOf(target),
+      redo: this.bus.redoLabelOf(target),
+      redoRev: this.bus.redoRevOf(target),
+    }
   }
 
   /**
@@ -283,9 +288,14 @@ export class ProjectEdits {
     return outcome
   }
 
-  /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names. */
-  redo(actor: Actor, baseRev?: number, account?: string, grant?: string): Outcome {
-    const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }), ...(grant && { grant }) }
+  /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names; with `step`, only that one (`Travel.step`). */
+  redo(actor: Actor, baseRev?: number, account?: string, grant?: string, step?: number): Outcome {
+    const travel = {
+      actor,
+      ...(baseRev === undefined ? {} : { baseRev }),
+      ...(step === undefined ? {} : { step }),
+      ...(grant && { grant }),
+    }
     const target = undoTarget(actor, this.stepAccount(account).account)
     if (target === undefined) return this.bus.redo(travel)
     return 'account' in target ? this.bus.redoByAccount(target.account, travel) : this.bus.redoByActor(actor, travel)

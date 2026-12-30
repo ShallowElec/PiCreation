@@ -19,13 +19,16 @@ const asked = (state: State): Record<Side, boolean> => ({
   ...(state.edited && { right: !state.inspectorFolded }),
 })
 
-/** Whether the panel at `side` of the page shows. */
+/** Whether the panel at `side` of the page shows in the window as it is. */
+export function hasPanel(state: State, side: Side, cramped: () => boolean = isCramped): boolean {
+  const { left, right } = asked(state)
+  return side === 'right' ? right : left && !(right && cramped())
+}
+
+/** The same, for what is drawn: it follows the window too. */
 export function usePanel(store: Store, side: Side): boolean {
   const cramped = useCramped()
-  return useStore(store, (s) => {
-    const { left, right } = asked(s)
-    return side === 'right' ? right : left && !(cramped && right)
-  })
+  return useStore(store, (s) => hasPanel(s, side, () => cramped))
 }
 
 export function openPanel(store: Store, side: Side, open: boolean): void {

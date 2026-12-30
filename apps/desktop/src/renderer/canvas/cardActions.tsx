@@ -223,6 +223,10 @@ export function cardActions(
   const liked = !!result?.liked
   const shown = p && shownResult(p)
   const mayUseImage = mayEdit && !!shown && kindOf(shown) === 'image'
+  // What takes the card's picture stands in its place, greyed, before a run makes one: put in as that arrives, it would
+  // move the buttons after it under the pointer.
+  const awaitsImage = mayEdit && !shown && p?.recipe?.output === 'image'
+  const awaited = awaitsImage ? { disabled: '生成图片后可用' } : {}
   const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
   const keepBlocked = p && act.keepLikedBlocker(p)
   const { exportFolder } = store.state.preferences
@@ -253,9 +257,10 @@ export function cardActions(
       holds(store.state, 'run') &&
       !!one.p.recipe && {
         id: 'variant',
-        label: `变体${price || (time && ` ${time}`)}`,
+        // Not how long it takes: each run on this computer measures that anew, and the label would change its width with it.
+        label: `变体${price}`,
         group: 'make',
-        about: ['换种子重新生成', steps > 0 && `不包含 ${steps} 个编辑步骤`, price && time].filter(Boolean).join('，'),
+        about: ['换种子重新生成', steps > 0 && `不包含 ${steps} 个编辑步骤`, time].filter(Boolean).join('，'),
         icon: <icon.Variant />,
         hint: key('variant'),
         paid: !!price,
@@ -344,7 +349,7 @@ export function cardActions(
         run: one.verbs.compare,
       },
     one &&
-      mayUseImage &&
+      (mayUseImage || awaitsImage) &&
       !!one.verbs.imageToVideo &&
       canStartFromPicture(store.state.backend, 'video') && {
         id: 'imageToVideo',
@@ -353,10 +358,11 @@ export function cardActions(
         about: '用这张图新建视频',
         icon: <icon.Film />,
         bar: true,
+        ...awaited,
         run: one.verbs.imageToVideo,
       },
     one &&
-      mayUseImage &&
+      (mayUseImage || awaitsImage) &&
       canStartFromPicture(store.state.backend, 'image') && {
         id: 'reference',
         label: '用作参考',
@@ -364,6 +370,7 @@ export function cardActions(
         about: '新建以它为参考的图片',
         icon: <icon.Plus />,
         bar: true,
+        ...awaited,
         run: one.verbs.reference,
       },
     shown &&

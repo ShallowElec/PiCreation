@@ -206,6 +206,11 @@ button.unavailable[aria-disabled] {
   color: var(--sr-t4);
 }
 
+/* A named button of a card's toolbar has an ink of its own (canvas2d.css), which would have it look ready. */
+.toolbar2d .bar > button.unavailable[aria-disabled] {
+  color: var(--sr-t4);
+}
+
 button.unavailable[aria-disabled]:not(.pref-input):hover {
   background: none;
   color: var(--sr-t4);

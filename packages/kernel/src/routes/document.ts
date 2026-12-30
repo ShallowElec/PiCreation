@@ -172,7 +172,8 @@ export function documentRoutes(
       return s.execute(sent, ctx.principal)
     },
     undo: (baseRev, options, ctx) => undoAsking(undoing(ctx), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
-    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal), ctx.agent?.grant('redo')),
+    redo: (baseRev, options, ctx) =>
+      current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal), ctx.agent?.grant('redo'), options?.step),
     undoTurn: (turn, ctx) => {
       const { bus } = current()
       if (ctx.principal?.projectOwner && bus.accountsOf(bus.stepsOf(turn)).some((account) => account !== accountOf(ctx.principal)))
