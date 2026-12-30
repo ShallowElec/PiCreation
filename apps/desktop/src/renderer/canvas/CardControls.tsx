@@ -6,7 +6,7 @@
  */
 import type { RunState } from '@picreation/kernel/shared/api'
 import { inputEdges, readImage, type Freshness, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { Minus, Plus, Settings } from '../icons'
@@ -19,7 +19,7 @@ import { RunButton } from './cardControls/RunButtons'
 import { useRunGo, type RunText } from './cardControls/runCheck'
 import { LacksMenu } from './cardControls/RunMenus'
 import type { PicturePlan } from './engineTime'
-import { mayCharge, othersOf, runLabel } from './RecipeBar'
+import { othersOf, runLabel } from './RecipeBar'
 
 export { CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
 export { FullWords, PromptField, PromptWith } from './cardControls/Prompt'
@@ -109,25 +109,24 @@ function runWidth(t: RunText, tight = false, priced = true): number {
 
 /**
  * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: first its gaps
- * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then ⚙, whose panel
- * the I key still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip
- * still say it, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run button's 缺 N 项
- * to the first row.
+ * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then, from BARE on, a
+ * row of two moves the run button's 缺 N 项 to the first row; then 比例 or 时长 goes, then the word 不支持 of a 质量 the
+ * model has none of, whose colour and tip still say it, then 质量. What went, 更多参数 holds (`LeftOut`), so ⚙ never goes.
  */
 const GIVING = [
-  { tight: false, priced: true, gear: true, shape: true, off: true, tier: true },
-  { tight: true, priced: true, gear: true, shape: true, off: true, tier: true },
-  { tight: true, priced: false, gear: true, shape: true, off: true, tier: true },
-  { tight: true, priced: false, gear: false, shape: true, off: true, tier: true },
-  { tight: true, priced: false, gear: false, shape: false, off: true, tier: true },
-  { tight: true, priced: false, gear: false, shape: false, off: false, tier: true },
-  { tight: true, priced: false, gear: false, shape: false, off: false, tier: false },
+  { tight: false, priced: true, shape: true, off: true, tier: true },
+  { tight: true, priced: true, shape: true, off: true, tier: true },
+  { tight: true, priced: false, shape: true, off: true, tier: true },
+  { tight: true, priced: false, shape: true, off: true, tier: true },
+  { tight: true, priced: false, shape: false, off: true, tier: true },
+  { tight: true, priced: false, shape: false, off: false, tier: true },
+  { tight: true, priced: false, shape: false, off: false, tier: false },
 ]
 const BARE = 3
 
 /**
- * Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them; neither when
- * the model takes no such setting, as a workflow that keeps its own size.
+ * Which of 比例 (or a video's 时长) and 质量 a row left out, for 更多参数 or a new picture's ⚙ menu, the only other way to
+ * them; neither when the model takes no such setting, as a workflow that keeps its own size.
  */
 export interface LeftOut {
   shape: boolean
@@ -141,14 +140,14 @@ const MOST = 4
 const OFF = 5 + textWidth(BLOCKED.unsupported, 12)
 
 /**
- * ⚙ of picture `id`'s card: opens its settings in the inspector, selecting it alone first (`solo` says it is), and
- * folds them again, pressed while they show. A page that may not edit reads them there too, so it is never locked.
+ * ⚙ of picture `id`'s card: opens 更多参数, selecting it alone first (`solo` says it is), and closes it again, pressed
+ * while it shows. A page that may not edit reads them there too, so it is never locked.
  */
 export function PanelButton({ store, id, solo, select }: { store: Store; id: string; solo: boolean; select(id: string): void }) {
   const folded = useStore(store, (s) => s.inspectorFolded)
   const key = useKeyOf(store)
   const open = solo && !folded
-  const label = `参数面板 ${key('inspector')}`
+  const label = `更多参数 ${key('inspector')}`
   return (
     <button
       className="card2d-icon"
@@ -186,6 +185,7 @@ export function ControlRow({
   locked = false,
   runText,
   node,
+  solo = false,
   draft,
   stop,
 }: {
@@ -214,16 +214,28 @@ export function ControlRow({
   locked?: boolean
   /** The picture whose row it is; none for one not made yet. */
   node?: string
+  /** It is the one picture selected, whose 更多参数 holds what this row leaves out. */
+  solo?: boolean
   draft?: PicturePlan
 }) {
   const backend = useStore(store, (s) => s.backend)
   const { model, placed, off, tiered, sized } = choicesOf(backend, recipe)
   const { set } = edit
+  // The model chooser, open while a port the model cannot take, or a recipe it cannot make, asks for another model.
+  const modelChosen = useStore(store, (s) => node !== undefined && s.choosingModel === node)
+  const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? (node ?? null) : null })] as const
   const tierWord = tierName(recipe.tier, model)
   const unit = recipe.output === 'video' ? '段' : '张'
   const shared = (
     <span className="card2d-shared">
-      <ModelChip store={store} edit={edit} recipe={recipe} node={node} draft={draft} />
+      <ModelChip
+        store={store}
+        edit={edit}
+        recipe={recipe}
+        node={node}
+        draft={draft}
+        {...(node !== undefined && { shown: choosingModel })}
+      />
       {placed && <PlaceChip store={store} recipe={recipe} node={node} draft={draft} choosing={choosing} />}
     </span>
   )
@@ -262,14 +274,13 @@ export function ControlRow({
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
   const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
-  // Of two rows, the first gives where it is too narrow, so ⚙ stands there for a model that may charge, which leaves the
-  // price room beside the run button on a card as wide as a new one.
-  const aloft = !one && !apart && mayCharge(backend, recipe.model) && fits([...first, gearWidth], w)
+  // Of two rows, the first gives where it is too narrow, so ⚙ stands there, which leaves the second room for the price
+  // and the settings.
+  const aloft = !one && fits([...first, gearWidth], w)
   // Give a measured time priority in a single row. With two rows it can move beside the engine instead.
   const ways = GIVING.map((g, i) => ({
     ...g,
     priced: g.priced || (one && !!shown.timing),
-    gear: g.gear || menu || aloft,
     apart: !one && !!apart && i >= BARE,
   }))
   const room =
@@ -280,14 +291,21 @@ export function ControlRow({
           PART.count,
           g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
           g.shape && shapeWidth,
-          g.gear && !aloft && gearWidth,
+          !aloft && gearWidth,
           runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced),
         ],
         w,
         g.tight ? TIGHT : GAP,
       ),
     ) ?? ways[ways.length - 1]!
-  const gear = room.gear && (menu ? settings({ shape: sized && !room.shape, tier: tiered && !room.tier }) : settings)
+  const [shapeLeft, tierLeft] = [sized && !room.shape, tiered && !room.tier]
+  useEffect(() => {
+    if (!solo || node === undefined) return
+    const was = store.state.rowLeft
+    if (was?.id === node && was.shape === shapeLeft && was.tier === tierLeft) return
+    store.set({ rowLeft: { id: node, shape: shapeLeft, tier: tierLeft } })
+  }, [solo, node, shapeLeft, tierLeft, store])
+  const gear = menu ? settings({ shape: shapeLeft, tier: tierLeft }) : settings
   const row = (
     <div
       className={['card2d-row', room.tight && 'tight', room.tight && room.priced && shown.estimate && !stop && 'priced']
@@ -301,7 +319,7 @@ export function ControlRow({
           {model && tiered && room.tier && (
             <TierChip model={model} recipe={recipe} title={`质量：${tierWord}`} bare={!room.off} set={set} />
           )}
-          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} />}
+          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} custom={node === undefined} />}
         </>,
       )}
       {!aloft && gear}
@@ -388,6 +406,7 @@ export function SoloControls({
       edit={act.pictureEdit(store, id)}
       recipe={recipe}
       node={id}
+      solo
       w={w}
       run={<RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />}
       apart={

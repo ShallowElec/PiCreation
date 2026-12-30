@@ -1,12 +1,12 @@
 /**
- * The inspector: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
- * It holds every setting of what is selected that its card does not show, in sections that fold, and the selection's
- * one run button wherever its card shows none: at a smaller tier, for several pictures, for a frame. The sections are
- * the recipe bar's and the detail cards' own parts (RecipeBar.tsx, Layers.tsx), so both canvases change them together.
- * ‹ or I folds it to a tab on the edge, and it stays folded for every selection until opened again. It reads the backend
- * and the project only while something is selected, and checks a run only while it holds the run button.
+ * 更多参数: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
+ * It holds what is set on the picture selected that its card does not show, in sections that fold, and only while the
+ * card is drawn too small for controls what the card holds too, with the run button. For several pictures it holds the
+ * fields they share. It is closed until ⚙ on the card or I opens it, and then stays open for every selection until
+ * closed, as this device keeps it. How far a run is, the card alone says.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Children, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import type { ProjectDocument } from '@picreation/core'
 import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
@@ -58,12 +58,12 @@ import {
   useColab,
   useColabPlan,
 } from '../chrome/settings/Machines'
-import { ChevronDown, Close, Copy, Film, Frame, Headphones, Models, Picture, Plugin } from '../icons'
+import { ChevronDown, Close, Copy, Film, Headphones, Models, Picture, Plugin } from '../icons'
 import { bestTier, dateTime, lacksTier, modelTitle, toTier, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { CountBadge, Stat } from '../ui/labels'
+import { Stat } from '../ui/labels'
 import {
   BusyRun,
   choosePlace,
@@ -77,7 +77,6 @@ import {
   PromptField,
   PromptWith,
   ResultsStrip,
-  RunAll,
   RunGo,
   runOrFix,
   RunSummary,
@@ -85,46 +84,44 @@ import {
   useNeeding,
   Value,
   type CardActions,
+  type LeftOut,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
 import { StateRow } from './StateRow'
 import { useCast } from './hooks/useCast'
-import { useFailure, useRunStep } from './hooks/useCheck'
+import { useFailure } from './hooks/useCheck'
 import { pluginFields, PluginFieldRows, type PluginFields } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
-import type { CardTiers } from './lod'
+import type { CardTiers, Tier } from './lod'
 import { ModelMenu, placeName, recipeRows } from './ModelPicker'
 import {
   CompareMenu,
   CountItems,
+  CustomSize,
   DurationItems,
   FpsItems,
   othersOf,
   OutputItems,
   outputName,
   outputsOf,
-  Rename,
   runsFree,
   SeedItems,
   shapeOf,
   SizeItems,
-  startsInText,
   statusOf,
   Triggers,
-  useQueuePlace,
   useRefusedPick,
 } from './RecipeBar'
-import { RunStatus } from './RunStatus'
+import { RunStatus, useAway, vramLine } from './RunStatus'
 import { SweepFields } from './SweepFields'
 import { StudioButton } from './studio/Studio'
 
-/** What the inspector shows: the one picture selected, several pictures, or the one frame selected with its pictures. */
+/** What the inspector shows: the one picture selected, or several. */
 export type Inspected =
   | { kind: 'picture'; id: string }
   /** Several cards selected, the pictures among them `ids`; `label` counts them all, texts too (「已选 3 项」). */
   | { kind: 'pictures'; ids: string[]; label: string }
-  | { kind: 'frame'; id: string; name: string; members: string[] }
 
 interface Props {
   store: Store
@@ -137,85 +134,61 @@ interface Props {
   setPicks(id: string, also: ModelPick[]): void
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
   sweep(id: string, cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
-  /** The header's × (取消选择). */
-  deselect(): void
   /** Opens the picture's page at its state `step`. */
   editStep?(step: string | null): void
 }
 
 export function Inspector(props: Props) {
-  const { store, inspected } = props
+  const { store, inspected, tiers } = props
   const folded = useStore(store, (s) => s.inspectorFolded)
-  const name = useStore(store, (s) =>
-    inspected.kind === 'pictures'
-      ? inspected.label
-      : inspected.kind === 'frame'
-        ? inspected.name
-        : (readImage(s.doc.nodes[inspected.id])?.name ?? ''),
+  const id = inspected.kind === 'picture' ? inspected.id : null
+  const tier = useSyncExternalStore(tiers.subscribe, () => (id === null ? undefined : tiers.of(id)))
+  // What a run or a check asks for opens on the card. One drawn too small for controls has it here.
+  const asked = useStore(
+    store,
+    (s) => id !== null && [s.choosingPlace, s.choosingModel, s.writePrompt, s.needsAsked].includes(id) && tier !== 'full',
   )
-  const key = useKeyOf(store)
-  if (folded)
-    return (
-      <button
-        className="inspector-tab"
-        aria-label={`展开参数面板 ${key('inspector')}`}
-        data-tip={`展开参数面板 ${key('inspector')}`}
-        onClick={() => store.set({ inspectorFolded: false })}
-      >
-        {inspected.kind === 'frame' ? <Frame /> : <Picture />}
-        <span>{name}</span>
-      </button>
-    )
+  useEffect(() => {
+    if (folded && asked) store.set({ inspectorFolded: false })
+  }, [folded, asked, store])
+  if (folded && !asked) return null
   // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection, so each
   // opens at its top, not where the last one was scrolled to.
   return (
-    <aside className="inspector" aria-label="参数面板">
+    <aside className="inspector" aria-label="更多参数">
       {inspected.kind === 'picture' ? (
-        <PictureInspector key={inspected.id} {...props} id={inspected.id} />
-      ) : inspected.kind === 'pictures' ? (
-        <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} label={inspected.label} />
+        <PictureInspector key={inspected.id} {...props} id={inspected.id} tier={tier} />
       ) : (
-        <FrameInspector key={inspected.id} {...props} frame={inspected} />
+        <PicturesInspector key={inspected.ids.join(' ')} store={store} ids={inspected.ids} label={inspected.label} />
       )}
     </aside>
   )
 }
 
-/** The panel's header, with what folds and closes it, its sections, and its foot when it holds one. */
+/** The panel's header, with what closes it, its sections, and its foot when it holds one. */
 function Panel({
   store,
   icon,
-  name,
   mark,
-  deselect,
   foot,
   children,
 }: {
   store: Store
   icon: ReactNode
-  name: ReactNode
-  /** A state or a count after the name. */
-  mark?: ReactNode
-  deselect(): void
+  /** What is selected, counted, where that is several cards. */
+  mark?: string
   foot?: ReactNode
   children?: ReactNode
 }) {
   const key = useKeyOf(store)
+  const close = `关闭更多参数 ${key('inspector')}`
   return (
     <>
       <header className="inspector-head">
         {icon}
-        <span className="inspector-name">{name}</span>
-        {mark}
-        <button
-          className="card2d-icon inspector-fold"
-          aria-label={`收起参数面板 ${key('inspector')}`}
-          data-tip={`收起参数面板 ${key('inspector')}`}
-          onClick={() => store.set({ inspectorFolded: true })}
-        >
-          <ChevronDown />
-        </button>
-        <button className="card2d-icon" aria-label="取消选择 Esc" data-tip="取消选择 Esc" onClick={deselect}>
+        <span className="inspector-name">更多参数</span>
+        {mark && <span className="quiet">{mark}</span>}
+        <button className="card2d-icon" aria-label={close} data-tip={close} onClick={() => store.set({ inspectorFolded: true })}>
           <Close />
         </button>
       </header>
@@ -227,7 +200,7 @@ function Panel({
 
 /**
  * A section that folds under its name, after `icon` if given, and stays folded for every selection, as this device
- * keeps it, or as `open` says and sets in its place; `locked` for a page that may not edit it.
+ * keeps it, or as `open` says and sets in its place; `locked` for a page that may not edit it. Nothing without a field.
  */
 function Section({
   store,
@@ -246,6 +219,7 @@ function Section({
 }) {
   const kept = useStore(store, (s) => s.foldedSections.includes(name))
   const folded = open ? !open[0] : kept
+  if (!Children.toArray(children).length) return null
   const toggle = () => {
     if (open) return open[1](folded)
     const all = store.state.foldedSections
@@ -285,7 +259,10 @@ export function openSweep(store: Store, id: string): void {
   })
 }
 
-function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep }: Props & { id: string }) {
+/** What a card's row leaves out until it says otherwise. */
+const ALL_SHOWN: LeftOut = { shape: false, tier: false }
+
+function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, editStep }: Props & { id: string; tier: Tier | undefined }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
@@ -297,7 +274,9 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const own = useDetailBodies(store, id)
   const sections = useDetailSections(store)
-  const tier = useSyncExternalStore(tiers.subscribe, () => tiers.of(id))
+  // What the card's own row holds, and what that had no room for; every card drawn in full has the row while selected.
+  const left = useStore(store, (s) => (s.rowLeft?.id === id ? s.rowLeft : ALL_SHOWN))
+  const card = tier === 'full' ? left : undefined
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
@@ -305,28 +284,31 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   // while the foot holds the picture's run button.
   const needing = useNeeding(store, [id], tier !== 'full')
   const sweeping = useStore(store, (s) => s.sweeping === id)
-  const queue = useQueuePlace(store, id)
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
-  const step = useRunStep(store, id, run)
+  const away = useAway(store, run?.state === 'running' ? run.machine : undefined)
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
   const { recipe } = p
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const blocked = recipe ? placeStop({ backend, plugins, envs, principal }, recipe) : null
-  // A result that no longer matches says why here as well as on its card's badge.
-  const status =
-    blocked && !busy
+  // A result that no longer matches says why here as well as on its card's badge. Of one under way, only what the card
+  // has no room for: what it costs, a GPU nearly full and a machine gone, never how far it is.
+  const { cost, unpriced } = (busy && statusOf(run, fresh, null)) || {}
+  const status = busy
+    ? cost || unpriced || away || vramLine(run)
+      ? { text: '', bad: false, ...(cost && { cost }), ...(unpriced && { unpriced }) }
+      : null
+    : blocked
       ? { text: blocked.reason, bad: true }
-      : busy || run?.state === 'failed' || isStale(fresh)
-        ? statusOf(run, fresh, queue, failure?.line, step)
+      : run?.state === 'failed' || isStale(fresh)
+        ? statusOf(run, fresh, null, failure?.line)
         : null
   const go = () => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const output = recipe?.output ?? p.results[p.current]?.kind
-  const video = output === 'video'
   const made = p.results[p.current]?.made?.provenance
   // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
   // foot says what a run takes and lacks either way.
@@ -334,35 +316,14 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     recipe &&
     mayRun &&
     (tier === 'full' ? (
-      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} needing={needing} />
+      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
     ) : busy ? (
-      // Worded, in the run button's place: a bare stop sign in the foot reads as the panel's own close button.
-      <>
-        {queue && (
-          <span className="inspector-summary">
-            <Stat label="排队中" mono>
-              第 {queue.position} 位
-            </Stat>
-            {queue.startsIn !== undefined && (
-              <Stat label="开始" mono>
-                {startsInText(queue.startsIn)}
-              </Stat>
-            )}
-          </span>
-        )}
-        <BusyRun store={store} id={id} run={run} actions={actions} />
-      </>
+      <BusyRun store={store} id={id} run={run} actions={actions} />
     ) : (
       <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />
     ))
   return (
-    <Panel
-      store={store}
-      icon={output === 'audio' ? <Headphones /> : video ? <Film /> : <Picture />}
-      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => act.rename(store, id, name)} />}
-      deselect={deselect}
-      foot={foot}
-    >
+    <Panel store={store} icon={output === 'audio' ? <Headphones /> : output === 'video' ? <Film /> : <Picture />} foot={foot}>
       {status && (
         <Section store={store} name="状态">
           <RunStatus
@@ -396,6 +357,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           vae={own.vae}
           lackedVae={own.lackedVae}
           choosing={choosing}
+          card={card}
           go={mayRun ? go : undefined}
           compare={
             <CompareSection
@@ -481,18 +443,9 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
   const changed = preview?.vm?.id !== vm?.id
   return (
     <Section store={store} name="Google Colab">
-      {active && run ? (
+      {active ? (
         <div className="inspector-stats">
-          {colab?.waiting?.kind === 'task' ? (
-            <ColabWaiting wait={colab.waiting} />
-          ) : (
-            <>
-              <Stat label={run.state === 'queued' ? '排队中' : '生成中'}>
-                {run.state === 'running' ? `${Math.round(run.progress * 100)}%` : '等待中'}
-              </Stat>
-              {run.state === 'running' && run.phase && <Stat label="状态">{run.phase}</Stat>}
-            </>
-          )}
+          {colab?.waiting?.kind === 'task' && <ColabWaiting wait={colab.waiting} />}
           <button className="link" disabled={stopping} onClick={() => act.stopRun(store, id)}>
             {stopping ? '正在取消…' : '取消'}
           </button>
@@ -619,7 +572,8 @@ function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
  * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
  * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`, `vae` and `lackedVae` are its detail cards'
  * settings by layer, its VAE field and whether that field is such a VAE (useDetailBodies); `go` runs it, as Enter in its
- * description does, on a page that may run. `compare` is 对比与网格; without it, as on the page of one picture, which
+ * description does, on a page that may run. What the picture's own card shows, `card` leaves out here, but for what its
+ * row had no room for. `compare` is 对比与网格; without it, as on the page of one picture, which
  * makes no others beside it, all after 模型设置 waits folded under 更多参数.
  */
 export function RecipeSections({
@@ -631,6 +585,7 @@ export function RecipeSections({
   vae,
   lackedVae,
   choosing,
+  card,
   go,
   compare,
   locked,
@@ -643,6 +598,7 @@ export function RecipeSections({
   vae: ReactNode
   lackedVae: boolean
   choosing: readonly [boolean, (open: boolean) => void]
+  card?: LeftOut | undefined
   go: (() => void) | undefined
   compare?: ReactNode
   locked: boolean
@@ -692,7 +648,7 @@ export function RecipeSections({
     return (
       <Section store={store} name="创作配方" locked={locked}>
         <strong>{studioSummary(studio)}</strong>
-        {field('模型', modelTitle(backend, library, recipe))}
+        {!card && field('模型', modelTitle(backend, library, recipe))}
         {recipe.output === 'audio'
           ? field('时长', size.duration ? `${+size.duration.toFixed(2)} 秒` : '由台词决定')
           : field('尺寸', size.width + ' × ' + size.height)}
@@ -710,18 +666,25 @@ export function RecipeSections({
       </Section>
     )
   }
+  const triggers = (
+    <Triggers words={recipeTriggers(offers.loras, library, recipe.loras)} prompt={text} setPrompt={(prompt) => set({ prompt })} />
+  )
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
-      <Triggers words={recipeTriggers(offers.loras, library, recipe.loras)} prompt={text} setPrompt={(prompt) => set({ prompt })} />
+      {triggers}
     </>
   )
+  const whole = sent.prompt !== text && <FullWords label="完整提示词" text={sent.prompt} />
   const first = (
     <>
       {(prompted || taken.negative) && (
         <Section store={store} name="提示词" locked={locked}>
           {prompted &&
-            (source ? (
+            (card ? (
+              // A card fed by a text shows the words sent itself.
+              !source && whole
+            ) : source ? (
               <PromptWith
                 store={store}
                 target={id}
@@ -738,7 +701,7 @@ export function RecipeSections({
             ) : (
               <>
                 {own}
-                {sent.prompt !== text && <FullWords label="完整提示词" text={sent.prompt} />}
+                {whole}
               </>
             ))}
           {taken.negative &&
@@ -762,16 +725,15 @@ export function RecipeSections({
               {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>,
           )}
-        {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} node={id} shown={choosingModel} />)}
-        {field(
-          '运行于',
-          hasPlace(backend, recipe.model) ? (
-            <PlaceChip store={store} recipe={recipe} node={id} choosing={choosing} />
-          ) : (
-            <NoPlace store={store} recipe={recipe} />
-          ),
-        )}
-        {model && (model.tiers.length > 1 || offTier) && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
+        {!card &&
+          field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} node={id} shown={choosingModel} />)}
+        {hasPlace(backend, recipe.model)
+          ? !card && field('运行于', <PlaceChip store={store} recipe={recipe} node={id} choosing={choosing} />)
+          : field('运行于', <NoPlace store={store} recipe={recipe} />)}
+        {(!card || card.tier) &&
+          model &&
+          (model.tiers.length > 1 || offTier) &&
+          field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
         {model && better !== undefined && better !== recipe.tier && !locked && (
           <button className="link" onClick={() => set({ tier: better })}>
             {toTier(better, model)}
@@ -792,24 +754,33 @@ export function RecipeSections({
       {((taken.loras && (recipe.loras.length > 0 || offers.loras.length > 0)) || lackedLoras) && (
         <Section store={store} name="LoRA" locked={locked}>
           {bodies[2]}
+          {card && prompted && triggers}
         </Section>
       )}
       <Section store={store} name="输出" locked={locked}>
+        {taken.size && card && !card.shape && !video && !model?.limits?.sizes?.length && (
+          <Field label="自定义尺寸">
+            <CustomSize model={model} recipe={recipe} set={set} />
+          </Field>
+        )}
         {taken.size &&
+          (!card || card.shape || video) &&
           field(
             '比例',
             <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
               {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
-        {field(
-          '数量',
-          <Chip label={`${recipe.count} ${unit}`} title="数量">
-            {(close) => <CountItems recipe={recipe} set={set} close={close} />}
-          </Chip>,
-        )}
+        {!card &&
+          field(
+            '数量',
+            <Chip label={`${recipe.count} ${unit}`} title="数量">
+              {(close) => <CountItems recipe={recipe} set={set} close={close} />}
+            </Chip>,
+          )}
         {video &&
           taken.duration &&
+          (!card || card.shape) &&
           field(
             '时长',
             <Chip label={`${recipe.duration} 秒`} title="视频时长">
@@ -1155,32 +1126,25 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
   )
 }
 
-/**
- * Several cards, the pictures among them `ids`: the fields of their recipes set most often to all of them at once, and
- * the run button of them all. The rest is set on each one's card.
- */
-function PicturesInspector({ store, ids, label, deselect, actions }: Props & { ids: string[]; label: string }) {
+/** Several cards, the pictures among them `ids`: the fields of their recipes set most often, to all of them at once. */
+function PicturesInspector({ store, ids, label }: { store: Store; ids: string[]; label: string }) {
   const doc = useStore(store, (s) => s.doc)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const recipes = ids.flatMap((id) => {
-    const recipe = readImage(doc.nodes[id])?.recipe
-    return recipe && !recipe.creation?.studio ? [{ id, recipe }] : []
-  })
+  const recipes = recipesOf(doc, ids)
   const [first] = recipes
-  const runnable = first || ids.some((id) => readImage(doc.nodes[id])?.recipe?.creation?.studio)
   return (
-    <Panel
-      store={store}
-      icon={<Picture />}
-      name={label}
-      deselect={deselect}
-      foot={mayRun && runnable && <RunAll store={store} ids={ids} actions={actions} />}
-    >
+    <Panel store={store} icon={<Picture />} mark={label}>
       {first && <SharedFields store={store} first={first.recipe} recipes={recipes} locked={!mayEdit} />}
     </Panel>
   )
 }
+
+/** Those of pictures `ids` whose recipes' fields may be set to all of them at once; one made in the studio has its own form. */
+export const recipesOf = (doc: ProjectDocument, ids: readonly string[]): { id: string; recipe: Recipe }[] =>
+  ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe && !recipe.creation?.studio ? [{ id, recipe }] : []
+  })
 
 /** What a field of several pictures says when they differ in it. */
 const MIXED = '混合'
@@ -1278,21 +1242,5 @@ function SharedFields({
         </Field>
       </Section>
     </>
-  )
-}
-
-/** A frame: its name, how many pictures it holds, and 全部生成; the toolbar's ⋯ has what plugins place in `frame.bar`. */
-function FrameInspector({ store, frame, deselect, actions }: Props & { frame: Extract<Inspected, { kind: 'frame' }> }) {
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
-  return (
-    <Panel
-      store={store}
-      icon={<Frame />}
-      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => act.setFrame(store, frame.id, { name })} />}
-      mark={<CountBadge count={frame.members.length} />}
-      deselect={deselect}
-      foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} actions={actions} />}
-    />
   )
 }

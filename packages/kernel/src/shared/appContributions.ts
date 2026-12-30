@@ -38,7 +38,7 @@ export const APP_COMMANDS = [
   { id: 'add', title: '添加', category: '画布', effect: 'edit', when: 'scope.edit' },
   { id: 'selectTool', title: '选择工具', category: '画布', effect: 'read' },
   { id: 'panTool', title: '平移工具', category: '画布', effect: 'read' },
-  { id: 'inspector', title: '展开或收起参数面板', category: '画布', effect: 'read' },
+  { id: 'inspector', title: '展开或收起更多参数', category: '画布', effect: 'read' },
   { id: 'editPicture', title: '编辑所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },

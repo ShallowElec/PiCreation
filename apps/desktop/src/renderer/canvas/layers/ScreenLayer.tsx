@@ -85,7 +85,7 @@ export function ScreenLayer({
   /** What an empty canvas starts with (Starters). */
   starting: Starting
 }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const folded = useStore(store, (s) => s.pageFolded)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)

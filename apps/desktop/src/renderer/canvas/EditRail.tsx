@@ -24,7 +24,7 @@ const resized = (listener: () => void) => {
 }
 
 export function EditRail({ store, page, kinds }: { store: Store; page: EditPage; kinds: StepKinds }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const folded = useStore(store, (s) => s.pageFolded)
   const height = useSyncExternalStore(resized, () => innerHeight - sheetHeight({ w: innerWidth, h: innerHeight }, !folded))
   const { groups, more } = fitRail(railOf(kinds, mediaOf(page.doc)), height)
   return (

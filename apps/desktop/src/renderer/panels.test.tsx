@@ -87,7 +87,7 @@ it.each([
   for (const step of ['+left', '+right', '-right']) {
     await press(step)
     shown.push(open())
-    panel.push(!store.state.inspectorFolded)
+    panel.push(!store.state.pageFolded)
   }
   await press('+right')
   await act(async () => store.set({ edited: null }))

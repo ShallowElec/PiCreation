@@ -34,12 +34,12 @@ import { FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { Ground } from './Ground'
-import { chooseModel, recipeStop, type CardActions } from './CardControls'
+import { chooseModel, recipeStop, RunAll, type CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
 import { useInputChoice } from './InputChoice'
 import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
-import { Inspector, openSweep, type Inspected } from './Inspector'
+import { Inspector, openSweep, recipesOf, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { dropZones, NodesLayer } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
@@ -48,7 +48,7 @@ import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
-import { CardTools, MoreMenu, SelectionToolbar } from './SelectionToolbar'
+import { CardTools, MoreMenu, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
@@ -66,7 +66,7 @@ import { usePromptEditing } from './hooks/usePromptEditing'
 import { useReview } from './hooks/useReview'
 import { useFollow } from './hooks/useFollow'
 import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
-import { comparableOf, NOTHING, useScene, useSceneActivity } from './hooks/useScene'
+import { comparableOf, useScene, useSceneActivity } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
@@ -112,10 +112,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   itemsRef.current = byId
   const able = useAble(store)
   const empty = items.length === 0 && cards.length === 0 && frames.length === 0
-  /** Whether the canvas ever held anything while open, and whether it was empty with nothing to make a picture with. */
-  const past = useRef({ held: false, unable: false })
-  if (!empty) past.current.held = true
-  else if (able === false) past.current.unable = true
+  /** Whether the canvas ever held anything while open. */
+  const held = useRef(false)
+  if (!empty) held.current = true
   // Review's 做同款 and 用作参考 are a picture's verbs, which the edit mode further down makes.
   const verbsRef = useRef<((id: string) => PictureVerbs) | null>(null)
   const reviewing = useReview(store, itemsRef, verbsRef)
@@ -131,6 +130,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
 
   const elsewhere = !!(openNode || editing || comparing || review)
   const {
@@ -160,7 +160,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     elsewhere,
     compare: compareNodes,
     pulse: (id) => view.pulse(id),
-    firstPicture: empty && past.current.unable,
   })
 
   // A text being written in is drawn, and its lines and toolbar placed, as tall as its words so far, which the document
@@ -705,16 +704,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     ? null
     : solo
       ? { kind: 'picture', id: solo }
-      : frame
-        ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
-        : chosen.length >= 2 && pictures.length > 0
-          ? { kind: 'pictures', ids: pictures, label: chosenLabel }
-          : null
-  // Fits keep clear of the inspector while it is open (navigation.ts); a folded one is only its tab.
-  const deselect = () => {
-    setSelection(NOTHING)
-    setEdgeSelected(null)
-  }
+      : chosen.length >= 2 && recipesOf(doc, pictures).length > 0
+        ? { kind: 'pictures', ids: pictures, label: chosenLabel }
+        : null
+  // Fits keep clear of the inspector while it is open (navigation.ts).
   const inspectorOpen = inspected !== null && inspectorShown
   useLayoutEffect(() => {
     view.insets.inspector = inspectorOpen
@@ -724,10 +717,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [view, inspectorOpen])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
+  const runBar = (ids: string[]) =>
+    mayRun &&
+    ids.some((id) => byId.get(id)?.p.recipe) && (
+      <div className="bar selection-run">
+        <RunAll store={store} ids={ids} actions={cardActions} />
+      </div>
+    )
   const toolbar =
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
-        <CardTools store={store} id={one} verbs={verbsOf(one)} />
+        <CardTools store={store} id={one} verbs={verbsOf(one)} params={solo && <ParamsButton store={store} tiers={tiers} solo={solo} />} />
       </SelectionToolbar>
     ) : chosen.length >= 2 ? (
       <SelectionToolbar
@@ -746,19 +746,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           label={chosenLabel}
           several={{ compare: compareSelected, group: groupSelected }}
           onTidy={tidySelected}
-          toolbar={{ more: <MoreMenu store={store} menu="selection.bar" /> }}
+          toolbar={{
+            more: (
+              <>
+                {inspected && <ParamsButton store={store} tiers={tiers} solo={null} />}
+                <MoreMenu store={store} menu="selection.bar" />
+              </>
+            ),
+          }}
         />
+        {runBar(pictures)}
       </SelectionToolbar>
     ) : (
       frame && (
         <SelectionToolbar view={view} box={() => frame.box} others={othersNear} room={toolbarRoom}>
-          <FrameBar
-            store={store}
-            id={frame.node.id}
-            f={frame.f}
-            members={members}
-            toolbar={{ more: <MoreMenu store={store} menu="frame.bar" /> }}
-          />
+          <FrameBar store={store} id={frame.node.id} f={frame.f} members={members} more={<MoreMenu store={store} menu="frame.bar" />} />
+          {runBar(members)}
         </SelectionToolbar>
       )
     )
@@ -905,7 +908,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         <NavHint store={store} rootRef={rootRef} busy={!!draft || waiting || !!link || selected.size > 0} />
       )}
       {inspected && (
-        <SidePart id="panel inspector" label="参数面板" at={'ids' in inspected ? inspected.ids.join(' ') : inspected.id} close={deselect}>
+        <SidePart
+          id="panel inspector"
+          label="更多参数"
+          at={'ids' in inspected ? inspected.ids.join(' ') : inspected.id}
+          close={() => store.set({ inspectorFolded: true })}
+        >
           <Inspector
             store={store}
             inspected={inspected}
@@ -914,7 +922,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             picks={picks}
             setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
             sweep={sweep}
-            deselect={deselect}
             {...(mayEdit && inspected.kind === 'picture' && { editStep: (step: string | null) => enterEdit(inspected.id, step) })}
           />
         </SidePart>
@@ -956,7 +963,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               const world = { x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }
               adding.add({ x: at.x - PANEL.w - 24, y: at.y - 24 }, { from: 'input', node: popped.node, role: popped.role }, world)
             },
-            // Selected, the picture's inspector opens at its model, with the model chooser open, already selected or not.
+            // Selected, the picture's card opens its model chooser, already selected or not.
             changeModel: () => {
               port.close()
               setSelection(new Set([popped.node]))
@@ -1026,7 +1033,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         starting={{
           able,
           // Emptied since, the canvas keeps the keys, for ⌘Z to bring back what went.
-          fresh: !past.current.held,
+          fresh: !held.current,
           runKey: draftRun,
           make: (recipe, cost) => {
             startDraft(middle(), [], recipe)

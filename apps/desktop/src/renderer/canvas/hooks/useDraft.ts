@@ -221,12 +221,6 @@ interface Drafting {
   compare(ids: string[]): void
   /** Flashes node `id` to say "here", as a text the draft waits on for words. */
   pulse(id: string): void
-  /**
-   * The canvas is empty and opened with nothing that could make a picture: the one made from a draft is selected with the
-   * inspector left folded, so a person's first picture is seen on the canvas rather than behind a panel that opened by
-   * itself.
-   */
-  firstPicture?: boolean
 }
 
 export interface DraftState {
@@ -329,7 +323,7 @@ export interface DraftState {
 }
 
 /** The new picture being written, and pictures made from one recipe with several models until they are compared. */
-export function useDraft({ store, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
+export function useDraft({ store, byId, selection, setSelection, elsewhere, compare, pulse }: Drafting): DraftState {
   const [draft, setDraftState] = useState(() => unmade(store.state))
   const draftRef = useRef(draft)
   /**
@@ -498,11 +492,11 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       return
     }
     pulse(id)
-    // The inspector shows the field only for the picture alone selected; a card's button or the keys may ask for one that
-    // is not, and the ask would wait for it to be selected some time later.
+    // The field shows only for the picture alone selected; a card's button or the keys may ask for one that is not, and
+    // the ask would wait for it to be selected some time later.
     select(new Set([id]))
     store.set({
-      inspectorFolded: false,
+      pageFolded: false,
       foldedSections: store.state.foldedSections.filter((n) => n !== '提示词'),
       writePrompt: id,
     })
@@ -611,12 +605,11 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       const why = refusals.get(left)
       if (why && waiting && (store.state.drafts.includes(left) || covered())) act.tell(why)
       if (!id || !waiting || undone(id)) return
-      if (firstPicture) store.set({ inspectorFolded: true })
       if (several && !isCut()) return withModels(id, others, mark, said(id))
       if (several) setPicks((p) => ({ ...p, [id]: others }))
       selectUnmoved(mark, [id])
     },
-    [store, setDraft, withModels, selectUnmoved, firstPicture],
+    [store, setDraft, withModels, selectUnmoved],
   )
   const makeDraft = useCallback(
     async (start: boolean, others: act.ModelPick[] = [], cost?: SaidCost) => {

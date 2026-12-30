@@ -91,14 +91,14 @@ it('Shift+P goes to the project page', async () => {
   await vi.waitFor(() => expect(store.state.home).toBe(true))
 })
 
-it('I folds the inspector, and opens it again', () => {
+it('I opens 更多参数, and closes it again', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
   const folded = [1, 2].map(() => {
     handlers.inspector({} as KeyboardEvent)
     return store.state.inspectorFolded
   })
-  expect(folded).toEqual([true, false])
+  expect(folded).toEqual([false, true])
 })
 
 it.each([

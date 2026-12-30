@@ -1171,12 +1171,12 @@ it.each<[string, Setup, object]>([
 
 it('a step whose engine is still to install unfolds the panel, where that is offered, and it may be folded again', async () => {
   const { page, store } = await open({ ...CUTTING, state: null })
-  await page.settle(() => store.set({ backend: TO_FETCH, inspectorFolded: true, edited: { node: 'p', step: null } }))
-  const before = store.state.inspectorFolded
+  await page.settle(() => store.set({ backend: TO_FETCH, pageFolded: true, edited: { node: 'p', step: null } }))
+  const before = store.state.pageFolded
   await page.click('未安装 抠图')
-  const chosen = store.state.inspectorFolded
-  await page.settle(() => store.set({ inspectorFolded: true }))
-  expect({ before, chosen, folded: store.state.inspectorFolded }).toEqual({ before: true, chosen: false, folded: true })
+  const chosen = store.state.pageFolded
+  await page.settle(() => store.set({ pageFolded: true }))
+  expect({ before, chosen, folded: store.state.pageFolded }).toEqual({ before: true, chosen: false, folded: true })
 })
 
 /** An engine here with a model of 181 MB still to fetch for each of `tasks`, beside the one that is ready. */
@@ -1230,9 +1230,9 @@ it('a step and 选择对象 in hand ask for what both lack in one card, which go
 it('a folded panel opens for 选择对象 once its card asks for that too', async () => {
   const { page, store } = await open(ERASING)
   await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))
-  await page.settle(() => store.set({ inspectorFolded: true, edited: { node: 'p', step: null } }))
+  await page.settle(() => store.set({ pageFolded: true, edited: { node: 'p', step: null } }))
   await page.click('选择对象')
-  expect(store.state.inspectorFolded).toBe(false)
+  expect(store.state.pageFolded).toBe(false)
   await page.click('画笔')
 })
 
@@ -1825,7 +1825,7 @@ it.each<[string, Setup, string | null]>([
 it('says in the tip of a folded panel’s button what stands round it unfolded, why it is off before its price', async () => {
   const step = paint({ text: '金色', seed: 7 })
   const { page, store, button } = await open({ steps: [step], data: SEEDED, outputs: { s: ran(step) }, checks: [check(PRICED)] })
-  await page.settle(() => store.set({ inspectorFolded: true }))
+  await page.settle(() => store.set({ pageFolded: true }))
   const said = '种子已固定，结果会一样\n预计约 8 秒，US$0.50'
   expect([button()!['aria-disabled'], button()!['data-tip'], button()!['aria-description']]).toEqual([true, said, said])
 })

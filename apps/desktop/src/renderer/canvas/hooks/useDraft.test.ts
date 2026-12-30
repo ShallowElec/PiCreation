@@ -81,7 +81,6 @@ const mountDrafting = (
   store: Store,
   see: (seen: Seen) => void,
   pulse: (id: string) => void = () => undefined,
-  firstPicture = false,
   byId: ReadonlyMap<string, Picture> = new Map(),
   /** While it says so, the canvas throws as it is drawn. */
   breaks: () => boolean = () => false,
@@ -96,7 +95,6 @@ const mountDrafting = (
       elsewhere: useStore(store, (s) => s.edited !== null),
       compare: () => undefined,
       pulse,
-      firstPicture,
     })
     see({ drafting, selection })
     if (breaks()) throw new Error('the canvas is broken')
@@ -383,7 +381,7 @@ it.each([
     store.set({ backend: wordsAndNone(), models: { models: [] } as never, plugins: { plugins: [] } as never })
     let seen = {} as Seen
     const shown = new Map(drafting ? [] : [['a', {} as Picture]])
-    const page = mountDrafting(store, (s) => (seen = s), undefined, false, shown)
+    const page = mountDrafting(store, (s) => (seen = s), undefined, shown)
     const others = [{ model: 'm', tier: '' }]
     if (drafting) {
       await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
@@ -410,7 +408,7 @@ it('a picture on the canvas refused for a model picked in 对比 that needs word
   store.set({ backend: wordsAndNone(), models: { models: [] } as never, plugins: { plugins: [] } as never })
   store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
   let seen = {} as Seen
-  const page = mountDrafting(store, (s) => (seen = s), undefined, false, new Map([['a', {} as Picture]]))
+  const page = mountDrafting(store, (s) => (seen = s), undefined, new Map([['a', {} as Picture]]))
   await page.settle(() => seen.drafting.setPicks({ a: [{ model: 'm', tier: '' }] }))
   await react(async () => seen.drafting.runPicture('a'))
   const { inspectorFolded, foldedSections, refusedPick } = store.state
@@ -1207,16 +1205,6 @@ it('a toast says why the kernel did not make a new picture while another is writ
   expect([vi.mocked(toast).mock.calls, seen.drafting.notMade]).toEqual([[[PAUSED.message]], undefined])
 })
 
-it('a person’s first picture is selected with the inspector left folded', async () => {
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
-  const store = storeOf({})
-  let seen = {} as Seen
-  const page = mountDrafting(store, (s) => (seen = s), undefined, true)
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '甲')))
-  await react(() => seen.drafting.finishDraft(true))
-  expect({ selected: [...seen.selection], folded: store.state.inspectorFolded }).toEqual({ selected: ['a'], folded: true })
-})
-
 it('a draft with words left by Escape stays as a picture not run, with nothing selected', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   execute.mockClear()
@@ -1698,7 +1686,7 @@ it('keeps the words being typed for a new picture as a picture not run where the
   let seen = {} as Seen
   let broken = false
   const see = (s: Seen) => (seen = s)
-  const page = mountDrafting(store, see, undefined, false, undefined, () => broken)
+  const page = mountDrafting(store, see, undefined, undefined, () => broken)
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
   await page.type('提示词', '雾中灯塔')
   broken = true

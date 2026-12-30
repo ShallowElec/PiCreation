@@ -492,13 +492,12 @@ it('a selected card made taller, as a 9:16 picked for it makes it, brings the ca
 it('a selected card the inspector is unfolded over is brought out from under it, as a card newly selected is', () => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 1200, right: 1520, top: 300, bottom: 580 }) }] }
-  // The inspector as it rests at the window's right, 320 wide and 60 from its top; folded, only its tab.
+  // The inspector as it rests at the window's right, 320 wide and 60 from its top; closed, none.
   const inspector = { offsetLeft: 1264, offsetTop: 60, offsetWidth: 320, offsetHeight: 800 }
-  const tab = { offsetLeft: 1544, offsetTop: 60, offsetWidth: 40, offsetHeight: 40 }
   let folded = true
   const root = {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : folded ? tab : inspector),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : folded ? null : inspector),
   } as unknown as HTMLDivElement
   const { view, store } = canvas(new Map(), { root })
   act(() => store.set({ inspectorFolded: true }))
@@ -787,7 +786,7 @@ it.each([
     [step],
   )
   reshape(item.rect.h)
-  act(() => store.set({ inspectorFolded: folded }))
+  act(() => store.set({ pageFolded: folded }))
   act(() => void modes().enterEdit('p', 's'))
   act(() => page()?.do.fix())
   frames(20)

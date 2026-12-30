@@ -368,8 +368,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       panTool: () => store.set({ tool: 'pan' }),
       inspector: () => {
-        const { edited, inspectorFolded } = store.state
-        if (edited) openPanel(store, 'right', inspectorFolded)
+        const { edited, inspectorFolded, pageFolded } = store.state
+        if (edited) openPanel(store, 'right', pageFolded)
         else store.set({ inspectorFolded: !inspectorFolded })
       },
       // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.

@@ -3816,6 +3816,12 @@ p.start-words {
 }
 
 .toolbar2d-pill {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+.toolbar2d .bar {
   pointer-events: auto;
 }
 
@@ -3834,6 +3840,40 @@ p.start-words {
 .toolbar2d .bar-actions {
   display: flex;
   gap: 2px;
+}
+
+/* The run button of several, in a bar of its own under what else can be done to them. */
+.toolbar2d .selection-run {
+  height: auto;
+  min-height: 36px;
+  gap: 12px;
+  padding: 3px 3px 3px 12px;
+
+  & .inspector-summary {
+    flex: 0 1 auto;
+    gap: 4px 12px;
+  }
+
+  & .run-estimate {
+    flex: none;
+    gap: 12px;
+  }
+
+  & .ui-stat {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  & .ui-meter {
+    width: 160px;
+  }
+
+  & .card2d-go {
+    flex: none;
+    height: 28px;
+  }
 }
 
 .toolbar2d .bar-status {
@@ -3887,7 +3927,7 @@ p.start-words {
 
 /*
  * The inspector (canvas/Inspector.tsx): floating at the right edge over the canvas, as tall as what it holds. It slides
- * in from the edge when something is selected; the minimap and the zoom pill step left of it while it shows.
+ * in from the edge as it is opened; the minimap and the zoom pill step left of it while it shows.
  */
 .inspector {
   --sr-chip: var(--sr-s3);
@@ -3927,7 +3967,7 @@ p.start-words {
 }
 
 /* A wire can land behind the selected source's inspector. Keep its layout and scroll position through the drag. */
-.canvas.linking > :is(.inspector, .inspector-tab) {
+.canvas.linking > .inspector {
   visibility: hidden;
 }
 
@@ -3970,10 +4010,6 @@ p.start-words {
   background: transparent;
 }
 
-.inspector-name .renamable {
-  gap: 6px;
-}
-
 .inspector-name {
   flex: 1;
   min-width: 0;
@@ -3983,33 +4019,6 @@ p.start-words {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.inspector-name input.rename {
-  width: 100%;
-  font: inherit;
-}
-
-/* A name with 重命名 after it, which stays in sight as a long name gives way, cut short. */
-.renamable {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
-.renamable > .name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.renamable > .card2d-icon {
-  flex: none;
-}
-
-/* ‹: the chevron turned to point at the edge it folds to. */
-.inspector-fold svg {
-  rotate: 90deg;
 }
 
 .inspector-body {
@@ -4227,7 +4236,7 @@ p.start-words {
   height: 36px;
 }
 
-/* What a run takes, costs and lacks, and the budget left: in the button's place while the card holds it, else above it. */
+/* What a run takes and costs, and the budget left: in the button's place while the card holds it, else above it. */
 .inspector-summary {
   flex: 1 1 100%;
   display: flex;
@@ -4244,47 +4253,6 @@ p.start-words {
 /* A set's run, in the estimate's place: its bar has no width of its own, so it takes the line. */
 .inspector-summary .ui-meter {
   flex: 1;
-}
-
-/* What keeps the run from starting, as a chip that goes to its fix. */
-.inspector-summary button.card2d-warn {
-  height: 24px;
-  padding: 0 9px;
-  border-radius: var(--sr-r6);
-  background: var(--sr-warn-soft);
-}
-
-.inspector-summary button.card2d-warn:hover {
-  background: var(--sr-field);
-}
-
-/* Folded: a tab on the right edge with what is selected, written down the edge. */
-.inspector-tab {
-  position: absolute;
-  top: 60px;
-  right: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 40px;
-  max-height: 240px;
-  padding: 12px 0;
-  border: 1px solid var(--canvas-edge);
-  border-right: 0;
-  border-radius: var(--sr-r16) 0 0 var(--sr-r16);
-  background: var(--sr-chrome);
-  overflow: hidden;
-  color: var(--sr-t2);
-  font-size: var(--sr-f12);
-  white-space: nowrap;
-  writing-mode: vertical-rl;
-  box-shadow: var(--sr-float);
-  transition: color var(--sr-quick);
-}
-
-.inspector-tab:hover {
-  color: var(--sr-t1);
 }
 
 .inspector-fields:has(> .card2d-strip) {
@@ -5281,7 +5249,7 @@ p.start-words {
    * room is shorter than the rail, as above an open sheet, its buttons go on in a second column, as a design tool's
    * tool bar does in a short window, rather than run under the project bar or over the corner.
    */
-  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail {
+  #root:has(.canvas > .inspector) .rail {
     top: 58px;
     bottom: var(--rail-foot);
     display: grid;
@@ -5292,7 +5260,7 @@ p.start-words {
     max-height: calc(100% - 58px - var(--rail-foot));
   }
 
-  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail hr {
+  #root:has(.canvas > .inspector) .rail hr {
     display: none;
   }
 
@@ -5300,17 +5268,17 @@ p.start-words {
    * The search's field and what it finds open beside the whole rail, as its tips do (popover.tsx), not over a second
    * column: placed from the rail, and level with the search's icon, where the search, a flex box, puts what it holds.
    */
-  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail .search {
+  #root:has(.canvas > .inspector) .rail .search {
     position: static;
   }
 
-  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail :is(.search-box, .search .flyout) {
+  #root:has(.canvas > .inspector) .rail :is(.search-box, .search .flyout) {
     top: auto;
     left: calc(100% + 8px);
     align-self: flex-start;
   }
 
-  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail .search .flyout {
+  #root:has(.canvas > .inspector) .rail .search .flyout {
     margin-top: 44px;
   }
 
@@ -5321,65 +5289,6 @@ p.start-words {
   .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
     display: none;
   }
-
-  /* ⌄: the chevron points at the edge the sheet folds to. */
-  .inspector-fold svg {
-    rotate: none;
-  }
-
-  /* Folded: a strip along the bottom edge with what is selected, and what stands along the bottom above it. */
-  .inspector-tab {
-    top: auto;
-    bottom: 0;
-    left: 0;
-    width: auto;
-    height: 40px;
-    max-height: none;
-    padding: 0 16px;
-    border: 1px solid var(--canvas-edge);
-    border-bottom: 0;
-    border-radius: var(--sr-r16) var(--sr-r16) 0 0;
-    writing-mode: horizontal-tb;
-  }
-
-  /* A long name gives way to ⌃. */
-  .inspector-tab > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /*
-   * ⌃ at the strip's end: the sheet unfolds upwards from it. The chevron is the icons' (icons.tsx), turned up; it is
-   * ::before, moved last, since the tip's words take ::after.
-   */
-  .inspector-tab::before {
-    content: '';
-    order: 1;
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin-left: auto;
-    background: currentColor;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 14 5-5 5 5'/%3E%3C/svg%3E")
-      center / contain no-repeat;
-  }
-
-  #root:has(.canvas > .inspector-tab) .rail {
-    --rail-foot: calc(56px + var(--corner-height, 44px) + 8px);
-  }
-
-  #root:has(.canvas > .inspector-tab) .corner {
-    bottom: 56px;
-  }
-
-  .canvas:has(> .inspector-tab) .zoom-cluster {
-    bottom: 56px;
-  }
-
-  .canvas:has(> .inspector-tab) .minimap {
-    bottom: 100px;
-  }
 }
 
 @keyframes inspector-up {
@@ -5389,7 +5298,6 @@ p.start-words {
 }
 
 :is(.node.card2d.selected, .inspector, .toolbar2d, .zoom-cluster) button,
-.inspector-tab,
 .rail > .icon-button {
   &:focus-visible {
     outline: 2px dashed var(--sr-star);

@@ -234,20 +234,28 @@ export function ShapeChip({
   recipe,
   model,
   shown,
+  custom = true,
 }: {
   edit: RecipeEdit
   recipe: Recipe
   model: BackendModel | undefined
   shown?: string | undefined
+  /** Its menu takes a size typed in too, where 更多参数 is not there to. */
+  custom?: boolean
 }) {
   const video = recipe.output === 'video'
-  const Items = video ? DurationItems : SizeItems
   return (
     <Chip
       label={<Value>{shown ?? shapeWord(recipe)}</Value>}
       title={video ? `视频时长 ${recipe.duration} 秒` : `${shown ? `编辑后 ${shown}，生成` : ''}尺寸 ${recipe.width} × ${recipe.height}`}
     >
-      {(close) => <Items model={model} recipe={recipe} set={edit.set} close={close} />}
+      {(close) =>
+        video ? (
+          <DurationItems model={model} recipe={recipe} set={edit.set} close={close} />
+        ) : (
+          <SizeItems model={model} recipe={recipe} custom={custom} set={edit.set} close={close} />
+        )
+      }
     </Chip>
   )
 }

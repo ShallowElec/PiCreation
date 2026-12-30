@@ -70,7 +70,7 @@ const INSPECTOR_GAP = 16
  * (`coming`): the card keeps clear of where that will rest, so the camera does not move again as it is made.
  */
 function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rect; cover: Rect | null; sheet: boolean } {
-  const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
+  const panel = root.querySelector<HTMLElement>(':scope > .inspector')
   const measured = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
   const cover = view.insets.receipt ?? measured ?? (coming ? inspectorRest(view.viewport) : null)
   const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
@@ -181,6 +181,7 @@ export function useEditMode(m: EditMode) {
     [store, setSelection],
   )
   const unfolded = useStore(store, (s) => !s.inspectorFolded)
+  const pageUnfolded = useStore(store, (s) => !s.pageFolded)
   const library = usePanel(store, 'left')
   const viewport = useView(view, (v) => v.viewport)
   const canEdit = useCallback(
@@ -209,7 +210,7 @@ export function useEditMode(m: EditMode) {
       const hand = c && taken ? { ...taken, start: startOn(store.state, c, taken.start, p.shotId) } : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
       // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
-      if (isSheet()) store.set({ inspectorFolded: true })
+      if (isSheet()) store.set({ pageFolded: true })
       setSelection(new Set([node]))
       setEditing({
         node,
@@ -308,7 +309,7 @@ export function useEditMode(m: EditMode) {
     if (!item) return
     const k = item.frame ? item.rect.w / item.frame.width : 1
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
-    const target = fitInto(item.rect, editArea(viewport, unfolded, library), around ?? undefined)
+    const target = fitInto(item.rect, editArea(viewport, pageUnfolded, library), around ?? undefined)
     if (view.open) view.closeDepth(FLATTEN_MS, target)
     else view.glide(target, FLATTEN_MS)
   }
@@ -331,7 +332,7 @@ export function useEditMode(m: EditMode) {
     }
     if (editing.held || editing.peek !== null) return
     const { rect } = item
-    const key = JSON.stringify([editing.node, border, unfolded, library, viewport])
+    const key = JSON.stringify([editing.node, border, pageUnfolded, library, viewport])
     const was = framed.current
     framed.current = { key, rect }
     // Within what the box's own arithmetic rounds off.

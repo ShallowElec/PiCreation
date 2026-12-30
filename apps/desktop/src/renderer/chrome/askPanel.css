@@ -43,7 +43,7 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
 
 @media (width >= 900px) {
   /* And of the panel at the page's right, open or folded. */
-  body:has(.side-panel, .side-bar, .inspector, .inspector-tab) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
+  body:has(.side-panel, .side-bar, .inspector) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
     right: 370px;
   }
 

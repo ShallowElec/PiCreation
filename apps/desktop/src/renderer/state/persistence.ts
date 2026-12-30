@@ -14,7 +14,7 @@ type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
  * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
  * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
  */
-function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
+function keep<P extends 'foldedSections' | 'inspectorFolded' | 'opened' | 'panels'>(
   store: Store,
   storage: DeviceStorage,
   key: string,
@@ -28,7 +28,7 @@ function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
   } catch (error) {
     console.error(`[store] ${key} kept on this device is damaged:`, error)
   }
-  if (kept) store.set({ [part]: kept })
+  if (kept !== undefined) store.set({ [part]: kept })
   let last = store.state[part]
   store.subscribe(() => {
     if (store.state[part] === last) return
@@ -42,6 +42,10 @@ export const keepFolds = (store: Store, storage: DeviceStorage): void =>
   keep(store, storage, 'picreation.foldedSections', 'foldedSections', (kept) =>
     Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
   )
+
+/** Keeps on this device whether 更多参数 is open beside the canvas, for every project. */
+export const keepInspector = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, 'picreation.inspectorFolded', 'inspectorFolded', (kept) => (typeof kept === 'boolean' ? kept : undefined))
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
@@ -282,6 +286,7 @@ export const startWritten = (state: Pick<State, 'start' | 'drafts'>): boolean =>
 
 export function bindStorage(store: Store, device: DeviceStorage, visit: VisitStorage): void {
   keepFolds(store, device)
+  keepInspector(store, device)
   keepPanels(store, device)
   keepOpened(store, device)
   keepStart(store, visit)

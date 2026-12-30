@@ -366,10 +366,13 @@ export interface WorkspaceState extends PersonalWorkspace {
   /** What a left drag on the canvas does: select, or pan as Space held does. Not saved. */
   tool: 'select' | 'pan'
   /**
-   * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
-   * opened again. A view setting, not saved.
+   * 更多参数 beside the canvas is closed, for every selection until it is opened; this device keeps it (`keepInspector`).
    */
   inspectorFolded: boolean
+  /** The panel of a picture's own page is folded: open on every new page, where it holds what the page is for. */
+  pageFolded: boolean
+  /** What the control row of the one picture selected, `id`, has no room for, which 更多参数 then holds. */
+  rowLeft: { id: string; shape: boolean; tier: boolean } | null
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
   /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
@@ -434,7 +437,9 @@ export function workspaceState(): WorkspaceState {
     writeText: null,
     renameNode: null,
     tool: 'select',
-    inspectorFolded: false,
+    inspectorFolded: true,
+    pageFolded: false,
+    rowLeft: null,
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
     choosingPlace: null,

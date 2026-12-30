@@ -23,6 +23,7 @@ export {
   drafterOf,
   dropStart,
   keepFolds,
+  keepInspector,
   keepOpened,
   keepPage,
   keepPanels,

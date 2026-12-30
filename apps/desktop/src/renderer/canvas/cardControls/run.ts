@@ -39,19 +39,22 @@ export interface CardActions extends NodeActions {
   askPrompt(id: string): void
 }
 
-/** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型设置 section with it. */
+/**
+ * Opens picture `id`'s 运行于 chooser where that shows: on its card, on its page, whose panel unfolds if folded, or in
+ * 更多参数 while its card is drawn too small for controls, which the inspector then opens for (`Inspector`).
+ */
 export function choosePlace(store: Store, id: string): void {
   store.set({
-    inspectorFolded: false,
+    pageFolded: false,
     foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingPlace: id,
   })
 }
 
-/** Opens the model chooser of picture `id` in the inspector, unfolding the panel and its 模型设置 section. */
+/** Opens the model chooser of picture `id`, where `choosePlace` opens the one of where it runs. */
 export function chooseModel(store: Store, id: string): void {
   store.set({
-    inspectorFolded: false,
+    pageFolded: false,
     foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingModel: id,
   })
@@ -265,7 +268,7 @@ export function runnableOf(store: Store, ids: readonly string[]): { runnable: st
 /**
  * Runs those of pictures `ids` that can run, and only those: the kernel would refuse the others anyway, each as a
  * failed run. With none that can, it goes to the first one's fix as its own run button does, selecting it (`select`)
- * where that is its 运行于 chooser, which only the inspector of one picture holds, or its words (`prompt`).
+ * where that is its 运行于 chooser, which only the one picture selected shows, or its words (`prompt`).
  */
 export function runAll(
   store: Store,

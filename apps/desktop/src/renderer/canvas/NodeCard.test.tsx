@@ -496,7 +496,7 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
   await page.settle()
   expect({
     field: page.tagged('textarea').length === 1,
-    row: page.said().some((b) => b.startsWith('参数面板')),
+    row: page.said().some((b) => b.startsWith('更多参数')),
     run: page.said().some((b) => b.startsWith('再生成')),
   }).toEqual(shows)
 })
@@ -512,12 +512,12 @@ it.each<[string, Scope[], string[]]>([
 })
 
 it.each([
-  [305, [''], ['card2d-row', 'card2d-row tight']],
-  [306, [''], ['card2d-row', 'card2d-row']],
+  [273, [''], ['card2d-row', 'card2d-row tight']],
+  [274, [''], ['card2d-row', 'card2d-row']],
   [461, [''], ['card2d-row', 'card2d-row']],
   [462, [''], ['card2d-row']],
-  [376, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
-  [377, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [344, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
+  [345, ['fast', 'high'], ['card2d-row', 'card2d-row']],
   [532, ['fast', 'high'], ['card2d-row', 'card2d-row']],
   [533, ['fast', 'high'], ['card2d-row']],
 ])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
@@ -555,13 +555,13 @@ it('a card times the copies on the chosen engine, and drops the measured estimat
 })
 
 it.each([
-  [240, 'card2d-row tight', false],
-  [300, 'card2d-row tight', true],
-  [350, 'card2d-row tight priced', true],
-  [400, 'card2d-row', true],
+  [240, 'card2d-row tight'],
+  [300, 'card2d-row tight'],
+  [320, 'card2d-row tight priced'],
+  [400, 'card2d-row'],
 ])(
-  'a card %i px wide whose run button says 再生成 2 张 and an estimate keeps the estimate only where both fit: %s, ⚙ %s',
-  async (w, row, gear) => {
+  'a card %i px wide whose run button says 再生成 2 张 and an estimate keeps the estimate only where both fit, and ⚙ always: %s',
+  async (w, row) => {
     vi.useFakeTimers()
     vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
     const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, count: 2 } })), { rect: { x: 0, y: 0, w, h: 240 } }))
@@ -571,11 +571,11 @@ it.each([
     expect({
       estimate: page.text().includes('约 40 秒'),
       row: rows.at(-1),
-      gear: page.said().some((b) => b.startsWith('参数面板')),
+      gear: page.said().some((b) => b.startsWith('更多参数')),
     }).toEqual({
       estimate: true,
       row,
-      gear,
+      gear: true,
     })
   },
 )
@@ -585,14 +585,15 @@ it.each([
   [426, ['card2d-row tight'], true],
   [444, ['card2d-row'], true],
 ])(
-  'a card %i px wide, in one row, that lacks its model fits 缺 1 项 by closing the row, then by leaving out ⚙: %j, ⚙ %s',
-  async (w, rows, gear) => {
+  'a card %i px wide, in one row, that lacks its model fits 缺 1 项 by closing the row, then by leaving out 比例, never ⚙: %j, 比例 %s',
+  async (w, rows, shape) => {
     const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w, h: 240 } }))
     await page.settle()
     expect({
       rows: page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : [])),
-      gear: page.said().some((b) => b.startsWith('参数面板')),
-    }).toEqual({ rows, gear })
+      shape: page.tagged('button').some((b) => b['data-tip'] === '尺寸 512 × 512'),
+      gear: page.said().some((b) => b.startsWith('更多参数')),
+    }).toEqual({ rows, shape, gear: true })
   },
 )
 
@@ -957,7 +958,7 @@ it.each<[string, Partial<ImageParams>]>([
   expect({
     price: page.text().includes(params.results ? 'US$0.40' : 'US$0.80'),
     hidden: row === 'card2d-row tight',
-    gear: page.said().some((b) => b.startsWith('参数面板')),
+    gear: page.said().some((b) => b.startsWith('更多参数')),
   }).toEqual({ price: true, hidden: false, gear: true })
 })
 
@@ -1707,7 +1708,7 @@ it('a failed card shows its control row and heart while the pointer is on it, al
   const around = createRef<HTMLDivElement>()
   const page = mount(<div ref={around}>{card(storeWith(picture(), failed))}</div>)
   await page.settle()
-  const shown = () => page.said().filter((b) => b.startsWith('参数面板') || b.startsWith('喜欢')).length
+  const shown = () => page.said().filter((b) => b.startsWith('更多参数') || b.startsWith('喜欢')).length
   // From a dot zoomed in to the card: with it gone, the browser says the pointer came from what held them both.
   await page.fire('pointerover', 'card2d-stack', { relatedTarget: around.current })
   const under = shown()
@@ -1716,19 +1717,19 @@ it('a failed card shows its control row and heart while the pointer is on it, al
   expect({ under, left: shown() }).toEqual({ under: 2, left: 0 })
 })
 
-it('⚙ on an empty card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {
+it('⚙ on an empty card under the pointer selects it and opens 更多参数, and on the one selected closes it again', async () => {
   actions.select.mockClear()
   const store = storeWith(picture({ results: [] }))
   store.set({ inspectorFolded: true })
   const page = mount(card(store))
   await page.settle()
   await page.fire('pointerover', 'card2d-stack')
-  const panel = () => page.said().find((b) => b.startsWith('参数面板')) ?? ''
+  const panel = () => page.said().find((b) => b.startsWith('更多参数')) ?? ''
   await page.click(panel())
   const opened = { selected: actions.select.mock.calls, folded: store.state.inspectorFolded }
   page.show(soloCard(store))
   await page.settle()
-  const pressed = page.tagged('button').find((b) => String(b['aria-label']).startsWith('参数面板'))?.['aria-pressed']
+  const pressed = page.tagged('button').find((b) => String(b['aria-label']).startsWith('更多参数'))?.['aria-pressed']
   await page.click(panel())
   expect({ opened, pressed, folded: store.state.inspectorFolded }).toEqual({
     opened: { selected: [['n1']], folded: false },
@@ -1742,7 +1743,7 @@ it('the one selected, on a page that may only view, opens the inspector from ⚙
   store.set({ inspectorFolded: true })
   const page = mount(soloCard(store))
   await page.settle()
-  await page.click(page.said().find((b) => b.startsWith('参数面板')) ?? '')
+  await page.click(page.said().find((b) => b.startsWith('更多参数')) ?? '')
   await page.click('SDXL')
   expect({
     folded: store.state.inspectorFolded,
@@ -1784,27 +1785,30 @@ it('a picture not selected whose run failed still shows how many results it has'
 })
 
 it.each([
-  [330, { tight: true, gear: false, shape: true, tier: true }],
-  [270, { tight: true, gear: false, shape: false, tier: true }],
-  [230, { tight: true, gear: false, shape: false, tier: false }],
-])('a 1:1 card %i px wide at 最高 gives up its estimate, ⚙, 比例 and 质量 in that order, and keeps 再生成 1 张: %j', async (w, keeps) => {
-  const info = { ...backend, models: [{ ...backend.models[0], tiers: ['low', 'high', 'reference'] }] }
-  const page = mount(
-    soloCard(storeWith(picture({ size: w, recipe: { ...recipe, tier: 'reference' } }), [], undefined, info), {
-      rect: { x: 0, y: 0, w, h: w },
-    }),
-  )
-  await page.settle()
-  const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
-  const chips = page.tagged('button').map((b) => b['data-tip'])
-  expect({
-    tight: rows.at(-1) === 'card2d-row tight',
-    gear: page.said().some((b) => b.startsWith('参数面板')),
-    shape: chips.includes('尺寸 512 × 512'),
-    tier: chips.includes('质量：最高'),
-    run: page.said().includes('再生成 1 张'),
-  }).toEqual({ ...keeps, run: true })
-})
+  [330, { tight: true, gear: true, shape: true, tier: true }],
+  [270, { tight: true, gear: true, shape: false, tier: true }],
+  [230, { tight: true, gear: true, shape: false, tier: false }],
+])(
+  'a 1:1 card %i px wide at 最高 gives up its estimate, 比例 and 质量 in that order, and keeps ⚙ and 再生成 1 张: %j',
+  async (w, keeps) => {
+    const info = { ...backend, models: [{ ...backend.models[0], tiers: ['low', 'high', 'reference'] }] }
+    const page = mount(
+      soloCard(storeWith(picture({ size: w, recipe: { ...recipe, tier: 'reference' } }), [], undefined, info), {
+        rect: { x: 0, y: 0, w, h: w },
+      }),
+    )
+    await page.settle()
+    const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
+    const chips = page.tagged('button').map((b) => b['data-tip'])
+    expect({
+      tight: rows.at(-1) === 'card2d-row tight',
+      gear: page.said().some((b) => b.startsWith('更多参数')),
+      shape: chips.includes('尺寸 512 × 512'),
+      tier: chips.includes('质量：最高'),
+      run: page.said().includes('再生成 1 张'),
+    }).toEqual({ ...keeps, run: true })
+  },
+)
 
 it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so its run button keeps 再生成 1 张', async () => {
   const page = mount(

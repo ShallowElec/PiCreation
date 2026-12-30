@@ -62,7 +62,7 @@ function follow(canvas: HTMLElement, view: View, field: HTMLTextAreaElement, bod
     const box = media.getBoundingClientRect()
     const zoom = box.width / media.offsetWidth
     const viewport = canvas.getBoundingClientRect()
-    const panel = canvas.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
+    const panel = canvas.querySelector<HTMLElement>(':scope > .inspector')
     const room = clearOfPanel(
       { w: viewport.width, h: viewport.height },
       TOOLBAR_EDGE,

@@ -1100,7 +1100,13 @@ a.link {
   color: var(--sr-t2);
 }
 
-.menu-custom input.number {
+.size-fields {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.size-fields input.number {
   width: 64px;
   margin: 0;
 }

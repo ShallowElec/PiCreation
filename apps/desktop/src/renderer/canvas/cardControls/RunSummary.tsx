@@ -14,28 +14,14 @@ import { Meter } from '../../ui/meters'
 import { useEstimate } from '../hooks/useCheck'
 import { useDrawn } from '../prices'
 import { Estimate, ReadinessChip, runsFree, useServerRate, waiting, isDone, waitLabel, waitTip } from '../RecipeBar'
-import {
-  busy,
-  chooseModel,
-  choosePlace,
-  declinedOf,
-  lacksOf,
-  offTierOf,
-  openPlaceFix,
-  runAll,
-  runnableOf,
-  startsFrom,
-  stopOf,
-  type CardActions,
-} from './run'
-import { inputShortLabel, useLacking, useRunCheck } from './runCheck'
+import { busy, declinedOf, lacksOf, offTierOf, runAll, runnableOf, startsFrom, stopOf, type CardActions } from './run'
+import { useLacking, useRunCheck } from './runCheck'
 import { DeclinedMenu, TierMenu, useNeeding } from './RunMenus'
 import { cancelLabel, isStopping, isUnanswered, RESTART, RESTART_TIP } from './RunButtons'
 
 /**
  * The inspector's foot while the card of the one picture selected holds its run button: what a run would take and cost,
- * or what keeps it from running, so the inspector says it wherever the button is, and goes to fix it as the button
- * does (`openPlaceFix`), its menu opening here.
+ * which a narrow card's button has no room for. What keeps it from running, the button itself says and goes to fix.
  */
 export function RunSummary({
   store,
@@ -43,65 +29,20 @@ export function RunSummary({
   recipe,
   made,
   others,
-  needing,
 }: {
   store: Store
   id: string
   recipe: Recipe
   made: Provenance | undefined
   others: ModelPick[]
-  /** Whether its 缺 N 项 menu is open and how to open it, as a run of the description's Enter does. */
-  needing: readonly [boolean, (open: boolean) => void]
 }) {
-  const { blocked, needs, input, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
-  const backend = useStore(store, (s) => s.backend)
-  const free = runsFree(backend, [recipe.model, ...others.map((o) => o.model)])
-  const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
-  const warning = useRef<HTMLSpanElement>(null)
+  const { estimated } = useRunCheck(store, id, recipe, made, others)
+  const models = [recipe.model, ...others.map((o) => o.model)]
+  const free = useStore(store, (s) => runsFree(s.backend, models))
+  const rate = useServerRate(store, models)
   return (
     <span className="inspector-summary">
-      {blocked ? (
-        <span ref={warning}>
-          <button
-            className="card2d-warn"
-            data-tip={blocked.reason}
-            onClick={() =>
-              openPlaceFix(store, blocked, {
-                choose: () => choosePlace(store, id),
-                model: () => chooseModel(store, id),
-                lacking: () => needing[1](true),
-              })
-            }
-          >
-            {blocked.label}
-          </button>
-          {blocked.fix === 'swap' && (
-            <DeclinedMenu store={store} anchor={warning} shown={needing} rows={[{ model: recipe.model, ids: [id] }]} />
-          )}
-          {blocked.fix === 'tier' && <TierMenu store={store} anchor={warning} shown={needing} ids={[id]} />}
-          {startsFrom(backend, blocked) && <StartMenu store={store} anchor={warning} shown={needing} />}
-        </span>
-      ) : input ? (
-        <span className="card2d-warn" data-tip={input}>
-          {inputShortLabel(input)}
-        </span>
-      ) : (
-        refusal && (
-          <span className="card2d-warn" data-tip={refusal.tip}>
-            {refusal.label}
-          </span>
-        )
-      )}
       <Estimate estimate={estimated} free={free} rate={rate} />
-      {needs && (
-        <ReadinessChip
-          store={store}
-          state={needs}
-          shown={needing}
-          pictures={() => [id]}
-          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
-        />
-      )}
       <BudgetLeft store={store} />
     </span>
   )
@@ -131,7 +72,7 @@ export function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
 }
 
 /**
- * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is; while
+ * The run button of several pictures selected, or of a frame's, in the bar over them; while
  * any of them is queued or under way, what the set's run has done and the one button that cancels it all (`SetRun`).
  */
 export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; actions: Pick<CardActions, 'select' | 'askPrompt'> }) {

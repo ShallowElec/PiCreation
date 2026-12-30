@@ -1,6 +1,7 @@
 /**
  * The states of a picture in a row: 原图, the picture as made, then each edit step with what it made of the one before. On
- * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there.
+ * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there,
+ * and how far a run is, the picture's card says.
  * Under a card stands what was done: the words asked of that step, else its tool's name.
  * A card's ⋯ turns its step off, moves or removes it, and a drag moves it too, each one undo step. 全部更新 stands at the
  * end only while something is out of date, and keeps its place through a run.
@@ -261,7 +262,7 @@ function States({ store, id, p, page, open = page?.do.look }: Parameters<typeof 
           chosen={chosen === null}
           badge={
             making
-              ? { text: `${Math.round(run.progress * 100)}%` }
+              ? { text: page ? `${Math.round(run.progress * 100)}%` : '生成中' }
               : unmade
                 ? { text: '失败', tone: 'danger', tip: stateTip('失败', run.message) }
                 : changed
@@ -273,10 +274,11 @@ function States({ store, id, p, page, open = page?.do.look }: Parameters<typeof 
         {links.map((l, i) => {
           const { step } = l
           const c = kinds.get(step.kind)
+          const making = running === step.id
           const badge = stepBadge(
             l,
             checks.get(step.id),
-            running === step.id ? run : undefined,
+            making ? run : undefined,
             failed?.step === step.id ? failed : undefined,
             queued.has(step.id),
           )
@@ -287,10 +289,10 @@ function States({ store, id, p, page, open = page?.do.look }: Parameters<typeof 
               icon={c && stepIcon(c)}
               {...(c ? called(c.data.name, c, step, inputSize(links, checks, step.id)) : { name: stepName(kinds, step.kind) })}
               still={stillFor(l)}
-              preview={running === step.id ? preview : undefined}
+              preview={making ? preview : undefined}
               waits={!l.used}
               chosen={chosen === step.id}
-              badge={badge}
+              badge={badge && making && !page ? { ...badge, text: '生成中' } : badge}
               shift={cardShift(drag, i)}
               lifted={drag?.from === i && !drag.dropped}
               onOpen={open && (() => moved() || open(step.id))}
