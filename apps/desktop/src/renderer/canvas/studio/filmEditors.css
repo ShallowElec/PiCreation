@@ -122,7 +122,7 @@
     & button {
       position: absolute;
       translate: -50% 0;
-      border-radius: 50%;
+      border-radius: var(--sr-round);
       min-width: 26px;
       min-height: 26px;
       background: var(--ui-lift);
@@ -153,7 +153,7 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
       border: 1px solid var(--ui-hair);
-      border-radius: 8px;
+      border-radius: var(--sr-r6);
       padding: 5px;
       background: var(--ui-inset);
       color: var(--ui-dim);
@@ -169,7 +169,7 @@
         height: 78px;
         margin-bottom: 4px;
         background: var(--ui-ground);
-        border-radius: 4px;
+        border-radius: var(--sr-r4);
         & img,
         & video {
           width: 100%;

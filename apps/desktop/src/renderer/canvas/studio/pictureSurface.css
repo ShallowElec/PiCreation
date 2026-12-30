@@ -6,13 +6,13 @@
   box-sizing: border-box;
   height: var(--surface-height, clamp(240px, 46dvh, 520px));
   padding: 16px;
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   background: var(--ui-ground);
 
   & > span {
     position: absolute;
     padding: 5px 9px;
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     background: var(--ui-pane);
     color: var(--ui-dim);
   }
@@ -113,7 +113,7 @@
     padding: 2px;
     background: var(--ui-inset);
     border: 1px solid var(--ui-hair);
-    border-radius: 7px;
+    border-radius: var(--sr-r6);
     cursor: pointer;
   }
 
@@ -122,7 +122,7 @@
   }
 
   & input::-webkit-color-swatch {
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     border: 1px solid var(--ui-hair);
   }
 }

@@ -2,7 +2,7 @@
   position: relative;
   height: 72px;
   min-width: 0;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
   background: var(--ui-inset);
   color: var(--ui-dim);
@@ -61,7 +61,7 @@
   }
   & output {
     inset: auto 4px 4px auto;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     padding: 2px 6px;
     background: var(--ui-pane);
     color: var(--ui-ink);

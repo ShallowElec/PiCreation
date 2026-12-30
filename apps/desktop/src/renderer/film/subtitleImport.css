@@ -30,7 +30,7 @@
   min-height: 25px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   color: var(--sr-t2, #bbb4aa);
   background: transparent;
   font: inherit;
@@ -47,7 +47,7 @@
   min-height: 74px;
   padding: 6px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   color: inherit;
   background: var(--sr-s0, #110e0b);
   font: inherit;

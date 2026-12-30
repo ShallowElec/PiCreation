@@ -200,7 +200,7 @@
   gap: 8px;
   width: 100%;
   padding: 7px 6px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t1);
   text-align: left;
   font: inherit;
@@ -230,7 +230,7 @@
 .creation-plan textarea {
   padding: 8px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-field);
   color: var(--sr-t1);
   font: inherit;

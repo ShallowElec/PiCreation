@@ -11,7 +11,7 @@
     max-height: 32dvh;
     background: var(--ui-inset);
     border: 1px solid var(--ui-hair);
-    border-radius: 7px;
+    border-radius: var(--sr-r6);
     padding: 7px 9px;
     color: var(--ui-ink);
     line-height: 1.5;
@@ -30,7 +30,7 @@
     & i {
       width: 13px;
       height: 13px;
-      border-radius: 50%;
+      border-radius: var(--sr-round);
       box-shadow: inset 0 0 0 1px #ffffff30;
     }
 
@@ -65,7 +65,7 @@
   width: 10px;
   height: 10px;
   border: 2px solid white;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   box-shadow: 0 1px 4px #0009;
   cursor: grab;
 
@@ -85,7 +85,7 @@
     display: grid;
     justify-items: center;
     padding: 3px;
-    border-radius: 7px;
+    border-radius: var(--sr-r6);
     font-size: var(--sr-f12);
     color: var(--ui-dim);
     background: var(--ui-inset);
@@ -105,7 +105,7 @@
     width: 54px;
     height: 46px;
     object-fit: contain;
-    border-radius: 5px;
+    border-radius: var(--sr-r4);
   }
 
   & button:last-child {
@@ -116,7 +116,7 @@
     place-items: center;
     width: 21px;
     height: 21px;
-    border-radius: 50%;
+    border-radius: var(--sr-round);
     background: #141414c9;
     color: white;
   }

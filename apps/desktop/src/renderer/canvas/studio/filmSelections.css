@@ -14,7 +14,7 @@
     place-items: center;
     min-height: 64px;
     border: 1px solid var(--ui-hair);
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     overflow: hidden;
 
     & img {

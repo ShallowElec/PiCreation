@@ -23,7 +23,7 @@
 
 .at-work-corner > * {
   padding-right: 4px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
 }
 
@@ -200,7 +200,7 @@
   width: max-content;
   max-width: var(--agent-width);
   padding: 9px 14px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   color: var(--sr-t2);
@@ -266,7 +266,7 @@
   flex: none;
   width: 9px;
   height: 9px;
-  border-radius: 3px;
+  border-radius: 0;
   background: oklch(var(--agent));
 }
 
@@ -294,7 +294,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
 }
 
 /* One that did nothing for a while: a line of who, what last and when, as tall with 停止 as without. */

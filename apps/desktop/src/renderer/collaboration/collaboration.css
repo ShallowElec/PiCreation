@@ -15,7 +15,7 @@
   padding: 18px;
   background: var(--panel, #181411);
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
 }
 
 .collaboration-dialog.collaboration-workspace {
@@ -96,7 +96,7 @@
 .collaboration-views button {
   padding: 6px 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
   background: transparent;
 }
@@ -120,7 +120,7 @@
   height: min(46vh, 520px);
   margin: 14px 0;
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--field, #211d19);
 }
 
@@ -153,7 +153,7 @@
   color: inherit;
   background: var(--field, #211d19);
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   padding: 10px;
   font: inherit;
   line-height: 1.65;
@@ -213,7 +213,7 @@
   color: inherit;
   background: var(--field, #211d19);
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   padding: 8px;
   font: inherit;
   line-height: 1.55;
@@ -343,7 +343,7 @@
   color: inherit;
   background: var(--field, #211d19);
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   padding: 5px 7px;
   font: inherit;
 }

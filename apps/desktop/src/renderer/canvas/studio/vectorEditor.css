@@ -94,13 +94,13 @@
     width: 8px;
     height: 8px;
     border: 1.5px solid #202023;
-    border-radius: 2px;
+    border-radius: 0;
     background: #fff;
     box-shadow: 0 0 0 1px #fff9;
   }
 
   &[data-kind='control']::before {
-    border-radius: 50%;
+    border-radius: var(--sr-round);
   }
 
   &:hover::before,

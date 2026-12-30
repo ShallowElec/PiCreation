@@ -53,7 +53,7 @@
   width: min(480px, 92vw);
   padding: 0;
   border: 1px solid var(--ui-hair);
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   color: var(--ui-ink);
   background: var(--ui-pane);
   box-shadow: var(--sr-float);

@@ -108,7 +108,7 @@ details.studio-section > :not(summary) {
   min-height: 29px;
   max-width: 100%;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   border: 1px solid var(--ui-hair);
   background: var(--ui-inset);
   font: inherit;
@@ -167,7 +167,7 @@ details.studio-section > :not(summary) {
 .studio-change {
   padding: 7px;
   border: 1px solid var(--ui-hair);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 .studio-change .studio-check {
   cursor: pointer;
@@ -201,11 +201,12 @@ details.studio-section > :not(summary) {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--ui-inset);
   box-shadow: 0 0 0 4px var(--sr-s0);
 }
 .film-studio .studio-tabs button:not(.film-monitor *) {
+  border-radius: var(--sr-r4);
   border: 0;
   padding-inline: 2px;
   background: none;
@@ -239,7 +240,7 @@ details.studio-section > :not(summary) {
   border-top: 1px solid var(--ui-hair);
 }
 .studio-list > :has(input:checked) {
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--ui-lift);
 }
 .studio-list > .studio-row > .studio-check {
@@ -263,7 +264,7 @@ div.studio-note,
 .studio-prompt {
   padding: 9px;
   background: var(--ui-inset);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   scroll-margin-top: 44px;
 }
 .studio-prompt {
@@ -294,7 +295,7 @@ div.studio-note,
 }
 .studio-screen .film-monitor {
   height: clamp(100px, 21vh, 190px);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 .studio-media figure {
   text-align: center;

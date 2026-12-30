@@ -39,7 +39,7 @@
   color: inherit;
   background: var(--ui-inset);
   border: 1px solid var(--ui-hair);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   resize: vertical;
 }
 

@@ -67,7 +67,7 @@
   height: min(1080px, 94vh);
   padding: 0;
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   color: var(--sr-t1, #f2ede5);
   background: var(--sr-s0, #110e0b);
 }

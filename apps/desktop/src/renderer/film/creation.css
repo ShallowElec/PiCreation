@@ -75,7 +75,7 @@
   min-height: 28px;
   padding: 4px 8px;
   font: inherit;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   border: 1px solid var(--ui-hair);
   color: var(--ui-ink);
   background: var(--ui-inset);
@@ -103,11 +103,12 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--ui-inset);
   box-shadow: 0 0 0 4px var(--sr-s0);
 }
 .create-tabs button {
+  border-radius: var(--sr-r4);
   padding-inline: 2px;
   color: var(--ui-dim);
   border: 0;
@@ -143,7 +144,7 @@
 }
 .create-item:has(input:checked) {
   background: var(--ui-lift);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 .create-item button {
   min-height: 24px;
@@ -151,7 +152,7 @@
 }
 .create-note {
   padding: 9px 10px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--ui-inset);
   scroll-margin-top: 42px;
   gap: 5px;
@@ -172,7 +173,7 @@
 }
 .create-audition .film-monitor {
   height: clamp(100px, 20vh, 180px);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 .create-audition input {
   flex: 1;

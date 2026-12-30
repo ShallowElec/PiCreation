@@ -4,7 +4,7 @@
   inset: -4px;
   z-index: 1;
   border: 2px solid oklch(var(--agent));
-  border-radius: 17px;
+  border-radius: var(--sr-r16);
   pointer-events: none;
 }
 
@@ -27,7 +27,7 @@
   gap: calc(6px * var(--t));
   height: calc(20px * var(--t));
   padding: 0 calc(8px * var(--t));
-  border-radius: calc(6px * var(--t));
+  border-radius: calc(var(--sr-r6) * var(--t));
   background: oklch(var(--agent));
   color: var(--sr-star-ink);
   font-size: calc(var(--sr-f12) * var(--t));
@@ -46,7 +46,7 @@
   min-width: calc(16px * var(--t));
   padding: 0 calc(4px * var(--t));
   box-sizing: border-box;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0 0 0 / 0.2);
   font-size: calc(var(--sr-f12) * var(--t));
   font-variant-numeric: tabular-nums;

@@ -79,7 +79,7 @@
   list-style: none;
   white-space: pre-wrap;
   line-height: 1.65;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--ui-inset);
 }
 .review-words li,

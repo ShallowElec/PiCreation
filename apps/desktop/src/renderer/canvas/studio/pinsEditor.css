@@ -42,7 +42,7 @@
     margin: 0 16px;
     height: 6px;
     background: var(--ui-hair);
-    border-radius: 3px;
+    border-radius: var(--sr-round);
 
     & path {
       stroke: var(--pia-sun);

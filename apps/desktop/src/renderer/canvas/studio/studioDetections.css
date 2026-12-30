@@ -97,7 +97,7 @@
     left: 50%;
     translate: -50%;
     padding: 0 4px;
-    border-radius: 3px;
+    border-radius: var(--sr-r4);
     color: var(--sr-ink);
     background: var(--region);
     font-size: var(--sr-f12);
@@ -149,7 +149,7 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--ui-ink);
   font-size: var(--sr-f13);
 

@@ -85,7 +85,7 @@
   align-items: center;
   gap: 5px;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--ui-bg);
   color: var(--ui-fg);
   font-size: var(--sr-f12);
@@ -124,7 +124,7 @@ button.ui-chip[aria-pressed='true'] {
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--ui-fill);
 }
 
@@ -134,7 +134,7 @@ button.ui-chip[aria-pressed='true'] {
   box-sizing: border-box;
   min-width: 20px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--ui-fill);
   color: var(--sr-star-ink);
   font-size: var(--sr-f12);
@@ -176,14 +176,14 @@ button.ui-chip[aria-pressed='true'] {
 .ui-keys kbd {
   margin-right: 4px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: var(--sr-chip);
   color: var(--sr-t2);
   font: inherit;
 }
 
 .ui-card {
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.975 0.014 85 / 0.028);
 }
 
@@ -309,7 +309,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
 .ui-meter-track {
   display: flex;
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: oklch(0.975 0.014 85 / 0.08);
   overflow: hidden;
 }
@@ -332,7 +332,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   flex-shrink: 1;
   flex-basis: 0;
   min-width: 0;
-  border-radius: 3px;
+  border-radius: var(--sr-r4);
   background: oklch(0.975 0.014 85 / 0.08);
   overflow: hidden;
 }
@@ -389,7 +389,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   position: relative;
   width: 40px;
   height: 22px;
-  border-radius: 11px;
+  border-radius: var(--sr-round);
   background: var(--sr-s4);
   transition: background var(--sr-quick);
 }
@@ -404,7 +404,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   left: 3px;
   width: 16px;
   height: 16px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-t1);
   transition:
     transform var(--sr-quick) var(--sr-drift),
@@ -423,7 +423,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   flex: 1 1 16em;
   max-width: 24em;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t3);
   transition: background var(--sr-quick);
@@ -467,7 +467,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   align-items: center;
   gap: 8px;
   padding: 8px 16px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   color: var(--sr-t3);
   font-size: var(--sr-f14);
   transition:

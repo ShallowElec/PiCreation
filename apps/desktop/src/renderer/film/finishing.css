@@ -24,14 +24,14 @@
   gap: 2px;
   padding: 3px;
   background: var(--ui-inset);
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   box-shadow: 0 0 0 4px var(--sr-s0);
 }
 .film-finish :where(button, select) {
   min-width: 0;
   color: var(--ui-ink);
   font: inherit;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   border: 1px solid var(--ui-hair);
   background: var(--ui-pane);
   min-height: 28px;
@@ -45,6 +45,7 @@
   opacity: 0.5;
 }
 .finish-tabs button {
+  border-radius: var(--sr-r4);
   border: 0;
   padding-inline: 2px;
   color: var(--ui-dim);
@@ -127,7 +128,7 @@
 }
 .film-finish li[data-focused='true'] {
   background: var(--ui-lift);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   box-shadow: inset 2px 0 var(--pia-sun, #fff0be);
 }
 .film-finish li .finish-inline > button {
@@ -159,7 +160,7 @@
 .finish-response {
   display: grid;
   gap: 5px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   padding: 9px 10px;
   background: var(--ui-inset);
   scroll-margin-top: 42px;

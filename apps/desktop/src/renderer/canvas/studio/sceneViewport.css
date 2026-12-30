@@ -14,7 +14,7 @@
   container-type: size;
   background: var(--ui-ground);
   color: var(--ui-dim);
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   height: var(--surface-height, clamp(240px, 46dvh, 520px));
   min-width: 0;
   padding: 6px;

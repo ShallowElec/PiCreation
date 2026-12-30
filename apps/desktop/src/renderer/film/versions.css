@@ -41,7 +41,7 @@
   min-width: 0;
   box-sizing: border-box;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   padding: 4px 6px;
   color: var(--sr-t1, #f2ede5);
   background: var(--sr-s2, #211b17);
@@ -80,7 +80,7 @@
   min-height: 25px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   color: var(--sr-t2, #bbb4aa);
   background: transparent;
   font: inherit;
@@ -136,7 +136,7 @@
   padding: 6px;
   color: var(--ui-dim);
   background: var(--ui-lift);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 .film-versions-differences > li > button:first-child,
 .film-versions-review-main {
@@ -146,7 +146,7 @@
   gap: 5px;
   padding: 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   color: var(--sr-t2, #bbb4aa);
   background: transparent;
   text-align: left;
@@ -189,7 +189,7 @@
 }
 .film-versions-reviews li > div b {
   padding: 2px 5px;
-  border-radius: 3px;
+  border-radius: var(--sr-r4);
   color: var(--sr-star, #e6bd67);
   background: var(--ui-lift);
   font-size: var(--sr-f12);
@@ -252,7 +252,7 @@
   overflow: hidden;
   color: #f4f4f4;
   background: #181818d9;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--sr-f12);
@@ -271,7 +271,7 @@
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: #f4f4f4;
   background: #181818e6;
   font-size: var(--sr-f12);
@@ -283,7 +283,7 @@
 }
 .film-compare-audio button {
   padding: 5px 8px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   color: inherit;
 }
 .film-compare-audio button:enabled:hover,
@@ -321,7 +321,7 @@
   width: 14px;
   height: 32px;
   border: 1px solid currentColor;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: linear-gradient(90deg, #282828 5px, currentColor 5px 6px, #282828 6px 8px, currentColor 8px 9px, #282828 9px);
 }
 .film-compare-divider:is(:hover, :active, :focus-visible) {

@@ -16,7 +16,7 @@
     text-align: center;
     background: var(--ui-ground);
     color: var(--ui-dim);
-    border-radius: 9px;
+    border-radius: var(--sr-r10);
     box-sizing: border-box;
     width: 100%;
     min-height: 130px;
@@ -45,7 +45,7 @@
   & button {
     min-width: 0;
     padding: 4px;
-    border-radius: 7px;
+    border-radius: var(--sr-r6);
     background: var(--ui-inset);
     border: 1px solid transparent;
   }
@@ -74,7 +74,7 @@
     height: 74px;
     fill: none;
     background: var(--ui-inset);
-    border-radius: 7px;
+    border-radius: var(--sr-r6);
   }
   & input {
     flex: 1;
@@ -88,7 +88,7 @@
   & img {
     width: calc(50% - 3px);
     height: 80px;
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     object-fit: contain;
     background: var(--ui-ground);
   }
@@ -106,7 +106,7 @@
     margin: 4px 0;
     padding: 6px;
     background: var(--ui-inset);
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     font-size: var(--sr-f12);
   }
 }
@@ -141,7 +141,7 @@
 .cast-sound-window {
   position: relative;
   height: 7px;
-  border-radius: 5px;
+  border-radius: var(--sr-round);
   background: var(--ui-lift);
   overflow: hidden;
 

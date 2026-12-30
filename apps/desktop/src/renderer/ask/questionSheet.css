@@ -20,7 +20,7 @@
   display: grid;
   gap: 4px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s1);
 }
 
@@ -67,7 +67,7 @@
   gap: 4px 10px;
   align-items: start;
   padding: 10px 10px 10px 6px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
 }
 
@@ -81,7 +81,7 @@
   place-items: center;
   width: 24px;
   height: 38px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 
 .question-tick > span {
@@ -91,7 +91,7 @@
   width: 18px;
   height: 18px;
   border: 1.5px solid var(--sr-t3);
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
 }
 
 .question-tick[aria-checked='true'] > span {
@@ -110,7 +110,7 @@
   place-items: center;
   width: 60px;
   height: 38px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   color: var(--sr-t3);
   object-fit: cover;
@@ -173,7 +173,7 @@
   gap: 4px;
   margin-top: 2px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
 }
 
@@ -223,7 +223,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t3);
 }
 
@@ -241,7 +241,7 @@
   flex-wrap: wrap;
   gap: 8px 28px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s1);
 }
 
@@ -250,7 +250,7 @@
   width: 100%;
   padding: 8px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-field);
   color: var(--sr-t1);
   font-size: var(--sr-f13);

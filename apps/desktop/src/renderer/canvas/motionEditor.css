@@ -26,7 +26,7 @@
   & input[type='number'] {
     box-sizing: border-box;
     border: 1px solid var(--ui-hair);
-    border-radius: 7px;
+    border-radius: var(--sr-r6);
     padding: 7px 9px;
     background: var(--ui-inset);
     color: var(--ui-ink);
@@ -90,7 +90,7 @@
 .motion-marker {
   position: absolute;
   translate: -50% -50%;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   box-sizing: border-box;
   box-shadow: 0 1px 4px #000a;
 }
@@ -133,7 +133,7 @@
     content: '';
     position: absolute;
     inset: 8px;
-    border-radius: 50%;
+    border-radius: var(--sr-round);
     background: var(--ui-ink);
     box-shadow: 0 1px 4px #000a;
   }
@@ -167,7 +167,7 @@
   grid-template-columns: minmax(0, 1fr) 6em 32px;
   gap: 4px;
   color: var(--ui-dim);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   font-size: var(--sr-f12);
 
   &:has([aria-pressed='true']) {
@@ -181,7 +181,7 @@
     align-items: center;
     justify-content: center;
     min-height: 32px;
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     color: inherit;
 
     &:first-child {

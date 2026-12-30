@@ -28,7 +28,7 @@
   width: 100%;
   padding: 9px;
   text-align: left;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 .film-usage-summary:hover,
 .film-usage .film-tool:enabled:hover {
@@ -47,7 +47,7 @@
   height: 34px;
   color: var(--ui-dim);
   background: var(--ui-inset);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   font-size: var(--sr-f12);
 }
 .film-usage strong {
@@ -89,7 +89,7 @@
   height: 31px;
   padding-inline: 8px;
   border: 1px solid var(--ui-hair);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--ui-inset);
   color: var(--ui-ink);
   font: inherit;
