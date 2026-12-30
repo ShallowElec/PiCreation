@@ -2,7 +2,7 @@
 .edit-page {
   --page-left: 0px;
   --edit-surface: #191919;
-  --edit-line: inset 0 0 0 1px var(--ui-hair);
+  --edit-line: inset 0 0 0 1px var(--sr-hair);
   --edit-edge: var(--edit-line), 0 3px 10px #0003;
 
   position: absolute;
@@ -51,7 +51,7 @@
 
 .edit-page :is(.edit-back, .edit-view, .edit-marks, .edit-rail, .edit-zoom, .side-unfold, .mark-status) {
   background: #202020;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   box-shadow: var(--edit-edge);
 }
 
@@ -62,7 +62,7 @@
 }
 
 .edit-page :is(.edit-back, .side-unfold):hover {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
 }
 
 .edit-page .side-unfold {
@@ -75,7 +75,7 @@
 }
 
 .edit-page :is(.edit-back, .edit-view > button, .edit-rail button, .edit-marks > button, .states button, .edit-zoom button):focus-visible {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: 1px;
 }
 
@@ -139,7 +139,7 @@
   left: -2px;
   width: 1px;
   height: 15px;
-  background: var(--ui-hair);
+  background: var(--sr-hair);
   pointer-events: none;
 }
 
@@ -148,18 +148,18 @@
 .edit-rail button:enabled:not(.on):hover,
 .edit-zoom > button:enabled:hover {
   background: #ffffff0e;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .edit-view > button[aria-pressed='true'],
 .edit-marks > button.on {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  background: var(--sr-s4);
+  color: var(--sr-star);
   box-shadow: var(--edit-line);
 }
 
 :is(.edit-view, .edit-rail, .edit-marks, .edit-zoom) button:is(:disabled, [aria-disabled='true']) {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
   opacity: 1;
 }
 
@@ -178,7 +178,7 @@
   padding: 4px 10px;
   border-radius: 8px;
   background: #181818;
-  color: var(--pia-sun);
+  color: var(--sr-star);
   box-shadow: var(--edit-edge);
   font-size: 12px;
   pointer-events: none;
@@ -210,7 +210,7 @@
   width: 46px;
   height: 1px;
   margin: 3px auto 2px;
-  background: var(--ui-hair);
+  background: var(--sr-hair);
 }
 
 .edit-rail > div button {
@@ -235,13 +235,13 @@
 }
 
 .edit-rail button.on {
-  background: var(--pia-paper);
+  background: var(--sr-s4);
   box-shadow: var(--edit-line);
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-weight: 600;
 
   & > svg {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 
   &::before {
@@ -253,7 +253,7 @@
     width: 3px;
     height: 16px;
     border-radius: 3px;
-    background: var(--pia-sun);
+    background: var(--sr-star);
     pointer-events: none;
   }
 }
@@ -371,7 +371,7 @@
 
 .edit-size > input {
   width: 92px;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 
 .edit-size > span {
@@ -524,7 +524,7 @@
   width: max-content;
   max-width: calc(100% - var(--states-clearance) - 2 * var(--draft-extension));
   padding: 6px 8px 4px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   translate: -50%;
 
   &::before {
@@ -595,11 +595,11 @@
 }
 
 .edit-page .state-card[data-step] {
-  --step-wire: var(--ui-dim);
+  --step-wire: var(--sr-t2);
   counter-increment: edit-step;
 
   &.on:not(.off, .waits) {
-    --step-wire: var(--pia-sun);
+    --step-wire: var(--sr-star);
   }
 
   &::before,
@@ -631,14 +631,14 @@
 
   & .state-name::before {
     content: counter(edit-step, decimal-leading-zero);
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: 11px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
 
   &.on .state-name::before {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 }
 
@@ -658,7 +658,7 @@
   margin-bottom: 5px;
   overflow: hidden;
   border-radius: 6px;
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 
 .state-face > img {
@@ -681,12 +681,12 @@
 }
 
 .edit-page .state-open {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .edit-page .state-open:enabled:hover,
 .edit-page .state-card.on .state-open {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .edit-page .state-card:not(.on) .state-open:enabled:hover .state-face {
@@ -700,7 +700,7 @@
   }
 
   & .state-face {
-    outline: 2px solid var(--pia-sun);
+    outline: 2px solid var(--sr-star);
     outline-offset: 1px;
   }
 }
@@ -834,7 +834,7 @@
   }
 
   & > small {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: 12px;
   }
 }
@@ -846,7 +846,7 @@
   top: 23px;
   right: 100%;
   width: 8px;
-  border-top: 1px dashed var(--ui-dim);
+  border-top: 1px dashed var(--sr-t2);
   pointer-events: none;
 }
 
@@ -866,8 +866,8 @@
 }
 
 .edit-page .states-update {
-  background: var(--pia-paper);
-  color: var(--ui-ink);
+  background: var(--sr-s4);
+  color: var(--sr-t1);
 }
 
 .states-update:not([aria-disabled]):hover {
@@ -880,7 +880,7 @@
 }
 
 .edit-page .states-update[aria-disabled] {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .states-update > svg {

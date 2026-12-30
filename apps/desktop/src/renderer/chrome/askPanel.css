@@ -1,6 +1,6 @@
 /* 小派's line under its button in the header (AskPanel.tsx): over the page and its panels, which stay where they are. */
 .ask-panel {
-  --agent-selected: var(--pia-selection);
+  --agent-selected: var(--sr-s6);
   --ask-top: 54px;
   --agent-width: min(440px, calc(100vw - 28px));
   position: fixed;
@@ -120,6 +120,6 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
 
 .ask-panel :is(.agent-cut-scope, .agent-review, .agent-changes-link):disabled,
 .ask-panel .agent-line button:disabled svg {
-  color: var(--ui-quiet);
-  background: var(--ui-lift);
+  color: var(--sr-t3);
+  background: var(--sr-s3);
 }

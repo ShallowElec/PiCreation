@@ -2,7 +2,7 @@
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   background: #070707;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .proof-cinema {
   container-type: size;
@@ -27,7 +27,7 @@
   text-align: left;
   position: relative;
   isolation: isolate;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   & img,
   &::before {
     position: absolute;
@@ -73,7 +73,7 @@
 :is(.proof-wing small, .proof-name small, .proof-cue, .proof-cue small) {
   font-size: 12px;
   white-space: nowrap;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .proof-images {
   container-type: size;
@@ -148,7 +148,7 @@
     height: 100%;
   }
   &:focus-visible + .proof-seam svg {
-    outline: 3px solid var(--pia-sun);
+    outline: 3px solid var(--sr-star);
     outline-offset: 3px;
   }
   &:is(:hover, :active, :focus-visible) + .proof-seam svg {
@@ -197,15 +197,15 @@
   height: clamp(32px, 4dvh, 38px);
   padding-inline: clamp(7px, 1vw, 12px);
   border-radius: 6px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: 13px;
   &[aria-pressed='true'] {
-    color: var(--ui-ink);
-    background: linear-gradient(var(--pia-sun) 0 0) center bottom / 22px 2px no-repeat var(--pia-paper);
+    color: var(--sr-t1);
+    background: linear-gradient(var(--sr-star) 0 0) center bottom / 22px 2px no-repeat var(--sr-s4);
   }
   &:hover {
     background-color: #393939;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 }
 .proof-cue {
@@ -213,19 +213,19 @@
   box-sizing: border-box;
   padding: 4px clamp(12px, 2vw, 36px);
   gap: clamp(8px, 1.2vw, 18px);
-  background: var(--ui-pane);
-  border-block: 1px solid var(--ui-hair);
+  background: var(--sr-s2);
+  border-block: 1px solid var(--sr-hair);
   & button {
     flex: none;
     border: 1px solid #ffffff29;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
   & button svg {
     transform: rotate(90deg);
   }
 }
 .proof-text {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font:
     500 clamp(15px, 1.25vw, 21px) / 1.45 'Songti SC',
     'Noto Serif CJK SC',

@@ -1,9 +1,9 @@
 .studio-impact .impact-flow > li {
   padding: 8px;
-  border-inline-start: 2px solid var(--ui-hair);
+  border-inline-start: 2px solid var(--sr-hair);
 }
 .studio-impact .impact-flow > li:has(input:checked) {
-  border-inline-start-color: var(--pia-sun);
+  border-inline-start-color: var(--sr-star);
 }
 .studio-impact .impact-flow strong {
   flex: 1 1 140px;
@@ -16,7 +16,7 @@
 }
 .studio-impact .studio-check > span {
   min-width: 0;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .studio-impact .studio-check small {
   display: block;

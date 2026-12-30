@@ -10,7 +10,7 @@
   }
 
   & .layout-heading :is(strong, select) {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 
   & .layout-heading select {
@@ -25,15 +25,15 @@
   & .motion-subject,
   & input[type='number'] {
     box-sizing: border-box;
-    border: 1px solid var(--ui-hair);
+    border: 1px solid var(--sr-hair);
     border-radius: var(--sr-r6);
     padding: 7px 9px;
-    background: var(--ui-inset);
-    color: var(--ui-ink);
-    caret-color: var(--pia-sun);
+    background: var(--sr-s1);
+    color: var(--sr-t1);
+    caret-color: var(--sr-star);
 
     &:focus {
-      outline: 1px solid var(--pia-sun);
+      outline: 1px solid var(--sr-star);
       outline-offset: 0;
     }
 
@@ -69,7 +69,7 @@
     overflow: visible;
     pointer-events: none;
     fill: none;
-    stroke: var(--pia-sun);
+    stroke: var(--sr-star);
     stroke-width: 3px;
     stroke-linecap: round;
     stroke-linejoin: round;
@@ -83,7 +83,7 @@
   pointer-events: none;
   text-align: center;
   font-size: var(--sr-f12);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .motion-point,
@@ -100,9 +100,9 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  background: var(--ui-pane);
-  color: var(--pia-sun);
-  border: 2px solid var(--pia-sun);
+  background: var(--sr-s2);
+  color: var(--sr-star);
+  border: 2px solid var(--sr-star);
   font-size: var(--sr-f12);
   font-weight: 600;
   font-style: normal;
@@ -112,8 +112,8 @@
   &.active {
     z-index: 1;
     color: var(--sr-ink);
-    background: var(--pia-sun);
-    outline: 2px solid var(--ui-ground);
+    background: var(--sr-star);
+    outline: 2px solid var(--sr-s1);
   }
 
   &:active {
@@ -125,7 +125,7 @@
   z-index: 2;
   width: 31px;
   height: 31px;
-  border: 3px solid var(--ui-ink);
+  border: 3px solid var(--sr-t1);
   outline: 1px solid #0008;
   pointer-events: none;
 
@@ -134,7 +134,7 @@
     position: absolute;
     inset: 8px;
     border-radius: var(--sr-round);
-    background: var(--ui-ink);
+    background: var(--sr-t1);
     box-shadow: 0 1px 4px #000a;
   }
 }
@@ -151,7 +151,7 @@
 
   & button {
     padding-inline: 8px;
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 
   & span {
@@ -166,13 +166,13 @@
   width: 100%;
   grid-template-columns: minmax(0, 1fr) 6em 32px;
   gap: 4px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   border-radius: var(--sr-r6);
   font-size: var(--sr-f12);
 
   &:has([aria-pressed='true']) {
-    background: var(--pia-paper);
-    color: var(--pia-sun);
+    background: var(--sr-s4);
+    color: var(--sr-star);
   }
 
   & button {
@@ -190,7 +190,7 @@
     }
 
     &:hover {
-      background: var(--ui-lift);
+      background: var(--sr-s3);
     }
 
     &:last-child:hover {
@@ -199,7 +199,7 @@
   }
 
   & b {
-    color: var(--pia-sun);
+    color: var(--sr-star);
     min-width: 1.5em;
   }
 
@@ -219,7 +219,7 @@
   line-height: 1.65;
   overflow-wrap: anywhere;
   user-select: text;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 @media (pointer: coarse) {

@@ -14,12 +14,12 @@
   visibility: hidden;
 }
 .film-workspace :where(button, input, select, textarea):focus-visible {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: 2px;
 }
 .film-workspace :is(input, textarea)::selection {
-  color: var(--ui-ink);
-  background: var(--pia-selection);
+  color: var(--sr-t1);
+  background: var(--sr-s6);
 }
 .film-workspace button:disabled {
   opacity: 0.47;
@@ -53,7 +53,7 @@
   grid-column: 1 / -1;
   width: 100%;
   margin: 0;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 .film-monitor-wrap {
   position: relative;
@@ -85,8 +85,8 @@
   justify-content: safe center;
   overflow-x: auto;
   scrollbar-width: none;
-  background: var(--ui-pane);
-  box-shadow: inset 0 -1px var(--ui-hair);
+  background: var(--sr-s2);
+  box-shadow: inset 0 -1px var(--sr-hair);
 }
 .film-commandbar > * {
   flex: none;
@@ -98,7 +98,7 @@
   position: relative;
 
   &[aria-expanded='false']:not(:hover, :focus-visible) {
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
   &::after {
     content: '';
@@ -106,13 +106,12 @@
     right: -4px;
     width: 1px;
     height: 16px;
-    background: var(--ui-hair);
+    background: var(--sr-hair);
     pointer-events: none;
   }
 }
 .film-commandbar > .panel-button[aria-expanded='true'] {
-  --sr-s4: var(--pia-paper);
-  --sr-t1: var(--pia-sun);
+  --sr-t1: var(--sr-star);
 }
 .film-settings select {
   padding: 3px 8px;
@@ -126,19 +125,19 @@
   max-width: 170px;
   height: 31px;
   padding: 3px 6px 3px 10px;
-  border: 1px solid var(--ui-hair);
+  border: 1px solid var(--sr-hair);
   border-radius: 7px;
-  background: var(--ui-inset);
-  color: var(--ui-dim);
+  background: var(--sr-s1);
+  color: var(--sr-t2);
   cursor: pointer;
 }
 .film-commandbar select:first-child {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
   font-weight: 600;
 }
 .film-commandbar select:hover {
-  border-color: var(--ui-quiet);
+  border-color: var(--sr-t3);
 }
 .film-commandbar option,
 .film-settings option {
@@ -150,8 +149,8 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 5px;
-  background: var(--ui-ground);
-  border-top: 1px solid var(--ui-hair);
+  background: var(--sr-s1);
+  border-top: 1px solid var(--sr-hair);
 }
 .film-transport > div:first-of-type {
   gap: clamp(4px, 1.5cqi, 12px);
@@ -165,11 +164,11 @@
   padding: 2px 0;
   line-height: 14px;
   font-size: 11px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   text-align: left;
 }
 .film-readout button:hover {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .film-clock {
   display: flex;
@@ -179,11 +178,11 @@
     600 16px/18px ui-monospace,
     monospace;
   font-variant-numeric: tabular-nums;
-  color: var(--pia-sun);
+  color: var(--sr-star);
   white-space: nowrap;
 }
 .film-clock small {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: 12px;
   font-weight: 400;
 }
@@ -199,8 +198,8 @@
     monospace;
 }
 .film-edit-tools .film-tool[aria-pressed='true'] {
-  color: var(--pia-sun);
-  background: var(--ui-lift);
+  color: var(--sr-star);
+  background: var(--sr-s3);
 }
 .film-edit-tools .film-box-toggle {
   margin-right: 5px;
@@ -210,20 +209,20 @@
 .film-edit-tools select {
   margin-inline: 4px;
   padding: 4px;
-  border-color: var(--ui-hair);
+  border-color: var(--sr-hair);
   border-radius: 5px;
-  background: var(--ui-lift);
-  color: var(--ui-dim);
+  background: var(--sr-s3);
+  color: var(--sr-t2);
   font-size: 12px;
 }
 .film-edit-tools select:hover {
-  border-color: var(--ui-quiet);
-  color: var(--ui-ink);
+  border-color: var(--sr-t3);
+  color: var(--sr-t1);
 }
 .film-selection-count {
   padding-inline: 8px;
-  border-left: 1px solid var(--ui-hair);
-  color: var(--ui-dim);
+  border-left: 1px solid var(--sr-hair);
+  color: var(--sr-t2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -233,13 +232,13 @@
 .film-transport .play {
   width: clamp(34px, 6cqi, 46px);
   border-radius: 8px;
-  background: var(--pia-paper);
-  color: var(--ui-ink);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
 .film-transport .play:enabled:hover {
-  background: var(--pia-selection);
-  color: var(--pia-sun);
+  background: var(--sr-s6);
+  color: var(--sr-star);
 }
 .film-transport .play svg {
   width: 20px;
@@ -250,22 +249,22 @@
   min-width: 76px;
   height: 31px;
   padding: 0 15px;
-  color: var(--pia-sun-ink);
-  background: var(--pia-sun);
+  color: var(--sr-star-ink);
+  background: var(--sr-star);
   border-radius: 7px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .film-export-button:enabled:hover {
-  background: var(--pia-sun-hover);
+  background: var(--sr-star-hover);
 }
 .film-export-button:enabled:active {
-  background: var(--pia-sun-pressed);
+  background: var(--sr-star-pressed);
 }
 .film-workspace .film-export-button:disabled {
-  background: var(--pia-paper);
-  color: var(--ui-quiet);
+  background: var(--sr-s4);
+  color: var(--sr-t3);
   opacity: 1;
 }
 .film-export-button svg {
@@ -322,7 +321,7 @@
 }
 .film-size:hover,
 .film-size:focus-visible {
-  background: linear-gradient(var(--pia-edge), var(--pia-edge)) center / 100% 2px no-repeat var(--sr-s1);
+  background: linear-gradient(var(--sr-star), var(--sr-star)) center / 100% 2px no-repeat var(--sr-s1);
 }
 .film-lower {
   flex: none;

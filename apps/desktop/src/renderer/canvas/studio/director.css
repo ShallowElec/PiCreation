@@ -5,7 +5,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 
   & > section,
   & .direction-shot,
@@ -22,7 +22,7 @@
   & small {
     font-size: var(--sr-f12);
     line-height: 1.5;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     overflow-wrap: anywhere;
   }
 
@@ -31,7 +31,7 @@
   }
 
   & :is(input, textarea)::placeholder {
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
 
   & :is(input, textarea)[aria-invalid='true'] {
@@ -71,14 +71,14 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 }
 
 .direction-board {
   padding: 11px 12px;
   border-radius: var(--sr-r10);
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 
   & .direction-title {
     max-width: 15em;
@@ -102,20 +102,20 @@
 
   & button {
     flex: 0 0 clamp(120px, 17cqw, 168px);
-    background: var(--ui-inset);
-    color: var(--ui-dim);
+    background: var(--sr-s1);
+    color: var(--sr-t2);
     border-radius: var(--sr-r10);
     overflow: hidden;
   }
 
   & button:is(:hover, :focus-visible) {
-    box-shadow: 0 0 0 1px var(--ui-dim);
+    box-shadow: 0 0 0 1px var(--sr-t2);
   }
 
   & button[aria-pressed='true'] {
-    background: var(--pia-paper);
-    color: var(--pia-sun);
-    box-shadow: 0 0 0 2px var(--pia-edge);
+    background: var(--sr-s4);
+    color: var(--sr-star);
+    box-shadow: 0 0 0 2px var(--sr-star);
   }
 
   & button > span {
@@ -132,7 +132,7 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: contain;
-  background: var(--ui-ground);
+  background: var(--sr-s1);
 }
 
 .direction-ruler {
@@ -141,16 +141,16 @@
   overflow: hidden;
   height: 7px;
   border-radius: var(--sr-round);
-  background: var(--ui-hair);
+  background: var(--sr-hair);
 
   & span {
     height: 100%;
-    background: var(--pia-sun);
-    box-shadow: inset -1px 0 var(--ui-pane);
+    background: var(--sr-star);
+    box-shadow: inset -1px 0 var(--sr-s2);
   }
 
   & span:nth-child(even) {
-    background: var(--ui-video);
+    background: var(--sr-video);
   }
 }
 
@@ -166,7 +166,7 @@
   display: grid;
   gap: 4px;
   font-size: var(--sr-f12);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .direction-assets {

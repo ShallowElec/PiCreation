@@ -19,10 +19,10 @@
 }
 
 .layout-assistant .ui-chip {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 .layout-assistant .ui-chip:is(:hover, :focus-visible) {
-  box-shadow: inset 0 0 0 1px var(--pia-edge);
+  box-shadow: inset 0 0 0 1px var(--sr-star);
 }

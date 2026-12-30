@@ -1,24 +1,24 @@
 /*
- * The canvas of node cards and what stands around it. Its greys keep starry's warm graphite and spend colour only on
+ * The canvas of node cards and what stands around it. Its greys are starry's and it spends colour only on
  * work, roles and state; the accent is starry's `--sr-star`, the text starry's `--sr-t1`…`--sr-t4`. Loaded after
  * shell.css, so a rule here wins over one there as specific.
  */
 :root {
-  --sr-canvas: #110e0b;
+  --sr-canvas: var(--sr-s1);
   /* Grid dots; drawn by canvas/Ground.tsx, which reads the colour from here. */
-  --sr-dot: #454342;
+  --sr-dot: var(--sr-s5);
   /* The rail, the top and bottom clusters, the inspector and the selection toolbar. */
-  --sr-chrome: #14110e;
-  --sr-card: #181411;
+  --sr-chrome: var(--sr-s2);
+  --sr-card: var(--sr-s2);
   /* Menus, the add panel, the port popover and tooltips. */
-  --sr-pop: #1e1b18;
-  --sr-chip: #24211e;
+  --sr-pop: var(--sr-s2);
+  --sr-chip: var(--sr-s3);
   /* Text fields, sliders' tracks, port fill and the cards' 1 px border. */
-  --sr-field: #2f2c29;
-  --sr-line-hi: #3b3936;
-  --sr-mute: #514f4d;
+  --sr-field: var(--sr-s4);
+  --sr-line-hi: var(--sr-s5);
+  --sr-mute: var(--sr-s6);
   /* Text on what is filled with the star light or a role's line colour, as a connected port's glyph. */
-  --sr-ink: #14110e;
+  --sr-ink: var(--sr-star-ink);
 
   /*
    * A line's lightness and chroma, lit (on its wire, port and label) and at rest. The hue is the element's `--hue`: a
@@ -30,8 +30,8 @@
   --sr-port-rest: 0.52 0.045;
 
   /* What a port carries where it has no role, as a plugin's typed ports do. A mask is an image's colour, dashed. */
-  --sr-type-image: #c5c0b9;
-  --sr-type-image-rest: #3b3936;
+  --sr-type-image: var(--sr-t2);
+  --sr-type-image-rest: var(--sr-s5);
   --sr-type-video: oklch(var(--sr-line-lit) 205);
   --sr-type-video-rest: oklch(var(--sr-line-rest) 205);
   --sr-type-text: oklch(var(--sr-line-lit) 125);
@@ -45,12 +45,12 @@ body,
 }
 
 .canvas {
-  --canvas-edge: color-mix(in srgb, var(--ui-ink) 16%, transparent);
+  --canvas-edge: color-mix(in srgb, var(--sr-t1) 16%, transparent);
 }
 
 /* The user's own backdrop stays untouched. Ground draws the dots at the camera's scale. */
 .backdrop-solid ~ .stage:not(.contrast-backdrop) .canvas {
-  background: color-mix(in srgb, var(--ui-ground) 80%, transparent);
+  background: color-mix(in srgb, var(--sr-s1) 80%, transparent);
 }
 
 .backdrop-solid ~ .stage:not(.contrast-backdrop) .canvas > .ground {
@@ -58,7 +58,7 @@ body,
 }
 
 :is(.canvas, .rail) :focus-visible {
-  outline-color: var(--pia-sun);
+  outline-color: var(--sr-star);
 }
 
 /* Behind the world, one window's size: it follows the camera by drawing, not by moving. */
@@ -103,19 +103,18 @@ body,
 }
 
 .node.card2d.selected {
-  --port-ink: var(--pia-sun);
+  --port-ink: var(--sr-star);
   z-index: 1;
 }
 
 /* Only the full tier has editable controls; the smaller tiers keep their scale and spacing. */
 .node.card2d[data-tier='full'] {
-  --sr-card: var(--ui-pane);
-  --sr-chip: #2b2b28;
-  --sr-field: #383834;
+  --sr-chip: var(--sr-s4);
+  --sr-field: var(--sr-s5);
 
   & .card2d-title {
     gap: 7px;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 
   & .card2d-title > svg {
@@ -143,11 +142,11 @@ body,
   }
 
   & .card2d-media + .card2d-body:not([data-prompt='beside'], [data-prompt='docked']) {
-    box-shadow: inset 0 1px var(--ui-hair);
+    box-shadow: inset 0 1px var(--sr-hair);
   }
 
   & .card2d-prompt:not(.none) {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 
   & .card2d-controls :is(.chip, .card2d-icon, .card2d-go, .card2d-count-step) {
@@ -259,7 +258,7 @@ body,
 }
 
 .card2d.selected .card2d-name {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 /* A person-chosen photo or colour can be pale behind the transparent canvas; keep names legible without moving them. */
@@ -293,8 +292,8 @@ body,
 }
 
 .card2d-tag.recommended {
-  background: var(--pia-sun);
-  color: var(--pia-sun-ink);
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
   font-weight: 600;
   text-shadow: none;
 }
@@ -367,7 +366,7 @@ body,
 }
 
 .card2d.selected .card2d-box {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: 2px;
 }
 
@@ -412,29 +411,29 @@ body,
   }
 
   &.selected {
-    --sr-chip: var(--pia-paper);
+    --sr-chip: var(--sr-s4);
 
     & .card2d-peek {
       opacity: 0.35;
     }
 
     & .card2d-over .card2d-strip {
-      background: var(--ui-pane);
+      background: var(--sr-s2);
       box-shadow: inset 0 0 0 1px var(--canvas-edge);
     }
 
     & .card2d-all,
     & .card2d-shared .chip:not(.warn, .unavailable) {
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       font-variant-numeric: tabular-nums;
     }
 
     & .card2d-body:is([data-prompt='beside'], [data-prompt='docked']) {
-      background: var(--ui-lift);
+      background: var(--sr-s3);
     }
 
     & .prompt-field.one-line {
-      background: var(--ui-ground);
+      background: var(--sr-s1);
     }
   }
 }
@@ -482,7 +481,7 @@ body,
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 2px var(--pia-sun);
+  box-shadow: inset 0 0 0 2px var(--sr-star);
 }
 
 /* The pointer lights up a result only where a click shows it: on a page that may only view, a click ends the overview. */
@@ -729,15 +728,15 @@ body,
   outline: none;
   resize: none;
   color: var(--sr-t1);
-  caret-color: var(--pia-sun);
+  caret-color: var(--sr-star);
   font: inherit;
   font-size: 14px;
   line-height: 20px;
 }
 
 .card2d-field::selection {
-  background: var(--pia-selection);
-  color: var(--ui-ink);
+  background: var(--sr-s6);
+  color: var(--sr-t1);
 }
 
 .card2d-field::placeholder {
@@ -762,20 +761,20 @@ body,
   border: none;
   border-radius: 7px;
   outline: none;
-  background: var(--ui-inset);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
-  color: var(--ui-ink);
-  caret-color: var(--pia-sun);
+  background: var(--sr-s1);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
+  color: var(--sr-t1);
+  caret-color: var(--sr-star);
   font: inherit;
   font-size: 14px;
   line-height: 22px;
 
   &::placeholder {
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
 
   &:focus {
-    box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+    box-shadow: inset 0 0 0 1.5px var(--sr-star);
   }
 
   &:disabled {
@@ -789,7 +788,7 @@ body,
   }
 
   & .field:has(> textarea, > .step-words) > .label {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
     font-size: 13px;
     line-height: 19px;
     font-weight: 500;
@@ -798,12 +797,12 @@ body,
   & .prompt-restore {
     margin: 4px 0 0 -4px;
     gap: 5px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: 12px;
   }
 
   & .prompt-restore:is(:hover, :focus-visible) {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 }
 
@@ -843,16 +842,16 @@ body,
   & .prompt-field.one-line {
     position: relative;
     padding: var(--card-spacing, 4px) 8px;
-    background: var(--ui-inset);
+    background: var(--sr-s1);
     border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--ui-hair);
+    box-shadow: inset 0 0 0 1px var(--sr-hair);
 
     &:has(.prompt-restore) {
       padding-inline-end: 34px;
     }
 
     &:focus-within {
-      box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+      box-shadow: inset 0 0 0 1.5px var(--sr-star);
     }
   }
 
@@ -872,21 +871,21 @@ body,
     overscroll-behavior: contain;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
     font-size: 14.5px;
     line-height: 19px;
 
     &::placeholder {
-      color: var(--ui-quiet);
+      color: var(--sr-t3);
     }
   }
 
   & :is(.card2d-snippet-add, .prompt-restore) {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
 
     &:is(:hover, :focus-visible) {
-      color: var(--ui-ink);
-      background: var(--ui-lift);
+      color: var(--sr-t1);
+      background: var(--sr-s3);
     }
   }
 
@@ -901,11 +900,11 @@ body,
     min-height: calc(4lh + var(--prompt-pad));
     max-height: calc(5lh + var(--prompt-pad));
     border-radius: 8px;
-    background: var(--ui-inset);
-    box-shadow: inset 0 0 0 1px var(--ui-hair);
+    background: var(--sr-s1);
+    box-shadow: inset 0 0 0 1px var(--sr-hair);
 
     &:focus {
-      box-shadow: inset 0 0 0 1.5px var(--pia-sun);
+      box-shadow: inset 0 0 0 1.5px var(--sr-star);
     }
   }
 
@@ -916,7 +915,7 @@ body,
   }
 
   &:is([data-prompt='beside'], [data-prompt='docked']) {
-    background: var(--ui-pane);
+    background: var(--sr-s2);
     border-radius: 10px;
     box-shadow:
       inset 0 0 0 1px #ffffff24,
@@ -1264,12 +1263,12 @@ body,
 
 /* A blocked run can still open a remedy; a viewer's unavailable button cannot. */
 :is(.node.card2d.selected, .inspector-foot) .card2d-go.blocked {
-  background: var(--pia-paper);
-  color: var(--ui-dim);
+  background: var(--sr-s4);
+  color: var(--sr-t2);
 
   & .card2d-run:enabled:not([aria-disabled='true']):hover {
-    background: var(--pia-selection);
-    color: var(--ui-ink);
+    background: var(--sr-s6);
+    color: var(--sr-t1);
   }
 }
 
@@ -1427,7 +1426,7 @@ body,
 }
 
 .card2d-strip .current {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: 1px;
 }
 
@@ -2299,7 +2298,7 @@ body,
 
 .card2d-out.fed {
   &:not(:hover) {
-    background: radial-gradient(circle, var(--ui-ground) 3px, var(--port-ink) 3.5px 5px, transparent 5.5px);
+    background: radial-gradient(circle, var(--sr-s1) 3px, var(--port-ink) 3.5px 5px, transparent 5.5px);
 
     & > svg {
       display: none;
@@ -2607,7 +2606,7 @@ body,
     height: 22px;
     padding: 0 17px 0 6px;
     border-radius: 5px;
-    background: var(--ui-lift);
+    background: var(--sr-s3);
     color: var(--port-ink);
     font-size: 13px;
     line-height: 22px;
@@ -2993,7 +2992,7 @@ body:has(.canvas .nav-hint) .toasts.top {
 }
 
 :is(.rail.cluster, .zoom-cluster, .toolbar2d .bar) {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   border-color: var(--canvas-edge, #ffffff20);
   border-radius: 10px;
   box-shadow: 0 4px 14px #0006;
@@ -3010,8 +3009,8 @@ body:has(.canvas .nav-hint) .toasts.top {
   }
 
   & > button:enabled:hover {
-    background: var(--pia-selection);
-    color: var(--ui-ink);
+    background: var(--sr-s6);
+    color: var(--sr-t1);
   }
 }
 
@@ -3046,8 +3045,8 @@ body:has(.canvas .nav-hint) .toasts.top {
 }
 
 .rail > .icon-button[aria-pressed='true'] {
-  background: linear-gradient(var(--pia-sun) 0 0) left center / 2px 14px no-repeat var(--pia-paper);
-  color: var(--ui-ink);
+  background: linear-gradient(var(--sr-star) 0 0) left center / 2px 14px no-repeat var(--sr-s4);
+  color: var(--sr-t1);
   border-radius: 7px;
 }
 
@@ -3057,8 +3056,8 @@ body:has(.canvas .nav-hint) .toasts.top {
 }
 
 .rail > .icon-button.on[aria-expanded='true'] {
-  color: var(--pia-sun);
-  background: var(--pia-paper);
+  color: var(--sr-star);
+  background: var(--sr-s4);
 }
 
 .rail hr {
@@ -3155,15 +3154,15 @@ body:has(.canvas .nav-hint) .toasts.top {
   min-height: 28px;
   padding: 0 4px;
   border-radius: 6px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .zoom-cluster > :is(.icon-button[aria-pressed='true'], .zoom-percent[aria-expanded='true']) {
-  background: var(--pia-paper);
-  color: var(--pia-sun);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 .zoom-cluster > .flyout {
@@ -3277,7 +3276,7 @@ body:has(.deliver-card, .add-panel) .starters {
 .start-ask:has(textarea.start-words) {
   gap: 12px;
   padding: 12px;
-  background: var(--ui-pane);
+  background: var(--sr-s2);
 }
 
 .starters textarea.start-words {
@@ -3867,7 +3866,7 @@ p.start-words {
   width: auto;
   padding-inline: 8px;
   font-weight: 500;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .toolbar2d .icon-button.named + .icon-button:not(.named) {
@@ -3905,8 +3904,8 @@ p.start-words {
  * in from the edge when something is selected; the minimap and the zoom pill step left of it while it shows.
  */
 .inspector {
-  --sr-chip: var(--ui-lift);
-  --sr-field: #373733;
+  --sr-chip: var(--sr-s3);
+  --sr-field: var(--sr-s5);
   position: absolute;
   top: 60px;
   right: 16px;
@@ -3918,9 +3917,9 @@ p.start-words {
   max-height: calc(100% - 76px);
   border: 1px solid var(--canvas-edge);
   border-radius: 14px;
-  background: var(--ui-pane);
+  background: var(--sr-s2);
   box-shadow: 0 8px 28px #0006;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   user-select: text;
@@ -3966,14 +3965,14 @@ p.start-words {
   gap: 8px;
   padding: 9px 12px 9px 16px;
   color: var(--sr-t1);
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   border-radius: 13px 13px 0 0;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
 }
 
 .inspector-head > svg {
   flex: none;
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .inspector-head .card2d-icon {
@@ -3981,7 +3980,7 @@ p.start-words {
 }
 
 .inspector-head .card2d-icon:not(:hover) {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   background: transparent;
 }
 
@@ -3993,7 +3992,7 @@ p.start-words {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: 16px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -4042,7 +4041,7 @@ p.start-words {
 
 .inspector-body > .inspector-section:not(:last-child) {
   padding-bottom: var(--section-space);
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
 }
 
 .inspector-section-name {
@@ -4051,7 +4050,7 @@ p.start-words {
   gap: 6px;
   width: 100%;
   padding: 2px 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
@@ -4059,13 +4058,13 @@ p.start-words {
 }
 
 .inspector-section-name > svg {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
   width: 14px;
   height: 14px;
 }
 
 .inspector-section-name[aria-expanded='true'] {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: 15px;
 }
 
@@ -4076,7 +4075,7 @@ p.start-words {
 
 .inspector-section:focus-within > .inspector-section-name,
 .inspector-section-name:is(:hover, :focus-visible) {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .inspector-section-name[aria-expanded='false'] > svg {
@@ -4103,7 +4102,7 @@ p.start-words {
 
 .inspector .ui-stat-label,
 .inspector-fields .field > .label {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: 12px;
 }
 
@@ -4129,12 +4128,12 @@ p.start-words {
 
   & .chip-chevron {
     margin-inline-start: auto;
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
 
   & .chip:not(.warn, .unavailable, :hover, [aria-expanded='true']) {
-    color: var(--ui-ink);
-    background: var(--ui-lift);
+    color: var(--sr-t1);
+    background: var(--sr-s3);
   }
 
   & .need-ways {
@@ -4180,7 +4179,7 @@ p.start-words {
   gap: 10px;
 
   & textarea.card2d-field {
-    background: var(--ui-ground);
+    background: var(--sr-s1);
     line-height: 1.6;
 
     &:not(:focus) {
@@ -4189,20 +4188,20 @@ p.start-words {
   }
 
   & > .field > textarea.card2d-field:not(:focus) {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 
   & > .field > .chip-wrap > .chip:not(.warn, .unavailable) {
-    background: var(--pia-paper);
-    color: var(--ui-ink);
+    background: var(--sr-s4);
+    color: var(--sr-t1);
 
     &:enabled:is(:hover, [aria-expanded='true']) {
-      background: var(--pia-selection);
+      background: var(--sr-s6);
     }
   }
 
   & .need-ways .link {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -4222,7 +4221,7 @@ p.start-words {
 }
 
 .inspector-empty span {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .inspector-foot {
@@ -4232,8 +4231,8 @@ p.start-words {
   justify-content: flex-end;
   gap: 8px;
   padding: 8px 16px;
-  border-top: 1px solid var(--ui-hair);
-  background: var(--ui-lift);
+  border-top: 1px solid var(--sr-hair);
+  background: var(--sr-s3);
   border-radius: 0 0 13px 13px;
 }
 
@@ -4307,11 +4306,11 @@ p.start-words {
 }
 
 .inspector :is(.inspector-stats, .inspector-recipe) .ui-stat-label {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .inspector .ui-stat-value {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .inspector-stats {
@@ -4336,13 +4335,13 @@ p.start-words {
     font-size: 13px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 }
 
 .inspector-stats + .quiet {
   margin: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-size: 12px;
 }
 
@@ -4366,11 +4365,11 @@ p.start-words {
 
 .inspector .card2d-strip .card2d-all {
   flex: none;
-  background: var(--pia-paper);
-  color: var(--ui-ink);
+  background: var(--sr-s4);
+  color: var(--sr-t1);
 
   &:hover {
-    background: var(--pia-selection);
+    background: var(--sr-s6);
   }
 }
 
@@ -4416,7 +4415,7 @@ p.start-words {
     background: none;
     /* Even in a read-only project the images must be comparable at full brightness. */
     opacity: 1;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: 12px;
     line-height: 17px;
     font-variant-numeric: tabular-nums;
@@ -4429,7 +4428,7 @@ p.start-words {
   }
 
   & [data-result]:is(.current, .peeking)::before {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
     font-weight: 600;
   }
 
@@ -4445,7 +4444,7 @@ p.start-words {
     max-height: clamp(70px, 10vh, 100px);
     object-fit: contain;
     border-radius: 0;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
   }
 
   & [data-result].current:not(:focus-visible) {
@@ -4453,7 +4452,7 @@ p.start-words {
   }
 
   & [data-result].current > img {
-    outline: 2px solid var(--pia-sun);
+    outline: 2px solid var(--sr-star);
     outline-offset: 1px;
   }
 
@@ -4464,7 +4463,7 @@ p.start-words {
 
   & [data-result]::after {
     grid-area: 2 / 2;
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
 
   @media (hover: hover) {
@@ -4475,7 +4474,7 @@ p.start-words {
 
   & [data-result].current::after {
     content: '当前';
-    color: var(--pia-sun);
+    color: var(--sr-star);
     font-weight: 600;
   }
 
@@ -4506,7 +4505,7 @@ p.start-words {
   padding: 13px;
   border: 1px solid var(--canvas-edge);
   border-radius: 14px;
-  background: var(--ui-pane);
+  background: var(--sr-s2);
   box-shadow: 0 10px 32px #000a;
   pointer-events: none;
   user-select: none;
@@ -4528,11 +4527,11 @@ p.start-words {
   }
 
   & figure:first-child figcaption {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 
   & figcaption span {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: 12px;
     font-weight: 400;
   }
@@ -4542,7 +4541,7 @@ p.start-words {
     width: 100%;
     max-height: min(35vh, 360px);
     object-fit: contain;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
   }
 
   @media (width < 900px) {
@@ -4605,17 +4604,17 @@ p.start-words {
 
 .inspector .inspector-use:not(.primary) {
   border-radius: 7px;
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   box-shadow: inset 0 0 0 1px var(--canvas-edge);
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 
   &:enabled:hover {
-    background: var(--pia-paper);
+    background: var(--sr-s4);
   }
 
   &:disabled {
     opacity: 1;
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
 }
 
@@ -4626,7 +4625,7 @@ p.start-words {
  */
 .focus-scene {
   --depth-px: calc(1px * var(--control));
-  --depth-wire: var(--ui-dim);
+  --depth-wire: var(--sr-t2);
   position: absolute;
   left: 0;
   top: 0;
@@ -4680,13 +4679,13 @@ p.start-words {
 }
 
 .focus-wires path.chosen {
-  stroke: var(--pia-sun);
+  stroke: var(--sr-star);
 }
 
 /* Only a single input meets the result at its midpoint. Several arrive at different heights. */
 .focus-scene:not(.leaving):has(> .focus-wires > path:only-child) {
   &:has(> :is(.input, .text):is(.chosen, :hover)) {
-    --depth-wire: var(--pia-sun);
+    --depth-wire: var(--sr-star);
   }
 
   & > .focus-card.main::before {
@@ -4710,8 +4709,8 @@ p.start-words {
   box-sizing: border-box;
   padding: 0;
   border-radius: calc(10 * var(--depth-px));
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
   cursor: pointer;
   /* A spread, unlike a border, can be less than one world pixel. */
   box-shadow: 0 0 0 var(--depth-px) #ffffff38;
@@ -4722,13 +4721,13 @@ p.start-words {
 
   &.chosen {
     box-shadow:
-      0 0 0 calc(2 * var(--depth-px)) var(--ui-pane),
-      0 0 0 calc(3.5 * var(--depth-px)) var(--pia-sun),
+      0 0 0 calc(2 * var(--depth-px)) var(--sr-s2),
+      0 0 0 calc(3.5 * var(--depth-px)) var(--sr-star),
       0 calc(7 * var(--depth-px)) calc(22 * var(--depth-px)) #0006;
   }
 
   &:focus-visible {
-    outline: calc(2 * var(--depth-px)) dashed var(--pia-sun);
+    outline: calc(2 * var(--depth-px)) dashed var(--sr-star);
     outline-offset: calc(5 * var(--depth-px));
   }
 }
@@ -4753,7 +4752,7 @@ p.start-words {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--ui-ground);
+  background: var(--sr-s1);
   opacity: var(--faded);
   pointer-events: none;
 }
@@ -4775,7 +4774,7 @@ p.start-words {
   max-width: 100%;
   padding-inline: 7px;
   border-radius: 6px;
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4783,22 +4782,22 @@ p.start-words {
   font-size: 13px;
   font-weight: 500;
   line-height: 22px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .focus-card.main:has(img, video)::after {
   content: attr(aria-label) / '';
   top: calc(100% + 9px);
   left: 0;
-  background: var(--pia-paper);
-  color: var(--ui-ink);
+  background: var(--sr-s4);
+  color: var(--sr-t1);
   font-weight: 600;
 }
 
 /* A key can end a preview while the pointer is still over the same thumbnail. A held comparison has its own label. */
 .canvas:has(.edit-results[data-peeking='true']) .focus-card.main::after {
   content: '备选预览' / '';
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .canvas:has(.edit-held) .focus-card.main::after {
@@ -4849,15 +4848,15 @@ p.start-words {
     padding: 0 8px;
     gap: 7px;
     border-radius: 6px;
-    background: var(--ui-lift);
-    box-shadow: inset 0 0 0 1px var(--ui-hair);
+    background: var(--sr-s3);
+    box-shadow: inset 0 0 0 1px var(--sr-hair);
 
     &::before {
       content: '输入' / '';
       padding-inline-end: 7px;
       border-inline-end: 1px solid #ffffff38;
       line-height: 12px;
-      color: var(--ui-dim);
+      color: var(--sr-t2);
     }
 
     @media (height <= 720px), (width <= 1100px) {
@@ -4876,13 +4875,13 @@ p.start-words {
     width: calc(7 * var(--depth-px));
     aspect-ratio: 1;
     border-radius: 50%;
-    background: var(--ui-dim);
-    box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) var(--ui-pane);
+    background: var(--sr-t2);
+    box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) var(--sr-s2);
     pointer-events: none;
   }
 
   &:is(.chosen, :hover)::after {
-    background: var(--pia-sun);
+    background: var(--sr-star);
   }
 }
 
@@ -4916,11 +4915,11 @@ p.start-words {
   white-space: nowrap;
 
   & .focus-tab {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 
   & .focus-tab b {
-    color: var(--pia-sun);
+    color: var(--sr-star);
     font-weight: 600;
   }
 
@@ -4931,8 +4930,8 @@ p.start-words {
 
   & .focus-diff {
     height: 23px;
-    background: var(--pia-paper);
-    color: var(--ui-ink);
+    background: var(--sr-s4);
+    color: var(--sr-t1);
   }
 
   @media (height <= 720px), (width <= 1100px) {
@@ -4954,8 +4953,8 @@ p.start-words {
   height: 29px;
   padding: 0 10px;
   border-radius: 7px;
-  background: var(--pia-sun);
-  color: var(--pia-sun-ink);
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
   font-size: 12px;
   font-weight: 600;
 
@@ -4965,7 +4964,7 @@ p.start-words {
   }
 
   &:focus-visible {
-    outline: 2px solid var(--pia-sun);
+    outline: 2px solid var(--sr-star);
     outline-offset: 2px;
   }
 }
@@ -5040,7 +5039,7 @@ p.start-words {
 .edit-page[data-depth='true'] {
   & .edit-results[data-original] {
     & > .label {
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       font-size: 14px;
       line-height: 20px;
       font-weight: 600;
@@ -5058,7 +5057,7 @@ p.start-words {
       min-width: 0;
       min-height: 0;
       overflow: visible;
-      background: var(--ui-lift);
+      background: var(--sr-s3);
 
       & img {
         border-radius: inherit;
@@ -5069,20 +5068,20 @@ p.start-words {
         position: absolute;
         inset: 100% 0 auto;
         padding-top: 7px;
-        color: var(--ui-dim);
+        color: var(--sr-t2);
         text-align: start;
         font-size: 12px;
         line-height: 18px;
       }
 
       &[aria-checked='true'] {
-        outline: 1.5px solid var(--pia-sun);
+        outline: 1.5px solid var(--sr-star);
         outline-offset: 2px;
 
         &::after {
           content: '当前' / '';
           padding-inline-start: 17px;
-          color: var(--pia-sun);
+          color: var(--sr-star);
           font-weight: 600;
         }
 
@@ -5094,24 +5093,24 @@ p.start-words {
           width: 5px;
           height: 9px;
           rotate: 45deg;
-          border: solid var(--pia-sun);
+          border: solid var(--sr-star);
           border-width: 0 1.5px 1.5px 0;
         }
       }
 
       &:focus-visible {
-        outline: 2px dashed var(--pia-sun);
+        outline: 2px dashed var(--sr-star);
         outline-offset: 2px;
       }
     }
 
     & [role='radiogroup']:not([aria-disabled]) [aria-checked='false']:hover {
-      outline: 1px solid var(--ui-dim);
+      outline: 1px solid var(--sr-t2);
       outline-offset: 2px;
 
       &::after {
         content: '设为当前' / '';
-        color: var(--ui-ink);
+        color: var(--sr-t1);
       }
     }
   }
@@ -5119,45 +5118,43 @@ p.start-words {
   & .side-body > :is(.inspector-section, .step-more):not(:first-child) {
     margin-top: -5px;
     padding-top: 12px;
-    border-top: 1px solid var(--ui-hair);
+    border-top: 1px solid var(--sr-hair);
   }
 
   & :is(.inspector-section-name, .side-body > .step-more > summary) {
     min-height: 26px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
 
     & > svg {
       margin-inline-start: auto;
-      color: var(--ui-dim);
+      color: var(--sr-t2);
     }
 
     &[aria-expanded='true'] {
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       font-size: 14px;
     }
 
     &:is(:hover, :focus-visible) {
-      color: var(--pia-sun);
+      color: var(--sr-star);
     }
   }
 
   & .inspector-fields {
-    --ui-inset: #181818;
-
     & .inspector-made.differs {
-      background: var(--pia-paper);
+      background: var(--sr-s4);
 
       & .ui-stat-label {
-        color: var(--pia-sun);
+        color: var(--sr-star);
       }
     }
 
     & .chip:not(.warn, .unavailable):is(:hover, [aria-expanded='true']) {
-      background: var(--pia-paper);
+      background: var(--sr-s4);
     }
 
     & .need-ways .link {
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       text-decoration: underline;
       text-underline-offset: 3px;
     }
@@ -5181,36 +5178,36 @@ p.start-words {
   /* The grey run button still opens its fix, and the needs menu beside it remains a separate action. */
   & .edit-generate {
     & .card2d-run {
-      background: var(--pia-sun);
-      color: var(--pia-sun-ink);
+      background: var(--sr-star);
+      color: var(--sr-star-ink);
     }
 
     & .card2d-go:is(.blocked, :has(.card2d-warn)) .card2d-run,
     & .readiness .chip {
-      background: var(--ui-lift);
-      color: var(--ui-dim);
-      box-shadow: inset 0 0 0 1px var(--ui-hair);
+      background: var(--sr-s3);
+      color: var(--sr-t2);
+      box-shadow: inset 0 0 0 1px var(--sr-hair);
 
       &:enabled:hover {
-        background: var(--pia-paper);
-        color: var(--ui-ink);
+        background: var(--sr-s4);
+        color: var(--sr-t1);
       }
     }
 
     & .card2d-warn {
       background: #383838;
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       border-radius: 5px;
     }
 
     & .readiness .chip {
       height: 30px;
       border-radius: 7px;
-      color: var(--ui-ink);
+      color: var(--sr-t1);
     }
 
     & :focus-visible {
-      outline: 2px solid var(--pia-sun);
+      outline: 2px solid var(--sr-star);
       outline-offset: 2px;
     }
   }
@@ -5260,10 +5257,10 @@ p.start-words {
 
   & .inspector-made.differs {
     border-radius: 6px;
-    background: var(--pia-paper);
+    background: var(--sr-s4);
 
     & .ui-stat-label {
-      color: var(--pia-sun);
+      color: var(--sr-star);
     }
   }
 }
@@ -5423,7 +5420,7 @@ p.start-words {
 .inspector-tab,
 .rail > .icon-button {
   &:focus-visible {
-    outline: 2px dashed var(--pia-sun);
+    outline: 2px dashed var(--sr-star);
     outline-offset: 1px;
   }
 

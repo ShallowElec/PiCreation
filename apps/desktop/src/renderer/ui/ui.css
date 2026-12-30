@@ -3,68 +3,63 @@
  * under them, and the solid fill of a dot or a bar.
  */
 :root {
-  /* Workspace surfaces and selection. Status colours stay independent of the studio accent. */
-  --ui-ground: #111110;
-  --ui-pane: #1b1b19;
-  --ui-lift: #242421;
-  --ui-inset: #141413;
-  --ui-hair: #ffffff18;
-  --ui-ink: #f4f1e9;
-  --ui-dim: #b7b5ae;
-  --ui-quiet: #95958e;
-  --pia-sun: #fff0be;
-  --pia-sun-hover: #fff8df;
-  --pia-sun-pressed: #ffecb3;
-  --pia-sun-ink: #211f1a;
-  --pia-paper: #2b2b2b;
-  --pia-edge: var(--pia-sun);
-  --pia-selection: #505050;
-
-  /* A video's mark: pictures carry no colour of their own in the chrome, so a second kind of work needs one hue. */
-  --ui-video: oklch(0.83 0.06 280);
-  --ui-video-soft: oklch(0.26 0.03 280);
+  /* The names home/*.css still uses. */
+  --ui-ground: var(--sr-s1);
+  --ui-inset: var(--sr-s1);
+  --ui-pane: var(--sr-s2);
+  --ui-lift: var(--sr-s3);
+  --ui-hair: var(--sr-hair);
+  --ui-ink: var(--sr-t1);
+  --ui-dim: var(--sr-t2);
+  --ui-quiet: var(--sr-t3);
+  --pia-paper: var(--sr-s4);
+  --pia-sun: var(--sr-star);
+  --pia-sun-hover: var(--sr-star-hover);
+  --pia-sun-pressed: var(--sr-star-pressed);
+  --pia-sun-ink: var(--sr-star-ink);
+  --pia-edge: var(--sr-star);
 }
 
 .ui-neutral {
-  --ui-fg: var(--sr-t3);
-  --ui-bg: oklch(0.975 0.014 85 / 0.08);
-  --ui-fill: var(--sr-t4);
+  --tone-ink: var(--sr-t3);
+  --tone-soft: oklch(0.975 0.014 85 / 0.08);
+  --tone-fill: var(--sr-t4);
 }
 
 .ui-ok {
-  --ui-fg: var(--sr-ok);
-  --ui-bg: var(--sr-ok-soft);
-  --ui-fill: var(--sr-ok);
+  --tone-ink: var(--sr-ok);
+  --tone-soft: var(--sr-ok-soft);
+  --tone-fill: var(--sr-ok);
 }
 
 .ui-warn {
-  --ui-fg: var(--sr-warn);
-  --ui-bg: var(--sr-warn-soft);
-  --ui-fill: var(--sr-warn);
+  --tone-ink: var(--sr-warn);
+  --tone-soft: var(--sr-warn-soft);
+  --tone-fill: var(--sr-warn);
 }
 
 .ui-danger {
-  --ui-fg: var(--sr-err);
-  --ui-bg: var(--sr-err-soft);
-  --ui-fill: var(--sr-err);
+  --tone-ink: var(--sr-err);
+  --tone-soft: var(--sr-err-soft);
+  --tone-fill: var(--sr-err);
 }
 
 .ui-info {
-  --ui-fg: var(--sr-info);
-  --ui-bg: var(--sr-info-soft);
-  --ui-fill: var(--sr-info);
+  --tone-ink: var(--sr-info);
+  --tone-soft: var(--sr-info-soft);
+  --tone-fill: var(--sr-info);
 }
 
 .ui-video {
-  --ui-fg: var(--ui-video);
-  --ui-bg: var(--ui-video-soft);
-  --ui-fill: var(--ui-video);
+  --tone-ink: var(--sr-video);
+  --tone-soft: var(--sr-video-soft);
+  --tone-fill: var(--sr-video);
 }
 
 .ui-accent {
-  --ui-fg: var(--sr-star);
-  --ui-bg: oklch(0.975 0.014 85 / 0.16);
-  --ui-fill: var(--sr-star);
+  --tone-ink: var(--sr-star);
+  --tone-soft: oklch(0.975 0.014 85 / 0.16);
+  --tone-fill: var(--sr-star);
 }
 
 .ui-mono {
@@ -86,8 +81,8 @@
   gap: 5px;
   padding: 1px 8px;
   border-radius: var(--sr-round);
-  background: var(--ui-bg);
-  color: var(--ui-fg);
+  background: var(--tone-soft);
+  color: var(--tone-ink);
   font-size: var(--sr-f12);
   line-height: 1.5;
   white-space: nowrap;
@@ -125,7 +120,7 @@ button.ui-chip[aria-pressed='true'] {
   width: 8px;
   height: 8px;
   border-radius: var(--sr-round);
-  background: var(--ui-fill);
+  background: var(--tone-fill);
 }
 
 .ui-count {
@@ -135,7 +130,7 @@ button.ui-chip[aria-pressed='true'] {
   min-width: 20px;
   padding: 1px 6px;
   border-radius: var(--sr-round);
-  background: var(--ui-fill);
+  background: var(--tone-fill);
   color: var(--sr-star-ink);
   font-size: var(--sr-f12);
   line-height: 1.5;
@@ -317,7 +312,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
 .ui-meter-fill {
   flex: none;
   height: 100%;
-  background: var(--ui-fill);
+  background: var(--tone-fill);
   transition: width var(--sr-medium) linear;
 }
 

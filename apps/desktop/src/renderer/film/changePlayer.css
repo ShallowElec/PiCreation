@@ -13,7 +13,7 @@
   font-weight: 500;
 }
 .film-change-jumps span {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-change-scrub {
   position: relative;
@@ -30,7 +30,7 @@
   bottom: 0;
   height: 2px;
   min-width: 1px;
-  background: var(--pia-sun);
+  background: var(--sr-star);
   pointer-events: none;
 }
 .film-change-tools,
@@ -66,5 +66,5 @@
   height: 15px;
 }
 .film-change-tools [aria-pressed='true'] svg {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }

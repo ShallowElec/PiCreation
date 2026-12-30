@@ -262,7 +262,7 @@ function FrameReadout({
       const anchor = clientX - slot.getBoundingClientRect().left
       line.style.transform = `translateX(${position}px)`
       line.hidden = false
-      slot.style.setProperty('--pia-pointer', `${anchor}px`)
+      slot.style.setProperty('--pointer', `${anchor}px`)
       setAt(Math.min(end, Math.round(offset / scale)))
     }
     const schedule = () => {
@@ -1012,9 +1012,9 @@ export function Timeline({
             style={
               {
                 width: x(rulerEnd),
-                '--pia-second': `${x(unit)}px`,
-                '--pia-major': `${x(major)}px`,
-                '--pia-minor': `${x(minor)}px`,
+                '--tick-second': `${x(unit)}px`,
+                '--tick-major': `${x(major)}px`,
+                '--tick-minor': `${x(minor)}px`,
               } as CSSProperties
             }
           />

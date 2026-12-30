@@ -313,7 +313,7 @@ function paint(model: MapModel, size: Viewport, still: HTMLCanvasElement, runnin
   })
   const [c, busy] = layers as [CanvasRenderingContext2D, CanvasRenderingContext2D]
   const style = getComputedStyle(document.documentElement)
-  const star = token(c, style, '--sr-star', 'rgb(251, 246, 236)')
+  const star = token(c, style, '--sr-star', 'rgb(255, 240, 190)')
   const err = token(c, style, '--sr-err', 'rgb(222, 168, 163)')
   const liked = token(c, style, '--liked', 'rgb(255, 144, 149)')
   const font = `10px ${getComputedStyle(document.body).fontFamily}`

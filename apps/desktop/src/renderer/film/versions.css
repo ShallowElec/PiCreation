@@ -1,6 +1,6 @@
 /* The cut's versions and comments, in the page's side panel, which spaces its sections. */
 .side-panel:has(.film-versions) {
-  background: var(--ui-pane);
+  background: var(--sr-s2);
 }
 .film-versions {
   display: contents;
@@ -13,7 +13,7 @@
 }
 .film-versions-section h3 {
   margin: 0 0 5px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font-size: var(--sr-f13);
   font-weight: 600;
 }
@@ -57,8 +57,8 @@
 .film-versions-section input:focus,
 .film-versions-section select:focus,
 .film-versions-section textarea:focus {
-  outline: 1px solid var(--pia-sun);
-  border-color: var(--pia-sun);
+  outline: 1px solid var(--sr-star);
+  border-color: var(--sr-star);
 }
 .film-versions-section input:disabled,
 .film-versions-section select:disabled,
@@ -99,17 +99,17 @@
   opacity: 0.4;
 }
 .film-versions :is(.film-versions-actions, .film-versions-switch) button[aria-pressed='true'] {
-  background: var(--ui-lift);
-  color: var(--pia-sun);
+  background: var(--sr-s3);
+  color: var(--sr-star);
 }
 .film-versions-variants button:last-child {
   margin-left: auto;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .film-versions-switch span {
   flex-basis: 100%;
   padding-top: 2px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-variant-numeric: tabular-nums;
 }
 .film-versions-take {
@@ -134,8 +134,8 @@
   grid-column: 1 / -1;
   margin: 0 0 6px;
   padding: 6px;
-  color: var(--ui-dim);
-  background: var(--ui-lift);
+  color: var(--sr-t2);
+  background: var(--sr-s3);
   border-radius: var(--sr-r6);
 }
 .film-versions-differences > li > button:first-child,
@@ -191,7 +191,7 @@
   padding: 2px 5px;
   border-radius: var(--sr-r4);
   color: var(--sr-star);
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   font-size: var(--sr-f12);
 }
 .film-versions-reviews li > div b[data-status='approved'] {
@@ -208,7 +208,7 @@
   margin: 0;
   padding: 9px 12px;
   color: #f0a18e;
-  background: var(--ui-pane);
+  background: var(--sr-s2);
 }
 
 /* In a wipe both monitors keep their full viewport; in a split each fits its own side. */
@@ -288,10 +288,10 @@
 }
 .film-compare-audio button:enabled:hover,
 .film-compare-audio button[aria-pressed='true'] {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 .film-compare-audio button[aria-pressed='true'] {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-compare-divider {
   position: absolute;
@@ -325,7 +325,7 @@
   background: linear-gradient(90deg, #282828 5px, currentColor 5px 6px, #282828 6px 8px, currentColor 8px 9px, #282828 9px);
 }
 .film-compare-divider:is(:hover, :active, :focus-visible) {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-compare-divider:focus-visible::after {
   outline: 2px solid currentColor;

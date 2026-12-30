@@ -3,7 +3,7 @@
   padding: 0;
   margin: 0;
   border: 0;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   --surface-height: clamp(300px, 52dvh, 600px);
 
   & .layer-board {
@@ -18,7 +18,7 @@
       cursor: default;
     }
     &:focus-visible {
-      outline: 2px solid var(--pia-sun);
+      outline: 2px solid var(--sr-star);
       outline-offset: 3px;
     }
   }
@@ -35,7 +35,7 @@
   & .layer-frame {
     box-sizing: border-box;
     box-shadow:
-      inset 0 0 0 1px var(--pia-sun),
+      inset 0 0 0 1px var(--sr-star),
       inset 0 0 0 2px #0005;
   }
 
@@ -57,7 +57,7 @@
       height: 10px;
       border: 1px solid #171712;
       border-radius: 0;
-      background: var(--pia-sun);
+      background: var(--sr-star);
     }
   }
 
@@ -90,21 +90,21 @@
     gap: 5px;
     padding: 3px 7px 3px 3px;
     border-radius: var(--sr-r6);
-    color: var(--ui-dim);
+    color: var(--sr-t2);
 
     &:is(:hover, :focus-within) {
-      background: var(--ui-lift);
+      background: var(--sr-s3);
     }
     &[data-active='true'] {
-      color: var(--ui-ink);
-      background: color-mix(in srgb, var(--pia-sun) 12%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pia-sun) 34%, transparent);
+      color: var(--sr-t1);
+      background: color-mix(in srgb, var(--sr-star) 12%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sr-star) 34%, transparent);
     }
     &[data-drop='above'] {
-      box-shadow: inset 0 2px var(--pia-sun);
+      box-shadow: inset 0 2px var(--sr-star);
     }
     &[data-drop='below'] {
-      box-shadow: inset 0 -2px var(--pia-sun);
+      box-shadow: inset 0 -2px var(--sr-star);
     }
   }
 
@@ -138,9 +138,9 @@
     flex: 1;
     min-width: 0;
     padding: 6px 8px;
-    color: var(--ui-ink);
-    background: var(--ui-inset);
-    border: 1px solid var(--ui-hair);
+    color: var(--sr-t1);
+    background: var(--sr-s1);
+    border: 1px solid var(--sr-hair);
     border-radius: var(--sr-r6);
   }
 
@@ -149,13 +149,13 @@
     grid-template-columns: 4em minmax(0, 1fr) 3.5em;
     align-items: center;
     gap: 8px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
 
     & input {
       width: 100%;
       min-width: 0;
       margin: 0;
-      accent-color: var(--pia-sun);
+      accent-color: var(--sr-star);
     }
     & span {
       text-align: right;
@@ -166,23 +166,23 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     font-size: var(--sr-f12);
 
     & input {
-      accent-color: var(--pia-sun);
+      accent-color: var(--sr-star);
     }
   }
 
   & > footer {
     margin-top: 12px;
     padding-top: 12px;
-    border-top: 1px solid var(--ui-hair);
+    border-top: 1px solid var(--sr-hair);
   }
   & .layer-feedback {
     flex: 1 1 210px;
     min-width: 0;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     overflow-wrap: anywhere;
     font-size: var(--sr-f13);
   }

@@ -5,7 +5,7 @@
   & .library-item {
     padding: 12px 0;
     gap: 8px 16px;
-    border-top: 1px solid var(--ui-hair);
+    border-top: 1px solid var(--sr-hair);
     flex-wrap: wrap;
   }
 
@@ -19,7 +19,7 @@
   & .library-name {
     flex-wrap: wrap;
     gap: 2px 10px;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 
   & .library-name .link {
@@ -33,7 +33,7 @@
   }
 
   & .library-text small:not(.bad, .library-blocked) {
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 
   & .links {
@@ -41,7 +41,7 @@
   }
 
   & .btn:enabled {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 }
 
@@ -52,10 +52,10 @@
 .studio-permit {
   width: min(480px, 92vw);
   padding: 0;
-  border: 1px solid var(--ui-hair);
+  border: 1px solid var(--sr-hair);
   border-radius: var(--sr-r16);
-  color: var(--ui-ink);
-  background: var(--ui-pane);
+  color: var(--sr-t1);
+  background: var(--sr-s2);
   box-shadow: var(--sr-float);
 
   &::backdrop {
