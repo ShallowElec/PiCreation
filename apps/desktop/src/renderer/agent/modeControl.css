@@ -21,12 +21,12 @@
 .mode-control-note {
   margin: 0;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .mode-left {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -41,14 +41,14 @@
   background: none;
   cursor: pointer;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .header-right[data-tight~='1'] .mode-badge {
   flex-direction: column;
   gap: 0;
   padding-block: 0;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 

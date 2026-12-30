@@ -4,7 +4,7 @@
   }
 
   & .direction-asset select {
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 
   & .fusion-actions,
@@ -14,7 +14,7 @@
 
   & .fusion-actions .studio-pick {
     padding-inline: 7px;
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 
   & .direction-board small {
@@ -40,7 +40,7 @@
     border-radius: 7px;
     background: var(--ui-inset);
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 
   & label:has(:checked) {

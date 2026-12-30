@@ -95,7 +95,7 @@
   flex-wrap: wrap;
   gap: 2px 9px;
   margin-bottom: 3px;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   color: var(--ui-dim);
 }
 .film-director-review .review-words time {

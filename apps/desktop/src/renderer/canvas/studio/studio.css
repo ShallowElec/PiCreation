@@ -23,7 +23,7 @@
   background: var(--ui-pane);
   color: var(--ui-ink);
   box-shadow: 0 16px 64px #0007;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.5;
   &[open] {
     display: grid;
@@ -66,7 +66,7 @@
   }
   & .link {
     color: var(--pia-sun);
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
   & .link + .link {
     margin-inline-start: 14px;
@@ -96,7 +96,7 @@
 }
 .studio-header {
   & strong {
-    font-size: 16px;
+    font-size: var(--sr-f16);
     color: var(--ui-ink);
     min-width: 0;
     overflow: hidden;
@@ -165,7 +165,7 @@
   }
   & figcaption {
     margin-top: 8px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
     color: var(--ui-dim);
     font-variant-numeric: tabular-nums;
   }
@@ -182,7 +182,7 @@
   }
   & h3 {
     margin: 0 auto 0 0;
-    font-size: 14px;
+    font-size: var(--sr-f14);
   }
   & [type='search'] {
     width: min(260px, 100%);
@@ -218,12 +218,12 @@
     }
   }
   & span {
-    font-size: 13px;
+    font-size: var(--sr-f13);
     color: var(--ui-dim);
   }
   & small {
     color: var(--ui-quiet);
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
   & :is(strong, span, small) {
     max-width: 100%;
@@ -253,7 +253,7 @@
 }
 .studio-install {
   margin-top: 15px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--ui-dim);
   & dl {
     display: grid;
@@ -368,7 +368,7 @@
 }
 .studio-camera {
   margin-block-start: 6px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   & pre {
     overflow: auto;
     user-select: text;
@@ -427,7 +427,7 @@
     width: min(360px, 38vw);
   }
   & > span {
-    font-size: 13px;
+    font-size: var(--sr-f13);
     margin-left: auto;
   }
 }
@@ -446,7 +446,7 @@
 .studio-plan {
   color: var(--ui-dim);
   margin-top: 14px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   & summary {
     cursor: pointer;
   }
@@ -461,7 +461,7 @@
   border-top: 1px solid var(--ui-hair);
   border-bottom: 0;
   & .studio-feedback {
-    font-size: 13px;
+    font-size: var(--sr-f13);
     min-width: 0;
     overflow-wrap: anywhere;
     max-height: 20dvh;
@@ -554,10 +554,10 @@
     max-height: 35dvh;
   }
   .studio-camera {
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
   .studio-dialog .studio-name {
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
 }
 @media (height < 540px) {

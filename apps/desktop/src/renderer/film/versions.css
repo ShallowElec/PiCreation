@@ -4,7 +4,7 @@
 }
 .film-versions {
   display: contents;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-versions-section {
   margin: 0;
@@ -14,7 +14,7 @@
 .film-versions-section h3 {
   margin: 0 0 5px;
   color: var(--ui-ink);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 600;
 }
 .film-versions-variants {
@@ -192,7 +192,7 @@
   border-radius: 3px;
   color: var(--sr-star, #e6bd67);
   background: var(--ui-lift);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 .film-versions-reviews li > div b[data-status='approved'] {
   color: #9cc6a7;
@@ -255,7 +255,7 @@
   border-radius: 4px;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   pointer-events: none;
 }
 .film-compare-right .film-compare-name {
@@ -274,7 +274,7 @@
   border-radius: 6px;
   color: #f4f4f4;
   background: #181818e6;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-compare-audio svg {
   width: 15px;

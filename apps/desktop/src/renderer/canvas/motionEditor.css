@@ -46,7 +46,7 @@
     display: block;
     width: 100%;
     margin-top: 6px;
-    font-size: 14px;
+    font-size: var(--sr-f14);
   }
 
   & .motion-times {
@@ -82,7 +82,7 @@
   inset: 10px 8px auto;
   pointer-events: none;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--ui-dim);
 }
 
@@ -103,7 +103,7 @@
   background: var(--ui-pane);
   color: var(--pia-sun);
   border: 2px solid var(--pia-sun);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   font-style: normal;
   line-height: 1;
@@ -168,7 +168,7 @@
   gap: 4px;
   color: var(--ui-dim);
   border-radius: 7px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 
   &:has([aria-pressed='true']) {
     background: var(--pia-paper);

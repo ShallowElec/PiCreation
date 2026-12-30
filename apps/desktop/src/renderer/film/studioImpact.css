@@ -20,7 +20,7 @@
 }
 .studio-impact .studio-check small {
   display: block;
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 .studio-impact .studio-list select {
   width: 100%;

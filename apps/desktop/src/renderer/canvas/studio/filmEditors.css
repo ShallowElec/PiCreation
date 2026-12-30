@@ -14,7 +14,7 @@
     font-variant-numeric: tabular-nums;
     & button {
       padding: 4px 8px;
-      font-size: 13px;
+      font-size: var(--sr-f13);
     }
   }
   & .layout-tools [aria-pressed='true'],
@@ -26,7 +26,7 @@
   & .choice[aria-label='编辑方式'] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     & button {
-      font-size: 13px;
+      font-size: var(--sr-f13);
       padding-inline: 4px;
     }
   }
@@ -44,7 +44,7 @@
   & .film-first {
     left: 8px;
     bottom: 6px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
   & .film-audio,
   & .film-capture {
@@ -128,7 +128,7 @@
       background: var(--ui-lift);
       color: var(--ui-ink);
       border: 1px solid var(--ui-dim);
-      font-size: 13px;
+      font-size: var(--sr-f13);
       &[aria-pressed='true'] {
         border-color: var(--pia-sun);
         color: var(--pia-sun);
@@ -157,7 +157,7 @@
       padding: 5px;
       background: var(--ui-inset);
       color: var(--ui-dim);
-      font-size: 12px;
+      font-size: var(--sr-f12);
       &[aria-pressed='true'],
       &:hover {
         background: var(--ui-lift);
@@ -177,7 +177,7 @@
           object-fit: contain;
         }
         & .studio-frame-note {
-          font-size: 11px;
+          font-size: var(--sr-f12);
           padding: 0;
         }
       }

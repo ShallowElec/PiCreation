@@ -3,7 +3,7 @@
   padding-right: 10px;
 }
 .film-agent-marks .film-chapter-head span {
-  font-size: 11px;
+  font-size: var(--sr-f12);
   line-height: 16px;
 }
 .film-agent-marks .film-chapter-head span:first-of-type,
@@ -19,7 +19,7 @@
 }
 .film-agent-marks .film-chapter button {
   color: var(--ui-ink);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   padding-inline: 5px;
 }
 .film-agent-marks i {

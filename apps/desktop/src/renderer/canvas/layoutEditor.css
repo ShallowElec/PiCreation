@@ -20,7 +20,7 @@
     border-radius: 6px;
     background: var(--ui-lift);
     color: var(--ui-dim);
-    font-size: 12px;
+    font-size: var(--sr-f12);
     white-space: nowrap;
 
     &.warn {
@@ -76,7 +76,7 @@
   border-radius: 6px;
   color: var(--ui-dim);
   background: var(--ui-lift);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 
   & svg {
     width: 14px;
@@ -141,7 +141,7 @@
   }
 
   & > header strong {
-    font-size: 16px;
+    font-size: var(--sr-f16);
     color: var(--ui-ink);
   }
 
@@ -169,7 +169,7 @@
   }
 
   & small {
-    font-size: 12px;
+    font-size: var(--sr-f12);
     color: var(--ui-quiet);
   }
 
@@ -213,7 +213,7 @@
     min-height: 58px;
     max-height: 36vh;
     resize: vertical;
-    font-size: 14px;
+    font-size: var(--sr-f14);
     line-height: 1.5;
 
     &::placeholder {
@@ -492,7 +492,7 @@
     background: var(--region);
     color: var(--sr-ink);
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--sr-f12);
     line-height: 22px;
     text-indent: 6px;
     padding-right: 6px;
@@ -554,7 +554,7 @@
   min-height: 36px;
   padding: 0 10px 4px;
   color: var(--ui-dim);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 
   & input {
@@ -633,7 +633,7 @@
   & b {
     flex: none;
     color: var(--region);
-    font-size: 12px;
+    font-size: var(--sr-f12);
     font-weight: 500;
   }
 

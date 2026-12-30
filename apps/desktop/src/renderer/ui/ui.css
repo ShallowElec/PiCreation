@@ -88,7 +88,7 @@
   border-radius: 999px;
   background: var(--ui-bg);
   color: var(--ui-fg);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -137,7 +137,7 @@ button.ui-chip[aria-pressed='true'] {
   border-radius: 999px;
   background: var(--ui-fill);
   color: var(--sr-star-ink);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.5;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -157,13 +157,13 @@ button.ui-chip[aria-pressed='true'] {
 
 .ui-stat-label {
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 /* A value can be a path or an id with no place to break, so it breaks anywhere rather than run out of its row. */
 .ui-stat-value {
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   overflow-wrap: anywhere;
 }
 
@@ -230,7 +230,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   gap: 3px;
   margin-left: 4px;
   color: var(--sr-t3);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   line-height: 1;
   vertical-align: -1px;
 }
@@ -263,7 +263,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
 .ui-empty h3 {
   margin: 0;
   color: var(--sr-t1);
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
@@ -303,7 +303,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   justify-content: space-between;
   gap: 12px;
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .ui-meter-track {
@@ -342,7 +342,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   flex-wrap: wrap;
   gap: 4px 18px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .ui-legend > span {
@@ -447,7 +447,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   outline: none;
   background: none;
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   user-select: text;
 }
 
@@ -469,7 +469,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   padding: 8px 16px;
   border-radius: 10px;
   color: var(--sr-t3);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   transition:
     background var(--sr-quick),
     color var(--sr-quick);

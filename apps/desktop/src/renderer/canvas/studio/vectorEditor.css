@@ -12,7 +12,7 @@
 
   & aside {
     font-variant-numeric: tabular-nums;
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 
   & fieldset {

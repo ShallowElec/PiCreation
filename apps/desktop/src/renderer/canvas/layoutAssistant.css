@@ -4,7 +4,7 @@
   flex-wrap: wrap;
   gap: 6px 10px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.55;
 }
 

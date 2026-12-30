@@ -2,7 +2,7 @@
 .page-sheet h4 {
   margin: 0;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 
@@ -127,7 +127,7 @@
   gap: 3px;
   min-width: 0;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   overflow-wrap: anywhere;
 }
 
@@ -136,7 +136,7 @@
   flex-wrap: wrap;
   gap: 0 8px;
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .question-head > * {
@@ -188,7 +188,7 @@
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -253,7 +253,7 @@
   border-radius: 8px;
   background: var(--sr-field);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* With nothing ticked it agrees to nothing. */

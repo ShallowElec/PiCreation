@@ -13,7 +13,7 @@
     justify-content: center;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
     font-variant-numeric: tabular-nums;
   }
   & > audio {
@@ -37,7 +37,7 @@
   bottom: 42px;
 }
 .card2d-strip .studio-listen > span {
-  font-size: 10px;
+  font-size: var(--sr-f12);
   line-height: 1;
 }
 .card2d-strip .studio-listen > span > svg {

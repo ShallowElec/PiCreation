@@ -4,7 +4,7 @@
   flex-wrap: wrap;
   gap: 3px 12px;
   color: var(--ui-dim);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.55;
   overflow-wrap: anywhere;
   user-select: text;

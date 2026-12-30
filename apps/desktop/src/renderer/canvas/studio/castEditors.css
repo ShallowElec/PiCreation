@@ -80,7 +80,7 @@
     flex: 1;
   }
   & span {
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 }
 
@@ -94,7 +94,7 @@
   }
   & details {
     min-width: 0;
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
   & summary {
     margin-bottom: 6px;
@@ -107,7 +107,7 @@
     padding: 6px;
     background: var(--ui-inset);
     border-radius: 6px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
 }
 

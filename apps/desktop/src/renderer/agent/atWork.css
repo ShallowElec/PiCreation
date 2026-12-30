@@ -93,7 +93,7 @@
 
 .at-work-spent {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* The full finding is in the dock and the button's description. A long model name must never displace Stop. */
@@ -102,7 +102,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   text-align: left;
@@ -204,7 +204,7 @@
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .agent-dock .agent-line:has(.agent-status),
@@ -277,7 +277,7 @@
   width: min(392px, calc(100vw - 16px));
   padding: 8px;
   overflow-y: auto;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .at-work-list ul {

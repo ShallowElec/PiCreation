@@ -53,7 +53,7 @@
   align-items: center;
   flex-wrap: wrap;
   color: var(--ui-dim);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   gap: 5px;
   min-width: 0;
 

@@ -12,7 +12,7 @@
 .film-studio {
   container: studio / inline-size;
   color: var(--ui-ink);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -28,7 +28,7 @@
   margin: 0;
 }
 .film-studio :where(h3, h4, summary) {
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 600;
   scroll-margin-top: 42px;
 }
@@ -38,7 +38,7 @@
 .film-studio time {
   color: var(--ui-ink);
   font:
-    11px/1.5 ui-monospace,
+    var(--sr-f12)/1.5 ui-monospace,
     monospace;
 }
 .film-studio :where(button, summary, input, select, textarea, [tabindex]) {
@@ -54,7 +54,7 @@
 }
 .film-studio summary::marker {
   color: var(--ui-dim);
-  font-size: 10px;
+  font-size: var(--sr-f12);
 }
 .studio-section + .studio-section {
   border-top: 1px solid var(--ui-hair);

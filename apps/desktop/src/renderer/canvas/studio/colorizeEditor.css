@@ -51,7 +51,7 @@
 
   & .studio-pick {
     padding-inline: 4px;
-    font-size: 13px;
+    font-size: var(--sr-f13);
     white-space: normal;
   }
 }

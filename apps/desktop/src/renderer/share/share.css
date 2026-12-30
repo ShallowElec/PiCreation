@@ -7,7 +7,7 @@ body {
   background: var(--sr-void);
   color: var(--sr-t1);
   font:
-    14px/1.5 Inter,
+    var(--sr-f14)/1.5 Inter,
     'PingFang SC',
     'Noto Sans SC',
     system-ui,
@@ -62,7 +62,7 @@ body.viewing {
   align-items: center;
   gap: 14px;
   margin: 0;
-  font-size: clamp(26px, 3.4vw, 40px);
+  font-size: var(--sr-f24);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -215,7 +215,7 @@ body.viewing {
   gap: 8px;
   margin-top: 40px;
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
 }
 
 .foot svg {
@@ -299,7 +299,7 @@ body.viewing {
   gap: 16px;
   padding: 10px 24px 28px;
   color: var(--sr-t2);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .large-count {

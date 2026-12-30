@@ -31,6 +31,19 @@
   --sr-err-soft: oklch(0.25 0.026 25);
   --sr-info-soft: oklch(0.25 0.02 240);
 
+  /* The only type sizes and corners the app draws (tools/scale holds its stylesheets). */
+  --sr-f24: 24px;
+  --sr-f20: 20px;
+  --sr-f16: 16px;
+  --sr-f14: 14px;
+  --sr-f13: 13px;
+  --sr-f12: 12px;
+  --sr-r4: 4px;
+  --sr-r6: 6px;
+  --sr-r10: 10px;
+  --sr-r16: 16px;
+  --sr-round: 999px;
+
   --sr-float: 0 14px 36px oklch(0.07 0.008 60 / 0.55);
 
   /* Motion: three curves, five durations. Exits run about a third faster than entries. */

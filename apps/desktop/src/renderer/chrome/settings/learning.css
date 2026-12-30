@@ -2,7 +2,7 @@
 .learning-editor {
   overflow-wrap: anywhere;
   user-select: text;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.55;
   color: var(--ui-ink);
 }
@@ -15,7 +15,7 @@
 
 .learning-entry code,
 .learning-editor small {
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--ui-dim);
 }
 

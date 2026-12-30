@@ -8,7 +8,7 @@
   min-height: 0;
   background: var(--sr-s0);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   user-select: text;
   outline: none;
 }
@@ -37,7 +37,7 @@
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -126,7 +126,7 @@
   border-radius: 8px;
   background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 

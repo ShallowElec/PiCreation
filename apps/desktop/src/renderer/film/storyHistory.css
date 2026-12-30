@@ -154,7 +154,7 @@
 }
 .story-history-compare-meta {
   color: var(--sr-t3, #827b73);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .story-history-compare-text article,
 .story-history-changes > div {

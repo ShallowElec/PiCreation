@@ -8,7 +8,7 @@
   justify-items: center;
   gap: 16px;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   pointer-events: auto;
 }
 
@@ -62,7 +62,7 @@
   border-radius: 8px;
   background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* In the library's place its notice takes that place's width (header.css). */

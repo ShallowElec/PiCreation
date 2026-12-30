@@ -5,7 +5,7 @@
   color: var(--sr-t1, #f2ede5);
   background: var(--sr-s1, #181411);
   border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-caption-import > header,
 .film-caption-import-choice {

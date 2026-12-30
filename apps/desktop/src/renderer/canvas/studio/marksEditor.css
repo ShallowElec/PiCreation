@@ -86,7 +86,7 @@
     justify-items: center;
     padding: 3px;
     border-radius: 7px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
     color: var(--ui-dim);
     background: var(--ui-inset);
   }

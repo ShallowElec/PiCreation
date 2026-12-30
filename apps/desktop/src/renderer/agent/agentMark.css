@@ -30,7 +30,7 @@
   border-radius: calc(6px * var(--t));
   background: oklch(var(--agent));
   color: var(--sr-star-ink);
-  font-size: calc(12px * var(--t));
+  font-size: calc(var(--sr-f12) * var(--t));
   white-space: nowrap;
 }
 
@@ -48,7 +48,7 @@
   box-sizing: border-box;
   border-radius: 999px;
   background: oklch(0 0 0 / 0.2);
-  font-size: calc(11px * var(--t));
+  font-size: calc(var(--sr-f12) * var(--t));
   font-variant-numeric: tabular-nums;
   text-align: center;
 }

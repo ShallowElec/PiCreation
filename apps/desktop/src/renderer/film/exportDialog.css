@@ -49,7 +49,7 @@
 }
 .film-export-dialog h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--sr-f16);
 }
 .film-export-dialog > header > div,
 .film-export-result-head > div:first-child {
@@ -66,11 +66,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-record-label {
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 400;
 }
 .film-export-dialog header > button {
@@ -89,7 +89,7 @@
   padding-inline: 12px;
   border-radius: 6px;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 .film-export-modes button:enabled:hover {
@@ -118,7 +118,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 .film-export-list li {
@@ -136,7 +136,7 @@
 .film-export-list :is(small, .link, .film-export-ok) {
   flex-shrink: 0;
   justify-self: start;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-list small {
   color: var(--ui-dim);
@@ -176,7 +176,7 @@
   align-items: center;
   padding-left: 2px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-dimension select {
   min-width: 0;
@@ -186,7 +186,7 @@
   border-radius: 6px;
   background: var(--ui-inset);
   color: var(--ui-ink);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -202,7 +202,7 @@
 .film-export-choice legend {
   margin-bottom: 7px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-choice div {
   display: flex;
@@ -218,7 +218,7 @@
   border-radius: 6px;
   background: var(--ui-inset);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   cursor: pointer;
 }
 .film-export-choice label:has(input:checked),
@@ -252,14 +252,14 @@
   /* In line with the legends above it, which the browser moves in by as much. */
   padding-left: 2px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-note,
 .film-export-warning,
 .film-export-ok,
 .film-export-errors {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.5;
 }
 .film-export-warning {
@@ -331,7 +331,7 @@
   border-radius: 8px;
   background: var(--ui-inset);
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -340,7 +340,7 @@
 }
 .film-export-review h3 {
   color: var(--ui-ink);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 .film-export-review summary {
@@ -409,7 +409,7 @@
 .film-export-preflight-head small {
   overflow-wrap: anywhere;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   margin-top: 3px;
 }
 .film-export-preflight-head > span {
@@ -417,7 +417,7 @@
   align-items: center;
   gap: 6px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-preview-strip {
   display: grid;
@@ -440,7 +440,7 @@
   gap: 5px;
   padding: 3px 9px;
   color: var(--ui-dim);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }
 .film-export-preview-bar > span {
@@ -510,7 +510,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-export-history select {
   min-width: 0;

@@ -95,7 +95,7 @@
     border-radius: 7px;
     background: var(--ui-inset);
     color: var(--ui-dim);
-    font-size: 13px;
+    font-size: var(--sr-f13);
     text-align: left;
   }
 

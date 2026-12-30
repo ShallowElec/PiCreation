@@ -33,7 +33,7 @@
   & .field .label,
   & .studio-radius {
     color: var(--ui-dim);
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 
   & .field .label {
@@ -179,7 +179,7 @@
   --pin: #087855;
   width: 21px;
   height: 21px;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 700;
   border-color: white;
   background: var(--pin);

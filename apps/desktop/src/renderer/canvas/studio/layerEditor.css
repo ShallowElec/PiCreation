@@ -167,7 +167,7 @@
     align-items: center;
     gap: 4px;
     color: var(--ui-dim);
-    font-size: 12px;
+    font-size: var(--sr-f12);
 
     & input {
       accent-color: var(--pia-sun);
@@ -184,7 +184,7 @@
     min-width: 0;
     color: var(--ui-dim);
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
   & [role='alert'] {
     color: var(--sr-err);
