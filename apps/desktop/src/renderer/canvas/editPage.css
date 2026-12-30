@@ -236,6 +236,7 @@
 
 .edit-rail button.on {
   background: var(--pia-paper);
+  box-shadow: var(--edit-line);
   color: var(--ui-ink);
   font-weight: 600;
 
@@ -514,6 +515,8 @@
 /* ---- the picture's states ---- */
 
 .states {
+  --state-height: 48px;
+
   display: flex;
   align-items: flex-start;
   min-width: 0;
@@ -605,7 +608,12 @@
 }
 
 .edit-page .state-card[data-step] {
+  --step-wire: var(--ui-dim);
   counter-increment: edit-step;
+
+  &.on:not(.off, .waits) {
+    --step-wire: var(--pia-sun);
+  }
 
   &::before,
   &::after {
@@ -618,15 +626,18 @@
   &::before {
     top: 23px;
     width: calc(var(--step-gap) - 10px);
-    height: 1px;
-    background: #858585;
+    border-top: 1px solid var(--step-wire);
+  }
+
+  &:is(.off, .waits)::before {
+    border-top-style: dashed;
   }
 
   &::after {
     top: 21px;
     width: 4px;
     height: 4px;
-    border: solid #858585;
+    border: solid var(--step-wire);
     border-width: 1px 1px 0 0;
     rotate: 45deg;
   }
@@ -656,7 +667,7 @@
 .state-face {
   position: relative;
   display: block;
-  height: 48px;
+  height: var(--state-height);
   margin-bottom: 5px;
   overflow: hidden;
   border-radius: 6px;
@@ -813,28 +824,43 @@
 }
 
 .state-draft {
+  position: relative;
   flex: none;
   align-self: center;
   display: grid;
-  gap: 2px;
+  gap: 5px;
   box-sizing: border-box;
   width: var(--draft-width);
   margin-left: 8px;
-  border-left: 1px dashed #ffffff36;
-  line-height: 20px;
+  line-height: 16px;
   text-align: center;
 
   & > span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    line-height: var(--state-height);
     font-weight: 500;
+    border-radius: 6px;
+    outline: 1px dashed #ffffff52;
+    outline-offset: -1px;
   }
 
   & > small {
     color: var(--ui-dim);
     font-size: 12px;
   }
+}
+
+/* A draft can start from an earlier card. Only join it to the end when that is its source. */
+.states-cards:not(.dragging):has(> .state-card.on:last-child:not(.off, .waits)) + .state-draft::before {
+  content: '';
+  position: absolute;
+  top: 23px;
+  right: 100%;
+  width: 8px;
+  border-top: 1px dashed var(--ui-dim);
+  pointer-events: none;
 }
 
 .states-update {

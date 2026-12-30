@@ -4673,6 +4673,7 @@ p.start-words {
  */
 .focus-scene {
   --depth-px: calc(1px * var(--control));
+  --depth-wire: var(--ui-dim);
   position: absolute;
   left: 0;
   top: 0;
@@ -4720,14 +4721,33 @@ p.start-words {
 
 .focus-wires path {
   fill: none;
-  stroke: var(--ui-quiet);
-  stroke-width: calc(1.25 * var(--depth-px));
+  stroke: var(--depth-wire);
+  stroke-width: calc(1.75 * var(--depth-px));
   stroke-linecap: round;
 }
 
-.focus-wires path.chosen,
-.focus-scene:has(> :is(.input, .text):hover) .focus-wires path:only-child {
+.focus-wires path.chosen {
   stroke: var(--pia-sun);
+}
+
+/* Only a single input meets the result at its midpoint. Several arrive at different heights. */
+.focus-scene:not(.leaving):has(> .focus-wires > path:only-child) {
+  &:has(> :is(.input, .text):is(.chosen, :hover)) {
+    --depth-wire: var(--pia-sun);
+  }
+
+  & > .focus-card.main::before {
+    content: '';
+    position: absolute;
+    right: calc(100% + 4 * var(--depth-px));
+    top: 50%;
+    translate: 0 -50%;
+    width: calc(8 * var(--depth-px));
+    height: calc(12 * var(--depth-px));
+    background: var(--depth-wire);
+    clip-path: polygon(0 0, 100% 50%, 0 100%, 0 76%, 50% 50%, 0 24%);
+    pointer-events: none;
+  }
 }
 
 .focus-card {
@@ -4798,13 +4818,18 @@ p.start-words {
 .focus-card:is(.main, .result)::after {
   position: absolute;
   zoom: var(--control);
+  box-sizing: border-box;
   max-width: 100%;
+  padding-inline: 7px;
+  border-radius: 6px;
+  background: var(--ui-lift);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
   font-size: 13px;
-  line-height: 20px;
+  font-weight: 500;
+  line-height: 22px;
   color: var(--ui-dim);
 }
 
@@ -4812,11 +4837,15 @@ p.start-words {
   content: attr(aria-label) / '';
   top: calc(100% + 9px);
   left: 0;
+  background: var(--pia-paper);
+  color: var(--ui-ink);
+  font-weight: 600;
 }
 
 /* A key can end a preview while the pointer is still over the same thumbnail. A held comparison has its own label. */
 .canvas:has(.edit-results[data-peeking='true']) .focus-card.main::after {
   content: '备选预览' / '';
+  color: var(--pia-sun);
 }
 
 .canvas:has(.edit-held) .focus-card.main::after {
@@ -4938,7 +4967,7 @@ p.start-words {
   }
 
   & .focus-tab b {
-    color: var(--ui-ink);
+    color: var(--pia-sun);
     font-weight: 600;
   }
 
