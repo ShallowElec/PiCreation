@@ -83,7 +83,6 @@
     display: none;
   }
 }
-/* As tall as ✦ reaches up from the window's corner, so no track's name lies under it; its controls start right of ✦. */
 .film-timeline-foot {
   flex: none;
   display: flex;
@@ -94,7 +93,7 @@
   overflow-x: auto;
   scrollbar-width: thin;
   height: 56px;
-  padding: 0 14px 0 64px;
+  padding: 0 14px;
   background: var(--ui-pane);
 }
 .pia-step {

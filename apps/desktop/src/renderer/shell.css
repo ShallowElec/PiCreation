@@ -95,7 +95,6 @@ a.link {
 }
 
 /* While a picture is made on this machine's GPU nothing loops: each frame of a loop is GPU time the run loses. */
-:root.gpu-busy .star.busy,
 :root.gpu-busy .minimap-map .running {
   animation: none;
 }
@@ -1604,7 +1603,7 @@ input.number {
   pointer-events: none;
 }
 
-/* ---- the star in the corner, and what unfolds from it ---- */
+/* ---- the corner at the window's foot ---- */
 
 .corner {
   position: fixed;
@@ -1614,107 +1613,15 @@ input.number {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* The agent's line: as wide as reads well, clear of the minimap at the other end. */
-  --agent-width: max(16em, min(36em, calc(100vw - 400px)));
-  /* The corner's box spans the folded row too, an empty strip beside the star that grows with every icon; only what
-     the corner shows takes the pointer, so a press there reaches the canvas. The row takes it while unfolded. */
+  /* Only what the corner shows takes the pointer, so a press beside it reaches the canvas. */
   pointer-events: none;
 }
 
-.corner > :not(.unfold) {
+.corner > * {
   pointer-events: auto;
 }
 
-.star {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  color: var(--sr-t2);
-  transition:
-    color var(--sr-medium),
-    transform var(--sr-medium) var(--sr-drift),
-    filter var(--sr-medium);
-}
-
-.star:hover,
-.star.unfolded {
-  color: var(--sr-star);
-  filter: drop-shadow(0 0 10px oklch(0.975 0.014 85 / 0.6));
-}
-
-.star.unfolded {
-  transform: rotate(45deg);
-}
-
-/* Pictures being made: the star breathes. One failed: it turns the error colour. */
-.star.busy {
-  color: var(--sr-star);
-  animation: star-breathe 1.8s ease-in-out infinite;
-}
-
-.star.bad {
-  color: var(--sr-err);
-}
-
-@keyframes star-breathe {
-  50% {
-    filter: drop-shadow(0 0 12px oklch(0.975 0.014 85 / 0.7));
-  }
-}
-
-:root[data-motion='off'] .star.busy {
-  animation: none;
-}
-
-/* The icons come out of the star one after another, and go back into it. Taller than the star, they reach past it above
-   and below, so it keeps its place 16 px from the edge whether they show or not. */
-.unfold {
-  display: flex;
-  gap: 6px;
-  margin-block: -9px;
-  pointer-events: none;
-}
-
-.unfold .icon-button {
-  opacity: 0;
-  transform: translateX(calc(-14px - var(--i) * 10px)) scale(0.7);
-  transition:
-    opacity 160ms,
-    transform 260ms var(--sr-drift),
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.unfold.shown {
-  pointer-events: auto;
-}
-
-.unfold.shown .icon-button {
-  opacity: 1;
-  transform: none;
-  transition-delay: calc(var(--i) * 22ms);
-}
-
-.unfold .icon-button:disabled {
-  color: var(--sr-t4);
-}
-
-/* A place's name goes under its icon, so the open row reads without a tip for each. */
-.unfold .icon-button.named {
-  display: inline-grid;
-  gap: 3px;
-  align-content: center;
-  min-width: 52px;
-  height: 50px;
-  padding: 0 6px;
-  border-radius: 14px;
-  font-size: 11px;
-}
-
-/* The search unfolds its field in the row, beside its icon; what it finds opens above the row, as a panel does. */
+/* The search unfolds its field beside its icon in the rail. */
 .search {
   display: flex;
   align-items: center;
@@ -1750,7 +1657,7 @@ input.number {
   animation: none;
 }
 
-/* The agent's line grows out of the star along the bottom edge, where the row would unfold (agent/PromptLine.tsx). */
+/* 小派's line (agent/PromptLine.tsx). */
 .agent-line {
   display: flex;
   align-items: center;
@@ -1988,7 +1895,7 @@ input.number {
   background: var(--sr-err);
 }
 
-/* Under way, with nothing to count: a dot that breathes as the star does. */
+/* Under way, with nothing to count: a dot that breathes. */
 .icon-button .mark.busy {
   top: 3px;
   right: 3px;
@@ -2225,7 +2132,7 @@ input.number {
   color: var(--sr-t1);
 }
 
-/* A saved view in the ✦ 视图 panel: its name, which goes there, then rename and delete. */
+/* A saved view in the 视图 panel: its name, which goes there, then rename and delete. */
 .flyout .saved-view {
   display: flex;
   align-items: center;
@@ -2411,7 +2318,7 @@ input.number {
   color: var(--ui-dim);
 }
 
-/* A question from the kernel (ask/AskCard.tsx): out of the star like a panel, over settings and every other card,
+/* A question from the kernel (ask/AskCard.tsx): out of its corner like a panel, over settings and every other card,
    since it may hold up what the user asked for. */
 .flyout.ask {
   position: fixed;
@@ -2923,7 +2830,7 @@ input.number {
 }
 
 /* The facets stay in view beside a long list, under the place's heading, and scroll on their own where they are taller
-   than the place, which stops above the star's row: their foot is never out of reach under it. */
+   than the place: their foot is never out of reach. */
 .model-facets {
   position: sticky;
   top: var(--head);
@@ -3731,16 +3638,12 @@ input.number {
   pointer-events: none;
 }
 
-/* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
-   (.corner: 20 px up, as tall as Corners measures it, the marks on its icons a little above), so the page stops short of
-   that band and nothing on it passes under the row, a billing pill taller than the star included. The backdrop stays
-   readable behind it, even when it is a bright image or colour. */
+/* A place scrolls as one page; places/place.css says where it stands. The backdrop stays readable behind it, even when it
+   is a bright image or colour. */
 .place {
   position: absolute;
-  inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
   /* Its height, which its inset sets, is what a part of a page that keeps within it measures by (cqh), as .model-facets. */
   container-type: size;
-  translate: 100% 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -3748,7 +3651,7 @@ input.number {
   font-size: 14px;
   --measure: 1100px;
   --nav: 200px;
-  /* As wide in every place, so the heading and Esc 回到画布 stay put moving from one place to another. */
+  /* As wide in every place, so the heading and its way back stay put moving from one place to another. */
   --column: 1100px;
   /* How far below the page's top what stays in view as the page scrolls keeps, clear of the heading over it. */
   --head: 112px;
@@ -3826,27 +3729,6 @@ input.number {
   font-size: 30px;
   font-weight: 600;
   letter-spacing: 0.01em;
-}
-
-.place-back {
-  color: var(--sr-t3);
-  font-size: 14px;
-  white-space: nowrap;
-  transition: color var(--sr-quick);
-}
-
-.place-back:hover {
-  color: var(--sr-t1);
-}
-
-.place-back kbd {
-  font: inherit;
-}
-
-.place-back svg {
-  width: 16px;
-  height: 16px;
-  vertical-align: -3px;
 }
 
 .place-main {
@@ -6099,7 +5981,7 @@ span.engine-action {
   background: var(--sr-err-soft);
 }
 
-/* ---- the billing pills beside ✦: one per machine being paid for by the time ---- */
+/* ---- the billing pills: one per machine being paid for by the time ---- */
 .billing-pills {
   display: flex;
   align-items: center;
@@ -7006,20 +6888,7 @@ span.engine-action {
   background: transparent;
 }
 
-/* An update is waiting: a small light on the star. */
-.star.marked::after {
-  content: '';
-  position: absolute;
-  right: 8px;
-  top: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--sr-star);
-  box-shadow: 0 0 8px var(--sr-star);
-}
-
-/* What an imported project lacks, above the ✦ until it is closed. */
+/* What an imported project lacks, in the corner until it is closed. */
 .import-notice h3 {
   display: flex;
   align-items: center;
@@ -9261,7 +9130,7 @@ p.offline button {
 /* ---- a phone's screen, or a window as narrow; narrow.ts draws the same line for the script ---- */
 
 @media (width < 640px) {
-  /* Along the bottom, inside what the phone's own bars leave: the star's strip, and the panels docked above it. */
+  /* Along the bottom, inside what the phone's own bars leave: the corner, and the panels docked above it. */
   :root {
     --strip-bottom: calc(env(safe-area-inset-bottom) + 12px);
     --dock-bottom: calc(var(--strip-bottom) + 52px);
@@ -9278,42 +9147,21 @@ p.offline button {
     min-height: 44px;
   }
 
-  .selection-bar .icon-button,
-  .unfold .icon-button {
+  .selection-bar .icon-button {
     width: 44px;
     height: 44px;
   }
 
   /* One with its name grows to fit it, still at least as big as a finger needs. */
-  .selection-bar .icon-button.named,
-  .unfold .icon-button.named {
+  .selection-bar .icon-button.named {
     width: auto;
   }
 
   .corner {
     right: calc(env(safe-area-inset-right) + 12px);
-    /* The agent's line takes the rest of the strip beside the star. */
-    --agent-width: calc(100vw - 74px - env(safe-area-inset-left) - env(safe-area-inset-right));
   }
 
-  /* More icons than the screen is wide: the row wraps upwards, its first line beside the star, so every icon is in
-     sight at once and none waits off the screen's edge. */
-  .corner {
-    align-items: flex-end;
-  }
-
-  .unfold {
-    flex: 1;
-    flex-wrap: wrap-reverse;
-    min-width: 0;
-    margin-block: 0;
-  }
-
-  .unfold > * {
-    flex: none;
-  }
-
-  /* Panels open across the screen, above the row. */
+  /* Panels open across the screen, above the corner. */
   .corner .flyout,
   .corner .flyout.wide,
   .corner .flyout.log,
@@ -9326,16 +9174,6 @@ p.offline button {
     width: auto;
     min-width: 0;
     max-height: calc(100dvh - var(--dock-bottom) - env(safe-area-inset-top) - 16px);
-  }
-
-  /* Above the row however many lines it wraps to, which Corners measures, and the marks on its icons. */
-  .place {
-    bottom: calc(var(--strip-bottom) + var(--corner-height, 44px) + 20px);
-  }
-
-  /* No keyboard to press Escape on. */
-  .place-back kbd {
-    display: none;
   }
 
   .place[data-place='settings'] {

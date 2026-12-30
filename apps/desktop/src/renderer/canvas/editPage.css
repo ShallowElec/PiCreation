@@ -213,7 +213,7 @@
   background: var(--ui-hair);
 }
 
-.edit-rail > :not(.edit-rail-foot) button {
+.edit-rail > div button {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -229,7 +229,7 @@
   white-space: nowrap;
 }
 
-.edit-rail > :not(.edit-rail-foot) button :is(svg, img) {
+.edit-rail > div button :is(svg, img) {
   width: 19px;
   height: 19px;
 }
@@ -258,36 +258,23 @@
   }
 }
 
-.edit-rail > .edit-rail-foot {
-  grid-template-columns: 1fr 1fr;
-}
-
-.edit-rail-foot::before {
-  grid-column: 1 / -1;
-}
-
-:is(.edit-rail-foot, .edit-zoom) > .icon-button {
+.edit-zoom > .icon-button {
   border-radius: 6px;
   color: inherit;
 }
 
 /* Adjacent buttons must not take presses meant for their neighbours. */
-:is(.edit-rail-foot, .edit-zoom) > .icon-button::before {
+.edit-zoom > .icon-button::before {
   inset-inline: 0;
 }
 
-.edit-rail-foot > .icon-button {
-  width: 100%;
-  height: 30px;
-}
-
 @media (height < 860px), (width < 900px) {
-  .edit-rail > :not(.edit-rail-foot) button {
+  .edit-rail > div button {
     gap: 3px;
     height: 44px;
   }
 
-  .edit-rail > :not(.edit-rail-foot) button :is(svg, img) {
+  .edit-rail > div button :is(svg, img) {
     width: 18px;
     height: 18px;
   }
@@ -1047,16 +1034,7 @@
   }
 }
 
-/* The Agent's line, once open, stands above the row, and above the sheet where that is under it. */
-#root:has(.edit-page) .agent-dock {
-  bottom: 118px;
-}
-
 @media (width < 900px) {
-  #root:has(.edit-page:not(.folded)) .agent-dock {
-    bottom: calc(45vh + 118px);
-  }
-
   #root:has(.edit-page:not(.folded)) .corner {
     bottom: calc(45% + 16px);
   }

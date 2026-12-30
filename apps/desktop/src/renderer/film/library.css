@@ -9,7 +9,7 @@
   font-size: var(--sr-f13);
   outline: none;
 }
-/* Managed, it takes the page under the header, and its end clears the star. */
+/* Managed, it takes the page under the header. */
 .film-library.expanded {
   position: fixed;
   inset: 48px 0 0;

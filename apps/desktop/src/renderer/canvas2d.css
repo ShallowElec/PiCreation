@@ -559,7 +559,7 @@ body,
   top: 9px;
 }
 
-/* Nothing counts how far it is, so its dot breathes, as the star does while something is under way. */
+/* Nothing counts how far it is, so its dot breathes. */
 .card2d-state.making::before {
   animation: mark-breathe 1.8s ease-in-out infinite;
 }
@@ -1241,7 +1241,7 @@ body,
 }
 
 /*
- * The one run button, at the row's end: the star light, with the estimate dimmer inside it, or in its place a warn
+ * The one run button, at the row's end: the accent, with the estimate dimmer inside it, or in its place a warn
  * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
  */
 /* It never shrinks: the row has made room for its word (ControlRow), and a chip gives way first. */
@@ -2982,8 +2982,7 @@ body:has(.canvas .nav-hint) .toasts.top {
   height: 30px;
 }
 
-.cluster .icon-button.on,
-.corner .unfold .icon-button.on {
+.cluster .icon-button.on {
   background: var(--sr-star);
   color: var(--sr-star-ink);
 }
@@ -3176,15 +3175,6 @@ body:has(.canvas .nav-hint) .toasts.top {
   box-sizing: border-box;
   border: 1px solid var(--sr-field);
   background: var(--sr-chrome);
-}
-
-/* ✦ keeps only the places, in a pill of their own while unfolded. */
-.corner .star {
-  width: 40px;
-  height: 40px;
-  border: 1px solid var(--sr-field);
-  background: var(--sr-chrome);
-  box-shadow: 0 8px 24px #000a;
 }
 
 /*
@@ -3816,7 +3806,7 @@ p.start-words {
 }
 
 /*
- * Over the card selected it folds down into its corner by the ✦, and unfolds once that is
+ * Over the card selected it folds down into its corner, and unfolds once that is
  * clear. A clip, not a transform: the notice keeps the box it is measured by (ImportNotice.tsx).
  */
 .corner > .import-notice.folded {
@@ -3826,43 +3816,6 @@ p.start-words {
 
 :root[data-motion='off'] .corner > .import-notice {
   transition: none;
-}
-
-.corner .unfold.shown {
-  padding: 3px;
-  border: 1px solid var(--sr-field);
-  border-radius: 17px;
-  background: var(--sr-chrome);
-  box-shadow: 0 8px 24px #000a;
-}
-
-/* The agent's line grows along the bottom's middle. */
-.agent-dock {
-  --agent-width: max(16em, min(36em, calc(100vw - 600px)));
-  position: fixed;
-  left: 50%;
-  bottom: 16px;
-  z-index: 10;
-  transform: translateX(-50%);
-}
-
-/*
- * Beside the minimap and the zoom pill at the bottom right, which step left of the inspector while it shows, its middle
- * is the middle of the room between them and the star, so the line does not reach under them.
- */
-@media (width >= 640px) {
-  .agent-dock {
-    --agent-left: 72px;
-    --agent-right: 272px;
-    --agent-width: max(16em, min(36em, calc(100vw - var(--agent-left) - var(--agent-right) - 32px)));
-    left: calc((var(--agent-left) + 100vw - var(--agent-right)) / 2);
-  }
-}
-
-@media (min-width: 900px) {
-  #root:has(.canvas > .inspector) .agent-dock {
-    --agent-right: 608px;
-  }
 }
 
 /*
@@ -5349,15 +5302,15 @@ p.start-words {
     animation-name: inspector-up;
   }
 
-  /* ✦ and the Agent's line stand above the sheet. */
-  #root:has(.canvas > .inspector) :is(.corner, .agent-dock) {
+  /* The corner stands above the sheet. */
+  #root:has(.canvas > .inspector) .corner {
     bottom: calc(45% + 16px);
   }
 
   /*
-   * The rail, which is outside the canvas and over it, centres in the room between the project bar and ✦. Where that
+   * The rail, which is outside the canvas and over it, centres in the room between the project bar and the corner. Where that
    * room is shorter than the rail, as above an open sheet, its buttons go on in a second column, as a design tool's
-   * tool bar does in a short window, rather than run under the project bar or over ✦.
+   * tool bar does in a short window, rather than run under the project bar or over the corner.
    */
   #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail {
     top: 58px;
@@ -5447,7 +5400,7 @@ p.start-words {
     --rail-foot: calc(56px + var(--corner-height, 44px) + 8px);
   }
 
-  #root:has(.canvas > .inspector-tab) :is(.corner, .agent-dock) {
+  #root:has(.canvas > .inspector-tab) .corner {
     bottom: 56px;
   }
 

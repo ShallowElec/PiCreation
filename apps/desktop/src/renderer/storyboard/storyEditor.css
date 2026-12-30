@@ -277,8 +277,7 @@
   box-sizing: border-box;
   width: min(1488px, 100%);
   margin: 0 auto;
-  /* It starts right of ✦, so nothing scrolls under it. */
-  padding: clamp(20px, 2.8vh, 42px) clamp(24px, 4vw, 72px) 84px clamp(64px, 4vw, 72px);
+  padding: clamp(20px, 2.8vh, 42px) clamp(24px, 4vw, 72px) 84px;
 }
 
 .script-container.single {
