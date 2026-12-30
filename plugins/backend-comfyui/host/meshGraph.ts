@@ -11,7 +11,7 @@ export type MeshModel = (typeof MESH_MODELS)[number]
 const [TRELLIS, PIXAL] = MESH_MODELS
 export const isMeshModel = (id: string): id is MeshModel => id === TRELLIS || id === PIXAL
 
-export interface MeshWeight extends ModelFile {
+interface MeshWeight extends ModelFile {
   size: number
   sha256: string
   input: string
