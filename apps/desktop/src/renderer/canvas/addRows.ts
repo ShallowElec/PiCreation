@@ -432,7 +432,7 @@ const keyHint = (keymap: readonly KeyBinding[]) => (id: string) => {
 }
 
 /**
- * The commands that apply now: the app's that have keys (the rest are the rail's and the ✦'s), and every plugin's;
+ * The commands that apply now: the app's that have keys (the rest are the rail's, the header's and the sidebar's), and every plugin's;
  * for a page that may not edit, only those that look.
  */
 function commandRows(s: AddSources): AddRow[] {

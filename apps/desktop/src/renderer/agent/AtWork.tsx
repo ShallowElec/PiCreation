@@ -1,6 +1,5 @@
 /**
- * The agents at work, wherever the person is: at the right end of the bar, and in the window's corner over a place,
- * which has none. One says its name, what it does, what it spent and 停止; of several, one that waits for an
+ * The agents at work, wherever the person is: at the right end of the bar, and in the window's corner while no bar is drawn. One says its name, what it does, what it spent and 停止; of several, one that waits for an
  * answer before all, else one that is busy for as long as it is (`useNamed`). It opens on a list of them all. For a while
  * after its task is over (results.ts) an agent says there how that ended instead, and opens what it came to (Receipt.tsx).
  * With none at work the bar has the way to the external agents and to what they did, whose list is the same one, so that
@@ -196,12 +195,15 @@ function useNamed(agents: readonly AgentAtWork[]): string | undefined {
   return named.id
 }
 
-/** Draws the agents at work once for all pages, in the bar of the one that shows, else in the corner. */
+/**
+ * Draws the agents at work once for all pages, in the bar of the one that shows, else in the corner. The project page's
+ * bar has them only while there is something to say: 外部 Agent is in 设置 there.
+ */
 export function AgentsFrame({ store, children }: { store: Store; children: ReactNode }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [tight, setTight] = useState(false)
   const bar = useMemo(() => ({ setSlot, setTight }), [])
-  const away = useStore(store, (s) => s.place.place !== 'canvas')
+  const onHome = useStore(store, (s) => s.home && s.place.place === 'canvas')
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const agents = useStore(store, (s) => s.agents)
   const named = useNamed(agents)
@@ -209,11 +211,11 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
     <SlotContext value={bar}>
       {children}
       {mayEdit && <Told agents={agents} />}
-      {slot && !away ? (
+      {slot ? (
         createPortal(
           <>
             <CreationEntry store={store} />
-            <AtWork store={store} named={named} inBar={tight ? 'tight' : 'wide'} />
+            <AtWork store={store} named={named} inBar={onHome ? undefined : tight ? 'tight' : 'wide'} />
           </>,
           slot,
         )
@@ -230,7 +232,7 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
 /** How long the bar goes on naming an agent once the pointer or the focus left it, as a touch leaves between two taps. */
 const HOLD_MS = 1000
 
-function AtWork({ store, named, inBar }: { store: Store; named: string | undefined; inBar?: 'wide' | 'tight' }) {
+function AtWork({ store, named, inBar }: { store: Store; named: string | undefined; inBar?: 'wide' | 'tight' | undefined }) {
   const all = useStore(store, (s) => s.agents)
   const builtin = useStore(store, (s) => s.agent)
   const turn = builtin?.running.findLast((t) => t.client === client)
@@ -363,7 +365,7 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
           tip={current ? false : !!result || inBar === 'tight'}
           description={current ? (gone ? doing || undefined : doingText(first, running)) : connected ? '已连接' : undefined}
           menuClass="flyout at-work-list"
-          align={inBar && elsewhere !== undefined ? 'left' : 'window'}
+          align="window"
           menu={list}
         >
           {current ? (

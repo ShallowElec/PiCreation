@@ -65,12 +65,13 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
   /** Its shot, where the page shows it; else its card, on the canvas. */
   const show = (id: string) => {
     const shot = readImage(store.state.doc.nodes[id])?.shotId
-    const { workspace, doc, backend } = store.state
+    const { workspace, doc, backend, home, place: at } = store.state
     const episode = activeEpisode(film)
     const here =
       (workspace === 'board' && episode.story.shots.some((s) => s.id === shot)) ||
       (workspace === 'edit' && followCut(doc, episode, activeCut(episode), backend).clips.some((c) => c.shotId === shot))
-    if (shot && here) chooseShot(store, shot)
+    if (shot && here && (home || at.place !== 'canvas')) goTo(store, { workspace, shot })
+    else if (shot && here) chooseShot(store, shot)
     else goTo(store, { card: id })
   }
   const said = `${word} ${count}`.trim()

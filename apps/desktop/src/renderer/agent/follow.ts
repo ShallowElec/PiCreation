@@ -162,7 +162,7 @@ function yieldToPerson(store: Store, turn: string) {
   })
   const hand = (e: Event) => {
     const el = e.target
-    if (!(el instanceof Element) || el.closest('.agent-dock, .film-agent-changes, .film-agent-decisions, :disabled')) return
+    if (!(el instanceof Element) || el.closest('.ask-panel, .film-agent-changes, .film-agent-decisions, :disabled')) return
     if (e.type === 'input') return release()
     if (e.type === 'wheel') {
       if (el.closest('.film-timeline-scroll') || (el.closest('.canvas') && !el.closest(OWN_WHEEL) && e.defaultPrevented)) release()
@@ -180,7 +180,7 @@ function yieldToPerson(store: Store, turn: string) {
       e.isComposing ||
       !(e.target instanceof Element) ||
       e.target.closest(
-        '.agent-dock, input, textarea, select, [contenteditable=true], [role=dialog], .film-agent-changes, .film-agent-decisions',
+        '.ask-panel, input, textarea, select, [contenteditable=true], [role=dialog], .film-agent-changes, .film-agent-decisions',
       )
     )
       return

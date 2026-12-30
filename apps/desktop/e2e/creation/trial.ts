@@ -386,7 +386,7 @@ export class Trial {
     const line = page.locator('.agent-line:not([inert])').getByRole('textbox', { name: '让 Agent 做', exact: true })
     if (!(await line.isVisible())) {
       // An empty canvas gives the first picture's prompt focus. A slash there is text, not a shortcut.
-      const button = page.getByRole('button', { name: '问小派 /', exact: true })
+      const button = page.getByRole('button', { name: '问小派', exact: true })
       if (await button.isVisible()) await button.click()
       else await page.keyboard.press('/')
     }

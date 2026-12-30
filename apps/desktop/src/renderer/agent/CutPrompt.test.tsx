@@ -517,7 +517,7 @@ it.each([
   store.set({ workspace: area === '.canvas' ? 'canvas' : 'edit', agent: { ...store.state.agent!, running: [turn] } })
   shown.show(<Watching store={store} />)
   await gesture('pointermove', area)
-  await gesture('wheel', '.agent-dock')
+  await gesture('wheel', '.ask-panel')
   expect(store.state.agentManual).toBeNull()
   await gesture(type, area)
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [titleEdit()] } }))

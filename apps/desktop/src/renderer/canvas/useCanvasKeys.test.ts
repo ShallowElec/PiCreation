@@ -364,7 +364,7 @@ it('Escape in a field with words in it on a picture’s page only leaves the fie
   page.show(null)
 })
 
-it('Ctrl+, opens 设置 at the section it showed last, as its icon in ✦ does', () => {
+it('Ctrl+, opens 设置 at the section it showed last, as its entry in the sidebar does', () => {
   // What a key's target is typing in is asked of the page's elements, which the fake window has none of.
   vi.stubGlobal('HTMLElement', class {})
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })

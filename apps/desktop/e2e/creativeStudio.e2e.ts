@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
-import { launch, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
+import { launch, newHome, node, test, TWO_RUNS, openSidebar } from './app'
 import { recording } from './fixtures/studio/local/recording'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/studio', import.meta.url)) }
@@ -349,9 +349,9 @@ test('offers CPU recognition separately from the CUDA rewrite environment in eng
   try {
     const page = await app.firstWindow()
     await page.locator('.canvas').waitFor()
-    await unfoldPlaces(page)
+    await openSidebar(page)
     await page
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const card = page.locator('[data-backend="pp-ocrv6"]')

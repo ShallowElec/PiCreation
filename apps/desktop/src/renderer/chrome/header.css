@@ -1,4 +1,4 @@
-/* The bar along the top of a film's pages (Header.tsx). The pages' names stand in the window's middle whatever is beside them. */
+/* The bar along the top of a film's pages and of the places (Header.tsx). The pages' names stand in the window's middle whatever is beside them. */
 .frame-header {
   position: fixed;
   inset: 0 0 auto;
@@ -87,19 +87,57 @@
   flex: none;
 }
 
-.header-left .home-nav-btn:has(.way-out) {
-  gap: 4px;
+.header-left .sidebar-button {
+  justify-content: center;
+  width: 36px;
+  padding: 0;
+  border-radius: 6px;
 }
 
-.header-left .way-out {
-  color: var(--ui-dim);
-  font-size: 12px;
+.header-left .sidebar-button svg {
+  width: 20px;
+  height: 20px;
 }
 
-.project-sep {
-  color: var(--ui-quiet);
-  font-size: 12px;
-  user-select: none;
+/* Where ☰ is in a project: over a place the sidebar stands, and nothing beside it moves. */
+.header-mark {
+  width: 28px;
+  height: 28px;
+  margin-inline: 4px;
+  border-radius: 6px;
+  background: url('../home/icon.webp') center / cover;
+}
+
+/* What ☰ would show, or what 小派 does with its line closed. */
+.frame-header .home-nav-btn:has(> .menu-news) {
+  position: relative;
+}
+
+.menu-news {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pia-sun);
+}
+
+.menu-news.bad {
+  background: var(--sr-err);
+}
+
+.menu-news.busy {
+  animation: mark-breathe 1.8s ease-in-out infinite;
+}
+
+:root[data-motion='off'] .menu-news.busy,
+:root.gpu-busy .menu-news.busy {
+  animation: none;
+}
+
+.frame-header ~ p.offline {
+  top: 60px;
 }
 
 .header-left > :is(.header-project, .home-menu-button:has(.header-project)) {
@@ -179,12 +217,12 @@ span.header-project > span {
   flex: none;
 }
 
-/* Then a server says only its name, a save that failed takes the place of what is not the way out or the project's menu,
-   those two shrink to their icons, and nothing else stays. */
+/* Then a server says only its name, a save that failed takes the place of the server and the episode, the project's menu
+   shrinks to its icon, and at the last only that and ☰ stay, with undo and redo in the menu. */
 .header-left[data-tight~='1'] .server-chip .quiet-inline,
-.header-left:is([data-tight~='2']:has(.save-failed), [data-tight~='4'])
-  > :is(.header-history, .server-chip, .home-menu-button:has(.header-episode)),
-.header-left[data-tight~='3'] :is(.project-sep, .way-out, button.header-project > span) {
+.header-left:is([data-tight~='2']:has(.save-failed), [data-tight~='3']) > :is(.server-chip, .home-menu-button:has(.header-episode)),
+.header-left[data-tight~='4'] button.header-project > span,
+.header-left[data-tight~='5'] > .header-history {
   display: none;
 }
 
@@ -192,7 +230,7 @@ span.header-project > span {
   min-width: 72px;
 }
 
-.header-left[data-tight~='3'] > .home-menu-button:has(.header-project) {
+.header-left[data-tight~='4'] > .home-menu-button:has(.header-project) {
   flex: none;
   min-width: 0;
 }
@@ -269,7 +307,7 @@ span.header-project > span {
 /*
  * What steps back where there is too little room (`useTight` in Header.tsx): the words beside icons, then what a figure
  * is of and a machine's longer name, then all of a machine but its cost and 保持开机, with the people as one number; then
- * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which ✦ leads to as
+ * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which 设置 has as
  * well; then all machines but the first are counted; then the agent at work has its name, its state and 停止 alone,
  * then the room of the queue, and then no state either, over whatever is left. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
  * the minute stays in sight.

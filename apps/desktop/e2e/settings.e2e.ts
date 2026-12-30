@@ -3,10 +3,10 @@ import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { cameraOf, launch, makePicture, newHome, node, openCurrentProject, stillCamera, test, unfoldPlaces } from './app'
+import { cameraOf, launch, makePicture, newHome, node, openCurrentProject, stillCamera, test, openSidebar } from './app'
 
 /**
- * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them, or
+ * Each place beside the canvas, by its entry in the sidebar, with its sections in the order its side list shows them, or
  * its tabs: the 模型库's; a place of one page has neither. 插件 lays out its own tabs and pages (plugins.e2e.ts).
  */
 const PLACES: [string, string[]][] = [
@@ -15,17 +15,17 @@ const PLACES: [string, string[]][] = [
   ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '外部 Agent']],
 ]
 
-test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
+test('every place opens from its entry, and every section of it from its side list with its heading', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     for (const [place, sections] of PLACES) {
       await test.step(place, async () => {
-        // An icon's name goes on to say what is new there, such as the engines' new log lines.
+        // An entry's name goes on to say what is new there, such as the engines' new log lines.
         await window
-          .locator('.unfold')
+          .locator('.sidebar')
           .getByRole('button', { name: new RegExp(`^${place}(：|$)`) })
           .click()
         const page = window.getByRole('region', { name: place })
@@ -49,22 +49,22 @@ test('every place opens from its icon, and every section of it from its side lis
   }
 })
 
-test('every place has its heading and Esc 回到画布 at the same spots, so they stay put going from one to another', async () => {
+test('every place has its heading and 回到「项目名」 at the same spots, so they stay put going from one to another', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     const spots = new Set<string>()
     for (const place of [...PLACES.map(([name]) => name), '插件']) {
       await window
-        .locator('.unfold')
+        .locator('.sidebar')
         .getByRole('button', { name: new RegExp(`^${place}(：|$)`) })
         .click()
       const page = window.getByRole('region', { name: place })
-      await expect.poll(() => page.boundingBox()).toMatchObject({ x: 0 })
+      await expect.poll(() => page.boundingBox()).toMatchObject({ x: 88 })
       const heading = await page.getByRole('heading', { level: 1 }).boundingBox()
-      const back = await page.getByRole('button', { name: '回到画布' }).boundingBox()
+      const back = await page.getByRole('button', { name: /^回到「/ }).boundingBox()
       spots.add(`${heading?.x} ${back?.x}`)
     }
     expect([...spots]).toHaveLength(1)
@@ -86,16 +86,11 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     let camera = { x: 0, y: 0, z: 1 }
     await expect.poll(async () => (camera = await stillCamera(window)).z).not.toBe(1)
 
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
-    // The place takes the window but for the band of the ✦ row, so nothing on its page scrolls under the row.
-    const row = await window.locator('.corner').boundingBox()
-    const top = row?.y ?? 0
-    await expect.poll(() => place.boundingBox()).toEqual({ x: 0, y: 0, width: w, height: expect.any(Number) })
-    const shown = await place.boundingBox()
-    expect(shown && shown.height).toBeLessThanOrEqual(top)
-    expect(shown && shown.height).toBeGreaterThan(h - 100)
+    // The place takes the window but for the header and the sidebar.
+    await expect.poll(() => place.boundingBox()).toEqual({ x: 88, y: 48, width: w - 88, height: h - 48 })
     const box = await canvas.boundingBox()
     expect(box && box.x + box.width).toBeLessThanOrEqual(0)
     await expect(window.locator('.settings-scrim')).toHaveCount(0)
@@ -115,7 +110,7 @@ test('a setting found by search is changed in its row, and keeps its value and i
     const window = await app.firstWindow()
     const open = async () => {
       await window.locator('.canvas').waitFor()
-      await unfoldPlaces(window)
+      await openSidebar(window)
       await window.getByRole('button', { name: '设置', exact: true }).click()
     }
     await open()
@@ -146,7 +141,7 @@ test('a search result chosen keeps the search and its results, so the next is on
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     const field = place.getByRole('searchbox', { name: '搜索设置' })
@@ -165,7 +160,7 @@ test('Escape after a search result was clicked empties the search and stays in s
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     const field = place.getByRole('searchbox', { name: '搜索设置' })
@@ -187,7 +182,7 @@ test('只看已修改的 on a fresh home says every setting is at its default', 
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('button', { name: /^只看已修改的/ }).click()
@@ -202,7 +197,7 @@ test('只看已修改的 shows an upstream whose download source was picked, mar
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.locator('.place-nav-group').getByRole('button', { name: '网络', exact: true }).click()
@@ -221,7 +216,7 @@ test('the switch for share links on the local network, found by search, opens th
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('searchbox', { name: '搜索设置' }).fill('局域网')
@@ -242,7 +237,7 @@ test('a search for 访问令牌 finds the external agents’ tokens, and choosin
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('searchbox', { name: '搜索设置' }).fill('访问令牌')
@@ -261,7 +256,7 @@ test('the default model is one picker showing the model new pictures get, picked
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.locator('.place-nav-group').getByRole('button', { name: '新图片默认值', exact: true }).click()
@@ -281,7 +276,7 @@ async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   const window = await app.firstWindow()
   await window.locator('.canvas').waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
-  await unfoldPlaces(window)
+  await openSidebar(window)
   await window.getByRole('button', { name: '设置', exact: true }).click()
   return window.getByRole('region', { name: '设置' })
 }
@@ -336,9 +331,9 @@ test('on a fresh home, the WebUI the person would run themselves shows 未连接
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const card = window.getByRole('region', { name: '引擎与平台' }).locator('.engine-card', { hasText: 'AUTOMATIC1111' })
@@ -357,9 +352,9 @@ test('engine performance keeps other hardware folded and links the same-test com
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const card = window.locator('.engine-card', { has: window.getByRole('heading', { name: 'Tela', exact: true }) })
@@ -404,9 +399,9 @@ test('Tela offers installation until connected and lists its own models alongsid
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('expected a loopback port')
     const window = await app.firstWindow()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const card = (name: string) => window.locator('.engine-card', { has: window.getByRole('heading', { name, exact: true }) })
@@ -452,9 +447,9 @@ test('Tela installs in one click, offers MiniMax-H3 and reopens its real server 
     const app = await launch(home)
     try {
       const window = await app.firstWindow()
-      await unfoldPlaces(window)
+      await openSidebar(window)
       await window
-        .locator('.unfold')
+        .locator('.sidebar')
         .getByRole('button', { name: /^引擎与平台/ })
         .click()
       const card = window.locator('.engine-card', { has: window.getByRole('heading', { name: 'Tela', exact: true }) })
@@ -508,9 +503,9 @@ test('NCNN installs in one click without models, survives a restart and can be r
     const app = await launch(home)
     try {
       const window = await app.firstWindow()
-      await unfoldPlaces(window)
+      await openSidebar(window)
       await window
-        .locator('.unfold')
+        .locator('.sidebar')
         .getByRole('button', { name: /^引擎与平台/ })
         .click()
       const card = window.locator('.engine-card', { has: window.getByRole('heading', { name: 'NCNN 本地引擎', exact: true }) })
@@ -565,9 +560,9 @@ async function mediaHome(plugin: string, files: string[]) {
 
 async function mediaEngine(app: Awaited<ReturnType<typeof launch>>, name: string) {
   const window = await app.firstWindow()
-  await unfoldPlaces(window)
+  await openSidebar(window)
   await window
-    .locator('.unfold')
+    .locator('.sidebar')
     .getByRole('button', { name: /^引擎与平台/ })
     .click()
   const card = window.locator('.engine-card', { has: window.getByRole('heading', { name, exact: true }) })
@@ -671,9 +666,9 @@ test('Multimodal.cpp installs in one click, reopens its real server and keeps we
     const app = await launch(home, env)
     try {
       const window = await app.firstWindow()
-      await unfoldPlaces(window)
+      await openSidebar(window)
       await window
-        .locator('.unfold')
+        .locator('.sidebar')
         .getByRole('button', { name: /^引擎与平台/ })
         .click()
       const card = window.locator('.engine-card', { has: window.getByRole('heading', { name: 'Multimodal.cpp', exact: true }) })
@@ -724,9 +719,9 @@ test('Multimodal.cpp offers 安装 beside 连接 and leads a service without wei
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('expected a loopback port')
     const window = await app.firstWindow()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const card = window.locator('.engine-card', { has: window.getByRole('heading', { name: 'Multimodal.cpp', exact: true }) })
@@ -805,8 +800,8 @@ test('Multimodal.cpp offers a missing precision for download and draws only with
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('expected a loopback port')
     const window = await app.firstWindow()
-    await unfoldPlaces(window)
-    const places = window.locator('.unfold')
+    await openSidebar(window)
+    const places = window.locator('.sidebar')
     await places.getByRole('button', { name: /^引擎与平台/ }).click()
     if (ncnn) {
       const engine = window.locator('.engine-card', { has: window.getByRole('heading', { name: 'NCNN 本地引擎', exact: true }) })
@@ -874,9 +869,9 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const place = window.getByRole('region', { name: '引擎与平台' })
@@ -903,9 +898,9 @@ test('a platform that cannot be reached keeps its card in the grid with 未连�
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {
     const window = await app.firstWindow()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const place = window.getByRole('region', { name: '引擎与平台' })

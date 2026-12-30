@@ -15,6 +15,7 @@ import { endsInEdit, register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
 import { AgentsFrame } from '../agent/AtWork'
 import { Header, presenceLabel, VIEW_ONLY } from './Header'
+import { LibraryPanel } from './LibraryPanel'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -106,6 +107,8 @@ function page({
     project: { name: '海边灯塔', dir: '/projects/lighthouse', ...(owner ? { owner } : {}) },
     llmSpent: [],
     questions: [],
+    asks: [],
+    plugins: { plugins: [] },
     spent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
     preferences: { keys: {}, remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
     principal: { scopes },
@@ -144,6 +147,28 @@ it.each(['canvas', 'script', 'board', 'edit'] as const)('says on %s who is at wo
 })
 
 it.each([
+  ['a dot while one was at work just now', 60_000, true],
+  ['none for one that called an hour ago', 3_600_000, false],
+])('leads to the external agents, with %s', async (_, ago, dot) => {
+  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
+  vi.spyOn(api, 'devices').mockResolvedValue([
+    { id: 'a', kind: 'agent', name: 'Claude Code', scopes: ['view'], createdAt: 0, expiresAt: null, lastUsedAt: Date.now() - ago },
+  ])
+  const store = page({ scopes: [...OWNER, 'admin'] })
+  const shown = mount(
+    <AgentsFrame store={store}>
+      <Header store={store} />
+    </AgentsFrame>,
+  )
+  await shown.settle()
+
+  expect(shown.tagged('span').some((span) => span['aria-label'] === '已连接')).toBe(dot)
+  await shown.click('外部 Agent')
+  await shown.click('接入与管理')
+  expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
+})
+
+it.each([
   ['canvas', '画布'],
   ['script', '剧本'],
   ['board', '分镜'],
@@ -162,20 +187,24 @@ it('画布 leads back to the canvas from a picture’s page, and does nothing on
   expect([onCanvas, store.state.leavePicture]).toEqual([false, true])
 })
 
-it('goes to the page pressed', async () => {
+it.each([
+  ['a page of the project', {}],
+  ['a place', { place: { place: 'models' } }],
+] as const)('goes from %s to the page pressed', async (_, at) => {
   const store = page()
+  store.set(at)
   const shown = mount(<Header store={store} />)
   await shown.click('剪辑')
   await shown.settle()
-  expect(store.state.workspace).toBe('edit')
+  expect([store.state.workspace, store.state.place]).toEqual(['edit', { place: 'canvas' }])
 })
 
 it.each([
-  ['the owner', OWNER, ['项目', '海边灯塔', '撤销', '重做'], false],
-  ['who may edit', EDITOR, ['海边灯塔', '撤销', '重做'], false],
-  ['who may only look', ['view'], [], true],
-])('at its left on 剧本 gives %s what they may do', (_, scopes, buttons, viewOnly) => {
-  const shown = mount(<Header store={page({ at: 'script', scopes, history: { undo: '修改剧本', redo: '添加镜头' } })} />)
+  ['the owner', OWNER, ['菜单', '海边灯塔', '撤销', '重做'], false],
+  ['who may edit', EDITOR, ['菜单', '海边灯塔', '撤销', '重做'], false],
+  ['who may only look', ['view'], ['菜单'], true],
+])('at the left of every page gives %s what they may do', (_, scopes, buttons, viewOnly) => {
+  const shown = mount(<Header store={page({ at: 'canvas', scopes, history: { undo: '修改剧本', redo: '添加镜头' } })} />)
   const said = shown.said()
   expect(said.slice(0, said.indexOf('画布'))).toEqual(buttons)
   expect(shown.text()).toContain('海边灯塔')
@@ -299,6 +328,15 @@ it.each([
   await shown.settle()
   release()
   expect(steps).toEqual(['saved', 'undone'])
+})
+
+it('has undo and redo in the project’s menu where the bar has no room for them', async () => {
+  fitsFrom(5)
+  const undo = vi.spyOn(act, 'undo').mockResolvedValue(undefined)
+  const shown = mount(<Header store={page({ history: { undo: '修改镜头' } })} />)
+  await shown.click('海边灯塔')
+  await shown.click('撤销「修改镜头」')
+  expect(undo).toHaveBeenCalledOnce()
 })
 
 it('leaves its keys to a menu or a drawer open over the page', async () => {
@@ -429,7 +467,13 @@ it('counts beside 设定与素材 the settings without a picture, but for voices
 })
 
 it.each(['canvas', 'script', 'board'] as const)('opens 设定与素材 beside %s, lit meanwhile, and closes it again', async (at) => {
-  const shown = mount(<Header store={page({ at })} />)
+  const store = page({ at })
+  const shown = mount(
+    <>
+      <Header store={store} />
+      <LibraryPanel store={store} />
+    </>,
+  )
   const lit = () => shown.tagged('button').find((b) => b['aria-label'] === '设定与素材')?.['aria-expanded']
   const seen = [[lit(), shown.said().includes('关闭素材与设定')]]
   await shown.click('设定与素材')

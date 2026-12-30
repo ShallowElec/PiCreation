@@ -21,8 +21,9 @@ import {
   stillCamera,
   test,
   TWO_RUNS,
-  unfoldPlaces,
+  openSidebar,
   startWire,
+  openProjects,
 } from './app'
 
 /** The panel of the selection's settings along the right edge. */
@@ -160,8 +161,8 @@ test('a key the platform refused stays refused on an empty canvas when a later c
     const row = await refusedRow(startOf(window))
 
     // The canvas says what is missing, so the place's icon does not say it again.
-    await unfoldPlaces(window)
-    const engines = window.locator('.unfold').getByRole('button', { name: /^引擎与平台/ })
+    await openSidebar(window)
+    const engines = window.locator('.sidebar').getByRole('button', { name: /^引擎与平台/ })
     await expect(engines).not.toHaveAccessibleName(/没有可用的引擎或平台/)
     await engines.click()
     const card = window.getByRole('region', { name: '引擎与平台' }).locator('.engine-card', { hasText: '测试平台' })
@@ -453,13 +454,13 @@ test('what was typed and picked on an empty canvas is there after 剧本, the pr
 
     const home = window.getByRole('main', { name: '项目', exact: true })
     const itsCard = home.getByRole('button', { name: '打开「未命名项目」', exact: true })
-    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(window)
     await itsCard.click()
     await there('雾中灯塔，雨夜')
     // The sample opens as another project, which loads the page anew.
     await start.getByRole('button', { name: '打开示例', exact: true }).click()
     await expect(node(window, '海边灯塔')).toBeVisible()
-    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(window)
     await itsCard.click()
     await there('雾中灯塔，雨夜')
   } finally {
@@ -495,11 +496,11 @@ test('the first picture, waiting for a download, starts once something can make 
     await expect(window.locator('.draft-card .draft-start')).toBeVisible()
     // The sample opens as another project, which loads the page anew, and so does going back.
     const home = window.getByRole('main', { name: '项目', exact: true })
-    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(window)
     await home.getByRole('button', { name: '打开', exact: true }).click()
     await window.getByRole('menuitem', { name: '打开示例', exact: true }).click()
     await expect(node(window, '海边灯塔')).toBeVisible()
-    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(window)
     await home.getByRole('button', { name: '打开「未命名项目」', exact: true }).click()
     await expect(window.locator('.node .draft-start')).toBeVisible()
 
@@ -2124,7 +2125,7 @@ test('settings turn the stars on, remember the choice after a restart, and turn 
     await makePicture(window, [0.4, 0.3], '灯塔')
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(window.locator('canvas.sky')).toBeHidden()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await expect(window.locator('canvas.sky')).toBeHidden()
     await window.getByRole('button', { name: '外观与动画', exact: true }).click()
@@ -2140,7 +2141,7 @@ test('settings turn the stars on, remember the choice after a restart, and turn 
     const window = await second.firstWindow()
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(window.locator('canvas.sky')).toBeVisible()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '外观与动画', exact: true }).click()
     await window.getByRole('radio', { name: '纯色', exact: true }).click()
@@ -2156,7 +2157,7 @@ test('with the 3D view off, Enter opens the picture page flat, without the way t
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '画布与输入', exact: true }).click()
     await window.getByRole('switch', { name: '3D 视图' }).click()
@@ -2571,14 +2572,12 @@ test('the minimap starts folded with one picture, M unfolds it opaque, dragging 
   }
 })
 
-test('a double-click on the empty canvas beside the folded star starts a new picture', async () => {
+test('a double-click at the empty canvas’s bottom-left corner starts a new picture', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    const star = await window.getByRole('button', { name: '页面', exact: true }).boundingBox()
-    if (!star) throw new Error('the star is not on screen')
-    // Where the row would unfold: folded, nothing is there but the canvas.
-    await window.mouse.dblclick(star.x + star.width + 120, star.y + star.height / 2)
+    // Where notices and questions come up: with none, nothing is there but the canvas.
+    await window.mouse.dblclick(180, (await window.evaluate(() => innerHeight)) - 40)
     await expect(window.getByPlaceholder('描述你想要的画面，回车生成')).toBeFocused()
   } finally {
     await app.close()

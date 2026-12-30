@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { launchAtStart, test } from './app'
+import { launch, launchAtStart, test, openProjects } from './app'
 
 for (const output of ['图片', '视频']) {
   test(`the studio opens an editable ${output} draft without starting a run`, async () => {
@@ -18,16 +18,16 @@ for (const output of ['图片', '视频']) {
   })
 }
 
-test('the external agent menu opens beside its studio button and leads to connection settings', async () => {
-  const app = await launchAtStart()
+test('the external agent menu opens under its button in the header and leads to connection settings', async () => {
+  const app = await launch()
   try {
     const page = await app.firstWindow()
-    const button = page.getByRole('navigation', { name: '画室导航' }).getByRole('button', { name: '外部 Agent', exact: true })
+    const button = page.locator('.frame-header').getByRole('button', { name: '外部 Agent', exact: true })
     await button.click()
     const manage = page.getByRole('button', { name: '接入与管理', exact: true })
     await expect(manage).toBeVisible()
     const [anchor, menu] = await Promise.all([button.boundingBox(), page.locator('.at-work-list').boundingBox()])
-    if (!anchor || !menu) throw new Error('The studio button or its menu disappeared')
+    if (!anchor || !menu) throw new Error('The button or its menu disappeared')
     expect(menu.x).toBeLessThan(anchor.x + anchor.width)
     await manage.click()
     await expect(page.getByRole('heading', { name: '外部 Agent', exact: true })).toBeVisible()
@@ -53,7 +53,7 @@ test('the assistant takes multiline text to the canvas and back without sending 
     await draft.press('Shift+Enter')
     await page.keyboard.insertText('亮起了灯')
     await draft.press('Escape')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await expect(idea).toHaveValue('黄昏的海岸\n远处的灯塔\n亮起了灯')
     await page.getByRole('button', { name: '带到画布' }).click()
     await expect(draft).toHaveValue('黄昏的海岸\n远处的灯塔\n亮起了灯')

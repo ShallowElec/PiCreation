@@ -8,11 +8,11 @@ import { clientViewSchema } from '@picreation/kernel/shared/view'
 import { act, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
-import { Navigation } from '../canvas/navigation'
 import { View } from '../canvas/view'
 import { useViewReport } from '../canvas/viewReport'
-import { Corners } from '../chrome/Corners'
+import { AskPanel } from '../chrome/AskPanel'
 import { Header } from '../chrome/Header'
+import { Sidebar } from '../chrome/Sidebar'
 import { mount } from '../fakeDom'
 import { goTo } from '../pages'
 import { openPanel } from '../panels'
@@ -450,7 +450,7 @@ it('opens the existing draft and sends the displayed frame, box, selection and e
   shown.show(
     <>
       <Reporting />
-      <Corners store={store} view={view} navigation={new Navigation(view)} />
+      <AskPanel store={store} />
     </>,
   )
   await shown.click('指哪改哪')
@@ -1206,11 +1206,12 @@ it('opens at the shot asked for once, and an episode opened again where its play
   expect([asked, playhead()]).toEqual([72, 144])
 })
 
-it.each(['画布', '项目'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
+it.each(['画布', '首页'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
   const { store, shown } = cutPage('s9')
   shown.show(
     <>
       <Header store={store} />
+      <Sidebar store={store} />
       <FilmWorkspace store={store} />
     </>,
   )

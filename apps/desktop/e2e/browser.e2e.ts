@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { devices, expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
-import { makePicture, newHome, node, openCurrentProject, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
+import { makePicture, newHome, node, openCurrentProject, personToken, startKernel, test, TWO_RUNS, openSidebar, openProjects } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
@@ -89,11 +89,11 @@ test('in a browser, the sky stays in the window behind a place, whose shade has 
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await unfoldPlaces(page)
+    await openSidebar(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '外观与动画', exact: true }).click()
     await page.getByRole('radio', { name: '星空', exact: true }).click()
-    await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
+    await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 88, y: 48 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
     await page.getByRole('radio', { name: '纯色', exact: true }).click()
     await page.getByLabel('背景颜色', { exact: true }).fill('#ffffff')
@@ -115,7 +115,7 @@ test('in a browser, a chosen background image previews, persists after reload, a
   const { close } = await open(page)
   const openBackground = async () => {
     await page.locator('.canvas').waitFor()
-    await unfoldPlaces(page)
+    await openSidebar(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '外观与动画', exact: true }).click()
     return page.locator('.pref.canvas-background')
@@ -159,7 +159,7 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await page.getByRole('button', { name: '打开', exact: true }).click()
     await page.getByRole('menuitem', { name: '打开文件夹…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
@@ -197,7 +197,7 @@ test('in a browser, a long chosen folder path ellipsizes in the file browser and
     const long = join(home, 'a-folder-whose-name-alone-runs-to-sixty-characters-in-length')
     mkdirSync(long)
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await page.getByRole('button', { name: '打开', exact: true }).click()
     await page.getByRole('menuitem', { name: '打开文件夹…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
@@ -226,7 +226,7 @@ test('a shared project’s card keeps whose it is and 仅查看 whole inside it,
       await route.fulfill({ json: shared })
     })
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     const shown = page.locator('.home-card').filter({ hasText: 'xycloud' })
     await expect(shown).toBeVisible()
     const card = await shown.boundingBox()
@@ -390,9 +390,9 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
       await expect(node(viewer, '雾中灯塔').getByRole('button', { name: '生成', exact: true })).toHaveAttribute('aria-disabled', 'true')
       await expect(viewer.locator('.node .card2d-out')).toBeHidden()
 
-      await unfoldPlaces(viewer)
+      await openSidebar(viewer)
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
-      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|^项目$/ })).toHaveCount(0)
+      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|^首页$/ })).toHaveCount(0)
 
       // A picture dropped in is refused, saying how to get to edit, and nothing new starts where a viewer double-clicks.
       const dataTransfer = await viewer.evaluateHandle((png) => {
@@ -417,7 +417,7 @@ test('in a browser, the remote access switch and pairing show where they would b
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await unfoldPlaces(page)
+    await openSidebar(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const card = page.getByRole('region', { name: '设置' })
     await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -460,7 +460,7 @@ test('on a plain-HTTP network address, copying the log by hand copies the lines 
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
-    await unfoldPlaces(page)
+    await openSidebar(page)
     await page.getByRole('button', { name: /^引擎与平台/ }).click()
     await expect(page.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
     await page.getByRole('button', { name: /^复制 \d+ 条$/ }).click()
@@ -698,17 +698,13 @@ test.describe('on a phone', () => {
     }
   })
 
-  test('on a phone every star-menu item is reachable', async ({ page }) => {
+  test('on a phone every entry of the sidebar is reachable', async ({ page }) => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await unfoldPlaces(page, 'tap')
-      const row = page.locator('.unfold')
-      // More icons than fit across the screen: the row wraps, and none needs scrolling to.
-      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-      for (const item of await row.getByRole('button').all()) {
+      await openSidebar(page, 'tap')
+      for (const item of await page.locator('.sidebar').getByRole('button').all()) {
         await expect(item).toBeInViewport({ ratio: 1 })
-        // Polled: the icons grow to their size one after another as the row unfolds.
         const target = () =>
           item.evaluate((el) => {
             const box = el.getBoundingClientRect()
@@ -723,28 +719,17 @@ test.describe('on a phone', () => {
     }
   })
 
-  test('on a phone settings fill the screen above the ✦ row, with every section reachable from the list above them', async ({ page }) => {
+  test('on a phone settings fill the screen beside the sidebar, with every section reachable from the list above them', async ({
+    page,
+  }) => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await unfoldPlaces(page, 'tap')
+      await openSidebar(page, 'tap')
       await page.getByRole('button', { name: '设置', exact: true }).tap()
       const card = page.getByRole('region', { name: '设置' })
       const screen = page.viewportSize()!
-      await expect.poll(() => card.boundingBox()).toEqual({ x: 0, y: 0, width: screen.width, height: expect.any(Number) })
-      // The page ends where the ✦ row's band starts, which keeps room for the marks on its icons, and the row stays
-      // unfolded below it, so nothing on the page passes under the row and the star still takes a tap.
-      const row = (await page.locator('.corner').boundingBox())!
-      const { height } = (await card.boundingBox())!
-      expect(height).toBeLessThanOrEqual(row.y)
-      expect(height).toBeGreaterThan(row.y - 32)
-      const star = page.locator('.star')
-      expect(
-        await star.evaluate((el) => {
-          const box = el.getBoundingClientRect()
-          return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('.star') === el
-        }),
-      ).toBe(true)
+      await expect.poll(() => card.boundingBox()).toEqual({ x: 63, y: 48, width: screen.width - 63, height: screen.height - 48 })
       const sections = card.locator('.place-nav-group').getByRole('button')
       expect(await sections.count()).toBeGreaterThan(1)
       for (const section of await sections.all()) {

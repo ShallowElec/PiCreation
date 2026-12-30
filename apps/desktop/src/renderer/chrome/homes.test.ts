@@ -4,10 +4,9 @@ import { homeOf } from './homes'
 it.each([
   ['a plugin’s entry', 'acme.palette', 'more'],
   ['an app entry with no home of its own', 'importRecipes', 'more'],
-  ['the update waiting to be installed', 'update', 'places'],
   ['a place', 'settings', 'places'],
-  ['undo', 'undo', 'history'],
-  ['the search', 'search', 'find'],
-])('puts %s of the ✦ row in its home', (_, key, home) => {
+  ['undo', 'undo', 'header'],
+  ['the search', 'search', 'rail'],
+])('puts %s in its home', (_, key, home) => {
   expect(homeOf(key)).toBe(home)
 })

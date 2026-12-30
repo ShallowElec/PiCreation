@@ -44,9 +44,9 @@ export const escapes = (e: Pick<KeyboardEvent, 'key' | 'isComposing'>): boolean 
 const stays: (() => void)[] = []
 
 /**
- * While the caller is drawn, the ✦ row and a place's section list and search do not take the window elsewhere and call
- * `refuse` instead: a page that shows something once, such as a token just made, is not left by a click that would
- * throw it away. Its own back and Escape are its `useBackTo`'s (places/stepIn.ts).
+ * While the caller is drawn, the sidebar, the header's pages and a place's section list and search do not take the
+ * window elsewhere and call `refuse` instead: a page that shows something once, such as a token just made, is not left
+ * by a click that would throw it away. Its own back and Escape are its `useBackTo`'s (places/stepIn.ts).
  */
 export function useStay(refuse: () => void): void {
   const latest = useRef(refuse)

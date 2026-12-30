@@ -588,7 +588,7 @@ export function useEditMode(m: EditMode) {
     const cam = view.camera
     if (watched && sightAsked === watched) {
       // Measure after the dock has rendered the new status, including when it wraps in a narrower window.
-      const dock = document.querySelector('.agent-dock')?.getBoundingClientRect()
+      const dock = document.querySelector('.ask-panel')?.getBoundingClientRect()
       let area = beside
       if (dock?.height) {
         const at = root.getBoundingClientRect()

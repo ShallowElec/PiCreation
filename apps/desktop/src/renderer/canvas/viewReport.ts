@@ -168,7 +168,7 @@ interface Reported {
 export function useViewReport({ store, view, selected, free }: Reported): void {
   const may = useStore(store, (s) => s.principal.scopes.includes('edit'))
   const online = useStore(store, (s) => s.online)
-  // The line takes room at the bottom of the window, which what the agent then adds keeps out of.
+  // The line takes room at the top of the canvas, which what the agent then adds keeps out of.
   const agentLine = useStore(store, (s) => s.agentLine)
   const opened = useStore(store, (s) => s.opened)
   const latest = useRef({ selected, free })

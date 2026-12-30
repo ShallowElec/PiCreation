@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useDismiss } from '../modal'
 
 /**
- * A panel that unfolds above the ✦ row and folds away on Escape or a click outside the element it is placed in: the
+ * A panel that unfolds beside the rail and folds away on Escape or a click outside the element it is placed in: the
  * corner for the row's panels, the search's field for what it finds.
  */
 export function Flyout({ close, children, size }: { close: () => void; children: ReactNode; size?: 'wide' | 'log' }) {

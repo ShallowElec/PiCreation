@@ -8,6 +8,7 @@ import { mount } from '../fakeDom'
 import { draftRect } from '../canvas/geometry'
 import { Store, type State } from '../store'
 import { Header } from './Header'
+import { LibraryPanel } from './LibraryPanel'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -30,6 +31,9 @@ async function used(state: Partial<State> = {}) {
     rev: 0,
     history: {},
     runs: [],
+    asks: [],
+    backend: { models: [], backends: [] },
+    plugins: { plugins: [] },
     downloads: { downloads: [] },
     contributions: { entries: [] },
     preferences: { keys: {}, budget: null },
@@ -44,7 +48,12 @@ async function used(state: Partial<State> = {}) {
     .spyOn(api, 'execute')
     .mockReset()
     .mockResolvedValue({ ok: true, rev: 1, result: { id: 'added' } })
-  const page = mount(<Header store={store} />)
+  const page = mount(
+    <>
+      <Header store={store} />
+      <LibraryPanel store={store} />
+    </>,
+  )
   await page.click('设定与素材')
   await page.click('使用')
   return { store, page, execute }

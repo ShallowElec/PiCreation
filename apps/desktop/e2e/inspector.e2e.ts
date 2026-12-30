@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
 import { aimInput, draftAt, launch, makePicture, newHome, node, startWire, test, TWO_RUNS } from './app'
 
-test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
+test('in a window narrower than 900 px the inspector is a sheet along the bottom', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -18,8 +18,6 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
     await expect(sheet).toBeVisible()
     // The sheet slides up from the bottom edge; its box is measured once it is in place.
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(760 * 0.55, 0)
-    const [star, panel] = [await window.locator('.corner .star').boundingBox(), await sheet.boundingBox()]
-    expect(star && panel && star.y + star.height <= panel.y).toBe(true)
     // Editing takes the whole page. Its own panel and state row replace the canvas sheet.
     const picture = node(window, '雾中灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
@@ -34,7 +32,7 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
   }
 })
 
-test('in an 800 × 640 page with the sheet open, the rail fits between the project bar and ✦, which stays in sight', async () => {
+test('in an 800 × 640 page with the sheet open, the rail fits between the header and the sheet', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -48,17 +46,10 @@ test('in an 800 × 640 page with the sheet open, the rail fits between the proje
     const sheet = window.getByRole('complementary', { name: '参数面板' })
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(640 * 0.55, 0)
     const box = (selector: string) => window.locator(selector).boundingBox()
-    const [rail, bar, star, panel] = await Promise.all([box('.rail'), box('.frame-header'), box('.corner .star'), sheet.boundingBox()])
-    if (!rail || !bar || !star || !panel) throw new Error('the rail, the header, ✦ or the sheet is missing')
+    const [rail, bar, panel] = await Promise.all([box('.rail'), box('.frame-header'), sheet.boundingBox()])
+    if (!rail || !bar || !panel) throw new Error('the rail, the header or the sheet is missing')
     expect(rail.y).toBeGreaterThanOrEqual(bar.y + bar.height)
-    expect(rail.y + rail.height).toBeLessThanOrEqual(star.y)
-    expect(star.y + star.height).toBeLessThanOrEqual(panel.y)
-    // ✦ is what the pointer reaches there, not the rail or the sheet over it.
-    const hit = await window.evaluate((at) => !!document.elementFromPoint(at.x, at.y)?.closest('.star'), {
-      x: star.x + star.width / 2,
-      y: star.y + star.height / 2,
-    })
-    expect(hit).toBe(true)
+    expect(rail.y + rail.height).toBeLessThanOrEqual(panel.y)
   } finally {
     await app.close()
   }

@@ -112,7 +112,7 @@ interface PersonalWorkspace {
    */
   start: StartDraft
   /**
-   * What the search in the ✦ row looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
+   * What the search in the canvas's rail looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
    * search is closed. A view setting, not saved.
    */
   search: string
@@ -163,6 +163,8 @@ interface PersonalWorkspace {
   agentSending: symbol | null
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
+  /** In a project, the sidebar is open over the page. */
+  menu: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
   agentLine: boolean
   /** The turn the person chose to watch without it moving their view. */
@@ -257,6 +259,7 @@ export function personalWorkspace(): PersonalWorkspace {
     agentDraft: '',
     agentSending: null,
     openAgent: false,
+    menu: false,
     agentLine: false,
     agentManual: null,
     agentSeek: null,

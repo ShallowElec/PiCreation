@@ -10,6 +10,8 @@ import { mount } from '../fakeDom'
 import { ScriptPeople } from '../film/ScriptPeople'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
+import { LibraryPanel } from '../chrome/LibraryPanel'
+import { Sidebar } from '../chrome/Sidebar'
 import { makePicture } from '../film/assemble'
 import { goTo } from '../pages'
 import { Store, useStore } from '../store'
@@ -126,6 +128,8 @@ function storyStore(over: object = {}) {
 const headed = (store: Store, mode: 'script' | 'board') => (
   <>
     <Header store={store} />
+    <Sidebar store={store} />
+    <LibraryPanel store={store} />
     <StoryEditor store={store} mode={mode} />
   </>
 )
@@ -1142,7 +1146,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
 it.each([
   ['画布', { workspace: 'canvas' }],
   ['剪辑', { workspace: 'edit' }],
-  ['项目', { workspace: 'canvas', home: true }],
+  ['首页', { workspace: 'canvas', home: true }],
 ])('leaves for %s though the script cannot be saved', async (name, place) => {
   onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
   const store = storyStore()
@@ -1484,7 +1488,7 @@ it('lists the versions of a shot, and uses the one clicked once what the page ch
   })
 })
 
-it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
+it.each(['剪辑', '画布', '首页'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
   draftHarness.initial = {
     title: '潮声',
     script: '',

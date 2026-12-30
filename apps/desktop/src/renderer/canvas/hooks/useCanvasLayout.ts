@@ -102,12 +102,12 @@ export function useCanvasLayout({ scene, placed, view, rootRef, worldRef, naviga
       .filter((r) => r.width > 0 && r.height > 0)
       .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
   }
-  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
-  // and the Agent's line while it shows (an empty dock has no size).
+  // What floats over the canvas, on screen: the minimap and the zoom pill in the bottom-right corner,
+  // and the Agent's line while it shows (its panel has no size without it).
   const floating = (): Rect[] =>
     measured([
       ...(rootRef.current?.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster') ?? []),
-      ...document.querySelectorAll('.agent-dock'),
+      ...document.querySelectorAll('.ask-panel'),
     ])
   const inWorld = (r: Rect): Rect => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z })
   const onScreen = (r: Rect | null): Rect | null => r && { ...toScreen(view.camera, r), w: r.w * view.camera.z, h: r.h * view.camera.z }
@@ -192,8 +192,7 @@ export function useCanvasLayout({ scene, placed, view, rootRef, worldRef, naviga
     framesIn: (area: Rect) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
     // The page's own controls and panels over the window, which the wires keep from under, the inspector and the
     // minimap too: measured once the canvas has drawn, since they stand still on screen while the camera moves.
-    chrome: () =>
-      measured([...document.querySelectorAll('.frame-header, .rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map')]),
+    chrome: () => measured([...document.querySelectorAll('.frame-header, .rail, .cluster, .inspector, .inspector-tab, .minimap-map')]),
   }
   return { inReach, measured, freeArea, toolbarRoom, cardOf, drawnOf, drawnAt, onScreen, othersNear, othersInView, wiredFrom, obstacles }
 }

@@ -210,8 +210,6 @@ it('keeps the open project within reach when the gallery is filtered to another 
   await page.type('搜索项目', '雾港')
   expect(page.headings()).toEqual(['项目', '雾港'])
 
-  await page.click('继续创作')
-  expect(page.focused()).toBe('继续创作「海边灯塔」')
   await page.click('继续创作「海边灯塔」')
   expect([store.state.home, store.state.project.name]).toEqual([false, '海边灯塔'])
 })
@@ -222,8 +220,6 @@ it('keeps an unsent idea through IME confirmation, a newline, Escape and a retur
   const store = homeStore()
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
-  await page.click('问小派')
-  expect(page.focused()).toBe('问小派')
   await page.enter('问小派', '小巷')
   await page.fire('keydown', '问小派', { key: 'Enter', isComposing: true })
   await page.fire('keydown', '问小派', { key: 'Enter', shiftKey: true })
@@ -768,29 +764,6 @@ it('keeps the chosen search, order, layout and scroll position for a return to t
   const kept = vi.spyOn(sessionStorage, 'setItem')
   await again.fire('scroll', 'home-scroll')
   expect(kept).toHaveBeenLastCalledWith(expect.any(String), expect.stringContaining('"scrollTop":180'))
-})
-
-it.each([
-  ['a dot while one was at work just now', 60_000, true],
-  ['none for one that called an hour ago', 3_600_000, false],
-])('leads to the external agents, with %s', async (_, ago, dot) => {
-  vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
-  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
-  vi.spyOn(api, 'devices').mockResolvedValue([
-    { id: 'a', kind: 'agent', name: 'Claude Code', scopes: ['view'], createdAt: 0, expiresAt: null, lastUsedAt: Date.now() - ago },
-  ])
-  const store = homeStore({ principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
-  const page = mount(
-    <AgentsFrame store={store}>
-      <ProjectsHome store={store} />
-    </AgentsFrame>,
-  )
-  await page.settle()
-
-  expect(page.tagged('span').some((span) => span['aria-label'] === '已连接')).toBe(dot)
-  await page.click('外部 Agent')
-  await page.click('接入与管理')
-  expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
 })
 
 it('offers the running task and its activity from home even without permission to manage agents', async () => {
