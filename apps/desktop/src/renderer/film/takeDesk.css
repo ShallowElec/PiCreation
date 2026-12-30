@@ -51,7 +51,7 @@
   font: inherit;
   color: var(--sr-t1);
   background: var(--sr-s3);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   border: 1px solid var(--sr-hair);
   text-overflow: ellipsis;
 }

@@ -6,7 +6,7 @@
   isolation: isolate;
   color: var(--sr-t1);
   background: var(--sr-void);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   min-width: 0;
 }
 /* Laid out as before, so that its scrolling and measures are kept. */
@@ -44,7 +44,7 @@
 .film-program:fullscreen {
   width: 100vw;
   height: 100vh;
-  background: #000;
+  background: var(--sr-black);
 }
 .film-program:fullscreen .film-transport {
   padding: 12px 28px;
@@ -60,7 +60,7 @@
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-height: 0;
-  background: #000;
+  background: var(--sr-black);
 }
 .film-commandbar,
 .film-fill,
@@ -116,8 +116,8 @@
 .film-settings select {
   padding: 3px 8px;
   max-width: 170px;
-  border-radius: 5px;
-  font-size: 13px;
+  border-radius: var(--sr-r4);
+  font-size: var(--sr-f13);
   background: var(--sr-s1);
   color: var(--sr-t1);
 }
@@ -126,7 +126,7 @@
   height: 31px;
   padding: 3px 6px 3px 10px;
   border: 1px solid var(--sr-hair);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
   color: var(--sr-t2);
   cursor: pointer;
@@ -163,7 +163,7 @@
 .film-readout button {
   padding: 2px 0;
   line-height: 14px;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   color: var(--sr-t2);
   text-align: left;
 }
@@ -175,7 +175,7 @@
   align-items: baseline;
   column-gap: 8px;
   font:
-    600 16px/18px ui-monospace,
+    600 var(--sr-f16)/18px ui-monospace,
     monospace;
   font-variant-numeric: tabular-nums;
   color: var(--sr-star);
@@ -183,7 +183,7 @@
 }
 .film-clock small {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 400;
 }
 .film-transport > .film-edit-tools {
@@ -194,7 +194,7 @@
   min-width: 26px;
   padding-inline: 6px;
   font:
-    600 12px ui-monospace,
+    600 var(--sr-f12) ui-monospace,
     monospace;
 }
 .film-edit-tools .film-tool[aria-pressed='true'] {
@@ -210,10 +210,10 @@
   margin-inline: 4px;
   padding: 4px;
   border-color: var(--sr-hair);
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: var(--sr-s3);
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .film-edit-tools select:hover {
   border-color: var(--sr-t3);
@@ -231,7 +231,7 @@
 }
 .film-transport .play {
   width: clamp(34px, 6cqi, 46px);
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s4);
   color: var(--sr-t1);
   box-shadow: inset 0 0 0 1px var(--sr-hair);
@@ -251,7 +251,7 @@
   padding: 0 15px;
   color: var(--sr-star-ink);
   background: var(--sr-star);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -294,7 +294,7 @@
   height: 34px;
 }
 .film-start h2 {
-  font-size: 19px;
+  font-size: var(--sr-f20);
   font-weight: 500;
   margin: 0 0 3px;
 }
@@ -337,7 +337,7 @@
   bottom: 7%;
   transform: translateX(-50%);
   z-index: 5;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t1);
   padding: 6px 10px;
@@ -352,7 +352,7 @@
 }
 .film-upper > .film-library {
   border-left: none;
-  border-right: 1px solid #ffffff14;
+  border-right: 1px solid var(--sr-hair);
 }
 @media (max-width: 1120px) {
   .film-transport .film-tool {
@@ -383,11 +383,11 @@
   }
   .film-clock {
     flex-direction: column;
-    font-size: 13px;
+    font-size: var(--sr-f13);
     line-height: 16px;
   }
   .film-clock small {
-    font-size: 11px;
+    font-size: var(--sr-f12);
   }
 }
 @container pia-program (width < 500px) {

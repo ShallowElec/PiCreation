@@ -3,14 +3,10 @@
     "hex": 3
   },
   "canvas/editPage.css": {
-    "font": 12,
-    "radius": 19,
-    "hex": 14
+    "hex": 1
   },
   "canvas/editPanel.css": {
-    "font": 11,
-    "radius": 10,
-    "hex": 9
+    "hex": 2
   },
   "canvas/layoutEditor.css": {
     "hex": 9
@@ -49,7 +45,7 @@
     "hex": 6
   },
   "canvas/studio/scene3d.css": {
-    "hex": 3
+    "hex": 2
   },
   "canvas/studio/studio.css": {
     "hex": 2
@@ -66,17 +62,8 @@
   "canvas/transparent.css": {
     "hex": 6
   },
-  "canvas2d.css": {
-    "font": 106,
-    "radius": 116,
-    "hex": 60
-  },
   "chrome/header.css": {
     "hex": 1
-  },
-  "chrome/settings/plugins.css": {
-    "font": 8,
-    "radius": 6
   },
   "chrome/sidePanel.css": {
     "hex": 1
@@ -95,11 +82,6 @@
   },
   "film/finishing.css": {
     "hex": 1
-  },
-  "film/inspector.css": {
-    "font": 12,
-    "radius": 10,
-    "hex": 17
   },
   "film/library.css": {
     "hex": 2
@@ -123,18 +105,8 @@
   "film/subtitleImport.css": {
     "hex": 1
   },
-  "film/timeline.css": {
-    "font": 16,
-    "radius": 15,
-    "hex": 39
-  },
   "film/versions.css": {
     "hex": 13
-  },
-  "film/workspace.css": {
-    "font": 10,
-    "radius": 5,
-    "hex": 3
   },
   "home/home.css": {
     "font": 16,
@@ -144,19 +116,6 @@
   "home/studio.css": {
     "font": 21,
     "radius": 8,
-    "hex": 14
-  },
-  "shell.css": {
-    "font": 242,
-    "radius": 156,
-    "hex": 15
-  },
-  "storyboard/storyEditor.css": {
-    "font": 59,
-    "radius": 35,
-    "hex": 2
-  },
-  "ui/ui.css": {
-    "hex": 14
+    "hex": 13
   }
 }

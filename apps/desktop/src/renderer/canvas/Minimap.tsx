@@ -40,7 +40,7 @@ import { useView, type View } from './view'
 const EDGE = { right: 16, bottom: 60 }
 /** The side of the disc the map unfolds from and folds back into, and the map's corner radius, as shell.css rounds it. */
 const BUTTON = 34
-const RADIUS = 14
+const RADIUS = 10
 /** As the cards that unfold out of their buttons. */
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 /** How far, in map px, the pointer may move and still click rather than drag; and how near a block a click hits it. */

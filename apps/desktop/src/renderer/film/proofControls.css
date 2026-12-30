@@ -26,7 +26,7 @@
 }
 .take-controls .film-tool:enabled:hover,
 .take-controls .take-clip:hover {
-  background: #393939;
+  background: var(--sr-s4);
 }
 .take-controls .play {
   min-width: 42px;
@@ -41,7 +41,7 @@
 }
 .take-audition > span {
   padding-inline: clamp(5px, 1.6vw, 20px) 4px;
-  border-left: 1px solid #ffffff38;
+  border-left: 1px solid var(--sr-hair);
   line-height: 1.1;
   color: var(--sr-t2);
 }
@@ -64,8 +64,8 @@
 }
 .take-context,
 .take-duration {
-  border-radius: 7px;
-  box-shadow: inset 0 0 0 1px #ffffff28;
+  border-radius: var(--sr-r6);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
 .take-controls .take-adjust {
   justify-self: end;
@@ -82,7 +82,7 @@
 }
 .take-controls .take-adjust .film-export-button {
   padding-inline: clamp(7px, 4vw - 25px, 16px);
-  font-size: clamp(13px, 1.4vw, 14px);
+  font-size: var(--sr-f14);
 }
 .take-reel {
   margin-inline: var(--take-edge);
@@ -100,11 +100,11 @@
 .take-ruler {
   position: relative;
   height: clamp(26px, 3.5dvh, 36px);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
   background:
     linear-gradient(to right, currentColor 1px, transparent 1px) left bottom repeat-x,
-    linear-gradient(to right, #555 1px, transparent 1px) left bottom repeat-x;
+    linear-gradient(to right, var(--sr-s6) 1px, transparent 1px) left bottom repeat-x;
 }
 .take-ruler span {
   position: absolute;
@@ -138,7 +138,7 @@
 .take-shots {
   position: relative;
   height: calc(var(--take-still) + var(--take-legend));
-  background: #070707;
+  background: var(--sr-s0);
 }
 .take-controls .take-clip {
   position: absolute;
@@ -146,7 +146,7 @@
   overflow: clip;
   border-inline: 1px solid var(--sr-s1);
   outline-offset: -2px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .take-clip[aria-pressed='false'] {
   background: var(--sr-s2);
@@ -175,9 +175,9 @@
   position: absolute;
   inset: 4px auto auto 3px;
   padding: 1px 2px;
-  border-radius: 3px;
-  background: #101010eb;
-  font-size: 11px;
+  border-radius: var(--sr-r4);
+  background: var(--sr-shade);
+  font-size: var(--sr-f12);
 }
 .take-legend {
   height: var(--take-legend);
@@ -198,7 +198,7 @@
 @media (width <= 860px) {
   .take-controls .film-clock {
     flex-direction: column;
-    font-size: 14px;
+    font-size: var(--sr-f14);
   }
   .take-controls .film-transport .take-playback {
     gap: 4px;

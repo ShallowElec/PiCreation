@@ -87,7 +87,7 @@ body,
   contain: layout paint style;
   pointer-events: none;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .card2d > * {
@@ -123,22 +123,22 @@ body,
   }
 
   & .card2d-name {
-    font-size: 14px;
+    font-size: var(--sr-f14);
     font-weight: 600;
     line-height: 20px;
   }
 
   & .card2d-tag {
-    font-size: 11.5px;
-    border-radius: 5px;
+    font-size: var(--sr-f12);
+    border-radius: var(--sr-r4);
   }
 
   & :is(.card2d-box, .card2d-peek) {
-    border-radius: 9px;
+    border-radius: var(--sr-r10);
   }
 
   & .card2d-media {
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--sr-r6) var(--sr-r6) 0 0;
   }
 
   & .card2d-media + .card2d-body:not([data-prompt='beside'], [data-prompt='docked']) {
@@ -150,7 +150,7 @@ body,
   }
 
   & .card2d-controls :is(.chip, .card2d-icon, .card2d-go, .card2d-count-step) {
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
   }
 }
 
@@ -214,7 +214,7 @@ body,
   gap: calc(6px * var(--t));
   height: calc(20px * var(--t));
   margin-bottom: calc(8px * var(--t));
-  font-size: calc(12px * var(--t));
+  font-size: calc(var(--sr-f12) * var(--t));
   font-weight: 500;
   white-space: nowrap;
 }
@@ -226,10 +226,10 @@ body,
   bottom: calc(100% + 4px * var(--t));
   height: calc(18px * var(--t));
   padding: 0 calc(6px * var(--t));
-  border-radius: calc(9px * var(--t));
+  border-radius: calc(var(--sr-r10) * var(--t));
   background: oklch(var(--sr-line-lit) var(--seen));
   color: var(--sr-star-ink);
-  font-size: calc(11px * var(--t));
+  font-size: calc(var(--sr-f12) * var(--t));
   line-height: calc(18px * var(--t));
   font-weight: 600;
 }
@@ -267,7 +267,7 @@ body,
 }
 
 .stage.contrast-backdrop .starters :is(h2, .starters-empty) {
-  color: #fff;
+  color: var(--sr-white);
   text-shadow:
     0 1px 1px rgb(0 0 0 / 0.94),
     0 0 6px rgb(0 0 0 / 0.82);
@@ -280,9 +280,9 @@ body,
   gap: calc(4px * var(--t));
   height: calc(18px * var(--t));
   padding: 0 calc(7px * var(--t));
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--sr-chip);
-  font-size: calc(11px * var(--t));
+  font-size: calc(var(--sr-f12) * var(--t));
   font-variant-numeric: tabular-nums;
 }
 
@@ -333,7 +333,7 @@ body,
   z-index: -1;
   translate: 4px 4px;
   border: 1px solid var(--sr-field);
-  border-radius: 14px;
+  border-radius: var(--sr-r10);
   background: var(--sr-chip);
 }
 
@@ -347,7 +347,7 @@ body,
   position: relative;
   box-sizing: border-box;
   border: 1px solid var(--sr-field);
-  border-radius: 14px;
+  border-radius: var(--sr-r10);
   background: var(--sr-card);
 }
 
@@ -356,7 +356,7 @@ body,
 }
 
 .card2d.failed .card2d-box {
-  border-color: #df7f78;
+  border-color: var(--sr-err);
 }
 
 /* Someone else has it selected (design §9): dashed, so it is never read as one's own outline or as a wire. */
@@ -379,12 +379,12 @@ body,
 .card2d-media {
   position: relative;
   overflow: hidden;
-  border-radius: 13px 13px 0 0;
+  border-radius: var(--sr-r10) var(--sr-r10) 0 0;
   background: var(--sr-chip);
 }
 
 .card2d:not([data-tier='full']) .card2d-media {
-  border-radius: 13px;
+  border-radius: var(--sr-r10);
 }
 
 .card2d.see-through .card2d-media {
@@ -537,8 +537,8 @@ body,
   gap: 6px;
   height: 22px;
   padding: 0 9px;
-  border-radius: 999px;
-  background: #0e0c09c8;
+  border-radius: var(--sr-round);
+  background: var(--sr-shade);
   color: var(--sr-t1);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -548,7 +548,7 @@ body,
   content: '';
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-star);
 }
 
@@ -595,7 +595,7 @@ body,
   width: 20px;
   height: 20px;
   padding: 0;
-  border: 5px solid #0e0c09c8;
+  border: 5px solid var(--sr-shade);
   background: var(--sr-t3);
 }
 
@@ -625,8 +625,8 @@ body,
   min-width: 22px;
   height: 22px;
   padding: 0 7px;
-  border-radius: 999px;
-  background: #0e0c09c8;
+  border-radius: var(--sr-round);
+  background: var(--sr-shade);
   color: var(--sr-t1);
   font-weight: 600;
 }
@@ -637,7 +637,7 @@ body,
   right: 0;
   bottom: 0;
   height: 3px;
-  background: #ffffff1c;
+  background: var(--sr-hair);
 }
 
 .card2d-progress i {
@@ -653,7 +653,7 @@ body,
   right: 8px;
   transform: none;
   backdrop-filter: none;
-  background: #0e0c09c8;
+  background: var(--sr-shade);
 }
 
 .card2d .clip-length ~ .card2d-count {
@@ -730,7 +730,7 @@ body,
   color: var(--sr-t1);
   caret-color: var(--sr-star);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 20px;
 }
 
@@ -759,14 +759,14 @@ body,
   overflow: auto;
   overflow-wrap: anywhere;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: var(--sr-s1);
   box-shadow: inset 0 0 0 1px var(--sr-hair);
   color: var(--sr-t1);
   caret-color: var(--sr-star);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 22px;
 
   &::placeholder {
@@ -789,7 +789,7 @@ body,
 
   & .field:has(> textarea, > .step-words) > .label {
     color: var(--sr-t1);
-    font-size: 13px;
+    font-size: var(--sr-f13);
     line-height: 19px;
     font-weight: 500;
   }
@@ -798,7 +798,7 @@ body,
     margin: 4px 0 0 -4px;
     gap: 5px;
     color: var(--sr-t2);
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
 
   & .prompt-restore:is(:hover, :focus-visible) {
@@ -843,7 +843,7 @@ body,
     position: relative;
     padding: var(--card-spacing, 4px) 8px;
     background: var(--sr-s1);
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     box-shadow: inset 0 0 0 1px var(--sr-hair);
 
     &:has(.prompt-restore) {
@@ -872,7 +872,7 @@ body,
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--sr-t1);
-    font-size: 14.5px;
+    font-size: var(--sr-f14);
     line-height: 19px;
 
     &::placeholder {
@@ -899,7 +899,7 @@ body,
     padding: 8px 10px;
     min-height: calc(4lh + var(--prompt-pad));
     max-height: calc(5lh + var(--prompt-pad));
-    border-radius: 8px;
+    border-radius: var(--sr-r6);
     background: var(--sr-s1);
     box-shadow: inset 0 0 0 1px var(--sr-hair);
 
@@ -916,10 +916,10 @@ body,
 
   &:is([data-prompt='beside'], [data-prompt='docked']) {
     background: var(--sr-s2);
-    border-radius: 10px;
+    border-radius: var(--sr-r10);
     box-shadow:
-      inset 0 0 0 1px #ffffff24,
-      0 5px 14px #0005;
+      inset 0 0 0 1px var(--sr-hair),
+      0 5px 14px var(--sr-shadow);
   }
 
   /* Only this row borrows the clear gutter. The picture, result strip and ports keep their world coordinates. */
@@ -1080,7 +1080,7 @@ body,
   max-width: 100%;
   height: 26px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   transition: none;
 }
@@ -1095,7 +1095,7 @@ body,
 }
 
 .card2d-row .chip-wrap > .pulse {
-  border-radius: 999px;
+  border-radius: var(--sr-r10);
 }
 
 .card2d-row .chip svg {
@@ -1177,7 +1177,7 @@ body,
   gap: 2px;
   height: 26px;
   padding: 0 3px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
 }
 
@@ -1194,7 +1194,7 @@ body,
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  border-radius: var(--sr-r4);
   color: var(--sr-t3);
 }
 
@@ -1218,7 +1218,7 @@ body,
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   color: var(--sr-t3);
 }
@@ -1251,7 +1251,7 @@ body,
   display: inline-flex;
   align-items: center;
   height: 30px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-ink);
 }
@@ -1283,7 +1283,7 @@ body,
   padding: 0 12px 0 10px;
   border-radius: inherit;
   color: inherit;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1296,7 +1296,7 @@ body,
 
 .card2d-estimate {
   flex: none;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   opacity: 0.6;
   font-variant-numeric: tabular-nums;
@@ -1305,7 +1305,7 @@ body,
 /* Makes its line as tall as that of the larger word beside it, so that, both centred, they share a baseline. */
 .card2d-estimate::before {
   content: '\200b' / '';
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .card2d-warn {
@@ -1313,20 +1313,20 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--sr-warn);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 
 .card2d-go:not(.blocked) .card2d-warn {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--sr-ink);
 }
 
 /* A blocked run's state beside its word is a badge too, on the greyed button's own tone (`blockedText`). */
 .card2d-go.blocked .card2d-value + .card2d-warn {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--sr-field);
 }
 
@@ -1346,7 +1346,7 @@ body,
   padding: 0 8px;
   background: var(--sr-ink);
   color: var(--sr-warn);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -1397,8 +1397,8 @@ body,
   box-sizing: border-box;
   max-width: 100%;
   padding: var(--over-thumb-pad);
-  border-radius: 10px;
-  background: #0e0c09c8;
+  border-radius: var(--sr-r10);
+  background: var(--sr-shade);
 }
 
 .card2d-over .card2d-strip button {
@@ -1412,7 +1412,7 @@ body,
   height: 30px;
   padding: 0;
   overflow: visible;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
 }
 
@@ -1421,7 +1421,7 @@ body,
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
 }
 
@@ -1458,8 +1458,8 @@ body,
   place-items: center;
   width: 14px;
   height: 14px;
-  border-radius: 50%;
-  background: #0e0c09c8;
+  border-radius: var(--sr-r6);
+  background: var(--sr-shade);
   color: var(--sr-t1);
   opacity: 0;
   pointer-events: none;
@@ -1482,7 +1482,7 @@ body,
   width: auto;
   padding: 0 8px;
   color: var(--sr-t3);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -1499,8 +1499,8 @@ body,
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
-  background: #0e0c09c8;
+  border-radius: var(--sr-r6);
+  background: var(--sr-shade);
   color: var(--sr-t2);
 }
 
@@ -1521,10 +1521,10 @@ body,
   align-items: flex-start;
   gap: var(--over-band-gap);
   padding: var(--over-band-pad) 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-err-soft);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: var(--over-band-line);
 }
 
@@ -1557,13 +1557,13 @@ body,
   order: 2;
   height: var(--over-chip);
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
 }
 
 .card2d-error .card2d-retry {
   order: 1;
-  background: #ffffff10;
+  background: var(--sr-s3);
   color: var(--sr-t1);
 }
 
@@ -1586,7 +1586,7 @@ body,
 .card2d-prompt {
   min-width: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 20px;
   color: var(--sr-t3);
   white-space: nowrap;
@@ -1635,7 +1635,7 @@ body,
 }
 
 .prompt-invalid {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 16px;
   color: var(--sr-warn);
   white-space: nowrap;
@@ -1648,7 +1648,7 @@ body,
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1664,7 +1664,7 @@ body,
   height: 24px;
   padding: 0 5px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: transparent;
   color: var(--sr-t2);
   font: inherit;
@@ -1702,7 +1702,7 @@ body,
   padding: 0 6px 0 9px;
   border-left: 2px solid var(--sr-type-text-rest);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1726,9 +1726,9 @@ body,
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
-  background: #ffffff08;
-  box-shadow: inset 0 0 0 1px #ffffff12;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
   color: var(--sr-t3);
   cursor: pointer;
 }
@@ -1767,11 +1767,11 @@ body,
   max-width: 100%;
   height: 26px;
   padding: 0 5px 0 3px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   box-shadow: inset 0 0 0 1px var(--sr-field);
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1;
 }
 
@@ -1785,7 +1785,7 @@ body,
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   object-fit: cover;
   background: var(--sr-card);
 }
@@ -1808,7 +1808,7 @@ body,
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(var(--sr-line-lit) var(--hue));
 }
 
@@ -1820,10 +1820,10 @@ body,
   flex: none;
   height: 18px;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 /* Whom its shot brings along, not a line: a dashed edge, and its name and kind in place of a role. */
@@ -1839,7 +1839,7 @@ body,
 
 .card2d-input-chip small {
   color: var(--sr-t3);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -1852,10 +1852,10 @@ body,
 
 .card2d-input-bad {
   padding: 1px 4px;
-  border-radius: 4px;
-  background: #0004;
+  border-radius: var(--sr-r4);
+  background: var(--sr-shadow);
   color: var(--sr-warn);
-  font-size: 10px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1868,14 +1868,14 @@ body,
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: transparent;
   color: var(--sr-t3);
   cursor: pointer;
 }
 
 .card2d-input-remove:hover {
-  background: #ffffff14;
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
 
@@ -1891,12 +1891,12 @@ body,
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   box-shadow: inset 0 0 0 1px var(--sr-field);
   color: var(--sr-t2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -1930,7 +1930,7 @@ body,
 
 .card2d-input-add small {
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .card2d-input-picker {
@@ -1949,7 +1949,7 @@ body,
   min-width: 132px;
   padding: 4px;
   border: 1px solid var(--sr-field);
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
 }
@@ -1962,11 +1962,11 @@ body,
   height: 28px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: transparent;
   color: var(--sr-t1);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -1980,7 +1980,7 @@ body,
 .card2d-input-option small {
   margin-left: auto;
   color: var(--sr-t3);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .card2d-input-issue {
@@ -1988,10 +1988,10 @@ body,
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 16px;
 }
 
@@ -2005,7 +2005,7 @@ body,
   margin-left: auto;
   flex: none;
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* Collapsible submission preview in DraftCard's 更多设置 menu. */
@@ -2017,11 +2017,11 @@ body,
   width: 100%;
   padding: 5px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: transparent;
   color: var(--sr-t2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -2050,9 +2050,9 @@ body,
   box-sizing: border-box;
   margin-top: 4px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: #ffffff05;
-  border: 1px solid #ffffff0d;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s2);
+  border: 1px solid var(--sr-hair);
   max-width: 280px;
 }
 
@@ -2094,10 +2094,10 @@ body,
   max-width: 50%;
   height: 24px;
   padding: 0 8px 0 2px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-type-text-rest);
   color: var(--sr-type-text);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 16px;
 }
 
@@ -2136,7 +2136,7 @@ body,
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: none;
   color: inherit;
   cursor: pointer;
@@ -2155,7 +2155,7 @@ body,
 /* A text's words in place of the picture's prompt, read as its prompt is. */
 .prompt-words {
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 20px;
   color: var(--sr-t3);
   white-space: nowrap;
@@ -2192,7 +2192,7 @@ body,
   margin: 6px 8px;
   padding: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 20px;
   color: var(--sr-t2);
   white-space: pre-wrap;
@@ -2208,7 +2208,8 @@ body,
  * them (TextCard's COMPACT_WORDS), and its field scrolls past what it holds.
  */
 .card2d.text[data-tier='compact'] .card2d-words :is(p, .card2d-field) {
-  font-size: 28px;
+  --far: 2;
+  font-size: calc(var(--sr-f14) * var(--far));
   line-height: 40px;
 }
 
@@ -2250,8 +2251,8 @@ body,
   margin: 6px 8px;
   padding: 0;
   overflow-y: auto;
-  border-radius: 2px;
-  box-shadow: 0 0 0 6px #ffffff06;
+  border-radius: 0;
+  box-shadow: 0 0 0 6px var(--sr-s3);
   outline: 1px solid var(--sr-field);
   outline-offset: 6px;
 }
@@ -2269,7 +2270,7 @@ body,
   width: 24px;
   height: 24px;
   margin-top: -12px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-field);
   color: var(--sr-t2);
   cursor: crosshair;
@@ -2334,12 +2335,12 @@ body,
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-card);
   box-shadow: inset 0 0 0 1.5px oklch(var(--sr-port-rest) var(--hue));
   color: oklch(var(--sr-port-rest) var(--hue));
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
@@ -2374,8 +2375,8 @@ body,
   gap: 6px;
   box-sizing: border-box;
   padding: 10px;
-  border-radius: 13px 13px 0 0;
-  background: #110e0bc4;
+  border-radius: var(--sr-r10) var(--sr-r10) 0 0;
+  background: var(--sr-shade);
   backdrop-filter: blur(6px);
 }
 
@@ -2394,9 +2395,9 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t3);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   letter-spacing: 0.02em;
 }
 
@@ -2410,11 +2411,11 @@ body,
   justify-content: center;
   gap: 2px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   border: 1.5px dashed color-mix(in oklch, oklch(var(--sr-line-lit) var(--hue)) 55%, transparent);
-  background: #1c1916d9;
+  background: var(--sr-shade);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   text-align: center;
 }
@@ -2422,16 +2423,16 @@ body,
 .drop-zone.target {
   border-style: solid;
   border-color: oklch(var(--sr-line-lit) var(--hue));
-  background: color-mix(in oklch, oklch(var(--sr-line-lit) var(--hue)) 20%, #1c1916);
+  background: color-mix(in oklch, oklch(var(--sr-line-lit) var(--hue)) 20%, var(--sr-s2));
 }
 
 .drop-zone.refused {
   border-color: var(--sr-warn);
-  background: color-mix(in oklch, var(--sr-warn-soft) 85%, #1c1916);
+  background: color-mix(in oklch, var(--sr-warn-soft) 85%, var(--sr-s2));
 }
 
 .drop-zone small {
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 400;
   color: var(--sr-t3);
 }
@@ -2442,10 +2443,10 @@ body,
 
 .drop-zone-refused {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   text-align: center;
 }
 
@@ -2467,11 +2468,11 @@ body,
   gap: 5px;
   height: 24px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   border: 1px solid oklch(var(--sr-line-lit) var(--hue));
   background: var(--sr-pop);
   color: var(--sr-t1);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   white-space: nowrap;
   box-shadow: var(--sr-float);
@@ -2500,10 +2501,10 @@ body,
   right: -4px;
   top: -5px;
   padding: 0 3px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--sr-ink);
   color: var(--sr-t1);
-  font-size: 9px;
+  font-size: var(--sr-f12);
   line-height: 12px;
 }
 
@@ -2522,10 +2523,10 @@ body,
   gap: 6px;
   height: 20px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: var(--sr-pop);
   color: var(--sr-t2);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
@@ -2544,7 +2545,7 @@ body,
 }
 
 .port2d-tag small {
-  font-size: 10px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -2605,10 +2606,10 @@ body,
     max-width: 63px;
     height: 22px;
     padding: 0 17px 0 6px;
-    border-radius: 5px;
+    border-radius: var(--sr-r4);
     background: var(--sr-s3);
     color: var(--port-ink);
-    font-size: 13px;
+    font-size: var(--sr-f13);
     line-height: 22px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2659,14 +2660,14 @@ body,
   border: 1px solid var(--sr-line-hi);
   background: var(--sr-pop);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .wire-label .edge-chip > .chip-wrap > .chip::before {
   content: '';
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(var(--sr-line-lit) var(--hue));
 }
 
@@ -2678,11 +2679,11 @@ body,
   width: 200px;
   padding: 12px;
   border: 1px solid var(--sr-field);
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
-  box-shadow: 0 8px 24px #000a;
+  box-shadow: var(--sr-float);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .port-pop-title {
@@ -2698,7 +2699,7 @@ body,
 }
 
 .port-pop-title small {
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   color: var(--sr-t4);
 }
@@ -2734,7 +2735,7 @@ body,
   gap: 6px;
   height: 30px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   color: var(--sr-t1);
   font: inherit;
@@ -2759,10 +2760,10 @@ body,
 .port-pop-count {
   min-width: 18px;
   padding: 0 5px;
-  border-radius: 9px;
+  border-radius: var(--sr-round);
   background: oklch(var(--sr-line-lit) var(--hue));
   color: var(--sr-ink);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   line-height: 18px;
   text-align: center;
@@ -2784,7 +2785,7 @@ body,
   gap: 10px;
   transform: translateX(-50%);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -2795,7 +2796,7 @@ body:has(.canvas .nav-hint) .toasts.top {
 }
 
 .nav-hint .chip {
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   pointer-events: auto;
 }
 
@@ -2811,11 +2812,11 @@ body:has(.canvas .nav-hint) .toasts.top {
   height: 36px;
   padding: 0 6px 0 12px;
   border: 1px solid var(--sr-field);
-  border-radius: 18px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
-  box-shadow: 0 8px 24px #000a;
+  box-shadow: var(--sr-float);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   transform: translateX(-50%);
   cursor: default;
 }
@@ -2830,7 +2831,7 @@ body:has(.canvas .nav-hint) .toasts.top {
   height: 26px;
   padding: 0 12px;
   border: none;
-  border-radius: 13px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   color: var(--sr-t1);
   font: inherit;
@@ -2849,7 +2850,7 @@ body:has(.canvas .nav-hint) .toasts.top {
 .card2d-box > .pulse {
   position: absolute;
   inset: -5px;
-  border-radius: 18px;
+  border-radius: var(--sr-r16);
   pointer-events: none;
   box-shadow:
     0 0 0 2px var(--sr-star),
@@ -2888,7 +2889,7 @@ body:has(.canvas .nav-hint) .toasts.top {
   right: 0;
   bottom: 0;
   height: calc(var(--w) / 20);
-  border-radius: 0 0 13px 13px;
+  border-radius: 0 0 var(--sr-r10) var(--sr-r10);
   background: var(--sr-t4);
 }
 
@@ -2906,13 +2907,14 @@ body:has(.canvas .nav-hint) .toasts.top {
   right: calc(var(--w) / 16);
   width: calc(var(--w) / 10);
   height: calc(var(--w) / 10);
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--liked);
 }
 
 .card2d[data-tier='dot'] .card2d-box {
   border: none;
-  border-radius: calc(var(--w) / 12);
+  --far: 7;
+  border-radius: calc(var(--sr-r4) * var(--far));
   background: var(--sr-line-hi);
 }
 
@@ -2967,9 +2969,9 @@ body:has(.canvas .nav-hint) .toasts.top {
   box-sizing: border-box;
   padding: 3px;
   border: 1px solid var(--sr-field);
-  border-radius: 999px;
+  border-radius: var(--sr-r10);
   background: var(--sr-chrome);
-  box-shadow: 0 8px 24px #000a;
+  box-shadow: var(--sr-float);
 }
 
 .cluster:empty {
@@ -2993,12 +2995,12 @@ body:has(.canvas .nav-hint) .toasts.top {
 
 :is(.rail.cluster, .zoom-cluster, .toolbar2d .bar) {
   background: var(--sr-s3);
-  border-color: var(--canvas-edge, #ffffff20);
-  border-radius: 10px;
-  box-shadow: 0 4px 14px #0006;
+  border-color: var(--canvas-edge, var(--sr-hair));
+  border-radius: var(--sr-r10);
+  box-shadow: 0 4px 14px var(--sr-shadow);
 
   & .icon-button {
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
   }
 }
 
@@ -3047,7 +3049,7 @@ body:has(.canvas .nav-hint) .toasts.top {
 .rail > .icon-button[aria-pressed='true'] {
   background: linear-gradient(var(--sr-star) 0 0) left center / 2px 14px no-repeat var(--sr-s4);
   color: var(--sr-t1);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
 }
 
 .rail > .icon-button[aria-pressed='true'] > svg {
@@ -3065,7 +3067,7 @@ body:has(.canvas .nav-hint) .toasts.top {
   height: 1px;
   margin: 3px 0;
   border: 0;
-  background: #ffffff24;
+  background: var(--sr-line-hi);
 }
 
 @media (min-width: 900px) and (min-height: 600px) {
@@ -3117,7 +3119,7 @@ body:has(.canvas .nav-hint) .toasts.top {
 .rail .search-field {
   padding-right: 34px;
   background: var(--sr-pop);
-  box-shadow: 0 8px 24px #000a;
+  box-shadow: var(--sr-float);
 }
 
 .rail .search-box .icon-button {
@@ -3153,9 +3155,9 @@ body:has(.canvas .nav-hint) .toasts.top {
   min-width: 52px;
   min-height: 28px;
   padding: 0 4px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -3243,7 +3245,7 @@ body:has(.deliver-card, .add-panel) .starters {
 
 .starters-empty {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   text-align: center;
   color: var(--sr-t3);
 }
@@ -3258,7 +3260,7 @@ body:has(.deliver-card, .add-panel) .starters {
 .starters h2 {
   grid-column: 2;
   margin: 0 0 6px;
-  font-size: 23px;
+  font-size: var(--sr-f24);
   line-height: 32px;
   font-weight: 650;
   text-align: center;
@@ -3269,7 +3271,7 @@ body:has(.deliver-card, .add-panel) .starters {
   display: flex;
   flex-direction: column;
   padding: 16px 16px 14px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s1);
 }
 
@@ -3281,7 +3283,7 @@ body:has(.deliver-card, .add-panel) .starters {
 
 .starters textarea.start-words {
   --prompt-lines: 4;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   line-height: 26px;
 }
 
@@ -3290,7 +3292,7 @@ p.start-words {
   min-height: 58px;
   margin: 0 0 6px;
   color: var(--sr-t3);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   line-height: 26px;
 }
 
@@ -3331,7 +3333,7 @@ p.start-words {
   align-items: center;
   gap: 2px 11px;
   padding: 13px 14px;
-  border-radius: 11px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
 }
 
@@ -3347,7 +3349,7 @@ p.start-words {
   max-width: 100%;
   margin: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 20px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -3361,7 +3363,7 @@ p.start-words {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 10px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 18px;
   color: var(--sr-t3);
 }
@@ -3391,7 +3393,7 @@ p.start-words {
   gap: 6px 8px;
   margin-top: 12px;
   padding: 0 4px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -3438,9 +3440,9 @@ p.start-words {
   height: 28px;
   margin: 0 0 6px -7px;
   padding: 0 10px 0 4px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -3470,8 +3472,8 @@ p.start-words {
   width: 100%;
   min-height: 50px;
   padding: 0 10px 0 14px;
-  border-radius: 10px;
-  font-size: 13px;
+  border-radius: var(--sr-r10);
+  font-size: var(--sr-f13);
   text-align: left;
   color: var(--sr-t3);
 }
@@ -3496,12 +3498,12 @@ p.start-words {
 .start-price {
   flex: none;
   min-width: 78px;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
 .start-price .ui-mono {
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
 }
 
@@ -3520,7 +3522,7 @@ p.start-words {
   height: 32px;
   padding: 0 11px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
   color: var(--sr-t1);
   font: inherit;
@@ -3541,7 +3543,7 @@ p.start-words {
 .start-steps,
 .start-note {
   margin: 6px 14px 10px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 20px;
   color: var(--sr-t3);
 }
@@ -3557,9 +3559,9 @@ p.start-words {
   gap: 6px;
   height: 34px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .start-more:hover {
@@ -3605,7 +3607,7 @@ p.start-words {
   position: relative;
   height: 150px;
   overflow: hidden;
-  border-radius: 13px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s1);
   color: var(--sr-t1);
   text-align: left;
@@ -3631,7 +3633,7 @@ p.start-words {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -3647,7 +3649,7 @@ p.start-words {
   flex-direction: column;
   gap: 5px;
   padding: 16px 18px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 19px;
   color: var(--sr-t2);
 }
@@ -3675,7 +3677,7 @@ p.start-words {
 .start-shots i {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 5px;
+  border-radius: 0;
   background: url('./canvas/start/shot-1.webp') center / cover;
   opacity: 0.9;
 }
@@ -3692,7 +3694,7 @@ p.start-words {
   top: calc(100% + 5px);
   width: 90%;
   height: 3px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--sr-s4);
 }
 
@@ -3708,11 +3710,11 @@ p.start-words {
   top: 20px;
   width: 104px;
   height: 78px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: url('./canvas/start/file-1.webp') center / cover;
   box-shadow:
     0 0 0 2px var(--sr-s1),
-    0 6px 18px #0008;
+    0 6px 18px var(--sr-shadow);
   opacity: 0.95;
   rotate: -7deg;
 }
@@ -3853,7 +3855,7 @@ p.start-words {
 .toolbar2d .bar-status {
   padding: 0 8px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3876,7 +3878,7 @@ p.start-words {
 @media (width >= 900px) {
   .toolbar2d .bar > .icon-button.named {
     padding-inline: 7px;
-    font-size: 13px;
+    font-size: var(--sr-f13);
     font-variant-numeric: tabular-nums;
   }
 
@@ -3916,11 +3918,11 @@ p.start-words {
   width: 320px;
   max-height: calc(100% - 76px);
   border: 1px solid var(--canvas-edge);
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s2);
-  box-shadow: 0 8px 28px #0006;
+  box-shadow: var(--sr-float);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
   user-select: text;
   animation: inspector-in 240ms var(--sr-drift);
@@ -3966,7 +3968,7 @@ p.start-words {
   padding: 9px 12px 9px 16px;
   color: var(--sr-t1);
   background: var(--sr-s3);
-  border-radius: 13px 13px 0 0;
+  border-radius: var(--sr-r16) var(--sr-r16) 0 0;
   border-bottom: 1px solid var(--sr-hair);
 }
 
@@ -3976,7 +3978,7 @@ p.start-words {
 }
 
 .inspector-head .card2d-icon {
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 
 .inspector-head .card2d-icon:not(:hover) {
@@ -3993,7 +3995,7 @@ p.start-words {
   min-width: 0;
   overflow: hidden;
   color: var(--sr-t1);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4051,7 +4053,7 @@ p.start-words {
   width: 100%;
   padding: 2px 0;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
   line-height: 20px;
   letter-spacing: 0.01em;
@@ -4065,11 +4067,11 @@ p.start-words {
 
 .inspector-section-name[aria-expanded='true'] {
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .inspector .inspector-section-name {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   letter-spacing: normal;
 }
 
@@ -4096,14 +4098,14 @@ p.start-words {
 .inspector-subhead {
   margin: 4px 0 0;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 
 .inspector .ui-stat-label,
 .inspector-fields .field > .label {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* Pair short selectors with their labels. Text, sliders and compound editors keep the full panel width. */
@@ -4122,8 +4124,8 @@ p.start-words {
     gap: 6px;
     width: 100%;
     min-height: 32px;
-    border-radius: 6px;
-    font-size: 13px;
+    border-radius: var(--sr-r6);
+    font-size: var(--sr-f13);
   }
 
   & .chip-chevron {
@@ -4146,7 +4148,7 @@ p.start-words {
   }
 
   & .need-ways .link {
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
 }
 
@@ -4212,7 +4214,7 @@ p.start-words {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .inspector-empty b {
@@ -4233,7 +4235,7 @@ p.start-words {
   padding: 8px 16px;
   border-top: 1px solid var(--sr-hair);
   background: var(--sr-s3);
-  border-radius: 0 0 13px 13px;
+  border-radius: 0 0 var(--sr-r16) var(--sr-r16);
 }
 
 .inspector-foot .card2d-go {
@@ -4264,7 +4266,7 @@ p.start-words {
 .inspector-summary button.card2d-warn {
   height: 24px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-warn-soft);
 }
 
@@ -4286,14 +4288,14 @@ p.start-words {
   padding: 12px 0;
   border: 1px solid var(--canvas-edge);
   border-right: 0;
-  border-radius: 14px 0 0 14px;
+  border-radius: var(--sr-r16) 0 0 var(--sr-r16);
   background: var(--sr-chrome);
   overflow: hidden;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
   writing-mode: vertical-rl;
-  box-shadow: 0 8px 24px #000a;
+  box-shadow: var(--sr-float);
   transition: color var(--sr-quick);
 }
 
@@ -4332,7 +4334,7 @@ p.start-words {
   }
 
   & .ui-stat-value {
-    font-size: 13px;
+    font-size: var(--sr-f13);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--sr-t1);
@@ -4342,7 +4344,7 @@ p.start-words {
 .inspector-stats + .quiet {
   margin: 0;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /*
@@ -4402,7 +4404,7 @@ p.start-words {
     top: 0;
     right: 0;
     height: 24px;
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
 
   & .card2d-thumb > button[data-result] {
@@ -4416,7 +4418,7 @@ p.start-words {
     /* Even in a read-only project the images must be comparable at full brightness. */
     opacity: 1;
     color: var(--sr-t2);
-    font-size: 12px;
+    font-size: var(--sr-f12);
     line-height: 17px;
     font-variant-numeric: tabular-nums;
     text-align: left;
@@ -4488,7 +4490,7 @@ p.start-words {
     bottom: 28px;
     width: 13px;
     height: 13px;
-    filter: drop-shadow(0 1px 2px #000);
+    filter: drop-shadow(0 1px 2px var(--sr-black));
   }
 }
 
@@ -4504,9 +4506,9 @@ p.start-words {
   gap: 12px;
   padding: 13px;
   border: 1px solid var(--canvas-edge);
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s2);
-  box-shadow: 0 10px 32px #000a;
+  box-shadow: var(--sr-float);
   pointer-events: none;
   user-select: none;
 
@@ -4521,7 +4523,7 @@ p.start-words {
     gap: 10px;
     margin: 0 2px 10px;
     color: var(--sr-t1);
-    font-size: 14px;
+    font-size: var(--sr-f14);
     line-height: 20px;
     font-weight: 600;
   }
@@ -4532,7 +4534,7 @@ p.start-words {
 
   & figcaption span {
     color: var(--sr-t2);
-    font-size: 12px;
+    font-size: var(--sr-f12);
     font-weight: 400;
   }
 
@@ -4566,7 +4568,7 @@ p.start-words {
   gap: 6px;
   height: 36px;
   padding: 0 14px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t2);
   transition:
@@ -4603,7 +4605,7 @@ p.start-words {
 }
 
 .inspector .inspector-use:not(.primary) {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   box-shadow: inset 0 0 0 1px var(--canvas-edge);
   color: var(--sr-t1);
@@ -4708,22 +4710,22 @@ p.start-words {
   top: 0;
   box-sizing: border-box;
   padding: 0;
-  border-radius: calc(10 * var(--depth-px));
+  border-radius: calc(var(--sr-r10) * var(--control));
   background: var(--sr-s3);
   color: var(--sr-t1);
   cursor: pointer;
   /* A spread, unlike a border, can be less than one world pixel. */
-  box-shadow: 0 0 0 var(--depth-px) #ffffff38;
+  box-shadow: 0 0 0 var(--depth-px) var(--sr-s6);
 
   &:hover {
-    box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) #ffffffa3;
+    box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) var(--sr-t3);
   }
 
   &.chosen {
     box-shadow:
       0 0 0 calc(2 * var(--depth-px)) var(--sr-s2),
       0 0 0 calc(3.5 * var(--depth-px)) var(--sr-star),
-      0 calc(7 * var(--depth-px)) calc(22 * var(--depth-px)) #0006;
+      0 calc(7 * var(--depth-px)) calc(22 * var(--depth-px)) var(--sr-shadow);
   }
 
   &:focus-visible {
@@ -4773,13 +4775,13 @@ p.start-words {
   box-sizing: border-box;
   max-width: 100%;
   padding-inline: 7px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
   line-height: 22px;
   color: var(--sr-t2);
@@ -4821,8 +4823,8 @@ p.start-words {
   top: 8px;
   right: 8px;
   zoom: var(--control, 1);
-  border-radius: 999px;
-  background: #0e0c09c8;
+  border-radius: var(--sr-r6);
+  background: var(--sr-shade);
 }
 
 .focus-tab {
@@ -4830,7 +4832,7 @@ p.start-words {
   align-items: center;
   gap: 6px;
   height: 22px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -4847,14 +4849,14 @@ p.start-words {
     height: 24px;
     padding: 0 8px;
     gap: 7px;
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     background: var(--sr-s3);
     box-shadow: inset 0 0 0 1px var(--sr-hair);
 
     &::before {
       content: '输入' / '';
       padding-inline-end: 7px;
-      border-inline-end: 1px solid #ffffff38;
+      border-inline-end: 1px solid var(--sr-s6);
       line-height: 12px;
       color: var(--sr-t2);
     }
@@ -4874,7 +4876,7 @@ p.start-words {
     translate: -50% -50%;
     width: calc(7 * var(--depth-px));
     aspect-ratio: 1;
-    border-radius: 50%;
+    border-radius: var(--sr-round);
     background: var(--sr-t2);
     box-shadow: 0 0 0 calc(1.5 * var(--depth-px)) var(--sr-s2);
     pointer-events: none;
@@ -4892,7 +4894,7 @@ p.start-words {
   margin: 0;
   padding: 10px 12px;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 18px;
   color: var(--sr-t2);
   white-space: pre-wrap;
@@ -4952,10 +4954,10 @@ p.start-words {
   gap: 4px;
   height: 29px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 600;
 
   &:hover {
@@ -4984,10 +4986,10 @@ p.start-words {
   height: 20px;
   padding: 0 7px;
   box-sizing: border-box;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   color: var(--sr-t2);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 600;
 }
 
@@ -5000,7 +5002,7 @@ p.start-words {
   left: 10px;
   bottom: 100%;
   padding: 0 9px;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--sr-r6) var(--sr-r6) 0 0;
   background: var(--sr-chip);
   color: var(--sr-t2);
   font-weight: 600;
@@ -5017,7 +5019,7 @@ p.start-words {
   align-items: center;
   justify-content: center;
   color: var(--sr-t3);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 /* In 3D the stack hides the card but for a strip along its top and right, so the number of the rest is in that corner. */
@@ -5026,7 +5028,7 @@ p.start-words {
   top: 3px;
   right: 7px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   line-height: 14px;
 }
@@ -5040,7 +5042,7 @@ p.start-words {
   & .edit-results[data-original] {
     & > .label {
       color: var(--sr-t1);
-      font-size: 14px;
+      font-size: var(--sr-f14);
       line-height: 20px;
       font-weight: 600;
     }
@@ -5070,7 +5072,7 @@ p.start-words {
         padding-top: 7px;
         color: var(--sr-t2);
         text-align: start;
-        font-size: 12px;
+        font-size: var(--sr-f12);
         line-height: 18px;
       }
 
@@ -5132,7 +5134,7 @@ p.start-words {
 
     &[aria-expanded='true'] {
       color: var(--sr-t1);
-      font-size: 14px;
+      font-size: var(--sr-f14);
     }
 
     &:is(:hover, :focus-visible) {
@@ -5195,14 +5197,14 @@ p.start-words {
     }
 
     & .card2d-warn {
-      background: #383838;
+      background: var(--sr-s5);
       color: var(--sr-t1);
-      border-radius: 5px;
+      border-radius: var(--sr-r4);
     }
 
     & .readiness .chip {
       height: 30px;
-      border-radius: 7px;
+      border-radius: var(--sr-r6);
       color: var(--sr-t1);
     }
 
@@ -5221,7 +5223,7 @@ p.start-words {
 }
 
 .inspector-recipe .ui-stat-value {
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.45;
 }
 
@@ -5242,7 +5244,7 @@ p.start-words {
 .inspector-made.differs {
   margin: -4px -8px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: color-mix(in oklch, var(--sr-star) 14%, transparent);
 }
 
@@ -5256,7 +5258,7 @@ p.start-words {
   }
 
   & .inspector-made.differs {
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
     background: var(--sr-s4);
 
     & .ui-stat-label {
@@ -5293,7 +5295,7 @@ p.start-words {
     width: auto;
     height: 45%;
     max-height: none;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--sr-r16) var(--sr-r16) 0 0;
     /* Over the bottom clusters, as a phone's sheet is, so its run button is never under them. */
     z-index: 11;
     animation-name: inspector-up;
@@ -5366,7 +5368,7 @@ p.start-words {
     padding: 0 16px;
     border: 1px solid var(--canvas-edge);
     border-bottom: 0;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--sr-r16) var(--sr-r16) 0 0;
     writing-mode: horizontal-tb;
   }
 
@@ -5450,11 +5452,11 @@ p.start-words {
   z-index: 20;
   box-sizing: border-box;
   border: 1px solid var(--sr-field);
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .add-panel {
@@ -5498,7 +5500,7 @@ p.start-words {
   margin: 8px 8px 0;
   padding: 0 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-field);
   color: var(--sr-t1);
   font: inherit;
@@ -5531,7 +5533,7 @@ p.start-words {
 
 .add-group h4 {
   margin: 8px 6px 2px;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   color: var(--sr-t4);
 }
@@ -5541,7 +5543,7 @@ p.start-words {
   display: flex;
   align-items: center;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: none;
   color: var(--sr-t2);
   font: inherit;
@@ -5577,7 +5579,7 @@ p.start-words {
 .add-location,
 .add-price {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -5617,7 +5619,7 @@ p.start-words {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-chip);
   color: var(--sr-t2);
 }
@@ -5655,7 +5657,7 @@ p.start-words {
 .add-item kbd,
 .context-menu kbd {
   font: inherit;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -5677,7 +5679,7 @@ p.start-words {
 
 .add-why {
   color: var(--sr-warn);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .add-none {
@@ -5692,13 +5694,13 @@ p.start-words {
   padding: 8px 12px;
   border-top: 1px solid var(--sr-field);
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .add-footer kbd {
   margin-right: 4px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: var(--sr-chip);
   color: var(--sr-t2);
   font: inherit;
@@ -5719,13 +5721,13 @@ p.start-words {
   width: 100%;
   max-height: 160px;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
 }
 
 .add-about .add-tile {
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
 }
 
 .add-about .add-tile svg {
@@ -5735,7 +5737,7 @@ p.start-words {
 
 .add-about b {
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .add-about p {

@@ -11,7 +11,7 @@ body,
   overflow: hidden;
   color: var(--sr-t1);
   font:
-    13px/1.45 Inter,
+    var(--sr-f13)/1.45 Inter,
     'PingFang SC',
     'Noto Sans SC',
     system-ui,
@@ -66,7 +66,7 @@ a.link {
 :focus-visible {
   outline: 1.5px solid var(--sr-star);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
 }
 
 /* ---- the canvas ---- */
@@ -132,7 +132,7 @@ a.link {
 .backdrop-sky {
   background:
     radial-gradient(120% 90% at 8% 0%, oklch(0.28 0.06 255 / 0.72), transparent 62%),
-    radial-gradient(100% 110% at 92% 100%, oklch(0.2 0.06 290 / 0.54), transparent 68%), #07101c;
+    radial-gradient(100% 110% at 92% 100%, oklch(0.2 0.06 290 / 0.54), transparent 68%), oklch(0.17 0.024 250);
 }
 
 .world {
@@ -143,6 +143,8 @@ a.link {
   height: 0;
   transform-origin: 0 0;
   --inv: 1;
+  /* Far out a corner stops growing with the zoom, so a small picture is never round. */
+  --corner: min(1, var(--inv) * 2);
   --name-scale: 1;
   --depth: 0;
 }
@@ -168,11 +170,11 @@ a.link {
   align-items: baseline;
   gap: 6px;
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.2 0.03 var(--hue) / 0.92);
   box-shadow: var(--sr-float);
   color: oklch(0.88 0.08 var(--hue));
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 
@@ -196,7 +198,7 @@ a.link {
   width: 8px;
   height: 8px;
   margin-right: 8px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.8 0.11 var(--hue));
 }
 
@@ -236,7 +238,7 @@ a.link {
   inset: 0;
   width: 100%;
   height: 100%;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r10) * var(--corner));
   overflow: hidden;
   background: var(--sr-s1);
   box-shadow: 0 18px 50px oklch(0.06 0.008 60 / 0.6);
@@ -273,8 +275,8 @@ a.link {
   transform: translate(-10px, 10px) scale(var(--inv));
   transform-origin: 100% 0;
   padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--sr-round);
+  font-size: var(--sr-f12);
   line-height: 20px;
   font-variant-numeric: tabular-nums;
   color: var(--sr-t1);
@@ -341,7 +343,7 @@ a.link {
 .frame > .pulse {
   position: absolute;
   inset: calc(-4px * var(--inv));
-  border-radius: calc(13px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r16) * var(--corner));
   pointer-events: none;
   box-shadow:
     0 0 0 calc(2px * var(--inv)) var(--sr-star),
@@ -352,7 +354,7 @@ a.link {
 }
 
 .frame > .pulse {
-  border-radius: calc(21px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r16) * var(--corner));
 }
 
 .node > .pulse.still,
@@ -365,7 +367,7 @@ a.link {
 .chip-wrap > .pulse {
   position: absolute;
   inset: -3px;
-  border-radius: 11px;
+  border-radius: var(--sr-r10);
   pointer-events: none;
   box-shadow:
     0 0 0 2px var(--sr-star),
@@ -383,7 +385,7 @@ a.link {
 
 .bar-status,
 .run-vram {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-warn);
 }
 
@@ -419,7 +421,7 @@ a.link {
   min-width: 0;
   box-sizing: border-box;
   padding: 6px 6px 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
 }
 
@@ -430,7 +432,7 @@ a.link {
   overscroll-behavior: contain;
   color: var(--sr-t2);
   font:
-    11.5px/1.5 ui-monospace,
+    var(--sr-f12)/1.5 ui-monospace,
     Menlo,
     Consolas,
     'Noto Sans Mono CJK SC',
@@ -468,7 +470,7 @@ a.link {
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
   transition:
     background var(--sr-quick),
@@ -521,8 +523,8 @@ a.link {
   gap: 5px;
   width: auto;
   padding: 0 11px 0 8px;
-  border-radius: 999px;
-  font-size: 12.5px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -554,11 +556,11 @@ a.link {
   width: max-content;
   max-width: min(420px, calc(100vw - 16px));
   padding: 5px 9px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 400;
   line-height: 1.45;
   white-space: pre-line;
@@ -584,7 +586,7 @@ a.link {
   box-sizing: border-box;
   width: clamp(280px, calc(var(--w) / var(--inv) + 48px), 520px);
   padding: 12px 14px 12px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.18 0.008 64 / 0.86);
   backdrop-filter: blur(18px);
   box-shadow: var(--sr-float);
@@ -596,7 +598,7 @@ a.link {
 
 .quiet-inline {
   margin-left: 6px;
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -606,7 +608,7 @@ a.link {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px 8px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -615,16 +617,16 @@ a.link {
   align-items: center;
   gap: 2px;
   padding: 1px 2px 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t2);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
 }
 
 .trigger button {
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   color: var(--sr-t4);
 }
 
@@ -656,10 +658,10 @@ a.link {
 
 .chip {
   padding: 4px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
   transition:
     background var(--sr-quick),
@@ -682,7 +684,7 @@ a.link {
 .chip-name {
   margin-right: 6px;
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .chip.quiet {
@@ -714,7 +716,7 @@ a.link {
 }
 
 .sweep-label {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
@@ -724,10 +726,10 @@ a.link {
   min-width: 120px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   outline: none;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
 }
 
@@ -772,7 +774,7 @@ a.link {
   max-width: calc(100vw - 28px);
   min-width: 180px;
   padding: 6px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
   display: flex;
@@ -804,10 +806,10 @@ a.link {
   justify-content: space-between;
   gap: 16px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -908,7 +910,7 @@ a.link {
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
 }
 
@@ -940,7 +942,7 @@ a.link {
 .picker-fix .link {
   flex: none;
   margin-right: 8px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .picker-main {
@@ -968,7 +970,7 @@ a.link {
 .places-note {
   margin: 0;
   color: var(--sr-t4);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   white-space: normal;
 }
 
@@ -984,7 +986,7 @@ a.link {
 .picker-more {
   align-self: flex-start;
   margin: 6px 10px 2px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* The chooser of where a model runs: per backend, its name and chips, then what a run costs and takes there. */
@@ -997,7 +999,7 @@ a.link {
 .place-row .link {
   flex: none;
   margin-right: 8px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .place-pick {
@@ -1050,7 +1052,7 @@ a.link {
   gap: 8px;
   padding: 6px 10px 4px;
   color: var(--sr-t3);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -1114,7 +1116,7 @@ a.link {
   gap: 16px;
   padding: 6px 10px;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -1157,10 +1159,10 @@ a.link {
 input.rename {
   background: var(--sr-s2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   padding: 2px 6px;
   outline: none;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .field {
@@ -1170,7 +1172,7 @@ input.rename {
 }
 
 .field .label {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1205,10 +1207,10 @@ input.rename {
     box-sizing: border-box;
     height: 8px;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     background:
-      linear-gradient(to right, #3b3b3b var(--from), var(--sr-star) 0 var(--to), #3b3b3b 0) padding-box,
-      linear-gradient(to right, #858585 var(--from), var(--sr-star) 0 var(--to), #858585 0) padding-box border-box;
+      linear-gradient(to right, var(--sr-s5) var(--from), var(--sr-star) 0 var(--to), var(--sr-s5) 0) padding-box,
+      linear-gradient(to right, var(--sr-t4) var(--from), var(--sr-star) 0 var(--to), var(--sr-t4) 0) padding-box border-box;
   }
 
   .slider input.signed::-webkit-slider-thumb {
@@ -1216,7 +1218,7 @@ input.rename {
     width: 16px;
     height: 16px;
     margin-top: -5px;
-    border-radius: 50%;
+    border-radius: var(--sr-round);
     background: var(--sr-star);
   }
 
@@ -1230,7 +1232,7 @@ input.rename {
   text-align: right;
   font-variant-numeric: tabular-nums;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 /* A slider's value, a field to type in that reads as its number until it has the keys. */
@@ -1239,10 +1241,10 @@ input.num {
   width: 3.2em;
   padding: 2px 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: none;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
   outline: none;
 }
@@ -1259,7 +1261,7 @@ input.num:focus {
   margin-top: 2px;
   padding-right: 43px;
   color: var(--sr-t4);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 /* Under a field in a column that spaces its rows apart, it keeps to the track it is about. */
@@ -1271,7 +1273,7 @@ input.number {
   width: 140px;
   background: var(--sr-s2);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   padding: 6px 10px;
   outline: none;
 }
@@ -1284,10 +1286,10 @@ input.number {
 
 .choice button {
   padding: 5px 11px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
@@ -1299,7 +1301,7 @@ input.number {
 
 /* What was measured of a choice, such as a source's speed, quieter than its name. */
 .choice-aside {
-  font-size: 11px;
+  font-size: var(--sr-f12);
   opacity: 0.7;
 }
 
@@ -1319,7 +1321,7 @@ input.number {
   align-self: flex-start;
   padding: 2px 0;
   color: var(--sr-t4);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   transition: color var(--sr-quick);
 }
 
@@ -1337,7 +1339,7 @@ input.number {
   grid-template-columns: minmax(0, 8em) 1fr auto;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .lora-name {
@@ -1363,7 +1365,7 @@ input.number {
   grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .input-name {
@@ -1391,11 +1393,11 @@ input.number {
   align-self: flex-start;
   height: 120px;
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
   background: var(--sr-s2);
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .depth-map img {
@@ -1411,10 +1413,10 @@ input.number {
   display: inline-flex;
   align-items: center;
   padding: 1px 9px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.2 0.03 var(--hue));
   color: oklch(0.88 0.08 var(--hue));
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1434,7 +1436,7 @@ input.number {
 .input-row .thumb-empty {
   width: 44px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
 }
 
@@ -1464,11 +1466,11 @@ input.number {
   display: grid;
   grid-template-columns: 64px 1fr;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .flow-name {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1503,7 +1505,7 @@ input.number {
 
 .flow-hash {
   margin-left: 8px;
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-family: ui-monospace, Menlo, Consolas, monospace;
   color: var(--sr-t3);
 }
@@ -1518,10 +1520,10 @@ input.number {
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
   font:
-    11.5px/1.5 ui-monospace,
+    var(--sr-f12)/1.5 ui-monospace,
     Menlo,
     Consolas,
     'Noto Sans Mono CJK SC',
@@ -1532,7 +1534,7 @@ input.number {
 
 .flow-problem {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-err);
 }
 
@@ -1543,7 +1545,7 @@ input.number {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .flow-older .focus-diffs {
@@ -1563,7 +1565,7 @@ input.number {
 
 .results button {
   aspect-ratio: 4 / 3;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
   opacity: 0.7;
   transition: opacity var(--sr-quick);
@@ -1587,7 +1589,7 @@ input.number {
 
 .quiet {
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   margin: 0;
 }
 
@@ -1597,7 +1599,7 @@ input.number {
   position: absolute;
   background: oklch(0.975 0.014 85 / 0.06);
   box-shadow: inset 0 0 0 1px oklch(0.975 0.014 85 / 0.35);
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   pointer-events: none;
 }
 
@@ -1630,11 +1632,11 @@ input.number {
   width: 15em;
   padding: 7px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   user-select: text;
   animation: search-unfold var(--sr-medium) var(--sr-drift) both;
 }
@@ -1663,7 +1665,7 @@ input.number {
   box-sizing: border-box;
   width: var(--agent-width);
   padding: 4px 6px 4px 14px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-pop);
   /* A ring and a lighter fill than the canvas, so the line reads as a field wherever it lies. */
   box-shadow:
@@ -1694,7 +1696,7 @@ input.number {
   padding: 8px 6px 10px 0;
   border-bottom: 1px solid var(--sr-field);
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .agent-proposal label {
@@ -1711,7 +1713,7 @@ input.number {
   padding: 6px 8px;
   resize: vertical;
   border: 1px solid var(--sr-field);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: none;
   color: var(--sr-t1);
   font: inherit;
@@ -1736,7 +1738,7 @@ input.number {
   outline: none;
   background: none;
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   user-select: text;
 }
 
@@ -1755,7 +1757,7 @@ input.number {
 .agent-spend {
   flex: none;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -1780,7 +1782,7 @@ input.number {
 
 .agent-spend .ui-stat-value {
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .agent-line .pill {
@@ -1805,7 +1807,7 @@ input.number {
   content: '';
   position: absolute;
   inset: calc(-5px * var(--inv));
-  border-radius: calc(13px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r16) * var(--corner));
   pointer-events: none;
   box-shadow: 0 0 0 calc(1.5px * var(--inv)) oklch(0.8 0.045 240 / 0.55);
 }
@@ -1830,7 +1832,7 @@ input.number {
   grid-row: span 2;
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
 }
 
@@ -1862,7 +1864,7 @@ input.number {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
 }
 
@@ -1881,10 +1883,10 @@ input.number {
   height: 15px;
   padding: 0 4px;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
-  font-size: 10px;
+  font-size: var(--sr-f12);
   font-weight: 600;
   line-height: 15px;
 }
@@ -1920,7 +1922,7 @@ input.number {
   max-height: 70vh;
   overflow: auto;
   padding: 8px;
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: oklch(0.18 0.008 64 / 0.9);
   backdrop-filter: blur(20px);
   box-shadow: var(--sr-float);
@@ -1946,7 +1948,7 @@ input.number {
   justify-content: space-between;
   gap: 24px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t2);
 }
@@ -1991,7 +1993,7 @@ input.number {
 
 .flyout h3 {
   margin: 10px 0 4px;
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   color: var(--sr-t3);
   letter-spacing: 0.04em;
@@ -2030,7 +2032,7 @@ input.number {
 .flyout select {
   background: var(--sr-s2);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   padding: 6px 10px;
   outline: none;
 }
@@ -2045,12 +2047,12 @@ input.number {
 
 /* The name of a picture deleted since its run ended: words where its link was, as there is nothing left to show. */
 .flyout .run-gone {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t4);
 }
 
 .flyout .run button {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t3);
   transition: color var(--sr-quick);
 }
@@ -2113,7 +2115,7 @@ input.number {
 .flyout .run-request-text {
   grid-column: 1 / -1;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.45;
 }
 
@@ -2144,7 +2146,7 @@ input.number {
 .flyout .saved-view input.rename {
   flex: 1;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   font-size: inherit;
 }
 
@@ -2174,9 +2176,9 @@ input.number {
   align-items: center;
   gap: 8px;
   padding: 9px 10px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   text-decoration: none;
   transition: color var(--sr-quick);
 }
@@ -2192,7 +2194,7 @@ input.number {
 }
 
 .site-glyph {
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -2231,7 +2233,7 @@ input.number {
 
 .place .extension .path {
   padding: 0;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   color: var(--sr-t1);
 }
 
@@ -2280,7 +2282,7 @@ input.number {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   color: var(--sr-t2);
 }
@@ -2296,7 +2298,7 @@ input.number {
   padding-top: 14px;
   border-top: 1px solid var(--sr-hair);
   color: var(--sr-t1);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
@@ -2352,7 +2354,7 @@ input.number {
   min-width: 0;
   margin: 0 var(--pref-inset) var(--pref-inset);
   padding: var(--pref-inset);
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   gap: 12px;
 }
 
@@ -2366,10 +2368,10 @@ input.number {
   align-items: center;
   gap: 6px;
   padding: 9px 14px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-star-ink);
   background: var(--sr-star);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -2384,7 +2386,7 @@ input.number {
 .flyout.ask h3 {
   margin: 0;
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .ask-head,
@@ -2482,7 +2484,7 @@ input.number {
 .ask-image {
   max-width: 100%;
   max-height: 200px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   object-fit: contain;
 }
 
@@ -2495,14 +2497,14 @@ input.number {
 .ask-diff h4 {
   margin: 0 0 4px;
   color: var(--sr-t4);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: normal;
 }
 
 .ask-field input {
   padding: 6px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   outline: none;
 }
@@ -2556,7 +2558,7 @@ input.number {
   overflow: auto;
   user-select: text;
   font:
-    12px/1.55 ui-monospace,
+    var(--sr-f12)/1.55 ui-monospace,
     'JetBrains Mono',
     'Cascadia Mono',
     Menlo,
@@ -2578,7 +2580,7 @@ input.number {
   gap: 0 12px;
   padding: 3px 8px;
   margin-bottom: 1px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
 }
 
@@ -2643,10 +2645,10 @@ input.number {
   box-sizing: border-box;
   margin: 0;
   padding: 7px 14px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: oklch(0.2 0.008 64 / 0.9);
   box-shadow: var(--sr-float);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   animation: toast-in 360ms var(--sr-drift);
   /* Each toast takes the pointer, which stops its time while it rests there; the gaps between them do not. */
   pointer-events: auto;
@@ -2658,7 +2660,7 @@ input.number {
   flex-basis: 100%;
   margin-top: 6px;
   color: var(--sr-t3);
-  font-size: 11.5px;
+  font-size: var(--sr-f12);
   overflow-wrap: anywhere;
   white-space: pre-line;
   user-select: text;
@@ -2696,7 +2698,7 @@ input.number {
   min-width: 0;
   padding: 0;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   word-break: break-all;
 }
 
@@ -2718,7 +2720,7 @@ input.number {
 }
 
 .place[data-place='models'] .place-head .ui-tabs > button {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
 }
 
@@ -2740,7 +2742,7 @@ input.number {
   margin-inline: auto;
   width: 16px;
   height: 3px;
-  border-radius: 3px;
+  border-radius: var(--sr-r4);
   background: var(--sr-star);
   pointer-events: none;
 }
@@ -2772,13 +2774,13 @@ input.number {
 }
 
 .models > .models-bar .ui-search input {
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .models > .models-bar :is(.choice button, .chip, .icon-button.named) {
   min-height: 36px;
-  border-radius: 7px;
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f14);
 }
 
 .models-bar .choice button[aria-checked='true'] {
@@ -2858,7 +2860,7 @@ input.number {
 .model-facet h3 {
   margin: 0;
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -2873,9 +2875,9 @@ input.number {
 .model-facets .model-facet button {
   max-width: 100%;
   padding: 5px 9px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -2889,7 +2891,7 @@ input.number {
 
 .model-facet-count {
   flex: none;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   font-weight: 400;
   color: var(--sr-t3);
   font-variant-numeric: tabular-nums;
@@ -2949,7 +2951,7 @@ input.number {
 /* One card a row's height less the gap under it (GRID in Models.tsx), so the rows can be counted without measuring. */
 .model-cell {
   height: 260px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   cursor: default;
 }
 
@@ -2993,10 +2995,10 @@ input.number {
 
 .model-cover .ui-status {
   padding: 2px 8px;
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: color-mix(in srgb, var(--sr-s1) 86%, transparent);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
 }
 
@@ -3007,7 +3009,7 @@ input.number {
   right: 14px;
   width: 22px;
   height: 22px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.16 0.008 64 / 0.6);
   box-shadow: inset 0 0 0 2px oklch(0.975 0.014 85 / 0.7);
   opacity: 0;
@@ -3064,7 +3066,7 @@ input.number {
 .model-body .ui-meter-head {
   gap: 6px;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 17px;
 }
 
@@ -3083,14 +3085,14 @@ input.number {
   min-width: 0;
   overflow: hidden;
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .model-title .model-name {
-  font-size: 16px;
+  font-size: var(--sr-f16);
   line-height: 22px;
 }
 
@@ -3111,7 +3113,7 @@ input.number {
 .model-size {
   flex: none;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   /* A price such as US$0.025/百万像素 is read as one: it never breaks between its amount and its unit. */
   white-space: nowrap;
 }
@@ -3125,8 +3127,8 @@ input.number {
 /* Two 20px lines of metadata fit the fixed row heights measured by Models.tsx. */
 .models-window :is(.model-chips, .model-runs) .ui-chip {
   padding-inline: 6px;
-  border-radius: 5px;
-  font-size: 13px;
+  border-radius: var(--sr-r4);
+  font-size: var(--sr-f13);
   line-height: 18px;
 }
 
@@ -3152,7 +3154,7 @@ input.number {
 }
 
 .models-window .icon-button.small {
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 
   & > svg {
     width: 16px;
@@ -3169,10 +3171,10 @@ input.number {
   min-height: 40px;
   margin-top: auto;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* The state's column holds a dot, or the pill of a state that keeps a model from running, whose dot lines up with it. */
@@ -3184,7 +3186,7 @@ input.number {
   box-sizing: border-box;
   height: 52px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   box-shadow: inset 0 -1px var(--sr-hair);
 }
 
@@ -3256,7 +3258,7 @@ input.number {
   background: oklch(0.975 0.014 85 / 0.02);
   color: var(--sr-t2);
   box-shadow: inset 0 0 0 1px var(--sr-hair);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
@@ -3268,19 +3270,19 @@ input.number {
 }
 
 .model-import > span {
-  font-size: 26px;
+  font-size: var(--sr-f24);
   line-height: 1;
 }
 
 .model-line.model-import {
   flex-direction: row;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   justify-content: flex-start;
   padding-left: 48px;
 }
 
 .model-line.model-import > span {
-  font-size: 18px;
+  font-size: var(--sr-f20);
 }
 
 /* What can be done to the selected models, kept in view at the foot of the window as the list scrolls. The details
@@ -3292,7 +3294,7 @@ input.number {
   display: flex;
   flex-direction: column;
   margin-top: 16px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   box-shadow: var(--sr-float);
 }
 
@@ -3330,7 +3332,7 @@ input.number {
   gap: 8px;
   margin-right: auto;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .models-switch,
@@ -3339,7 +3341,7 @@ input.number {
   align-items: center;
   gap: 8px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .models-about {
@@ -3351,7 +3353,7 @@ input.number {
 
 .models-about h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--sr-f16);
   font-weight: 500;
 }
 
@@ -3408,15 +3410,15 @@ input.number {
   flex-wrap: wrap;
   color: var(--sr-t1);
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   overflow-wrap: anywhere;
 }
 
 .models-offered .settings-group > h3 .ui-chip {
   min-width: 0;
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -3428,7 +3430,7 @@ input.number {
 
 .models-offered .library-item:not(.downloading) > .links > .link:enabled:not(.unavailable, .bad, .quiet-link) {
   padding: 7px 14px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   color: var(--sr-star);
   font-weight: 500;
@@ -3456,7 +3458,7 @@ input.number {
 
 .model-alternatives {
   width: 100%;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
   overflow-wrap: anywhere;
 }
@@ -3471,7 +3473,7 @@ input.number {
 }
 
 .model-alternatives strong {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
   color: var(--sr-t1);
 }
@@ -3506,9 +3508,9 @@ input.number {
   gap: 8px;
   padding: 6px 10px;
   margin-left: -10px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 500;
 }
 
@@ -3528,7 +3530,7 @@ input.number {
 .models-unrecognised-body > p {
   margin: 0 0 8px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .model-type {
@@ -3548,23 +3550,23 @@ input.number {
 .place[data-place='models'] .ui-empty {
   padding: clamp(20px, 2.4vw, 32px);
   background: var(--sr-s2);
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
 }
 
 .place[data-place='models'] .ui-empty h3 {
-  font-size: 22px;
+  font-size: var(--sr-f20);
   color: var(--sr-t1);
 }
 
 .place[data-place='models'] .ui-empty p {
   color: var(--sr-t2);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='models'] .ui-empty-ways > .pill,
 .place[data-place='servers'] .pill {
-  border-radius: 7px;
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='models'] .ui-empty-ways > .pill:first-child:enabled:not(.unavailable),
@@ -3646,7 +3648,7 @@ input.number {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   user-select: text;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   --measure: 1100px;
   --nav: 200px;
   /* As wide in every place, so the heading and its way back stay put moving from one place to another. */
@@ -3724,7 +3726,7 @@ input.number {
 
 .place-head h1 {
   margin: 0;
-  font-size: 30px;
+  font-size: var(--sr-f24);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -3818,7 +3820,7 @@ input.number {
   justify-content: center;
   gap: 0;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   background: none;
   color: var(--sr-t2);
   cursor: pointer;
@@ -3857,17 +3859,17 @@ input.number {
   margin: 0 0 6px;
   padding: 0 14px;
   color: var(--sr-t4);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-weight: 500;
   letter-spacing: 0.06em;
 }
 
 .place-nav-group button {
   padding: 9px 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t3);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
   transition:
     color var(--sr-quick),
     background var(--sr-quick);
@@ -3885,16 +3887,16 @@ input.number {
 .place[data-place='settings'] .place-nav-group h3 {
   margin-bottom: 3px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 18px;
 }
 
 .place[data-place='settings'] .place-nav button {
   min-height: var(--nav-height);
   padding: 6px 14px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   outline-offset: -2px;
 }
 
@@ -3929,7 +3931,7 @@ input.number {
     translate: 0 -50%;
     width: 3px;
     height: 16px;
-    border-radius: 3px;
+    border-radius: var(--sr-r4);
     background: var(--sr-star);
     pointer-events: none;
   }
@@ -3949,14 +3951,14 @@ input.number {
 }
 
 :is(.settings-finder, .keys-filter) > .ui-search input {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   padding-block: 6px;
 }
 
 .place[data-place='settings'] :is(.settings-finder, .keys-filter) > .ui-search,
 .place[data-place='models'] :is(.models-search:not(.folded) .ui-search, .site-address, .credential input),
 .place[data-place='engines'] :is(.platform-key-field input, .machine-name-field, .engine-details .credential input) {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
   box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
@@ -4005,14 +4007,14 @@ input.number {
   background: none;
   color: var(--sr-t3);
   padding: 0;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .settings-hits-none {
   margin: 0;
   padding: 0 14px;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .settings-modified {
@@ -4024,7 +4026,7 @@ input.number {
   width: 100%;
   justify-content: space-between;
   background: none;
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .settings-modified .ui-count.ui-accent {
@@ -4035,7 +4037,7 @@ input.number {
 /* A setting a search chose stays lit until another section or search is chosen. */
 .pref[data-found],
 .library-item[data-found] {
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s4);
 }
 
@@ -4130,10 +4132,10 @@ input.number {
 /* Changing a shortcut: the cap that waits for the new chord, red while the one pressed is refused. */
 .key-recorder {
   padding: 3px 12px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s4);
   color: var(--sr-star);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .key-recorder.bad {
@@ -4144,7 +4146,7 @@ input.number {
 .settings-head h2 {
   margin: 0;
   width: fit-content;
-  font-size: 24px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -4153,12 +4155,12 @@ input.number {
   max-width: 62ch;
   margin: 10px 0 0;
   color: var(--sr-t3);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.6;
 }
 
 .place[data-place='settings'] .settings-head h2 {
-  font-size: 23px;
+  font-size: var(--sr-f20);
   line-height: 1.35;
   color: var(--sr-t1);
 }
@@ -4191,7 +4193,7 @@ input.number {
   gap: 8px;
   margin: 0 0 4px 22px;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f16);
   font-weight: 600;
   letter-spacing: 0.04em;
 }
@@ -4205,7 +4207,7 @@ input.number {
 .settings-group > p {
   margin: 0 0 4px 22px;
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .settings-group-body {
@@ -4215,21 +4217,21 @@ input.number {
 
 .place:is([data-place='models'], [data-place='settings'], [data-place='servers']) .settings-group-body {
   padding: 0;
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
 }
 
 .place:is([data-place='models'], [data-place='settings']) .settings-group > h3 {
   margin-left: 0;
   color: var(--sr-t1);
-  font-size: 17px;
+  font-size: var(--sr-f16);
   letter-spacing: 0.015em;
 }
 
 .place:is([data-place='models'], [data-place='settings']) .settings-group > p {
   margin-left: 0;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 22px;
 }
 
@@ -4250,13 +4252,13 @@ input.number {
 .place[data-place='models'] .settings-group :is(.library-text, .pref-label) small:not(.bad, .library-blocked),
 .place[data-place='settings'] .pref-label > small:not(.bad) {
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 21px;
 }
 
 .place[data-place='models'] .settings-group .pref-name {
   font-weight: 500;
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='models'] .library-facts .ui-stat {
@@ -4273,11 +4275,11 @@ input.number {
 
 .place[data-place='models'] :is(.settings-group, .models-disk, .downloads-queue) :is(.ui-stat-label, .ui-meter-head, .ui-legend) {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='models'] .settings-group:has(.site-finder) > h3 {
-  font-size: 22px;
+  font-size: var(--sr-f20);
 }
 
 /* Pairing and account settings follow the site finder, with their names in a separate column. */
@@ -4306,7 +4308,7 @@ input.number {
 
 .place[data-place='settings'] .settings-group > h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--sr-f16);
   letter-spacing: 0.01em;
 }
 
@@ -4335,13 +4337,13 @@ input.number {
 
 .pref-label > span {
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .pref-label small {
   max-width: 42em;
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.55;
 }
 
@@ -4390,7 +4392,7 @@ input.number {
   gap: 8px 18px;
   min-width: 0;
   margin-left: auto;
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='settings'] :is(.pref, .library-item) {
@@ -4399,7 +4401,7 @@ input.number {
 }
 
 .place[data-place='settings'] .pref:is([data-found], :hover, :focus-within) {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
 
   &:not([data-found]) {
     background: var(--sr-s3);
@@ -4416,13 +4418,13 @@ input.number {
 
 .place[data-place='settings'] :is(.pref-label > .pref-name, .library-name) {
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   line-height: 22px;
   font-weight: 500;
 }
 
 .place[data-place='settings'] .pref-name .ui-chip.ui-accent {
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: var(--sr-s4);
   color: var(--sr-star);
   font-weight: 400;
@@ -4441,7 +4443,7 @@ input.number {
 
 .place[data-place='settings'] .pref-detail .ui-stat-label {
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='settings'] .pref-control {
@@ -4457,7 +4459,7 @@ input.number {
 .place[data-place='settings'] .pref-control .ui-status {
   padding: 0;
   background: none;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='settings'] .pref-control .chip-wrap {
@@ -4466,8 +4468,8 @@ input.number {
 }
 
 .place[data-place='settings'] .pref-control :is(.chip:not(.warn), input.pref-input) {
-  border-radius: 7px;
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f14);
   color: var(--sr-t1);
   box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
@@ -4517,7 +4519,7 @@ input.number {
   grid-row: span 3;
   height: 126px;
   border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 42%);
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   overflow: hidden;
 }
 
@@ -4537,19 +4539,19 @@ input.number {
   align-items: center;
   gap: 9px;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .background-image-actions {
   justify-self: start;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .background-image-actions button {
   padding: 6px 10px;
   border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 25%);
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
 }
 
@@ -4563,7 +4565,7 @@ input.number {
   height: 28px;
   padding: 2px;
   border: 1px solid var(--sr-line-hi);
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-field);
 }
 
@@ -4599,7 +4601,7 @@ input.number {
 .place .choice button {
   padding: 7px 14px;
   background: var(--sr-s3);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .place .choice button[aria-checked='true'] {
@@ -4613,15 +4615,15 @@ input.number {
   max-width: 100%;
   gap: 3px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
 }
 
 .place:is([data-place='settings'], [data-place='servers']) .choice > button {
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: none;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='settings'] .choice > button {
@@ -4675,7 +4677,7 @@ input.number {
 
 .place .path {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   word-break: break-all;
 }
 
@@ -4693,7 +4695,7 @@ input.number {
 
 .place .link {
   color: var(--sr-star);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -4707,7 +4709,7 @@ input.number {
 
 .place .quiet {
   color: var(--sr-t4);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .place .ok {
@@ -4748,12 +4750,12 @@ input.number {
   gap: 10px;
   min-width: 0;
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
 }
 
 .library-text small {
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.5;
 }
 
@@ -4786,10 +4788,10 @@ input.number {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.5 0.1 var(--hue));
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -4821,7 +4823,7 @@ input.number {
   gap: 8px 18px;
   margin: 16px 0 0;
   color: var(--sr-t3);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -4837,7 +4839,7 @@ input.number {
 }
 
 :is(.downloads-head, .download-actions) .icon-button:enabled:not(.unavailable) {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   color: var(--sr-t1);
 }
@@ -4878,7 +4880,7 @@ input.number {
 }
 
 .download.ui-card {
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
 }
 
@@ -4891,7 +4893,7 @@ input.number {
   place-items: center;
   width: 64px;
   height: 64px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
   color: var(--sr-t3);
 }
@@ -4910,13 +4912,13 @@ input.number {
   gap: 5px 8px;
   min-width: 0;
   color: var(--sr-t1);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .download-name .ui-status {
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f13);
   font-weight: 500;
 }
 
@@ -4935,7 +4937,7 @@ input.number {
 .download-problem {
   margin: 0;
   color: var(--sr-err);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -4960,7 +4962,7 @@ input.number {
 }
 
 .download-facts .ui-chip.ui-neutral:not(.ui-status) {
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   color: var(--sr-t2);
 }
 
@@ -4976,7 +4978,7 @@ input.number {
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   box-shadow: none;
 }
 
@@ -4990,7 +4992,7 @@ input.number {
   gap: 12px;
   padding: 10px 20px;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .downloads-done-head .link {
@@ -5037,13 +5039,13 @@ input.number {
   align-items: baseline;
   gap: 6px 18px;
   color: var(--sr-t1);
-  font-size: 14.5px;
+  font-size: var(--sr-f14);
   overflow-wrap: anywhere;
 }
 
 .gpu-head small {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5055,7 +5057,7 @@ input.number {
   display: flex;
   height: 8px;
   margin-top: 10px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   background: oklch(0.975 0.014 85 / 0.08);
   overflow: hidden;
 }
@@ -5090,7 +5092,7 @@ input.number {
   padding: 0;
   list-style: none;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5104,7 +5106,7 @@ input.number {
   flex: none;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.975 0.014 85 / 0.16);
 }
 
@@ -5125,7 +5127,7 @@ input.number {
   gap: 24px;
   margin: 16px 22px 0;
   color: var(--sr-t4);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .library-foot .bad {
@@ -5148,7 +5150,7 @@ input.number {
 .provider-menu .menu-item {
   flex: none;
   padding-block: 8px;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   outline-offset: -2px;
 }
 
@@ -5167,11 +5169,11 @@ input.number {
 .place .pref-input,
 .card-field input {
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .place .pref-input {
@@ -5203,7 +5205,7 @@ input.number {
   padding: 0;
   background: none;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .engines-vram {
@@ -5238,7 +5240,7 @@ input.number {
 .add-machine-head h3 {
   margin: 0;
   color: var(--sr-t1);
-  font-size: 21px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.015em;
 }
@@ -5264,7 +5266,7 @@ input.number {
 .engines-part :is(.engine-card, .machine-card, .ui-empty, .machine-add) {
   gap: var(--engine-gap);
   padding: var(--engine-pad);
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
 }
 
@@ -5286,7 +5288,7 @@ input.number {
 .engine-card-head h4 {
   margin: 0;
   color: var(--sr-t1);
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -5300,7 +5302,7 @@ input.number {
   padding: 0;
   background: none;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   font-weight: 500;
 
   &:has(> .ui-dot.ui-ok) {
@@ -5346,7 +5348,7 @@ input.number {
 .engines-vram .ui-meter-head,
 .engines-part :is(.ui-stat-label, .ui-meter-head, .machine-label) {
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .engine-stats .ui-stat-value {
@@ -5372,7 +5374,7 @@ input.number {
 .engine-problem {
   margin: 0;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5397,7 +5399,7 @@ input.number {
 }
 
 .place[data-place='engines'] :is(.engine-about, .engine-problem) {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 22px;
   overflow-wrap: anywhere;
 }
@@ -5450,7 +5452,7 @@ input.number {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='engines'] .engine-action {
@@ -5483,7 +5485,7 @@ span.engine-action {
   gap: 8px;
   margin-left: auto;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .engine-install {
@@ -5495,7 +5497,7 @@ span.engine-action {
 }
 
 .place[data-place='engines'] .engines-part :is(.engine-install, .ui-empty-ways .pill) {
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   box-shadow: none;
 }
 
@@ -5526,7 +5528,7 @@ span.engine-action {
 /* The download's size, beside 安装 on the pill's own colour, a step quieter. */
 .engine-install .ui-mono {
   opacity: 0.7;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* A card unfolded to its builds takes the whole row, so the rows read at the page's width. A platform's own fields,
@@ -5537,7 +5539,7 @@ span.engine-action {
 }
 
 .engine-log[data-found] {
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
 }
 
 /* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
@@ -5551,9 +5553,9 @@ span.engine-action {
 
 .engine-log .log-list {
   padding: 6px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .engine-log :is(.log-line time, .log-source) {
@@ -5599,7 +5601,7 @@ span.engine-action {
 .engine-log .log-head h3 {
   margin-left: 0;
   color: var(--sr-t1);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   letter-spacing: 0.01em;
 }
 
@@ -5610,7 +5612,7 @@ span.engine-action {
 }
 
 .engines-part .settings-group-body {
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   padding-block: 0;
 }
 
@@ -5648,7 +5650,7 @@ span.engine-action {
 
 .platform-key {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .platform-key-field {
@@ -5675,13 +5677,13 @@ span.engine-action {
   border: 0;
   outline: none;
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .platform-key-help small {
   flex: 1 1 12em;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -5695,7 +5697,7 @@ span.engine-action {
 }
 
 .platform-key-help .link {
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
   color: var(--sr-t1);
   text-decoration: underline;
@@ -5747,7 +5749,7 @@ span.engine-action {
   gap: 8px;
   padding: 0;
   color: var(--sr-t1);
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -5763,7 +5765,7 @@ span.engine-action {
   border: 0;
   outline: none;
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .machine-host,
@@ -5772,7 +5774,7 @@ span.engine-action {
   align-items: center;
   gap: 5px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   overflow-wrap: anywhere;
 }
 
@@ -5831,7 +5833,7 @@ span.engine-action {
   min-width: 0;
   padding: 6px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   color: var(--sr-t1);
 }
@@ -5849,7 +5851,7 @@ span.engine-action {
   align-items: center;
   gap: 8px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .machine-remove {
@@ -5870,7 +5872,7 @@ span.engine-action {
   flex-basis: 100%;
   margin: 0;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5879,10 +5881,10 @@ span.engine-action {
   display: grid;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5904,7 +5906,7 @@ span.engine-action {
   gap: 5px 12px;
   min-height: 86px;
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   text-align: left;
   transition: background var(--sr-quick);
 }
@@ -5920,14 +5922,14 @@ span.engine-action {
 }
 
 .machine-add > span:not(.ui-chip) {
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .machine-add small {
   grid-area: 2 / 2 / 3 / -1;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -5991,7 +5993,7 @@ span.engine-action {
   align-items: center;
   gap: 6px;
   padding: 6px 6px 6px 14px;
-  border-radius: 20px;
+  border-radius: var(--sr-r10);
   background: oklch(0.18 0.008 64 / 0.9);
   backdrop-filter: blur(20px);
   box-shadow: var(--sr-float);
@@ -6011,7 +6013,7 @@ span.engine-action {
 }
 
 .billing-pill-main .ui-stat-value.ui-digits {
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* The machine is paid for while the pill shows: its dot breathes, as a recording light does, while it is connected. */
@@ -6042,9 +6044,9 @@ span.engine-action {
   width: auto;
   height: 36px;
   padding: 0 10px;
-  border-radius: 12px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .billing-pill .icon-button svg {
@@ -6055,7 +6057,7 @@ span.engine-action {
 .billing-more {
   display: inline-flex;
   padding: 6px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
 }
 
 /* ---- adding a machine: its three steps abreast as wide as the page allows, each opening once the one before is done ---- */
@@ -6092,7 +6094,7 @@ span.engine-action {
   align-items: center;
   gap: 10px;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 500;
 }
 
@@ -6101,10 +6103,10 @@ span.engine-action {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(0.975 0.014 85 / 0.12);
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .add-step.open .add-step-n {
@@ -6117,7 +6119,7 @@ span.engine-action {
   align-items: center;
   gap: 6px;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .add-field-label svg {
@@ -6136,7 +6138,7 @@ span.engine-action {
   flex-direction: column;
   gap: 4px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-ok-soft);
   overflow-wrap: anywhere;
 }
@@ -6160,11 +6162,11 @@ span.engine-action {
   min-height: 40px;
   padding: 8px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.05);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .add-input-box {
@@ -6238,7 +6240,7 @@ span.engine-action {
   align-items: center;
   gap: 10px;
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .add-actions {
@@ -6265,9 +6267,9 @@ span.engine-action {
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   text-align: left;
   transition: background var(--sr-quick);
 }
@@ -6314,7 +6316,7 @@ span.engine-action {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 500;
 }
 
@@ -6327,14 +6329,14 @@ span.engine-action {
   margin: 0;
   padding: 16px 22px;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   line-height: 1.7;
 }
 
 .settings-text code {
   color: var(--sr-t1);
   font:
-    12.5px ui-monospace,
+    var(--sr-f13) ui-monospace,
     'JetBrains Mono',
     'Cascadia Mono',
     Menlo,
@@ -6360,11 +6362,11 @@ span.engine-action {
 .mcp-config {
   margin: 6px 0 0;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: oklch(0.975 0.014 85 / 0.06);
   color: var(--sr-t1);
   font:
-    12.5px ui-monospace,
+    var(--sr-f13) ui-monospace,
     'JetBrains Mono',
     'Cascadia Mono',
     Menlo,
@@ -6379,7 +6381,7 @@ span.engine-action {
 .pair-code {
   margin: 6px 0 4px;
   color: var(--sr-t1);
-  font-size: 44px;
+  font-size: var(--sr-f24);
   font-weight: 300;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.12em;
@@ -6400,7 +6402,7 @@ span.engine-action {
 .place[data-place='servers'] .settings-head p {
   padding-bottom: var(--server-gap);
   border-bottom: 1px solid var(--sr-hair);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .settings-page :focus-visible {
@@ -6418,14 +6420,14 @@ span.engine-action {
 .place[data-place='servers'] .settings-group > h3 {
   margin: 11px 0 0;
   color: var(--sr-t1);
-  font-size: 21px;
+  font-size: var(--sr-f16);
   letter-spacing: 0.01em;
 }
 
 .place[data-place='servers'] .settings-group > p {
   margin: 0;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
@@ -6450,20 +6452,20 @@ span.engine-action {
 
 .place[data-place='servers'] .pref-name {
   color: var(--sr-t1);
-  font-size: 16px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .place[data-place='servers'] .pref-label small {
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 /* Only the current location has a status chip directly inside the control. */
 .place[data-place='servers'] .pref:has(> .pref-control > .ui-chip.ui-ok) {
   justify-content: flex-start;
   gap: 12px;
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
 
   & .pref-label {
     flex: 0 1 auto;
@@ -6475,8 +6477,8 @@ span.engine-action {
 
   & .ui-chip.ui-ok {
     padding: 2px 9px;
-    border-radius: 5px;
-    font-size: 13px;
+    border-radius: var(--sr-r4);
+    font-size: var(--sr-f13);
     font-weight: 600;
   }
 }
@@ -6505,7 +6507,7 @@ span.engine-action {
   padding-inline: 2px;
   border-radius: 0;
   background: none;
-  font-size: 16px;
+  font-size: var(--sr-f16);
 }
 
 .place[data-place='servers'] .choice:first-child > button[aria-checked='true'] {
@@ -6516,7 +6518,7 @@ span.engine-action {
 .servers-add .choice + .choice {
   align-self: flex-start;
   padding: 3px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
 }
 
@@ -6526,7 +6528,7 @@ span.engine-action {
 
 .place[data-place='servers'] .add-field-label {
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 600;
 }
 
@@ -6538,17 +6540,17 @@ span.engine-action {
 .place[data-place='servers'] .mcp-config {
   min-width: 0;
   padding: 11px 14px;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s1);
   box-shadow: inset 0 0 0 1px var(--sr-hair);
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .place[data-place='servers'] .add-input-box input {
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .add-input textarea {
@@ -6572,11 +6574,11 @@ span.engine-action {
 
 .place[data-place='servers'] .add-keys .ui-stat-label {
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .place[data-place='servers'] .add-keys .ui-mono {
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.65;
 }
 
@@ -6587,11 +6589,11 @@ span.engine-action {
 
 .place[data-place='servers'] :is(.add-confirm, .machine-remove p) {
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .machine-problem {
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .place[data-place='servers'] .add-actions .pill.primary {
@@ -6616,7 +6618,7 @@ span.engine-action {
 
 .place[data-place='servers'] .copyable .link {
   color: var(--sr-star);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 @media (height < 720px) {
@@ -6676,7 +6678,7 @@ span.engine-action {
   align-items: center;
   gap: 12px;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .card-field input {
@@ -6736,14 +6738,14 @@ span.engine-action {
 
 .plugin-page-title h2 {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .plugin-page-title small {
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .plugin-page-title small.bad {
@@ -6762,7 +6764,7 @@ span.engine-action {
 .plugin-page-title .plugin-about {
   margin: 0;
   color: var(--sr-t2);
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.6;
 }
 
@@ -6771,7 +6773,7 @@ span.engine-action {
   align-items: center;
   gap: 10px;
   color: var(--sr-t3);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 /* A part of a plugin's page that is not a row of settings, such as its own component. */
@@ -6842,7 +6844,7 @@ span.engine-action {
 .key-gesture {
   flex-basis: 100%;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   text-align: right;
 }
 
@@ -6851,14 +6853,14 @@ span.engine-action {
   min-width: 32px;
   max-width: 100%;
   padding: 3px 9px 5px;
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
   background: var(--sr-s4);
   box-shadow:
     inset 0 0 0 1px var(--sr-hair),
     inset 0 -2px var(--sr-s6);
   color: var(--sr-t1);
   font:
-    500 14px/20px ui-monospace,
+    500 var(--sr-f14)/20px ui-monospace,
     Menlo,
     Consolas,
     monospace;
@@ -6873,7 +6875,7 @@ span.engine-action {
 
 ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.14) padding-box;
 }
 
@@ -6941,8 +6943,8 @@ span.engine-action {
   top: 0;
   box-sizing: border-box;
   border: 1px solid var(--sr-field);
-  border-radius: 18px;
-  background: #ffffff05;
+  border-radius: var(--sr-r16);
+  background: color-mix(in srgb, var(--sr-t1) 2%, transparent);
 }
 
 .frame:hover {
@@ -6970,7 +6972,7 @@ span.engine-action {
   transform: scale(var(--name-scale));
   transform-origin: 0 100%;
   padding: 0 2px 6px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 16px;
   font-weight: 500;
   color: var(--sr-t2);
@@ -6990,7 +6992,7 @@ span.engine-action {
   text-overflow: ellipsis;
   transform: translate(-50%, -50%);
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -7005,7 +7007,7 @@ span.engine-action {
 input.frame-name {
   background: var(--sr-s2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   outline: none;
   padding: 2px 6px;
 }
@@ -7021,7 +7023,7 @@ input.frame-name {
   align-items: center;
   gap: 14px;
   padding: 14px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
 }
 
@@ -7034,7 +7036,7 @@ input.frame-name {
   width: 64px;
   height: 64px;
   object-fit: cover;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   box-shadow: 0 0 0 2px var(--sr-card);
 }
 
@@ -7055,7 +7057,7 @@ input.frame-name {
   width: 22px;
   height: 22px;
   transform: translate(35%, 35%) scale(var(--inv));
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: var(--sr-star);
   box-shadow: 0 0 0 4px oklch(0.13 0.007 62 / 0.8);
   cursor: nwse-resize;
@@ -7076,7 +7078,7 @@ input.frame-name {
 
 .missing-node strong {
   color: var(--sr-t1);
-  font-size: 15px;
+  font-size: var(--sr-f14);
   font-weight: 500;
 }
 
@@ -7138,10 +7140,10 @@ input.frame-name {
   height: 18px;
   padding: 0;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--sr-r10);
   background: var(--sr-err);
   color: var(--sr-star-ink);
-  font-size: 11px;
+  font-size: var(--sr-f12);
   font-weight: 700;
   line-height: 18px;
   cursor: pointer;
@@ -7178,7 +7180,7 @@ input.frame-name {
   box-shadow: var(--sr-float);
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--sr-r10);
   cursor: pointer;
   touch-action: none;
 }
@@ -7227,7 +7229,7 @@ input.frame-name {
   position: absolute;
   left: 0;
   top: 0;
-  border-radius: 3px;
+  border-radius: var(--sr-r4);
   background: oklch(0.975 0.014 85 / 0.13);
   cursor: grab;
 }
@@ -7254,7 +7256,7 @@ input.frame-name {
 }
 
 .canvas.editing .node.selected .card {
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
   box-shadow: none;
 }
 
@@ -7270,10 +7272,10 @@ input.frame-name {
   align-items: center;
   gap: 8px 14px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
   color: var(--sr-t2);
-  font-size: 13px;
+  font-size: var(--sr-f13);
   line-height: 1.5;
 }
 
@@ -7319,7 +7321,7 @@ input.frame-name {
 
 .first-use .link {
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
@@ -7345,7 +7347,7 @@ input.frame-name {
 
 .step-unit-suffix {
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .pad-grid input.number {
@@ -7385,7 +7387,7 @@ input.frame-name {
 .mask-paint,
 .mask-tint {
   filter: url('#mask-look');
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
 }
 
 .mask-tint {
@@ -7404,13 +7406,13 @@ input.frame-name {
 
 .mask-lasso polygon {
   fill: oklch(0.62 0.25 322 / 0.24);
-  stroke: #fff;
+  stroke: var(--sr-white);
   stroke-width: 1.7;
 }
 
 .mask-lasso .under {
   fill: none;
-  stroke: #0009;
+  stroke: var(--sr-shade);
   stroke-width: 3.4;
 }
 
@@ -7423,10 +7425,10 @@ input.frame-name {
 .mask-ring {
   position: absolute;
   aspect-ratio: 1;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   box-shadow:
-    inset 0 0 0 calc(1.5px * var(--inv)) #fff,
-    0 0 0 calc(1px * var(--inv)) #0009;
+    inset 0 0 0 calc(1.5px * var(--inv)) var(--sr-white),
+    0 0 0 calc(1px * var(--inv)) var(--sr-shade);
   pointer-events: none;
   translate: -50% -50%;
 }
@@ -7438,8 +7440,8 @@ input.frame-name {
   left: 50%;
   width: calc(10px * var(--inv));
   height: calc(1.5px * var(--inv));
-  background: #fff;
-  box-shadow: 0 0 0 calc(1px * var(--inv)) #0009;
+  background: var(--sr-white);
+  box-shadow: 0 0 0 calc(1px * var(--inv)) var(--sr-shade);
   translate: -50% -50%;
 }
 
@@ -7449,13 +7451,13 @@ input.frame-name {
   width: calc(16px * var(--inv));
   height: calc(16px * var(--inv));
   transform: translate(-50%, -50%);
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   display: grid;
   place-items: center;
-  font-size: calc(13px * var(--inv));
+  font-size: calc(var(--sr-f13) * var(--inv));
   font-weight: 600;
   line-height: 1;
-  color: #fff;
+  color: var(--sr-white);
   background: oklch(0.62 0.17 150);
   box-shadow: 0 0 0 calc(1.5px * var(--inv)) oklch(0.15 0 0 / 0.6);
   pointer-events: none;
@@ -7487,7 +7489,7 @@ input.frame-name {
   position: absolute;
   pointer-events: auto;
   background: var(--sr-star);
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
 }
 
 .pad-handle.left,
@@ -7545,8 +7547,9 @@ input.frame-name {
   position: absolute;
   inset: 0;
   --third:
-    transparent calc(100% / 3 - 0.5px * var(--inv)), #fff5 0 calc(100% / 3 + 0.5px * var(--inv)),
-    transparent 0 calc(200% / 3 - 0.5px * var(--inv)), #fff5 0 calc(200% / 3 + 0.5px * var(--inv)), transparent 0;
+    transparent calc(100% / 3 - 0.5px * var(--inv)), oklch(from var(--sr-white) l c h / 0.33) 0 calc(100% / 3 + 0.5px * var(--inv)),
+    transparent 0 calc(200% / 3 - 0.5px * var(--inv)), oklch(from var(--sr-white) l c h / 0.33) 0 calc(200% / 3 + 0.5px * var(--inv)),
+    transparent 0;
   background: linear-gradient(90deg, var(--third)), linear-gradient(var(--third));
 }
 
@@ -7556,7 +7559,7 @@ input.frame-name {
   width: calc(12px * var(--inv));
   height: calc(12px * var(--inv));
   translate: -50% -50%;
-  border-radius: calc(3px * var(--inv));
+  border-radius: calc(var(--sr-r4) * var(--inv));
   background: var(--sr-star);
 }
 
@@ -7617,10 +7620,10 @@ input.frame-name {
 :is(.crop-size, .edit-value) {
   position: absolute;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.12 0.01 60 / 0.75);
   color: var(--sr-t1);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
@@ -7668,7 +7671,7 @@ input.frame-name {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r10) * var(--corner));
   visibility: hidden;
 }
 
@@ -7688,7 +7691,7 @@ input.frame-name {
   position: absolute;
   bottom: 0;
   height: calc(6px * var(--inv));
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.84 0.12 70 / 0.85);
   box-shadow: 0 0 calc(10px * var(--inv)) oklch(0.84 0.12 70 / 0.6);
 }
@@ -7701,7 +7704,7 @@ input.frame-name {
   translate: -50% 0;
   pointer-events: auto;
   cursor: ew-resize;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.84 0.12 70);
   box-shadow: 0 0 calc(12px * var(--inv)) oklch(0.84 0.12 70 / 0.7);
 }
@@ -7741,11 +7744,11 @@ input.frame-name {
   width: min(440px, calc(100vw - 32px));
   padding: 22px 24px;
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s2);
   color: var(--sr-t2);
   box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .leave-question::backdrop {
@@ -7755,7 +7758,7 @@ input.frame-name {
 .leave-question h2 {
   margin: 0 0 10px;
   color: var(--sr-t1);
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
@@ -7794,11 +7797,11 @@ input.frame-name {
   grid-template-columns: 210px 1fr;
   width: min(880px, calc(100vw - 64px));
   height: min(600px, calc(100vh - 80px));
-  border-radius: 24px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s2);
   box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   animation: files-in var(--sr-medium) var(--sr-drift);
 }
 
@@ -7824,14 +7827,14 @@ input.frame-name {
 .files-roots h2 {
   margin: 0 0 14px;
   padding: 0 12px;
-  font-size: 17px;
+  font-size: var(--sr-f16);
   font-weight: 600;
 }
 
 .files-roots button,
 .files-trail button {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   text-align: left;
   color: var(--sr-t3);
   transition:
@@ -7882,12 +7885,12 @@ input.frame-name {
   min-width: 0;
   padding: 6px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   outline: none;
   background: oklch(0.975 0.014 85 / 0.1);
   color: var(--sr-t1);
   font:
-    13px ui-monospace,
+    var(--sr-f13) ui-monospace,
     Menlo,
     Consolas,
     monospace;
@@ -7917,7 +7920,7 @@ input.frame-name {
   justify-content: space-between;
   gap: 24px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   cursor: pointer;
   transition: background var(--sr-quick);
 }
@@ -7941,7 +7944,7 @@ input.frame-name {
   align-items: center;
   gap: 8px;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   cursor: pointer;
 }
 
@@ -7968,7 +7971,7 @@ input.frame-name {
 .files-entry small,
 .files-problem {
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .files-problem {
@@ -7989,7 +7992,7 @@ input.frame-name {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
 }
 
 .files-foot .link {
@@ -7998,7 +8001,7 @@ input.frame-name {
 
 .files-pick {
   padding: 8px 20px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
   font-weight: 600;
@@ -8013,7 +8016,7 @@ input.frame-name {
   gap: 20px;
   min-height: 100vh;
   color: var(--sr-t2);
-  font-size: 15px;
+  font-size: var(--sr-f14);
 }
 
 /*
@@ -8030,11 +8033,11 @@ p.offline {
   align-items: center;
   gap: 12px;
   padding: 7px 7px 7px 16px;
-  border-radius: 12px;
+  border-radius: var(--sr-r10);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
   box-shadow: var(--sr-float);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   animation: toast-in 360ms var(--sr-drift);
 }
 
@@ -8049,7 +8052,7 @@ p.offline {
 
 p.offline button {
   padding: 3px 12px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-warn);
   color: var(--sr-star-ink);
   font-weight: 600;
@@ -8119,7 +8122,7 @@ p.offline button {
 .compare-slot {
   position: absolute;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s1);
   box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.7);
   transform-origin: 0 0;
@@ -8151,7 +8154,7 @@ p.offline button {
   flex-direction: column;
   gap: 6px;
   line-height: 26px;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
 }
@@ -8209,10 +8212,10 @@ p.offline button {
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   opacity: 0;
   transition: opacity var(--sr-quick);
 }
@@ -8221,7 +8224,7 @@ p.offline button {
 .compare-zoom kbd {
   color: var(--sr-t4);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .compare-item:hover .compare-focus,
@@ -8263,7 +8266,7 @@ p.offline button {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t4);
   transition: opacity var(--sr-medium);
 }
@@ -8279,9 +8282,9 @@ p.offline button {
 .compare-pager button {
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
-  font-size: 18px;
+  font-size: var(--sr-f20);
 }
 
 .compare-pager button:hover:not(:disabled) {
@@ -8309,14 +8312,14 @@ p.offline button {
 .review-slot {
   position: absolute;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s1);
   box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.7);
   transform-origin: 0 0;
 }
 
 .review.grid .review-slot {
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   cursor: pointer;
 }
 
@@ -8367,7 +8370,7 @@ p.offline button {
   justify-content: center;
   gap: 14px;
   color: var(--sr-t3);
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .review-foot {
@@ -8379,7 +8382,7 @@ p.offline button {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
 }
@@ -8412,7 +8415,7 @@ p.offline button {
   display: inline-flex;
   justify-content: center;
   width: calc(4em + 36px);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 /* Sets the view switches apart from the actions on the shown result. */
@@ -8432,7 +8435,7 @@ p.offline button {
 }
 
 .review-hint {
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   color: var(--sr-t4);
 }
 
@@ -8449,7 +8452,7 @@ p.offline button {
   align-items: center;
   gap: 8px 12px;
   margin: 0 0 16px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   color: var(--sr-t2);
 }
 
@@ -8461,7 +8464,7 @@ p.offline button {
 
 .engine-offer .ui-mono {
   opacity: 0.7;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 /* The ways to start in a run button's menu (firstRun/start.tsx), as the empty canvas offers them (canvas2d.css). */
@@ -8477,10 +8480,10 @@ p.offline button {
   gap: 7px;
   height: 34px;
   padding: 0 13px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f14);
   font-weight: 500;
   white-space: nowrap;
   transition: background var(--sr-quick);
@@ -8494,8 +8497,8 @@ p.offline button {
 .btn.small {
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
-  font-size: 12px;
+  border-radius: var(--sr-r6);
+  font-size: var(--sr-f13);
 }
 
 .btn[aria-disabled='true'] {
@@ -8525,10 +8528,10 @@ p.offline button {
 
 .pill {
   padding: 9px 18px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f14);
   text-decoration: none;
   transition: background var(--sr-quick);
 }
@@ -8583,11 +8586,11 @@ p.offline button {
   max-height: calc(100vh - 32px);
   overflow: auto;
   padding: 22px 20px 18px;
-  border-radius: 24px;
+  border-radius: var(--sr-r16);
   background: var(--sr-s2);
   box-shadow: 0 40px 110px oklch(0.04 0.006 60 / 0.68);
   user-select: text;
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .deliver-head {
@@ -8597,7 +8600,7 @@ p.offline button {
 
 .deliver-head h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--sr-f20);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -8608,7 +8611,7 @@ p.offline button {
   gap: 8px;
   margin: 3px 0 0;
   color: var(--sr-t3);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .deliver-close {
@@ -8621,7 +8624,7 @@ p.offline button {
   display: flex;
   flex-direction: column;
   padding: 4px 0;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.975 0.014 85 / 0.028);
 }
 
@@ -8663,7 +8666,7 @@ p.offline button {
 .deliver-option small {
   grid-column: 1 / -1;
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   line-height: 1.55;
 }
 
@@ -8674,7 +8677,7 @@ p.offline button {
 .deliver-card .choice button {
   padding: 6px 12px;
   background: oklch(0.975 0.014 85 / 0.06);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .deliver-card .choice button[aria-checked='true'] {
@@ -8693,7 +8696,7 @@ p.offline button {
   min-width: 0;
   padding: 7px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   outline: none;
   transition: background var(--sr-quick);
@@ -8714,7 +8717,7 @@ p.offline button {
   width: 240px;
   padding: 6px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--sr-r6);
   background: oklch(0.975 0.014 85 / 0.06);
   outline: none;
   transition: background var(--sr-quick);
@@ -8745,7 +8748,7 @@ p.offline button {
   margin: 0;
   padding: 6px 16px 10px;
   color: var(--sr-t4);
-  font-size: 12.5px;
+  font-size: var(--sr-f13);
   line-height: 1.6;
 }
 
@@ -8758,7 +8761,7 @@ p.offline button {
   height: 250px;
   margin-bottom: 10px;
   padding: 14px;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.1 0.006 60 / 0.8);
   overflow: hidden;
 }
@@ -8840,7 +8843,7 @@ p.offline button {
 
 .deliver-card .link {
   color: var(--sr-star);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   white-space: nowrap;
 }
 
@@ -8850,7 +8853,7 @@ p.offline button {
 
 .deliver-primary {
   padding: 9px 20px;
-  border-radius: 999px;
+  border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
   font-weight: 600;
@@ -8873,14 +8876,14 @@ p.offline button {
   gap: 8px;
   margin: 0 4px 8px;
   color: var(--sr-t2);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
   font-weight: 600;
 }
 
 .deliver-shares ul {
   margin: 0;
   padding: 4px 0;
-  border-radius: 16px;
+  border-radius: var(--sr-r16);
   background: oklch(0.975 0.014 85 / 0.028);
   list-style: none;
 }
@@ -8943,7 +8946,7 @@ p.offline button {
   display: block;
   width: 56px;
   height: 56px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   object-fit: cover;
   background: var(--sr-s2);
 }
@@ -8956,10 +8959,10 @@ p.offline button {
   align-items: center;
   gap: 3px;
   padding: 1px 6px 1px 4px;
-  border-radius: 999px;
+  border-radius: var(--sr-round);
   background: oklch(0.12 0.006 60 / 0.82);
   color: oklch(0.82 0.1 20);
-  font-size: 11px;
+  font-size: var(--sr-f12);
 }
 
 .share-likes svg {
@@ -9008,7 +9011,7 @@ p.offline button {
   position: absolute;
   left: 0;
   top: 0;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
+  border-radius: calc(var(--sr-r10) * var(--corner));
   background: radial-gradient(ellipse at 50% 42%, oklch(0.975 0.014 85 / 0.3), oklch(0.975 0.014 85 / 0.08) 75%);
   box-shadow:
     0 0 calc(64px * var(--inv)) oklch(0.975 0.014 85 / 0.32),
@@ -9051,10 +9054,10 @@ p.offline button {
   left: 50%;
   transform: translate(-50%, calc(-100% - 12px * var(--inv)));
   padding: calc(4px * var(--inv)) calc(9px * var(--inv));
-  border-radius: calc(12px * var(--inv));
+  border-radius: calc(var(--sr-r10) * var(--inv));
   color: oklch(0.85 0.12 25);
   background: oklch(0.2 0.04 25);
-  font-size: calc(12px * var(--inv));
+  font-size: calc(var(--sr-f12) * var(--inv));
   line-height: calc(16px * var(--inv));
   white-space: nowrap;
 }
@@ -9240,7 +9243,7 @@ p.offline button {
   }
 
   .place-head h1 {
-    font-size: 24px;
+    font-size: var(--sr-f24);
   }
 
   .pref {
