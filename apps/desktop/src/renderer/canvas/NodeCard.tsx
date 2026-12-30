@@ -69,6 +69,7 @@ import {
 import { placed, sameProps, SeenTag, SnippetPort, TitleRow, type CommonCardProps } from './cards/CardFrame'
 import { Badges } from './cards/PictureBadges'
 import { RunOverlay } from './cards/RunOverlay'
+import { ShotBadge } from './cards/ShotBadge'
 import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import { ModelTools, planForCard } from './ModelTools'
@@ -457,6 +458,7 @@ function PictureCardView(props: CardProps) {
         titled={titled}
       >
         <SeenTag by={seenBy} />
+        <ShotBadge store={store} shot={p.shotId} />
         {!overview && !busy && recommended && (
           <span className="card2d-tag recommended" data-tip="Agent 推荐">
             推荐

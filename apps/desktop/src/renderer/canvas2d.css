@@ -291,6 +291,11 @@ body,
   height: calc(11px * var(--t));
 }
 
+button.card2d-tag:hover {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
 .card2d-tag.recommended {
   background: var(--sr-star);
   color: var(--sr-star-ink);
