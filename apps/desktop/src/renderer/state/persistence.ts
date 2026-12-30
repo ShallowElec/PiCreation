@@ -1,6 +1,7 @@
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import { openedSchema } from '@picreation/kernel/shared/film'
 import { recipeSchema } from '@picreation/kernel/shared/image'
+import { boardPicksSchema } from '@picreation/kernel/shared/shotRecipe'
 import { pathsOf, renamedRecipe } from '@picreation/kernel/shared/models'
 import { readWords } from '@picreation/kernel/shared/text'
 import type { Added } from '../actions/added'
@@ -14,7 +15,7 @@ type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
  * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
  * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
  */
-function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
+function keep<P extends 'foldedSections' | 'opened' | 'panels' | 'boardPicks'>(
   store: Store,
   storage: DeviceStorage,
   key: string,
@@ -60,6 +61,10 @@ export const projectKey = (what: string, { project: { dir, owner, name } }: Pick
 /** Keeps the episode and cuts open on this device for each project. */
 export const keepOpened = (store: Store, storage: DeviceStorage): void =>
   keep(store, storage, projectKey('opened', store.state), 'opened', (kept) => openedSchema.safeParse(kept).data)
+
+/** Keeps what the shots of each storyboard are made with on this device, for each project. */
+export const keepBoardPicks = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, projectKey('boardPicks', store.state), 'boardPicks', (kept) => boardPicksSchema.safeParse(kept).data)
 
 /** Keeps the shot selected for this visit to each project, as the page loads anew with every project it opens. */
 export function keepShot(store: Store, storage: DeviceStorage): void {
@@ -284,6 +289,7 @@ export function bindStorage(store: Store, device: DeviceStorage, visit: VisitSto
   keepFolds(store, device)
   keepPanels(store, device)
   keepOpened(store, device)
+  keepBoardPicks(store, device)
   keepStart(store, visit)
   keepShot(store, visit)
   keepUnsent(store, device)

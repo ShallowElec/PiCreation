@@ -3,6 +3,7 @@ import type { CutTarget } from '@picreation/kernel/shared/agent'
 import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import type { BoardPicks } from '@picreation/kernel/shared/shotRecipe'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import type { Added } from '../actions/added'
 import type { Draft, RunsWith } from '../actions/image'
@@ -327,8 +328,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport; reviewPoints?: Delivery['reviewPoints'] } | null
-  /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
-  storyAt: { x: number; y: number } | null
+  /** The script was opened from the canvas to be written, so its field takes the keys. */
+  writeScript: boolean
   /** The board was opened to begin with, which starts it with an empty shot to write, cleared once applied. */
   firstShot: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
@@ -374,6 +375,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   foldedSections: readonly string[]
   /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
   opened: Opened
+  /** What the shots of each episode are made with on its storyboard; this device keeps it for each project (`keepBoardPicks`). */
+  boardPicks: BoardPicks
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
    * inspector's run button or from the one on the picture's page; null once closed.
@@ -418,7 +421,7 @@ export function workspaceState(): WorkspaceState {
     panels: {},
     filmPlays: false,
     exportDialog: null,
-    storyAt: null,
+    writeScript: false,
     firstShot: false,
     place: CANVAS,
     lastSection: {},
@@ -437,6 +440,7 @@ export function workspaceState(): WorkspaceState {
     inspectorFolded: false,
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
+    boardPicks: {},
     choosingPlace: null,
     choosingModel: null,
     sweeping: null,

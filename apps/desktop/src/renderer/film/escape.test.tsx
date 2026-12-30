@@ -55,6 +55,13 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
     project: { name: '潮汐来信', dir: '/projects/tide' },
     runs: [],
     backend: { models: [], backends: [], runsOn: {} },
+    // What 分镜 reads of the making of its pictures.
+    contributions: { entries: [] },
+    plugins: { plugins: [] },
+    models: { models: [], folders: [] },
+    settings: { model: '', tier: '', width: 1344, height: 768, count: 1 },
+    envs: [],
+    openRequests: [],
     preferences: { keys: {}, remoteMachines: false, budget: null },
     llmSpent: [],
     spent: [],

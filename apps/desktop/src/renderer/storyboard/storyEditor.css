@@ -797,6 +797,8 @@
 }
 
 .board-main {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -804,7 +806,13 @@
   overscroll-behavior: contain;
 }
 
+/* What the keyboard reaches comes to rest above the line at the bottom. */
+.board-main:has(> .board-foot) {
+  scroll-padding-bottom: 72px;
+}
+
 .board-shell {
+  flex: 1 0 auto;
   box-sizing: border-box;
   width: 100%;
   padding: clamp(16px, 2vw, 28px) clamp(24px, 3.8vw, 68px) 72px;

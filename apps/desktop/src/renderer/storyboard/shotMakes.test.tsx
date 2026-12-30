@@ -1,0 +1,288 @@
+/** Making pictures on the storyboard, on the kernel's own commands. */
+import { builtinCommands, CommandBus, type NodeRecord } from '@picreation/core'
+import type { BackendInfo, History, RunState, Session } from '@picreation/kernel/shared/api'
+import { filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
+import { FRAME } from '@picreation/kernel/shared/frame'
+import { IMAGE, readImage } from '@picreation/kernel/shared/image'
+import type { ModelsPage } from '@picreation/kernel/shared/models'
+import type { JobCheck } from '@picreation/kernel/shared/places'
+import { appCommands, keepWordsOnUndo } from '@picreation/kernel/testing'
+import { act } from 'react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { undo } from '../actions/commands'
+import { api } from '../bridge'
+import { ShotBadge } from '../canvas/cards/ShotBadge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { storyOf } from './fakeStory'
+import { StoryEditor } from './StoryEditor'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+vi.mock('../chrome/Flyout', () => ({ Flyout: () => null }))
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+const place = (id: string, name: string) => ({ id, name, plugin: id, ready: true, cloud: true, offers })
+const model = (id: string, more: object = {}) => ({
+  id,
+  name: id,
+  backend: 'one',
+  tiers: ['high'],
+  capabilities: ['text-to-image'],
+  prices: [{ tier: 'high', per: 'run', amount: 0.13, currency: 'USD' }],
+  ...more,
+})
+const backend = (...models: object[]) =>
+  ({ models, backends: [place('one', '云端一'), place('two', '云端二')], runsOn: {}, capabilities: [] }) as unknown as BackendInfo
+
+const priced = (amount: number): JobCheck => ({ ok: true, seconds: 20, cost: { amount, currency: 'USD' } })
+const still: NodeRecord = {
+  id: 'still',
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }], current: 0, size: 256 },
+}
+
+/** The storyboard of two shots, 码头 and 灯塔, in a project of `nodes`, whose platform answers each check with `answer`. */
+async function board(
+  { nodes = {}, answer = priced(0.23), info = backend(model('sketch')), scopes = ['view', 'edit', 'run'] } = {} as {
+    nodes?: Record<string, NodeRecord>
+    answer?: JobCheck
+    info?: BackendInfo
+    scopes?: string[]
+  },
+) {
+  const story = Object.values(storyOf('s1', '码头'))[0]!
+  const [first] = story.params['shots'] as object[]
+  const told = { ...story, params: { ...story.params, shots: [first, { ...first, id: 's2', action: '灯塔' }] } }
+  let made = 0
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
+    newId: () => `new-${++made}`,
+    onListenerError: (error) => {
+      throw error
+    },
+    document: { nodes: { [told.id]: told, ...nodes }, edges: {} },
+  })
+  keepWordsOnUndo(bus)
+  const session = {
+    documentId: 'opening',
+    project: { name: '潮汐', dir: '/sea' },
+    document: bus.document,
+    rev: 0,
+    history: {},
+    runs: [],
+    envs: [],
+    asks: [],
+    openRequests: [],
+    downloads: { downloads: [] },
+    plugins: { plugins: [], problems: [] },
+    models: { models: [], folders: [] },
+    contributions: { entries: [] },
+    gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
+    backend: info,
+    settings: { model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 },
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    llmSpent: [],
+    spent: [],
+    saved: { state: 'saved' },
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ workspace: 'board' })
+  bus.subscribe((broadcast) => {
+    const history = { undo: bus.undoLabel, undoRev: bus.undoRevOf(undefined), redo: bus.redoLabel } as History
+    store.update({ broadcast, history })
+  })
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockImplementation(async ({ command, args, id }) => bus.execute({ command, args, actor: 'user', ...(id && { id }) }))
+  vi.spyOn(api, 'undo').mockImplementation(async (baseRev, options) =>
+    bus.undo({ actor: 'user', ...(baseRev !== undefined && { baseRev }), ...options }),
+  )
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as Partial<ModelsPage> as ModelsPage)
+  vi.spyOn(api, 'check').mockResolvedValue(answer)
+  const checkNew = vi.spyOn(api, 'checkNew').mockResolvedValue(answer)
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const page = mount(<StoryEditor store={store} mode="board" />)
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(1000)))
+  await settle()
+  const cards = () =>
+    Object.values(bus.document.nodes).flatMap((node) => {
+      const p = readImage(node)
+      return p?.shotId === undefined ? [] : [{ id: node.id, shot: p.shotId, p }]
+    })
+  const frames = () => Object.values(bus.document.nodes).filter(({ type }) => type === FRAME)
+  const runs = (...states: RunState[]) => page.settle(() => store.set({ runs: new Map(states.map((state) => [state.node, state])) }))
+  /** Presses the button whose words start with `words`, the `nth` of them. */
+  const press = async (words: string, nth = 0) => {
+    const name = page.said().filter((said) => said.startsWith(words))[nth]
+    if (name === undefined) throw new Error(`No button says ${words}: ${page.said().join(' | ')}`)
+    await page.click(name)
+    await settle()
+  }
+  return { store, bus, page, execute, checkNew, run, settle, cards, frames, press, runs }
+}
+
+it('says at each shot what its picture takes and costs, and below them how many lack one with the sum, asking once for shots made alike', async () => {
+  const { page, checkNew } = await board()
+  expect(page.said().filter((name) => name.startsWith('生成画面'))).toEqual(Array(2).fill('生成画面约 20 秒，US$0.23'))
+  expect(page.text()).toMatch(/还有 2 镜没有画面.*约 40 秒.*US\$0\.46/)
+  expect(checkNew).toHaveBeenCalledTimes(1)
+})
+
+it('says of a platform that names no price that it is not known, at the shot and in the sum', async () => {
+  const { page } = await board({ answer: { ok: true, seconds: 20 }, info: backend(model('sketch', { prices: undefined })) })
+  expect(page.said()).toContain('生成画面约 20 秒，价格未知')
+  expect(page.text()).toMatch(/费用价格未知/)
+})
+
+it('makes all missing pictures as cards in one frame, asks about their cost once, and one undo takes them all back', async () => {
+  const { store, bus, run, cards, frames, press, execute } = await board()
+  const before = bus.document
+  await press('生成缺少的画面')
+  expect([cards().map(({ shot }) => shot), frames().length, execute.mock.calls.length]).toEqual([['s1', 's2'], 1, 1])
+  const ids = cards().map(({ id }) => id)
+  const cost = { amount: 0.23, currency: 'USD' }
+  expect(run.mock.calls).toEqual([
+    [ids, expect.objectContaining({ prices: Object.fromEntries(ids.map((id) => [id, expect.objectContaining({ cost })])) })],
+  ])
+  await act(async () => void (await undo(store)))
+  expect(bus.document).toEqual(before)
+})
+
+it('makes one card for each shot and starts it once where its button and the one for all are pressed while it is on its way', async () => {
+  const { page, bus, run, cards, settle, execute } = await board()
+  const answer = Promise.withResolvers<void>()
+  execute.mockImplementation(async ({ command, args, id }) => {
+    await answer.promise
+    return bus.execute({ command, args, actor: 'user', ...(id && { id }) })
+  })
+  const [name] = page.said().filter((said) => said.startsWith('生成画面'))
+  await page.click(name!)
+  await page.click('生成中')
+  await page.click('生成缺少的画面')
+  answer.resolve()
+  await settle()
+  expect([
+    cards()
+      .map(({ shot }) => shot)
+      .toSorted(),
+    run.mock.calls.flatMap(([ids]) => ids).toSorted(),
+  ]).toEqual([
+    ['s1', 's2'],
+    cards()
+      .map(({ id }) => id)
+      .toSorted(),
+  ])
+})
+
+it('goes on with the card it made where the answer to making it was lost', async () => {
+  const { bus, run, cards, press, execute } = await board()
+  execute.mockImplementationOnce(async ({ command, args, id }) => {
+    bus.execute({ command, args, actor: 'user', ...(id && { id }) })
+    throw new TypeError('Failed to fetch')
+  })
+  await press('生成画面')
+  expect([cards().length, run.mock.calls.map(([ids]) => ids)]).toEqual([1, [[cards()[0]!.id]]])
+})
+
+it('shows how far a shot’s picture is in its cell with a way to stop it, and leaves it out of the count', async () => {
+  const { page, cards, press, runs } = await board()
+  const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  await press('生成画面')
+  const { id } = cards()[0]!
+  await runs({ node: id, state: 'running', kind: 'generate', progress: 0.4, phase: '采样' })
+  expect(page.text()).toContain('采样')
+  expect(page.text()).toContain('还有 1 镜没有画面')
+  await press('停止')
+  expect(cancel).toHaveBeenCalledWith(id)
+})
+
+it('waits for a job its platform still has rather than pay for another, and leaves it out of the sum', async () => {
+  const { store, page, cards, press, run, settle } = await board()
+  await press('生成画面')
+  const { id } = cards()[0]!
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  const lost = { id: 'job', title: '生成', node: id, kind: 'generate' as const, at: 1, status: 'lost' as const, reconnects: true as const }
+  store.set({ openRequests: [lost] })
+  await settle()
+  expect(page.said()).toContain('重新连接')
+  expect(page.text()).toMatch(/费用US\$0\.23/)
+  await press('生成缺少的画面')
+  const [, second] = cards()
+  expect([reconnect.mock.calls, run.mock.calls.map(([ids]) => ids)]).toEqual([[['job']], [[id], [second!.id]]])
+})
+
+it('says in its cell why a picture failed, with a way to try again', async () => {
+  const { page, cards, press, runs, run } = await board()
+  await press('生成画面')
+  const { id } = cards()[0]!
+  await runs({ node: id, state: 'failed', kind: 'generate', message: '显存不足' })
+  expect(page.text()).toContain('显存不足')
+  await press('重试')
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[id], [id]])
+})
+
+it('asks where a model runs before its first picture, and makes none until then', async () => {
+  const { page, execute, press } = await board({ info: backend(model('sketch'), model('sketch', { backend: 'two' })) })
+  await press('选择位置')
+  expect(execute).not.toHaveBeenCalled()
+  expect(page.text()).toMatch(/云端一.*云端二/)
+})
+
+it('lets who may only look make nothing', async () => {
+  const { page, press, execute } = await board({ scopes: ['view'] })
+  expect(page.text()).toContain('仅查看')
+  await press('生成缺少的画面')
+  expect(execute).not.toHaveBeenCalled()
+  expect(page.said()).not.toContain('选择已有图片')
+})
+
+it('has a shot show a picture of the project without making one', async () => {
+  const { page, cards, press, run } = await board({ nodes: { still } })
+  await press('选择已有图片')
+  await press('灯塔')
+  expect(cards().map(({ shot, p }) => [shot, p.results[0]?.asset])).toEqual([['s1', `${'a'.repeat(64)}.png`]])
+  expect(run).not.toHaveBeenCalled()
+  expect(page.text()).toContain('还有 1 镜没有画面')
+})
+
+it('makes the shots of an episode with the model chosen for one, but with 仅此镜 only that one', async () => {
+  const { page, cards, press } = await board({ info: backend(model('sketch'), model('flow'), model('ink')) })
+  const choose = async (from: string, to: string) => {
+    await press(from)
+    await press(to)
+  }
+  await choose('sketch', 'flow')
+  await page.type('仅此镜', '')
+  await choose('flow', 'ink')
+  await press('生成缺少的画面')
+  expect(cards().map(({ p }) => p.recipe?.model)).toEqual(['ink', 'flow'])
+})
+
+it('names on a card the shot it shows, and goes to it, also in another episode', async () => {
+  const { store } = await board()
+  const { film } = readFilm(store.state.doc.nodes)
+  const [first] = film.episodes
+  const shots = first!.story.shots.map((shot) => ({ ...shot, id: `two-${shot.id}` }))
+  const episodes = [first!, { ...first!, id: 'two', name: '第 2 集', story: { ...first!.story, shots } }]
+  const { put } = filmEdit(film, { ...film, episodes }, store.state.doc.nodes, 1)
+  const added = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
+  store.set({ workspace: 'canvas', doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(added) } } })
+  const page = mount(<ShotBadge store={store} shot="two-s2" />)
+  expect(page.text()).toBe('分镜 2')
+  await page.click('在分镜中查看镜头 2')
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 'two-s2', opened: { episode: 'two' } })
+})

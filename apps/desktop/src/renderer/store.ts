@@ -22,6 +22,7 @@ import { giveUp, leaveField, left, saveToOpen } from './unsaved'
 export {
   drafterOf,
   dropStart,
+  keepBoardPicks,
   keepFolds,
   keepOpened,
   keepPage,

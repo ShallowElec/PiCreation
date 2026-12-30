@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { answered, answerWith, launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
 
-test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
+test('a scene script becomes editable text shots, whose pictures made in 分镜 stand in one frame that one undo removes', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -27,18 +27,21 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await detail.getByRole('button', { name: '关闭镜头详情' }).click()
     await shots.first().getByLabel('画面').fill('阿遥沿海堤跑向灯塔。')
 
-    await board.getByRole('button', { name: '添加到画布', exact: true }).click()
+    await expect(board.getByText('还有 2 镜没有画面')).toBeVisible()
+    await board.getByRole('button', { name: '生成缺少的画面', exact: true }).click()
+    await expect(shots.locator('img')).toHaveCount(2)
+    await expect(board.getByText('镜没有画面')).toHaveCount(0)
+    await board.getByRole('button', { name: '在画布中查看', exact: true }).first().click()
     await expect(board).toHaveCount(0)
     await expect(editor).toHaveCount(0)
     await expect(window.locator('.frame')).toHaveCount(1)
     const pictures = window.locator('.node.card2d:not(.text)')
     await expect(pictures).toHaveCount(2)
-    await expect(window.locator('.node.card2d.text')).toHaveCount(3)
+    // The script and the notes stay in the project.
+    await expect(window.locator('.node.card2d.text')).toHaveCount(0)
     await pictures.first().click()
     await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，海岛码头，黄昏')
-    // Reviewing and applying a shot list only creates unrun picture cards.
-    await expect(window.locator('.node.card2d.busy')).toHaveCount(0)
-    await expect(window.locator('.node.card2d img')).toHaveCount(0)
+    await expect(pictures.first().getByRole('button', { name: '在分镜中查看镜头 1' })).toBeVisible()
 
     await window.keyboard.press('Control+z')
     await expect(window.locator('.frame')).toHaveCount(0)
@@ -47,7 +50,33 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
     await expect(shots).toHaveCount(2)
     await expect(shots.first().getByLabel('画面')).toHaveValue('阿遥沿海堤跑向灯塔。')
-    await expect(board.getByRole('button', { name: '添加到画布', exact: true })).toBeEnabled()
+    await expect(board.getByRole('button', { name: '生成缺少的画面', exact: true })).toBeEnabled()
+  } finally {
+    await app.close()
+  }
+})
+
+test('生成画面 makes the picture of a shot in its cell, which one 撤销 on the same page takes back with its card', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = window.getByRole('main', { name: '剧本' })
+    await script.getByLabel('剧本', { exact: true }).fill('阿遥提着录音机跑向灯塔。\n阿遥停下，听见远处的船笛。')
+    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+
+    const board = window.getByRole('main', { name: '分镜' })
+    const second = board.getByLabel('分镜列表').getByRole('article').nth(1)
+    await second.getByRole('button', { name: /^生成画面/ }).click()
+    await expect(second.locator('img')).toHaveCount(1)
+    await expect(board.getByText('还有 1 镜没有画面')).toBeVisible()
+
+    await window.getByRole('button', { name: /^撤销/ }).first().click()
+    await expect(second.locator('img')).toHaveCount(0)
+    await expect(second.getByRole('button', { name: /^生成画面/ })).toBeEnabled()
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
+    await expect(window.locator('.node, .frame')).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -186,11 +215,16 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
     const script = window.getByRole('main', { name: '剧本' })
     await script.getByLabel('剧本', { exact: true }).fill('阿遥提着录音机跑向灯塔。\n阿遥停下，听见远处的船笛。')
     await script.getByRole('button', { name: '按行拆分', exact: true }).click()
-    await window.getByRole('main', { name: '分镜' }).getByRole('button', { name: '添加到画布', exact: true }).click()
+    const board = window.getByRole('main', { name: '分镜' })
+    await board
+      .getByRole('button', { name: /^生成画面/ })
+      .first()
+      .click()
+    await expect(board.getByLabel('分镜列表').locator('img')).toHaveCount(1)
+    await board.getByRole('button', { name: '在画布中查看镜头 1', exact: true }).click()
 
     const shot = window.locator('.node.card2d:not(.text)').first()
     await shot.locator('.card2d-media').click()
-    await shot.locator('.card2d-run').click()
     // Offered once the picture is made. The model set makes no video, so the panel asks which should.
     await window.getByRole('button', { name: /^图生视频/ }).click()
     await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
@@ -238,11 +272,11 @@ test('a person a shot names is given a picture in 分镜, which the picture made
     await detail.getByLabel('上传「林夏」的参考图').setInputFiles({ name: 'face.png', mimeType: 'image/png', buffer: face })
     await expect(detail.getByText('参考：林夏')).toBeVisible()
 
-    await board.getByRole('button', { name: '添加到画布', exact: true }).click()
+    await board.getByRole('button', { name: '生成缺少的画面', exact: true }).click()
+    await board.getByRole('button', { name: '在画布中查看', exact: true }).first().click()
     const card = window.locator('.node.card2d:not(.text)')
     await card.locator('.card2d-media').click()
     await expect(card.getByRole('img', { name: '林夏' })).toBeVisible()
-    await card.locator('.card2d-run').click()
     // The run was given her picture as a reference, though no line brings it.
     const given = () =>
       window.evaluate(async () => {

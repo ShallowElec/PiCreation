@@ -11,22 +11,22 @@ vi.hoisted(() => {
 const keeping = vi.hoisted(() => ({ now: false }))
 vi.mock(import('./modal'), async (original) => ({ ...(await original()), stayed: () => keeping.now }))
 
-/** A window on `workspace`, begun from the canvas, which says where its cards go. */
+/** A window on `workspace`, begun from the canvas to write. */
 function windowOn(workspace: Workspace) {
   const store = new Store({ runs: [], principal: { scopes: ['view', 'edit'] } } as unknown as Session, { state: 'idle' })
-  store.set({ workspace, storyAt: { x: 1, y: 2 } })
+  store.set({ workspace, writeScript: true })
   return store
 }
 
 it.each<[string, Workspace, Target, object]>([
   [
-    'turns from 剧本 to 分镜, one editor, which goes on with where its cards go',
+    'turns from 剧本 to 分镜, which nobody asked to write a script on',
     'script',
     { workspace: 'board', shot: 's1' },
-    { workspace: 'board', home: false, focusShot: 's1', storyAt: { x: 1, y: 2 } },
+    { workspace: 'board', home: false, focusShot: 's1', writeScript: false },
   ],
-  ['leaves 剧本 for 剪辑, and forgets where its cards go', 'script', { workspace: 'edit' }, { workspace: 'edit', storyAt: null }],
-  ['leaves 剪辑 for the project page, over the canvas', 'edit', { home: true }, { workspace: 'canvas', home: true, storyAt: null }],
+  ['leaves 剧本 for 剪辑', 'script', { workspace: 'edit' }, { workspace: 'edit', writeScript: false }],
+  ['leaves 剪辑 for the project page, over the canvas', 'edit', { home: true }, { workspace: 'canvas', home: true, writeScript: false }],
 ])('%s', (_, from, to, there) => {
   const store = windowOn(from)
   goTo(store, to)
@@ -48,9 +48,9 @@ it('publishes the board and its shot together without first deselecting the card
 it('forgets a request for an empty shot if the next page opens before the board mounts', () => {
   const store = windowOn('canvas')
   goTo(store, { workspace: 'board', firstShot: true })
-  goTo(store, { workspace: 'script', storyAt: { x: 3, y: 5 } })
+  goTo(store, { workspace: 'script', writeScript: true })
   goTo(store, { workspace: 'board' })
-  expect(store.state).toMatchObject({ workspace: 'board', firstShot: false, storyAt: { x: 3, y: 5 } })
+  expect(store.state).toMatchObject({ workspace: 'board', firstShot: false, writeScript: false })
 })
 
 it('a late board reveal cannot take the camera back after another visit to the canvas', async () => {

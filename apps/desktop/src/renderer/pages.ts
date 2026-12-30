@@ -17,8 +17,8 @@ export interface Target {
   passage?: Extract<State['scriptJump'], { text: string }>
   /** A particular clip of the shot, retained on the way back from the board. */
   clip?: string
-  /** Where a script begun on the canvas puts its cards. */
-  storyAt?: State['storyAt']
+  /** The script page opens to be written on (`State.writeScript`). */
+  writeScript?: boolean
   /** Start an empty board with a single editable shot. */
   firstShot?: boolean
   /** Open this step in the picture editor on arrival. */
@@ -88,11 +88,9 @@ export function startAsked(store: Store): void {
   else goTo(store, {})
 }
 
-const isStory = (page: Workspace) => page === 'script' || page === 'board'
-
 /**
  * Goes to a page at once: what is not saved yet waits with the film's one writer (`film/project.ts`), which outlives the
- * page it was made on. From a place it goes there too, unless a page of the place keeps the window (`stayed`). 剧本 and 分镜 are one editor, which keeps where its cards go as it turns from one to the other.
+ * page it was made on. From a place it goes there too, unless a page of the place keeps the window (`stayed`).
  */
 export function goTo(store: Store, target: Target): void {
   open(store, target)
@@ -102,7 +100,6 @@ function open(store: Store, target: Target, action?: Start | 'agent'): void {
   const away = store.state.place.place !== 'canvas'
   if (away && stayed()) return
   const { workspace = 'canvas', home = false, shot, card, cards, sight, edit } = target
-  const turns = !home && !store.state.home && isStory(workspace) && isStory(store.state.workspace)
   // Publish the destination and its selection together. Only the last destination owns outstanding reveal requests.
   store.set({
     workspace,
@@ -113,7 +110,7 @@ function open(store: Store, target: Target, action?: Start | 'agent'): void {
     exportDialog: null,
     scriptJump: !home && workspace === 'script' ? (target.passage ?? (shot ? { shot } : null)) : null,
     ...((home || workspace !== 'edit') && { agentSeek: null }),
-    storyAt: target.storyAt ?? (turns ? store.state.storyAt : null),
+    writeScript: target.writeScript ?? false,
     firstShot: target.firstShot ?? false,
     showNode: card ?? null,
     editNode: edit ?? null,

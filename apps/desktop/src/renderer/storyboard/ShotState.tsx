@@ -11,7 +11,7 @@ import { useStore, type State, type Store } from '../store'
  * The run that tells of shot `shot`: one under way, or waiting, on any of its cards, a voice made for it too, else one
  * that failed on such a voice or on the card that shows the shot or is to.
  */
-function runOf({ doc, runs }: State, shot: string): RunState | undefined {
+export function runOf({ doc, runs }: State, shot: string): RunState | undefined {
   const found = [...runs.values()].filter(({ node }) => doc.nodes[node]?.params['shotId'] === shot)
   if (!found.length) return undefined
   const pictures = cardsOf(doc.nodes, shot).map(({ id }) => id)

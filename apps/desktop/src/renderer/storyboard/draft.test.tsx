@@ -98,50 +98,6 @@ it.each([
   expect(read().plan.shots).toEqual([second])
 })
 
-it('adds only missing cards, keeps their board numbers and leaves a previous prompt untouched', async () => {
-  const { store, broadcast, read } = open()
-  const first = newShot({ action: '风起' })
-  const second = newShot({ action: '雨停' })
-  const waits = { name: '镜头 1', shotId: first.id, recipe: null, results: [], current: 0, size: 256 }
-  const picture = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: waits }
-  act(() => {
-    store.set({ doc: { nodes: { a: picture }, edges: {} } })
-    broadcast({ title: '天气', script: '风起，雨停。', shots: [first, second] })
-  })
-  expect(read().linked(first.id)).toBe('a')
-  const send = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: { ids: ['frame', 'b'] } })
-  await expect(read().apply({ x: 0, y: 0 })).resolves.toEqual({ frame: 'frame', pictures: ['b'] })
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      documentId: 'opening',
-      command: 'canvas.paste',
-      args: {
-        nodes: [
-          expect.objectContaining({ type: 'frame' }),
-          expect.objectContaining({ type: 'image', params: expect.objectContaining({ shotId: second.id, name: '镜头 2' }) }),
-        ],
-        edges: [],
-      },
-    }),
-  )
-  expect(read().plan.shots).toEqual([first, second])
-  act(() => {
-    store.set({ doc: { nodes: { [STORY]: store.state.doc.nodes[STORY]! }, edges: {} } })
-  })
-  expect(read().linked(first.id)).toBeUndefined()
-})
-
-it('adds no cards of a script that cannot be saved', async () => {
-  const { store, read } = open()
-  const send = vi.spyOn(api, 'execute')
-  await act(async () => {
-    store.set({ online: false })
-    read().change({ ...read().plan, script: '尚未保存' })
-    await expect(read().apply({ x: 0, y: 0 })).rejects.toThrow('保存失败，未添加到画布')
-  })
-  expect(send).not.toHaveBeenCalled()
-})
-
 it('goes to the episode an undo opens at once, and saves what was typed in the one before', async () => {
   const { store, broadcast, read } = open()
   vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))

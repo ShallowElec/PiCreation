@@ -81,7 +81,7 @@ function Pages({ store }: { store: Store }) {
                   // 剧本 and 分镜 are one editor, which stays as one turns to the other; failed, it is drawn anew for it.
                   <Part id={`page ${workspace}`} key={workspace === 'edit' ? 'edit' : 'story'} at={workspace}>
                     <Beside store={store} view={view}>
-                      {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} view={view} />}
+                      {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} />}
                     </Beside>
                   </Part>
                 )}

@@ -1036,7 +1036,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             startDraft(middle(), [], act.newRecipe(store, prompt))
             awaitStart(store, ask)
           },
-          script: () => goTo(store, { workspace: 'script', storyAt: center() }),
+          script: () => goTo(store, { workspace: 'script', writeScript: true }),
           board: () => goTo(store, { workspace: 'board', firstShot: true }),
           // In the middle of the window, as the add panel A opens does.
           add: () => {

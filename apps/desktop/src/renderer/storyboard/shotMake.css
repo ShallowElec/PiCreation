@@ -1,0 +1,190 @@
+/* Making the pictures of shots on the storyboard: in a shot's cell, in the line below them all, and in a shot's details. */
+.board-still-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* A picture's making stands in the empty picture's place, and under one the shot has. */
+.still-box.empty + .shot-cell {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 10px;
+}
+
+.board-still-col:has(> .still-box.empty) {
+  position: relative;
+}
+
+.board-still-col:has(> .shot-cell) > .still-box.empty > * {
+  visibility: hidden;
+}
+
+/* What a card's own controls measure by, which stand here at their full size. */
+.shot-cell,
+.shot-made {
+  --t: 1;
+}
+
+.shot-cell {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.shot-cell > * {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.shot-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.shot-make-go {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shot-make-go > .story-btn {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shot-make-price {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.shot-make-stop {
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: var(--sr-round);
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: var(--sr-f12);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.shot-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--sr-f13);
+}
+
+.shot-run .run-status {
+  flex: 1 1 140px;
+  flex-wrap: wrap;
+}
+
+.shot-run-words {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+
+/* Why a run failed, which a card says over its media: here in the sizes it has there, in as many lines as it takes. */
+.shot-cell > .card2d-error {
+  --over-band-gap: 6px;
+  --over-band-pad: 8px;
+  --over-band-line: 20px;
+  --over-chip: 24px;
+}
+
+.shot-cell .card2d-reason {
+  white-space: normal;
+}
+
+/* The view has one main button, which is not a stop. */
+.shot-run .card2d-go {
+  min-width: 0;
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+
+  &:hover {
+    background: var(--sr-s4);
+  }
+}
+
+.menu.shot-pictures {
+  display: grid;
+  grid-template-columns: repeat(3, 112px);
+  gap: 6px;
+  max-width: calc(100vw - 28px);
+  max-height: min(420px, 60vh);
+  padding: 8px;
+  overflow-y: auto;
+
+  & > button {
+    height: 72px;
+    padding: 0;
+    border-radius: var(--sr-r6);
+    overflow: hidden;
+    background: var(--sr-s1);
+  }
+
+  & > button:is(:hover, :focus-visible) {
+    box-shadow: inset 0 0 0 2px var(--sr-star);
+  }
+
+  & img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  & > button:is(:hover, :focus-visible) img {
+    opacity: 0.85;
+  }
+}
+
+.board-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px clamp(24px, 3.8vw, 68px);
+  border-top: 1px solid var(--sr-hair);
+  background: var(--sr-s1);
+  font-size: var(--sr-f14);
+}
+
+.board-foot-sum {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+}
+
+.shot-made {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.shot-made-line {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
+}
