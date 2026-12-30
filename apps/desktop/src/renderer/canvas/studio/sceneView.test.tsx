@@ -174,6 +174,32 @@ it('projects a replacement over a vertex-painted mesh and restores its painted r
   map.dispose()
 })
 
+it('keeps a baked vertex normal atlas separate from the projected albedo on subsequent replacements', () => {
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+  const atlas = [0.25, 0.75, 0.75, 0.75, 0.25, 0.25]
+  geometry.setAttribute('uv', new Float32BufferAttribute(atlas, 2))
+  const normal = new Texture()
+  const source = new MeshStandardMaterial({ vertexColors: true, normalMap: normal })
+  const mesh = new Mesh(geometry, source)
+  const panel = surface(mesh)
+  const settings = sceneObject('模型').material
+  const replacement = new Texture()
+  panel.update(settings, replacement)
+  expect(mesh.material.normalMap).toBe(normal)
+  expect([...mesh.geometry.getAttribute('uv').array]).toEqual(atlas)
+  expect(mesh.material.map!.channel).toBe(1)
+  expect([...mesh.geometry.getAttribute('uv1').array]).toEqual([0, 1, 1, 1, 0, 0])
+  expect(replacement.channel).toBe(0)
+  const reopened = new Mesh(mesh.geometry, mesh.material)
+  const next = surface(reopened)
+  next.update(settings, new Texture())
+  expect(reopened.material.map!.channel).toBe(1)
+  expect(reopened.material.normalMap!.channel).toBe(0)
+  next.dispose()
+  panel.dispose()
+})
+
 it('drags a fitted joint in object space with one undoable edit and discards a cancelled camera drag', async () => {
   const ref = createRef<HTMLCanvasElement>()
   const page = mount(<canvas ref={ref} aria-label="视口" />)

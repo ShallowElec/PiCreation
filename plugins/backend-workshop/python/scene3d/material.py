@@ -1,5 +1,6 @@
 """Edit the workshop's opaque glTF materials without baking geometry or armatures."""
 
+from functools import cache
 from io import BytesIO
 import math
 
@@ -58,10 +59,35 @@ def _image(pixels, *, normal=False):
     return image
 
 
-def _image_node(tree, image):
+def _image_node(tree, image, uv):
     node = tree.nodes.new('ShaderNodeTexImage')
     node.image = image
+    if uv:
+        coords = tree.nodes.new('ShaderNodeUVMap')
+        coords.uv_map = uv
+        tree.links.new(coords.outputs['UV'], node.inputs['Vector'])
     return node
+
+
+def _base_texture(shader):
+    base = shader.inputs['Base Color']
+    while base.is_linked:
+        node = base.links[0].from_node
+        if node.type == 'MIX':
+            base = node.inputs[6]
+            continue
+        if node.type == 'TEX_IMAGE':
+            vector = node.inputs['Vector']
+            while vector.is_linked:
+                coords = vector.links[0].from_node
+                if coords.type == 'UVMAP':
+                    return node.image, coords.uv_map
+                if coords.type != 'MAPPING':
+                    break
+                vector = coords.inputs['Vector']
+            return node.image, ''
+        break
+    return None, ''
 
 
 def _normals(dx, dy):
@@ -88,12 +114,14 @@ def _indices(mesh):
     return indices
 
 
-def _set_uv(mesh, uv):
-    layer = mesh.uv_layers.active or mesh.uv_layers.new(do_init=False)
+def _set_uv(mesh, uv, separate):
+    active = mesh.uv_layers.active
+    layer = mesh.uv_layers.new(do_init=False) if separate or not active else active
     layer.uv.foreach_set('vector', uv.ravel())
+    return layer.name if separate and len(mesh.uv_layers) > 1 else ''
 
 
-def _box_project(mesh):
+def _box_project(mesh, separate):
     positions = np.empty((len(mesh.vertices), 3), dtype=np.float32)
     mesh.vertices.foreach_get('co', positions.ravel())
     positions -= positions.min(axis=0)
@@ -104,7 +132,7 @@ def _box_project(mesh):
     # glTF XYZ is Blender X,Z,-Y. Pick a plane per triangle, not per vertex,
     # so a shared edge can have different UVs on adjacent sides of a box.
     axis = np.repeat(np.abs(normals[:, [0, 2, 1]]).argmax(axis=1), 3)
-    _set_uv(mesh, np.column_stack((np.where(axis == 0, 1 - y, x), np.where(axis == 1, y, z))))
+    return _set_uv(mesh, np.column_stack((np.where(axis == 0, 1 - y, x), np.where(axis == 1, y, z))), separate)
 
 
 def _vertex_normals(mesh):
@@ -123,10 +151,10 @@ def _vertex_normals(mesh):
     uv[:, :, 0] = cols[:, None] + [0.25, 0.75, 0.25]
     uv[:, :, 1] = side - rows[:, None] - [0.75, 0.75, 0.25]
     uv /= side
-    _set_uv(mesh, uv)
     slopes = np.zeros((2, side * side), dtype=np.float32)
     slopes[:, :len(a)] = a - b, a - c
-    return _normals(*slopes.reshape(2, side, side))
+    image = _image(_normals(*slopes.reshape(2, side, side)), normal=True)
+    return image, _set_uv(mesh, uv, separate=True)
 
 
 def _tint(tree, base, color):
@@ -150,37 +178,32 @@ def _tint(tree, base, color):
     base.default_value = (*[x * y for x, y in zip(base.default_value, color)], 1)
 
 
-def _relief(tree, shader, mesh, image, strength):
+def _relief(tree, shader, mesh, image, strength, atlas):
     normal = shader.inputs['Normal']
-    if image is None:
-        if normal.is_linked:
-            # A nested scene already carries its baked map.
-            normal.links[0].from_node.inputs['Strength'].default_value = strength
-            return
-        base = shader.inputs['Base Color']
-        while base.is_linked:
-            source = base.links[0].from_node
-            if source.type == 'MIX':
-                base = source.inputs[6]
-                continue
-            if source.type == 'TEX_IMAGE':
-                pixels = _read(BytesIO(source.image.packed_file.data))
-                image = _image(_texture_normals(pixels), normal=True)
-            break
-    if image is not None:
-        texture = _image_node(tree, image)
+    if image is None and normal.is_linked:
+        # A nested scene already carries its baked map.
+        normal.links[0].from_node.inputs['Strength'].default_value = strength
+        return
+    base, uv = _base_texture(shader)
+    if base is not None:
+        if image is None:
+            pixels = _read(BytesIO(base.packed_file.data))
+            image = _image(_texture_normals(pixels), normal=True)
+        texture = _image_node(tree, image, uv)
     elif mesh.color_attributes:
-        texture = _image_node(tree, _image(_vertex_normals(mesh), normal=True))
+        image, uv = atlas(mesh)
+        texture = _image_node(tree, image, uv)
         texture.interpolation = 'Closest'
     else:
         return  # Uniform albedo has no slope.
     mapping = tree.nodes.new('ShaderNodeNormalMap')
+    mapping.uv_map = uv
     mapping.inputs['Strength'].default_value = strength
     tree.links.new(texture.outputs['Color'], mapping.inputs['Color'])
     tree.links.new(mapping.outputs['Normal'], normal)
 
 
-def _surface(mesh, source, settings, tint, albedo, relief):
+def _surface(mesh, source, settings, tint, albedo, relief, projection, atlas):
     import bpy
 
     mat = source if source is not None else bpy.data.materials.new('Surface')
@@ -191,7 +214,9 @@ def _surface(mesh, source, settings, tint, albedo, relief):
     shader = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
     base = shader.inputs['Base Color']
     if albedo is not None:
-        tree.links.new(_image_node(tree, albedo).outputs['Color'], base)
+        original, uv = _base_texture(shader)
+        texture = _image_node(tree, albedo, uv if original is not None else projection)
+        tree.links.new(texture.outputs['Color'], base)
         alpha = shader.inputs['Alpha']
         if alpha.is_linked:
             tree.links.remove(alpha.links[0])
@@ -211,7 +236,7 @@ def _surface(mesh, source, settings, tint, albedo, relief):
             tree.links.remove(socket.links[0])
         socket.default_value = settings.get(key, fallback)
     if settings['relief']:
-        _relief(tree, shader, mesh, relief, settings['relief'])
+        _relief(tree, shader, mesh, relief, settings['relief'], atlas)
     _tint(tree, base, tint)
     return mat
 
@@ -229,28 +254,33 @@ def apply(root, material, p):
         if child.type == 'MESH':
             meshes.setdefault(child.data, []).append(child)
 
+    # Material slots on the same mesh must share a single atlas and UV layer.
+    atlas = cache(_vertex_normals)
     replacement = None
+    swap = material.get('replaceSurface')
     for mesh, owners in meshes.items():
         if mesh.users > len(owners):
             mesh = mesh.copy()
             for child in owners:
                 child.data = mesh
+        projection = ''
         if albedo is not None:
-            # Legacy swaps discarded the whole material, including any vertex-relief atlas.
-            if not mesh.uv_layers or (material.get('replaceSurface') and mesh.color_attributes and any(
-                    node.type == 'NORMAL_MAP' for mat in mesh.materials if mat and mat.use_nodes
-                    for node in mat.node_tree.nodes)):
-                _box_project(mesh)
+            # A vertex-relief atlas has one texel per triangle, not an albedo unwrap.
+            if not mesh.uv_layers or (mesh.color_attributes and any(
+                    node.type == 'BSDF_PRINCIPLED' and node.inputs['Normal'].is_linked
+                    and (swap or _base_texture(node)[0] is None)
+                    for mat in mesh.materials if mat and mat.use_nodes for node in mat.node_tree.nodes)):
+                projection = _box_project(mesh, separate=not swap)
             # Blender exports unused paint as COLOR_1 and invents a white
             # COLOR_0. Replacement discards that albedo on this instance only.
             while mesh.color_attributes:
                 mesh.color_attributes.remove(mesh.color_attributes[0])
-            if material.get('replaceSurface') and replacement is None:
-                replacement = _surface(mesh, None, material, tint, albedo, relief)
+            if swap and replacement is None:
+                replacement = _surface(mesh, None, material, tint, albedo, relief, projection, atlas)
         if not mesh.materials:
-            mesh.materials.append(replacement or _surface(mesh, None, material, tint, albedo, relief))
+            mesh.materials.append(replacement or _surface(mesh, None, material, tint, albedo, relief, projection, atlas))
         else:
             for i, source in enumerate(mesh.materials):
-                edited = replacement or _surface(mesh, source, material, tint, albedo, relief)
+                edited = replacement or _surface(mesh, source, material, tint, albedo, relief, projection, atlas)
                 if edited != source:
                     mesh.materials[i] = edited

@@ -859,7 +859,8 @@ function ToolEditor({
             )}
             {choices.map((c) => (
               <option key={c.key} value={c.key}>
-                {c.model.name} · {c.engine.name}
+                {c.model.name}
+                {c.engine.name !== c.model.name && ` · ${c.engine.name}`}
                 {c.blocked ? '（需配置）' : ''}
               </option>
             ))}

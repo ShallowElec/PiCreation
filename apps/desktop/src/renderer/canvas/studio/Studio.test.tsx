@@ -169,6 +169,23 @@ it('offers modeling, not a scene, on an ordinary image and keeps the original pi
   expect(added()?.recipe?.creation?.studio).toMatchObject({ spec: { kind: 'model3d' }, media: [first] })
 })
 
+it('distinguishes local engines offering the same model without repeating an identical name', async () => {
+  const model = { ...tools(['model3d'], 'studio-image')[0]!, name: 'TripoSR 图片建模' }
+  const { page } = await toolbox(imported, undefined, {
+    backends: [
+      { ...engine, name: model.name },
+      { ...engine, id: 'other', name: '另一引擎' },
+    ],
+    models: [model, { ...model, backend: 'other' }],
+    runsOn: { [model.id]: engine.id },
+  })
+  await page.click('图片建模')
+  expect(page.text()).not.toContain('TripoSR 图片建模 · TripoSR 图片建模')
+  expect(page.text()).toContain('TripoSR 图片建模 · 另一引擎')
+  await page.fire('change', '本地模型', {}, { value: page.tagged('option')[1]!.value })
+  expect(page.said()).toContain('设为本机运行')
+})
+
 function reconstructionCatalog(missing: string[] = []): BackendInfo {
   const models = (['pixal3d', 'trellis2'] as const).map((reconstruction) => ({
     ...tools(['model3d'], 'studio-image')[0]!,
