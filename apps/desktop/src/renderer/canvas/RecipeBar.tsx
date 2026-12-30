@@ -4,7 +4,6 @@
  * run takes and costs. Each menu offers only what the model takes.
  */
 import type { Cost, ModelRef } from '@picreation/plugin-api'
-import { useState } from 'react'
 import {
   leftOf,
   type BackendInfo,
