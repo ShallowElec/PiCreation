@@ -1065,6 +1065,45 @@ it('撤销 on the toast of a redo takes that step back, though the app wrote to 
   await vi.waitFor(() => expect(shots()).toEqual(['s1']))
 })
 
+it('重做 on the toast of an undo, whose answer is lost, does its step again once however often it is pressed', async () => {
+  const { store, bus, run } = onBus('canvas')
+  run('node.delete', { ids: ['q'] })
+  run('node.delete', { ids: ['p'] })
+  await undo(store)
+  store.set({ home: true })
+  await undo(store)
+  const action = vi.mocked(toast).mock.lastCall?.[2]
+  expect(action?.label).toBe('重做')
+  const redoing = vi.spyOn(api, 'redo').mockImplementation((_, options) => {
+    bus.redo({ actor: 'user', ...options })
+    return Promise.reject(new Error('offline'))
+  })
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.mocked(toast).mockClear()
+  action?.run()
+  action?.run()
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(2))
+  expect([redoing.mock.calls.length, ['p', 'q'].filter((id) => bus.document.nodes[id])]).toEqual([1, ['p']])
+})
+
+it.each<[string, (store: Store) => Promise<unknown>]>([
+  ['an agent’s task', (store) => undoTask(store, { task: 't1', all: true })],
+  ['one card of it', (store) => undoTask(store, { task: 't1', cards: ['p'] })],
+  ['a step in 活动', (store) => undoStep(store, 1)],
+])('undoing %s from its list leaves the person on their page, with no toast of what the list says', async (_, undoing) => {
+  const store = filmPage('edit')
+  store.set({ history: { undo: '改动', undoRev: 1 } })
+  const outcome = { ok: true as const, result: { label: '改动', rev: 2, kept: 0, nodes: ['p'] }, rev: 2 }
+  const answers = () => {
+    landed(store, 2, {})
+    return Promise.resolve(outcome)
+  }
+  vi.spyOn(api, 'undo').mockImplementation(answers)
+  vi.spyOn(api, 'undoTask').mockImplementation(answers)
+  await undoing(store)
+  expect([store.state.rev, store.state.workspace, vi.mocked(toast).mock.calls]).toEqual([2, 'edit', []])
+})
+
 it('an undo of a change of a shot’s picture that had not reached the page stays on 分镜 and tells of it', async () => {
   const { store, run, hold, release } = onBus('board')
   hold()

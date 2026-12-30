@@ -291,11 +291,11 @@ type Way = 'undo' | 'redo'
 const nextRev = ({ state: { history } }: Store, way: Way) => (way === 'undo' ? history.undoRev : history.redoRev)
 
 /**
- * Shows `said` with an action `label` for the person's step that last wrote at revision `rev`: 撤销 takes it back, and
- * with `way` as `redo` 重做 does it again. The notice goes once another step is the next one that way, as a later change
+ * Shows `said` with an action for the person's step that last wrote at revision `rev`: 撤销 takes it back, and with `way`
+ * as `redo` 重做 does it again. The notice goes once another step is the next one that way, as a later change
  * of theirs or an undo from the toolbar makes one: its action would no longer take what it says.
  */
-function stepNotice(store: Store, said: string, rev: number, label: '撤销' | '重做' = '撤销', way: Way = 'undo'): void {
+function stepNotice(store: Store, said: string, rev: number, way: Way = 'undo'): void {
   stepNoticed?.()
   // Until the page has the step, the history it has is of before it.
   const isNext = () => store.state.rev < rev || nextRev(store, way) === rev
@@ -306,7 +306,7 @@ function stepNotice(store: Store, said: string, rev: number, label: '撤销' | '
     dismiss(id)
   }
   const id = toast(said, UNDO_MS, {
-    label,
+    label: way === 'undo' ? '撤销' : '重做',
     run: () => {
       gone()
       if (current()) void takeStep(store, way, rev)
@@ -329,9 +329,9 @@ const UNDO_TRIES = 3
  * may be before the page has the step. Based on the revision the page has, so a step that lands meanwhile, which the
  * page has not seen, is never taken in its stead: the kernel refuses it as stale then, and the page looks
  * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
- * (`other_step`), as an older one is once this one has nothing left to take back.
+ * (`other_step`), as an older one is once this one has nothing left to take back. `isListed` is as for `undone`.
  */
-async function takeStep(store: Store, way: Way, rev: number): Promise<void> {
+async function takeStep(store: Store, way: Way, rev: number, isListed = false): Promise<void> {
   // The project may have been made view-only for the person since, which the kernel would refuse it for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
   const operation = store.operation()
@@ -342,13 +342,16 @@ async function takeStep(store: Store, way: Way, rev: number): Promise<void> {
     const outcome = await store.noteSending(api[way](baseRev, { step: rev }).catch(failed))
     if (!operation.current()) return
     if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES)
-      return void (await (way === 'undo' ? undone : redone)(operation, outcome))
+      return void (await (way === 'undo' ? undone(operation, outcome, undefined, isListed) : redone(operation, outcome)))
     if (!(await store.received(operation.documentId, outcome.rev))) return
   }
 }
 
-/** Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back. */
-export const undoStep = (store: Store, rev: number): Promise<void> => takeStep(store, 'undo', rev)
+/**
+ * Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back, from
+ * where that shows by itself, as in 活动.
+ */
+export const undoStep = (store: Store, rev: number): Promise<void> => takeStep(store, 'undo', rev, true)
 
 /**
  * The results each page has on their way out, by picture, file and run, until its copy no longer shows them: a removal
@@ -663,10 +666,10 @@ async function showChanged(operation: Operation, nodes: readonly string[], rev: 
  * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen. `what` is
  * what was undone where that is not all of the step. An undo of 撤销 of an agent's task says that it brought that back.
  * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
- * undid a step. `back` is the way that brings it back: an undo of an agent's task is a step of the person's own, which
- * their undo takes back.
+ * undid a step. With `isListed` it was undone in a list that says so itself, such as 任务结果: the person goes on with that,
+ * so the page stays and only what was kept is told.
  */
-async function undone(operation: Operation, outcome: UndoOutcome | void, what?: string, back: Way = 'redo'): Promise<boolean> {
+async function undone(operation: Operation, outcome: UndoOutcome | void, what?: string, isListed = false): Promise<boolean> {
   if (!outcome || !operation.current()) return false
   const { store } = operation
   if (outcome.ok) {
@@ -690,8 +693,8 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
       if (pictures.length) toast(said, UNDO_MS, { label: '删除', run: drop })
       else toast(said)
     }
-    const tell = () => stepNotice(store, took, result.rev, '重做', back)
-    await showChanged(operation, result.nodes, outcome.rev, result.restored || kept.length ? undefined : tell)
+    const tell = () => stepNotice(store, took, result.rev, 'redo')
+    if (!isListed) await showChanged(operation, result.nodes, outcome.rev, result.restored || kept.length ? undefined : tell)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
 }
@@ -806,7 +809,7 @@ export async function undoTask(
   const keptAll = edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
   if (edited?.choice === 'keep' && !all && (outcome?.ok || keptAll))
     store.set({ keptCards: new Map(store.state.keptCards).set(task, [...(store.state.keptCards.get(task) ?? []), ...cards]) })
-  if (!keptAll) await undone(operation, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined, 'undo')
+  if (!keptAll) await undone(operation, outcome, typeof named === 'string' && named ? `对「${named}」的修改` : undefined, true)
   return undefined
 }
 
