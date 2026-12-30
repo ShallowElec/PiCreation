@@ -3847,11 +3847,16 @@ p.start-words {
   height: auto;
   min-height: 36px;
   gap: 12px;
-  padding: 3px 3px 3px 12px;
+  padding: 3px;
 
   & .inspector-summary {
     flex: 0 1 auto;
     gap: 4px 12px;
+    margin-left: 9px;
+  }
+
+  & .inspector-summary:empty {
+    display: none;
   }
 
   & .run-estimate {
@@ -4229,6 +4234,11 @@ p.start-words {
   border-top: 1px solid var(--sr-hair);
   background: var(--sr-s3);
   border-radius: 0 0 var(--sr-r16) var(--sr-r16);
+}
+
+/* No estimate yet and no budget: nothing to say, and beside a card drawn in full no run button either. */
+.inspector-foot:has(> .inspector-summary:only-child:empty) {
+  display: none;
 }
 
 .inspector-foot .card2d-go {

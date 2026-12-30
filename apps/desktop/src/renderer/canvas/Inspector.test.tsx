@@ -427,7 +427,11 @@ it.each([
   await page.settle(() => store.set({ choosingPlace: null, inspectorFolded: true }))
   await page.settle(() => chooseModel(store, 'n1'))
   const models = page.tagged('button').filter((b) => b.role === 'menuitemradio').length
-  expect({ place, beside, models, after: page.tagged('aside').length }).toEqual({ place: true, beside: panels, models: 1, after: panels })
+  const after = page.tagged('aside').length
+  expect({ place, beside, models, after }).toEqual({ place: true, beside: panels, models: 1, after: panels })
+  // Opened so, it stays once the choice is made.
+  await page.settle(() => store.set({ choosingModel: null }))
+  expect(page.tagged('aside')).toHaveLength(panels)
 })
 
 it.each<[string, 'full' | 'compact', object, boolean]>([
