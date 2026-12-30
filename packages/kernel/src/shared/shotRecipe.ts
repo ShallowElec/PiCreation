@@ -2,7 +2,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Episode } from './film'
 import { clipsInCut } from './followCut'
-import { shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
+import { fitChange, shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
 import { newVideoSeconds } from './shotLength'
 import { shotAt, type ShotPlace } from './shotPlaces'
 import { askedSeconds, cardsOf, shotShows } from './shots'
@@ -73,6 +73,19 @@ export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recip
   const lengths = offering.models.find(({ id }) => id === recipe.model)?.limits?.durations?.toSorted((a, b) => a - b)
   const duration = lengths?.find((length) => length >= seconds) ?? lengths?.at(-1) ?? Math.min(LONGEST, Math.ceil(seconds))
   return { ...shaped, duration }
+}
+
+/**
+ * `usual`, what a person's new picture starts with, with the model and 质量 that the storyboard of `episode` used last: those
+ * of the card that came to a shot of it last, of a model offered here.
+ */
+export function boardRecipe(doc: ProjectDocument, episode: Pick<Episode, 'story'>, usual: Recipe, offering: Offering): Recipe {
+  const [last] = episode.story.shots
+    .flatMap(({ id }) => cardsOf(doc.nodes, id))
+    .filter(({ p: { recipe } }) => recipe?.output === 'image' && offering.models.some(({ id }) => id === recipe.model))
+    .toSorted((a, b) => (b.p.shotSince ?? 0) - (a.p.shotSince ?? 0))
+  const { model, tier } = last?.p.recipe ?? usual
+  return model === usual.model && tier === usual.tier ? usual : fitChange(usual, { model, tier }, offering)
 }
 
 /** A card that would have another shape once made again in that of the film. */

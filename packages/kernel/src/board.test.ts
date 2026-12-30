@@ -1,0 +1,137 @@
+/** The cards a storyboard's shots get on the canvas, on the real bus with the app's commands. */
+import type { NodeRecord } from '@picreation/core'
+import { expect, it } from 'vitest'
+import { card, file, recipe, result, setup, shot, starts } from './fakeFilm'
+import { FRAME, membersOf, readFrame } from './shared/frame'
+import { cardRects, IMAGE, nodeRect, readImage } from './shared/image'
+import { intersects, pictureFootprint } from './shared/layout'
+import { cardsOf } from './shared/shots'
+
+const shots = ['s1', 's2', 's3', 's4', 's5'].map((id) => shot(id, { action: id }))
+const wide = { ...recipe, prompt: '', width: 1344, height: 768 }
+const missing = (...ids: string[]) => ids.map((shot) => ({ shot, recipe: wide, missing: true }))
+const add = (film: ReturnType<typeof setup>, cards: object[], account?: string) => {
+  const outcome = film.run('shot.edit', { episode: film.episode().id, steps: [], removing: [], cards }, account)
+  if (!outcome.ok) throw new Error(outcome.message)
+  return (outcome.result as { ids: string[] }).ids
+}
+const frames = ({ bus }: ReturnType<typeof setup>) => Object.values(bus.document.nodes).filter((node) => node.type === FRAME)
+const inside = ({ bus }: ReturnType<typeof setup>, frame: string) =>
+  membersOf(bus.document, frame, (node) => {
+    const p = readImage(node)
+    return p && nodeRect(node, p)
+  })
+const at = (node: NodeRecord, x: number, y: number): NodeRecord => ({ ...node, position: { x, y } })
+const frame = (id: string, x: number, y: number, w: number, h: number): NodeRecord => ({
+  id,
+  type: FRAME,
+  position: { x, y },
+  params: { name: id, w, h, collapsed: false },
+})
+/** No two cards come over each other, with the controls each shows below it. */
+const apart = ({ bus }: ReturnType<typeof setup>) => {
+  const boxes = cardRects(bus.document).map(pictureFootprint)
+  return boxes.every((a, i) => boxes.slice(i + 1).every((b) => !intersects(a, b)))
+}
+
+it('puts the cards of shots into a frame of their storyboard under what is on the canvas, which one undo takes back whole', () => {
+  const film = setup([at(card('other', [file('1')], 'gone'), 300, 900)], { shots })
+  const before = film.bus.document
+  const ids = add(film, missing('s1', 's2', 's3'))
+  const [board, ...more] = frames(film)
+  expect(more).toEqual([])
+  expect(readFrame(board)).toMatchObject({ name: film.episode().name, collapsed: false })
+  expect(inside(film, board!.id).toSorted()).toEqual(ids.toSorted())
+  expect(board!.position.y).toBeGreaterThan(900)
+  expect(apart(film)).toBe(true)
+  expect(film.bus.undoLabelOf({ account: 'a' })).toBe('生成画面')
+  film.undo()
+  expect(film.bus.document).toEqual(before)
+})
+
+it('stands the cards in the order of the shots, whichever is added first, moving none', () => {
+  const film = setup([], { shots })
+  const [third] = add(film, missing('s3'))
+  const stood = film.bus.document.nodes[third!]!.position
+  add(film, missing('s1', 's2'))
+  add(film, missing('s5', 's4'))
+  expect(frames(film)).toHaveLength(1)
+  expect(film.bus.document.nodes[third!]!.position).toEqual(stood)
+  const order = shots
+    .map(({ id }) => ({ id, ...film.bus.document.nodes[cardsOf(film.bus.document.nodes, id)[0]!.id]!.position }))
+    .toSorted((a, b) => a.y - b.y || a.x - b.x)
+  expect(order.map(({ id }) => id)).toEqual(['s1', 's2', 's3', 's4', 's5'])
+})
+
+it.each<[string, NodeRecord[], (board: { w: number; h: number }) => void]>([
+  ['down where that is free', [], ({ w, h }) => expect([w, h > 500]).toEqual([452, true])],
+  [
+    'to the right where something stands below',
+    [at(card('below', [], 'gone'), 40, 560)],
+    ({ w, h }) => expect([w > 452, h]).toEqual([true, 500]),
+  ],
+])('makes a full frame larger %s', (_, others, check) => {
+  const film = setup([frame('board', 0, 0, 452, 500), at(card('one'), 66, 68), ...others], { shots })
+  add(film, missing('s2'))
+  expect(frames(film)).toHaveLength(1)
+  check(readFrame(film.bus.document.nodes['board'])!)
+  expect(inside(film, 'board')).toHaveLength(2)
+  expect(inside(film, 'board')).not.toContain('below')
+  expect(apart(film)).toBe(true)
+})
+
+it('starts another frame rather than take in what stands on both sides of a full one', () => {
+  const others = [at(card('below', [], 'gone'), 40, 560), frame('beside', 480, 0, 600, 500)]
+  const film = setup([frame('board', 0, 0, 452, 500), at(card('one'), 66, 68), ...others], { shots })
+  const [id] = add(film, missing('s2'))
+  expect(film.bus.document.nodes['board']!.params).toMatchObject({ w: 452, h: 500 })
+  const fresh = frames(film).find(({ id }) => id !== 'board' && id !== 'beside')!
+  expect(inside(film, fresh.id)).toEqual([id])
+  expect(apart(film)).toBe(true)
+})
+
+it('adds no second card to a shot that two people have made at once', () => {
+  const film = setup([], { shots })
+  const [first] = add(film, missing('s1'))
+  const [again, second] = add(film, missing('s1', 's2'), 'b')
+  expect(again).toBe(first)
+  expect(cardsOf(film.bus.document.nodes, 's1')).toHaveLength(1)
+  expect(cardsOf(film.bus.document.nodes, 's2').map(({ id }) => id)).toEqual([second])
+  // The one of the other person takes back their own alone.
+  film.undo('b')
+  expect(cardsOf(film.bus.document.nodes, 's1')).toHaveLength(1)
+  expect(cardsOf(film.bus.document.nodes, 's2')).toEqual([])
+})
+
+it('makes the picture of another card the one of a shot, which stays where it was too', () => {
+  const source = at(
+    { ...card('source', [file('1'), file('2')]), params: { ...card('source', [file('1'), file('2')]).params, shotId: 's9' } },
+    0,
+    0,
+  )
+  const film = setup([at(card('ref', [file('3')], 's9'), 900, 0), source], { shots, edges: [starts('ref', 'source')] })
+  const [id] = add(film, [{ shot: 's2', picture: 'source' }])
+  expect(film.shows('s2')).toMatchObject({ card: id, source: { asset: file('2') } })
+  expect(readImage(film.bus.document.nodes[id!])).toMatchObject({ results: [result(file('2'))], recipe: { model: recipe.model } })
+  expect(Object.values(film.bus.document.edges)).toContainEqual(
+    expect.objectContaining({ from: { node: 'ref', port: 'image' }, to: { node: id, port: 'first' } }),
+  )
+  expect(film.bus.document.nodes['source']).toEqual(source)
+  expect(film.bus.undoLabelOf({ account: 'a' })).toBe('选择画面')
+  film.undo()
+  expect(film.shows('s2')).toBeUndefined()
+})
+
+it.each([
+  ['shows nothing', card('source', [], 'gone')],
+  ['is a sound', card('source', [file('4', 'wav')], 'gone')],
+])('takes no picture from a card that %s', (_, source) => {
+  const film = setup([source], { shots })
+  expect(
+    film.run('shot.edit', { episode: film.episode().id, steps: [], removing: [], cards: [{ shot: 's2', picture: 'source' }] }),
+  ).toMatchObject({
+    ok: false,
+    message: '这张卡片没有可用的画面',
+  })
+  expect(Object.values(film.bus.document.nodes).filter(({ type }) => type === IMAGE)).toHaveLength(1)
+})

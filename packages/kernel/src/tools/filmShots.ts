@@ -6,12 +6,11 @@ import { editShots } from '../commands'
 import { chooseModel, selectedOffering } from '../computeTarget'
 import { othersPictures } from '../othersPictures'
 import { filmId, readFilm, type Episode } from '../shared/film'
-import { canMake, cardRects, fitChange, initialSampling, modelBlocker, runBlocker, takes } from '../shared/image'
-import { CAST_ROW, NODE_SIZE, placeAround } from '../shared/layout'
+import { canMake, fitChange, initialSampling, modelBlocker, runBlocker, takes } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { lengthText, withLength } from '../shared/shotLength'
 import { shotAt } from '../shared/shotPlaces'
-import { shotRecipe } from '../shared/shotRecipe'
+import { boardRecipe, shotRecipe } from '../shared/shotRecipe'
 import { shotVersions } from '../shared/shots'
 import { readShots, storyShot, type Shot } from '../shared/shotTable'
 import type { StoryShot } from '../shared/story'
@@ -35,7 +34,7 @@ const words = {
   replace: '替换分镜',
   bind: '设置镜头参考',
   use: '选用结果',
-  card: '添加到画布',
+  card: '添加画面卡片',
 }
 const op = <T extends keyof typeof words>(name: T) => asked('操作', z.literal(name), { words })
 const number = z.union([z.string(), z.int().nonnegative()])
@@ -93,7 +92,9 @@ const input = z.strictObject({ episode: filmFields.episode, operations: asked('�
 type Input = z.infer<typeof input>
 type Operation = z.infer<typeof operation>
 type Step = z.infer<typeof shotEdit>
-type Board = z.infer<typeof editShots.args>
+type Board = Omit<z.infer<typeof editShots.args>, 'cards'> & {
+  cards: Extract<z.infer<typeof editShots.args>['cards'][number], { recipe: unknown }>[]
+}
 type Card = Omit<Extract<Operation, { op: 'card' }>, 'shot'> & { shot: string }
 
 const invalid = (message: string) => new KernelError('invalid', message)
@@ -153,15 +154,16 @@ function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, d
   if (!cards.length) return []
   const offering = ctx.compute ? selectedOffering(at.offering, ctx.compute) : at.offering
   const account = ctx.account ?? OWNER
-  const initial = options.newRecipe('', account)
+  const usual = options.newRecipe('', account)
   const available = new Set(referenceChoices(doc).map(({ id }) => id))
-  const recipes = cards.map(({ shot, output, from, model }) => {
+  return cards.map(({ shot, output, from, model }) => {
     const place = shotAt(doc.nodes, shot)
     if (!place || place.episode.id !== at.episode.id) throw invalid('This shot was removed. Request a card for a remaining shot.')
     if (from && output !== 'video') throw invalid('Use from for a video first frame, or set images on the shot for references.')
     const inputs = from ? [from] : place.shot.imageIds
     if (inputs.some((id) => !available.has(id))) throw invalid('A reference is not a still. Check inspect_item or generate it first.')
     const roles = inputs.map(() => (from ? ('first' as const) : ('reference' as const)))
+    const initial = output === 'image' ? boardRecipe(doc, at.episode, usual, offering) : usual
     const works = (id: string) => canMake(offering, id, output) && !modelBlocker(offering, id, roles)
     const listed = (id: string) => offering.models.some((one) => one.id === id)
     const chosen = ctx.compute
@@ -175,14 +177,8 @@ function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, d
     // Like the page, let a person put a shot on the canvas before they have a model or any prompt.
     const fitted = fitChange(initial, { output, ...(chosen && { model: chosen }) }, offering)
     const recipe = shotRecipe(doc, shot, initialSampling(fitted, offering), offering)
-    return { shot, recipe, ...(from && { first: from }), room: place.settings.length * CAST_ROW }
+    return { shot, recipe, ...(from && { first: from }) }
   })
-  const view = (ctx.client ? options.views.of(ctx.client) : options.views.active(account))?.view
-  const box = view?.free ?? view?.viewport
-  const middle = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : { x: 0, y: 0 }
-  const sizes = recipes.map(({ recipe, room }) => ({ w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width + room }))
-  const positions = placeAround(sizes, middle, cardRects(doc), box && { x: box.x, y: box.y, w: box.width, h: box.height })
-  return recipes.map(({ room: _room, ...card }, i) => ({ ...card, position: positions[i]! }))
 }
 
 /** No session, storage, generation or grants on this draft. The real bus checks the net result again before committing. */
@@ -393,7 +389,7 @@ export function registerFilmShots(registry: ToolRegistry, options: FilmToolsOpti
     title: '编辑分镜',
     description:
       'For one shot per script line on an empty board, call directly with {"operations":[{"op":"replace","script":true}]} and include the supplied rev. Each nonblank line becomes action and source in order, punctuation intact. ' +
-      'Edit in one undo step by handle or unique number. Join merges the next shot; delete and replace take linked cards and clips too. Bind one setting at a time. Card adds an unrun picture or video, optionally from a still. Pass its p handle to generate. Use selects a generated result.',
+      "Edit in one undo step by handle or unique number. Join merges the next shot; delete and replace take linked cards and clips too. Bind one setting at a time. Card adds an unrun picture or video to the storyboard's frame on the canvas, optionally from a still, with the model this storyboard used last unless you name one. Pass all p handles to one generate call. For a shot that has an unrun card already, generate that card instead. Use selects a generated result.",
     source: 'builtin',
     effect: 'edit',
     does: [...new Set([editShots.id, ...Object.values(action)])],

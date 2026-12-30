@@ -594,3 +594,24 @@ it('keeps the project source of a storyboard card and refuses a missing file jus
   expect(kept.args).toMatchObject({ cards: [{ recipe: { source } }] })
   expect(sourceRefusal(kept, session.bus.document, () => false)).toContain('重新拖入')
 })
+
+it('stands the cards of an agent in the frame of the storyboard, as those of a person, with the model used there last', async () => {
+  const { session, call } = await filmTools(computeCatalog())
+  await call('edit_shots', { operations: [add, { ...picture, model: 'cloud' }] })
+  await call('edit_shots', {
+    operations: [
+      { ...add, number: '02' },
+      { ...picture, shot: '02' },
+    ],
+  })
+  const { nodes } = session.bus.document
+  const cards = episode(session).story.shots.map(({ id }) => cardsOf(nodes, id)[0]!)
+  expect(cards.map(({ p }) => p.recipe?.model)).toEqual(['cloud', 'cloud'])
+  const frames = Object.values(nodes).filter(({ type }) => type === 'frame')
+  expect(frames).toHaveLength(1)
+  const { position, params } = frames[0]!
+  for (const { id } of cards) {
+    const { x, y } = nodes[id]!.position
+    expect(x > position.x && y > position.y && x < position.x + Number(params['w']) && y < position.y + Number(params['h'])).toBe(true)
+  }
+})
