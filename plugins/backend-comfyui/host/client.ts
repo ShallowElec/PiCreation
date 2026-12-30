@@ -5,7 +5,7 @@
  * reading what it made (`/history`, `/view`), and calling it off (`/queue`, `/interrupt`).
  */
 import { randomUUID } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { open, readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { CancelSignal, Progress } from '@picreation/plugin-api'
 import { choicesOf, type NodeInfo, type ObjectInfo } from './editor.ts'
@@ -41,8 +41,8 @@ export interface Follow {
 
 interface History {
   /** ComfyUI's own nodes list videos under `images` too (with `animated`); VideoHelperSuite's lists them under `gifs`. */
-  outputs?: Record<string, { images?: Image[]; gifs?: Image[] }>
-  status?: { status_str?: string; messages?: [string, Record<string, unknown>][] }
+  outputs?: Record<string, { images?: Image[]; gifs?: Image[]; '3d'?: Image[] }>
+  status?: { status_str?: string; completed?: boolean; messages?: [string, Record<string, unknown>][] }
 }
 
 /** What `/queue` answers: each workflow's number, then its id. */
@@ -54,6 +54,8 @@ const holds = (items: unknown[][], prompt: string) => items.some((item) => item[
 
 /** A websocket message's binary frame: a preview is event 1, then 1 for JPEG or 2 for PNG, then the picture. */
 const PREVIEW = 1
+/** Same ceiling as the kernel's GLB validator, enforced even on a chunked or compressed response. */
+const MESH_BYTES = 96 * 1024 ** 2
 /** A server that has not opened a local WebSocket by then will not receive this run. */
 const SOCKET_OPEN_MS = 10_000
 /** How long a busy ComfyUI may take to answer about a run before the connection counts as lost. */
@@ -109,19 +111,26 @@ function serverName(base: string): string {
 export class Comfy {
   readonly base: string
   readonly #log: (message: string) => void
-  readonly #studio: boolean
+  readonly #mode: 'studio' | 'mesh' | undefined
+  readonly #beforeSubmit: (() => void) | undefined
 
-  constructor(base: string, log: (message: string) => void, mode?: 'studio') {
+  constructor(base: string, log: (message: string) => void, mode?: 'studio' | 'mesh', beforeSubmit?: () => void) {
     this.base = base.replace(/\/+$/, '')
     this.#log = log
-    this.#studio = mode === 'studio'
+    this.#mode = mode
+    this.#beforeSubmit = beforeSubmit
   }
 
   /** Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. */
   async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await this.#fetch(path, body, signal)
     const text = await response.text().catch((error: unknown) => this.#cut(error, signal))
-    if (!response.ok) throw answerFailure(response.status, text)
+    if (!response.ok) {
+      // A rejected graph can echo its inputs, including local paths, in ComfyUI's validation details.
+      if (this.#mode === 'mesh' && path === '/prompt' && response.status === 400)
+        throw failure('本机 ComfyUI 拒绝了三维工作流，请检查原生节点和模型文件后刷新引擎', 'comfy_workflow_invalid')
+      throw answerFailure(response.status, this.#mode === 'mesh' ? '' : text)
+    }
     try {
       return (text ? JSON.parse(text) : null) as T
     } catch {
@@ -130,12 +139,14 @@ export class Comfy {
   }
 
   async #fetch(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+    // The person may have changed engines while we were waiting for the GPU, reading the image or opening the socket.
+    if (path === '/upload/image' || path === '/prompt') this.#beforeSubmit?.()
     const init =
       body === undefined ? {} : body instanceof FormData ? { method: 'POST', body } : { method: 'POST', body: JSON.stringify(body) }
     return fetch(`${this.base}${path}`, {
       ...init,
       // A loopback server must not forward a studio upload or prompt to another origin by redirecting it.
-      ...(this.#studio ? { redirect: 'error' } : {}),
+      ...(this.#mode ? { redirect: 'error' } : {}),
       ...(body === undefined || body instanceof FormData ? {} : { headers: { 'content-type': 'application/json' } }),
       ...(signal ? { signal } : {}),
     }).catch((error: unknown) => this.#cut(error, signal))
@@ -204,11 +215,12 @@ export class Comfy {
     const form = new FormData()
     const filename = `${randomUUID()}.${type === 'image/jpeg' ? 'jpg' : type === 'image/webp' ? 'webp' : 'png'}`
     form.append('image', new Blob([await readFile(file, { signal: signal as AbortSignal })], { type }), filename)
-    form.append('type', this.#studio ? 'temp' : 'input')
+    form.append('type', this.#mode ? 'temp' : 'input')
     form.append('subfolder', 'picreation')
-    const { name, subfolder } = await this.json<{ name: string; subfolder?: string }>('/upload/image', form, signal as AbortSignal)
-    if (this.#studio) {
-      if (name !== filename || subfolder !== 'picreation') throw new Error('本机 ComfyUI 没有确认轨迹生成的临时图片')
+    const saved = await this.json<{ name: string; subfolder?: string; type?: string }>('/upload/image', form, signal as AbortSignal)
+    const { name, subfolder } = saved
+    if (this.#mode) {
+      if (name !== filename || subfolder !== 'picreation' || saved.type !== 'temp') throw new Error('本机 ComfyUI 没有确认上传的临时图片')
       return `picreation/${name} [temp]`
     }
     return subfolder ? `${subfolder}/${name}` : name
@@ -218,13 +230,13 @@ export class Comfy {
    * Queues `graph` and follows it to the end. `submitted` hears what finds it again before it is sent, so a restart
    * at any point after can pick it up.
    */
-  async run(graph: Graph, follow: Follow, submitted: (queued: Queued) => void | Promise<void>): Promise<Image[]> {
+  async run(graph: Graph, follow: Follow, submitted?: (queued: Queued) => void | Promise<void>): Promise<Image[]> {
     const queued: Queued = { prompt: randomUUID(), client: randomUUID() }
     // Listening starts before the workflow is sent: a quick one can end before the server has answered.
     const watch = await this.#watch(queued, follow)
     let taken = false
     try {
-      await submitted(queued)
+      await submitted?.(queued)
       if (follow.signal.aborted) throw follow.signal.reason
       const body = { prompt: graph, client_id: queued.client, prompt_id: queued.prompt, extra_data: { preview_method: 'auto' } }
       const sent = await this.#send(body, follow.signal)
@@ -233,8 +245,9 @@ export class Comfy {
       taken = true
       // A server older than client-chosen ids makes up its own.
       if (sent.prompt_id !== queued.prompt) {
+        if (this.#mode === 'mesh') throw failure('本机 ComfyUI 返回了不同的任务编号，请更新引擎', 'comfy_invalid_response')
         watch.prompt = queued.prompt = sent.prompt_id
-        await submitted(queued)
+        await submitted?.(queued)
       }
       return await watch.images()
     } catch (error) {
@@ -381,7 +394,7 @@ export class Comfy {
     const watch = await this.#watch(queued, follow)
     try {
       const at = await this.#stands(queued.prompt, follow.signal)
-      if (typeof at !== 'string') return at && imagesOf(at)
+      if (typeof at !== 'string') return at && imagesOf(at, this.#mode === 'mesh')
       // It says that it started a workflow only once, so one already running would read as waiting until its next step.
       if (at === 'running') follow.progress({ phase: '生成中' })
       following?.()
@@ -391,21 +404,47 @@ export class Comfy {
     }
   }
 
+  async *#meshBytes(response: Response, signal: AbortSignal) {
+    const tooLarge = () => failure('本机 ComfyUI 的三维结果超过 96 MiB，请降低贴图分辨率', 'comfy_output_too_large')
+    if (Number(response.headers.get('content-length')) > MESH_BYTES) {
+      await response.body?.cancel()
+      throw tooLarge()
+    }
+    let size = 0
+    try {
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength
+        if (size > MESH_BYTES) throw tooLarge()
+        yield chunk
+      }
+    } catch (error) {
+      if ((error as Partial<Failure>).code === 'comfy_output_too_large') throw error
+      this.#cut(error, signal)
+    }
+  }
+
   /** Writes a picture or video the server made to `file`. Only a cancel ends it early, as a long video takes its time. */
   async download(image: Image, file: string, follow: Pick<Follow, 'signal' | 'progress'>): Promise<void> {
     const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder, type: image.type })
     const signal = follow.signal as AbortSignal
-    const bytes = await this.#persist(async () => {
+    await this.#persist(async () => {
       const response = await this.#fetch(`/view?${query}`, undefined, signal)
+      if (this.#mode === 'mesh') {
+        if (response.status !== 200) {
+          await response.body?.cancel()
+          throw failure('无法取回三维结果，请确认临时预览和模型仍在本机 ComfyUI 中', 'comfy_output_missing')
+        }
+        await writeFile(file, this.#meshBytes(response, signal), { signal })
+        return checkMeshFile(file, image.type === 'output')
+      }
       const answer = await response.arrayBuffer().catch((error: unknown) => this.#cut(error, signal))
-      if (response.ok) return Buffer.from(answer)
+      if (response.ok) return writeFile(file, Buffer.from(answer))
       const why = answerFailure(response.status, Buffer.from(answer).toString())
       const missing = `无法从 ComfyUI 取回文件 ${basename(image.filename)}：请确认输出仍保留在 ComfyUI 中`
       throw dropped(why) ? why : failure(missing, 'comfy_output_missing', why.said)
     }, follow).catch((error: unknown) => {
       throw refused(error) ? failure('ComfyUI 停止了，没有取回结果，请重试', 'comfy_stopped') : error
     })
-    await writeFile(file, bytes)
   }
 
   #socket(client: string, signal: CancelSignal): Promise<WebSocket> {
@@ -540,7 +579,7 @@ export class Comfy {
         const history = await asked.catch((error: unknown) => {
           throw dropped(error) ? lost() : error
         })
-        return imagesOf(history[prompt] ?? {})
+        return imagesOf(history[prompt] ?? {}, this.#mode === 'mesh')
       },
       stop: () => {
         following = false
@@ -552,16 +591,85 @@ export class Comfy {
 }
 
 /** The pictures and videos a finished workflow made; it rejects with ComfyUI's reason when the workflow failed. */
-function imagesOf(entry: History): Image[] {
+function imagesOf(entry: History, mesh: boolean): Image[] {
   if (entry.status?.status_str === 'error') {
     const messages = entry.status.messages ?? []
     const failed = messages.find(([type]) => type === 'execution_error')?.[1]
-    if (failed) throw nodeFailure(failed as NodeFailure)
+    if (failed) {
+      const error = nodeFailure(failed as NodeFailure)
+      if (!mesh) throw error
+      // Node tracebacks and file names may contain the person's inputs. Only report the failure category.
+      throw failure('本机 ComfyUI 生成三维模型失败，请检查显存、原生节点和模型文件', error.code)
+    }
     const interrupted = messages.some(([type]) => type === 'execution_interrupted')
     throw failure(interrupted ? 'ComfyUI 中断了这次运行' : '「ComfyUI」没有完成这次生成', 'comfy_execution')
+  }
+  if (mesh) {
+    // The fixed graph intentionally pairs a *temporary* render with a saved GLB. Never use another node's preview.
+    const models = entry.outputs?.['322']?.['3d']
+    const renders = entry.outputs?.['324']?.images
+    const model = models?.[0]
+    const render = renders?.[0]
+    if (
+      entry.status?.status_str !== 'success' ||
+      entry.status.completed !== true ||
+      !Array.isArray(models) ||
+      models.length !== 1 ||
+      model?.type !== 'output' ||
+      model.subfolder !== 'PiCreation' ||
+      typeof model.filename !== 'string' ||
+      !/^mesh_\d{5,}\.glb$/.test(model.filename) ||
+      !Array.isArray(renders) ||
+      renders.length !== 1 ||
+      render?.type !== 'temp' ||
+      render.subfolder !== '' ||
+      typeof render.filename !== 'string' ||
+      !/^ComfyUI_temp_[a-z]{5}_\d{5,}_\.png$/.test(render.filename) ||
+      Object.entries(entry.outputs ?? {}).some(([id, o]) => o?.gifs || (id !== '322' && o?.['3d']) || (id !== '324' && o?.images))
+    )
+      throw failure('本机 ComfyUI 未返回唯一的三维模型和渲染预览，请检查原生三维节点', 'comfy_invalid_response')
+    return [render, model]
   }
   const images = Object.values(entry.outputs ?? {}).flatMap((o) => [...(o.images ?? []), ...(o.gifs ?? [])])
   // A workflow that saves its pictures may preview steps on the way; what it saved is what it made.
   const saved = images.filter((i) => i.type === 'output')
   return saved.length ? saved : images
+}
+
+/** Reject a wrong file or incomplete transfer here. The kernel validates the actual glTF scene and its embedded textures. */
+async function checkMeshFile(file: string, mesh: boolean) {
+  const handle = await open(file)
+  const bytes = Buffer.alloc(24)
+  try {
+    const { size } = await handle.stat()
+    if (size >= 36 && (await handle.read(bytes, 0, 24, 0)).bytesRead === 24) {
+      if (mesh) {
+        const json = bytes.readUInt32LE(12)
+        if (
+          bytes.toString('latin1', 0, 4) === 'glTF' &&
+          bytes.readUInt32LE(4) === 2 &&
+          bytes.readUInt32LE(8) === size &&
+          size % 4 === 0 &&
+          json >= 4 &&
+          json % 4 === 0 &&
+          json <= size - 32 &&
+          bytes.toString('latin1', 16, 20) === 'JSON' &&
+          (await handle.read(bytes, 0, 8, 20 + json)).bytesRead === 8 &&
+          bytes.readUInt32LE(0) === size - 28 - json &&
+          bytes.toString('latin1', 4, 8) === 'BIN\0'
+        )
+          return
+      } else if (
+        bytes.toString('hex', 0, 16) === '89504e470d0a1a0a0000000d49484452' &&
+        bytes.readUInt32BE(16) === 768 &&
+        bytes.readUInt32BE(20) === 768 &&
+        (await handle.read(bytes, 0, 8, size - 8)).bytesRead === 8 &&
+        bytes.toString('hex', 0, 8) === '49454e44ae426082'
+      )
+        return
+    }
+    throw failure(mesh ? '本机 ComfyUI 未返回完整的 GLB 2.0 模型' : '本机 ComfyUI 未返回 768×768 的 PNG 渲染预览', 'comfy_invalid_response')
+  } finally {
+    await handle.close()
+  }
 }

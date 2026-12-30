@@ -139,7 +139,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
       if (r.method === 'GET' && route === 'view') return res.writeHead(200).end(fake.files[r.query.get('filename')!])
       if (r.method === 'POST' && route === 'upload') {
         const image = r.form?.get('image') as File
-        return json({ name: image.name, subfolder: r.form?.get('subfolder'), type: 'input' })
+        return json({ name: image.name, subfolder: r.form?.get('subfolder'), type: r.form?.get('type') ?? 'input' })
       }
       if (r.method === 'POST' && route === 'prompt') {
         const queued = { prompt: String(r.json!['prompt_id']), client: String(r.json!['client_id']), graph: r.json!['prompt'] as Graph }
