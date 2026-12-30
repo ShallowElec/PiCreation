@@ -10,7 +10,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { holdModal } from '../modal'
-import { Store, type Workspace } from '../store'
+import { NO_FOCUS, Store, type Workspace } from '../store'
 import { endsInEdit, register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
 import { AgentsFrame } from '../agent/AtWork'
@@ -337,6 +337,30 @@ it('has undo and redo in the project’s menu where the bar has no room for them
   await shown.click('海边灯塔')
   await shown.click('撤销「修改镜头」')
   expect(undo).toHaveBeenCalledOnce()
+})
+
+it.each(['comparing', 'review'] as const)(
+  'has nothing to undo or redo while %s covers the canvas, and on the next page again',
+  async (over) => {
+    const store = page({ history: { undo: '添加图片', redo: '移动' } })
+    store.set({ focus: { ...NO_FOCUS, [over]: true } })
+    const shown = mount(<Header store={store} />)
+    const off = () => ['撤销', '重做'].map((name) => shown.tagged('button').find((b) => b['aria-label'] === name)?.disabled !== undefined)
+    const covered = off()
+    await shown.settle(() => store.set({ workspace: 'board' }))
+    expect([covered, off()]).toEqual([
+      [true, true],
+      [false, false],
+    ])
+  },
+)
+
+it('closes 小派’s line by Escape on its button too, which the press that opened it left the focus on', async () => {
+  const store = page()
+  store.set({ agentLine: true })
+  const shown = mount(<Header store={store} />)
+  await shown.fire('keydown', '问小派', { key: 'Escape' })
+  expect(store.state.agentLine).toBe(false)
 })
 
 it('leaves its keys to a menu or a drawer open over the page', async () => {

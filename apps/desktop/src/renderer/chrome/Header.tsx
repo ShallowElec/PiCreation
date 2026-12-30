@@ -25,11 +25,11 @@ import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { isTyping } from '../keys'
 import { matchKey } from '../keymap'
-import { held } from '../modal'
+import { closesOnEscape, held } from '../modal'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { useKeymap, useKeyOf, useWhenContext } from '../registry'
-import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
+import { holds, useProjectSpent, useStore, type State, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
@@ -301,10 +301,17 @@ function NewEpisode({ count, make }: { count: number; make(name: string): void }
   )
 }
 
+/** What undo and redo would take, neither while a comparison or 浏览结果 covers the canvas, whose keys rest then too. */
+function useHistory(store: Store): State['history'] {
+  const history = useStore(store, (s) => s.history)
+  const covered = useStore(store, (s) => s.workspace === 'canvas' && (s.focus.comparing || s.focus.review))
+  return covered ? {} : history
+}
+
 /** Undo and redo of what the project took last, by their keys too but on the canvas, which has keys of its own. */
 function History({ store }: { store: Store }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const { undo, redo } = useStore(store, (s) => s.history)
+  const { undo, redo } = useHistory(store)
   const keyOf = useKeyOf(store)
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
@@ -351,7 +358,7 @@ function History({ store }: { store: Store }) {
 }
 
 function HistoryRows({ store, close }: { store: Store; close(): void }) {
-  const { undo, redo } = useStore(store, (s) => s.history)
+  const { undo, redo } = useHistory(store)
   const pick = (go: () => Promise<unknown>) => () => {
     close()
     void go()
@@ -498,6 +505,7 @@ function AskAgent({ store }: { store: Store }) {
       aria-description={doing && `小派正在做：${doing}`}
       data-tip={open ? '收起小派' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
       onClick={() => store.set(open ? { agentLine: false } : { openAgent: true })}
+      onKeyDown={open ? closesOnEscape(() => store.set({ agentLine: false })) : undefined}
     >
       <img className="agent-companion" src={companion} alt="" draggable={false} />
       <span className="wide-word">问小派</span>
