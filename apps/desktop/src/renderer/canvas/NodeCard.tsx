@@ -249,6 +249,15 @@ function PictureCardView(props: CardProps) {
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
   const choosingModel = useStore(store, (s) => s.choosingModel === id)
+  // A chooser open in the row goes with the row, so it does not come up in 更多参数 as the person zooms out.
+  const rowed = useRef(false)
+  useEffect(() => {
+    if (rowed.current && tier !== 'full') {
+      if (chosen) store.set({ choosingPlace: null })
+      if (choosingModel) store.set({ choosingModel: null })
+    }
+    rowed.current = tier === 'full'
+  }, [tier, chosen, choosingModel, store])
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
   // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
   // menu here.

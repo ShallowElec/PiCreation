@@ -22,6 +22,8 @@ import { awayStop, placeStop, unsupported } from './run'
 export interface RunText {
   word: string
   estimate: string | null
+  /** `estimate` is money, or that nobody knows how much, which a card says wherever it has room (`ControlRow`). */
+  price?: true
   timing?: string
   badge?: string
 }
@@ -37,6 +39,10 @@ export function estimateText(e: Estimated | null, unknownCost = false): string |
   if (e?.costs.length || unknownCost) return costText(e?.costs ?? [], unknownCost)
   return e?.seconds === undefined ? null : aboutSeconds(e.seconds)
 }
+
+/** That what `estimateText` says is a price, not a time or 免费. */
+const priced = (e: Estimated | null, unknownCost = false) =>
+  unknownCost || e?.costs.some((c) => c.amount !== 0) ? { price: true as const } : {}
 
 /** An edit step might be priced even when the local generation is free. Its price isn't a measured time. */
 const timed = (e: Estimated | null) => (e?.timing && !e.unpriced && !e.costs.length ? { timing: e.timing } : {})
@@ -175,7 +181,7 @@ export function useRunGo(
     ? blockedText(label, blocked)
     : inputLabel
       ? { word: inputLabel, estimate: null }
-      : { word: label, estimate, ...timed(estimated), ...(badge && { badge }) }
+      : { word: label, estimate, ...priced(estimated, unknownCost), ...timed(estimated), ...(badge && { badge }) }
   const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
@@ -189,5 +195,5 @@ export function useRunGo(
 export function draftText(cost: ReturnType<typeof useNewCost>, blocked: PlaceBlocker | null, issue?: string | null): RunText {
   if (blocked) return blockedText('生成', blocked)
   if (issue) return { word: inputShortLabel(issue), estimate: null }
-  return { word: '生成', estimate: estimateText(cost, cost?.unpriced), ...timed(cost) }
+  return { word: '生成', estimate: estimateText(cost, cost?.unpriced), ...priced(cost, !!cost?.unpriced), ...timed(cost) }
 }

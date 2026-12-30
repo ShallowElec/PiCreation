@@ -13,12 +13,12 @@ import { saidOf, useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
 import { heldCost, ReadinessChip, useServerRate } from '../RecipeBar'
 import { busy, startsFrom, type CardActions } from './run'
-import { estimateText, estimateTip, inputShortLabel, useRunGo } from './runCheck'
+import { estimateText, estimateTip, inputShortLabel, useRunGo, type RunText } from './runCheck'
 import { DeclinedMenu, TierMenu } from './RunMenus'
 
 /**
- * The one run button of the one picture selected, in its card's control row or, where the card has none, the
- * inspector's foot: the estimate of every model a run makes it with, the recipe's own and `others`; none while a run is
+ * The one run button of the one picture selected, in its card's control row or, where the card has none, the bar
+ * over it: the estimate of every model a run makes it with, the recipe's own and `others`; none while a run is
  * under way. While something keeps the recipe from running the button is greyed and never starts a run: where it runs
  * says so in the estimate's place, and the button goes to fix it (`go`); what it lacks is its 缺 N 项 badge, whose
  * menu gets each and which the button opens, as `needing` does from elsewhere; a backend's refusal says 无法生成.
@@ -235,6 +235,12 @@ export const RESTART_TIP = '引擎中的其他任务也会中断'
 
 /** Whether `run` was called off, and its engine does not answer that. */
 export const isUnanswered = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.unanswered
+
+/** What BusyRun's button shows of `run`, `held` after a restart, for the room it takes. */
+export const busyText = (run: RunState | undefined, held: boolean): RunText => ({
+  word: held ? '继续' : isUnanswered(run) ? RESTART : cancelLabel(run),
+  estimate: (held && heldCost(run)) || null,
+})
 
 /**
  * The controls of `run`, which waits or is under way, in its run button's place, worded, as a bare stop sign could be

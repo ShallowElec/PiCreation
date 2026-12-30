@@ -542,9 +542,23 @@ body,
   color: var(--sr-t1);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+
+  /* On a card too narrow for all it says, the words give way, whole in its tip; how far it is and what it costs do not. */
+  & > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  & > .card2d-cost {
+    flex: none;
+  }
 }
 
 .card2d-state.running::before {
+  flex: none;
   content: '';
   width: 7px;
   height: 7px;
@@ -572,17 +586,7 @@ body,
   color: var(--sr-err);
 }
 
-/* What a run waits for, cut to the picture's width, the whole of it in its tip, and under it what may be pressed instead. */
-.card2d-state.waits {
-  box-sizing: border-box;
-  max-width: calc(100% - 16px);
-}
-
-.card2d-state.waits > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
+/* Under what a run waits for, what may be pressed instead. */
 .card2d-instead {
   position: absolute;
   left: 8px;
@@ -1051,6 +1055,15 @@ body,
   display: contents;
 }
 
+/* What a run costs, where neither the button nor the names leave it room, over the button. */
+.card2d-price {
+  justify-content: flex-end;
+
+  & > .card2d-estimate {
+    flex: 0 1 auto;
+  }
+}
+
 .card2d-row .chip-wrap {
   flex: 0 1 auto;
   display: flex;
@@ -1262,7 +1275,7 @@ body,
 }
 
 /* A blocked run can still open a remedy; a viewer's unavailable button cannot. */
-:is(.node.card2d.selected, .inspector-foot) .card2d-go.blocked {
+:is(.node.card2d.selected, .toolbar2d) .card2d-go.blocked {
   background: var(--sr-s4);
   color: var(--sr-t2);
 
@@ -3832,7 +3845,8 @@ p.start-words {
 
 .toolbar2d-pill {
   display: grid;
-  justify-items: center;
+  grid-template-columns: minmax(0, auto);
+  justify-items: safe center;
   gap: 4px;
 }
 
@@ -3859,9 +3873,13 @@ p.start-words {
 
 /* The run button of several, in a bar of its own under what else can be done to them. */
 .toolbar2d .selection-run {
+  box-sizing: border-box;
+  max-width: 100%;
   height: auto;
   min-height: 36px;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
   padding: 3px;
 
   & .inspector-summary {
@@ -3875,8 +3893,27 @@ p.start-words {
   }
 
   & .run-estimate {
-    flex: none;
-    gap: 12px;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  & .run-status {
+    flex-wrap: wrap;
+    margin-left: 9px;
+  }
+
+  & .bar-status {
+    padding: 0;
+  }
+
+  & .bar-status:has(> .ui-meter) {
+    flex: 1 0 160px;
+  }
+
+  /* What is said beside it already. */
+  & .card2d-estimate {
+    display: none;
   }
 
   & .ui-stat {
@@ -4251,17 +4288,12 @@ p.start-words {
   border-radius: 0 0 var(--sr-r16) var(--sr-r16);
 }
 
-/* No estimate yet and no budget: nothing to say, and beside a card drawn in full no run button either. */
+/* No estimate yet and no budget: nothing to say. */
 .inspector-foot:has(> .inspector-summary:only-child:empty) {
   display: none;
 }
 
-.inspector-foot .card2d-go {
-  flex: 1;
-  height: 36px;
-}
-
-/* What a run takes and costs, and the budget left: in the button's place while the card holds it, else above it. */
+/* What a run takes and costs, and the budget left. */
 .inspector-summary {
   flex: 1 1 100%;
   display: flex;

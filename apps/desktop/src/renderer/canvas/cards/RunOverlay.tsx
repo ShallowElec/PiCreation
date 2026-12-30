@@ -1,5 +1,5 @@
 import { previewUrl, type RunState } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
+import { money, readImage } from '@picreation/kernel/shared/image'
 import { useStore, type Store } from '../../store'
 import { isUnanswered } from '../CardControls'
 import { useRunStep } from '../hooks/useCheck'
@@ -17,24 +17,32 @@ interface BadgeProps {
   starting: string | undefined
 }
 
+/** What `run` costs, as a priced one says wherever it says how far it is. */
+const costOf = (run: RunState | undefined): string | null =>
+  run?.state !== 'queued' && run?.state !== 'running' ? null : run.cost ? `约 ${money(run.cost)}` : run.unpriced ? '价格未知' : null
+
 /**
  * What a run is doing, or where it waits, on the media's corner; nothing while no run is under way or failed. Its
  * place in the queue is words, 第 2 位, as a round badge would read as a count, such as the ×N of a run that makes
  * `count` pictures, which a run under way shows beside what it is doing.
  */
 function RunBadge({ run, step, queue, count, starting }: BadgeProps & { count: number }) {
+  const cost = costOf(run)
+  const price = cost && <span className="card2d-cost">{cost}</span>
   // Held after a restart, it waits for the person, not for its turn: it has no place in the queue.
   if (run?.state === 'queued' && run.paused)
     return (
       <span className="card2d-state" data-tip={PAUSED}>
-        已暂停
+        <span>已暂停</span>
+        {price}
       </span>
     )
   // One a platform queues is under way in the app's queue, so it has no place in it.
   if (waiting(run))
     return (
       <span className="card2d-state" data-tip={starting && `排队中：${starting}`}>
-        {waitText(run)}
+        <span>{waitText(run)}</span>
+        {price}
         {queue && (
           <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
             第 {queue.position} 位
@@ -58,6 +66,7 @@ function RunBadge({ run, step, queue, count, starting }: BadgeProps & { count: n
     return (
       <span className="card2d-state running waits" data-tip={run.waits.why}>
         <span>{run.waits.why}</span>
+        {price}
       </span>
     )
   const left = (step ?? run).etaSeconds
@@ -66,13 +75,14 @@ function RunBadge({ run, step, queue, count, starting }: BadgeProps & { count: n
   const made = madeCount(run, count)
   return (
     <span className="card2d-state running">
-      {phaseOf(run, step)}
+      <span>{phaseOf(run, step)}</span>
       {made !== undefined && (
         <span className="card2d-eta" data-tip={`数量 ${made}`}>
           ×{made}
         </span>
       )}
       <b>{Math.round(run.progress * 100)}%</b>
+      {price}
       {eta !== null && <span className="card2d-eta">约 {eta} 秒</span>}
       {late && <span className="card2d-eta">{LATE}</span>}
     </span>
@@ -97,7 +107,8 @@ function RunDot({ run, step, queue, starting }: BadgeProps) {
         : run.state === 'running' && state !== 'queued'
           ? (run.waits?.why ?? (isUnanswered(run) ? phaseOf(run) : `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`))
           : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
-  return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
+  const tip = [said, costOf(run)].filter(Boolean).join('，')
+  return <span className={`card2d-state dot ${state}`} role="img" aria-label={tip} data-tip={tip} />
 }
 
 /**

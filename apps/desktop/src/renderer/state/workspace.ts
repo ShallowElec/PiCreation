@@ -369,6 +369,11 @@ export interface WorkspaceState extends PersonalWorkspace {
    * 更多参数 beside the canvas is closed, for every selection until it is opened; this device keeps it (`keepInspector`).
    */
   inspectorFolded: boolean
+  /**
+   * The picture 更多参数 shows for while closed, as something asked for a setting its card is too small to hold; null
+   * once the selection changes. This device keeps nothing of it (`paramsOpen`).
+   */
+  inspectorLent: string | null
   /** The panel of a picture's own page is folded: open on every new page, where it holds what the page is for. */
   pageFolded: boolean
   /** What the control row of the one picture selected, `id`, has no room for, which 更多参数 then holds. */
@@ -438,6 +443,7 @@ export function workspaceState(): WorkspaceState {
     renameNode: null,
     tool: 'select',
     inspectorFolded: true,
+    inspectorLent: null,
     pageFolded: false,
     rowLeft: null,
     foldedSections: FOLDED_AT_FIRST,

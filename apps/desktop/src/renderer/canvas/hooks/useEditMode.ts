@@ -47,6 +47,7 @@ import { moveStep } from '../StateRow'
 import { useEditPage } from './useEditPage'
 import type { Picture } from '../layers/NodesLayer'
 import { frameFootprint } from '../lod'
+import { paramsOpen } from '../params'
 import { useView, type View } from '../view'
 import type { DraftState } from './useDraft'
 
@@ -180,7 +181,7 @@ export function useEditMode(m: EditMode) {
     (id: string) => void act.createVariant(store, id).then((created) => created && setSelection(new Set([created]))),
     [store, setSelection],
   )
-  const unfolded = useStore(store, (s) => !s.inspectorFolded)
+  const unfolded = useStore(store, (s) => paramsOpen(s))
   const pageUnfolded = useStore(store, (s) => !s.pageFolded)
   const library = usePanel(store, 'left')
   const viewport = useView(view, (v) => v.viewport)

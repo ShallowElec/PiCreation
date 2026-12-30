@@ -48,6 +48,8 @@ import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
+import { RunOne } from './cardControls/RunOne'
+import { paramsOpen, showParams } from './params'
 import { CardTools, MoreMenu, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
@@ -184,7 +186,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The 3D view of the picture open in it, built ahead while a picture is selected on its own, so opening it has nothing
   // left to render. Reduced motion keeps every picture flat, as turning the 3D view off does: a cut into a scene in depth
   // is the harder to follow. A phone's screen has no room for one.
-  const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
+  const inspectorShown = useStore(store, (s) => paramsOpen(s, solo))
   const library = usePanel(store, 'left')
   const depth = useStore(store, (s) => s.preferences.depthView) && !motionOff() && !narrow
   const ahead = depth && !editing && !draft && !comparing && !review ? solo : null
@@ -715,6 +717,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       view.insets.inspector = false
     }
   }, [view, inspectorOpen])
+  const lentTo = inspected?.kind === 'picture' ? inspected.id : null
+  useEffect(() => {
+    const { inspectorLent } = store.state
+    if (inspectorLent !== null && inspectorLent !== lentTo) store.set({ inspectorLent: null })
+  }, [lentTo, store])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
   const runBar = (ids: string[]) =>
@@ -728,6 +735,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
         <CardTools store={store} id={one} verbs={verbsOf(one)} params={solo && <ParamsButton store={store} tiers={tiers} solo={solo} />} />
+        {solo && <RunOne key={solo} store={store} id={solo} tiers={tiers} actions={cardActions} also={picks[solo]} />}
       </SelectionToolbar>
     ) : chosen.length >= 2 ? (
       <SelectionToolbar
@@ -912,7 +920,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           id="panel inspector"
           label="更多参数"
           at={'ids' in inspected ? inspected.ids.join(' ') : inspected.id}
-          close={() => store.set({ inspectorFolded: true })}
+          close={() => showParams(store, false)}
         >
           <Inspector
             store={store}

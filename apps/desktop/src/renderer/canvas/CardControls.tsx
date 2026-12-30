@@ -9,16 +9,19 @@ import { inputEdges, readImage, type Freshness, type Provenance, type Recipe } f
 import { useEffect, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
+import { mayContinue } from '../chrome/queue'
 import { Minus, Plus, Settings } from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { BLOCKED } from '../ui/labels'
 import { choicesOf, editedShape, ModelChip, PlaceChip, placeWord, ShapeChip, shapeWord, TierChip } from './cardControls/RecipeChips'
-import { RunButton } from './cardControls/RunButtons'
+import { busy } from './cardControls/run'
+import { busyText, RunButton } from './cardControls/RunButtons'
 import { useRunGo, type RunText } from './cardControls/runCheck'
 import { LacksMenu } from './cardControls/RunMenus'
 import type { PicturePlan } from './engineTime'
+import { paramsOpen, showParams } from './params'
 import { othersOf, runLabel } from './RecipeBar'
 
 export { CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
@@ -115,7 +118,8 @@ function runWidth(t: RunText, tight = false, priced = true, brief = false): numb
 
 /**
  * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: first its gaps
- * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then, from BARE on, its
+ * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say, or, being a price,
+ * goes to another row (`ControlRow`); then, from BARE on, its
  * badge is a dot, whose words its tip says, or, for 缺 N 项 of a row of two, goes to the first row; then 比例 or 时长 goes, then the word 不支持 of a 质量 the
  * model has none of, whose colour and tip still say it, then 质量. What went, 更多参数 holds (`LeftOut`), so ⚙ never goes.
  */
@@ -150,9 +154,9 @@ const OFF = 5 + textWidth(BLOCKED.unsupported, 12)
  * while it shows. A page that may not edit reads them there too, so it is never locked.
  */
 export function PanelButton({ store, id, solo, select }: { store: Store; id: string; solo: boolean; select(id: string): void }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const shown = useStore(store, (s) => paramsOpen(s, id))
   const key = useKeyOf(store)
-  const open = solo && !folded
+  const open = solo && shown
   const label = `更多参数 ${key('inspector')}`
   return (
     <button
@@ -162,7 +166,7 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
       data-tip={label}
       onClick={() => {
         if (!solo) select(id)
-        store.set({ inspectorFolded: open })
+        showParams(store, !open)
       }}
     >
       <Settings />
@@ -174,7 +178,8 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
  * The control row: 张数, 模型, 运行于, 质量 (for a model that has several, or not the recipe's), 比例 or, for a video, 时长 (for a model that
  * takes it, `takes`), `settings`, and `run` at the end, which says `runText`. On a card too narrow for all of them in
  * one row, each part measured by what it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives
- * up parts in the order GIVING says.
+ * up parts in the order GIVING says. A price is always in sight: on the run button; else beside the names, where they
+ * leave it room; else on the button again, in the room of 比例 and 质量; else in a row of its own.
  * `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens. `locked`, on a page
  * that may not edit, greys all but `settings`.
  */
@@ -269,7 +274,12 @@ export function ControlRow({
   // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not; and its 缺 N 项, which
   // two rows have more room for.
   const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
-  const shown = runText ?? longest
+  const going = useStore(store, (s) => (node === undefined ? undefined : s.runs.get(node)))
+  const held = useStore(store, (s) => going !== undefined && mayContinue(s, going))
+  const shown = stop && busy(going) ? busyText(going, held) : stop ? longest : (runText ?? longest)
+  // One held after a restart has a stop sign after its 继续.
+  const goWidth = (g: { tight: boolean; priced: boolean; brief: boolean }, t = shown) =>
+    runWidth(t, g.tight, g.priced, g.brief) + (stop && held ? PART.more : 0)
   const first = [PART.shared, placed && PART.shared]
   const tierWidth = tiered && chipWidth(tierWord)
   const offWidth = off ? OFF : 0
@@ -284,11 +294,13 @@ export function ControlRow({
   const [modelWidth, placeWidth] = [title, placeWord(backend, recipe)].map((n) => ICON + chipWidth(n)) as [number, number]
   const names = placed ? [Math.max(modelWidth, placeWidth), placeWidth] : [modelWidth]
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  const whole = apart && shown.badge ? { ...longest, badge: shown.badge } : longest
+  const whole = apart && runText?.badge ? { ...longest, badge: runText.badge } : longest
   const one = fits([...names, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(whole)], w)
   // Of two rows, the first gives where it is too narrow, so ⚙ stands there, which leaves the second room for the price
   // and the settings.
-  const aloft = !one && fits([...first, !!apart && !!shown.badge && 18 + textWidth(shown.badge, 12), gearWidth], w)
+  const aloft = !one && fits([...first, !!apart && !!runText?.badge && 18 + textWidth(runText.badge, 12), gearWidth], w)
+  // The room the names leave in the first row of two, which the time or price a run takes may stand in.
+  const spare = (text: string) => !one && fits([...names, aloft && gearWidth, textWidth(text, 12)], w)
   // Give a measured time priority in a single row. With two rows it can move beside the engine instead.
   const ways = GIVING.map((g, i) => ({
     ...g,
@@ -296,21 +308,28 @@ export function ControlRow({
     apart: !one && !!apart && i >= BARE,
     brief: !apart && i >= BARE,
   }))
+  const holds = (g: (typeof ways)[number]) =>
+    fits(
+      [
+        ...(one ? names : []),
+        PART.count,
+        g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
+        g.shape && shapeWidth,
+        !aloft && gearWidth,
+        goWidth(g, g.apart ? { ...shown, badge: undefined } : shown),
+      ],
+      w,
+      g.tight ? TIGHT : GAP,
+    )
+  const least = ways[ways.length - 1]!
+  const price = shown.price && shown.estimate
   const room =
-    ways.find((g) =>
-      fits(
-        [
-          ...(one ? names : []),
-          PART.count,
-          g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
-          g.shape && shapeWidth,
-          !aloft && gearWidth,
-          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced, g.brief),
-        ],
-        w,
-        g.tight ? TIGHT : GAP,
-      ),
-    ) ?? ways[ways.length - 1]!
+    (price
+      ? (ways.find((g) => g.priced && g.shape && holds(g)) ??
+        (spare(price) ? undefined : ways.map((g) => ({ ...g, priced: true })).find(holds)))
+      : undefined) ??
+    ways.find((g) => !(price && g.priced) && holds(g)) ??
+    least
   const [shapeLeft, tierLeft] = [sized && !room.shape, tiered && !room.tier]
   useEffect(() => {
     if (!solo || node === undefined) return
@@ -325,7 +344,7 @@ export function ControlRow({
         'card2d-row',
         room.tight && 'tight',
         room.brief && !!shown.badge && !stop && 'brief',
-        room.tight && room.priced && shown.estimate && !stop && 'priced',
+        room.tight && room.priced && shown.estimate && 'priced',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -352,8 +371,21 @@ export function ControlRow({
         {stop ?? lock(run)}
       </div>
     )
-  if (one) return row
-  const beside = !room.priced && !stop && shown.timing && shown.estimate
+  const loose = !room.priced && !stop && (price || shown.timing) && shown.estimate
+  const beside = loose && spare(loose)
+  const estimate = loose && (beside || price) && (
+    <span className="card2d-estimate" data-tip={shown.timing} aria-description={shown.timing}>
+      {loose}
+    </span>
+  )
+  const alone = !beside && estimate && <div className="card2d-row card2d-price">{estimate}</div>
+  if (one)
+    return (
+      <>
+        {alone}
+        {row}
+      </>
+    )
   return (
     <>
       <div className="card2d-row">
@@ -363,13 +395,10 @@ export function ControlRow({
             {room.apart && apart?.lacks}
           </>,
         )}
-        {beside && fits([...first, aloft && gearWidth, textWidth(beside, 12)], w) && (
-          <span className="card2d-estimate" data-tip={shown.timing} aria-description={shown.timing}>
-            {beside}
-          </span>
-        )}
+        {beside && estimate}
         {aloft && gear}
       </div>
+      {alone}
       {row}
     </>
   )

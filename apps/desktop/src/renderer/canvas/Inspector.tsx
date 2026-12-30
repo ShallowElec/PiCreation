@@ -1,9 +1,9 @@
 /**
  * 更多参数: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
  * It holds what is set on the picture selected that its card does not show, in sections that fold, and only while the
- * card is drawn too small for controls what the card holds too, with the run button. For several pictures it holds the
+ * card is drawn too small for controls what the card holds too. For several pictures it holds the
  * fields they share. It is closed until ⚙ on the card or I opens it, and then stays open for every selection until
- * closed, as this device keeps it. How far a run is, the card alone says.
+ * closed, as this device keeps it. How far a run is, the card says, or the bar over it.
  */
 import { Children, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -65,7 +65,6 @@ import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Stat } from '../ui/labels'
 import {
-  BusyRun,
   choosePlace,
   FullWords,
   hasPlace,
@@ -73,21 +72,21 @@ import {
   modelNameOf,
   NoPlace,
   PlaceChip,
+  askNeeds,
   placeStop,
   PromptField,
   PromptWith,
   ResultsStrip,
-  RunGo,
   runOrFix,
   RunSummary,
   TierChip,
-  useNeeding,
   Value,
   type CardActions,
   type LeftOut,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
+import { paramsOpen, showParams } from './params'
 import { StateRow } from './StateRow'
 import { useCast } from './hooks/useCast'
 import { useFailure } from './hooks/useCheck'
@@ -140,18 +139,19 @@ interface Props {
 
 export function Inspector(props: Props) {
   const { store, inspected, tiers } = props
-  const folded = useStore(store, (s) => s.inspectorFolded)
   const id = inspected.kind === 'picture' ? inspected.id : null
+  const open = useStore(store, (s) => paramsOpen(s, id))
   const tier = useSyncExternalStore(tiers.subscribe, () => (id === null ? undefined : tiers.of(id)))
-  // What a run or a check asks for opens on the card. One drawn too small for controls has it here.
-  const asked = useStore(
-    store,
-    (s) => id !== null && [s.choosingPlace, s.choosingModel, s.writePrompt, s.needsAsked].includes(id) && tier !== 'full',
-  )
+  // What a run or a check asks for opens on the card. One drawn too small for controls has it here, for as long as it is
+  // the one selected: whether the person keeps the panel open is not the asking's to change. A chooser that was open on
+  // the card as it became too small asks for nothing.
+  const asked = useStore(store, (s) => id !== null && [s.choosingPlace, s.choosingModel, s.writePrompt].includes(id))
+  const heard = useRef<string>(null)
   useEffect(() => {
-    if (folded && asked) store.set({ inspectorFolded: false })
-  }, [folded, asked, store])
-  if (folded && !asked) return null
+    if (asked && heard.current !== id && tier !== 'full') store.set({ inspectorLent: id })
+    heard.current = asked ? id : null
+  }, [asked, id, tier, store])
+  if (!open) return null
   // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection, so each
   // opens at its top, not where the last one was scrolled to.
   return (
@@ -188,7 +188,16 @@ function Panel({
         {icon}
         <span className="inspector-name">更多参数</span>
         {mark && <span className="quiet">{mark}</span>}
-        <button className="card2d-icon" aria-label={close} data-tip={close} onClick={() => store.set({ inspectorFolded: true })}>
+        <button
+          className="card2d-icon"
+          aria-label={close}
+          data-tip={close}
+          onClick={() => {
+            const opener = document.querySelector<HTMLElement>('[aria-pressed="true"][aria-label^="更多参数"]')
+            showParams(store, false)
+            opener?.focus()
+          }}
+        >
           <Close />
         </button>
       </header>
@@ -280,9 +289,6 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
-  // The foot's 缺 N 项 menu, which a run of the description's Enter opens while the recipe lacks something, and the run key
-  // while the foot holds the picture's run button.
-  const needing = useNeeding(store, [id], tier !== 'full')
   const sweeping = useStore(store, (s) => s.sweeping === id)
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
@@ -293,35 +299,24 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const blocked = recipe ? placeStop({ backend, plugins, envs, principal }, recipe) : null
-  // A result that no longer matches says why here as well as on its card's badge. Of one under way, only what the card
-  // has no room for: what it costs, a GPU nearly full and a machine gone, never how far it is.
-  const { cost, unpriced } = (busy && statusOf(run, fresh, null)) || {}
+  // A result that no longer matches says why here as well as on its card's badge. Of one under way, only what its card
+  // has no room for, a GPU nearly full and a machine gone, never how far it is; the bar over a smaller card says it all.
   const status = busy
-    ? cost || unpriced || away || vramLine(run)
-      ? { text: '', bad: false, ...(cost && { cost }), ...(unpriced && { unpriced }) }
+    ? tier === 'full' && (away || vramLine(run))
+      ? { text: '', bad: false }
       : null
     : blocked
       ? { text: blocked.reason, bad: true }
       : run?.state === 'failed' || isStale(fresh)
         ? statusOf(run, fresh, null, failure?.line)
         : null
-  const go = () => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })
+  const go = () => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => askNeeds(store, id) })
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const output = recipe?.output ?? p.results[p.current]?.kind
   const made = p.results[p.current]?.made?.provenance
-  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
-  // foot says what a run takes and lacks either way.
-  const foot =
-    recipe &&
-    mayRun &&
-    (tier === 'full' ? (
-      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
-    ) : busy ? (
-      <BusyRun store={store} id={id} run={run} actions={actions} />
-    ) : (
-      <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />
-    ))
+  // Beside a smaller card, the bar over it says what a run takes, with its run button (RunOne).
+  const foot = recipe && mayRun && tier === 'full' && <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
   return (
     <Panel store={store} icon={output === 'audio' ? <Headphones /> : output === 'video' ? <Film /> : <Picture />} foot={foot}>
       {status && (
@@ -341,7 +336,7 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
         <Section store={store} name="结果">
           <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
           <MadeStats store={store} made={p.results[p.current]?.made} />
-          {mayEdit && !recipe?.creation?.studio && <StudioButton store={store} id={id} />}
+          {mayEdit && tier !== 'full' && !recipe?.creation?.studio && <StudioButton store={store} id={id} />}
         </Section>
       )}
       {recipe && p.current < p.results.length - 1 && (
@@ -662,7 +657,7 @@ export function RecipeSections({
             </Chip>,
           )}
         {!('steps' in studio.spec) && taken.steps && bodies[1]}
-        {!locked && <StudioButton store={store} id={id} />}
+        {!locked && !card && <StudioButton store={store} id={id} />}
       </Section>
     )
   }
@@ -676,14 +671,24 @@ export function RecipeSections({
     </>
   )
   const whole = sent.prompt !== text && <FullWords label="完整提示词" text={sent.prompt} />
+  // A card fed by a text shows the words sent itself.
+  const words = prompted && (!card || (!source && whole))
+  const negative = (
+    <Text
+      className="card2d-field"
+      name="反向提示词"
+      value={recipe.negative}
+      placeholder="例如：文字、水印"
+      onCommit={(negative, was) => set({ negative }, { negative: was })}
+    />
+  )
   const first = (
     <>
-      {(prompted || taken.negative) && (
-        <Section store={store} name="提示词" locked={locked}>
-          {prompted &&
+      {(words || taken.negative) && (
+        <Section store={store} name={words ? '提示词' : '反向提示词'} locked={locked}>
+          {words &&
             (card ? (
-              // A card fed by a text shows the words sent itself.
-              !source && whole
+              whole
             ) : source ? (
               <PromptWith
                 store={store}
@@ -704,20 +709,17 @@ export function RecipeSections({
                 {whole}
               </>
             ))}
-          {taken.negative &&
-            field(
-              '反向提示词',
-              <Text
-                className="card2d-field"
-                value={recipe.negative}
-                placeholder="例如：文字、水印"
-                onCommit={(negative, was) => set({ negative }, { negative: was })}
-              />,
-            )}
+          {taken.negative && (words ? field('反向提示词', negative) : negative)}
           {taken.negative && sent.negative !== recipe.negative && <FullWords label="完整反向提示词" text={sent.negative} />}
         </Section>
       )}
-      <Section store={store} name="模型设置" locked={locked}>
+      {/* A chooser asked for shows even where the person folded this, which stays as they left it. */}
+      <Section
+        store={store}
+        name="模型设置"
+        locked={locked}
+        {...((choosing[0] || modelChosen) && { open: [true, () => undefined] as const })}
+      >
         {outputs.length > 1 &&
           field(
             '类型',

@@ -21,6 +21,7 @@ import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
 import { useActionsCheck } from './hooks/useCheck'
 import type { CardTiers } from './lod'
+import { paramsOpen, showParams } from './params'
 import type { View } from './view'
 
 /** Whether the toolbar around is in sight: what one out of sight says it costs, nobody was shown. */
@@ -56,6 +57,9 @@ export function SelectionToolbar({
       const b = box()
       const pill = ref.current?.firstElementChild
       if (!b || !ref.current || !(pill instanceof HTMLElement)) return
+      const within = room()
+      // The bars in it wrap rather than run out of the window.
+      pill.style.maxWidth = `${within.w}px`
       const cam = view.camera
       const corner = toScreen(cam, b)
       const shown = { ...corner, w: b.w * cam.z, h: b.h * cam.z }
@@ -65,7 +69,7 @@ export function SelectionToolbar({
       const reach = (2 * GAP + 3 * size.h) / cam.z
       const near = { x: b.x + b.w / 2 - size.w / 2 / cam.z, y: b.y - reach, w: size.w / cam.z, h: b.h + 2 * reach }
       const covered = others(near).map((o) => ({ ...toScreen(cam, o), w: o.w * cam.z, h: o.h * cam.z }))
-      const at = toolbarSpot(shown, size, room(), covered, GAP)
+      const at = toolbarSpot(shown, size, within, covered, GAP)
       // Hidden, not unmounted, while the selection is out of sight, so it is back as it comes back in.
       ref.current.style.visibility = at ? '' : 'hidden'
       setSeen(at !== null)
@@ -75,7 +79,11 @@ export function SelectionToolbar({
     // The control row can mount after the last camera frame when a compact card becomes full.
     const offView = view.subscribe(place)
     const offCards = view.tiers.subscribe(place)
+    // A run under way changes how wide its bar is, without the canvas drawing the toolbar again.
+    const sized = new ResizeObserver(place)
+    if (ref.current?.firstElementChild) sized.observe(ref.current.firstElementChild)
     return () => {
+      sized.disconnect()
       offView()
       offCards()
     }
@@ -131,15 +139,11 @@ export function MoreMenu({
 export function ParamsButton({ store, tiers, solo }: { store: Store; tiers: CardTiers; solo: string | null }) {
   const tier = useSyncExternalStore(tiers.subscribe, () => (solo === null ? undefined : tiers.of(solo)))
   const made = useStore(store, (s) => solo !== null && !!readImage(s.doc.nodes[solo])?.recipe)
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const open = useStore(store, (s) => paramsOpen(s, solo))
   const key = useKeyOf(store)
   if (made && tier === 'full') return null
   return (
-    <icon.IconButton
-      label={`更多参数 ${key('inspector')}`}
-      pressed={!folded}
-      onClick={() => store.set({ inspectorFolded: !store.state.inspectorFolded })}
-    >
+    <icon.IconButton label={`更多参数 ${key('inspector')}`} pressed={open} onClick={() => showParams(store, !open)}>
       <icon.Settings />
     </icon.IconButton>
   )

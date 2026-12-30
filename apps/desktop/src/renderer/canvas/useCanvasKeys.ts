@@ -18,6 +18,7 @@ import { toast } from '../toast'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
+import { paramsOpen, showParams } from './params'
 import { copy, transfer } from './clipboard'
 import { pickOf } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
@@ -368,9 +369,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       panTool: () => store.set({ tool: 'pan' }),
       inspector: () => {
-        const { edited, inspectorFolded, pageFolded } = store.state
+        const { edited, pageFolded } = store.state
         if (edited) openPanel(store, 'right', pageFolded)
-        else store.set({ inspectorFolded: !inspectorFolded })
+        else showParams(store, !paramsOpen(store.state))
       },
       // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.
       editPicture: (e) => {

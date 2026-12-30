@@ -19,8 +19,10 @@ import { storyOf } from '../storyboard/fakeStory'
 import { chooseModel, choosePlace, RunAll, runAll } from './CardControls'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
+import { RunOne } from './cardControls/RunOne'
+import { FrameBar } from './FrameNode'
 import { CardTiers } from './lod'
-import { CardTools, ParamsButton } from './SelectionToolbar'
+import { CardTools, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { createIndex } from './spatial'
 import { SweepFields } from './SweepFields'
 import { keyHandlers } from './useCanvasKeys'
@@ -96,8 +98,12 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
 
 const none = () => undefined
 const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }
+/** What stands beside the card of a selection: 更多参数, and over a picture's card too small for its own, its run. */
 const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
-  <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} />
+  <>
+    {inspected.kind === 'picture' && <RunOne store={store} id={inspected.id} tiers={tiers} actions={actions} also={undefined} />}
+    <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} />
+  </>
 )
 /** The run button of several pictures, which the bar over them holds. */
 const runBar = (store: Store, ids: string[]) => <RunAll store={store} ids={ids} actions={actions} />
@@ -429,9 +435,37 @@ it.each([
   const models = page.tagged('button').filter((b) => b.role === 'menuitemradio').length
   const after = page.tagged('aside').length
   expect({ place, beside, models, after }).toEqual({ place: true, beside: panels, models: 1, after: panels })
-  // Opened so, it stays once the choice is made.
+  // Opened so, it stays once the choice is made, though the person keeps it closed.
   await page.settle(() => store.set({ choosingModel: null }))
-  expect(page.tagged('aside')).toHaveLength(panels)
+  expect({ panels: page.tagged('aside').length, folded: store.state.inspectorFolded }).toEqual({ panels, folded: true })
+})
+
+it('a chooser open on a card goes with its controls as the person zooms out, opening no panel', async () => {
+  const { page, store, view } = selectedCard(twoPlaces())
+  await page.settle(() => store.set({ inspectorFolded: true }))
+  await page.settle(() => chooseModel(store, 'n1'))
+  const open = () => page.tagged('button').some((b) => b.role === 'menuitemradio')
+  const before = open()
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z: 0.5 }))
+  await page.settle(() => vi.advanceTimersByTime(120))
+  expect([before, open(), page.tagged('aside').length, store.state.choosingModel]).toEqual([true, false, 0, null])
+})
+
+it.each<['full' | 'compact', boolean]>([
+  ['full', false],
+  ['compact', true],
+])('更多参数 beside a card drawn %s has 创作 and the heading 提示词 only where the card has neither: %j', async (tier, shown) => {
+  const store = storeWith([picture('n1')], [], leveledHere)
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
+  await page.settle()
+  expect({
+    make: page.said().includes('创作工具箱'),
+    // The headings: with the prompt on the card, what must not appear is all the panel has of words.
+    prompt: page.said().includes('提示词'),
+    negative: page.said().includes('反向提示词'),
+  }).toEqual({ make: shown, prompt: shown, negative: !shown })
 })
 
 it.each<[string, 'full' | 'compact', object, boolean]>([
@@ -448,15 +482,15 @@ it.each<[string, 'full' | 'compact', object, boolean]>([
 })
 
 it.each([
-  ['on its card, drawn in full, the foot only saying what a run takes', 1, { runs: 1, onCard: true }],
-  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: false }],
+  ['on its card, drawn in full', 1, { runs: 1, over: false }],
+  ['in the bar over it, once its card steps down to compact', 0.5, { runs: 1, over: true }],
 ])('the one picture selected has one run button: %s', async (_, z, where) => {
   const { page, view } = selectedCard()
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
     runs: page.said().filter((b) => b.startsWith('再生成')).length,
-    onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
+    over: page.tagged('div').some((a) => a.class === 'bar selection-run'),
   }).toEqual(where)
 })
 
@@ -569,7 +603,7 @@ function askingWhere() {
   return { store, page: mount(inspector(store, { kind: 'picture', id: 'n1' })) }
 }
 
-it('the inspector’s run button for a model not yet told where it runs says what fixes it, as the card’s does', async () => {
+it('the run button over a card too small for its own, for a model not yet told where it runs says what fixes it, as the card’s does', async () => {
   const { page } = askingWhere()
   await page.settle()
   const count = (word: string) => page.said().filter((b) => b.includes(word)).length
@@ -1375,22 +1409,78 @@ it.each([
   }).toEqual({ progress: true, runs: [], stop: true })
 })
 
-it.each<[string, object, string[]]>([
-  ['nothing', { etaSeconds: 30, phase: '采样中' }, []],
-  ['only what it costs', { cost: { amount: 0.5, currency: 'CNY' } }, ['约 ¥0.50']],
-  ['only that its GPU is nearly full', { vram: { usedBytes: 23.5 * 2 ** 30, totalBytes: 24 * 2 ** 30 } }, ['显存 23.5']],
-])('the panel says of a run under way %s, as how far it is stands on its card', async (_, run, says) => {
+it('the panel says of a run under way only that its GPU is nearly full, as how far it is and what it costs stand on its card', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('n1')], [], offered)
-  store.set({ runs: new Map([['n1', { node: 'n1', state: 'running', kind: 'generate', progress: 0.42, ...run }]]) })
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  const run = { progress: 0.42, phase: '采样中', etaSeconds: 30, cost: { amount: 0.5, currency: 'CNY' } }
+  const vram = { usedBytes: 23.5 * 2 ** 30, totalBytes: 24 * 2 ** 30 }
+  store.set({ runs: new Map([['n1', { node: 'n1', state: 'running', kind: 'generate', ...run, vram }]]) })
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, 1, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
   await page.settle()
   const text = page.text()
-  expect(['42%', '约 30 秒', '采样中', '约 ¥0.50', '显存 23.5'].filter((word) => text.includes(word))).toEqual(says)
-  expect(page.said()).toContain('停止生成')
+  expect(['42%', '约 30 秒', '采样中', '约 ¥0.50', '显存 23.5'].filter((word) => text.includes(word))).toEqual(['显存 23.5'])
 })
 
-it('a picture whose run was held after a restart has a worded 继续 in the foot, in its run button’s place, that lets it go', async () => {
+it('the bar over a card too small for its controls says how far its run is, what it costs and where else it may go, 更多参数 closed', async () => {
+  const store = storeWith([picture('n1')], [], offered)
+  const run = { node: 'n1', state: 'running', kind: 'generate', cost: { amount: 0.5, currency: 'CNY' } } as const
+  const under = { ...run, progress: 0.42, phase: '采样中', etaSeconds: 30 }
+  const instead = { to: 'fal', cost: { amount: 0.2, currency: 'CNY' }, places: {} }
+  const waits = {
+    ...run,
+    kind: 'steps',
+    progress: 0,
+    step: { id: 's', index: 0, count: 1 },
+    waits: { why: '正在启动引擎', instead },
+  } as const
+  store.set({ inspectorFolded: true, runs: new Map([['n1', under]]) })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const said = () =>
+    ['采样中', '42%', '约 30 秒', '约 ¥0.50', '停止生成', '正在启动引擎', '改用 fal'].filter((word) => page.text().includes(word))
+  const going = said()
+  await page.settle(() => store.set({ runs: new Map([['n1', waits]]) }))
+  expect({ going, waiting: said() }).toEqual({
+    going: ['采样中', '42%', '约 30 秒', '约 ¥0.50', '停止生成'],
+    waiting: ['约 ¥0.50', '停止生成', '正在启动引擎', '改用 fal'],
+  })
+})
+
+it('the bar over what is selected is no wider than the room beside the tools', () => {
+  const view = new View()
+  const page = mount(null)
+  const Element = document.createElement('div').constructor
+  vi.stubGlobal('HTMLElement', Element)
+  Object.defineProperty(Element.prototype, 'firstElementChild', {
+    configurable: true,
+    get(this: { childNodes: unknown[] }) {
+      return this.childNodes[0]
+    },
+  })
+  page.show(
+    <SelectionToolbar
+      view={view}
+      box={() => ({ x: 0, y: 200, w: 300, h: 300 })}
+      others={() => []}
+      room={() => ({ x: 64, y: 56, w: 318, h: 700 })}
+    >
+      <b />
+    </SelectionToolbar>,
+  )
+  Reflect.deleteProperty(Element.prototype, 'firstElementChild')
+  expect(page.styleOf('toolbar2d-pill')?.maxWidth).toBe('318px')
+})
+
+it('重命名 in a group’s bar asks for its name', async () => {
+  const store = storeWith([picture('a')])
+  const page = mount(<FrameBar store={store} id="f" f={{ name: '海边', w: 400, h: 300, collapsed: false }} members={['a']} more={null} />)
+  await page.click('重命名')
+  expect(store.state.renameNode).toBe('f')
+})
+
+it('a picture whose run was held after a restart has a worded 继续 in its run button’s place that lets it go', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
   const store = storeWith([picture('n1')], [], offered)
@@ -1536,7 +1626,9 @@ it.each([
   } as unknown as Contribution
   const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
   if (run) store.set({ runs: new Map([['n1', run]]) })
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, 1, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
   // The steps are checked a moment after the picture last changed.
   await page.settle(() => vi.advanceTimersByTime(200))
   // The card carries both the step name and its state. The state tag is drawn over its picture, before its name.
@@ -2470,12 +2562,7 @@ it('the run button of a picture that lacks 2 of its 4 says what those and a whol
   const failed = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', partial: { made: 2, of: 4 } } as const
   store.set({ rev: 1, runs: new Map([['n1', failed]]) })
   const others = [{ model: 'n', tier: '' }]
-  const page = mount(
-    <Inspector
-      {...{ store, tiers: new CardTiers(), actions, picks: { n1: others }, setPicks: none, sweep: none, deselect: none }}
-      inspected={{ kind: 'picture', id: 'n1' }}
-    />,
-  )
+  const page = mount(<RunOne {...{ store, tiers: new CardTiers(), actions, id: 'n1', also: others }} />)
   await page.settle(() => vi.advanceTimersByTime(400))
   void runWithModels(store, 'n1', others)
   await page.settle()
@@ -2604,8 +2691,8 @@ it('a picture at a 质量 its model has none of shows the setting as 不支持, 
     inspector(storeWith([picture('n1', made({ model: 'half', tier: 'turbo' }))], [], leveled), { kind: 'picture', id: 'n1' }),
   )
   await page.settle()
-  const chip = page.tagged('button').find((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
-  expect([chip?.class, page.said().includes('极速不支持')]).toEqual(['chip warn', true])
+  const said = page.tagged('button').filter((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
+  expect([said.some((b) => b.class === 'chip warn'), page.said().includes('极速不支持')]).toEqual([true, true])
   await page.click('改为高质量')
   expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'high' } } }])
 })

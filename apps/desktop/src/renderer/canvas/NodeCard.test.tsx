@@ -1845,6 +1845,48 @@ it.each([
   })
 })
 
+it.each<[string, JobCheck, string]>([
+  ['¥0.50', { ok: true, seconds: 12, cost: { amount: 0.5, currency: 'CNY' } }, '¥0.50'],
+  ['¥128.00', { ok: true, cost: { amount: 128, currency: 'CNY' } }, '¥128.00'],
+  ['nobody knows how much', { ok: true, seconds: 12 }, '价格未知'],
+])('a card of any width that costs %s says so without a tip', async (_, answer, price) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue(answer)
+  const cloud = {
+    ...backend,
+    models: [{ ...backend.models[0], tiers: ['low', 'high', 'reference'] }],
+    backends: [{ ...backend.backends[0], name: 'Replicate', cloud: true }],
+  }
+  const silent: string[] = []
+  for (let w = 200; w <= 640; w += 20)
+    for (const [word, change] of [
+      ['再生成', {}],
+      ['重新生成', { prompt: '海' }],
+    ] as const) {
+      const node = picture({ size: w, recipe: { ...recipe, tier: 'reference', ...change } })
+      const page = mount(
+        soloCard(storeWith(node, [], undefined, cloud), {
+          rect: { x: 0, y: 0, w, h: w },
+          freshness: word === '再生成' ? 'fresh' : 'stale-recipe',
+        }),
+      )
+      await page.settle(() => vi.advanceTimersByTime(400))
+      const said = page.tagged('span').filter((a) => a.class === 'card2d-estimate').length
+      const row = page.tagged('div').findLast((a) => a.class?.startsWith('card2d-row'))?.class ?? ''
+      // A tight row hides the estimate on its button (canvas2d.css), so there the price stands beside the names or over it.
+      if (!page.text().includes(price) || !(said > 1 || !row.includes('tight') || row.includes('priced'))) silent.push(`${w} ${word}`)
+    }
+  vi.useRealTimers()
+  expect(silent).toEqual([])
+})
+
+it('a run under way says what it costs where its card says how far it is', async () => {
+  const run = { node: 'n1', state: 'running', kind: 'generate', progress: 0.42, cost: { amount: 0.5, currency: 'CNY' } } as const
+  const page = mount(card(storeWith(picture(), [run])))
+  await page.settle()
+  expect(page.text()).toMatch(/42%约 ¥0\.50/)
+})
+
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, boolean, Scope[]]>([
   ['not yet made and hovered', {}, true, ['view', 'edit', 'run']],
   ['not yet made and not hovered', {}, false, ['view', 'edit', 'run']],

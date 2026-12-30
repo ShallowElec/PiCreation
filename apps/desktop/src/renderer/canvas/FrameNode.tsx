@@ -134,7 +134,7 @@ function FrameNodeView({ node, f, box, selected, members, heads, pulse, mayEdit,
 export const FrameNode = memo(FrameNodeView)
 
 /**
- * The bar under a selected frame: fold or unfold it, tidy what is in it, or undo the group, as far as the page's token
+ * The bar under a selected frame: fold or unfold it, tidy what is in it, rename it, or undo the group, as far as the page's token
  * allows. Its run button is under it (`RunAll`).
  */
 export function FrameBar({
@@ -168,6 +168,11 @@ export function FrameBar({
         {mayEdit && members.length > 1 && (
           <icon.IconButton label={`整理画框 ${key('tidy')}`} onClick={() => void act.tidy(store, { frame: id })}>
             <icon.Tidy />
+          </icon.IconButton>
+        )}
+        {mayEdit && (
+          <icon.IconButton label="重命名" onClick={() => store.set({ renameNode: id })}>
+            <icon.Text />
           </icon.IconButton>
         )}
         {mayEdit && (

@@ -46,7 +46,6 @@ export interface CardActions extends NodeActions {
 export function choosePlace(store: Store, id: string): void {
   store.set({
     pageFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingPlace: id,
   })
 }
@@ -55,7 +54,6 @@ export function choosePlace(store: Store, id: string): void {
 export function chooseModel(store: Store, id: string): void {
   store.set({
     pageFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingModel: id,
   })
 }
