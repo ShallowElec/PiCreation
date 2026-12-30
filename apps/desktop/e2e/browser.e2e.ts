@@ -689,6 +689,24 @@ test.describe('on a phone', () => {
     }
   })
 
+  test('on a phone the bar of several pictures keeps 更多参数 on the screen, which opens what they share', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.3], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      await page.keyboard.press('Control+d')
+      await expect(node(page, '雾中灯塔')).toHaveCount(2)
+      await page.keyboard.press('Control+a')
+      await expect(page.locator('.selection-bar')).toContainText('已选 2 张')
+      const params = page.locator('.toolbar2d').getByRole('button', { name: /^更多参数/ })
+      await expect(params).toBeInViewport({ ratio: 1 })
+      await params.tap()
+      await expect(page.getByRole('complementary', { name: '更多参数' })).toBeVisible()
+    } finally {
+      await close()
+    }
+  })
+
   test('on a phone a chip’s menu in the sheet opens inside the screen', async ({ page }) => {
     const { close } = await open(page)
     try {

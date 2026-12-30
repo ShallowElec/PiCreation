@@ -3871,6 +3871,23 @@ p.start-words {
   gap: 2px;
 }
 
+/* In a window too narrow for what can be done to several, its buttons take a second line beside the count. */
+.toolbar2d .selection-bar {
+  box-sizing: border-box;
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+
+  & .bar-status {
+    flex: none;
+  }
+
+  & .bar-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+}
+
 /* The run button of several, in a bar of its own under what else can be done to them. */
 .toolbar2d .selection-run {
   box-sizing: border-box;
