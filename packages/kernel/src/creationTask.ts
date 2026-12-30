@@ -101,21 +101,42 @@ const CONTINUE = /继续|接着|接上|上次|原要求|做到哪|还差|接入|
 const CHECK = /(?:只|仅)(?:需|用|要)?(?:检查|核对|查看|验收|汇报|回答)|\b(?:check only|just check)\b/i
 const FEASIBILITY = /(?:检查|核对|验收|查看).{0,30}(?:能否|能不能|是否|有没有)/i
 
-/** A length for one shot is not the length to check against the entire cut. An explicit total takes precedence. */
+// An action before a conjunction does not own the timestamp in the next instruction.
+const positionAt = /\b(?:review|check|inspect|seek|jump|insert|start|stop|transition)\b(?:\s+(?!(?:and|then|but|or)\b)[\w'-]+)*\s+at\s*$/i
+
+/** Review windows and playhead positions are not durations. An explicit total takes precedence over per-shot timing. */
 function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean): number | undefined {
   let inferred: number | undefined
   for (const match of text.matchAll(/(\d{1,5}(?:\.\d+)?)\s*(秒|分钟|seconds?\b|s\b)/gi)) {
     const seconds = Number(match[1]) * (match[2] === '分钟' ? 60 : 1)
     if (!seconds) continue
     const before = text.slice(0, match.index)
+    const after = text.slice(match.index + match[0].length)
     if (
-      /(?:每(?:个)?镜(?:头)?|each(?: shot)?)\s*(?:时长|持续|为|约)?\s*$/i.test(before) ||
-      /^\s*(?:per shot|each)\b/i.test(text.slice(match.index + match[0].length))
+      /^\s*(?:到|至|[-–—~～]|to)\s*第?\s*\d/i.test(after) ||
+      /\d\s*(?:秒|分钟|seconds?|s)?\s*(?:到|至|[-–—~～]|to)\s*$/i.test(before) ||
+      /^\s*(?:处|附近)/.test(after)
+    )
+      continue
+    if (
+      /(?:每(?:个)?镜(?:头)?|each(?: shot)?)\s*(?:时长|持续)?\s*(?:为|改[为成到]|约)?\s*$/i.test(before) ||
+      /^\s*(?:per shot|each)\b/i.test(after)
     ) {
       if (shots) inferred = shots * seconds
-    } else if (/(?:总时长|全片|总共|共计|合计|总计|总长|total)\s*(?:为|改为|约|[:：])?\s*$/i.test(before)) {
+    } else if (
+      /(?:总时长|全片|总共|共计|合计|总计|总长|total)\s*(?:为|改[为成到]|调整为|设[置定][在为]|约|[:：])?\s*$/i.test(before) ||
+      /(?:总时长|全片|总长)\s*[从由]\s*\d+(?:\.\d+)?\s*(?:秒|分钟)\s*改[为成到]\s*$/.test(before) ||
+      (/导出\s*完整的?\s*$/.test(before) &&
+        /^\s*(?:的?\s*(?:全片|成片|短片|影片|电影)|(?:[、，,][^。；;\n]*)?(?:无声|静音)?(?:mp4|webm)\b)/i.test(after))
+    ) {
       return seconds
-    } else if (wholeFilm && !/(?:第\s*\d+\s*镜(?:头)?|字幕|配乐)[^，,。；;\n]*$/.test(before)) {
+    } else if (
+      wholeFilm &&
+      !/(?:第|从|定位到|跳到)\s*$/.test(before) &&
+      !positionAt.test(before) &&
+      !(/在\s*$/.test(before) && /^\s*(?:时\s*)?(?:加|添加|插入|切换|开始|结束)/.test(after)) &&
+      !/(?:第\s*\d+\s*镜(?:头)?|字幕|配乐)[^，,。；;\n]*$/.test(before)
+    ) {
       inferred ??= seconds
     }
   }
@@ -215,7 +236,7 @@ export function briefOf(
     (!previous ||
       (text &&
         !CONTINUE.test(text) &&
-        !/分镜|字幕|剧本|剪辑|镜头|第\s*\d+\s*镜|每镜|配乐|音乐|画面|算力|导出|总时长|横屏|竖屏|静音|有声/.test(text)))
+        !/分镜|字幕|剧本|剪辑|镜头|第\s*\d+\s*镜|每镜|配乐|音乐|画面|算力|导出|复查|总时长|横屏|竖屏|静音|有声/.test(text)))
   )
     return
   const title = text.match(/《([^》\n]{1,50})》/)?.[0]
