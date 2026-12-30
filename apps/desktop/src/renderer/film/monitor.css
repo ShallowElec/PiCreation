@@ -177,7 +177,7 @@
   height: 7px;
   background: var(--pia-sun);
   border: 1px solid #242424;
-  border-radius: var(--sr-round);
+  border-radius: 0;
 }
 
 .film-monitor-corner.nw {
