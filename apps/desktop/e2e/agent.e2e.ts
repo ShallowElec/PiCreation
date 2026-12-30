@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { answered, answerWith, launch, makePicture, openSample, stillCamera, test, TWO_RUNS, unfoldPlaces } from './app'
+import { answered, answerWith, launch, makePicture, openSample, stillCamera, test, TWO_RUNS, openSidebar } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
@@ -91,7 +91,7 @@ const CANDIDATES: [string, object][] = [
   ['wait_for_run', { runs: ['r1', 'r2', 'r3'] }],
 ]
 
-test('the first running picture stays clear of the dock, even when folded, while its alternatives queue', async () => {
+test('the first running picture stays clear of 小派’s line, even when folded, while its alternatives queue', async () => {
   // As in the queue tests, keep the first run in flight until the person stops it.
   const { app, window, call } = await beside({ PICREATION_MOCK_STEP_MS: '60000' })
   try {
@@ -107,8 +107,9 @@ test('the first running picture stays clear of the dock, even when folded, while
       await stillCamera(window)
       return first.locator('.card2d-stack').evaluate((el) => {
         const card = el.getBoundingClientRect()
-        const dock = document.querySelector('.agent-dock')?.getBoundingClientRect()
-        return !!dock && card.left >= 56 && card.top >= 48 && card.right <= innerWidth && card.bottom < dock.top
+        const line = document.querySelector('.ask-panel')?.getBoundingClientRect()
+        const inside = card.left >= 56 && card.top >= 48 && card.right <= innerWidth && card.bottom <= innerHeight
+        return !!line && inside && (card.top > line.bottom || card.right < line.left)
       })
     }
     const prompt = window.locator('[data-agent-progress="prompt"]')
@@ -325,7 +326,7 @@ test('what the agent made is in sight and clear of its line, and Escape on the c
     await stillCamera(window)
     const made = await window.locator('.node', { hasText: '雾中灯塔' }).locator('.card2d-stack').boundingBox()
     const [shown, size] = [
-      await window.locator('.agent-dock').boundingBox(),
+      await window.locator('.ask-panel').boundingBox(),
       await window.evaluate(() => ({ w: innerWidth, h: innerHeight })),
     ]
     if (!made || !shown) throw new Error('no picture or no line')
@@ -364,8 +365,9 @@ test('an agent at work is named at the top right, whichever line is open, and st
     await expect(line).toBeFocused()
     await line.press('Escape')
     await expect(line).toHaveCount(0)
-    const item = window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: /^小派正在做：/ })
-    await expect(item.locator('.mark.busy')).toBeVisible()
+    const item = window.getByRole('button', { name: '问小派', exact: true })
+    await expect(item).toHaveAttribute('data-tip', /^小派正在做：/)
+    await expect(item.locator('.menu-news')).toBeVisible()
     await window.getByRole('button', { name: '展开小派' }).click()
     await expect(line).toBeFocused()
     await line.press('Escape')
@@ -403,7 +405,7 @@ test('in 全部审核 the agent asks with a plan, and does the line the person l
     await expect(window.locator('.node')).toHaveCount(1)
 
     // The first card may appear before the second call reaches the gate. Wait for that call's own outcome.
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '活动', exact: true }).click()
     const task = window.getByRole('region', { name: '任务详情' })
     await expect(task).toContainText('Agent 说：这次调用未获同意。')

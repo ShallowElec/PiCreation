@@ -335,7 +335,7 @@ export async function openCurrentProject(page: Page): Promise<void> {
  * too, but only where nothing can make a picture.
  */
 export async function openSample(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await openProjects(page)
   await page.getByRole('main', { name: '项目', exact: true }).getByRole('button', { name: '打开示例', exact: true }).click()
 }
 
@@ -527,16 +527,22 @@ export async function stillCamera(window: Page) {
 }
 
 /**
- * Unfolds the ✦ row, by a click or a finger's tap on the star, and waits until its icons stop where they belong. They
- * come out one after another, each waiting its turn where it starts: Playwright takes an icon that waits as settled and
- * presses where it is, and by the time the press lets go the icon has moved on, so the press reaches the icon beside it
- * or none.
+ * Brings the sidebar in, by a click on ☰ or a finger's tap, and waits until it stands: a press on an entry that still
+ * slides may land beside it. On the project page and in a place it stands already.
  */
-export async function unfoldPlaces(page: Page, press: 'click' | 'tap' = 'click') {
-  await page.getByRole('button', { name: '页面' })[press]()
-  await page
-    .locator('.unfold')
-    .evaluate((row) => Promise.all(row.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => undefined))
+export async function openSidebar(page: Page, press: 'click' | 'tap' = 'click') {
+  const sidebar = page.locator('.sidebar')
+  const menu = page.getByRole('button', { name: '菜单', exact: true })
+  await menu.or(page.locator('.sidebar.stands')).first().waitFor()
+  if (!(await sidebar.evaluate((el) => el.classList.contains('shown')))) await menu[press]()
+  await expect(sidebar).toHaveClass(/\bshown\b/)
+  await sidebar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
+}
+
+/** Goes to the page of all projects, by 首页 in the sidebar. */
+export async function openProjects(page: Page) {
+  await openSidebar(page)
+  await page.locator('.sidebar').getByRole('button', { name: '首页', exact: true }).click()
 }
 
 /**

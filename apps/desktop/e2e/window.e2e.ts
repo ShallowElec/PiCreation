@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, node, startAgain, test, unfoldPlaces } from './app'
+import { draftAt, launch, makePicture, newHome, node, startAgain, test, openSidebar } from './app'
 
 test('opens one window titled PiCreation whose enabled star field resizes its canvas', async () => {
   const app = await launch()
@@ -10,7 +10,7 @@ test('opens one window titled PiCreation whose enabled star field resizes its ca
     await expect(window).toHaveTitle('PiCreation')
     expect(app.windows()).toHaveLength(1)
     await expect(window.locator('.canvas')).toBeVisible()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '外观与动画', exact: true }).click()
     await window.getByRole('radio', { name: '星空', exact: true }).click()

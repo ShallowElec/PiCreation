@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { launch, newHome, test, unfoldPlaces } from './app'
+import { launch, newHome, test, openSidebar } from './app'
 
 test('a search finds disabled plugins outside the chosen category and going back keeps the filtered list', async () => {
   const home = newHome()
@@ -21,8 +21,8 @@ test('a search finds disabled plugins outside the chosen category and going back
   const app = await launch(home)
   try {
     const page = await app.firstWindow()
-    await unfoldPlaces(page)
-    await page.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
+    await openSidebar(page)
+    await page.locator('.sidebar').getByRole('button', { name: '插件', exact: true }).click()
     const installed = page.getByRole('tabpanel', { name: '已安装' })
     const nav = installed.getByRole('navigation', { name: '插件分类' })
     const cloud = nav.getByRole('button', { name: '云端平台' })
