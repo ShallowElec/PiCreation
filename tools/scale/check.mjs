@@ -21,13 +21,13 @@ function parts(value) {
   return cut.join('').split('\0').filter(Boolean)
 }
 const KEYWORD = /^(?:0|inherit|initial|unset|revert|revert-layer)$/
-const LENGTH = /\d(?:px|r?em|%|pt|[sld]?v[wh]|vmin|vmax|cq\w+)/
 
-/** Whether `part` is a step of the scale, or a sum on one that brings no length of its own. */
+/** Whether `part` is a step of the scale, alone or times one variable, as what keeps its size on the canvas is. */
 function onScale(part, kind) {
   const names = [...SCALE[kind].steps.map((n) => SCALE[kind].letter + n), ...(kind === 'radius' ? ['round'] : [])]
-  const rest = part.replace(new RegExp(`var\\(--sr-(?:${names.join('|')})\\)`, 'g'), '')
-  return rest !== part && !LENGTH.test(rest)
+  const step = `var\\(--sr-(?:${names.join('|')})\\)`
+  const factor = 'var\\(--[\\w-]+\\)'
+  return new RegExp(`^(?:${step}|calc\\(\\s*(?:${step}\\s*\\*\\s*${factor}|${factor}\\s*\\*\\s*${step})\\s*\\))$`).test(part)
 }
 
 function use(value, kind) {
@@ -43,17 +43,19 @@ function findings(css) {
   const found = []
   // Comments go, their lines stay.
   const text = css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
-  for (const { 1: name, 2: value, index } of text.matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)) {
+  for (const { 1: written, 2: value, index } of text.matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)) {
+    const name = written.toLowerCase()
     const line = text.slice(0, index).split('\n').length
     const all = parts(value.replace('!important', ''))
     const add = (kind, value, use) => found.push({ kind, line, value: value.trim().replace(/\s+/g, ' '), use })
-    const sized = (part) => /^[\d.]+em$/.test(part) || onScale(part, 'font')
-    if (name === 'font-size' && !all.every((part) => KEYWORD.test(part) || sized(part))) add('font', value, use(value, 'font'))
-    if (name === 'font' && !KEYWORD.test(value.trim()) && !parts(value.replace(/\/\s*\S+/, '')).some(sized))
+    if (name === 'font-size' && !all.every((part) => KEYWORD.test(part) || onScale(part, 'font'))) add('font', value, use(value, 'font'))
+    if (name === 'font' && !KEYWORD.test(value.trim()) && !parts(value.replace(/\/\s*\S+/, '')).some((part) => onScale(part, 'font')))
       add('font', value, use(value, 'font'))
-    if (/^border(-\w+)*-radius$/.test(name) && !all.every((part) => KEYWORD.test(part) || onScale(part, 'radius')))
+    if (/^(-webkit-)?border(-\w+)*-radius$/.test(name) && !all.every((part) => KEYWORD.test(part) || onScale(part, 'radius')))
       add('radius', value, use(value, 'radius'))
-    for (const [hex] of value.replace(/url\([^)]*\)/g, '').matchAll(/#[\da-f]{3,8}\b/gi)) add('hex', hex, 'a colour variable')
+    if (/^--sr-(?:[fr]\d|round$)/.test(name)) add(name.startsWith('--sr-f') ? 'font' : 'radius', written, 'it as tokens.css defines it')
+    for (const [hex] of value.replace(/url\([^)]*\)/g, '').matchAll(/#[\da-f]{3,8}\b/gi))
+      add('hex', hex, 'a colour variable of packages/starry/src/tokens.css')
   }
   return found
 }

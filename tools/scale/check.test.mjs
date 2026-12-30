@@ -9,15 +9,28 @@ it.each([
   ['a round written by hand', 'a {\n  border-radius: 50%;\n}', '50%: use var(--sr-round)'],
   ['one corner among good ones', 'a {\n  border-radius: 0 var(--sr-r4) 9px 0;\n}', 'use var(--sr-r10)'],
   ['a single corner', 'a {\n  border-top-left-radius: 14px;\n}', '14px: use var(--sr-r16)'],
-  ['a hex colour, also as a fallback', 'a {\n  color: var(--x, #fff0be)\n}', '#fff0be: use a colour variable'],
+  [
+    'a hex colour, also as a fallback',
+    'a {\n  color: var(--x, #fff0be)\n}',
+    '#fff0be: use a colour variable of packages/starry/src/tokens.css',
+  ],
+  ['a step made smaller', 'a {\n  font-size: calc(var(--sr-f12) * 0.8);\n}', 'use one of var(--sr-f24)'],
+  ['a step with a length taken off', 'a {\n  border-radius: calc(var(--sr-r6) - 2px);\n}', 'use var(--sr-r4)'],
+  ['a size in em', 'a {\n  font-size: 0.8em;\n}', '0.8em: use one of'],
+  ['a size in rem inside font', 'a {\n  font: 0.7rem/1 serif;\n}', '0.7rem/1 serif: use one of'],
+  ['a size in per cent', 'a {\n  font-size: 80%;\n}', '80%: use one of'],
+  ['a property in capitals', 'a {\n  FONT-SIZE: 11px;\n}', '11px: use var(--sr-f12)'],
+  ['a prefixed radius', 'a {\n  -webkit-border-radius: 9px;\n}', '9px: use var(--sr-r10)'],
+  ['a type step redefined', 'a {\n  --sr-f12: 9px;\n}', '--sr-f12: use it as tokens.css defines it'],
+  ['a round redefined', 'a {\n  --sr-round: 9px;\n}', '--sr-round: use it as tokens.css defines it'],
 ])('names %s with its line and what to use', (_, css, says) => {
   expect(check({ 'a.css': css }, {})).toEqual([expect.stringContaining('a.css: 1 '), expect.stringMatching(/^ {2}a\.css:2 /)])
   expect(check({ 'a.css': css }, {})[1]).toContain(says)
 })
 
-it('passes the scale, sums on it, inherited and em sizes, comments and ids', () => {
+it('passes the scale, a step times a variable, inherited sizes, comments, ids and other variables', () => {
   const css = `/* 11px #fff */ #add:hover { font: var(--sr-f12)/18px ui-monospace, monospace; border-radius: 0 0 var(--sr-r6) var(--sr-round) }
-    b { font: inherit; font-size: 0.92em; border-radius: calc(var(--sr-r10) * min(1, var(--inv) * 2)); mask: url(#fade) }
+    b { font: inherit; border-radius: calc(var(--inv) * var(--sr-r10)); --sr-field: 1px; mask: url(#fade) }
     i { font-size: calc(var(--sr-f13) * var(--t)); border-radius: inherit; width: 11px }`
   expect(check({ 'a.css': css }, {})).toEqual([])
 })
