@@ -214,8 +214,8 @@ test('with nothing able to run, the sample’s notice comes once a picture is ru
     await node(window, SAMPLE_PICTURES[0] ?? '')
       .locator('.card2d-media')
       .click()
-    // The board opens zoomed out, where a card has no room for its control row: its run button is in 更多参数.
-    await (await openParams(window)).locator('.inspector-foot button.card2d-run').click()
+    // The board opens zoomed out, where a card has no room for its control row: its run button is in the bar over it.
+    await window.locator('.selection-run button.card2d-run').click()
     const notice = window.locator('.import-notice')
     const way = notice.getByRole('button', { name: '去引擎与平台' })
     await expect(way).toBeVisible()
@@ -814,17 +814,21 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
     await stillCamera(window)
     const card = node(window, SAMPLE_PICTURES[0] ?? '')
     await card.locator('.card2d-media').click()
-    // The board opens zoomed out, where a card has no room for its control row: its run button is in 更多参数.
-    const foot = (await openParams(window)).locator('.inspector-foot')
-    const run = foot.locator('button.card2d-run')
+    // The board opens zoomed out, where a card has no room for its control row: its run button is in the bar over it.
+    const bar = window.locator('.selection-run')
+    const run = bar.locator('button.card2d-run')
     await run.click()
     await window.locator('.need-row').getByRole('button', { name: '换成默认模型' }).click()
-    await expect(foot.locator('.readiness .chip')).toHaveCount(0)
+    await expect(bar.locator('.readiness .chip')).toHaveCount(0)
     await run.click()
     // The button gives way to the stop of the run under way, which the undo of the swap leaves going.
     await expect(run).toHaveText(/停止生成|取消排队/)
     await window.keyboard.press('Control+z')
-    await expect(inspectorOf(window).getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
+    const panel = await openParams(window)
+    await expect(panel.getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
+    // Closed by its ×, the panel hands the keyboard back to the button that opens it.
+    await panel.getByRole('button', { name: /^关闭更多参数/ }).click()
+    await expect(window.locator('.toolbar2d').getByRole('button', { name: /^更多参数/ })).toBeFocused()
   } finally {
     await app.close()
   }
@@ -921,7 +925,7 @@ test('fitting a compact picture keeps the toolbar clear of the prompt when it op
     const prompt = street.getByPlaceholder('描述你想要的画面，回车生成')
     await expect(prompt).toBeVisible()
     await stillCamera(window)
-    await expect(window.locator('.toolbar2d .bar')).toBeInViewport({ ratio: 1 })
+    await expect(window.locator('.toolbar2d-pill')).toBeInViewport({ ratio: 1 })
     await prompt.click()
     await expect(prompt).toBeFocused()
   } finally {

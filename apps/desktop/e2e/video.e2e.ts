@@ -219,7 +219,7 @@ test('asks before a new video that would take the project past its budget with a
     await card.getByRole('button', { name: '仍要生成' }).click()
     // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
     await expect(status).toContainText('排队中')
-    await expect((await openParams(window)).locator('.run-status')).toContainText('约 ¥1.00')
+    await expect(status).toContainText('约 ¥1.00')
   } finally {
     await app.close()
   }
