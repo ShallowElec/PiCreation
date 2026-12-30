@@ -75,6 +75,7 @@ import { Production, type StudioSection } from './Production'
 import { useFilm, type FilmEditor } from './project'
 import { nextLane, placeSource, type Destination, type Marks } from './source'
 import { SourceMonitor } from './SourceMonitor'
+import { TakeDesk } from './TakeDesk'
 import { Timeline } from './Timeline'
 import { useCutFollow } from './useCutFollow'
 import { usePlayhead } from './usePlayhead'
@@ -255,6 +256,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const canGroup = selectedIds.length > 1 && (groups.size > 1 || !grouped)
   const chosen = pictures.find((c) => c.id === selected)
   const chosenOverlay = cut.overlays?.find((c) => c.id === selected)
+  const [proofCut, setProofCut] = useState<string>()
+  const proofIndex = proofCut === cut.id ? played.clips.findIndex((c) => c.id === selected) : -1
+  const agentSeeking = useStore(store, (s) => !!s.agentSeek)
+  if (proofCut && (proofIndex < 0 || exporting || review || agentSeeking)) setProofCut(undefined)
   const current = useMemo(() => (selected ? selectedTimelineItem(cut, selected) : undefined), [cut, selected])
   const replacement = source?.kind === 'audio' ? (current?.kind === 'sound' ? current.item.id : undefined) : chosen?.id
   // Main-track tools follow the playhead. A selected layer, sound or title is edited in its own lane instead.
@@ -515,6 +520,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const available = !!edited?.piece && items.some((item) => item.id === edited.piece)
   useLayoutEffect(() => {
     if (!available || !edited || store.state.agentVisit) return
+    setProofCut(undefined)
     jump(edited.piece)
     show('inspector')
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seek only once per edit, as soon as the item exists in the open cut
@@ -721,6 +727,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
 
   useEffect(() => {
+    if (proofCut) return
     const handler = (e: KeyboardEvent) => {
       if (
         store.state.exportDialog ||
@@ -822,6 +829,30 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       show('versions')
     },
   }
+  const compareTake = (id: string) => {
+    select(id)
+    head.locate(id)
+    setProofCut(cut.id)
+  }
+  if (proofIndex >= 0) {
+    return (
+      <TakeDesk
+        key={selected}
+        store={store}
+        editor={editor}
+        episode={episode}
+        cut={cut}
+        played={played}
+        index={proofIndex}
+        readOnly={readOnly}
+        onSelect={compareTake}
+        onEdit={edit}
+        onChange={update}
+        onClose={() => setProofCut(undefined)}
+      />
+    )
+  }
+  const take = (chosen && !chosenOverlay && !chosen.excluded ? chosen : range?.clip) ?? played.clips[0]
   return (
     <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
       <div className="film-commandbar">
@@ -899,6 +930,21 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <option value="keep">保持时长</option>
             <option value="ripple">波纹替换</option>
           </select>
+        )}
+        {take && (
+          <button
+            type="button"
+            className="film-tool"
+            onClick={() => {
+              if (review) store.set({ agentVisit: null })
+              setRegion(undefined)
+              setAudition(undefined)
+              compareTake(take.id)
+            }}
+          >
+            <icon.Compare />
+            比稿试剪
+          </button>
         )}
         <span className="film-spacer" />
         <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>

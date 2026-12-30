@@ -431,6 +431,36 @@ function editing(edited: Film) {
   return { store, shown, cut, playhead }
 }
 
+it.each(['镜头保护', '画面轨锁定', '仅查看'] as const)('keeps the take and duration fixed under %s in 比稿试剪', async (restriction) => {
+  const project = film()
+  const initial = project.episodes[0]!.cuts[0]!
+  if (restriction === '镜头保护') initial.clips[0]!.protected = true
+  if (restriction === '画面轨锁定') initial.locked = ['picture']
+  const alternate = { ...picture, asset: asset('c', 'png'), name: '夜景' }
+  project.materials = [{ id: 'night', source: alternate, tags: [], collection: '', origin: '导入', created: 1 }]
+  const { store, shown, cut } = editing(project)
+  await shown.click('比稿试剪')
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  if (restriction === '仅查看') await shown.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
+  for (const name of ['缩短一秒', '延长一秒', '选用此稿']) {
+    expect(shown.tagged('button').find((item) => item['aria-label'] === name)).toMatchObject({ disabled: '' })
+  }
+  await shown.click('返回剪辑')
+  expect(cut().clips[0]).toMatchObject({ frames: 48, source: picture })
+  expect(api.execute).not.toHaveBeenCalled()
+})
+
+it('returns to the same clip without applying a hidden timeline shortcut while comparing takes', async () => {
+  const { shown, store, cut } = editing(film())
+  await shown.click('渡轮，48 帧')
+  await shown.click('比稿试剪')
+  await shown.settle(() => press('Delete'))
+  await shown.settle(() => press('Escape'))
+  expect(shown.said()).toContain('比稿试剪')
+  expect(store.state.focusClip).toBe('ferry')
+  expect(cut().clips.map((clip) => clip.id)).toEqual(['shot', 'ferry'])
+})
+
 it('opens the existing draft and sends the displayed frame, box, selection and exclusive out point only on Enter', async () => {
   const store = page(job({ state: 'done' }))
   const edited = film()

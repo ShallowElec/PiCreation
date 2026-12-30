@@ -1,0 +1,303 @@
+.take-stage {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  background: #070707;
+  color: var(--ui-ink);
+}
+.proof-cinema {
+  container-type: size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / 1fr auto 1fr;
+  gap: 4px;
+}
+.proof-screen {
+  grid-column: 2;
+  width: min(73cqw, max(450px, 220cqh));
+  display: grid;
+  grid-template: minmax(0, 1fr) clamp(42px, 5.7dvh, 58px) / minmax(0, 1fr);
+  background: #0c0c0c;
+}
+.proof-wing {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 1vw;
+  padding: 0 8px clamp(14px, 2.2dvh, 28px);
+  min-width: 0;
+  text-align: left;
+  position: relative;
+  isolation: isolate;
+  background: var(--ui-inset);
+  & img,
+  &::before {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    width: 100%;
+    pointer-events: none;
+  }
+  & img {
+    z-index: -2;
+    object-fit: cover;
+  }
+  &::before {
+    content: '';
+    z-index: -1;
+    background: linear-gradient(#07070766 40%, #070707e8);
+  }
+  &:last-child {
+    text-align: right;
+  }
+  &:hover {
+    filter: brightness(1.3);
+  }
+  & svg {
+    flex: none;
+    margin-bottom: 10px;
+  }
+}
+.film-workspace .proof-wing:focus-visible {
+  outline-offset: -3px;
+}
+:is(.proof-wing span, .proof-wing b, .proof-name b, .proof-sound, .proof-note) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:is(.proof-wing, .proof-name) b {
+  font-size: clamp(14px, 1.15vw, 18px);
+  font-weight: 550;
+  letter-spacing: 0.03em;
+}
+:is(.proof-wing small, .proof-name small, .proof-cue, .proof-cue small) {
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--ui-dim);
+}
+.proof-images {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+}
+.proof-layer {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 1;
+  overflow: hidden;
+  text-align: center;
+  overflow-wrap: anywhere;
+  background: #070707;
+  & :is(img, video) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: right;
+  }
+  & + & :is(img, video) {
+    object-position: left;
+  }
+  &[aria-busy='true'] :is(img, video) {
+    visibility: hidden;
+  }
+}
+.proof-screen:has([role='alert']) :is(.proof-images input, .proof-seam, .proof-modes) {
+  display: none;
+}
+.proof-images[data-wipe='true']:not(:has([role='alert'])) {
+  & .proof-layer + .proof-layer {
+    position: absolute;
+    inset: 0;
+    clip-path: inset(0 0 0 var(--proof-split));
+  }
+  & :is(img, video) {
+    object-fit: var(--proof-fit);
+    object-position: var(--proof-anchor);
+    transform-origin: var(--proof-anchor);
+    transform: scale(var(--proof-zoom));
+  }
+}
+.proof-images input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 1px;
+    height: 100%;
+  }
+  &:focus-visible + .proof-seam svg {
+    outline: 3px solid var(--pia-sun);
+    outline-offset: 3px;
+  }
+  &:is(:hover, :active, :focus-visible) + .proof-seam svg {
+    background: white;
+    color: #171717;
+  }
+}
+.proof-seam {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--proof-split) - 1px);
+  width: 2px;
+  display: grid;
+  place-content: center;
+  background: white;
+  pointer-events: none;
+  & svg {
+    padding: 6px;
+    border: 1px solid white;
+    border-radius: 50%;
+    background: #171717cf;
+    box-shadow: 0 2px 12px #0006;
+  }
+}
+:where(.proof-readout, .proof-name, .proof-modes, .proof-cue, .proof-modes button, .proof-cue button) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.proof-readout {
+  padding-inline: clamp(12px, 1.5vw, 25px);
+}
+.proof-name {
+  flex: 1;
+  min-width: 0;
+  &:not(:first-child) {
+    justify-content: end;
+  }
+  & small {
+    border-right: 1px solid #fff4;
+    padding-right: 9px;
+    line-height: 1.1;
+  }
+}
+:is(.proof-modes, .proof-cue) button {
+  height: clamp(32px, 4dvh, 38px);
+  padding-inline: clamp(7px, 1vw, 12px);
+  border-radius: 6px;
+  color: var(--ui-dim);
+  font-size: 13px;
+  &[aria-pressed='true'] {
+    color: var(--ui-ink);
+    background: linear-gradient(var(--pia-sun) 0 0) center bottom / 22px 2px no-repeat var(--pia-paper);
+  }
+  &:hover {
+    background-color: #393939;
+    color: var(--ui-ink);
+  }
+}
+.proof-cue {
+  min-height: clamp(42px, 5.5dvh, 58px);
+  box-sizing: border-box;
+  padding: 4px clamp(12px, 2vw, 36px);
+  gap: clamp(8px, 1.2vw, 18px);
+  background: var(--ui-pane);
+  border-block: 1px solid var(--ui-hair);
+  & button {
+    flex: none;
+    border: 1px solid #ffffff29;
+    color: var(--ui-ink);
+  }
+  & button svg {
+    transform: rotate(90deg);
+  }
+}
+.proof-text {
+  color: var(--ui-ink);
+  font:
+    500 clamp(15px, 1.25vw, 21px) / 1.45 'Songti SC',
+    'Noto Serif CJK SC',
+    serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 2.9em;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.proof-sound {
+  border-left: 1px solid #fff3;
+  padding-left: 1.4vw;
+  & svg {
+    vertical-align: middle;
+    margin-right: 6px;
+  }
+}
+.proof-note {
+  margin-left: auto;
+}
+@media (700px < width <= 940px) {
+  .proof-wing svg {
+    display: none;
+  }
+}
+@media (width <= 700px) {
+  .take-stage {
+    grid-template-rows: auto auto;
+  }
+  .proof-cinema {
+    container-type: normal;
+    grid-template: auto auto / repeat(2, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .proof-screen {
+    width: auto;
+    grid-area: 1 / 1 / 2 / -1;
+    grid-template-rows: clamp(214px, 66vw, 360px) auto;
+  }
+  .proof-readout {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-bottom: 4px;
+  }
+  .proof-name {
+    min-height: 32px;
+  }
+  .proof-modes {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  :is(.proof-modes, .proof-cue) button {
+    height: 42px;
+  }
+  .proof-wing {
+    height: clamp(62px, 17vw, 86px);
+    align-items: center;
+    justify-content: start;
+    padding: 0 12px;
+    &:last-child {
+      justify-content: end;
+    }
+    & svg {
+      margin: 0;
+    }
+  }
+  .proof-cue {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 3px 7px;
+    & button {
+      grid-area: 2 / 3 / 4 / 4;
+    }
+  }
+  .proof-text {
+    grid-column: 2 / -1;
+  }
+  :is(.proof-sound, .proof-note) {
+    grid-column: 1 / 3;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+}
