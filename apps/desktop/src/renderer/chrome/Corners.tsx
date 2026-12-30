@@ -61,6 +61,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
   const [carded, setCarded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
+  const cornerOpen = carded || panel !== null
+  useEffect(() => store.set({ cornerOpen }), [store, cornerOpen])
   const [imported, setImported] = useState(act.importedReport)
   const closeImported = useCallback(() => setImported(null), [])
   const quiet = useStore(store, quietSample)

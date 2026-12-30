@@ -96,6 +96,25 @@ it('a part of the canvas that failed to draw opens the log at the page’s lines
 })
 
 it.each([
+  [
+    'a question’s card',
+    (store: Store) =>
+      store.set({
+        asks: [{ id: 'q', at: 0, title: '继续？', accept: '好', origin: { kind: 'app' }, expiresAt: 9e15 } as unknown as PendingAsk],
+      }),
+  ],
+  ['a panel of the rail', (_: Store, page: ReturnType<typeof mount>) => page.click('更多')],
+])('tells the page that %s is open', async (_, open) => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => (store = s))
+  const before = store!.state.cornerOpen
+  await page.settle()
+  await open(store!, page)
+  await page.settle()
+  expect([before, store!.state.cornerOpen]).toEqual([false, true])
+})
+
+it.each([
   ['on the canvas', 'canvas', true],
   ['not while the page of a picture is open', 'edit', false],
 ] as const)('the rail offers ＋ to add a node %s', (_, at, offered) => {

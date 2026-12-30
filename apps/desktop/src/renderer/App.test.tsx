@@ -99,7 +99,7 @@ it('opens the built-in prompt from the film header and keeps one unsent draft ac
   await page.click('画布')
   expect(page.valueOf('让 Agent 做')).toBe('剪一版 30 秒的预告片')
   await page.click('剪辑')
-  await page.click('收起小派')
+  await page.click('问小派')
   expect(store.state.agentLine).toBe(false)
   await page.click('问小派')
   expect(page.valueOf('让 Agent 做')).toBe('剪一版 30 秒的预告片')

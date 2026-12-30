@@ -66,10 +66,16 @@ it('keeps what is not sent yet when it is closed, and stays open from one page t
   await page.type('让 Agent 做', '把雨声改小')
   await page.settle(() => store.set({ workspace: 'canvas' }))
   const turned = page.valueOf('让 Agent 做')
-  await page.click('收起小派')
+  await page.settle(() => store.set({ agentLine: false }))
   const closed = hasLine()
   await page.settle(() => store.set({ openAgent: true }))
   expect([turned, closed, page.valueOf('让 Agent 做')]).toEqual(['把雨声改小', false, '把雨声改小'])
+})
+
+it('has the caret after the words left unsent as it opens again', async () => {
+  const { store, page } = panel({ agentDraft: '把雨声改小' })
+  await page.settle(() => store.set({ openAgent: true }))
+  expect([page.focused(), page.caret()]).toEqual(['让 Agent 做', '把雨声改小'.length])
 })
 
 it.each([

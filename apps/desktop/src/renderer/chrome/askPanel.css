@@ -1,9 +1,10 @@
 /* 小派's line under its button in the header (AskPanel.tsx): over the page and its panels, which stay where they are. */
 .ask-panel {
   --agent-selected: var(--pia-selection);
+  --ask-top: 54px;
   --agent-width: min(440px, calc(100vw - 28px));
   position: fixed;
-  top: 54px;
+  top: var(--ask-top);
   /* Under its button's end, but 14 px clear of the window's edges. */
   right: max(14px, min(var(--under), 100vw - 14px - var(--agent-width)));
   z-index: 13;
@@ -31,9 +32,33 @@
   pointer-events: auto;
 }
 
-/* 剪辑 has its tools along the page's top, which what shows with the line closed keeps clear of. */
-body:has(.film-commandbar) .ask-panel:not(:has(> .agent-line:not(.folded))) {
-  top: 100px;
+/* With the line closed, what shows stays there as long as 小派 works, so it keeps clear of a page's tools along its top. */
+body:has(.film-commandbar) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
+  --ask-top: 100px;
+}
+
+body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
+  --ask-top: 108px;
+}
+
+@media (width >= 900px) {
+  /* And of the panel at the page's right, open or folded. */
+  body:has(.side-panel, .side-bar, .inspector, .inspector-tab) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
+    right: 370px;
+  }
+
+  /* A question or a result is never covered: all of this stands beside its sheet. */
+  body:has(.page-sheet) .ask-panel {
+    right: 434px;
+  }
+}
+
+@media (width < 900px) {
+  /* There the sheet has the window's lower 55%, and all of this what is above it. */
+  body:has(.page-sheet) .ask-panel {
+    max-height: calc(45dvh - var(--ask-top) - 14px);
+    overflow-y: auto;
+  }
 }
 
 .ask-panel .agent-line {
@@ -57,6 +82,19 @@ body:has(.film-commandbar) .ask-panel:not(:has(> .agent-line:not(.folded))) {
   max-height: min(30vh, 8lh);
   padding-block: 6px;
   resize: none;
+}
+
+/* Stop and send, at the right end whatever stands before them. */
+.agent-ends {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.agent-ends > .btn svg {
+  width: 14px;
+  height: 14px;
 }
 
 .ask-panel .agent-status {
