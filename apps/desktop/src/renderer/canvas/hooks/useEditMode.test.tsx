@@ -201,10 +201,16 @@ function canvas(
     store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [id]: other } } } as never)
     page.show(<Probe />)
   }
+  /** The picture is on the canvas no more. */
+  const drop = () => {
+    items = new Map()
+    page.show(<Probe />)
+  }
   return {
     store,
     view,
     modes,
+    drop,
     held,
     add,
     reshape,
@@ -264,6 +270,14 @@ it.each([
   act(() => void modes().openPicture({ node: 'p', from: 'board' }))
   await act(async () => modes().exitEdit(how))
   expect(store.state.workspace).toBe(workspace)
+})
+
+it('a picture removed by someone else while the person is in a place leaves them there', () => {
+  const { store, modes, drop, editing } = canvas()
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }))
+  act(() => store.set({ place: { place: 'settings' } }))
+  act(() => drop())
+  expect([store.state.place.place, editing()]).toEqual(['settings', null])
 })
 
 it('a picture’s page opened from the storyboard goes back there though something on it cannot be saved, which stays with the writer', async () => {

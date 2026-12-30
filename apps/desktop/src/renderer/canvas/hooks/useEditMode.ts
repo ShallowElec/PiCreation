@@ -320,7 +320,8 @@ export function useEditMode(m: EditMode) {
       return
     }
     if (!item) {
-      exitEdit()
+      // Someone else can remove it while the person is in a place, where they stay.
+      exitEdit({ stay: store.state.place.place !== 'canvas' })
       return
     }
     if (editing.focused) {
