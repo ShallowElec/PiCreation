@@ -100,6 +100,9 @@ const CONTINUE = /继续|接着|接上|上次|原要求|做到哪|还差|接入|
 const CHECK = /(?:只|仅)(?:需|用|要)?(?:检查|核对|查看|验收|汇报|回答)|\b(?:check only|just check)\b/i
 const FEASIBILITY = /(?:检查|核对|验收|查看).{0,30}(?:能否|能不能|是否|有没有)/i
 
+// An action before a conjunction does not own the timestamp in the next instruction.
+const positionAt = /\b(?:review|check|inspect|seek|jump|insert|start|stop|transition)\b(?:\s+(?!(?:and|then|but|or)\b)[\w'-]+)*\s+at\s*$/i
+
 /** Review windows and playhead positions are not durations. An explicit total takes precedence over per-shot timing. */
 function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean): number | undefined {
   let inferred: number | undefined
@@ -128,8 +131,8 @@ function filmSeconds(text: string, shots: number | undefined, wholeFilm: boolean
       return seconds
     } else if (
       wholeFilm &&
-      !/(?:第|从|定位到|跳到|复查|检查)\s*$/.test(before) &&
-      !/\b(?:review|check|inspect|seek|jump|insert|start|stop|transition)\b[^,.;\n]*\bat\s*$/i.test(before) &&
+      !/(?:第|从|定位到|跳到)\s*$/.test(before) &&
+      !positionAt.test(before) &&
       !(/在\s*$/.test(before) && /^\s*(?:时\s*)?(?:加|添加|插入|切换|开始|结束)/.test(after)) &&
       !/(?:第\s*\d+\s*镜(?:头)?|字幕|配乐)[^，,。；;\n]*$/.test(before)
     ) {

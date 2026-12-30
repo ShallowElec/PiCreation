@@ -56,6 +56,8 @@ it.each([
   ['做一个 8 镜短片，每镜 3 秒，另导出完整的 4 秒片段。', 24],
   ['做一个短片，控制在 30 秒。', 30],
   ['做一个 30 秒时尚广告短片，导出 MP4。', 30],
+  ['只检查 30 秒短片能否导出 MP4。', 30],
+  ['复查 20 秒影片的结尾。', 20],
   ['做一个短片，每镜 3 秒。', undefined],
 ])('checks the length of the entire film for %s', async (text, seconds) => {
   const { session } = await filmTools()
@@ -81,6 +83,9 @@ it.each([
   ['继续，总时长设置在 42 秒，导出 MP4。', 42],
   ['总时长设定在 30 秒', 30],
   ['Continue, keep the film at 42 seconds and export MP4.', 42],
+  ['Continue, insert a closing shot and keep the film at 42 seconds.', 42],
+  ['Continue, review the title then set the duration at 24 seconds.', 24],
+  ['Continue, insert a closing shot at 5 seconds.', 36],
   ['Continue, review the transition at 5 seconds and export MP4.', 36],
 ])('updates the film length only for a duration request: %s', async (text, seconds) => {
   const { session } = await filmTools()
