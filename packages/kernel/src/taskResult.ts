@@ -1,5 +1,6 @@
 import type { TurnSummary } from '@picreation/agent'
 import type { Receipt } from './shared/agent'
+import type { FilmGoal } from './shared/creation'
 import { exportIntentKey, exportIntentWarnings, exportWarningRange } from './shared/exportIntent'
 import { visualRisk, type ExportWarning, type FilmExport } from './shared/film'
 import type { FilmIssue } from './shared/filmExport'
@@ -19,7 +20,13 @@ export interface Inspection {
   /** A failed check, not a creative choice. */
   issue?: string
   /** A local event review of this cut, not a finding about another version or a historical file. */
-  program?: { episodeId: string; cutId: string; whole: boolean; stamp: string }
+  program?: {
+    episodeId: string
+    cutId: string
+    whole: boolean
+    stamp: string
+    points?: NonNullable<FilmGoal['review']>['findings'][number]['points']
+  }
   /** The first blocker from a whole-timeline preflight, never a review of an export. */
   blockedCut?: { episode: string; cut: string; error: FilmIssue }
   name?: string

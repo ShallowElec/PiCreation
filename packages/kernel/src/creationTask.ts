@@ -495,7 +495,7 @@ export class CreationTask {
     if (!issue && !prior) return
     // A continuation starts with an empty tool log, not an empty list of outstanding checks.
     const findings = prior && !whole ? prior.filter((item) => item.scope !== scope) : []
-    if (issue) findings.push({ scope, reason: issue })
+    if (issue) findings.push({ scope, reason: issue, ...(program.points && { points: program.points }) })
     else if (findings.length === prior?.length) return
     if (findings.length) goal.review = { episodeId, cutId, stamp, findings }
     else delete goal.review

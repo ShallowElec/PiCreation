@@ -6,6 +6,13 @@ import type { FilmIssue } from './filmExport'
 const compute = z.enum(['local', 'remote', 'owned', 'cloud'])
 export type ComputeTarget = z.infer<typeof compute>
 
+const reviewPoint = z.object({ frame: z.int().nonnegative(), reason: z.string() })
+const reviewFinding = z.object({
+  scope: z.string(),
+  reason: z.string(),
+  points: z.array(reviewPoint.extend({ caption: z.string().optional() })).optional(),
+})
+
 const filmGoal = z.object({
   episode: z.string().optional(),
   cut: z.string().optional(),
@@ -29,7 +36,7 @@ const filmGoal = z.object({
       episodeId: z.string(),
       cutId: z.string(),
       stamp: z.string(),
-      findings: z.array(z.object({ scope: z.string(), reason: z.string() })).nonempty(),
+      findings: z.array(reviewFinding).nonempty(),
     })
     .optional(),
 })
@@ -45,7 +52,12 @@ export const briefSchema = z.object({
 })
 export type CreationBrief = z.infer<typeof briefSchema>
 
-const delivery = z.object({ episodeId: z.string(), exportId: z.string(), asset: z.string() })
+const delivery = z.object({
+  episodeId: z.string(),
+  exportId: z.string(),
+  asset: z.string(),
+  reviewPoints: z.array(reviewPoint).optional(),
+})
 
 export interface FilmAssessment {
   shots: number

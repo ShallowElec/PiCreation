@@ -7,6 +7,7 @@ import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import type { Added } from '../actions/added'
 import type { Draft, RunsWith } from '../actions/image'
 import type { Arriving } from '../actions/incoming'
+import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
@@ -311,7 +312,7 @@ export interface WorkspaceState extends PersonalWorkspace {
   /** The film plays in 剪辑. */
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
-  exportDialog: { record?: FilmExport } | null
+  exportDialog: { record?: FilmExport; reviewPoints?: Delivery['reviewPoints'] } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
   storyAt: { x: number; y: number } | null
   /** The board was opened to begin with, which starts it with an empty shot to write, cleared once applied. */

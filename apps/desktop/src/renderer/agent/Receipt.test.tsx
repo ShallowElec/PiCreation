@@ -874,7 +874,17 @@ const accepted: Omit<CreationProgress, 'spent'> = {
   ],
 }
 
-function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' = 'accepted') {
+function flagged(first: number, second: number): CreationSnapshot {
+  const step = accepted.steps[0]!
+  const reviewPoints = [
+    { frame: first, reason: '文字可能超出安全区。' },
+    { frame: second, reason: '字幕可能遮挡主体。' },
+  ]
+  const delivery = { ...step.delivery!, reviewPoints }
+  return { ...accepted, state: 'partial', action: '成片待复核', steps: [{ ...step, done: false, delivery }] }
+}
+
+function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' = 'accepted', range?: FilmExport['range']) {
   const name = '归航'
   const still = { name, kind: 'image' as const, asset: `${'c'.repeat(64)}.png` }
   const output = (id: string, cutId: string, created: number, digit: string): FilmExport => ({
@@ -882,6 +892,7 @@ function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' = 
     cutId,
     created,
     name,
+    ...(range && { range }),
     frames: 48,
     fps: 24,
     audio: false,
@@ -937,10 +948,53 @@ it('opens the exact export for review without counting a flagged caption as acce
   await view.click(label)
   expect(view.tagged('video').map((video) => video.src)).toEqual([`assets/${'a'.repeat(64)}.mp4`])
   expect(view.store.state.workspace).toBe('canvas')
+  const pause = vi.fn()
+  await view.fire('loadedmetadata', '已导出成片', {}, { pause })
+  expect(pause).not.toHaveBeenCalled()
 })
 
-it.each(['deleted', 'replaced'] as const)('disables a %s delivery while the plan is open', async (status) => {
-  const view = await ended([], {}, filming(accepted, { doc: deliveries() }))
+it.each([
+  { first: 0, second: 36, range: undefined, at: 0, timecode: '00:00:00:00' },
+  { first: 129, second: 156, range: { start: 120, end: 168 }, at: 9 / 24, timecode: '00:00:00:09' },
+])('pauses the pinned movie on frame $first and lets the person inspect the next risk without changing cuts', async (row) => {
+  const opened = { episode: 'sea', cuts: { sea: 'original' } }
+  const doc = deliveries('accepted', row.range)
+  const plan = flagged(row.first, row.second)
+  const view = await ended([], {}, filming(plan, { doc, opened, workspace: 'edit', preferences: defaultPreferences('1') }))
+  const prompt = vi.spyOn(api, 'agentPrompt').mockClear()
+  await view.click('创作进度')
+  await view.click('验收成片：查看成片')
+  expect(view.tagged('video').map((video) => video.src)).toEqual([`assets/${'a'.repeat(64)}.mp4`])
+  expect(view.text()).toContain(`第 ${row.first + 1} 帧：文字可能超出安全区。`)
+  expect(view.text()).toContain('字幕可能遮挡主体。')
+  expect(view.said()).toContain(`定位成片 ${row.timecode}`)
+  let position: (() => number) | undefined
+  await view.fire(
+    'loadedmetadata',
+    '已导出成片',
+    {},
+    {
+      pause(this: HTMLVideoElement) {
+        position = () => this.currentTime
+      },
+    },
+  )
+  expect(position?.()).toBe(row.at)
+  await view.click('定位成片 00:00:01:12')
+  expect(position?.()).toBe(1.5)
+  await view.fire('loadedmetadata', '已导出成片')
+  expect(position?.()).toBe(1.5)
+  expect(view.store.state).toMatchObject({ workspace: 'edit', opened })
+  expect(prompt).not.toHaveBeenCalled()
+})
+
+it.each([
+  { status: 'deleted', plan: accepted },
+  { status: 'replaced', plan: accepted },
+  { status: 'deleted', plan: flagged(0, 36) },
+  { status: 'replaced', plan: flagged(0, 36) },
+] as const)('disables a $status delivery while the $plan.state plan is open', async ({ status, plan }) => {
+  const view = await ended([], {}, filming(plan, { doc: deliveries() }))
   await view.click('创作进度')
   expect(view.said()).toContain('验收成片：查看成片')
   await view.settle(() => view.store.set({ doc: deliveries(status) }))

@@ -53,7 +53,7 @@ function DeliveryStep({
   done: boolean
   close(): void
 }) {
-  const delivery = useDelivery(store, target)
+  const delivery = useDelivery(store, target, !done)
   const action = delivery ? '查看成片' : '成片记录不可用'
   const tip = done ? '查看已验收的成片，不切换剪辑版本' : '查看待复核的成片，不切换剪辑版本'
   return (

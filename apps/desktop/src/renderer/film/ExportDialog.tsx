@@ -32,6 +32,7 @@ import { captionLines, filmLength, playedCut, type PlayedCut } from '@picreation
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
+import type { Delivery } from '../agent/CutReceipt'
 import { showCutStep } from '../agent/follow'
 import { api } from '../bridge'
 import { runtimeAt } from '../chrome/settings/Components'
@@ -672,18 +673,22 @@ function useSaving(store: Store, record: FilmExport) {
 function Inspection({
   store,
   record,
+  reviewPoints,
   label,
   readOnly,
   onClose,
 }: {
   store: Store
   record: FilmExport
+  reviewPoints?: Delivery['reviewPoints']
   label: string
   readOnly?: boolean
   onClose(): void
 }) {
   const { saving, saved, save } = useSaving(store, record)
   const video = useRef<HTMLVideoElement>(null)
+  const offset = record.range?.start ?? 0
+  const initialFrame = useRef(reviewPoints?.[0]?.frame)
   const [failed, setFailed] = useState(false)
   const [scope, request] = useState<Span | 'whole'>()
   const launch = useRef<HTMLButtonElement>(null)
@@ -699,13 +704,17 @@ function Inspection({
     const current = activeEpisode(openFilm(saved.film, opened))
     return { episodeId: saved.episode.id, active: current.id === saved.episode.id && current.activeCut === record.cutId }
   }, [doc, opened, record])
-  const seek = (start: number) => {
+  const seek = (start: number, focus = true) => {
     const player = video.current
     if (!player) return
+    // A click can beat loadedmetadata. Never take the person back to the first finding.
+    initialFrame.current = undefined
     player.pause()
     player.currentTime = start
-    player.focus({ preventScroll: true })
-    player.scrollIntoView({ block: 'nearest' })
+    if (focus) {
+      player.focus({ preventScroll: true })
+      player.scrollIntoView({ block: 'nearest' })
+    }
   }
   const review = (button: HTMLButtonElement, span: Span | 'whole') => {
     launch.current = button
@@ -721,7 +730,7 @@ function Inspection({
     if (!source || stayed()) return
     const { episodeId } = source
     if (showCutStep(store, { episodeId, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev }))
-      store.set({ home: false, place: CANVAS, exportDialog: { record } })
+      store.set({ home: false, place: CANVAS, exportDialog: { record, reviewPoints } })
   }
   const here = editable && source?.active && editing
   if (scope && !here) request(undefined)
@@ -739,7 +748,10 @@ function Inspection({
         controls
         preload="metadata"
         src={assetUrl(record.video.asset)}
-        poster={record.video.poster && assetUrl(record.video.poster)}
+        poster={!reviewPoints?.length && record.video.poster ? assetUrl(record.video.poster) : undefined}
+        onLoadedMetadata={() => {
+          if (initialFrame.current !== undefined) seek((initialFrame.current - offset) / record.fps, false)
+        }}
         onError={() => setFailed(true)}
       />
       {failed && (
@@ -795,6 +807,15 @@ function Inspection({
         ) : null}
       </div>
       <p className="film-export-note">仅针对这条成片，不代表当前剪辑。构图与遮挡为本地估算，时码不含出点。</p>
+      {reviewPoints?.map(({ frame, reason }) => {
+        const at = frame - offset
+        return (
+          <div className="film-export-warning" key={`${frame}:${reason}`}>
+            第 {frame + 1} 帧：{reason}
+            <SeekTime seek={seek} start={at / record.fps} text={timecode(at, record.fps)} />
+          </div>
+        )
+      })}
       {here && scope ? (
         <ReviewRequest
           store={store}
@@ -905,13 +926,21 @@ function Frame({
 
 /** One export's record alone, over whatever the window shows, as 查看 on the toast that tells of it asks. */
 export function ExportRecord({ store }: { store: Store }) {
-  const record = useStore(store, (s) => s.exportDialog?.record)
+  const dialog = useStore(store, (s) => s.exportDialog)
   const latest = useStore(store, (s) => s.filmJob?.id)
-  if (!record) return null
+  if (!dialog?.record) return null
+  const { record, reviewPoints } = dialog
   const close = () => store.set({ exportDialog: null })
   return (
     <Frame onClose={close}>
-      <Inspection key={record.id} store={store} record={record} label={latest === record.id ? '刚导出' : '历史'} onClose={close} />
+      <Inspection
+        key={record.id}
+        store={store}
+        record={record}
+        reviewPoints={reviewPoints}
+        label={latest === record.id ? '刚导出' : '历史'}
+        onClose={close}
+      />
     </Frame>
   )
 }

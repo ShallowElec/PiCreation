@@ -1121,57 +1121,126 @@ it.each([
   expect((await kernel.agentState()).creation).toMatchObject({ state: 'delivered', turn })
 })
 
+const inspectEvents = (range?: { start: number; end: number }) => async () => {
+  const { documentId, rev } = await kernel.session()
+  return useTool('review_edit_events', { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', ...(range && { range }) })
+}
+const renderCaptions = exportCopy(() => [{ format: 'webm', versionId: 'cut-1', captions: 'burn' }])
+async function deliverCaptions() {
+  kernel.connect(page.client, owner)
+  const { turn } = (await kernel.dispatch('agentPrompt', ['核对字幕，导出完整短片 WebM，烧录字幕。'], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+  return kernel.agentState()
+}
+
 it('opens the saved movie for review without claiming a flagged caption passed, even after a restart', async () => {
-  const inspect = async () => {
-    const { documentId, rev } = await kernel.session()
-    return useTool('review_edit_events', { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1' })
-  }
-  const render = exportCopy(() => [{ format: 'webm', versionId: 'cut-1', captions: 'burn' }])
   await kernel.close()
-  kernel = await start([inspect, render, fauxAssistantMessage('已导出')])
+  kernel = await start([inspectEvents(), renderCaptions, fauxAssistantMessage('已导出')])
   const source = await seaAtNight(12)
   const cut = { ...source, clips: source.clips.slice(0, 1) }
   // These tests render real glyphs; the CI image need not have a CJK font.
   const flagged = { ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: 'Sea', style: { x: 1, y: 50 } }] }
   await save(flagged)
-  const run = async () => {
-    kernel.connect(page.client, owner)
-    const { turn } = (await kernel.dispatch('agentPrompt', ['核对字幕，导出完整短片 WebM，烧录字幕。'], page)) as { turn: string }
-    await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
-    return kernel.agentState()
-  }
-  const state = await run()
+  const state = await deliverCaptions()
   expect(state.receipts[0]).toMatchObject({ outcome: 'unverified', message: expect.stringContaining('安全区') })
   const record = (await saved()).exports[0]!
   const pending = { state: 'partial', reason: expect.stringContaining('安全区') }
   expect(state.creation).toMatchObject(pending)
-  expect(state.creation?.steps.at(-1)).toMatchObject({ done: false, delivery: { exportId: record.id } })
+  expect(state.creation?.steps.at(-1)).toMatchObject({
+    done: false,
+    delivery: { exportId: record.id, reviewPoints: [{ frame: 0, reason: expect.stringContaining('安全区') }] },
+  })
   await save({ ...flagged, name: '重新命名，字幕没改' })
   expect((await kernel.agentState()).creation).toMatchObject(pending)
   await kernel.close()
-  kernel = await start([useTool('read_film'), fauxAssistantMessage('只读了工程。'), inspect, render, fauxAssistantMessage('已导出')])
+  kernel = await start([
+    useTool('read_film'),
+    fauxAssistantMessage('只读了工程。'),
+    inspectEvents(),
+    renderCaptions,
+    fauxAssistantMessage('已导出'),
+  ])
   expect((await kernel.agentState()).creation).toMatchObject(pending)
   const { turn } = await kernel.agentPrompt('继续上次的创作，保留我的修改。')
   await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn).toBe(turn)
   expect((await kernel.agentState()).creation).toMatchObject(pending)
   await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: 'Sea', style: { x: 50, y: 50 } }] })
-  expect((await run()).creation).toMatchObject({ state: 'delivered' })
+  expect((await deliverCaptions()).creation).toMatchObject({ state: 'delivered' })
 }, 15_000)
 
+it('keeps a distant caption on the saved movie when only the first warning is fixed and rechecked', async () => {
+  const source = await seaAtNight(12)
+  const cut = { ...source, clips: [{ ...source.clips[0]!, frames: 24 }] }
+  const first = { id: 'early', start: 1, frames: 8, text: 'Sea', style: { x: 1, y: 50 } }
+  const last = { id: 'late-private-cue', start: 13, frames: 8, text: 'Home', style: { x: 99, y: 50 } }
+  await save({ ...cut, captions: [first, last] })
+  await kernel.close()
+  kernel = await start([inspectEvents(), renderCaptions, fauxAssistantMessage('已导出')])
+  const initial = await deliverCaptions()
+  expect(initial.creation?.steps.at(-1)?.delivery?.reviewPoints, initial.creation?.reason).toMatchObject([{ frame: 1 }, { frame: 13 }])
+  await kernel.close()
+  let prompt = ''
+  kernel = await start([
+    ({ messages }) => {
+      prompt = JSON.stringify(messages)
+      return inspectEvents({ start: 0, end: 10 })()
+    },
+    renderCaptions,
+    fauxAssistantMessage('已导出'),
+  ])
+  await save({ ...cut, captions: [{ ...first, style: { x: 50, y: 50 } }, last] })
+  const state = await deliverCaptions()
+  expect(prompt).toContain('Film:')
+  expect(prompt).not.toContain(last.id)
+  expect(state.receipts[0]).toMatchObject({ outcome: 'unverified', message: expect.stringContaining('第 14 帧') })
+  const delivery = { exportId: (await saved()).exports[0]!.id, reviewPoints: [{ frame: 13, reason: expect.stringContaining('安全区') }] }
+  expect(state.creation?.steps.at(-1)).toMatchObject({ done: false, delivery })
+  await kernel.close()
+  kernel = await start()
+  expect((await kernel.agentState()).creation?.steps.at(-1)).toMatchObject({ done: false, delivery })
+}, 15_000)
+
+it.each(['same', 'previous'])(
+  'locates a visible title, not omitted dialogue, after a review in the %s turn',
+  async (when) => {
+    const source = await seaAtNight(12)
+    const positions = [
+      { id: 'line', start: 0, frames: 5, text: 'Welcome', style: { x: 1, y: 50 } },
+      { id: 'title', start: 6, frames: 5, text: 'Wind', lane: 1, style: { x: 99, y: 50 } },
+    ]
+    await save({ ...source, clips: source.clips.slice(0, 1), captions: positions })
+    await kernel.close()
+    kernel = await start([
+      inspectEvents(),
+      ...(when === 'previous' ? [fauxAssistantMessage('已检查')] : []),
+      exportCopy(() => [{ format: 'webm', versionId: 'cut-1', captions: 'none' }]),
+      fauxAssistantMessage('已导出'),
+    ])
+    kernel.connect(page.client, owner)
+    const ask = async (prompt: string) => {
+      const { turn } = (await kernel.dispatch('agentPrompt', [prompt], page)) as { turn: string }
+      await expect.poll(async () => (await kernel.agentState()).receipts[0]?.turn, { timeout: 8000 }).toBe(turn)
+    }
+    if (when === 'previous') await ask('请核对短片的字幕和标题。')
+    await ask('复查剪辑后，导出无字幕短片 WebM。')
+    const { creation, receipts } = await kernel.agentState()
+    expect(creation?.steps.at(-1)?.delivery?.reviewPoints, creation?.reason).toMatchObject([{ frame: 6 }])
+    expect(creation?.reason).toContain('第 7 帧')
+    expect(receipts[0]?.message).toBe(when === 'same' ? creation?.reason : undefined)
+  },
+  15_000,
+)
+
 it('clears an earlier range finding after a clean review of the updated programme', async () => {
-  const inspect = (range?: { start: number; end: number }) => async () => {
-    const { documentId, rev } = await kernel.session()
-    return useTool('review_edit_events', { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', ...(range && { range }) })
-  }
   const source = await seaAtNight(12)
   const cut = { ...source, clips: source.clips.slice(0, 1) }
   await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: 'Sea', style: { x: 1, y: 50 } }] })
   await kernel.close()
   kernel = await start([
-    inspect({ start: 0, end: 12 }),
+    inspectEvents({ start: 0, end: 12 }),
     async () => {
       await save({ ...cut, captions: [{ id: 'line', start: 0, frames: 12, text: 'Sea', style: { x: 50, y: 50 } }] })
-      return inspect()()
+      return inspectEvents()()
     },
     fauxAssistantMessage('已重新核对。'),
   ])

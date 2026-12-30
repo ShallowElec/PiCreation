@@ -12,6 +12,8 @@ import { activeCutFor, checkCutTarget, cutRange, cutScope, cutTarget, reportPage
 import { cutOwner, withStop } from './cutDelivery'
 import type { ToolContext, ToolRegistry } from './registry'
 
+const reviewText = (text: string) => (privateText.test(text) ? '（仅在项目中显示）' : text)
+
 const input = z.strictObject({
   ...cutTarget,
   ...cutScope,
@@ -67,17 +69,48 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
         const selected = events.filter((e) => (!args.pendingOnly || e.pending) && (!range || (e.start < range.end && range.start < e.end)))
         const visible = range ? reviewWithin(findings, range) : findings
         if (scan) {
-          const first = visible[0]
+          // The event map always checks caption geometry for the whole cut. After an edit, keep a distant
+          // warning only if the same cue still fails today, without decoding outside the requested range.
+          const scope = JSON.stringify(['program', episodeId, cutId, ...(range ? [range.start, range.end] : [])])
+          const stamp = reviewStamp(episodeId, playedCut(cut))
+          const prior = ctx.filmGoal?.review
+          const cues = new Map(cut.captions.map((cue) => [cue.id, cue]))
+          let outstanding = visible
+          if (range && prior?.episodeId === episodeId && prior.cutId === cutId) {
+            const captions = new Set<string>()
+            for (const finding of prior.findings) {
+              // Other scopes of this exact edit are already retained by the task.
+              if (prior.stamp === stamp && finding.scope !== scope) continue
+              for (const point of finding.points ?? []) if (point.caption) captions.add(point.caption)
+            }
+            const remaining = findings.filter((f) => f.item && captions.has(f.item) && (f.frame < range.start || f.frame >= range.end))
+            if (remaining.length) outstanding = [...visible, ...remaining].sort((a, b) => a.frame - b.frame)
+          }
+          // The tool still reports the timeline. Only the delivery check excludes dialogue omitted by the brief.
+          if (ctx.filmGoal?.captions === false)
+            outstanding = outstanding.filter(({ item }) => !item || !cues.has(item) || cues.get(item)!.lane)
+          const first = outstanding[0]
           const incomplete = result.ranges.some((span) => !range || (span.start < range.end && span.end > range.start))
           const issue = first
-            ? `第 ${first.frame + 1} 帧：${first.text}`
+            ? `第 ${first.frame + 1} 帧：${reviewText(first.text)}`
             : incomplete
               ? '复查范围内还有未实测的画面，请检查素材和本地运行环境。'
               : undefined
-          const scope = JSON.stringify(['program', episodeId, cutId, ...(range ? [range.start, range.end] : [])])
           ctx.inspection?.({
             scope,
-            program: { episodeId, cutId, whole: !range, stamp: reviewStamp(episodeId, playedCut(cut)) },
+            program: {
+              episodeId,
+              cutId,
+              whole: !range,
+              stamp,
+              ...(first && {
+                points: outstanding.map(({ frame, text, item }) => ({
+                  frame,
+                  reason: reviewText(text),
+                  ...(item && cues.has(item) && { caption: item }),
+                })),
+              }),
+            },
             ...(issue && { issue }),
           })
         }
@@ -91,9 +124,7 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
             ...(point.item && { clip: point.item }),
           })
         const body = { ...target, fps: cut.fps, ...summary, totalFindings: findings.length, findings: visible, events: selected }
-        const text = JSON.stringify(body, (_key, value: unknown) =>
-          typeof value === 'string' && privateText.test(value) ? '（仅在项目中显示）' : value,
-        )
+        const text = JSON.stringify(body, (_key, value: unknown) => (typeof value === 'string' ? reviewText(value) : value))
         const page = reportPage({ target, text })
         if (page.more) pages.set(ctx.handles, { target, text, turn: ctx.turn, client: ctx.client })
         return { text: page.text }
