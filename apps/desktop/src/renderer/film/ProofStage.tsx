@@ -166,28 +166,34 @@ export function ProofStage({
           }}
         >
           {compare && candidate ? (
-            <div className="proof-images" data-wipe={wipe} style={{ '--proof-split': `${split}%` } as CSSProperties}>
-              <Still key={current.source?.asset} cut={cut} index={index} frame={frame} />
-              <Still key={candidate.source?.asset} cut={compare} index={index} frame={frame} onLoad={onLoad} />
-              {wipe && (
-                <>
-                  <input
-                    type="range"
-                    aria-label="在用与备选的分割线"
-                    aria-valuetext={`在用 ${split}%，备选 ${100 - split}%`}
-                    min={0}
-                    max={100}
-                    value={split}
-                    onChange={(event) => setSplit(event.currentTarget.valueAsNumber)}
-                    onDoubleClick={() => setSplit(50)}
-                  />
-                  <span className="proof-seam" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth={1.7}>
-                      <path d="m9 8-4 4 4 4m6-8 4 4-4 4" />
-                    </svg>
-                  </span>
-                </>
-              )}
+            <div className="proof-images">
+              <div
+                className="proof-frame"
+                data-wipe={wipe}
+                style={{ '--proof-split': `${split}%`, '--film-aspect': `${cut.width} / ${cut.height}` } as CSSProperties}
+              >
+                <Still key={current.source?.asset} cut={cut} index={index} frame={frame} />
+                <Still key={candidate.source?.asset} cut={compare} index={index} frame={frame} onLoad={onLoad} />
+                {wipe && (
+                  <>
+                    <input
+                      type="range"
+                      aria-label="在用与备选的分割线"
+                      aria-valuetext={`在用 ${split}%，备选 ${100 - split}%`}
+                      min={0}
+                      max={100}
+                      value={split}
+                      onChange={(event) => setSplit(event.currentTarget.valueAsNumber)}
+                      onDoubleClick={() => setSplit(50)}
+                    />
+                    <span className="proof-seam" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth={1.7}>
+                        <path d="m9 8-4 4 4 4m6-8 4 4-4 4" />
+                      </svg>
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           ) : (
             <Monitor cut={played} frame={frame} playing={playing} passive={!viewing} onSeek={onSeek} onPause={onPause} />

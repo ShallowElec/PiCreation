@@ -76,7 +76,14 @@
   color: var(--ui-dim);
 }
 .proof-images {
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+.proof-frame {
   position: relative;
+  width: 100%;
+  height: 100%;
   display: flex;
   gap: 6px;
   overflow: hidden;
@@ -105,10 +112,14 @@
     visibility: hidden;
   }
 }
-.proof-screen:has([role='alert']) :is(.proof-images input, .proof-seam, .proof-modes) {
+.proof-screen:has([role='alert']) :is(.proof-frame input, .proof-seam, .proof-modes) {
   display: none;
 }
-.proof-images[data-wipe='true']:not(:has([role='alert'])) {
+/* Crop to the film's own frame, as the programme monitor does. Side by side, the whole originals show. */
+.proof-frame[data-wipe='true']:not(:has([role='alert'])) {
+  width: min(100cqw, calc(100cqh * var(--film-aspect)));
+  height: auto;
+  aspect-ratio: var(--film-aspect);
   & .proof-layer + .proof-layer {
     position: absolute;
     inset: 0;
@@ -121,7 +132,7 @@
     transform: scale(var(--proof-zoom));
   }
 }
-.proof-images input {
+.proof-frame input {
   position: absolute;
   inset: 0;
   width: 100%;

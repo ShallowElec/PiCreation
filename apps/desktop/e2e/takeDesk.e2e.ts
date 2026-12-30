@@ -104,6 +104,10 @@ test('auditioning a take preserves the cut; choosing it changes only the middle 
     await expect(divider).toBeHidden()
     for (const asset of [current, other]) await expect(desk.locator(`.take-stage img[src*="${asset}"]`)).toBeVisible()
     await button('滑动对比').click()
+    // What is cropped here is what the film crops, whatever the window's shape.
+    const { width, height } = (await desk.locator('.proof-frame').boundingBox())!
+    expect(width / height).toBeCloseTo(16 / 9, 1)
+    for (const layer of await desk.locator('.proof-layer').all()) expect((await layer.boundingBox())!.width).toBeCloseTo(width, 0)
     const initial = await divider.inputValue()
     await divider.press('ArrowRight')
     await expect(divider).not.toHaveValue(initial)

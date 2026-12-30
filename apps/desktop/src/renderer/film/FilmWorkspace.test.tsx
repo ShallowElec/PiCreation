@@ -450,6 +450,23 @@ it.each(['镜头保护', '画面轨锁定', '仅查看'] as const)('keeps the ta
   expect(api.execute).not.toHaveBeenCalled()
 })
 
+/** The film of `film()` with a second picture to compare its first shot with. */
+function withAlternate() {
+  const project = film()
+  const alternate = { ...picture, asset: asset('c', 'png'), name: '夜景' }
+  project.materials = [{ id: 'night', source: alternate, tags: [], collection: '', origin: '导入', created: 1 }]
+  return { project, alternate, cut: project.episodes[0]!.cuts[0]! }
+}
+
+it('compares two takes within the frame of a portrait film', async () => {
+  const { project, alternate, cut } = withAlternate()
+  Object.assign(cut, { width: 1080, height: 1920 })
+  const { shown } = editing(project)
+  await shown.click('比稿试剪')
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  expect(shown.styleOf('proof-frame')).toMatchObject({ '--film-aspect': '1080 / 1920' })
+})
+
 it('returns to the same clip without applying a hidden timeline shortcut while comparing takes', async () => {
   const { shown, store, cut } = editing(film())
   await shown.click('渡轮，48 帧')
