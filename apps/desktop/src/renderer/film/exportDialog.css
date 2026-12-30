@@ -85,7 +85,7 @@
   background: var(--sr-s1);
 }
 .film-export-modes button {
-  min-height: 30px;
+  min-height: 28px;
   padding-inline: 12px;
   border-radius: var(--sr-r4);
   color: var(--sr-t2);
@@ -286,7 +286,7 @@
 .film-export-intent {
   margin-left: auto;
   min-width: 108px;
-  min-height: 27px;
+  min-height: 28px;
   padding-inline: 8px;
   white-space: nowrap;
   border: 1px solid var(--sr-hair);

@@ -205,9 +205,10 @@
 }
 .film-motion-nav button:not(.icon-button, .film-inspector-link) {
   padding: 5px 8px;
-  border-radius: var(--sr-r4);
+  border-radius: var(--sr-r6);
   color: var(--sr-t1);
   background: var(--sr-s3);
+  min-height: 28px;
 }
 .film-motion-field > .film-inspector-field {
   grid-template-columns: 64px minmax(0, 1fr) 26px;
@@ -242,7 +243,6 @@
 }
 .film-inspector .film-inspector-actions:is(.film-motion-presets, .film-text-presets) button {
   flex: auto;
-  min-height: 27px;
 }
 .film-text-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
@@ -286,7 +286,7 @@
 }
 
 .film-inspector-actions button {
-  min-height: 25px;
+  min-height: 28px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
   border-radius: var(--sr-r6);
@@ -335,7 +335,6 @@
 }
 .film-fx-switch button,
 .film-retime button {
-  min-height: 29px;
   flex: auto;
 }
 .film-fx-switch small {

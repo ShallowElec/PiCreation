@@ -59,13 +59,14 @@
 .story-history-import,
 .story-history-apply button,
 .story-history-confirm .primary {
-  padding: 7px 9px;
+  padding: 4px 10px;
   border: 0;
   border-radius: var(--sr-r6);
   font-weight: 600;
   white-space: nowrap;
   background: var(--sr-s3);
   color: var(--sr-t1);
+  min-height: 28px;
 }
 .story-history-apply button:first-child,
 .story-history-confirm .primary {

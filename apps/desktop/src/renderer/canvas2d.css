@@ -2733,7 +2733,7 @@ body,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
+  height: 28px;
   border: none;
   border-radius: var(--sr-r6);
   background: var(--sr-chip);

@@ -21,7 +21,7 @@
 }
 
 .ui-neutral {
-  --tone-ink: var(--sr-t3);
+  --tone-ink: var(--sr-t2);
   --tone-soft: oklch(0.975 0.014 85 / 0.08);
   --tone-fill: var(--sr-t4);
 }
@@ -151,7 +151,7 @@ button.ui-chip[aria-pressed='true'] {
 }
 
 .ui-stat-label {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f12);
 }
 
@@ -296,7 +296,7 @@ button.unavailable[aria-disabled].pill.primary:hover {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f12);
 }
 

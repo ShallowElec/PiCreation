@@ -194,7 +194,7 @@
   }
 }
 :is(.proof-modes, .proof-cue) button {
-  height: clamp(32px, 4dvh, 38px);
+  height: 28px;
   padding-inline: clamp(7px, 1vw, 12px);
   border-radius: var(--sr-r6);
   color: var(--sr-t2);

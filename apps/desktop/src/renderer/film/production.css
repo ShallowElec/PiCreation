@@ -105,7 +105,7 @@ details.studio-section > :not(summary) {
   ) {
   min-width: 0;
   box-sizing: border-box;
-  min-height: 29px;
+  min-height: 28px;
   max-width: 100%;
   padding: 4px 8px;
   border-radius: var(--sr-r6);
@@ -145,7 +145,6 @@ details.studio-section > :not(summary) {
 }
 .studio-actions > button {
   flex: 1 1 auto;
-  min-height: 32px;
 }
 .film-studio:has(.studio-apply) :where(button, input, select, summary, [tabindex]) {
   scroll-margin-bottom: 48px;

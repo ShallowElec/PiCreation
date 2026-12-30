@@ -60,7 +60,6 @@
 }
 .create-actions > button {
   flex: 1 1 auto;
-  min-height: 32px;
 }
 .film-create time {
   font:
@@ -148,7 +147,6 @@
   border-radius: var(--sr-r6);
 }
 .create-item button {
-  min-height: 24px;
   padding: 2px 6px;
 }
 .create-note {

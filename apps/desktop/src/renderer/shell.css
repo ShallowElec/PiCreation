@@ -34,6 +34,10 @@ option {
   color: var(--sr-t1);
 }
 
+::placeholder {
+  color: var(--sr-t3);
+}
+
 button {
   border: 0;
   background: none;
@@ -626,7 +630,7 @@ a.link {
 .quiet-inline {
   margin-left: 6px;
   font-size: var(--sr-f12);
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 /* The trigger words of the recipe's LoRAs: those in the description can be taken out, the others put back. */
@@ -1615,7 +1619,7 @@ input.number {
 }
 
 .quiet {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f13);
   margin: 0;
 }
@@ -2424,6 +2428,10 @@ input.number {
 
 .ask-buttons kbd {
   margin-left: 6px;
+}
+
+.ask-buttons .primary kbd {
+  color: inherit;
 }
 
 .flyout .ask-text {
@@ -4140,6 +4148,7 @@ input.number {
   background: var(--sr-s4);
   color: var(--sr-star);
   font-size: var(--sr-f13);
+  min-height: 28px;
 }
 
 .key-recorder.bad {
@@ -4346,7 +4355,7 @@ input.number {
 
 .pref-label small {
   max-width: 42em;
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f13);
   line-height: 1.55;
 }
@@ -4758,7 +4767,7 @@ input.number {
 }
 
 .library-text small {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f13);
   line-height: 1.5;
 }
@@ -6287,6 +6296,11 @@ span.engine-action {
   gap: 14px;
   padding: 18px;
   background: var(--sr-ok-soft);
+}
+
+/* The green ground takes some of the contrast of the third step. */
+.add-done :is(.quiet, .ui-stat-label) {
+  color: var(--sr-t2);
 }
 
 .add-done h4 {
@@ -7946,7 +7960,7 @@ input.frame-name {
 
 .files-entry small,
 .files-problem {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f13);
 }
 
@@ -8535,6 +8549,20 @@ p.offline button {
 }
 
 /* One that cannot be pressed does not call for the click: faded, its fill would still read as lit. */
+/* One primary to a page: where several cards or parts each offer one, the first keeps it. */
+.engine-grid > :has(.pill.primary) ~ * .engine-install.primary,
+.engines-part:has(.pill.primary) ~ .engines-part .ui-empty-ways > .pill.primary,
+.engines-part:has(.engine-grid .pill.primary) .ui-empty-ways > .pill.primary,
+.place:has(.engine-grid .pill.primary) .ui-empty-ways > .pill.primary {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  font-weight: 500;
+
+  &:hover:not(:disabled, .unavailable) {
+    background: var(--sr-s4);
+  }
+}
+
 .pill.primary:disabled {
   background: var(--sr-s3);
   color: var(--sr-t3);

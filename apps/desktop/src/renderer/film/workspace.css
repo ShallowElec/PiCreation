@@ -235,6 +235,18 @@
 .film-export-button:enabled:active {
   background: var(--sr-star-pressed);
 }
+/* One primary to a page: an open panel's own next step takes it over from 导出. */
+.film-workspace:has(:is(.studio-primary, .finish-primary, .film-create .primary, .film-export-dialog .primary):enabled)
+  .film-commandbar
+  > .film-export-button:enabled {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+
+  &:hover {
+    background: var(--sr-s4);
+  }
+}
+
 .film-workspace .film-export-button:disabled {
   background: var(--sr-s4);
   color: var(--sr-t3);

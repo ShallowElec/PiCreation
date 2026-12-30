@@ -77,10 +77,10 @@
 .film-versions-actions button,
 .film-versions-switch button,
 .film-versions-reviews li > div button {
-  min-height: 25px;
+  min-height: 28px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: var(--sr-r4);
+  border-radius: var(--sr-r6);
   color: var(--sr-t2);
   background: transparent;
   font: inherit;
@@ -283,8 +283,9 @@
 }
 .film-compare-audio button {
   padding: 5px 8px;
-  border-radius: var(--sr-r4);
+  border-radius: var(--sr-r6);
   color: inherit;
+  min-height: 28px;
 }
 .film-compare-audio button:enabled:hover,
 .film-compare-audio button[aria-pressed='true'] {

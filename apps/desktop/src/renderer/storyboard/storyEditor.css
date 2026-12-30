@@ -127,6 +127,18 @@
   }
 }
 
+/* One primary to a page: a form open in it takes it over from the page's own. */
+.script-paper:has(.script-request-panel .primary) .script-extract-bar .story-btn.primary:not([aria-pressed]),
+.board-shell:has(.story-import-panel .primary) :is(.board-top .story-btn.primary:not([aria-pressed]), .ui-empty-ways > .pill.primary) {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  font-weight: 500;
+
+  &:hover:not(:disabled) {
+    background: var(--sr-s4);
+  }
+}
+
 .story-btn.quiet {
   background: transparent;
   color: var(--sr-t2);
