@@ -48,7 +48,6 @@
 
     & > button.edit-action {
       min-width: 92px;
-      height: 36px;
     }
   }
 }
@@ -149,15 +148,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   flex: none;
   box-sizing: border-box;
-  height: 34px;
-  padding: 0 13px;
+  height: 36px;
+  padding: 0 14px;
   border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
-  font-size: var(--sr-f13);
+  font-size: var(--sr-f14);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -172,12 +171,12 @@
 }
 
 .edit-generate .blocked .card2d-run {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   color: var(--sr-t1);
 }
 
 .edit-action.quiet {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   color: var(--sr-t1);
   font-weight: 400;
 }
@@ -185,22 +184,6 @@
 .edit-page .edit-action:not(.quiet) {
   background: var(--sr-star);
   color: var(--sr-star-ink);
-
-  &:enabled:not([aria-disabled]):hover {
-    box-shadow:
-      inset 0 0 0 1px #fff9,
-      0 2px 6px #0003;
-  }
-}
-
-.edit-page .edit-action.quiet {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
-
-  &:enabled:hover,
-  &[aria-pressed='true'] {
-    background: var(--sr-s5);
-  }
 }
 
 .edit-page .edit-action:is(:disabled, [aria-disabled='true']) {
@@ -233,10 +216,6 @@
 .edit-actions {
   display: flex;
   gap: 6px;
-}
-
-.side-bar > :is(.edit-action, .edit-actions > .edit-action, .edit-generate .card2d-run) {
-  height: 36px;
 }
 
 /* The line over the button has a row of the foot to itself, and values too long for one row go on to the next whole. */
@@ -432,7 +411,7 @@
   height: 52px;
   padding: 0;
   border-radius: var(--sr-r6);
-  background: var(--sr-s2);
+  background: var(--sr-s3);
 }
 
 .step-turns svg,
@@ -458,7 +437,7 @@
   height: 58px;
   padding: 7px 4px 6px;
   border-radius: var(--sr-r6);
-  background: var(--sr-s2);
+  background: var(--sr-s3);
 }
 
 .side-body .ratios .choice button[aria-checked='true'] {

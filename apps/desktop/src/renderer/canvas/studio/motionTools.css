@@ -60,11 +60,6 @@
   & select {
     min-width: 0;
     width: 100%;
-    padding: 6px 8px;
-    background: var(--sr-s1);
-    color: var(--sr-t1);
-    border-radius: var(--sr-r6);
-    border: 1px solid var(--sr-hair);
     text-overflow: ellipsis;
   }
 

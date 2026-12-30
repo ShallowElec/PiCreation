@@ -212,11 +212,10 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   text-decoration: none;
 }
 
-/* A primary pill that cannot be used does not call for the click: no star fill or glow, at rest as under the pointer. */
+/* A primary pill that cannot be used does not call for the click: no accent, at rest as under the pointer. */
 button.unavailable[aria-disabled].pill.primary,
 button.unavailable[aria-disabled].pill.primary:hover {
-  background: var(--sr-s2);
-  box-shadow: none;
+  background: var(--sr-s3);
 }
 
 .unavailable-badge {

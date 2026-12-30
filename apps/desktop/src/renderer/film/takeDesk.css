@@ -46,18 +46,7 @@
 .take-header select {
   min-width: 128px;
   max-width: 36%;
-  padding-inline: 10px;
-  height: 32px;
-  font: inherit;
-  color: var(--sr-t1);
-  background: var(--sr-s3);
-  border-radius: var(--sr-r6);
-  border: 1px solid var(--sr-hair);
   text-overflow: ellipsis;
-}
-
-.take-header select:hover {
-  border-color: var(--sr-t3);
 }
 
 .take-desk > .take-stage {

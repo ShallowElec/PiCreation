@@ -64,9 +64,9 @@
   border-radius: var(--sr-r6);
   font-weight: 600;
   white-space: nowrap;
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
-.story-history-row button,
-.story-history-import,
 .story-history-apply button:first-child,
 .story-history-confirm .primary {
   background: var(--sr-star);
@@ -248,10 +248,6 @@
 }
 .story-history-apply {
   margin-top: 12px;
-}
-.story-history-apply button:last-child {
-  background: var(--sr-s2);
-  color: var(--sr-t1);
 }
 .story-history-confirm {
   display: flex;

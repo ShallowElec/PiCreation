@@ -92,7 +92,7 @@
   opacity: 0.5;
 }
 .film-create button {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   white-space: normal;
 }
 .create-tabs {
@@ -117,15 +117,16 @@
 .film-create button[aria-pressed='true'],
 .film-create button:enabled:hover {
   color: var(--sr-t1);
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 .film-create button.primary:enabled {
   font-weight: 600;
-  color: var(--sr-s1);
+  color: var(--sr-star-ink);
   background: var(--sr-star);
 }
 .film-create button.primary:enabled:hover {
-  filter: brightness(1.06);
+  color: var(--sr-star-ink);
+  background: var(--sr-star-hover);
 }
 .create-list {
   max-height: clamp(150px, 30vh, 400px);

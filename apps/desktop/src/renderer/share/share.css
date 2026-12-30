@@ -107,7 +107,7 @@ body.viewing {
 }
 
 .viewer-name::placeholder {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 .viewer-name:focus {

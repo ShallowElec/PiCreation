@@ -162,11 +162,6 @@
   margin-left: auto;
 }
 
-.agent-task footer .btn.primary:enabled {
-  color: var(--sr-s1);
-  background: var(--sr-star);
-}
-
 .agent-task footer .btn:disabled {
   background: var(--sr-s3);
   color: var(--sr-t3);
@@ -218,8 +213,9 @@
 
 .agent-activity .pill {
   gap: 4px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   font-size: inherit;
+  min-height: 28px;
 }
 
 .agent-visit {

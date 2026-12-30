@@ -86,13 +86,6 @@
   box-sizing: border-box;
   max-width: 100%;
   min-width: 0;
-  height: 29px;
-  padding-inline: 6px;
-  border: 1px solid var(--sr-hair);
-  border-radius: var(--sr-r6);
-  color: var(--sr-t1);
-  background: var(--sr-s1);
-  font-size: var(--sr-f12);
   text-overflow: ellipsis;
 }
 .film-cache-row > .film-tool {

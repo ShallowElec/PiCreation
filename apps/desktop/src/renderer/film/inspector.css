@@ -540,14 +540,6 @@
   min-height: 25px;
   color: var(--sr-t3);
 }
-.film-inspector-transcribe-language select {
-  min-height: 25px;
-  border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: var(--sr-r4);
-  color: var(--sr-t2);
-  background: var(--sr-s2);
-  font: inherit;
-}
 
 .film-inspector-check {
   display: inline-flex;

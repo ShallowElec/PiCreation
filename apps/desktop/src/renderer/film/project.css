@@ -5,7 +5,7 @@
   justify-content: center;
   gap: 5px;
   padding: 0 9px;
-  min-height: 30px;
+  min-height: 28px;
   border-radius: var(--sr-r6);
   color: var(--sr-t2);
   font-size: var(--sr-f13);
@@ -23,7 +23,7 @@
 }
 .film-tool:is(:hover, [aria-pressed='true']),
 .film-save-issue button:hover {
-  background: var(--sr-s2);
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
 .film-save-issue {
@@ -82,13 +82,13 @@
   justify-items: start;
   gap: 2px;
   padding: 6px 9px;
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   text-align: start;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .film-save-issue .film-save-choice button:hover {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 .film-save-choice small {
   color: var(--sr-t3);

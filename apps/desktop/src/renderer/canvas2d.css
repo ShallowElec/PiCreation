@@ -740,7 +740,7 @@ body,
 }
 
 .card2d-field::placeholder {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 /* Workflow fields also use Text, without the class a picture's own words have. */
@@ -1250,7 +1250,7 @@ body,
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  height: 30px;
+  height: 28px;
   border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-ink);
@@ -1594,7 +1594,7 @@ body,
 }
 
 .card2d-prompt.none {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 /*
@@ -1929,7 +1929,7 @@ body,
 }
 
 .card2d-input-add small {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
   font-size: var(--sr-f12);
 }
 
@@ -2167,7 +2167,7 @@ body,
 }
 
 .prompt-words.none {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 /*
@@ -2984,8 +2984,8 @@ body:has(.canvas .nav-hint) .toasts.top {
 }
 
 .cluster .icon-button.on {
-  background: var(--sr-star);
-  color: var(--sr-star-ink);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 /* The tips of a card's second row of controls go under it: above, they would cover the model and its place in the first. */
@@ -3377,14 +3377,6 @@ p.start-words {
   grid-row: 1 / span 2;
 }
 
-.start-way > .btn:not(.primary) {
-  background: var(--sr-s4);
-}
-
-.start-way > .btn:not(.primary):hover:not(:disabled) {
-  background: var(--sr-s5);
-}
-
 /* The rest of what this computer is offered, a step back: one line under the ways. */
 .start-under {
   display: flex;
@@ -3530,14 +3522,6 @@ p.start-words {
 
 .start-key input::placeholder {
   color: var(--sr-t3);
-}
-
-.start-item .btn {
-  background: var(--sr-s3);
-}
-
-.start-item .btn:hover:not(:disabled) {
-  background: var(--sr-s4);
 }
 
 .start-steps,
@@ -4569,22 +4553,24 @@ p.start-words {
   height: 36px;
   padding: 0 14px;
   border-radius: var(--sr-r6);
-  background: var(--sr-s2);
-  color: var(--sr-t2);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
   transition:
     background var(--sr-quick),
     color var(--sr-quick);
+  font-size: var(--sr-f14);
+  font-weight: 500;
 }
 
 .inspector-use:not(.primary):hover {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
 
 .inspector-use.primary {
   flex: 1;
   background: var(--sr-star);
-  color: var(--sr-ink);
+  color: var(--sr-star-ink);
   font-weight: 600;
 }
 
@@ -4600,24 +4586,8 @@ p.start-words {
 }
 
 .inspector-use:disabled:hover {
-  background: var(--sr-s2);
-  color: var(--sr-t2);
-}
-
-.inspector .inspector-use:not(.primary) {
-  border-radius: var(--sr-r6);
   background: var(--sr-s3);
-  box-shadow: inset 0 0 0 1px var(--canvas-edge);
-  color: var(--sr-t1);
-
-  &:enabled:hover {
-    background: var(--sr-s4);
-  }
-
-  &:disabled {
-    opacity: 1;
-    color: var(--sr-t3);
-  }
+  color: var(--sr-t2);
 }
 
 /*
@@ -4951,13 +4921,13 @@ p.start-words {
 .focus-use {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 29px;
+  gap: 6px;
+  height: 28px;
   padding: 0 10px;
   border-radius: var(--sr-r6);
   background: var(--sr-star);
   color: var(--sr-star-ink);
-  font-size: var(--sr-f12);
+  font-size: var(--sr-f13);
   font-weight: 600;
 
   &:hover {
@@ -5508,7 +5478,7 @@ p.start-words {
 }
 
 .add-search::placeholder {
-  color: var(--sr-t4);
+  color: var(--sr-t3);
 }
 
 .add-chips {
@@ -5520,8 +5490,8 @@ p.start-words {
 }
 
 .add-chips .ui-chip[aria-pressed='true'] {
-  background: var(--sr-star);
-  color: var(--sr-ink);
+  background: var(--sr-s4);
+  color: var(--sr-star);
 }
 
 .add-list {

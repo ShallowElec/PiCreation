@@ -180,18 +180,7 @@
 }
 .film-export-dimension select {
   min-width: 0;
-  height: 31px;
-  padding-inline: 7px;
-  border: 1px solid var(--sr-hair);
-  border-radius: var(--sr-r6);
-  background: var(--sr-s1);
-  color: var(--sr-t1);
-  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.film-export-dimension select:enabled:hover {
-  border-color: var(--sr-t3);
 }
 .film-export-choice {
   min-width: 0;
@@ -515,10 +504,6 @@
 .film-export-history select {
   min-width: 0;
   max-width: 260px;
-  padding: 5px 7px;
-  border-radius: var(--sr-r6);
-  background: var(--sr-s2);
-  color: inherit;
 }
 @media (min-width: 701px) {
   .film-export-body:has(.film-export-list, .film-export-result) {

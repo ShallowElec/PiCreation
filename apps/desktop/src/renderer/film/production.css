@@ -135,12 +135,12 @@ details.studio-section > :not(summary) {
 }
 .film-studio button:not(.film-monitor *, .link, .icon-button) {
   height: auto;
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .film-studio :is(button[aria-pressed='true'], button:enabled:hover):not(.film-monitor *, .link) {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
 .studio-actions > button {
@@ -187,12 +187,12 @@ details.studio-section > :not(summary) {
   flex: 1 1 auto;
 }
 .film-studio button.studio-primary:enabled:not(.film-monitor *) {
-  color: var(--sr-s1);
+  color: var(--sr-star-ink);
   background: var(--sr-star);
   font-weight: 600;
 }
-.film-studio button.studio-primary:enabled:hover {
-  filter: brightness(1.06);
+.film-studio button.studio-primary:enabled:hover:not(.film-monitor *) {
+  background: var(--sr-star-hover);
 }
 .studio-tabs {
   position: sticky;
@@ -214,7 +214,7 @@ details.studio-section > :not(summary) {
 }
 .film-studio .studio-tabs button:is(:enabled:hover, [aria-pressed='true']) {
   color: var(--sr-t1);
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 .studio-list {
   display: flex;

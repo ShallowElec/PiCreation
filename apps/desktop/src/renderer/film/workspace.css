@@ -114,30 +114,13 @@
   --sr-t1: var(--sr-star);
 }
 .film-settings select {
-  padding: 3px 8px;
   max-width: 170px;
-  border-radius: var(--sr-r4);
-  font-size: var(--sr-f13);
-  background: var(--sr-s1);
-  color: var(--sr-t1);
 }
 .film-commandbar select {
   max-width: 170px;
-  height: 31px;
-  padding: 3px 6px 3px 10px;
-  border: 1px solid var(--sr-hair);
-  border-radius: var(--sr-r6);
-  background: var(--sr-s1);
-  color: var(--sr-t2);
-  cursor: pointer;
 }
 .film-commandbar select:first-child {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
   font-weight: 600;
-}
-.film-commandbar select:hover {
-  border-color: var(--sr-t3);
 }
 .film-commandbar option,
 .film-settings option {
@@ -208,16 +191,6 @@
 }
 .film-edit-tools select {
   margin-inline: 4px;
-  padding: 4px;
-  border-color: var(--sr-hair);
-  border-radius: var(--sr-r4);
-  background: var(--sr-s3);
-  color: var(--sr-t2);
-  font-size: var(--sr-f12);
-}
-.film-edit-tools select:hover {
-  border-color: var(--sr-t3);
-  color: var(--sr-t1);
 }
 .film-selection-count {
   padding-inline: 8px;
@@ -247,8 +220,8 @@
 .film-export-button {
   /* As wide with 导出 as with a percentage or 排队中. */
   min-width: 76px;
-  height: 31px;
-  padding: 0 15px;
+  height: 28px;
+  padding: 0 14px;
   color: var(--sr-star-ink);
   background: var(--sr-star);
   border-radius: var(--sr-r6);
