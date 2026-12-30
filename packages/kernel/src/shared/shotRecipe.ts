@@ -1,5 +1,6 @@
 /** What a new card of a shot of a film starts with, and which of its cards have another shape than the film. */
 import type { ProjectDocument } from '@picreation/core'
+import { z } from 'zod'
 import type { Episode } from './film'
 import { clipsInCut } from './followCut'
 import { fitChange, shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
@@ -86,6 +87,34 @@ export function boardRecipe(doc: ProjectDocument, episode: Pick<Episode, 'story'
     .toSorted((a, b) => (b.p.shotSince ?? 0) - (a.p.shotSince ?? 0))
   const { model, tier } = last?.p.recipe ?? usual
   return model === usual.model && tier === usual.tier ? usual : fitChange(usual, { model, tier }, offering)
+}
+
+/** What a person last chose to make shots with, on a storyboard; its size only where they picked one other than the film's. */
+const boardPick = z.object({
+  model: z.string(),
+  tier: z.string(),
+  size: z.object({ width: z.number().positive(), height: z.number().positive() }).optional(),
+})
+export type BoardPick = z.infer<typeof boardPick>
+
+/** The same by episode: for `all` its shots, and for each of the `shots` that is to differ from them. */
+export const boardPicksSchema = z.record(z.string(), z.object({ all: boardPick.optional(), shots: z.record(z.string(), boardPick) }))
+export type BoardPicks = z.infer<typeof boardPicksSchema>
+
+/**
+ * What a new card of shot `shot` starts with: the choice for that shot, else the one for all of `episode`, while its model
+ * is offered here, else what the storyboard used last (`boardRecipe`); in the size picked, or the film's (`shotRecipe`).
+ */
+export function pickedRecipe(
+  doc: ProjectDocument,
+  episode: Pick<Episode, 'id' | 'story'>,
+  shot: string,
+  { usual, picks, offering }: { usual: Recipe; picks: BoardPicks; offering: Offering },
+): Recipe {
+  const { all, shots } = picks[episode.id] ?? {}
+  const pick = [shots?.[shot], all].find((one) => one && offering.models.some(({ id }) => id === one.model))
+  const start = pick ? fitChange(usual, { model: pick.model, tier: pick.tier }, offering) : boardRecipe(doc, episode, usual, offering)
+  return { ...shotRecipe(doc, shot, start, offering), ...pick?.size }
 }
 
 /** A card that would have another shape once made again in that of the film. */

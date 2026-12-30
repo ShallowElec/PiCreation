@@ -699,6 +699,8 @@ export const editShots = defineCommand({
       }
       const { recipe, first } = card
       if (recipe.output === 'audio' || (first && recipe.output !== 'video')) throw new CommandError('请为镜头选择图片或视频')
+      if (!first && row.imageIds.some((id) => !doc.nodes[id]))
+        throw new CommandError(`镜头 ${shotDisplayNumber(row, at)} 的参考图已失效，请重新选择`)
       const { params, edges } = shotPicture(doc, row, at, recipe, key, first)
       const use =
         !!first && readImage(doc.nodes[first])?.shotId === row.id && takesOver(doc, recipe.output, [{ from: first, role: 'first' }])

@@ -6,6 +6,7 @@ import { FRAME, membersOf, readFrame } from './shared/frame'
 import { cardRects, IMAGE, nodeRect, readImage } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { cardsOf } from './shared/shots'
+import { referenceChoices } from './shared/storyboard'
 
 const shots = ['s1', 's2', 's3', 's4', 's5'].map((id) => shot(id, { action: id }))
 const wide = { ...recipe, prompt: '', width: 1344, height: 768 }
@@ -134,4 +135,15 @@ it.each([
     message: '这张卡片没有可用的画面',
   })
   expect(Object.values(film.bus.document.nodes).filter(({ type }) => type === IMAGE)).toHaveLength(1)
+})
+
+it('makes no card of a shot whose reference is gone, and says which shot it is', () => {
+  const film = setup([], { shots: [shots[0]!, { ...shots[1]!, imageIds: ['gone'] }] })
+  expect(() => add(film, missing('s1', 's2'))).toThrow('镜头 2 的参考图已失效，请重新选择')
+  expect(frames(film)).toEqual([])
+})
+
+it('offers a shot the cards that show a picture, not one with none yet', () => {
+  const film = setup([card('made', [file('1')], 's1'), card('empty', [], 's2')], { shots })
+  expect(referenceChoices(film.bus.document)).toEqual([{ id: 'made', name: 'made' }])
 })
