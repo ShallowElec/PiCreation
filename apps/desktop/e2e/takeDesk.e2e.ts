@@ -65,6 +65,7 @@ test('scrubbing within a context pass resumes to the comparison, while seeking t
     await expect(ruler).toHaveValue('72')
 
     await desk.getByRole('button', { name: /^第 1 镜，/ }).click()
+    await expect(desk.getByRole('button', { name: /^第 1 镜，/ })).toBeFocused()
     await button('连看前后').click()
     await ruler.fill('144')
     await expect(button('连看前后')).toHaveAttribute('aria-pressed', 'false')
@@ -123,6 +124,7 @@ test('auditioning a take preserves the cut; choosing it changes only the middle 
     await button('返回比稿').click()
     await expect(divider).toHaveValue(split)
     await button('返回剪辑').click()
+    await expect(editor.getByRole('button', { name: '比稿试剪', exact: true })).toBeFocused()
     await checkCut()
     expect((await rpc<Session>(page, 'session')).rev).toBe(rev)
 
