@@ -348,6 +348,12 @@ span.header-project > span {
   box-shadow: none;
 }
 
+/* As high as the figures beside it: at a card's size the ring makes the pill higher than the bar. */
+.frame-header .machine-idle .ui-ring {
+  width: 16px;
+  height: 16px;
+}
+
 /* An icon stands in for its word only where there is no room for the word. */
 .tight-icon {
   display: none;
