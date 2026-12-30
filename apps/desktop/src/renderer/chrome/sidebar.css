@@ -84,9 +84,9 @@
   width: 100%;
   height: auto;
   padding: 9px 0 8px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   color: var(--ui-dim);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   line-height: 1.5;
 }
 
@@ -113,7 +113,7 @@
   margin-block: auto;
   width: 3px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--sr-round);
   background: var(--pia-edge);
   pointer-events: none;
 }
@@ -129,8 +129,8 @@
   right: auto;
   left: calc(50% + 5px);
   height: 16px;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--sr-round);
+  font-size: var(--sr-f12);
   line-height: 16px;
 }
 

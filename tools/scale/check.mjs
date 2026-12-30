@@ -34,7 +34,7 @@ function use(value, kind) {
   const { letter, steps } = SCALE[kind]
   const px = Number(/([\d.]+)px/.exec(value)?.[1])
   if (kind === 'radius' && (px > 24 || value.includes('%'))) return 'var(--sr-round)'
-  if (!px) return `one of ${steps.map((n) => `var(--sr-${letter}${n})`).join(', ')}`
+  if (!px) return `one of ${steps.map((n) => `var(--sr-${letter}${n})`).join(', ')}, 0 or inherit`
   return `var(--sr-${letter}${steps.toSorted((a, b) => Math.abs(a - px) - Math.abs(b - px) || a - b)[0]})`
 }
 

@@ -1,7 +1,4 @@
 {
-  "agent/presence.css": {
-    "hex": 1
-  },
   "canvas/controlStudio.css": {
     "hex": 3
   },
@@ -75,8 +72,6 @@
     "hex": 60
   },
   "chrome/header.css": {
-    "font": 9,
-    "radius": 7,
     "hex": 1
   },
   "chrome/settings/plugins.css": {

@@ -23,7 +23,7 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   background: oklch(from var(--sr-void) l c h / 0.6);
   color: var(--ui-ink);
 }

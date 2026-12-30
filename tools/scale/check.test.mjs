@@ -18,6 +18,8 @@ it.each([
   ['a step with a length taken off', 'a {\n  border-radius: calc(var(--sr-r6) - 2px);\n}', 'use var(--sr-r4)'],
   ['a size in em', 'a {\n  font-size: 0.8em;\n}', '0.8em: use one of'],
   ['a size in rem inside font', 'a {\n  font: 0.7rem/1 serif;\n}', '0.7rem/1 serif: use one of'],
+  ['no corner written with a unit', 'a {\n  border-radius: 0px;\n}', ', 0 or inherit'],
+  ['the inherited size written in em', 'a {\n  font-size: 1em;\n}', ', 0 or inherit'],
   ['a size in per cent', 'a {\n  font-size: 80%;\n}', '80%: use one of'],
   ['a property in capitals', 'a {\n  FONT-SIZE: 11px;\n}', '11px: use var(--sr-f12)'],
   ['a prefixed radius', 'a {\n  -webkit-border-radius: 9px;\n}', '9px: use var(--sr-r10)'],
