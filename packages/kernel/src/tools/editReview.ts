@@ -104,10 +104,11 @@ export function registerEditReview(registry: ToolRegistry, parts: KernelParts, r
               whole: !range,
               stamp,
               ...(first && {
-                points: outstanding.map(({ frame, text, item }) => ({
+                points: outstanding.map(({ frame, text, item, code, measuredCut }) => ({
                   frame,
                   reason: reviewText(text),
                   ...(item && cues.has(item) && { caption: item }),
+                  ...(!incomplete && measuredCut && (code === 'colour' || code === 'light') && { transition: code }),
                 })),
               }),
             },

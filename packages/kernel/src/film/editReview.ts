@@ -189,6 +189,8 @@ export async function reviewEdits(
       )
       done += count
       const fresh = report.findings.filter((f) => f.frame >= range.start || f.code === 'missing')
+      // Storyboard descriptions can also suggest a lighting change. Only decoded frames measured a cut.
+      for (const finding of fresh) if (finding.code === 'light' || finding.code === 'colour') finding.measuredCut = true
       findings.push(...fresh)
       for (const part of changed) {
         if (!spans.some((span) => span.start <= Math.max(0, part.start - 1) && span.end >= part.end)) continue

@@ -12,7 +12,7 @@ export const editReviewSchema = reviewTargetSchema.extend({
 })
 export type EditReviewRequest = z.infer<typeof editReviewSchema>
 /** Measured black and silence intervals have an exclusive end. Other observations are frame markers. */
-export type EditFinding = Finding & { end?: number }
+export type EditFinding = Finding & { end?: number; measuredCut?: true }
 export interface EditReview {
   events: (EditEvent & { pending: boolean })[]
   ranges: FilmRange[]

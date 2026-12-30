@@ -176,7 +176,12 @@ export async function checkFilmExport(ctx: ToolContext, episodeId: string, recor
     return { available: true, note: 'Not the latest requested output. Check read_film before delivery.' }
   const status = await assessFilm(session, { ...filmGoal, episode: episodeId, cut: cutId }, ctx.offering?.(), ctx.exportIntents)
   // A later timeline check cannot stand in for the file. Reading a previous turn's output is not a new export.
-  if (status.delivered && ctx.turn && session.activity?.get(record.id)?.turn === ctx.turn) ctx.inspection?.(exportCheck(episodeId, record))
+  if (status.delivery?.exportId === record.id && ctx.turn && session.activity?.get(record.id)?.turn === ctx.turn) {
+    const check = exportCheck(episodeId, record)
+    check.reviewPoints = status.delivery.reviewPoints
+    if (status.delivery.reviewBlocker) check.reviewBlocker = status.delivery.reviewBlocker
+    ctx.inspection?.(check)
+  }
   const note = status.delivered
     ? `已核对成片文件与当前剪辑。${status.next}`
     : `尚未通过交付核验：${status.reason ? `${status.reason}。` : ''}${status.next}。`

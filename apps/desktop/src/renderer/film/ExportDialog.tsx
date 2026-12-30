@@ -379,6 +379,23 @@ interface Finding {
   key: string | undefined
 }
 
+type ReviewPoint = NonNullable<Delivery['reviewPoints']>[number]
+
+function evidenceOf(row: Finding | ReviewPoint, record: FilmExport) {
+  if ('frame' in row) {
+    const at = row.frame - (record.range?.start ?? 0)
+    return { key: row.intentKey, message: `第 ${row.frame + 1} 帧：${row.reason}`, start: at / record.fps, text: timecode(at, record.fps) }
+  }
+  const { code, start, end, message } = row.warning
+  const span = interval(row.warning, record)
+  const kind = code === 'black' ? '黑场' : code === 'silence' ? '长静音' : undefined
+  const text =
+    kind && start !== undefined && end !== undefined && start >= 0 && end > start
+      ? `${clock(start)}–${clock(end)}`
+      : span && spanText(span, record.fps)
+  return { key: row.key, kind, message, start, text, span: visualRisk(code) ? span : undefined }
+}
+
 function findingsOf(record: FilmExport, episodeId: string | undefined) {
   const other: Finding[] = []
   const silence: Finding[] = []
@@ -427,6 +444,7 @@ function canInspect(s: State, documentId: string, principal: State['principal'])
 function Findings({
   store,
   record,
+  reviewPoints,
   episodeId,
   here,
   seek,
@@ -435,6 +453,7 @@ function Findings({
 }: {
   store: Store
   record: FilmExport
+  reviewPoints?: Delivery['reviewPoints']
   episodeId: string | undefined
   here: boolean
   seek: Seek
@@ -480,21 +499,15 @@ function Findings({
       if (store.state.agentSending === request) store.set({ agentSending: null })
     }
   }
-  const show = ({ warning, key }: Finding, index: number) => {
-    const { code, start, end, message } = warning
-    const span = interval(warning, record)
-    const kind = code === 'black' ? '黑场' : code === 'silence' ? '长静音' : undefined
-    const text =
-      kind && start !== undefined && end !== undefined && start >= 0 && end > start
-        ? `${clock(start)}–${clock(end)}`
-        : span && spanText(span, record.fps)
+  const show = (row: Finding | ReviewPoint, index: number) => {
+    const { key, message, kind, start, text, span } = evidenceOf(row, record)
     const marked = !!key && accepted?.has(key)
     return (
       <div className="film-export-warning" key={key ?? index} data-intended={marked || undefined}>
         <span className="film-export-evidence">
           {kind && text ? `有${kind}${marked ? '' : '，请核对'}` : message}
           {text && <SeekTime seek={seek} start={start!} text={text} />}
-          {span && here && visualRisk(code) && (
+          {span && here && (
             <button
               type="button"
               className="link"
@@ -531,11 +544,12 @@ function Findings({
   }
   return (
     <div className="film-export-findings">
-      {here && eligible && (
+      {here && (eligible || reviewPoints?.some((point) => point.intentKey)) && (
         <p className="film-export-note">
           标记仅限你在本项目中使用，不发送画面。小派保留检测结果，只跳过同一剪辑、同一成片、同一时段的这项复核。
         </p>
       )}
+      {reviewPoints?.map(show)}
       {other.map(show)}
       <Stretches label="长静音" rows={silence} show={show} />
       {black.length ? <Stretches label="黑场" rows={black} show={show} /> : <p className="film-export-note">未检测到黑场。</p>}
@@ -688,7 +702,7 @@ function Inspection({
   const { saving, saved, save } = useSaving(store, record)
   const video = useRef<HTMLVideoElement>(null)
   const offset = record.range?.start ?? 0
-  const initialFrame = useRef(reviewPoints?.[0]?.frame)
+  const initial = useRef(true)
   const [failed, setFailed] = useState(false)
   const [scope, request] = useState<Span | 'whole'>()
   const launch = useRef<HTMLButtonElement>(null)
@@ -708,7 +722,7 @@ function Inspection({
     const player = video.current
     if (!player) return
     // A click can beat loadedmetadata. Never take the person back to the first finding.
-    initialFrame.current = undefined
+    initial.current = false
     player.pause()
     player.currentTime = start
     if (focus) {
@@ -750,7 +764,11 @@ function Inspection({
         src={assetUrl(record.video.asset)}
         poster={!reviewPoints?.length && record.video.poster ? assetUrl(record.video.poster) : undefined}
         onLoadedMetadata={() => {
-          if (initialFrame.current !== undefined) seek((initialFrame.current - offset) / record.fps, false)
+          if (!initial.current) return
+          initial.current = false
+          const keys = store.state.agent?.exportIntents
+          const first = reviewPoints?.find(({ intentKey }) => !intentKey || !keys?.includes(intentKey))
+          if (first) seek((first.frame - offset) / record.fps, false)
         }}
         onError={() => setFailed(true)}
       />
@@ -807,15 +825,6 @@ function Inspection({
         ) : null}
       </div>
       <p className="film-export-note">仅针对这条成片，不代表当前剪辑。构图与遮挡为本地估算，时码不含出点。</p>
-      {reviewPoints?.map(({ frame, reason }) => {
-        const at = frame - offset
-        return (
-          <div className="film-export-warning" key={`${frame}:${reason}`}>
-            第 {frame + 1} 帧：{reason}
-            <SeekTime seek={seek} start={at / record.fps} text={timecode(at, record.fps)} />
-          </div>
-        )
-      })}
       {here && scope ? (
         <ReviewRequest
           store={store}
@@ -847,6 +856,7 @@ function Inspection({
       <Findings
         store={store}
         record={record}
+        reviewPoints={reviewPoints}
         episodeId={editable ? source?.episodeId : undefined}
         here={!!here}
         seek={seek}

@@ -2,6 +2,7 @@ import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { CreationProgress } from '@picreation/kernel/shared/creation'
 import { filmPlace } from '@picreation/kernel/shared/film'
 import { useMemo, useState } from 'react'
+import { creationStatus, deliveryOf } from '../activity/words'
 import { exportRecord } from '../film/exports'
 import * as icon from '../icons'
 import { holds, useStore, type Store } from '../store'
@@ -13,7 +14,7 @@ import { liveDesk } from './useCutDesk'
 export type Delivery = NonNullable<CreationProgress['steps'][number]['delivery']>
 
 /** A receipt names an export; a verified plan also pins its episode and file. */
-export function useDelivery(store: Store, target: string | Delivery | undefined, review = false) {
+export function useDelivery(store: Store, target: string | Delivery | undefined) {
   const doc = useStore(store, (s) => (target ? s.doc : null))
   return useMemo(() => {
     if (!doc || !target) return
@@ -25,13 +26,33 @@ export function useDelivery(store: Store, target: string | Delivery | undefined,
       if (!current() || store.state.doc !== doc) return
       const start = record.range?.start ?? 0
       const reviewPoints =
-        review && typeof target !== 'string'
-          ? target.reviewPoints?.filter(({ frame }) => frame >= start && frame < start + record.frames)
-          : undefined
+        typeof target === 'string' ? undefined : target.reviewPoints?.filter(({ frame }) => frame >= start && frame < start + record.frames)
       store.set({ exportDialog: { record, reviewPoints }, result: null })
     }
     return { episode, record, open }
-  }, [store, doc, target, review])
+  }, [store, doc, target])
+}
+
+/** The old snapshot can pin a receipt's file, but only the matching live plan can speak for its current review. */
+export function useReceiptDelivery(store: Store, receipt: Receipt | undefined) {
+  const live = useStore(store, (s) => (receipt?.exportId && s.agent?.creation?.turn === receipt.turn ? s.agent.creation : undefined))
+  const original = useStore(store, (s) =>
+    receipt?.exportId ? deliveryOf(s.results.findLast(({ end }) => end.turn === receipt.turn)?.end.creation) : undefined,
+  )
+  const pinned = original && original.exportId === receipt?.exportId ? original : undefined
+  const now = deliveryOf(live)
+  const matches =
+    now && now.exportId === receipt?.exportId && (!pinned || (pinned.episodeId === now.episodeId && pinned.asset === now.asset))
+  const delivery = useDelivery(store, matches ? now : (pinned ?? receipt?.exportId))
+  const verdict =
+    delivery &&
+    live &&
+    matches &&
+    !receipt.undone &&
+    ((live.state === 'partial' && receipt.outcome === 'unverified') || (live.state === 'delivered' && receipt.outcome === 'done'))
+      ? creationStatus(live)
+      : undefined
+  return { delivery, verdict }
 }
 
 /** The sheet owns the ledger, undo and costs. Keep an unfinished edit actionable even when the sheet stayed closed. */
@@ -52,13 +73,15 @@ export function CutReceipt({
   const place = step && 'node' in step ? filmPlace(step.node) : null
   const status = cutOutcome(outcome)
   const node = useStore(store, (s) => step && 'node' in step && s.doc.nodes[step.node])
-  const delivery = useDelivery(store, exportId)
+  const { delivery, verdict } = useReceiptDelivery(store, receipt)
+  const label = verdict ?? status
   const canContinue = useStore(
     store,
     (s) => s.online && !s.agentSending && !pageTurn(s) && holds(s, 'edit') && s.agentPrompts.some((p) => p.turn === turn),
   )
   // Never present an unverified delivery claim as the outcome of an inspection.
-  const separate = message && (outcome === 'partial' || outcome === 'unverified') && reply && reply !== message
+  const quote = (status || !inSheet) && reply && reply !== message
+  const separate = quote && (verdict || (message && (outcome === 'partial' || outcome === 'unverified')))
   const visit = () => {
     if (step) {
       if ('node' in step) {
@@ -76,7 +99,7 @@ export function CutReceipt({
   }
   return (
     <div className="agent-visit" role="status" aria-label="Agent 这一轮的结果">
-      {!inSheet && status && <Status tone={status.tone}>{status.word}</Status>}
+      {!inSheet && label && <Status tone={label.tone}>{label.word}</Status>}
       {step &&
         (place && !['cut', 'shot', 'story'].includes(place.type) ? (
           step.label
@@ -95,8 +118,13 @@ export function CutReceipt({
           </button>
         ))}
       {step?.reason && <span className="agent-reason">{step.reason}</span>}
-      {status && message && <span className="receipt-message">{message}</span>}
-      {(status || !inSheet) && reply && reply !== message && (!separate || details) && (
+      {status && message && (
+        <span className="receipt-message">
+          {verdict && inSheet && '当前：'}
+          {message}
+        </span>
+      )}
+      {quote && (!separate || details) && (
         <span className="receipt-message">
           {separate && '小派原话：'}
           {reply}
@@ -112,7 +140,7 @@ export function CutReceipt({
           {delivery ? '查看成片' : '成片记录不可用'}
         </button>
       )}
-      {status && canContinue && !receipt.undone && (
+      {status && !verdict && canContinue && !receipt.undone && (
         <button
           type="button"
           className="link receipt-next"

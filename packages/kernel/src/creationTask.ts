@@ -564,7 +564,8 @@ export class CreationTask {
       .filter(Boolean)
       .join(' · ')
     const setup = !this.checksOnly && !delivered && (!shots || ready < shots) ? this.computeReport : undefined
-    const blocker = this.failure ?? setup?.reason ?? film.reason ?? this.#checkFailure
+    // A decision can change which frame needs review after the turn has ended.
+    const blocker = (film.delivery && film.reason) ?? this.failure ?? setup?.reason ?? film.reason ?? this.#checkFailure
     const state = waiting
       ? 'waiting'
       : status || film.exporting

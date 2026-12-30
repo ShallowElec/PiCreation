@@ -884,7 +884,7 @@ function flagged(first: number, second: number): CreationSnapshot {
   return { ...accepted, state: 'partial', action: '成片待复核', steps: [{ ...step, done: false, delivery }] }
 }
 
-function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' = 'accepted', range?: FilmExport['range']) {
+function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' | 'unique' = 'accepted', range?: FilmExport['range']) {
   const name = '归航'
   const still = { name, kind: 'image' as const, asset: `${'c'.repeat(64)}.png` }
   const output = (id: string, cutId: string, created: number, digit: string): FilmExport => ({
@@ -902,7 +902,7 @@ function deliveries(status: 'accepted' | 'identical' | 'deleted' | 'replaced' = 
   })
   const first = emptyEpisode('harbor', '第 1 集')
   first.cuts = [emptyCut('copy', name)]
-  first.exports = [output('accepted', 'copy', 1, status === 'identical' ? 'a' : 'd')]
+  if (status !== 'unique') first.exports = [output('accepted', 'copy', 1, status === 'identical' ? 'a' : 'd')]
   const episode = emptyEpisode('sea', '第 2 集')
   episode.cuts = [emptyCut('original', name), emptyCut('copy', name)]
   episode.exports = [output('latest', 'original', 2, 'b')]
@@ -932,12 +932,103 @@ it.each(['accepted', 'identical'] as const)(
   },
 )
 
+it('opens the same cut point from the receipt and the plan and follows confirmation and reversal without replaying the turn', async () => {
+  const point = { frame: 12, reason: '请确认色彩变化', intentKey: 'color-cut' }
+  const message = `第 13 帧：${point.reason}`
+  const reply = '未发现异常。'
+  const step = accepted.steps[0]!
+  const delivery = { ...step.delivery!, reviewPoints: [point] }
+  const plan = (done: boolean): CreationSnapshot => ({
+    ...film,
+    state: done ? 'delivered' : 'partial',
+    action: done ? '成片已核验' : '成片待复核',
+    reason: done ? undefined : message,
+    next: done ? '预览成片' : '核对切点',
+    steps: [...film.steps.slice(0, -1).map((item) => ({ ...item, done: true })), { ...step, done, delivery }],
+  })
+  const doc = deliveries('unique')
+  const opened = { episode: 'sea', cuts: { sea: 'copy' } }
+  const view = await ended(
+    [],
+    { outcome: 'failed', creation: plan(false), reason: message, said: reply },
+    { doc, opened, workspace: 'edit', rev: 7, documentId: 'document', spent: [], preferences: defaultPreferences('1') },
+    { outcome: 'unverified', exportId: delivery.exportId, message, reply },
+  )
+  const { store } = view
+  vi.spyOn(api, 'ownActivity').mockResolvedValue({ entries: [], more: false, turns: {}, unsaved: false })
+  const receipt = store.state.agent!.receipts[0]!
+  const { message: _resolved, ...confirmed } = receipt
+  const refresh = (done: boolean) =>
+    view.settle(() =>
+      store.set({
+        principal: { ...store.state.principal, scopes: ['view', 'edit', 'own'] },
+        agent: {
+          ...store.state.agent!,
+          creation: { ...plan(done), spent: [] },
+          receipts: [done ? { ...confirmed, outcome: 'done' } : receipt],
+        },
+      }),
+    )
+  const decide = vi.spyOn(api, 'agentExportDecision').mockClear().mockResolvedValue(undefined)
+  const prompt = vi.spyOn(api, 'agentPrompt').mockClear()
+  const target = { documentId: 'document', rev: 7, episodeId: 'sea', exportId: delivery.exportId, key: point.intentKey }
+  const pending = '任务结果：Agent 已导出，待复核'
+  await refresh(false)
+  expect(marks(view)).toContain(pending)
+  expect(view.text()).toContain('4/5 步')
+  expect(view.text()).not.toMatch(/未通过验收|尚未交付|未发现异常/)
+  await view.click(pending)
+  expect(view.text()).toContain('本轮结束时：已导出，待复核')
+  expect(view.text()).toContain(`当前：${message}`)
+  await view.click('明细')
+  expect(view.text()).toContain(`小派原话：${reply}`)
+  await view.click('查看成片')
+  expect(view.tagged('video')[0]?.src).toBe(`assets/${delivery.asset}`)
+  expect(view.said()).toContain('定位成片 00:00:00:12')
+  await view.click(`标为创作意图：${message} 00:00:00:12`)
+  expect(decide).toHaveBeenCalledExactlyOnceWith({ ...target, intentional: true })
+  expect(marks(view)).toContain(pending)
+  await refresh(true)
+  await view.click('关闭')
+  expect(marks(view)).toContain('任务结果：Agent 成片已交付')
+  await view.click('任务结果：Agent 成片已交付')
+  expect(view.text()).toContain(`当时原因：${message}`)
+  expect(view.text()).not.toContain(`当前：${message}`)
+  expect(view.text()).toContain(`小派原话：${reply}`)
+  await view.click('关闭任务结果')
+  await view.click('创作进度')
+  expect(view.text()).toContain('5/5 步')
+  await view.click('验收成片：查看成片')
+  const pause = vi.fn()
+  await view.fire('loadedmetadata', '已导出成片', {}, { pause })
+  expect(pause).not.toHaveBeenCalled()
+  await view.click(`撤销创作意图标记：${message} 00:00:00:12`)
+  expect(decide).toHaveBeenLastCalledWith({ ...target, intentional: false })
+  await refresh(false)
+  await view.click('关闭')
+  expect(marks(view)).toContain(pending)
+  expect(view.text()).toContain('4/5 步')
+  expect(store.state).toMatchObject({ doc, opened, workspace: 'edit', rev: 7 })
+  expect(prompt).not.toHaveBeenCalled()
+})
+
+it.each(['deleted', 'replaced'] as const)('does not redirect a %s receipt to a namesake export or label it for review', async (status) => {
+  const plan = flagged(0, 36)
+  const view = await ended([], { creation: plan }, { doc: deliveries(status) }, { outcome: 'unverified', exportId: 'accepted' })
+  await view.settle(() => view.store.set({ agent: { ...view.store.state.agent!, creation: { ...plan, spent: [] } } }))
+  expect(marks(view)).toContain('任务结果：Agent 未通过验收')
+  expect(view.text()).not.toContain('已导出，待复核')
+  expect(view.said()).toContain('成片记录不可用')
+  expect(view.said()).not.toContain('查看成片')
+})
+
 it('opens the exact export for review without counting a flagged caption as accepted', async () => {
   const reason = '第 130 帧：文字可能超出画面边缘 5% 的安全区，请核对画面。'
   const steps = [{ ...accepted.steps[0]!, done: false }]
   const plan = { ...accepted, steps, state: 'partial' as const, action: '成片待复核', reason, next: '核对字幕' }
   const view = await ended([], {}, filming(plan, { doc: deliveries(), preferences: defaultPreferences('1') }))
   await view.click('创作进度')
+  expect(view.text()).toContain('已导出，待复核')
   expect(view.text()).toContain(reason)
   expect(view.text()).toContain('0/1 步')
   const label = '验收成片：查看成片'

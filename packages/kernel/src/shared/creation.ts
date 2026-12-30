@@ -10,7 +10,7 @@ const reviewPoint = z.object({ frame: z.int().nonnegative(), reason: z.string() 
 const reviewFinding = z.object({
   scope: z.string(),
   reason: z.string(),
-  points: z.array(reviewPoint.extend({ caption: z.string().optional() })).optional(),
+  points: z.array(reviewPoint.extend({ caption: z.string().optional(), transition: z.enum(['colour', 'light']).optional() })).optional(),
 })
 
 const filmGoal = z.object({
@@ -56,7 +56,9 @@ const delivery = z.object({
   episodeId: z.string(),
   exportId: z.string(),
   asset: z.string(),
-  reviewPoints: z.array(reviewPoint).optional(),
+  reviewPoints: z.array(reviewPoint.extend({ intentKey: z.string().optional() })).optional(),
+  /** A missing measurement is not an intentional cut, even after all visible points are confirmed. */
+  reviewBlocker: z.string().optional(),
 })
 
 export interface FilmAssessment {
