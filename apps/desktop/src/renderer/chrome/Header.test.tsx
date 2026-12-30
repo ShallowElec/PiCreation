@@ -375,6 +375,18 @@ it('closes 小派’s line by Escape on its button too, which the press that ope
   expect(store.state.agentLine).toBe(false)
 })
 
+it.each([
+  ['lets go of the focus as a click closes 小派’s line on the canvas', 'canvas', 1, 1],
+  ['keeps the focus as a key closes it there', 'canvas', 0, 0],
+  ['keeps the focus as a click closes it on another page', 'board', 1, 0],
+] as const)('%s', async (_, at, detail, times) => {
+  const store = page({ at })
+  store.set({ agentLine: true })
+  const blur = vi.fn()
+  await mount(<Header store={store} />).fire('click', '问小派', { detail }, { blur })
+  expect([store.state.agentLine, blur.mock.calls.length]).toEqual([false, times])
+})
+
 it('leaves its keys to a menu or a drawer open over the page', async () => {
   const undo = vi.spyOn(act, 'undo').mockResolvedValue(undefined)
   const shown = mount(<Header store={page({ at: 'board', history: { undo: '修改镜头' } })} />)

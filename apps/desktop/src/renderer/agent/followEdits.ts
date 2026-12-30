@@ -69,10 +69,14 @@ export function useFollowEdits(store: Store): void {
       // Folding the line and opening this turn's sheet are part of watching it. A pan or another press still takes over.
       if (event && event.target !== window && event.target instanceof Element) {
         if (event instanceof KeyboardEvent && event.key === 'Escape' && event.target.matches('.agent-field')) return
+        // Its button folds it too, by a press or a key; Escape there only while it is open.
+        const pressed = event.type === 'pointerdown' || (event instanceof KeyboardEvent && (event.key === 'Enter' || event.key === ' '))
+        const folds = pressed || (event instanceof KeyboardEvent && event.key === 'Escape' && store.state.agentLine)
+        if (folds && event.target.closest('.ask-agent')) return
         if (
           prompt?.turn &&
           !store.state.result &&
-          (event.type === 'pointerdown' || (event instanceof KeyboardEvent && (event.key === 'Enter' || event.key === ' '))) &&
+          pressed &&
           event.target.closest('[data-result-turn]')?.getAttribute('data-result-turn') === prompt.turn
         )
           return

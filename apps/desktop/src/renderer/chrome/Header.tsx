@@ -510,7 +510,12 @@ function AskAgent({ store }: { store: Store }) {
       aria-label="问小派"
       aria-description={doing && `小派正在做：${doing}`}
       data-tip={open ? '收起小派' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
-      onClick={() => store.set(open ? { agentLine: false } : { openAgent: true })}
+      onClick={(e) => {
+        const { workspace, place } = store.state
+        // On the canvas Space moves the picture again, and would press the button; pressed by a key, it keeps the focus.
+        if (open && e.detail && workspace === 'canvas' && place.place === 'canvas') e.currentTarget.blur()
+        store.set(open ? { agentLine: false } : { openAgent: true })
+      }}
       onKeyDown={open ? closesOnEscape(() => store.set({ agentLine: false })) : undefined}
     >
       <img className="agent-companion" src={companion} alt="" draggable={false} />
