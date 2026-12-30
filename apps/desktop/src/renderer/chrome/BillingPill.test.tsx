@@ -83,6 +83,11 @@ function pills(machines: MachineInfo[], colab: Partial<ColabStatus> = {}, remote
   vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, ...colab })
   const session = {
     runs: [],
+    asks: [],
+    backend: { models: [], backends: [] },
+    history: {},
+    downloads: { downloads: [] },
+    plugins: { plugins: [] },
     llmSpent: [],
     spent: [],
     saved: { state: 'saved' },

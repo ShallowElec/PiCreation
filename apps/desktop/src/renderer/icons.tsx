@@ -43,10 +43,15 @@ const fine = (d: string) =>
     )
   }
 
-/** The four-point star with rounded tips: the app's mark, and the button everything else unfolds from. */
-export const Star = ({ size }: { size?: number }) => (
-  <Icon size={size} filled>
-    <path d="M12 2.5C12.7 8 16 11.3 21.5 12 16 12.7 12.7 16 12 21.5 11.3 16 8 12.7 2.5 12 8 11.3 11.3 8 12 2.5Z" />
+export const Menu = () => (
+  <Icon>
+    <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+  </Icon>
+)
+
+export const Home = () => (
+  <Icon>
+    <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z" />
   </Icon>
 )
 
@@ -123,7 +128,7 @@ export const Viewfinder = () => (
   </Icon>
 )
 
-/** A spark and a small one beside it: the built-in agent, outlined, so it reads apart from the filled star it unfolds from. */
+/** A spark and a small one beside it: the built-in agent. */
 export const Spark = () => (
   <Icon>
     <path d="M10 3.5c.5 4 2.5 6 6.5 6.5-4 .5-6 2.5-6.5 6.5-.5-4-2.5-6-6.5-6.5 4-.5 6-2.5 6.5-6.5Z" />
@@ -353,8 +358,12 @@ export const Layers = () => (
   </Icon>
 )
 
-/** Make the picture: the star again, since making pictures is what the app is. */
-export const Generate = () => <Star size={16} />
+/** Make the picture: a four-point star with rounded tips. */
+export const Generate = () => (
+  <Icon size={16} filled>
+    <path d="M12 2.5C12.7 8 16 11.3 21.5 12 16 12.7 12.7 16 12 21.5 11.3 16 8 12.7 2.5 12 8 11.3 11.3 8 12 2.5Z" />
+  </Icon>
+)
 
 /** Make it again, or once more. */
 export const Again = () => (
@@ -586,7 +595,7 @@ export const Heart = ({ filled }: { filled?: boolean }) => (
   </Icon>
 )
 
-/** A five-point star, as the app's own mark has four: a favourite, filled; not, an outline. */
+/** A five-point star: a favourite, filled; not, an outline. */
 export const Favourite = ({ filled }: { filled?: boolean }) => (
   <Icon filled={filled}>
     <path d="m12 4 2.4 5.1 5.6.7-4.1 3.8 1.1 5.6-5-2.8-5 2.8 1.1-5.6L4 9.8l5.6-.7z" />

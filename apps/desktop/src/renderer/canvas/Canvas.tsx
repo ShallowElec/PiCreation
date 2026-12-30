@@ -438,7 +438,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   /** Tidies the selection: the one frame selected, or the pictures and frames selected, or else everything. */
   const tidySelected = () => void act.tidy(store, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
 
-  // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
+  // The rail's ⋯, the sidebar and other menus test their `when` against what the canvas is in, as its keys do.
   const [inDepth, anySelected, inEdit, inMask, inReview, inCompare] = [
     openNode !== null,
     selected.size > 0,

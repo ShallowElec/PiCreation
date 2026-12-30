@@ -566,7 +566,7 @@ function Created({ id, tokens, ...shown }: Made & { store: Store; name: string; 
 
 function Shown({ store, name, token, reach, onDone }: Omit<Made, 'id'> & { store: Store; name: string; onDone(): void }) {
   // Leaving would throw away a token shown this once, which stays valid: only 完成 leaves it, not Escape, the place's
-  // 返回, 设置's section list and search, or the ✦ row.
+  // 返回, 设置's section list and search, or the sidebar.
   const keep = () => toast('访问令牌只显示这一次，复制后点「完成」')
   useBackTo('token-shown', keep)
   useStay(keep)

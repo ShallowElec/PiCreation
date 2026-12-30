@@ -1,5 +1,5 @@
 /**
- * The search in the ✦ row (canvas/search.ts). Its icon unfolds a field in the row, and what it finds lists above it,
+ * The search in the canvas's rail (canvas/search.ts). Its icon unfolds a field beside it, and what it finds lists under that,
  * each hit with its picture, or its kind's mark without one, its name and each way it was found as a chip; the filters
  * stay over the list as chips that add themselves to the query, and × empties it. ↑ ↓ choose a hit; Enter or a click
  * glides the camera there, then selects the hit and flashes it, as a row of the queue does, and the search stays open for

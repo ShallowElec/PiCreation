@@ -1,7 +1,7 @@
 /**
  * The page's one place for the kernel's questions (`Ask`), and on a server for devices asking to join the person's
- * account (`joinAsk`): a card that unfolds out of the star in the corner, the
- * oldest question for this tab first, and folds back into it once answered here or anywhere else. While it is open
+ * account (`joinAsk`): a card in the window's bottom-left corner,
+ * which unfolds out of the corner where ☰ is, the oldest question for this tab first, and folds back once answered here or anywhere else. While it is open
  * the canvas's keys rest; Enter says yes to an ordinary question, only a click says yes to something that cannot be
  * taken back, and Escape says no. A question about a picture first brings it into view and makes it flash, so it is
  * answered knowing which. A page may claim questions about what it shows, as the Agent page a login's under its
@@ -145,7 +145,7 @@ function Card({
   ask: PendingAsk
   /** The questions waiting for this tab, this one included. */
   waiting: number
-  /** Asked in a page, which it neither unfolds from the star into nor folds back. */
+  /** Asked in a page, which it neither unfolds into nor folds back. */
   inline: boolean
   closing: boolean
   /** The person asked to see it just now, so the keys come to it. */
@@ -164,14 +164,14 @@ function Card({
   const [now, setNow] = useState(() => Date.now())
   const safe = safeChoice(ask)
 
-  // It grows out of the star, from nearly no size at the corner to its place, and goes back the same way.
+  // It grows out of the corner whose ☰ says that it waits, from nearly no size to its place, and goes back the same way.
   useLayoutEffect(() => {
     const el = card.current
     if (!el) return
     if (!inline) {
       const box = el.getBoundingClientRect()
-      const star = { x: 46, y: innerHeight - 42 }
-      const folded = { transform: `translate(${star.x - box.x - box.width / 2}px, ${star.y - box.y - box.height / 2}px) scale(0.05)` }
+      const from = { x: 32, y: 24 }
+      const folded = { transform: `translate(${from.x - box.x - box.width / 2}px, ${from.y - box.y - box.height / 2}px) scale(0.05)` }
       unfolding.current = el.animate([folded, { transform: 'none' }], {
         ...UNFOLD,
         duration: duration('unfold', UNFOLD.duration),

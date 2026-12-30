@@ -280,7 +280,7 @@ it('keeps the error of a place to the place, whose way back stays', async () => 
   const { page, store } = app('edit')
   await page.settle(() => store.set({ place: { place: 'servers' } }))
   expect(page.text()).toContain('这个页面出错了')
-  await page.click('回到剪辑')
+  await page.click('回到「潮汐来信」')
   expect(store.state.place.place).toBe('canvas')
 })
 

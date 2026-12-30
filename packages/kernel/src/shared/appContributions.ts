@@ -287,7 +287,7 @@ export type KeyCommand = (typeof APP_KEYBINDINGS)[number]['command']
 type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 
 /**
- * The entries of menu `star.row`, which the page spreads over the tool rail, the top clusters and the ✦'s places (its
+ * The entries of menu `star.row`, which the page spreads over the tool rail, the header and the sidebar (its
  * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. Downloads are a section of 模型库, whose
  * icon counts them.
  */

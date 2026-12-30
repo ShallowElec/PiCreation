@@ -258,7 +258,7 @@ it('is on every page once: in its bar, over a place, and on the page of all proj
   await frame.settle(() => store.set({ home: false }))
   expect([stops(), corner()]).toEqual([['停止「Codex」'], []])
   await frame.settle(() => store.set({ place: { place: 'activity' } }))
-  expect([stops(), corner()]).toMatchObject([['停止「Codex」'], [{}]])
+  expect([stops(), corner()]).toEqual([['停止「Codex」'], []])
   await frame.settle(() => store.set({ home: true, place: { place: 'canvas' } }))
   expect([stops(), corner()]).toEqual([['停止「Codex」'], []])
   expect(frame.text()).toContain('Codex「Sea」')

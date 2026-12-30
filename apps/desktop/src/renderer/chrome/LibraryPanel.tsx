@@ -9,7 +9,7 @@ import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { allRects, failed } from '../actions'
 import { send } from '../actions/commands'
 import { Library } from '../film/Library'
-import type { FilmEditor } from '../film/project'
+import { useFilm } from '../film/project'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { holds, shotAmong, useStore, type Store } from '../store'
@@ -46,7 +46,8 @@ async function addCard(store: Store, source: FilmSource): Promise<void> {
   }
 }
 
-export function LibraryPanel({ store, editor }: { store: Store; editor: FilmEditor }) {
+export function LibraryPanel({ store }: { store: Store }) {
+  const editor = useFilm(store)
   const shows = usePanel(store, 'left')
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const { shots } = activeEpisode(editor.film).story

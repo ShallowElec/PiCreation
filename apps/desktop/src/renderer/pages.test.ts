@@ -8,6 +8,9 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
+const keeping = vi.hoisted(() => ({ now: false }))
+vi.mock(import('./modal'), async (original) => ({ ...(await original()), stayed: () => keeping.now }))
+
 /** A window on `workspace`, begun from the canvas, which says where its cards go. */
 function windowOn(workspace: Workspace) {
   const store = new Store({ runs: [], principal: { scopes: ['view', 'edit'] } } as unknown as Session, { state: 'idle' })
@@ -71,4 +74,15 @@ it('a viewer can inspect the cut from home but cannot open a composer or start e
   }
   startFromHome(store, 'edit')
   expect(store.state).toMatchObject({ home: false, workspace: 'edit' })
+})
+
+it('leaves a place for the page it goes to, unless a page of the place keeps the window', () => {
+  const store = windowOn('canvas')
+  store.set({ place: { place: 'settings' } })
+  keeping.now = true
+  goTo(store, { workspace: 'edit' })
+  const kept = [store.state.place.place, store.state.workspace]
+  keeping.now = false
+  goTo(store, { workspace: 'edit' })
+  expect([kept, store.state.place.place, store.state.workspace]).toEqual([['settings', 'canvas'], 'canvas', 'edit'])
 })

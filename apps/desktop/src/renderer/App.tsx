@@ -10,12 +10,15 @@ import { AwaitedPicture } from './canvas/hooks/useAwaitedStart'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
 import { useViewReport } from './canvas/viewReport'
+import { AskPanel } from './chrome/AskPanel'
 import { ConnectionNotice, PageFailed, ProjectClosed, SignedOut } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
 import { Header } from './chrome/Header'
 import { LeaveQuestion } from './chrome/LeaveQuestion'
+import { LibraryPanel } from './chrome/LibraryPanel'
 import { Part } from './chrome/Part'
+import { Sidebar } from './chrome/Sidebar'
 import { CollaborationProvider } from './collaboration/Collaboration'
 import { ExportRecord } from './film/ExportDialog'
 import { FilmWorkspace } from './film/FilmWorkspace'
@@ -49,6 +52,7 @@ function Pages({ store }: { store: Store }) {
   const signedOut = useStore(store, (s) => s.signedOut)
   const root = useStore(store, (s) => s.principal.root)
   const home = useStore(store, (s) => s.home)
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
   const workspace = useStore(store, (s) => s.workspace)
   if (signedOut) return <SignedOut server={server} why={signedOut} />
   if (closed !== null) return <ProjectClosed reason={closed} />
@@ -57,6 +61,8 @@ function Pages({ store }: { store: Store }) {
       <CollaborationProvider store={store}>
         <Follow store={store} />
         <AgentsFrame store={store}>
+          {(!home || away) && <Header store={store} />}
+          <Sidebar store={store} />
           <Stage store={store}>
             {home ? (
               <Part id="page projects">
@@ -66,7 +72,7 @@ function Pages({ store }: { store: Store }) {
               </Part>
             ) : (
               <>
-                <Header store={store} />
+                {workspace !== 'edit' && <LibraryPanel store={store} />}
                 {workspace === 'canvas' ? (
                   <Part id="page canvas" key="canvas">
                     <Canvas store={store} view={view} navigation={navigation} />
@@ -83,6 +89,7 @@ function Pages({ store }: { store: Store }) {
             )}
           </Stage>
         </AgentsFrame>
+        <AskPanel store={store} />
         <Corners store={store} view={view} navigation={navigation} />
         <QuestionSheet store={store} />
       </CollaborationProvider>

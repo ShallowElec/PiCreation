@@ -25,6 +25,10 @@ const store = () =>
     {
       saved: { state: 'saved' },
       runs: [],
+      asks: [],
+      backend: { models: [], backends: [] },
+      downloads: { downloads: [] },
+      history: {},
       llmSpent: [],
       spent: [],
       document: { nodes: { t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '海景', text: '一座灯塔' } } }, edges: {} },

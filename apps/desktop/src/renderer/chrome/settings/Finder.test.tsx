@@ -119,7 +119,7 @@ it('Escape on a page a search result opened in another place goes back to the se
 it('settings opened again after the canvas, by way of another place, show their sections and not the last search', async () => {
   const { page, store, finder } = settings()
   await page.type('搜索设置', '外部')
-  // The ✦ row opens another place with no way back to settings, and from there Escape goes to the canvas.
+  // The sidebar opens another place with no way back to settings, and from there Escape goes to the canvas.
   store.set({ place: { place: 'models' } })
   page.show(<p>模型库</p>)
   store.set({ place: CANVAS })

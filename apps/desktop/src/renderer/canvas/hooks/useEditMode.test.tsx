@@ -664,7 +664,7 @@ it.each([
   const dock = Object.assign(document.createElement('div'), {
     getBoundingClientRect: () => ({ left: 0, top, width: view.viewport.w, height: view.viewport.h - top }),
   })
-  vi.spyOn(document, 'querySelector').mockImplementation((selector) => (selector === '.agent-dock' ? dock : null))
+  vi.spyOn(document, 'querySelector').mockImplementation((selector) => (selector === '.ask-panel' ? dock : null))
   add('late')
   frames(paints)
   await act(async () => undefined)

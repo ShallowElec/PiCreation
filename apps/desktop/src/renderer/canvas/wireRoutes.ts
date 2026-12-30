@@ -157,7 +157,7 @@ export function wireCurve(a: Point, b: Point): Curve {
 /**
  * What a wire is routed round: what the cards at its ends draw, the cards that reach into `area`, and the open frames
  * there that hold neither end, which it goes round whole rather than through the gaps between their cards; and the
- * page's own controls floating over the window there (the tool rail, the ✦, the project's pill), as the camera has them
+ * page's own controls floating over the window there (the header, the tool rail, the zoom pill), as the camera has them
  * now, which a wire is never let run under where another way round keeps it clear of them.
  */
 export interface Around {

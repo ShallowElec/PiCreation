@@ -354,11 +354,9 @@ export function PromptLine({
           {correction ? <icon.Undo /> : <icon.Send />}
         </icon.IconButton>
       )}
-      {onFilm && (
-        <icon.IconButton label="收起小派" onClick={close}>
-          <icon.Close />
-        </icon.IconButton>
-      )}
+      <icon.IconButton label="收起小派" onClick={close}>
+        <icon.Close />
+      </icon.IconButton>
       {resumed && (
         <span className="agent-correction" role="status">
           这是续作记录，不能直接重发。{' '}
@@ -415,7 +413,7 @@ function Running({ turn, status }: { turn: AgentTurn; status: ReactNode }) {
 }
 
 /**
- * The line itself, which grows out of the star when it opens and goes back into it when it closes, then calls `onGone`;
+ * The line itself, which unrolls from under its button when it opens and goes back into it when it closes, then calls `onGone`;
  * opened again on the way, it grows back out from where it is.
  */
 function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGone(): void; onEscape(): void; children: ReactNode }) {
@@ -428,8 +426,8 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
     if (ms)
       growing.current = el.animate(
         [
-          { clipPath: 'inset(0 100% 0 0 round 12px)', transform: 'translateX(-12px)' },
-          { clipPath: 'inset(0 0 0 0 round 12px)', transform: 'none' },
+          { clipPath: 'inset(0 0 100% 0 round 10px)', transform: 'translateY(-8px)' },
+          { clipPath: 'inset(0 0 0 0 round 10px)', transform: 'none' },
         ],
         { ...GROW, duration: ms, fill: 'both' },
       )

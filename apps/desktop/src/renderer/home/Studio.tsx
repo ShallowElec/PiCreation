@@ -2,9 +2,11 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { AgentsSlot } from '../agent/AtWork'
 import { BillingPills } from '../chrome/BillingPill'
-import { SERVER_ROLE } from '../chrome/Header'
+import { ServerChip } from '../chrome/Header'
+import { QueuePill } from '../chrome/QueuePill'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { CollaborationButton } from '../collaboration/Collaboration'
+import { useFilm } from '../film/project'
 import * as icon from '../icons'
 import { chordText, matchKey } from '../keymap'
 import { isSlider, isTyping } from '../keys'
@@ -12,8 +14,9 @@ import { held } from '../modal'
 import type { startFromHome } from '../pages'
 import { useKeymap } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { Chip, Unavailable } from '../ui/labels'
+import { Unavailable } from '../ui/labels'
 import './studio.css'
+import './studioBar.css'
 
 const shortcuts = [
   {
@@ -138,10 +141,10 @@ export function Studio({
   create: (() => void) | undefined
   children: ReactNode
 }) {
-  const server = useStore(store, (s) => s.server)
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
+  const { film } = useFilm(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const idea = useRef<HTMLTextAreaElement>(null)
-  const resume = useRef<HTMLButtonElement>(null)
   const talk = useCallback(() => {
     scroll.current?.scrollTo({ top: 0 })
     idea.current?.focus({ preventScroll: true })
@@ -149,53 +152,14 @@ export function Studio({
 
   return (
     <>
-      <aside className="home-rail">
-        <nav aria-label="画室导航">
-          <div className="home-brand">PiCreation</div>
-          <button type="button" aria-current="page" onClick={() => scroll.current?.scrollTo({ top: 0 })}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z" />
-            </svg>
-            首页
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              resume.current?.focus({ preventScroll: true })
-              resume.current?.scrollIntoView({ block: 'start' })
-            }}
-          >
-            <icon.Folder />
-            继续创作
-          </button>
-          {mayEdit && (
-            <button type="button" aria-controls="home-idea" disabled={!enter} onClick={talk}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 19 4 21l1-5A8 8 0 0 1 3 11C3 6 7 3 12 3s9 3 9 8-4 8-9 8Z M8 11h.3m3.6 0h.3m3.6 0h.3" />
-              </svg>
-              问小派
-            </button>
-          )}
-          <CollaborationButton home />
-          <AgentsSlot />
-          <button type="button" className="home-motion" onClick={toggleMotion}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d={still ? 'M10 8l6 4-6 4Z' : 'M9 9v6m6-6v6'} />
-            </svg>
-            {still ? '开启动效' : '暂停动效'}
-          </button>
-        </nav>
-      </aside>
       <header className="home-topbar">
-        {server && (
-          <Chip icon={<icon.Machine />} tip={`这个窗口连着「${server.name}」`}>
-            <span className="server-name">{server.name}</span>
-            <span className="quiet-inline">{SERVER_ROLE[server.role]}</span>
-          </Chip>
-        )}
+        <ServerChip store={store} />
         <BillingPills store={store} />
         <ServerStatus store={store} />
+        <QueuePill store={store} film={film} />
+        <CollaborationButton />
+        {/* A place opened from here has the bar over it, whose slot it is then. */}
+        {!away && <AgentsSlot />}
       </header>
       <div ref={scroll} className="home-scroll" onScroll={onScroll}>
         <section className="home-studio" aria-label="画室">
@@ -218,6 +182,18 @@ export function Studio({
             )}
           </div>
           {mayEdit && <Ask store={store} field={idea} focus={talk} enter={enter} />}
+          <button
+            type="button"
+            className="home-still"
+            aria-label={still ? '开启动效' : '暂停动效'}
+            data-tip={still ? '开启动效' : '暂停动效'}
+            onClick={toggleMotion}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d={still ? 'M10 8l6 4-6 4Z' : 'M9 9v6m6-6v6'} />
+            </svg>
+          </button>
         </section>
         <section className="home-starts" aria-label="开始创作">
           <button
@@ -258,14 +234,7 @@ export function Studio({
           )}
         </section>
         <div className="home-resume">
-          <button
-            type="button"
-            className="home-current"
-            ref={resume}
-            aria-label={`继续创作「${name}」`}
-            disabled={!enter}
-            onClick={() => enter?.()}
-          >
+          <button type="button" className="home-current" aria-label={`继续创作「${name}」`} disabled={!enter} onClick={() => enter?.()}>
             继续创作<span data-tip={name}>{name}</span>
           </button>
           <button

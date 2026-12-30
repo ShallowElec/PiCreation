@@ -1,0 +1,83 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { Store, type State } from '../store'
+import { AskPanel } from './AskPanel'
+
+// The page's modules read the window and location at import; React checks the window for a focused iframe on each commit.
+vi.hoisted(() => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
+  vi.stubGlobal('HTMLElement', class {})
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+function panel(at: Partial<State>) {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const session = {
+    documentId: 'd',
+    document: { nodes: {}, edges: {} },
+    history: {},
+    saved: { state: 'saved' },
+    runs: [],
+    asks: [],
+    questions: [],
+    plugins: { plugins: [] },
+    backend: { models: [], backends: [], runsOn: {} },
+    contributions: {
+      entries: [
+        ...APP_COMMANDS.map((data) => ({ ...app, kind: 'commands', id: data.id, data })),
+        ...APP_KEYBINDINGS.map((data) => ({ ...app, kind: 'keybindings', id: data.command, data })),
+      ],
+    },
+    downloads: { downloads: [] },
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    project: { name: '海边灯塔', dir: '/projects/lighthouse' },
+    llmSpent: [],
+    spent: [],
+    principal: { scopes: ['view', 'edit', 'run', 'own'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ home: false, ...at })
+  const page = mount(<AskPanel store={store} />)
+  return { store, page, hasLine: () => page.tagged('textarea').some((field) => field['aria-label'] === '让 Agent 做') }
+}
+
+it.each(['script', 'board', 'edit'] as const)('opens by its key on %s, but for an IME and one who may only look', async (workspace) => {
+  const { store, page, hasLine } = panel({ workspace })
+  const slash = (isComposing: boolean, keyCode = 191) =>
+    page.settle(() => void window.dispatchEvent(Object.assign(new Event('keydown'), { key: '/', altKey: false, isComposing, keyCode })))
+  const seen: boolean[] = []
+  for (const [composing, code] of [[true], [false, 229], [false]] as const) {
+    await slash(composing, code)
+    seen.push(hasLine())
+  }
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
+  await slash(false)
+  expect([seen, hasLine(), store.state.workspace]).toEqual([[false, false, true], false, workspace])
+})
+
+it('keeps what is not sent yet when it is closed, and stays open from one page to the next', async () => {
+  const { store, page, hasLine } = panel({ workspace: 'script', agentLine: true })
+  await page.type('让 Agent 做', '把雨声改小')
+  await page.settle(() => store.set({ workspace: 'canvas' }))
+  const turned = page.valueOf('让 Agent 做')
+  await page.click('收起小派')
+  const closed = hasLine()
+  await page.settle(() => store.set({ openAgent: true }))
+  expect([turned, closed, page.valueOf('让 Agent 做')]).toEqual(['把雨声改小', false, '把雨声改小'])
+})
+
+it.each([
+  ['a place slides over the page', { place: { place: 'models' } }],
+  ['the project page, which has a field of its own, opens', { home: true }],
+] as const)('closes once %s', async (_, at) => {
+  const { store, page, hasLine } = panel({ agentLine: true })
+  const before = hasLine()
+  await page.settle(() => store.set(at))
+  expect([before, hasLine(), store.state.agentLine]).toEqual([true, false, false])
+})

@@ -39,7 +39,7 @@ const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = 
 }
 
 /**
- * Whether the server chosen last could not be shown, which marks ✦. Read again whenever the window changes place, so
+ * Whether the server chosen last could not be shown, which marks 服务器 in the sidebar and ☰. Read again whenever the window changes place, so
  * the mark goes once 服务器 resolved it; the page that opens after falling back to 本机 opens 服务器 to say why. A
  * changed certificate left after 断开 stays in its server's row alone.
  */

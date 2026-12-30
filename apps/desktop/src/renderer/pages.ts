@@ -1,5 +1,7 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
 import { bringIntoSight, failed } from './actions'
+import { stayed } from './modal'
+import { CANVAS } from './places/places'
 import { shotSelection } from './state/workspace'
 import { holds, type State, type Store, type Workspace } from './store'
 
@@ -42,19 +44,22 @@ const isStory = (page: Workspace) => page === 'script' || page === 'board'
 
 /**
  * Goes to a page at once: what is not saved yet waits with the film's one writer (`film/project.ts`), which outlives the
- * page it was made on. 剧本 and 分镜 are one editor, which keeps where its cards go as it turns from one to the other.
+ * page it was made on. From a place it goes there too, unless a page of the place keeps the window (`stayed`). 剧本 and 分镜 are one editor, which keeps where its cards go as it turns from one to the other.
  */
 export function goTo(store: Store, target: Target): void {
   open(store, target)
 }
 
 function open(store: Store, target: Target, action?: Shortcut): void {
+  const away = store.state.place.place !== 'canvas'
+  if (away && stayed()) return
   const { workspace = 'canvas', home = false, shot, card, cards, sight, edit } = target
   const turns = !home && !store.state.home && isStory(workspace) && isStory(store.state.workspace)
   // Publish the destination and its selection together. Only the last destination owns outstanding reveal requests.
   store.set({
     workspace,
     home,
+    ...(away && { place: CANVAS }),
     homeAction: action === 'agent' || action === 'edit' ? null : (action ?? null),
     ...(action && { openAgent: action === 'agent' }),
     exportDialog: null,

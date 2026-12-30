@@ -455,7 +455,7 @@ export type Settings = Pick<Recipe, 'model' | 'tier' | 'width' | 'height' | 'cou
 
 /**
  * The animations that can be turned off on their own: the camera gliding to a place, the canvas coasting after a
- * pan, a detail card flying out of the stack, a picture developing out of star noise, cards unfolding from the star,
+ * pan, a detail card flying out of the stack, a picture developing out of star noise, cards unfolding from the corner of the window,
  * the canvas sliding aside for a place beside it (the model library, settings and the like), and the faint starlight
  * things shed as they move.
  */

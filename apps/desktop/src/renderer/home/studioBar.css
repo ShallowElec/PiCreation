@@ -1,0 +1,53 @@
+/*
+ * What the project page has beside its picture (Studio.tsx): the line over it, there only while something is to be told,
+ * and the picture's own switch at its top right.
+ */
+.projects-home > .home-topbar {
+  grid-area: 1 / 2;
+}
+
+.projects-home > .home-topbar:not(:has(> :not(.at-work-slot:empty))) {
+  display: none;
+}
+
+/* The agents keep the right end, as in the bar of the other pages. */
+.home-topbar > .at-work-slot {
+  margin-left: auto;
+}
+
+.home-studio > .home-still {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: oklch(from var(--sr-void) l c h / 0.6);
+  color: var(--ui-ink);
+}
+
+.home-studio > .home-still:hover {
+  background: oklch(from var(--sr-void) l c h / 0.82);
+}
+
+.home-still svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root[data-motion='off'] .home-studio > .home-still {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-studio > .home-still {
+    display: none;
+  }
+}
