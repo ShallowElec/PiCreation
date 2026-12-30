@@ -153,7 +153,13 @@ for (const pick of [1, 2, 3]) {
       await expect(cards.getByText('推荐', { exact: true })).toHaveCount(1)
       await expect(cards.getByRole('img', { name: '喜欢' })).toHaveCount(0)
       await stillCamera(window)
-      await expect(chosen).toBeInViewport({ ratio: 1 })
+      // By its box: at a zoom that is not whole, the ratio of a card wholly inside comes to a hair under 1.
+      const whole = () =>
+        chosen.evaluate((el) => {
+          const { left, top, right, bottom } = el.getBoundingClientRect()
+          return left >= -0.5 && top >= -0.5 && right <= innerWidth + 0.5 && bottom <= innerHeight + 0.5
+        })
+      await expect.poll(whole).toBe(true)
       const redundant = window.locator('.toasts p', { hasText: '推荐候选图' })
       await expect(redundant).toHaveCount(0)
       await window.screenshot({ path: test.info().outputPath('chosen.png') })
