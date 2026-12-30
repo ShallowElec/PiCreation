@@ -1,0 +1,95 @@
+.film-workspace.take-desk {
+  background: var(--ui-ground);
+  color: var(--ui-ink);
+  padding-bottom: calc(var(--corner-height, 44px) + 10px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.take-header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  padding: 5px clamp(12px, 2vw, 28px);
+  border-bottom: 1px solid var(--ui-hair);
+  background: var(--ui-pane);
+  color: var(--ui-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.take-header > :is(button, strong) {
+  color: var(--ui-ink);
+  flex: none;
+}
+
+.take-header strong {
+  border-left: 1px solid var(--ui-hair);
+  padding-left: 14px;
+}
+
+.take-header span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.take-header [role='status'] {
+  color: var(--sr-warn);
+}
+
+.take-header select,
+.take-empty {
+  margin-left: auto;
+}
+
+.take-header select {
+  min-width: 128px;
+  max-width: 36%;
+  padding-inline: 10px;
+  height: 32px;
+  font: inherit;
+  color: var(--ui-ink);
+  background: var(--ui-lift);
+  border-radius: 7px;
+  border: 1px solid var(--ui-hair);
+  text-overflow: ellipsis;
+}
+
+.take-header select:hover {
+  border-color: var(--ui-quiet);
+}
+
+.take-desk > .take-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.take-desk > .take-controls {
+  flex: none;
+}
+
+@media (max-width: 700px) {
+  .take-header {
+    padding-block: 6px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .take-header .take-cut {
+    display: none;
+  }
+  .take-header [aria-label='在用画面'] {
+    flex: 1;
+  }
+  .take-header [role='status'] {
+    max-width: 48%;
+    white-space: normal;
+  }
+  .take-header select {
+    flex: 1 0 45%;
+    max-width: 100%;
+  }
+  .take-desk > .take-stage {
+    flex: none;
+  }
+}

@@ -4,12 +4,13 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses, modelOffers, triangle } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadRequest, JobContext, JobState, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, mp4, png, requestFor } from '@picreation/provider-kit/testing'
 import { fakeComfy, playsOut, type FakeComfy, type Queued } from '../test/fakeComfy.ts'
 import type { ObjectInfo } from './editor.ts'
-import { ComfyBackend, type Runner } from './index.ts'
+import { ComfyBackend, type Host, type Runner } from './index.ts'
+import { meshInfo } from './meshFixture.ts'
 import type { Listed, NodePack, PackRef } from './nodes.ts'
 import { MOVE } from './wanMove.ts'
 import type { Graph } from './workflows.ts'
@@ -27,6 +28,7 @@ let processes: ReturnType<typeof localProcesses>
 let library: ModelEntry[]
 let enqueued: DownloadRequest[]
 let downloads: DownloadInfo[]
+let cancelledDownloads: string[]
 /** Tells the backend how a download goes, as the queue does. */
 let progressed: (download: DownloadInfo) => void
 /** A fake FFmpeg, as the kernel's `ffmpeg` component gives it. */
@@ -58,6 +60,7 @@ beforeEach(async () => {
   library = []
   enqueued = []
   downloads = []
+  cancelledDownloads = []
   processes = localProcesses((message) => logs.push(message))
 })
 afterEach(async () => {
@@ -83,10 +86,28 @@ const SDXL_RUN = {
   fixed: { model: 'sd_xl_base_1.0', sampler: 'dpmpp_2m', scheduler: 'karras' },
 }
 
-const backendOn = async (url: string | undefined, workflows: string[] = [], managed?: Runner, freeWaitMs?: number) => {
+const backendOn = async (
+  url: string | undefined | (() => string | undefined),
+  workflows: string[] = [],
+  managed?: Runner,
+  freeWaitMs?: number,
+) => {
+  const listeners = new Set<(download: DownloadInfo) => void>()
+  progressed = (download) => listeners.forEach((listener) => listener(download))
+  const models = { dir: '/library', list: () => library, onChange: () => () => {} }
+  const queue: Host['downloads'] = {
+    enqueue: async (request) => (enqueued.push(request), 'download'),
+    list: () => downloads,
+    onProgress: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    cancel: (id) => void cancelledDownloads.push(id),
+  }
+  const log = (message: string) => void logs.push(message)
   const backend = new ComfyBackend(
     {
-      credentials: { get: (key) => (key === 'url' ? url : undefined), onChange: () => () => {} },
+      credentials: { get: (key) => (key === 'url' ? (typeof url === 'function' ? url() : url) : undefined), onChange: () => () => {} },
       settings: { get: (key) => (key === 'workflows' ? workflows : undefined), onChange: () => () => {} },
       gpu,
       ask: async (question) => {
@@ -95,15 +116,10 @@ const backendOn = async (url: string | undefined, workflows: string[] = [], mana
       },
       process: processes,
       components: { need: async (id) => (id === 'ffmpeg' ? ffmpeg : Promise.reject(new Error(`no ${id} here`))) },
-      models: { dir: '/library', list: () => library },
-      downloads: {
-        enqueue: async (request) => (enqueued.push(request), 'download'),
-        list: () => downloads,
-        onProgress: (listener) => ((progressed = listener), () => {}),
-        cancel: () => {},
-      },
+      models: { ...models, offers: (list) => modelOffers({ dataDir: '/data', models, downloads: queue, log }, list) },
+      downloads: queue,
       dataDir: '/data',
-      log: (message) => logs.push(message),
+      log,
     },
     managed,
     { freePollMs: 1, ...(freeWaitMs === undefined ? {} : { freeWaitMs }) },
@@ -222,6 +238,8 @@ describe('the ComfyUI backend', () => {
           name: 'Flux portrait',
           capabilities: ['text-to-image'],
         },
+        { id: 'studio:trellis2', unfit: expect.stringContaining('ComfyUI') },
+        { id: 'studio:pixal3d', unfit: expect.stringContaining('ComfyUI') },
       ],
       samplers: ['euler', 'dpmpp_2m'],
       schedulers: ['normal', 'karras'],
@@ -1334,6 +1352,316 @@ describe('local Wan-Move trajectory conditioning', () => {
     ])
       expect((await backend.check(bad)).ok).toBe(false)
     expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+  })
+})
+
+describe('local single-image reconstruction', () => {
+  const setup = (installed = true) => {
+    fake.nodes = { ...fake.nodes, ...meshInfo(installed) }
+    fake.stats = { system: { ram_total: 16e9 }, devices: [{ type: 'cuda', vram_total: 12e9, torch_vram_total: 0 }] }
+  }
+  const request = async (model = 'studio:trellis2') =>
+    requestFor({
+      model,
+      width: 768,
+      height: 768,
+      media: [await inputPicture()],
+      creation: { studio: { kind: 'model3d', resolution: 1024, texture: 1024, fill: 0.9, background: 'remove' } },
+    })
+  const model = { filename: 'mesh_00001.glb', subfolder: 'PiCreation', type: 'output' }
+  const render = { filename: 'ComfyUI_temp_abcde_00001_.png', subfolder: '', type: 'temp' }
+  const outputs = { '322': { '3d': [model] }, '324': { images: [render] } }
+  const success = { status_str: 'success', completed: true, messages: [] }
+
+  it.each([
+    ['studio:trellis2', 'trellis_2_int8_convrot.safetensors'],
+    ['studio:pixal3d', 'pixal3d_int8_convrot.safetensors'],
+  ])('returns the saved %s GLB alongside its render, without persisting a resumable job', async (id, weight) => {
+    setup()
+    fake.files[render.filename] = png(768, 768)
+    fake.files[model.filename] = triangle()
+    fake.play = playsOut(fake, outputs, success)
+    const backend = await backendOn(fake.url)
+    const input = await request(id)
+    const { context, submitted } = job()
+    expect(backend.catalog().models.find((m) => m.id === id)).toMatchObject({
+      creative: { studio: { kind: 'model3d' } },
+      licence: { commercial: true, terms: expect.stringContaining('DINOv3') },
+    })
+    expect(await backend.check(input, context.credentials)).toEqual({ ok: true })
+    const description = await backend.describe(input)
+    expect(JSON.stringify(description.body)).toContain(weight)
+    expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+    const made = await backend.generate(input, context)
+    expect(made).toMatchObject({ seed: 7, outputs: [{ kind: 'image', mime: 'image/png', width: 768, height: 768 }] })
+    expect(await readFile(made.outputs[0]!.file)).toEqual(Buffer.from(fake.files[render.filename]!))
+    expect(await readFile(made.mesh!)).toEqual(triangle())
+    expect(fake.received.find((r) => r.path === '/upload/image')?.form?.get('type')).toBe('temp')
+    expect(JSON.stringify(fake.queued[0]!.graph)).toContain(weight)
+    expect(submitted).toEqual([])
+    await expect(backend.resume(input, { prompt: fake.queued[0]!.prompt }, context)).rejects.toThrow('不能恢复')
+    expect(fake.queued).toHaveLength(1)
+  })
+
+  it('installs each managed model as one licensed group, sharing weights and noticing a private file that finishes last', async () => {
+    setup(false)
+    const input = await request()
+    const custom = await backendOn(fake.url, [], ownComfy().managed)
+    expect(await custom.check(input)).toMatchObject({ ok: false, reason: expect.stringContaining('models') })
+    expect(custom.library!.state().items.filter((i) => i.kind === 'model')).toEqual([])
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    const models = () => backend.library!.state().items.filter((i) => i.kind === 'model')
+    const ids = () => models().map((i) => i.id)
+    expect(ids()).toEqual(['studio:trellis2', 'studio:pixal3d'])
+    for (const item of models()) {
+      const choice = backend.catalog().models.find((m) => m.id === item.id)!
+      expect(item).toMatchObject({ name: choice.name, licence: choice.licence, state: 'available' })
+      expect(item.licence?.terms).toContain('DINOv3')
+    }
+    expect(enqueued).toEqual([])
+    backend.library!.download(input.model)
+    await expect.poll(() => enqueued.length).toBe(5)
+    const group = enqueued[0]!.group!
+    expect(group.name).toBe(models()[0]!.name)
+    expect(enqueued.every((f) => f.group?.id === group.id)).toBe(true)
+    expect(models()[0]!.size).toBe(enqueued.reduce((sum, file) => sum + file.size!, 0))
+    expect(enqueued.find((f) => f.name.startsWith('trellis_2_int8'))).toMatchObject({
+      file: 'diffusion_models/trellis_2_int8_convrot.safetensors',
+      into: 'models',
+      model: { kind: 'model' },
+    })
+    const dino = enqueued.find((f) => f.name.startsWith('dino_'))!
+    expect(dino).toMatchObject({
+      into: 'data',
+      file: 'work/models/clip_vision/dino_v3_L_naf_fp32.safetensors',
+      sha256: '4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f',
+    })
+
+    const installed = meshInfo()
+    installed['UNETLoader']!.input!.required!['unet_name'] = [['trellis_2_int8_convrot.safetensors']]
+    installed['LoadMoGeModel'] = meshInfo(false)['LoadMoGeModel']!
+    fake.nodes = { ...fake.nodes, ...installed }
+    let reported = ids()
+    const stop = backend.library!.onChange(() => (reported = ids()))
+    progressed({
+      id: 'last',
+      group: group.id,
+      name: dino.name,
+      owner: 'picreation.comfyui',
+      file: join('/data', dino.file),
+      state: 'done',
+      priority: 0,
+      bytes: dino.size!,
+    })
+    await expect.poll(() => reported).toEqual(['studio:pixal3d'])
+    stop()
+    expect(await backend.check(input, {})).toEqual({ ok: true })
+    backend.library!.download('studio:pixal3d')
+    await expect.poll(() => enqueued.length).toBe(7)
+    expect(
+      enqueued
+        .slice(5)
+        .map((f) => f.name)
+        .sort(),
+    ).toEqual(['moge_2_vitl_normal_fp16.safetensors', 'pixal3d_int8_convrot.safetensors'])
+    for (const file of enqueued) {
+      expect(file.sha256).toMatch(/^[a-f0-9]{64}$/)
+      expect(file.urls[0]).toMatch(/^https:\/\/huggingface\.co\/Comfy-Org\/[^/]+\/resolve\/[a-f0-9]{40}\//)
+      expect(file.size).toBeGreaterThan(0)
+    }
+    setup()
+    await backend.refresh()
+    expect(ids()).toEqual([])
+  })
+
+  it('counts finished parts after a restart and resumes and cancels the same paused installation', async () => {
+    setup(false)
+    fake.nodes['CLIPVisionLoader'] = meshInfo()['CLIPVisionLoader']
+    const group = 'studio:trellis2:in-progress'
+    const part = { group, owner: 'picreation.comfyui', priority: 0 }
+    const dino = 'dino_v3_L_naf_fp32.safetensors'
+    const backbone = 'trellis_2_int8_convrot.safetensors'
+    downloads = [
+      { ...part, id: 'vision', name: dino, file: join('/data/work/models/clip_vision', dino), state: 'done', bytes: 1_215_214_176 },
+      { ...part, id: 'paused', name: backbone, file: join('/library/diffusion_models', backbone), state: 'paused', bytes: 0 },
+    ]
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    expect(backend.library!.state().items.find((i) => i.id === 'studio:trellis2')).toMatchObject({
+      state: 'downloading',
+      paused: true,
+      progress: { fraction: 1_215_214_176 / (1_215_214_176 + 5_253_048_192) },
+    })
+    backend.library!.download('studio:trellis2')
+    await expect.poll(() => enqueued.find((file) => file.name === backbone)?.group?.id).toBe(group)
+    backend.library!.cancel('studio:trellis2')
+    expect(cancelledDownloads).toEqual(['paused'])
+  })
+
+  it('does not offer an unchecked template download for a file already in a reconstruction group', async () => {
+    setup(false)
+    const template = fixture('editor-txt2img') as { nodes: { properties: { models: object[] } }[] }
+    const name = 'trellis_2_int8_convrot.safetensors'
+    template.nodes[0]!.properties.models = [{ name, directory: 'diffusion_models', url: `https://example.invalid/${name}` }]
+    fake.templates = { 'index.zh.json': [{ type: 'image', templates: [{ name: 'other' }] }], 'other.json': template }
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    const file = `file:diffusion_models/${name}`
+    const offered = () => backend.library!.state().items.some((item) => item.id === file)
+    expect(offered()).toBe(false)
+    backend.library!.download(file)
+    expect(enqueued).toEqual([])
+    fake.stats['devices'] = [{ type: 'cpu' }]
+    await backend.refresh()
+    expect(offered()).toBe(true)
+  })
+
+  it('keeps known 3D backbones and their renamed copies out of the image checkpoint picker', async () => {
+    const sha256 = '4621eac3b715484f79303c7152af641fe0b2b14f4d0e3d394fd6922d00f955ec'
+    library = [
+      {
+        id: `sha256:${sha256}`,
+        sha256,
+        path: '/library/diffusion_models/local.safetensors',
+        copies: ['/alternative/second.safetensors'],
+        kind: 'model',
+        format: 'safetensors',
+        size: 5_584_555_824,
+        modified: 0,
+        downloaded: true,
+        source: {},
+        card: { name: 'Pixal3D' },
+      },
+    ]
+    const checkpoints = [
+      'sd.safetensors',
+      'x/trellis_2_int8_convrot.safetensors',
+      'pixal3d_int8_convrot.safetensors',
+      'local.safetensors',
+      'x\\second.safetensors',
+    ]
+    fake.nodes['CheckpointLoaderSimple'] = { input: { required: { ckpt_name: [checkpoints] } } }
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    expect(
+      backend
+        .catalog()
+        .models.filter((m) => m.fileName)
+        .map((m) => m.id),
+    ).toEqual(['sd.safetensors'])
+  })
+
+  it('publishes the withdrawal when a saved default port becomes a discovered port at the same URL', async () => {
+    setup()
+    const address = 'http://127.0.0.1:8188'
+    let saved: string | undefined = address
+    const actual = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => actual(url.replace(address, fake.url), init))
+    try {
+      const backend = await backendOn(() => saved)
+      const offered = () => backend.catalog().models.some((m) => m.id === 'studio:trellis2')
+      const published: boolean[] = []
+      backend.onCatalog(() => published.push(offered()))
+      expect(offered()).toBe(true)
+      saved = undefined
+      expect(offered()).toBe(false)
+      await backend.refresh()
+      expect(published).toEqual([false])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('rechecks the selected engine, native nodes and actual input before sending any studio data', async () => {
+    setup()
+    const input = await request()
+    const proxy = await backendOn(`${fake.url}/api`)
+    expect(proxy.catalog().models.some((m) => m.creative?.studio?.kind === 'model3d')).toBe(false)
+    let saved = fake.url
+    const backend = await backendOn(() => saved)
+    const { context } = job()
+    expect(await backend.check(input, { url: 'https://example.invalid' })).toMatchObject({ ok: false })
+    await expect(backend.generate(input, { ...context, credentials: {} })).rejects.toThrow('只在本机')
+    const plan = { ...input, planning: true as const, media: ['not-made.png'] }
+    expect(await backend.check(plan)).toEqual({ ok: true })
+    await expect(backend.generate(plan, context)).rejects.toThrow('参考图片')
+    await expect(backend.generate({ ...input, media: [await inputPicture(1, 1, mp4())] }, context)).rejects.toThrow('参考图片')
+    fake.nodes['Save3DAdvanced'] = { python_module: 'custom_nodes.save' }
+    await expect(backend.generate(input, context)).rejects.toThrow('Save3DAdvanced')
+    setup()
+    fake.before = ({ path }) => {
+      if (path === '/system_stats') saved = 'https://example.invalid'
+    }
+    await expect(backend.generate(input, context)).rejects.toThrow('只在本机')
+    expect(backend.catalog().models.some((m) => m.creative?.studio?.kind === 'model3d')).toBe(false)
+    expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+  })
+
+  it.each([
+    ['studio:pixal3d', 6, '系统内存不足'],
+    ['studio:trellis2', 4, '系统内存不足'],
+    ['studio:trellis2', 4, '显存不足'],
+  ] as const)(
+    'rechecks headroom for %s before sharing the still and recovers without a refresh (%i GiB, %s)',
+    async (id, minimum, reason) => {
+      setup()
+      const backend = await backendOn(fake.url)
+      const input = await request(id)
+      const ram = minimum * 2 ** 30
+      const vram = 4 * 2 ** 30
+      const system = { ram_total: 16e9, ram_free: reason === '显存不足' ? ram : ram - 1 }
+      const device = { type: 'cuda', vram_total: 12e9, vram_free: reason === '显存不足' ? 0 : vram, torch_vram_free: vram }
+      fake.stats = { system, devices: [device] }
+      await expect(backend.generate(input, job().context)).rejects.toThrow(reason)
+      expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+      await backend.refresh()
+      expect(await backend.check(input, job().context.credentials)).toEqual({ ok: true })
+      system.ram_free = ram
+      device.vram_free = vram
+      fake.files[render.filename] = png(768, 768)
+      fake.files[model.filename] = triangle()
+      fake.play = playsOut(fake, outputs, success)
+      const made = await backend.generate(input, job().context)
+      expect(await readFile(made.mesh!)).toEqual(triangle())
+      expect(fake.queued).toHaveLength(1)
+    },
+  )
+
+  it('withdraws a cancelled reconstruction from the local queue without interrupting another job', async () => {
+    setup()
+    const waiting = Promise.withResolvers<string>()
+    fake.play = ({ prompt }) => {
+      fake.queue = { queue_running: [[0, 'another']], queue_pending: [[1, prompt]] }
+      waiting.resolve(prompt)
+    }
+    const backend = await backendOn(fake.url)
+    const controller = new AbortController()
+    const run = backend.generate(await request(), job(controller.signal).context)
+    const prompt = await waiting.promise
+    controller.abort(new Error('cancelled'))
+    await expect(run).rejects.toThrow('cancelled')
+    await vi.waitFor(() =>
+      expect(fake.received.find((r) => r.path === '/queue' && r.method === 'POST')?.json).toEqual({ delete: [prompt] }),
+    )
+    expect(fake.received.some((r) => r.path === '/interrupt')).toBe(false)
+  })
+
+  it('does not fetch incomplete, ambiguous, misplaced or unrelated history outputs', async () => {
+    setup()
+    const backend = await backendOn(fake.url)
+    const input = await request()
+    for (const wrong of [
+      { ...outputs, '322': { '3d': [model, model] } },
+      { ...outputs, '324': { images: [render, render] } },
+      { ...outputs, '322': { '3d': [{ ...model, filename: '../mesh_00001.glb' }] } },
+      { ...outputs, '324': { images: [{ ...render, type: 'input' }] } },
+      { '321': outputs['322'], '324': outputs['324'] },
+      { '322': outputs['322'], '325': outputs['324'] },
+    ]) {
+      fake.play = playsOut(fake, wrong, success)
+      await expect(backend.generate(input, job().context)).rejects.toThrow('三维模型和渲染预览')
+    }
+    const incomplete = { ...success, completed: false }
+    fake.play = playsOut(fake, outputs, incomplete)
+    await expect(backend.generate(input, job().context)).rejects.toThrow('三维模型和渲染预览')
+    expect(fake.received.some((r) => r.path === '/view')).toBe(false)
   })
 })
 

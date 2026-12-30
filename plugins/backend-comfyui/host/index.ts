@@ -13,7 +13,7 @@
  * picture ComfyUI made, is kept and is a model too (importer.ts).
  */
 import { createHash, randomInt } from 'node:crypto'
-import { open, readdir, readFile } from 'node:fs/promises'
+import { lstat, open, readdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { basename, extname, isAbsolute, join, posix } from 'node:path'
 import type {
@@ -22,6 +22,7 @@ import type {
   CancelSignal,
   Capability,
   CheckResult,
+  Credentials,
   GenerateRequest,
   ImportedSettings,
   JobContext,
@@ -35,6 +36,7 @@ import type {
   Made,
   ModelChoice,
   ModelLibrary,
+  ModelOffer,
   ModelRef,
   Output,
   PluginContext,
@@ -46,6 +48,7 @@ import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
+import { inspectMeshes, isMeshModel, meshCheckpoints, meshGraph, meshProblem, type MeshSetup } from './meshGraph.ts'
 import type { Nodes } from './nodes.ts'
 import { stepsOf } from './packSteps.ts'
 import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
@@ -74,6 +77,8 @@ const PLUGIN = 'picreation.comfyui'
 /** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
 const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
+const MESH_LOCAL = '三维重建只在本机运行：请安装托管的 ComfyUI，或在插件中明确填写受信任的本机回环地址（例如 http://127.0.0.1:8188）'
+const NEED_MESH = '无法检查本机三维节点，请确认 ComfyUI 已启动，检查原生三维节点和模型后刷新引擎'
 /**
  * An imported workflow's model id is this, then its file's name in its folder, so that no id holds a path of the
  * machine, which a server's members would see.
@@ -125,6 +130,8 @@ interface Offers extends Pick<ModelChoice, 'samplingDefaults'> {
   loras: string[]
   vaes: string[]
   move?: MoveSetup
+  meshes?: MeshSetup[]
+  installations?: { offers: ModelOffer[]; targets: Set<string> }
 }
 
 /**
@@ -205,7 +212,7 @@ export type Runner = Library & {
  */
 export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask' | 'process' | 'dataDir'> & {
   components: Pick<PluginContext['components'], 'need'>
-  models: Pick<ModelLibrary, 'dir' | 'list'>
+  models: Pick<ModelLibrary, 'dir' | 'list' | 'offers'>
   downloads: Pick<DownloadQueue, 'enqueue' | 'list' | 'onProgress' | 'cancel'>
   log(message: string, level: LogLevel): void
 }
@@ -233,10 +240,20 @@ function isApp({ extra }: Editor): boolean {
 }
 
 /** A picture's type by its first bytes, and a PNG's size from its header; null for anything else. */
-async function outputOf(file: string, r: GenerateRequest): Promise<Output | null> {
+async function outputOf(file: string, r: GenerateRequest, source = false): Promise<Output | null> {
   const handle = await open(file)
   const head = Buffer.alloc(24)
-  await handle.read(head, 0, 24, 0).finally(() => handle.close())
+  const { bytesRead } = await handle.read(head, 0, 24, 0).finally(() => handle.close())
+  if (
+    source &&
+    (bytesRead < head.length ||
+      !(
+        (head.toString('hex', 0, 16) === '89504e470d0a1a0a0000000d49484452' && head.readUInt32BE(16) && head.readUInt32BE(20)) ||
+        head.toString('hex', 0, 3) === 'ffd8ff' ||
+        (head.toString('latin1', 0, 4) === 'RIFF' && head.toString('latin1', 8, 15) === 'WEBPVP8')
+      ))
+  )
+    return null
   if (head.subarray(1, 4).toString('latin1') === 'PNG')
     return { kind: 'image', file, mime: 'image/png', width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
   const mime =
@@ -245,10 +262,14 @@ async function outputOf(file: string, r: GenerateRequest): Promise<Output | null
 }
 
 /** A plan may name a future input, but a submission always has to supply an actual still. */
-async function moveSource(r: GenerateRequest): Promise<string> {
+async function studioSource(r: GenerateRequest): Promise<string> {
   const file = r.media![0]!
-  const input = isAbsolute(file) && (await outputOf(file, r).catch(() => null))
-  if (!input) throw new Error('无法读取轨迹生成的起始图片，请选择项目内的 PNG、JPEG 或 WebP 图片')
+  const local = !r.planning && isAbsolute(file) && !/^[/\\]{2}/.test(file) && (await lstat(file).catch(() => null))?.isFile()
+  const input = local && (await outputOf(file, r, true).catch(() => null))
+  if (!input) {
+    const what = isMeshModel(r.model) ? '三维重建的参考图片' : '轨迹生成的起始图片'
+    throw new Error(`无法读取${what}，请选择项目内的 PNG、JPEG 或 WebP 图片`)
+  }
   return input.mime
 }
 
@@ -257,7 +278,10 @@ export class ComfyBackend implements Backend {
   /** The plugin's own ComfyUI's engines, the node packs its workflows need or it has, and the files its templates lack. */
   readonly library: Library | undefined
   readonly #runner: Runner | undefined
+  readonly #meshLibrary: Library | undefined
   readonly #host: Host
+  /** The origin last published, not what catalog() is still allowed to reveal after an address change. */
+  #publishedOrigin: string | undefined
   readonly #listeners = new Set<() => void>()
   readonly #libraryListeners = new Set<() => void>()
   #needs: Needs | null = null
@@ -294,7 +318,15 @@ export class ComfyBackend implements Backend {
     this.#host = host
     this.#runner = managed
     this.#dropped = new Dropped(join(host.dataDir, 'workflows', 'dropped'))
-    this.library = managed && {
+    this.#freePollMs = options.freePollMs ?? FREE_POLL_MS
+    this.#freeWaitMs = options.freeWaitMs ?? FREE_WAIT_MS
+    host.gpu.onReclaim(() => this.#free())
+    if (!managed) return
+
+    const meshes = host.models.offers(() => this.#installations()?.offers ?? [])
+    this.#meshLibrary = meshes
+    const owner = (id: string) => (isMeshModel(id) ? meshes : managed)
+    this.library = {
       state: () => {
         const own = managed.state()
         return { ...own, items: [...own.items, ...this.#items()] }
@@ -302,18 +334,22 @@ export class ComfyBackend implements Backend {
       onChange: (listener) => {
         this.#libraryListeners.add(listener)
         const off = managed.onChange(listener)
+        const offMeshes = meshes.onChange(() => {
+          if (this.#installations()) listener()
+        })
         return () => {
           off()
+          offMeshes()
           this.#libraryListeners.delete(listener)
         }
       },
       download: (id) =>
-        id.startsWith(PACK) ? void this.#install(id.slice(PACK.length)) : id.startsWith(FILE) ? this.#fetch(id) : managed.download(id),
+        id.startsWith(PACK) ? void this.#install(id.slice(PACK.length)) : id.startsWith(FILE) ? this.#fetch(id) : owner(id).download(id),
       // A pack's install is called off while it is asked about, from the question; after, it is done in one go.
       cancel: (id) => {
         const download = id.startsWith(FILE) ? this.#lackingFiles().get(id)?.download : undefined
         if (download) host.downloads.cancel(download.id)
-        else if (!id.startsWith(PACK) && !id.startsWith(FILE)) managed.cancel(id)
+        else if (!id.startsWith(PACK) && !id.startsWith(FILE)) owner(id).cancel(id)
       },
       // A file is listed only while it is not in the library, which is where it is removed. A dropped workflow is
       // removed by its model's id.
@@ -324,7 +360,7 @@ export class ComfyBackend implements Backend {
             ? Promise.resolve()
             : DROPPED.test(id)
               ? this.#forget(id)
-              : managed.remove(id),
+              : owner(id).remove(id),
       ...(managed.use ? { use: (id: string) => managed.use!(id) } : {}),
       // Asks the Registry again about the classes it could not be asked about.
       refresh: async () => {
@@ -332,20 +368,21 @@ export class ComfyBackend implements Backend {
         await Promise.all([managed.refresh(), this.refresh()])
       },
     }
-    this.#freePollMs = options.freePollMs ?? FREE_POLL_MS
-    this.#freeWaitMs = options.freeWaitMs ?? FREE_WAIT_MS
-    host.gpu.onReclaim(() => this.#free())
-    if (managed)
-      host.downloads.onProgress(({ file, state }) => {
-        if (![...this.#lackingFiles().values()].some((f) => f.target === file)) return
-        // A file downloaded into ComfyUI's own folder changes nothing in the library, so ComfyUI is asked whether it lists it now.
-        if (state === 'done') void this.refresh()
-        else this.#libraryChanged()
-      })
+    host.downloads.onProgress(({ file, group, state }) => {
+      // Private weights are not indexed by the model library. Cancelling a group can also remove a finished part.
+      if (this.#installations()?.targets.has(file) || (group && isMeshModel(group.slice(0, group.lastIndexOf(':'))))) {
+        if (this.#managed && (state === 'done' || state === 'cancelled')) void this.refresh()
+        return
+      }
+      if (![...this.#lackingFiles().values()].some((f) => f.target === file)) return
+      if (state === 'done') void this.refresh()
+      else this.#libraryChanged()
+    })
   }
 
   catalog(): BackendCatalog {
     const offers = this.#offers
+    const origin = this.#studioOrigin()
     // Another ComfyUI's folders cannot be told from here, so its files go by their names, which the library matches.
     const file = (folder: string, name: string) => {
       const path = this.#managed ? this.#runner?.file(folder, name) : undefined
@@ -359,7 +396,7 @@ export class ComfyBackend implements Backend {
         ...file('checkpoints', name),
         ...(offers?.samplingDefaults && { samplingDefaults: offers.samplingDefaults }),
       })),
-      ...(offers?.move && moveOrigin(this.#base, this.#managed, this.#host.credentials.get('url')) ? [offers.move.model] : []),
+      ...(origin && offers?.move ? [offers.move.model] : []),
       ...(offers ? this.#workflows : []).flatMap((w) => {
         // One that cannot be converted never runs, so nothing set up would make it.
         const lacking = w.unsupported ? [] : this.#lacks(w, this.#needs)
@@ -390,13 +427,17 @@ export class ComfyBackend implements Backend {
           : []
       }),
     ]
+    // A stable release without these nodes still explains how to upgrade, but isn't ready just by listing that advice.
+    const meshes = origin ? (offers?.meshes ?? []) : []
+    const available = models.length > 0 || meshes.some(({ model }) => !model.unfit)
+    for (const { model } of meshes) models.push(model)
     const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在「插件」中添加「工作流文件夹」'
     const server = URL.parse(this.#base)
     const local = this.#managed || (server && ['127.0.0.1', 'localhost', '[::1]'].includes(server.hostname))
     return {
-      ready: !this.#problem && models.length > 0,
+      ready: !this.#problem && available,
       ...(local ? { local: true as const, profile: this.#managed ? 'managed' : server?.port } : {}),
-      ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty, noModels: true }),
+      ...(this.#problem ? { problem: this.#problem } : available ? {} : { problem: empty, noModels: true }),
       note: `使用 ${this.#base} 上的 ComfyUI 生成图片和视频。`,
       models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
@@ -414,8 +455,18 @@ export class ComfyBackend implements Backend {
     return () => this.#listeners.delete(listener)
   }
 
-  #comfy(server: string, mode?: 'studio'): Comfy {
-    return new Comfy(server, (message) => this.#host.log(message, 'warn'), mode)
+  #comfy(server: string, mode?: 'studio' | 'mesh', beforeSubmit?: () => void): Comfy {
+    return new Comfy(server, (message) => this.#host.log(message, 'warn'), mode, beforeSubmit)
+  }
+
+  /** Both the live setting and the credentials authorized for this call must still match the selected instance. */
+  #studioOrigin(credentials?: Credentials): string | undefined {
+    const origin = moveOrigin(this.#base, this.#managed, this.#host.credentials.get('url'))
+    if (!credentials || moveOrigin(this.#base, this.#managed, credentials['url']) === origin) return origin
+  }
+
+  #mesh(id: string) {
+    return this.#offers?.meshes?.find(({ model }) => model.id === id)
   }
 
   /** The ComfyUI to use: the one at the address saved, else the managed one, started if need be, else the usual one. */
@@ -499,17 +550,28 @@ export class ComfyBackend implements Backend {
       const chosen = this.#workflows.flatMap((w) => w.marks?.fields.filter((f) => f.field.field.type === 'choice') ?? [])
       const classes = [...new Set([...loaded.map((f) => f.loader), ...chosen.map((f) => f.type)])]
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
+      // ComfyUI searches shared diffusion-model folders for checkpoints too. A 3D backbone is not an image checkpoint.
+      const models = managed ? this.#host.models.list() : undefined
+      const backbones = meshCheckpoints(models)
+      offers.checkpoints = offers.checkpoints.filter((name) => !isMeshModel(name) && !backbones.has(name.replace(/^.*[\\/]/, '')))
       // Never ask the registry to supply these nodes. A workflow/template with a similar name is not proof of support.
       const local = moveOrigin(comfy.base, managed, saved)
-      if (local && (needs?.info['WanMoveTrackToVideo'] || needs?.info['WanMoveTracksFromCoords'])) {
-        offers.move = await inspectMove(
-          this.#comfy(local, 'studio'),
-          managed ? this.#host.models.list() : undefined,
-          AbortSignal.timeout(LIST_TIMEOUT_MS),
-        ).catch((error: unknown) => {
-          this.#skip(MOVE, message(error))
+      if (local) {
+        // #need caches a node list across refreshes. Only a fresh response can tell us which weights are present now.
+        const fresh = needs?.info === this.#needs?.info || local !== comfy.base ? undefined : needs?.info
+        offers.meshes = await inspectMeshes(this.#comfy(local, 'mesh'), models, AbortSignal.timeout(LIST_TIMEOUT_MS), fresh).catch(() => {
+          this.#skip('studio:model3d', NEED_MESH)
           return undefined
         })
+        if (managed && offers.meshes) offers.installations = this.#grouped(offers.meshes)
+      }
+      if (local && (needs?.info['WanMoveTrackToVideo'] || needs?.info['WanMoveTracksFromCoords'])) {
+        offers.move = await inspectMove(this.#comfy(local, 'studio'), models, AbortSignal.timeout(LIST_TIMEOUT_MS)).catch(
+          (error: unknown) => {
+            this.#skip(MOVE, message(error))
+            return undefined
+          },
+        )
       }
     }
     if (refresh !== this.#refreshes) return this.#newest
@@ -529,8 +591,11 @@ export class ComfyBackend implements Backend {
     const before = JSON.stringify(this.catalog())
     const items = JSON.stringify(this.#items())
     change()
-    if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
-    if (JSON.stringify(this.#items()) !== items) this.#libraryChanged()
+    const origin = this.#studioOrigin()
+    const changed = this.#publishedOrigin !== origin
+    this.#publishedOrigin = origin
+    if (changed || JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
+    if (changed || JSON.stringify(this.#items()) !== items) this.#libraryChanged()
   }
 
   /**
@@ -739,7 +804,39 @@ export class ComfyBackend implements Backend {
     const dropped = this.#workflows.flatMap((w): LibraryItem[] =>
       DROPPED.test(w.id) ? [{ id: w.id, kind: 'model', name: w.name, note: '拖入的工作流', state: 'installed' }] : [],
     )
-    return [...this.#packItems(), ...[...this.#lackingFiles().values()].map(({ item }) => item), ...dropped]
+    const meshes = this.#meshLibrary?.state().items ?? []
+    return [...this.#packItems(), ...meshes, ...[...this.#lackingFiles().values()].map(({ item }) => item), ...dropped]
+  }
+
+  #target(request: DownloadRequest) {
+    return join(request.into === 'models' ? this.#host.models.dir : this.#host.dataDir, request.file)
+  }
+
+  #installations() {
+    const groups = this.#offers?.installations
+    if (groups?.offers.length && this.#studioOrigin()) return groups
+  }
+
+  /** Keep the complete file set for progress, resume and sharing: a finished part may still belong to a cancellable group. */
+  #grouped(setups: MeshSetup[]) {
+    const targets = new Set<string>()
+    const offers: ModelOffer[] = []
+    for (const { model, files, names, missing } of setups) {
+      if (!missing.length) continue
+      offers.push({
+        id: model.id,
+        name: model.name,
+        licence: model.licence,
+        note: '本机 · 图片建模',
+        tip: model.note,
+        files: files.map((file) => {
+          const request = downloadOf(file, false)
+          targets.add(this.#target(request))
+          return { ...request, size: file.size, sha256: file.sha256, has: () => names.has(file.name) }
+        }),
+      })
+    }
+    return { offers, targets }
   }
 
   /**
@@ -750,10 +847,13 @@ export class ComfyBackend implements Backend {
     const files = new Map<string, Lacking>()
     if (!this.#needs?.managed) return files
     const downloads = this.#host.downloads.list()
+    const grouped = this.#installations()?.targets
     const lack = (file: ModelFile, video: boolean, note: string, size?: number) => {
       const request = downloadOf(file, video)
       if (size) request.size = size
-      const target = join(request.into === 'models' ? this.#host.models.dir : this.#host.dataDir, request.file)
+      const target = this.#target(request)
+      // A template must not offer an unverified alternative download for a signed-off group member.
+      if (grouped?.has(target)) return
       const download = downloads.find((d) => d.file === target && d.state !== 'done' && d.state !== 'cancelled')
       const item: LibraryItem = {
         id: `${FILE}${file.directory}/${file.name}`,
@@ -1077,13 +1177,15 @@ export class ComfyBackend implements Backend {
    */
   async describe(r: GenerateRequest): Promise<RequestDescription> {
     const uploaded = (path: string) => `picreation/${basename(path)}`
-    if (r.model === MOVE || r.creation?.studio) {
+    if (isMeshModel(r.model) || r.model === MOVE || r.creation?.studio) {
       const refused = this.#refused(r)
       if (refused) throw new Error(refused)
+      const mesh = this.#mesh(r.model)
+      const image = `${uploaded(r.media![0]!)} [temp]`
       return {
-        title: 'Wan-Move 轨迹生成（本机工作流）',
+        title: mesh ? `${mesh.model.name}（本机工作流）` : 'Wan-Move 轨迹生成（本机工作流）',
         format: 'comfy-api',
-        body: moveGraph(r, r.seed, `${uploaded(r.media![0]!)} [temp]`, this.#offers!.move!.names),
+        body: mesh ? meshGraph(r, r.seed, image, mesh.names) : moveGraph(r, r.seed, image, this.#offers!.move!.names),
       }
     }
     const named = async ({ init, mask, firstFrame, lastFrame, references }: GenerateRequest): Promise<Uploaded> => ({
@@ -1155,12 +1257,12 @@ export class ComfyBackend implements Backend {
     if (bytes !== undefined) this.#host.gpu.holding(bytes)
   }
 
-  async check(r: GenerateRequest): Promise<CheckResult> {
-    const refused = this.#refused(r)
+  async check(r: GenerateRequest, credentials?: Credentials): Promise<CheckResult> {
+    const refused = this.#refused(r, credentials)
     if (refused) return { ok: false, reason: refused }
-    if (r.model === MOVE && !r.planning) {
+    if ((r.model === MOVE || isMeshModel(r.model)) && !r.planning) {
       try {
-        await moveSource(r)
+        await studioSource(r)
       } catch (error) {
         return { ok: false, reason: message(error) }
       }
@@ -1173,11 +1275,18 @@ export class ComfyBackend implements Backend {
    * marks or brings more references than it marks, or a field's choice is one the server no longer lists, such as a
    * model file removed since.
    */
-  #refused(r: GenerateRequest): string | undefined {
+  #refused(r: GenerateRequest, credentials?: Credentials): string | undefined {
+    if (isMeshModel(r.model) || r.creation?.studio?.kind === 'model3d') {
+      const problem = meshProblem(r)
+      if (problem) return problem
+      if (!this.#studioOrigin(credentials)) return MESH_LOCAL
+      const setup = this.#mesh(r.model)
+      return setup ? setup.problem : NEED_MESH
+    }
     if (r.model === MOVE || r.creation?.studio) {
       const problem = moveProblem(r)
       if (problem) return problem
-      if (!moveOrigin(this.#base, this.#managed, this.#host.credentials.get('url'))) return LOCAL_ONLY
+      if (!this.#studioOrigin(credentials)) return LOCAL_ONLY
       return this.#offers?.move ? this.#offers.move.problem : NEED_MOVE
     }
     const workflow = this.#workflowOf(r.model)
@@ -1198,6 +1307,8 @@ export class ComfyBackend implements Backend {
   }
 
   resume(r: GenerateRequest, state: JobState, job: JobContext): Promise<Made> {
+    if (isMeshModel(r.model) || r.creation?.studio?.kind === 'model3d')
+      return Promise.reject(new Error('本机三维重建不能恢复已提交的任务，请重新生成'))
     return this.#run(r, job, state as unknown as Kept)
   }
 
@@ -1206,12 +1317,14 @@ export class ComfyBackend implements Backend {
     if (r.kind === 'video' && r.model !== MOVE && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
       throw new Error('ComfyUI 的大模型只能生成图片：视频要用保存视频的工作流或模板')
     if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
-    const refused = this.#refused(r)
+    const refused = this.#refused(r, job.credentials)
     if (refused) throw new Error(refused)
     this.#runs++
     try {
       return await this.#make(r, job, kept)
     } catch (error) {
+      if (isMeshModel(r.model) && (error as Partial<Failure>).code === 'out_of_memory')
+        throw Object.assign(error as Error, { message: '三维重建显存不足，请关闭占用显存的程序或降低贴图分辨率后重试' })
       if (r.model === MOVE && (error as Partial<Failure>).code === 'out_of_memory')
         throw Object.assign(error as Error, { message: 'Wan-Move 显存不足，请关闭占用显存的程序或换用显存更大的本机显卡' })
       const gone = ['comfy_stopped', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '')
@@ -1223,16 +1336,26 @@ export class ComfyBackend implements Backend {
   }
 
   async #make(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
+    const selected = this.#base
     const address = await this.#address(job.credentials['url'], this.#runs === 1).catch((error: unknown) => {
       throw startFailure(error)
     })
     const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
     const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
     const moving = r.model === MOVE
-    const server = moving ? moveOrigin(address.url, address.managed, this.#host.credentials.get('url')) : address.url
+    const mesh = isMeshModel(r.model)
+    const studio = moving || mesh
+    const server = studio ? moveOrigin(address.url, address.managed, this.#host.credentials.get('url')) : address.url
     const changed = kept && (kept.managed !== address.managed || (!kept.managed && kept.server !== server))
-    if (!server || (moving && (address.managed !== this.#managed || changed))) throw new Error(LOCAL_ONLY)
-    let comfy = moving ? this.#comfy(server, 'studio') : this.#comfy(kept?.server ?? server)
+    const localOnly = mesh ? MESH_LOCAL : LOCAL_ONLY
+    if (!server || (studio && (address.managed !== this.#managed || changed))) throw new Error(localOnly)
+    const authorize = () => {
+      const origin = this.#studioOrigin(job.credentials)
+      // The managed runner may have acquired a new port in #address, before a refresh advertised the new one.
+      if (!origin || address.managed !== this.#managed || (origin !== server && (!address.managed || this.#base !== selected)))
+        throw new Error(localOnly)
+    }
+    let comfy = studio ? this.#comfy(server, mesh ? 'mesh' : 'studio', authorize) : this.#comfy(kept?.server ?? server)
     // The plugin's own ComfyUI takes a new port each time it starts, so one kept from before then is gone, and its
     // queue with it. A workflow the server no longer has, because it restarted too, runs again from the start.
     const gone = kept?.managed && kept.server !== address.url
@@ -1254,14 +1377,18 @@ export class ComfyBackend implements Backend {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
         let graph: Graph
-        if (moving) {
-          job.progress({ phase: '检查本机 Wan-Move 轨迹节点、模型和显存' })
+        if (studio) {
+          job.progress({ phase: mesh ? '检查本机三维节点、模型、内存和显存' : '检查本机 Wan-Move 轨迹节点、模型和显存' })
           const signal = AbortSignal.any([job.signal as AbortSignal, AbortSignal.timeout(LIST_TIMEOUT_MS)])
-          const setup = await inspectMove(comfy, address.managed ? this.#host.models.list() : undefined, signal)
+          const models = address.managed ? this.#host.models.list() : undefined
+          const setup = mesh
+            ? (await inspectMeshes(comfy, models, signal, 'run')).find(({ model }) => model.id === r.model)
+            : await inspectMove(comfy, models, signal)
+          if (!setup) throw new Error(NEED_MESH)
           if (setup.problem) throw new Error(setup.problem)
-          const type = await moveSource(r)
+          const type = await studioSource(r)
           const image = await comfy.upload(r.media![0]!, job.signal, type)
-          graph = moveGraph(r, seed, image, setup.names)
+          graph = mesh ? meshGraph(r, seed, image, setup.names) : moveGraph(r, seed, image, setup.names)
         } else {
           comfy = this.#comfy(server)
           const upload = (file: string) => comfy.upload(file, job.signal)
@@ -1273,7 +1400,10 @@ export class ComfyBackend implements Backend {
             ...(references?.length ? { references: await Promise.all(references.map(upload)) } : {}),
           }))
         }
-        images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server, managed: address.managed, seed }))
+        // A local reconstruction and its GLB cannot be persisted as a resumable provider job.
+        images = mesh
+          ? await comfy.run(graph, follow)
+          : await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server, managed: address.managed, seed }))
       }
       await this.#holding(comfy)
     } finally {
@@ -1281,6 +1411,13 @@ export class ComfyBackend implements Backend {
       lease.release()
     }
     job.progress({ phase: '取回结果', fraction: 1 })
+    if (mesh) {
+      const file = join(r.dir, 'render.png')
+      const model = join(r.dir, 'scene.glb')
+      await comfy.download(images[0]!, file, job)
+      await comfy.download(images[1]!, model, job)
+      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 768, height: 768 }], mesh: model, seed }
+    }
     const outputs: Output[] = []
     for (const [i, image] of images.entries()) {
       const mime = VIDEOS[extname(image.filename).toLowerCase()]

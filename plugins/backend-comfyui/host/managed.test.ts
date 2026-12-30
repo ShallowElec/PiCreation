@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses, modelOffers } from '@picreation/kernel/testing'
 import type { ModelEntry, ModelKind, ModelFormat } from '@picreation/plugin-api'
 import { ComfyBackend } from './index.ts'
 import { CHANNEL, ENV, LATEST, libraryFile, Managed, modelPaths, RELEASE, type Services } from './managed.ts'
@@ -132,6 +132,7 @@ async function prepared(setup: Setup = {}) {
   const asked: unknown[] = []
   const logs: string[] = []
   const env = {
+    python,
     installs: [] as string[],
     problem: undefined as string | undefined,
     listeners: [] as (() => void)[],
@@ -166,7 +167,7 @@ async function prepared(setup: Setup = {}) {
       ready: async (id) => {
         if (env.problem) throw new Error(env.problem)
         env.asked.push(id)
-        return id === ENV || id.startsWith(`${ENV}+`) ? python : ''
+        return id === ENV || id.startsWith(`${ENV}+`) ? env.python : ''
       },
       install: async (id) => void env.installs.push(id),
       derive: async (_, extra) => (env.derived.push(extra), env.conflict ? { conflict: env.conflict } : { added: [] }),
@@ -269,6 +270,34 @@ async function installed(setup: Setup = {}) {
   return ready
 }
 
+const MEMORY_FLAGS = ['--cache-none', '--disable-pinned-memory']
+
+/** Run the real Python launcher; the release's main.py hands the resulting arguments to the usual test server. */
+async function withMemory(total: number, supported = MEMORY_FLAGS) {
+  const ready = await installed()
+  const { target, env } = ready
+  const comfy = join(target, 'comfy')
+  await mkdir(comfy)
+  await writeFile(join(comfy, '__init__.py'), '')
+  await writeFile(join(comfy, 'system_memory.py'), `def virtual_memory_total(): return ${total}\n`)
+  await writeFile(
+    join(comfy, 'cli_args.py'),
+    `import argparse
+parser = argparse.ArgumentParser()
+for flag in ${JSON.stringify(supported)}:
+    parser.add_argument(flag, action='store_true')
+`,
+  )
+  await writeFile(
+    join(target, 'main.py'),
+    `import os, sys\nserver = ${JSON.stringify(env.python)}\nos.execv(server, [server, *sys.argv])\n`,
+  )
+  env.python = 'python3'
+  return ready
+}
+
+const argsOf = async (work: string) => JSON.parse(await readFile(join(work, 'argv.json'), 'utf8')) as string[]
+const memoryFlags = async (work: string) => (await argsOf(work)).filter((arg) => MEMORY_FLAGS.includes(arg)).sort()
 const starts = (work: string) => readFile(join(work, 'starts'), 'utf8').then((s) => s.length)
 const pid = async (work: string) => Number(await readFile(join(work, 'pid'), 'utf8'))
 const alive = (pid: number) => {
@@ -297,8 +326,10 @@ const checkpoint = async (name: string) => {
 }
 
 /** The backend on a managed ComfyUI, as the plugin puts them together. */
-const backendOn = (runner: Managed) =>
-  new ComfyBackend(
+const backendOn = (runner: Managed) => {
+  const models = { dir: '', list: () => [], onChange: () => () => {} }
+  const downloads = { enqueue: async () => '', list: () => [], onProgress: () => () => {}, cancel: () => {} }
+  return new ComfyBackend(
     {
       credentials: { get: () => undefined, onChange: () => () => {} },
       settings: { get: () => undefined, onChange: () => () => {} },
@@ -306,13 +337,14 @@ const backendOn = (runner: Managed) =>
       ask: async () => false,
       process: processes!,
       components: { need: (id) => Promise.reject(new Error(`no ${id} here`)) },
-      models: { dir: '', list: () => [] },
-      downloads: { enqueue: async () => '', list: () => [], onProgress: () => () => {}, cancel: () => {} },
+      models: { ...models, offers: (list) => modelOffers({ models, downloads, dataDir: dir!, log: () => {} }, list) },
+      downloads,
       dataDir: dir!,
       log: () => {},
     },
     runner,
   )
+}
 
 describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
   it('installs the pinned release and its environment, and runs it from there on a free port with the library’s folders', async () => {
@@ -321,12 +353,49 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(env.installs).toEqual([ENV])
     const url = await managed.url(true)
     expect((await fetch(`${url}/system_stats`)).status).toBe(200)
-    const argv = JSON.parse(await readFile(join(work, 'argv.json'), 'utf8')) as string[]
-    expect(argv).toEqual(
+    expect(await argsOf(work)).toEqual(
       expect.arrayContaining(['main.py', '--listen', '127.0.0.1', '--port', new URL(url!).port, '--base-directory', work]),
     )
     expect(await readFile(join(work, 'cwd'), 'utf8')).toBe(target)
     expect(await readFile(join(work, 'paths.yaml'), 'utf8')).toContain('/models/sdxl')
+  })
+
+  it.each([
+    { memory: undefined, total: 16 * 2 ** 30, low: true },
+    { memory: 'auto', total: 16 * 2 ** 30 + 1, low: false },
+    { memory: 'standard', total: 13 * 2 ** 30, low: false },
+    { memory: 'low', total: 32 * 2 ** 30, low: true },
+  ])('starts with memory=$memory on a ComfyUI reporting $total bytes', async ({ memory, total, low }) => {
+    const { managed, settings, work } = await withMemory(total)
+    if (memory) settings.set('memory', memory)
+    await managed.url(true)
+    expect(await memoryFlags(work)).toEqual(low ? MEMORY_FLAGS : [])
+  })
+
+  it('keeps the standard arguments when a release lacks one of the low-memory options', async () => {
+    const { managed, work } = await withMemory(13 * 2 ** 30, ['--cache-none'])
+    await managed.url(true)
+    expect(await memoryFlags(work)).toEqual([])
+  })
+
+  it('keeps a busy server on its memory setting, then replaces it only once when idle', async () => {
+    const { managed, settings, work } = await withMemory(13 * 2 ** 30)
+    const url = await managed.url(true)
+    const before = await pid(work)
+    settings.set('memory', 'auto')
+    expect(await managed.url(true)).toBe(url)
+    expect(await memoryFlags(work)).toEqual(MEMORY_FLAGS)
+    const refreshing = managed.url(true)
+    settings.set('memory', 'standard')
+    expect(await managed.url(false)).toBe(url)
+    expect(await refreshing).toBe(url)
+    expect(alive(before)).toBe(true)
+    const [first, second] = await Promise.all([managed.url(true), managed.url(true)])
+    expect(second).toBe(first)
+    expect(alive(before)).toBe(false)
+    expect(await memoryFlags(work)).toEqual([])
+    expect(await managed.url(true)).toBe(first)
+    expect(await starts(work)).toBe(2)
   })
 
   it('starts no ComfyUI while its environment is not ready, and says why', async () => {
@@ -409,7 +478,14 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     })
     library.models = [await checkpoint('turbo.safetensors')]
     await backend.refresh()
-    expect(backend.catalog()).toMatchObject({ ready: true, models: [{ id: 'turbo.safetensors' }] })
+    expect(backend.catalog()).toMatchObject({
+      ready: true,
+      models: [
+        { id: 'turbo.safetensors' },
+        { id: 'studio:trellis2', unfit: expect.stringContaining('ComfyUI') },
+        { id: 'studio:pixal3d', unfit: expect.stringContaining('ComfyUI') },
+      ],
+    })
   })
 
   it('shows a ComfyUI that went down as failed, and starts it again on a refresh after 30 s', async () => {

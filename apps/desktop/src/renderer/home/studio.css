@@ -158,7 +158,7 @@
 .home-studio {
   position: relative;
   container-type: size;
-  height: clamp(36cqw, 59dvh, 56.25cqw);
+  height: clamp(36cqw, 57dvh, 56.25cqw);
   overflow: clip;
   background: #104662;
 }
@@ -284,28 +284,28 @@
   content: '';
   position: absolute;
   inset: auto 0 0;
-  height: 27%;
+  height: 29%;
   pointer-events: none;
-  background: linear-gradient(transparent, #14131180 58%, var(--ui-ground));
+  background: linear-gradient(transparent, #11111066 44%, #111110d9 84%, var(--ui-ground));
 }
 
 .home-ask {
   position: absolute;
   z-index: 1;
   left: 50%;
-  bottom: 23px;
+  bottom: 18px;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  width: min(435px, 90%);
-  min-height: 49px;
+  width: min(464px, 90%);
+  min-height: 50px;
   gap: 13px;
   padding: 0 15px 0 18px;
   border-radius: 25px;
   border: 1px solid #ffffff50;
-  background: #191a18f5;
-  box-shadow: 0 6px 20px #15100e42;
+  background: var(--ui-pane);
+  box-shadow: 0 4px 16px #00000038;
   font-size: 14px;
   line-height: 1.5;
   transition: width 240ms var(--sr-drift);
@@ -403,9 +403,9 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  min-height: clamp(86px, 10dvh, 104px);
-  border-radius: 14px;
+  gap: 8px;
+  min-height: clamp(80px, 9.5dvh, 104px);
+  border-radius: 12px;
   background: var(--ui-lift);
   box-shadow: inset 0 0 0 1px var(--ui-hair);
   font-size: 15px;
@@ -413,13 +413,13 @@
 }
 
 .home-starts button:enabled:not(.home-create, [aria-disabled]):hover {
-  background: #302f2a;
+  background: var(--pia-paper);
   box-shadow: inset 0 0 0 1px #ffffff38;
 }
 
 .home-starts button > svg {
-  width: 25px;
-  height: 25px;
+  width: 27px;
+  height: 27px;
   fill: none;
   stroke-width: 1.55;
   stroke-linecap: round;
@@ -459,10 +459,9 @@
 .home-resume {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 18px;
   width: var(--home-width);
-  margin: clamp(22px, 3.5dvh, 38px) auto 14px;
+  margin: clamp(18px, 3dvh, 32px) auto 14px;
 }
 
 .home-current {
@@ -472,15 +471,18 @@
   min-width: 0;
   min-height: 36px;
   white-space: nowrap;
-  font-size: 19px;
-  font-weight: 620;
+  font-size: 18px;
+  font-weight: 600;
   scroll-margin-top: 16px;
 }
 
 .home-current span {
+  padding-left: 12px;
+  border-left: 1px solid var(--ui-hair);
   color: var(--ui-dim);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -491,7 +493,8 @@
 }
 
 .home-resume .btn {
-  height: 36px;
+  flex: none;
+  height: 34px;
   font-size: 14px;
   font-weight: 550;
   background: #ffffff0a;
@@ -630,7 +633,7 @@
   }
 
   .home-current span {
-    font-size: 12px;
+    font-size: 13px;
   }
 }
 
