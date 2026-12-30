@@ -540,8 +540,7 @@ test('a failed 补帧 keeps its reason in the page panel while the clip controls
     // The only card.
     await window.locator('.node').click()
     await window.keyboard.press('e')
-    await railOf(window).getByRole('button', { name: '更多', exact: true }).click()
-    await window.getByRole('menuitem', { name: '补帧', exact: true }).click()
+    await railOf(window).getByRole('button', { name: '补帧', exact: true }).click()
     await panelOf(window).locator('[data-edit-action]').click()
     const why = '演示引擎只能读取它自己生成的视频'
     await expect(panelOf(window)).toContainText(why)
