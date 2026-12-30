@@ -105,6 +105,9 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
   const first = clips[index - 1] ?? clip
   const last = clips[index + 1] ?? clip
   const playing = !!view?.playing
+  // Only the comparison waits for the still. The monitor loads what it plays itself.
+  const unready = change?.played && !view && load === 'loading' ? '正在加载备选' : problem
+  const wait = trial ? unready : undefined
   if (view && (away || view.cut !== played || (failed && trying))) setView(undefined)
 
   // The programme monitor owns the frame clock. Seeking this private transport never moves the edit target.
@@ -125,6 +128,7 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
   }
   const play = () => {
     if (playing) pause()
+    else if (wait) return
     else if (view && view.frame < length) setView({ ...view, playing: true })
     else setView({ cut: played, frame: view ? 0 : clip.start, playing: true })
   }
@@ -247,7 +251,8 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
         playing={playing}
         context={!!view?.end}
         block={block}
-        problem={change?.played && load === 'loading' ? '正在加载备选' : problem}
+        problem={unready}
+        wait={wait}
         onSelect={onSelect}
         onTrial={(useTake) => setAudition(useTake ? candidate?.source.asset : (clip.source?.asset ?? ''))}
         onJump={scrub}

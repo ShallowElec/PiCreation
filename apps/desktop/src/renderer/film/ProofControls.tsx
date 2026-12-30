@@ -20,6 +20,8 @@ interface Props {
   context: boolean
   block: string | undefined
   problem: string | undefined
+  /** Why nothing can be played yet. */
+  wait: string | undefined
   onSelect: (id: string) => void
   onTrial: (trial: boolean) => void
   onJump: (frame: number) => void
@@ -179,10 +181,9 @@ function Reel({ cut, index, frame, length, hasTake, trial, viewing, playing, pro
 const unavailable = (reason: string | undefined) => ({ disabled: !!reason, 'data-tip': reason, 'aria-description': reason })
 
 export function ProofControls(props: Props) {
-  const { cut, index, frame, length, hasTake, trial, viewing, playing, context, block, problem } = props
+  const { cut, index, frame, length, hasTake, trial, viewing, playing, context, block, problem, wait } = props
   const { onStart, onPlay, onTrial, onContext, onLength, onUse } = props
   const { frames } = cut.clips[index]!
-  const wait = hasTake && trial ? problem : undefined
   const edit = block || (viewing ? (hasTake ? '请先返回比稿' : `请先回到第 ${index + 1} 镜`) : undefined)
   const shorter = edit || (frames === 1 ? '最短为一帧' : undefined)
   const use = edit || problem || (!trial ? '先在试播中选择备选' : undefined)

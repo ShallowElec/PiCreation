@@ -505,6 +505,22 @@ it('stops a sound played from the library as the takes are compared', async () =
   expect(pause).toHaveBeenCalled()
 })
 
+it('waits for the alternate with every way to play, but not once the monitor has taken over from its still', async () => {
+  const { project, alternate } = withAlternate()
+  const { shown } = editing(project)
+  await shown.click('比稿试剪')
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  const waits = () => shown.tagged('button').filter((button) => button['data-tip'] === '正在加载备选')
+  expect(waits().map((button) => button['aria-label'])).toEqual(['从头播放', '播放', '备选', '连看前后', '选用此稿'])
+  await shown.settle(() => press(' '))
+  expect(shown.said()).not.toContain('暂停')
+  await shown.click('后一镜 / 02渡轮')
+  expect(shown.said()).toContain('返回比稿')
+  expect(waits()).toEqual([])
+  await shown.settle(() => press(' '))
+  expect(shown.said()).toContain('暂停')
+})
+
 it('returns to the same clip without applying a hidden timeline shortcut while comparing takes', async () => {
   const { shown, store, cut } = editing(film())
   await shown.click('渡轮，48 帧')
