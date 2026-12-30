@@ -13,7 +13,7 @@ import { openPlace } from './places/places'
 import { loadPage } from './reload'
 import { shell } from './shell'
 import { DocumentCommands, withSaving, type Saving } from './state/pending'
-import { bindStorage, personOf } from './state/persistence'
+import { bindStorage, keepPage, lastPage, personOf } from './state/persistence'
 import { fromSession, holds, keepSlices, projectUpdate, type SessionState } from './state/session'
 import { personalWorkspace, workspaceState, type ToRemove, type WorkspaceState } from './state/workspace'
 import { keep as keepToast, toast } from './toast'
@@ -24,10 +24,12 @@ export {
   dropStart,
   keepFolds,
   keepOpened,
+  keepPage,
   keepPanels,
   keepShot,
   keepStart,
   keepUnsent,
+  lastPage,
   personOf,
   projectKey,
   startWritten,
@@ -36,6 +38,7 @@ export { holds, lostJob, lostStep, orderedBy, ordersAgain, quietSample, writerNa
 export {
   chooseShot,
   NO_FOCUS,
+  PAGES,
   shotAmong,
   type AwaitedStart,
   type Focus,
@@ -445,6 +448,10 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     })
   )
     ready.set({ home: true })
+  // One just imported may be in the folder of an earlier project.
+  else if (!options.imported) ready.set({ workspace: lastPage(ready.state) ?? 'canvas' })
+  // Only now, as until here a page bound for the project page is on the canvas too.
+  keepPage(ready)
   // Files come and go in other tools' folders while the app is in the background; coming back is when to look.
   // The library's folders are its machine's owner's to scan.
   if (holds(ready.state, 'admin'))

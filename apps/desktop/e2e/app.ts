@@ -313,18 +313,27 @@ async function canvasKeys(page: Page): Promise<void> {
 }
 
 /**
- * Goes from the project page into the open project as a returning owner does: by its card, or, not listed while it is
+ * Goes from the project page into the open project as a returning owner does: by its row, or, not listed while it is
  * empty and never named, by 新建项目. The canvas has the keys then, as most tests press its own.
  */
 export async function openCurrentProject(page: Page): Promise<void> {
   const home = page.getByRole('main', { name: '项目', exact: true })
-  await home.locator('.home-grid').waitFor()
+  // Not to be pressed before the projects are read.
+  await home.locator('.home-create:enabled').waitFor()
   const name = await page.evaluate(async () => {
     const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
     return ((await res.json()) as { project: { name: string } }).project.name
   })
   const card = home.getByRole('button', { name: `打开「${name}」`, exact: true })
   await ((await card.count()) > 0 ? card : home.getByRole('button', { name: '新建项目', exact: true })).click()
+  // It opens on the page it was left on.
+  await page
+    .locator('.canvas')
+    .or(page.getByRole('main', { name: /^(剧本|分镜|剪辑)$/ }))
+    .first()
+    .waitFor()
+  if (!(await page.locator('.canvas').count()))
+    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.canvas').waitFor()
   await startOf(page).or(page.locator('[data-node], .frame')).first().waitFor()
   if (await startOf(page).count()) await canvasKeys(page)

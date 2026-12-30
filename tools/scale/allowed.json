@@ -104,15 +104,5 @@
   },
   "film/versions.css": {
     "hex": 13
-  },
-  "home/home.css": {
-    "font": 16,
-    "radius": 12,
-    "hex": 3
-  },
-  "home/studio.css": {
-    "font": 21,
-    "radius": 8,
-    "hex": 13
   }
 }

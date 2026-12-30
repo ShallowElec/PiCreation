@@ -14,7 +14,7 @@ import { VIEW_ONLY } from '../chrome/Header'
 import { Item, RenameField } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { dateTime } from '../labels'
-import { holds, useStore, type Store } from '../store'
+import { holds, PAGES, useStore, type Store, type Workspace } from '../store'
 import { Chip, OnServer, Stat, Status, Unavailable } from '../ui/labels'
 import {
   addHomeGroup,
@@ -281,9 +281,12 @@ export function ProjectCard({
   busy,
   locate,
   loseKeys,
+  resume,
   ...card
 }: CardProps & {
   busy: boolean
+  /** The open project, in a row of its own: the page it was `left` on, and a button for each of its pages. */
+  resume?: { left: Workspace | undefined; turnTo(page: Workspace): void }
   locate(): void
   /** Told as the card leaves with the keyboard's focus and none beside it can take that. */
   loseKeys(): void
@@ -313,7 +316,11 @@ export function ProjectCard({
     if (name && name !== p.name) void act.projects.rename(store, p, name).then(card.refresh, act.failed)
   }
   return (
-    <article className={p.missing ? 'home-card missing' : 'home-card'} ref={root} onClick={renaming ? undefined : card.open}>
+    <article
+      className={`home-card${p.missing ? ' missing' : ''}${resume ? ' current' : ''}`}
+      ref={root}
+      onClick={renaming ? undefined : card.open}
+    >
       {/* What the keys open it by. A click on it is the card's, as one beside it is. */}
       <button ref={opener} type="button" className="home-card-open" aria-label={`打开「${p.name}」`} disabled={busy || Boolean(p.missing)}>
         <Cover project={p} />
@@ -342,6 +349,7 @@ export function ProjectCard({
         </div>
       )}
       <div className="home-card-foot">
+        {resume && <span className="home-current-label">继续创作</span>}
         <div className="home-card-title">
           {renaming ? (
             <RenameField name={p.name} label="项目名称" done={rename} />
@@ -374,7 +382,17 @@ export function ProjectCard({
             {changedText(p.modified)}
           </time>
         )}
+        {resume?.left && <span className="home-fact">停在{PAGES.find(([page]) => page === resume.left)?.[1]}</span>}
       </div>
+      {resume && (
+        <div className="home-pages" role="group" aria-label={`「${p.name}」的页面`} onClick={(e) => e.stopPropagation()}>
+          {PAGES.map(([page, label]) => (
+            <button key={page} type="button" className="btn" disabled={busy} onClick={() => resume.turnTo(page)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </article>
   )
 }

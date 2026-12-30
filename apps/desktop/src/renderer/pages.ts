@@ -1,9 +1,10 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
+import { UNTITLED } from '@picreation/kernel/shared/calls/project'
 import { bringIntoSight, failed } from './actions'
 import { stayed } from './modal'
 import { CANVAS } from './places/places'
 import { shotSelection } from './state/workspace'
-import { holds, type State, type Store, type Workspace } from './store'
+import { holds, personOf, type State, type Store, type Workspace } from './store'
 
 export interface Target {
   /** The page; left out, the canvas. */
@@ -30,14 +31,61 @@ export interface Target {
   sight?: readonly string[]
 }
 
-type Shortcut = NonNullable<State['homeAction']> | 'edit' | 'agent'
+/** What a project can start with. */
+export type Start = NonNullable<State['homeAction']>
 
-/** Shortcuts open editors on the loaded project. Only the editor's own submit action starts work. */
-export function startFromHome(store: Store, action?: Shortcut): void {
-  if (!action) return goTo(store, { workspace: store.state.workspace })
-  if (action !== 'edit' && !holds(store.state, 'edit')) return
-  const workspace = action === 'image' || action === 'video' || action === 'agent' ? 'canvas' : action
-  open(store, { workspace }, action)
+/** The page `action` starts on. */
+export const pageOf = (action: Start | 'agent'): Workspace => (action === 'script' || action === 'board' ? action : 'canvas')
+
+/** Opens an editor on the loaded project. Only the editor's own submit action starts work. */
+export function startFromHome(store: Store, action: Start | 'agent'): void {
+  if (holds(store.state, 'edit')) open(store, { workspace: pageOf(action) }, action)
+}
+
+/** Where a page keeps, over the reload, what the new project it opens starts with; per tab, as the reload is. */
+const START_NEXT = 'picreation.startNext'
+
+/** What the person asked for with a new project: `action`, if anything, and the words not sent yet. */
+interface NextStart {
+  action?: Start | undefined
+  draft: string
+  /** Whose the words are, as another may sign in here before a page loads. */
+  by: string
+  /** The address of the new project's page, on a server. */
+  at?: string | undefined
+}
+
+/** Has the page that loads next, with a new project open, start with `action`, and with what is typed for the assistant. */
+export function startNext({ state }: Store, action?: Start, at?: string): void {
+  const next: NextStart = { action, draft: state.agentDraft, by: personOf(state), at }
+  // The project is made by now, so the page goes to it even so.
+  try {
+    sessionStorage.setItem(START_NEXT, JSON.stringify(next))
+  } catch (error) {
+    console.error('[pages] what the new project starts with could not be kept for its page:', error)
+  }
+}
+
+/**
+ * Starts with what the page before this one was asked for, once, and has the words stand unsent in 问小派. Another project
+ * may have opened instead, as when the new one's page did not load: neither is for it. A single-user kernel does not say
+ * which project it made, so there a new one is told by its name and by holding nothing.
+ */
+export function startAsked(store: Store): void {
+  let next: NextStart | null = null
+  try {
+    next = JSON.parse(sessionStorage.getItem(START_NEXT) ?? 'null') as NextStart | null
+    sessionStorage.removeItem(START_NEXT)
+  } catch (error) {
+    console.error('[pages] what this project starts with could not be read:', error)
+  }
+  if (!next || next.by !== personOf(store.state)) return
+  const { project, doc } = store.state
+  if ((next.at && next.at !== location.pathname) || !UNTITLED.test(project.name) || Object.keys(doc.nodes).length) return
+  store.set({ agentDraft: next.draft })
+  if (next.action) startFromHome(store, next.action)
+  // An earlier project in its folder may have been left on another page.
+  else goTo(store, {})
 }
 
 const isStory = (page: Workspace) => page === 'script' || page === 'board'
@@ -50,7 +98,7 @@ export function goTo(store: Store, target: Target): void {
   open(store, target)
 }
 
-function open(store: Store, target: Target, action?: Shortcut): void {
+function open(store: Store, target: Target, action?: Start | 'agent'): void {
   const away = store.state.place.place !== 'canvas'
   if (away && stayed()) return
   const { workspace = 'canvas', home = false, shot, card, cards, sight, edit } = target
@@ -60,7 +108,7 @@ function open(store: Store, target: Target, action?: Shortcut): void {
     workspace,
     home,
     ...(away && { place: CANVAS }),
-    homeAction: action === 'agent' || action === 'edit' ? null : (action ?? null),
+    homeAction: action === 'agent' ? null : (action ?? null),
     ...(action && { openAgent: action === 'agent' }),
     exportDialog: null,
     scriptJump: !home && workspace === 'script' ? (target.passage ?? (shot ? { shot } : null)) : null,

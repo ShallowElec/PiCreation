@@ -23,6 +23,7 @@ import { StartFailed } from './chrome/ConnectionNotice'
 import { saveBeforeLeaving } from './leave'
 import { motionOff, setMotion } from './motion'
 import { keepPluginModules } from './plugins/load'
+import { startAsked } from './pages'
 import { shell } from './shell'
 import { connect } from './store'
 
@@ -37,6 +38,7 @@ try {
   const store = await connect({ imported: imported !== null })
   // The sample board opens to be looked at: what its pictures lack waits until one of them is run.
   store.set({ quietSample: imported?.sample === true })
+  startAsked(store)
   // Page commands and log messages need an owner before any edits resume.
   bindPage(store)
   hearFaults()

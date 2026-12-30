@@ -1,6 +1,6 @@
 /**
- * The studio and the project gallery share one scroll position. Its shortcuts work in the project already open;
- * only 新建画布, like 新建项目, asks for an empty one.
+ * The studio, the open project and the gallery of the others share one scroll position. The studio starts new projects;
+ * only its 问小派 goes to the open one.
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
@@ -16,13 +16,13 @@ import { useFilm } from '../film/project'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { duration } from '../motion'
-import { startFromHome } from '../pages'
+import { goTo, pageOf, startFromHome, startNext, type Start } from '../pages'
 import { Said } from '../said'
 import { pickPath } from '../shell'
-import { holds, startWritten, useStore, type Store, type ToRemove } from '../store'
+import { holds, lastPage, startWritten, useStore, type Store, type ToRemove, type Workspace } from '../store'
 import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
-import { Empty } from '../ui/labels'
+import { Empty, Unavailable } from '../ui/labels'
 import {
   filterOrganizedProjects,
   HOME_SORTS,
@@ -117,8 +117,8 @@ function handoff(scroll: HTMLDivElement | null) {
  * The ways to bring a project in. Whether the app has a sample is asked only as they show, not as the page opens: the
  * answer is the first run's, which also counts the models in every folder found on the computer.
  */
-function OpenRows({ mayOwn, openSample, close }: { mayOwn: boolean; openSample(): void; close(): void }) {
-  const sample = useSample(mayOwn)
+function OpenRows({ openSample, close }: { openSample(): void; close(): void }) {
+  const sample = useSample(true)
   const pick = (open: () => void) => () => {
     close()
     open()
@@ -264,9 +264,15 @@ export function ProjectsHome({ store }: { store: Store }) {
   const listed = useMemo(() => merged.filter((p) => p.dir !== blank && !hidden.has(p.dir)), [merged, blank, hidden])
   const filters = useMemo(() => homeFilters(listed, organization), [listed, organization])
   const scope = filters.some((filter) => filter.scope === view.scope) ? view.scope : 'all'
+  // The open one is in the row above them, but a search or a filter that fits it finds it here too.
+  const plain = scope === 'all' && !query.trim()
   const visible = useMemo(
-    () => sortProjects(filterOrganizedProjects(listed, query, scope, organization), sort),
-    [listed, query, scope, organization, sort],
+    () =>
+      sortProjects(
+        filterOrganizedProjects(listed, query, scope, organization).filter((p) => !(plain && p.open)),
+        sort,
+      ),
+    [listed, query, scope, organization, sort, plain],
   )
   // A filter that holds nothing any more is over: kept, the next project to be starred, archived or grouped would bring
   // it back by itself, and hide the others.
@@ -280,23 +286,26 @@ export function ProjectsHome({ store }: { store: Store }) {
     if (!keysLost.current || !summaries) return
     keysLost.current = false
     const card = scroll.current?.querySelector<HTMLElement>('.home-card button:not(:disabled)')
-    const create = scroll.current?.querySelector<HTMLElement>('.btn.primary, .home-start')
+    const create = scroll.current?.querySelector<HTMLElement>('.home-create')
     const next = card ?? create
     next?.focus()
   })
   // Until the projects are read, the page cannot tell whether the open one is what 新建项目 would make.
   const reading = summaries === null && !error
-  const none = summaries !== null && !query.trim() && visible.length === 0
+  const none = summaries !== null && plain && visible.length === 0
+  const current =
+    reading || blank !== undefined ? undefined : (summaries ? merged : mergeCurrentProject([], project, doc)).find((p) => p.open)
+  const left = lastPage({ project })
   const sample = useSample(mayOwn && none)
 
   /**
    * The second click of a double-click would hit the workspace already under the pointer, where it could start a
    * picture or press a button. Stop it whichever way the open project was entered.
    */
-  const enter = (action?: Parameters<typeof startFromHome>[1]) => {
-    const canvas = action ? action === 'image' || action === 'video' || action === 'agent' : store.state.workspace === 'canvas'
-    if (canvas && !view.still) handoff(scroll.current)
-    startFromHome(store, action)
+  const enter = (page: Workspace, action?: Start | 'agent') => {
+    if (page === 'canvas' && !view.still) handoff(scroll.current)
+    if (action) startFromHome(store, action)
+    else goTo(store, { workspace: page })
     const next = { capture: true, once: true }
     const end = (e: MouseEvent) => {
       e.preventDefault()
@@ -312,7 +321,7 @@ export function ProjectsHome({ store }: { store: Store }) {
 
   const openCard = (p: ProjectSummary) => {
     if (p.missing || busy) return
-    if (p.open) return enter()
+    if (p.open) return enter(left ?? 'canvas')
     setBusy(true)
     void act.projects.open(p.dir).catch((err: unknown) => {
       setBusy(false)
@@ -320,14 +329,16 @@ export function ProjectsHome({ store }: { store: Store }) {
     })
   }
 
-  const createProject = () => {
+  const createProject = (start?: Start) => {
     if (busy) return
-    if (blank !== undefined) return enter()
+    if (blank !== undefined) return enter(start ? pageOf(start) : 'canvas', start)
     setBusy(true)
-    void act.projects.create().catch((err: unknown) => {
-      setBusy(false)
-      act.failed(err)
-    })
+    void act.projects
+      .create((made) => startNext(store, start, made?.navigate))
+      .catch((err: unknown) => {
+        setBusy(false)
+        act.failed(err)
+      })
   }
 
   /** Asks where the project whose folder is gone is now, and opens it there. */
@@ -387,6 +398,21 @@ export function ProjectsHome({ store }: { store: Store }) {
     })
   }
 
+  const cardOf = (p: ProjectSummary) => ({
+    store,
+    project: p,
+    busy,
+    organization,
+    organize: updateOrganization,
+    removeGroup,
+    open: () => openCard(p),
+    locate: () => locateMissing(p),
+    remove: () => removeCard(p),
+    held: p.open ? held : undefined,
+    loseKeys,
+    refresh,
+  })
+
   const onDragOver = (e: DragEvent<HTMLElement>) => {
     if (!mayOwn) return
     if (e.dataTransfer?.types.includes('Files')) {
@@ -418,15 +444,19 @@ export function ProjectsHome({ store }: { store: Store }) {
     >
       <Studio
         store={store}
-        name={merged[0]?.open ? merged[0].name : project.name}
         scroll={scroll}
         onScroll={onScroll}
         still={view.still}
         toggleMotion={() => updateView({ still: !view.still, scrollTop: scroll.current?.scrollTop ?? 0 })}
-        enter={busy || opener.opening ? undefined : enter}
-        create={busy || reading || opener.opening || !mayOwn ? undefined : createProject}
+        ask={busy || opener.opening ? undefined : () => enter('canvas', 'agent')}
+        create={busy || reading || opener.opening ? undefined : createProject}
       >
         <div className="home-inner">
+          {current && (
+            <section aria-label="继续创作">
+              <ProjectCard {...cardOf(current)} resume={{ left, turnTo: enter }} />
+            </section>
+          )}
           <header className="home-head">
             <h1>项目</h1>
             {filters.length > 0 && (
@@ -492,22 +522,22 @@ export function ProjectsHome({ store }: { store: Store }) {
                   </MenuButton>
                 </>
               )}
-              <MenuButton
-                look="btn"
-                menuClass="menu"
-                role="menu"
-                disabled={busy || opener.opening}
-                menu={(close) => <OpenRows mayOwn={mayOwn} openSample={opener.open} close={close} />}
-              >
-                <icon.Folder />
-                打开
-                <icon.ChevronDown />
-              </MenuButton>
-              {!none && (
-                <button type="button" className="btn primary" disabled={busy || reading} onClick={createProject}>
-                  <icon.Plus />
-                  新建项目
-                </button>
+              {mayOwn ? (
+                <MenuButton
+                  look="btn"
+                  menuClass="menu"
+                  role="menu"
+                  disabled={busy || opener.opening}
+                  menu={(close) => <OpenRows openSample={opener.open} close={close} />}
+                >
+                  <icon.Folder />
+                  打开
+                  <icon.ChevronDown />
+                </MenuButton>
+              ) : (
+                <Unavailable look="btn" reason="owner">
+                  打开
+                </Unavailable>
               )}
             </div>
           </header>
@@ -522,22 +552,18 @@ export function ProjectsHome({ store }: { store: Store }) {
           ) : reading ? (
             <p className="home-loading">正在读取项目…</p>
           ) : none ? (
-            <div className="home-grid">
-              <button type="button" className="home-start" disabled={busy} onClick={createProject}>
-                <span className="home-start-cover">
-                  <icon.Plus />
-                </span>
-                新建项目
-              </button>
-              {sample && (
+            sample ? (
+              <div className="home-grid">
                 <button type="button" className="home-start" disabled={opener.opening} onClick={opener.open}>
-                  <span className="home-start-cover sample">
+                  <span className="home-start-cover">
                     <icon.Play playing={false} />
                   </span>
                   打开示例
                 </button>
-              )}
-            </div>
+              </div>
+            ) : (
+              <p className="home-loading">{current ? '没有其他项目' : '还没有项目'}</p>
+            )
           ) : visible.length === 0 ? (
             <div className="home-no-match">
               <p>没有匹配的项目</p>
@@ -548,21 +574,7 @@ export function ProjectsHome({ store }: { store: Store }) {
           ) : (
             <div className={layout === 'list' ? 'home-grid list' : 'home-grid'}>
               {visible.map((p) => (
-                <ProjectCard
-                  key={p.dir}
-                  store={store}
-                  project={p}
-                  busy={busy}
-                  organization={organization}
-                  organize={updateOrganization}
-                  removeGroup={removeGroup}
-                  open={() => openCard(p)}
-                  locate={() => locateMissing(p)}
-                  remove={() => removeCard(p)}
-                  held={p.open ? held : undefined}
-                  loseKeys={loseKeys}
-                  refresh={refresh}
-                />
+                <ProjectCard key={p.dir} {...cardOf(p)} />
               ))}
             </div>
           )}

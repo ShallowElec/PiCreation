@@ -621,6 +621,53 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
 })
 
+it('opens a project on the page it was left on, also after a start on the project page, and an imported one on its canvas', async () => {
+  let isImported = false
+  const { session, sessionStorageMap, openOnce } = tab(() => connect({ imported: isImported }))
+  const [lighthouse, harbor] = [session.project, { name: '雾港', dir: '/projects/b' }]
+  const open = async (project: typeof harbor) => {
+    session.project = project
+    sessionStorageMap.set('picreation.switchedBy', '')
+    return openOnce()
+  }
+  const first = await open(lighthouse)
+  first.set({ workspace: 'board' })
+  const other = await open(harbor)
+  expect((await openOnce()).state.home).toBe(true)
+  const again = await open(lighthouse)
+  expect([first, other, again].map((page) => [page.state.home, page.state.workspace])).toEqual([
+    [false, 'board'],
+    [false, 'canvas'],
+    [false, 'board'],
+  ])
+
+  isImported = true
+  expect((await open(lighthouse)).state.workspace).toBe('canvas')
+})
+
+it.each([
+  ['has no room to keep', ['setItem']],
+  ['refuses to keep or tell', ['getItem', 'setItem']],
+])('opens, and turns its pages, while this device %s which one shows', async (_, refused) => {
+  const { sessionStorageMap, openOnce } = tab()
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const full = new Error('QuotaExceededError')
+  const device = localStorage
+  const guarded =
+    (method: 'getItem' | 'setItem') =>
+    (key: string, value = '') => {
+      if (refused.includes(method) && key.startsWith('picreation.page:')) throw full
+      return device[method](key, value)
+    }
+  vi.stubGlobal('localStorage', { getItem: guarded('getItem'), setItem: guarded('setItem') })
+  sessionStorageMap.set('picreation.switchedBy', '')
+  const store = await openOnce()
+  store.set({ workspace: 'script' })
+  expect(store.state).toMatchObject({ home: false, workspace: 'script' })
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining('page'), full)
+  logged.mockRestore()
+})
+
 it('saves what was typed before 重新进入 loads the page anew', async () => {
   const { reload, lastSource, openOnce } = tab()
   await openOnce()
