@@ -645,16 +645,21 @@ it('opens a project on the page it was left on, also after a start on the projec
   expect((await open(lighthouse)).state.workspace).toBe('canvas')
 })
 
-it('opens, and turns its pages, while this device has no room to keep which one shows', async () => {
+it.each([
+  ['has no room to keep', ['setItem']],
+  ['refuses to keep or tell', ['getItem', 'setItem']],
+])('opens, and turns its pages, while this device %s which one shows', async (_, refused) => {
   const { sessionStorageMap, openOnce } = tab()
   const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
   const full = new Error('QuotaExceededError')
-  vi.stubGlobal('localStorage', {
-    ...localStorage,
-    setItem: (key: string) => {
-      if (key.startsWith('picreation.page:')) throw full
-    },
-  })
+  const device = localStorage
+  const guarded =
+    (method: 'getItem' | 'setItem') =>
+    (key: string, value = '') => {
+      if (refused.includes(method) && key.startsWith('picreation.page:')) throw full
+      return device[method](key, value)
+    }
+  vi.stubGlobal('localStorage', { getItem: guarded('getItem'), setItem: guarded('setItem') })
   sessionStorageMap.set('picreation.switchedBy', '')
   const store = await openOnce()
   store.set({ workspace: 'script' })

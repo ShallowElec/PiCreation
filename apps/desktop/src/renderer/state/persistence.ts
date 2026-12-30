@@ -80,8 +80,13 @@ const pageKey = (state: Pick<State, 'project'>) => projectKey('page', state)
 
 /** The page of the open project that this device showed last; none before it showed any. */
 export function lastPage(state: Pick<State, 'project'>): Workspace | undefined {
-  const kept = localStorage.getItem(pageKey(state))
-  return PAGES.find(([page]) => page === kept)?.[0]
+  try {
+    const kept = localStorage.getItem(pageKey(state))
+    return PAGES.find(([page]) => page === kept)?.[0]
+  } catch (error) {
+    console.error('[store] the page shown last could not be read on this device:', error)
+    return undefined
+  }
 }
 
 /** Keeps on this device which page of the project shows, for the project page, which has the canvas under it instead. */

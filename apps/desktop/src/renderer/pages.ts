@@ -58,20 +58,31 @@ interface NextStart {
 /** Has the page that loads next, with a new project open, start with `action`, and with what is typed for the assistant. */
 export function startNext({ state }: Store, action?: Start, at?: string): void {
   const next: NextStart = { action, draft: state.agentDraft, by: personOf(state), at }
-  sessionStorage.setItem(START_NEXT, JSON.stringify(next))
+  // The project is made by now, so the page goes to it even so.
+  try {
+    sessionStorage.setItem(START_NEXT, JSON.stringify(next))
+  } catch (error) {
+    console.error('[pages] what the new project starts with could not be kept for its page:', error)
+  }
 }
 
 /**
- * Starts with what the page before this one was asked for, once. Another project may have opened instead, as when the new
- * one's page did not load: it gets the words, or they would be lost, and nothing is started in it.
+ * Starts with what the page before this one was asked for, once, and has the words stand unsent in 问小派. Another project
+ * may have opened instead, as when the new one's page did not load: neither is for it. A single-user kernel does not say
+ * which project it made, so there a new one is told by its name and by holding nothing.
  */
 export function startAsked(store: Store): void {
-  const next = JSON.parse(sessionStorage.getItem(START_NEXT) ?? 'null') as NextStart | null
-  sessionStorage.removeItem(START_NEXT)
+  let next: NextStart | null = null
+  try {
+    next = JSON.parse(sessionStorage.getItem(START_NEXT) ?? 'null') as NextStart | null
+    sessionStorage.removeItem(START_NEXT)
+  } catch (error) {
+    console.error('[pages] what this project starts with could not be read:', error)
+  }
   if (!next || next.by !== personOf(store.state)) return
-  store.set({ agentDraft: next.draft })
   const { project, doc } = store.state
   if ((next.at && next.at !== location.pathname) || !UNTITLED.test(project.name) || Object.keys(doc.nodes).length) return
+  store.set({ agentDraft: next.draft })
   if (next.action) startFromHome(store, next.action)
   // An earlier project in its folder may have been left on another page.
   else goTo(store, {})

@@ -316,14 +316,14 @@ const card = { id: 'n1', kind: 'text', x: 0, y: 0, text: '灯塔' }
 it.each<[string, string, string, object, object]>([
   ['with a start', '新建项目：剧本', MADE, { project: EMPTY }, { agentDraft: '雾里的灯塔', homeAction: 'script' }],
   ['without one', '新建项目', MADE, { project: EMPTY }, { agentDraft: '雾里的灯塔', homeAction: null, home: false }],
-  ['at another address', '新建项目：剧本', '/p/0123456789abcdef/', { project: EMPTY }, { agentDraft: '雾里的灯塔', homeAction: null }],
-  ['in a project with a name', '新建项目：剧本', MADE, {}, { agentDraft: '雾里的灯塔', homeAction: null }],
+  ['at another address', '新建项目：剧本', '/p/0123456789abcdef/', { project: EMPTY }, { agentDraft: '', homeAction: null }],
+  ['in a project with a name', '新建项目：剧本', MADE, {}, { agentDraft: '', homeAction: null }],
   [
     'in a project that holds a card',
     '新建项目：剧本',
     MADE,
     { project: EMPTY, document: { nodes: { n1: card }, edges: {} } },
-    { agentDraft: '雾里的灯塔', homeAction: null },
+    { agentDraft: '', homeAction: null },
   ],
   [
     'for someone else',
@@ -332,10 +332,11 @@ it.each<[string, string, string, object, object]>([
     { project: EMPTY, principal: { account: 'lin', scopes: ['view', 'edit', 'run', 'own'] } },
     { agentDraft: '', homeAction: null },
   ],
-])('takes the words typed for the assistant along, and starts only in the new project: %s', async (_, start, at, session, there) => {
+])('hands the start and the words typed for 问小派, unsent, only to the new project: %s', async (_, start, at, session, there) => {
   const window = atHome()
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
   vi.spyOn(api, 'newProject').mockResolvedValue({ navigate: MADE })
+  const send = vi.spyOn(api, 'agentPrompt')
   const store = homeStore()
   store.set({ agentDraft: '雾里的灯塔' })
   const page = mount(<ProjectsHome store={store} />)
@@ -347,6 +348,47 @@ it.each<[string, string, string, object, object]>([
   const next = homeStore(session)
   startAsked(next)
   expect(next.state).toMatchObject(there)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('keeps the words typed for 问小派 where they are when no project could be made', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  vi.spyOn(api, 'newProject').mockRejectedValue(new Error('磁盘已满'))
+  const store = homeStore()
+  store.set({ agentDraft: '雾里的灯塔' })
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.click('新建项目：剧本')
+  await page.settle()
+
+  expect(store.state).toMatchObject({ home: true, agentDraft: '雾里的灯塔' })
+  const next = homeStore({ project: EMPTY })
+  startAsked(next)
+  expect(next.state.agentDraft).toBe('')
+})
+
+it('goes to the new project, which opens, while this window can keep nothing', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const window = atHome()
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  vi.spyOn(api, 'newProject').mockResolvedValue({ navigate: MADE })
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+  const refused = new Error('SecurityError')
+  const refuse = () => {
+    throw refused
+  }
+  vi.spyOn(sessionStorage, 'setItem').mockImplementation(refuse)
+  vi.spyOn(sessionStorage, 'getItem').mockImplementation(refuse)
+  await page.click('新建项目：剧本')
+  await page.settle()
+  expect(window.pathname).toBe(MADE)
+
+  const next = homeStore({ project: EMPTY })
+  startAsked(next)
+  expect(next.state.homeAction).toBeNull()
+  expect(logged.mock.calls.filter(([, error]) => error === refused)).toHaveLength(2)
 })
 
 it('says which page the open project was left on, and its card goes back there, after a restart too', async () => {
