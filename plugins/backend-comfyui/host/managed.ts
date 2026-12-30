@@ -56,11 +56,32 @@ const ENDED_MS = 2_000
 const RESTART = { initialMs: 30_000, maxMs: 600_000, stableMs: 120_000 }
 /**
  * Runs ComfyUI's main.py as the main module, after asking Linux to end it when the kernel that started it ends, so a
- * kernel that is killed leaves no ComfyUI behind holding the GPU.
+ * kernel that is killed leaves no ComfyUI behind holding the GPU. Use ComfyUI's own total in that process, including
+ * limits on parent cgroups, not the host's RAM or how much happens to be free at launch.
  */
-const LAUNCH =
-  "import ctypes, runpy, signal, sys; sys.platform == 'linux' and ctypes.CDLL(None).prctl(1, signal.SIGTERM); " +
-  "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+const LAUNCH = `
+import ctypes, runpy, signal, sys
+if sys.platform == 'linux':
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+memory = sys.argv[1]
+sys.argv = sys.argv[2:]
+try:
+    if memory == 'auto':
+        from comfy.system_memory import virtual_memory_total
+        if 0 < virtual_memory_total() <= 16 * 2**30:
+            memory = 'low'
+    if memory == 'low':
+        flags = ['--disable-pinned-memory', '--cache-none']
+        # An ordinary import would cache the defaults before main.py enables argument parsing.
+        parser = runpy.run_module('comfy.cli_args')['parser']
+        _, unknown = parser.parse_known_args(flags)
+        if unknown:
+            raise ValueError(f'unsupported options: {unknown}')
+        sys.argv.extend(flags)
+except (ImportError, OSError, AttributeError, KeyError, TypeError, ValueError, SystemExit) as error:
+    print(f'Warning: cannot select low memory on this ComfyUI release, using standard settings: {error}', file=sys.stderr)
+runpy.run_path(sys.argv[0], run_name='__main__')
+`
 
 /** Where each kind of model in the app's library goes among ComfyUI's model folders. */
 export const FOLDERS: Partial<Record<ModelKind, string[]>> = {
@@ -185,6 +206,7 @@ interface Server {
   /** The profile of node packs it loaded. */
   profile: string
   python: string
+  memory: 'auto' | 'standard' | 'low'
   paths: string
   program: Supervised
   prepared: Promise<void>
@@ -257,6 +279,11 @@ export class Managed implements Library {
 
   #channel(): 'stable' | 'preview' {
     return this.#services.settings.get(CHANNEL) === 'preview' ? 'preview' : 'stable'
+  }
+
+  #memory(): Server['memory'] {
+    const memory = this.#services.settings.get('memory')
+    return memory === 'standard' || memory === 'low' ? memory : 'auto'
   }
 
   /** The release the channel offers: on the preview channel the newest looked up, when it is newer than the pinned one. */
@@ -586,7 +613,7 @@ export class Managed implements Library {
 
   /**
    * The address of the running ComfyUI, started first when it is not running; null when none is installed. It is
-   * started again for another release, other node packs or a library whose folders changed, since it reads them at
+   * started again for another release, memory setting, node packs or library folders, since it reads them at
    * start, only when `idle` (no run is under way but the one asking), as starting again ends what it is doing; and at
    * once for another Python of the same environment, as the one it runs from may be gone. While it waits to be started
    * again after a failure, it says why.
@@ -598,10 +625,11 @@ export class Managed implements Library {
     const env = this.nodes.env()
     const { profile } = this.nodes.state()
     const paths = modelPaths(this.#services.models.list(), this.nodes.folder())
-    const python = await this.nodes.python()
+    // A refresh that began idle cannot speak for a later setting change or a replacement server.
     const running = this.#server
-    const moved = running && (running.tag !== tag || running.env !== env || running.paths !== paths)
-    if (running && ((running.env === env && running.python !== python) || (idle && moved))) await this.stop()
+    const moved = running && (running.tag !== tag || running.env !== env || running.paths !== paths || running.memory !== this.#memory())
+    const python = await this.nodes.python()
+    if (running && running === this.#server && ((running.env === env && running.python !== python) || (idle && moved))) await this.stop()
     await this.#stopping
     const server = (this.#server ??= this.#supervise(tag, env, profile, python, paths))
     try {
@@ -648,11 +676,12 @@ export class Managed implements Library {
   #supervise(tag: string, env: string, profile: string, python: string, paths: string): Server {
     const work = join(this.#services.dataDir, WORK)
     const yaml = join(this.#services.dataDir, 'extra_model_paths.yaml')
+    const memory = this.#memory()
     const program = this.#services.process.supervise({
       name: 'ComfyUI',
       command: python,
       args: [
-        ...['-s', '-c', LAUNCH, 'main.py', '--listen', '127.0.0.1', '--port', '{port}'],
+        ...['-s', '-c', LAUNCH, memory, 'main.py', '--listen', '127.0.0.1', '--port', '{port}'],
         ...['--base-directory', work, '--extra-model-paths-config', yaml, '--disable-auto-launch'],
       ],
       cwd: join(this.#releasesDir, tag),
@@ -676,7 +705,7 @@ export class Managed implements Library {
       mkdir(dir, { recursive: true }),
     )
     const prepared = Promise.all(folders).then(() => writeFile(yaml, paths))
-    return { tag, env, profile, python, paths, program, prepared }
+    return { tag, env, profile, python, memory, paths, program, prepared }
   }
 
   /** The library's file for `name` in ComfyUI's model folder `folder` (see `libraryFile`). */

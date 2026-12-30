@@ -1594,6 +1594,36 @@ describe('local single-image reconstruction', () => {
     expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
   })
 
+  it.each([
+    ['studio:pixal3d', 6, '系统内存不足'],
+    ['studio:trellis2', 4, '系统内存不足'],
+    ['studio:trellis2', 4, '显存不足'],
+  ] as const)(
+    'rechecks headroom for %s before sharing the still and recovers without a refresh (%i GiB, %s)',
+    async (id, minimum, reason) => {
+      setup()
+      const backend = await backendOn(fake.url)
+      const input = await request(id)
+      const ram = minimum * 2 ** 30
+      const vram = 4 * 2 ** 30
+      const system = { ram_total: 16e9, ram_free: reason === '显存不足' ? ram : ram - 1 }
+      const device = { type: 'cuda', vram_total: 12e9, vram_free: reason === '显存不足' ? 0 : vram, torch_vram_free: vram }
+      fake.stats = { system, devices: [device] }
+      await expect(backend.generate(input, job().context)).rejects.toThrow(reason)
+      expect(fake.received.some((r) => r.method === 'POST')).toBe(false)
+      await backend.refresh()
+      expect(await backend.check(input, job().context.credentials)).toEqual({ ok: true })
+      system.ram_free = ram
+      device.vram_free = vram
+      fake.files[render.filename] = png(768, 768)
+      fake.files[model.filename] = triangle()
+      fake.play = playsOut(fake, outputs, success)
+      const made = await backend.generate(input, job().context)
+      expect(await readFile(made.mesh!)).toEqual(triangle())
+      expect(fake.queued).toHaveLength(1)
+    },
+  )
+
   it('withdraws a cancelled reconstruction from the local queue without interrupting another job', async () => {
     setup()
     const waiting = Promise.withResolvers<string>()

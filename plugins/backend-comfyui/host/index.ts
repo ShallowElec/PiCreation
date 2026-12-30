@@ -1378,11 +1378,11 @@ export class ComfyBackend implements Backend {
       if (!images) {
         let graph: Graph
         if (studio) {
-          job.progress({ phase: mesh ? '检查本机三维节点、模型和显存' : '检查本机 Wan-Move 轨迹节点、模型和显存' })
+          job.progress({ phase: mesh ? '检查本机三维节点、模型、内存和显存' : '检查本机 Wan-Move 轨迹节点、模型和显存' })
           const signal = AbortSignal.any([job.signal as AbortSignal, AbortSignal.timeout(LIST_TIMEOUT_MS)])
           const models = address.managed ? this.#host.models.list() : undefined
           const setup = mesh
-            ? (await inspectMeshes(comfy, models, signal)).find(({ model }) => model.id === r.model)
+            ? (await inspectMeshes(comfy, models, signal, 'run')).find(({ model }) => model.id === r.model)
             : await inspectMove(comfy, models, signal)
           if (!setup) throw new Error(NEED_MESH)
           if (setup.problem) throw new Error(setup.problem)

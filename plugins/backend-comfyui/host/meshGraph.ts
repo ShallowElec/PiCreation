@@ -391,7 +391,24 @@ function incompatible(info: ObjectInfo, id: MeshModel): string | undefined {
   return undefined
 }
 
-type Stats = { system?: { ram_total?: number; pytorch_version?: string }; devices?: { type?: string; vram_total?: number }[] }
+type Stats = {
+  system?: { ram_total?: number; ram_free?: number; pytorch_version?: string }
+  devices?: { type?: string; vram_total?: number; vram_free?: number }[]
+}
+
+const GiB = 2 ** 30
+
+// Admission floors, not peak estimates. Pixal3D additionally runs MoGe and retains projected image features.
+function pressure(stats: Stats | null, id: MeshModel): string | undefined {
+  const ram = stats?.system?.ram_free
+  const minimum = id === PIXAL ? 6 : 4
+  if (typeof ram === 'number' && ram < minimum * GiB)
+    return `系统内存不足：建模前至少要有 ${minimum} GiB 可用内存。请关闭占用内存的程序后重试`
+  // vram_free already includes reusable torch allocator blocks.
+  const vram = stats?.devices?.[0]?.vram_free
+  if (typeof vram === 'number' && vram < 4 * GiB) return '显存不足：建模前至少要有 4 GiB 可用显存。请关闭占用显卡的程序后重试'
+}
+
 function hardware(stats: Stats | null): string | undefined {
   const gpu = stats?.devices?.[0]
   if (gpu?.type !== 'cuda' || stats?.system?.pytorch_version?.includes('+rocm'))
@@ -446,15 +463,15 @@ function locate(file: MeshWeight, info: ObjectInfo, models?: ModelEntry[]): { se
   return {}
 }
 
-/** A fresh catalog probe may share /object_info. Always recheck the target instance before uploading the still. */
+/** Only a catalog probe may share /object_info. Check transient pressure only after obtaining the GPU lease. */
 export async function inspectMeshes(
   comfy: Comfy,
   models: ModelEntry[] | undefined,
   signal: AbortSignal,
-  fresh?: ObjectInfo,
+  probe?: ObjectInfo | 'run',
 ): Promise<MeshSetup[]> {
   const [info, stats] = await Promise.all([
-    fresh ?? comfy.objectInfo(signal, Object.keys(CORE)),
+    !probe || probe === 'run' ? comfy.objectInfo(signal, Object.keys(CORE)) : probe,
     comfy.json<Stats | null>('/system_stats', undefined, signal),
   ])
   return MESH_MODELS.map((id): MeshSetup => {
@@ -478,7 +495,7 @@ export async function inspectMeshes(
       names,
       files: files[id],
       missing: unfit ? [] : missing,
-      problem: unfit ?? note,
+      problem: unfit ?? note ?? (probe === 'run' ? pressure(stats, id) : undefined),
       model: {
         id,
         name: pixal ? 'Pixal3D · 忠实还原' : 'TRELLIS.2 · 高质量建模',
