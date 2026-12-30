@@ -332,7 +332,7 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
         const problem = sourceProblem(start, readImage(store.state.doc.nodes[id]))
         if (problem) return tell(problem)
       }
-      const studio = studioDefault(choice.tool.kind, first)
+      const studio = studioDefault(choice.tool.kind, first, choice.tool.reconstruction)
       if (studio.spec.kind === 'ocr') {
         const expected = sourceExpected(result, first)
         if (expected) studio.spec.expected = expected
@@ -829,6 +829,14 @@ function ToolEditor({
   const output = studioOutput(studio)
   const size = studioNativeSize(studio)
   const pending = canSave && mayRun && !result
+  const selectModel = (key: string) => {
+    if (spec.kind === 'model3d') {
+      const { reconstruction } = choices.find((c) => c.key === key)!.tool
+      // The two PBR tools share controls. TripoSR has a different crop, mesh and texture contract.
+      if (!!reconstruction !== (spec.resolution === 1024)) return change({ key, studio: studioDefault(spec.kind, first, reconstruction) })
+    }
+    change({ key })
+  }
   const set = (spec: StudioSpec, items = media, text = prompt) =>
     change({ studio: { spec, media: items }, prompt: text, ...(draft.review && !equal(items, media) && { review: undefined }) })
   return (
@@ -843,12 +851,7 @@ function ToolEditor({
       <div className="studio-bar">
         <label>
           本地模型
-          <select
-            aria-label="本地模型"
-            value={choice?.key ?? ''}
-            disabled={busy || placing}
-            onChange={(e) => change({ key: e.target.value })}
-          >
+          <select aria-label="本地模型" value={choice?.key ?? ''} disabled={busy || placing} onChange={(e) => selectModel(e.target.value)}>
             {!choice && (
               <option value="" disabled>
                 {choices.length ? '选择模型' : '未安装匹配模型'}
@@ -856,7 +859,8 @@ function ToolEditor({
             )}
             {choices.map((c) => (
               <option key={c.key} value={c.key}>
-                {c.model.name} · {c.engine.name}
+                {c.model.name}
+                {c.engine.name !== c.model.name && ` · ${c.engine.name}`}
                 {c.blocked ? '（需配置）' : ''}
               </option>
             ))}

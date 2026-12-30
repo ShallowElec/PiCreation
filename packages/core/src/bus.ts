@@ -80,7 +80,7 @@ export interface Travel {
   actor: Actor
   baseRev?: number
   /**
-   * The revision the step the sender means last wrote at (`undoRevOf`). The travel is refused as `other_step` when it
+   * The revision the step the sender means last wrote at (`undoRevOf`, `redoRevOf`). The travel is refused as `other_step` when it
    * would take another step, as it does once that one has nothing left to take back and an older one is next.
    */
   step?: number
@@ -96,6 +96,11 @@ export interface Travel {
  */
 export interface Undone {
   label: string
+  /**
+   * The revision the step wrote at now, by which the travel back names it (`Travel.step`). The outcome's own is later
+   * where the host wrote more on hearing of it.
+   */
+  rev: number
   kept: number
   nodes: string[]
   /** The nodes the step made that stay all the same (`BusOptions.holds`). */
@@ -383,6 +388,12 @@ export class CommandBus {
   redoLabelOf(target: UndoTarget | undefined): string | undefined {
     const next = this.#step('redo', target)
     return next && labelOf(next)
+  }
+
+  /** The revision at which the step `redoLabelOf(target)` names was last taken back, if any, as `undoRevOf` has it of an undo. */
+  redoRevOf(target: UndoTarget | undefined): number | undefined {
+    const next = this.#step('redo', target)
+    return next && lastOf(next.entry)
   }
 
   /**
@@ -821,7 +832,8 @@ export class CommandBus {
     const { by: _, carried: _carried, ...plain } = entry
     // What is left of it in history is not taken back once more by the next redo.
     if (restores === false) delete entry.by
-    const again: HistoryEntry = { ...plain, ...(by ? { by } : {}), at: this.#rev + 1, changes: [] }
+    const rev = this.#rev + 1
+    const again: HistoryEntry = { ...plain, ...(by ? { by } : {}), at: rev, changes: [] }
     if (batch) {
       batch.moves ??= []
       batch.moves.push({ command, at, original, moved: again, before })
@@ -863,6 +875,7 @@ export class CommandBus {
     const nodes = applied.flatMap((change) => (change.table === 'nodes' ? change.id : []))
     const result: Undone = {
       label: entry.label,
+      rev,
       ...(restores ? { restored: true as const } : {}),
       kept: conflicts.filter((c) => c.kind === 'kept').length,
       // An undo goes through the step from its end.

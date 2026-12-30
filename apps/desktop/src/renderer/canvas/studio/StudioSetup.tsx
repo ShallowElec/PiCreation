@@ -102,6 +102,20 @@ function destination(info: BackendInfo, engine: BackendSummary, item: LibraryIte
   return { ...(heldBy(engine, info.models, item) ? placeAt('models') : OFFERED), setting: itemOffered(engine.id, item.id) }
 }
 
+function installRow(row: ReturnType<typeof useLocalOffer>, choice: Choice, item: LibraryItem, open?: () => void) {
+  const name = choice.tool.reconstruction ? choice.model.name : studioTitle[choice.tool.kind]
+  // LibraryRow uses the tool name for both the heading and the install action.
+  const display = choice.tool.reconstruction && item.name === name ? { ...item, name: choice.engine.name } : item
+  return (
+    <LibraryRow
+      key={choice.key}
+      {...row(choice.engine, display)}
+      recommended={open ? false : item.recommended}
+      tool={{ name, ...(open && { open }) }}
+    />
+  )
+}
+
 /** An editor keeps its licence visible even for an imported or already installed model. */
 export function StudioInstall({ choice, store, online }: { choice: Choice; store: Store; online: boolean }) {
   const owner = useStore(store, (s) => holds(s, 'admin'))
@@ -113,15 +127,16 @@ export function StudioInstall({ choice, store, online }: { choice: Choice; store
     return (
       <>
         {licence && <ModelLicence licence={licence} />}
+        {owner && !item && choice.tool.reconstruction && choice.blocked && (
+          <div className="studio-plan">
+            <p>{choice.blocked}</p>
+          </div>
+        )}
         {!owner && choice.blocked && <p>请联系所有者安装本地模型。</p>}
       </>
     )
   }
-  return (
-    <ul className="library studio-packages">
-      <LibraryRow key={choice.key} {...row(choice.engine, item)} tool={{ name: studioTitle[choice.tool.kind] }} />
-    </ul>
-  )
+  return <ul className="library studio-packages">{installRow(row, choice, item)}</ul>
 }
 
 export function StudioSetup({
@@ -180,6 +195,7 @@ export function StudioSetup({
             (kind) => studioAccepts({ kind, video: true, audio: true }, media) && !choices.some((c) => c.tool.kind === kind && !c.blocked),
           ),
         )
+  const needsComfy = !split && !info.starting && media?.kind === 'image' && !choices.some((choice) => choice.tool.reconstruction)
   const empty = !choices.some((choice) => !choice.blocked)
   return (
     <div className="studio-install">
@@ -200,14 +216,7 @@ export function StudioSetup({
       )}
       {navigate && online && !!packages.length && (
         <ul className="library studio-packages" aria-label="可安装的本地创作工具">
-          {packages.map(({ choice, item }) => (
-            <LibraryRow
-              key={choice.key}
-              {...row(choice.engine, item)}
-              recommended={false}
-              tool={{ name: studioTitle[choice.tool.kind], open: () => navigate(destination(info, choice.engine, item)) }}
-            />
-          ))}
+          {packages.map(({ choice, item }) => installRow(row, choice, item, () => navigate(destination(info, choice.engine, item))))}
         </ul>
       )}
       {!!absent.length && (
@@ -220,11 +229,20 @@ export function StudioSetup({
           )}
         </p>
       )}
-      {!!missing.length && (
+      {(!!missing.length || needsComfy) && (
         <details className="studio-plan" open={empty && !packages.length}>
           <summary>本机配置与模型许可</summary>
           <p>自备模型请先核对许可，在「模型库」导入文件或文件夹。运行环境可在「引擎与平台」管理。</p>
           <dl>
+            {needsComfy && (
+              <div>
+                <dt>TRELLIS.2、Pixal3D</dt>
+                <dd>
+                  在「引擎与平台」安装 ComfyUI，再回到「图片建模」一键安装权重。已有本机实例时，在同一页的「版本与设置」填写 ComfyUI
+                  地址（仅限回环地址），并自行安装权重。
+                </dd>
+              </div>
+            )}
             {missing.map(([kinds, help]) => (
               <div key={kinds[0]}>
                 <dt>{kinds.map((kind) => studioTitle[kind]).join('、')}</dt>

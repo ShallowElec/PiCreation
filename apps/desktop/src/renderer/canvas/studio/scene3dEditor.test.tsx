@@ -134,6 +134,56 @@ it('keeps a moved object selected across undo and redo while its neighbor keeps 
   })
 })
 
+it('keeps a zero metalness override on the right copy through undo, redo and a change of model', async () => {
+  const page = await open(actor, '三维场景')
+  await page.click('添加对象')
+  await page.click('选择素材：主体')
+  await page.click('材质与绑定')
+  expect(page.text()).toContain('原材质')
+  await page.click('自定义金属度')
+  await page.click('自定义粗糙度')
+  await page.commit('粗糙度数值', 35)
+  await page.click('恢复原粗糙度')
+  await page.click('撤销修改')
+  expect(page.valueOf('粗糙度数值')).toBe('35%')
+  await page.click('重做修改')
+  expect(page.said()).toContain('自定义粗糙度')
+  expect(page.valueOf('金属度数值')).toBe('0%')
+  await page.click('选择对象 1')
+  expect(page.said()).toContain('自定义金属度')
+  await page.click('选择对象 2')
+  await page.click('对象')
+  await page.click('更换对象模型')
+  await page.click('选择素材：道具')
+  const studio = (await page.save())?.creation?.studio
+  expect(studio?.media).toEqual([actor, prop])
+  if (studio?.spec.kind !== 'scene3d') throw new Error('Missing scene')
+  expect(studio.spec.objects.map((object) => object.material)).toEqual([
+    { color: '#FFFFFF', relief: 0 },
+    { color: '#FFFFFF', relief: 0, metalness: 0 },
+  ])
+})
+
+it('opts an older object in and a new object out of levelling without resetting manual transforms', async () => {
+  const spec = newScene()
+  delete spec.objects[0]!.autoLevel
+  spec.objects[0]!.rotation = [0, 37, -5]
+  const recipe = studioRecipe(defaultRecipe(settings, backend), 'stage', { spec, media: [actor] }, '', backend)
+  const page = await open({ ...actor, made: { recipe, inputs: [] } }, '复用结果配方')
+  const level = (checked: boolean) => page.fire('click', '自动扶正并接地', {}, { type: 'checkbox', checked })
+  await level(true)
+  await page.click('添加对象')
+  await page.click('选择素材：道具')
+  await page.commit('位置 Y', 0.42)
+  await level(false)
+  expect((await page.save())?.creation?.studio?.spec).toMatchObject({
+    objects: [
+      { autoLevel: true, rotation: [0, 37, -5] },
+      { autoLevel: false, position: [1, 0.42, 0] },
+    ],
+  })
+})
+
 it('removes the binding, donor and paint of a deleted object when reusing a rendered scene', async () => {
   const spec = newScene()
   spec.objects.push(sceneObject('道具'))

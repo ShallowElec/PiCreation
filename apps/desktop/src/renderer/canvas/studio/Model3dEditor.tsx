@@ -21,9 +21,11 @@ const backgroundHint = {
   keep: '按整张图缩放，不抠图。适合背景干净、颜色均匀的原图。',
 }
 const resolutions = [96, 128, 192, 256].map((size) => ({ value: String(size), label: String(size) }))
-const textures = [0, 512, 1024, 2048].map((size) => ({ value: String(size), label: size ? String(size) : '顶点色' }))
+const pbrTextures = [1024, 2048].map((size) => ({ value: String(size), label: String(size) }))
+const textures = [{ value: '0', label: '顶点色' }, { value: '512', label: '512' }, ...pbrTextures]
 
-export function Model3dEditor({ store, spec, media, set, result }: Props) {
+export function Model3dEditor({ store, tool, spec, media, set, result }: Props) {
+  const { reconstruction } = tool
   const source = media[0]!
   const original = result?.made?.recipe.creation?.studio
   const previous = result?.mesh && original?.spec.kind === 'model3d' && original.media[0]?.asset === source.asset ? result : undefined
@@ -67,14 +69,23 @@ export function Model3dEditor({ store, spec, media, set, result }: Props) {
       </div>
       <aside>
         <section>
-          <strong>背景处理</strong>
-          <Choice
-            label="背景处理"
-            value={spec.background}
-            options={backgrounds}
-            onChange={(background) => set({ ...spec, background: background as Props['spec']['background'] })}
-          />
-          <small>{backgroundHint[spec.background]}</small>
+          {reconstruction ? (
+            <>
+              <strong>自动抠图 · 主体裁剪</strong>
+              <small>按主体范围裁剪。占比越小，四周留白越多。</small>
+            </>
+          ) : (
+            <>
+              <strong>背景处理</strong>
+              <Choice
+                label="背景处理"
+                value={spec.background}
+                options={backgrounds}
+                onChange={(background) => set({ ...spec, background: background as Props['spec']['background'] })}
+              />
+              <small>{backgroundHint[spec.background]}</small>
+            </>
+          )}
           <Field label={fillLabel}>
             <Slider
               name={fillLabel}
@@ -89,22 +100,36 @@ export function Model3dEditor({ store, spec, media, set, result }: Props) {
           </Field>
         </section>
         <section>
-          <strong>网格精度</strong>
-          <Choice
-            label="网格精度"
-            value={String(spec.resolution)}
-            options={resolutions}
-            onChange={(size) => set({ ...spec, resolution: Number(size) as Props['spec']['resolution'] })}
-          />
-          <small>精度越高，提取网格需要的时间和内存越多。</small>
+          {reconstruction ? (
+            <strong>
+              {reconstruction === 'trellis2' ? '高质量建模' : '还原优先'} · 分辨率 {spec.resolution}
+            </strong>
+          ) : (
+            <>
+              <strong>网格精度</strong>
+              <Choice
+                label="网格精度"
+                value={String(spec.resolution)}
+                options={resolutions}
+                onChange={(size) => set({ ...spec, resolution: Number(size) as Props['spec']['resolution'] })}
+              />
+              <small>精度越高，提取网格需要的时间和内存越多。</small>
+            </>
+          )}
           <strong>贴图尺寸</strong>
           <Choice
             label="贴图尺寸"
             value={String(spec.texture)}
-            options={textures}
+            options={reconstruction ? pbrTextures : textures}
             onChange={(size) => set({ ...spec, texture: Number(size) as Props['spec']['texture'] })}
           />
-          <small>{spec.texture ? `将颜色烘焙为 ${spec.texture} × ${spec.texture} 的 UV 贴图。` : '颜色存入网格顶点，不生成贴图。'}</small>
+          <small>
+            {reconstruction
+              ? `保留 ${spec.texture} × ${spec.texture} 的 PBR 贴图，包含底色、粗糙度和金属度。`
+              : spec.texture
+                ? `将颜色烘焙为 ${spec.texture} × ${spec.texture} 的 UV 贴图。`
+                : '颜色存入网格顶点，不生成贴图。'}
+          </small>
         </section>
         <section>
           <strong>GLB 模型 · 768 × 768 预览图</strong>

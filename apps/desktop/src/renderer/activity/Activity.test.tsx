@@ -554,7 +554,7 @@ it.each<[string, Change[], Partial<ActivityView>, object]>([
   await view.click('全部删除')
   const calls = [...remove.mock.calls]
   remove.mockRestore()
-  expect(calls).toEqual([[view.store, ['p1', 'p2'], told]])
+  expect(calls).toEqual([[view.store, ['p1', 'p2'], told, true]])
 })
 
 it('全部删除 waits while a picture is being made', async () => {

@@ -1,4 +1,5 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
+import { levelMesh } from '@picreation/kernel/shared/levelMesh'
 import { MESH_ID, PICTURE_ID } from '@picreation/kernel/shared/mediaId'
 import type { SceneObject } from '@picreation/kernel/shared/scene3d'
 import type { StudioMedia } from '@picreation/kernel/shared/studio'
@@ -11,6 +12,7 @@ import {
   LoadingManager,
   MathUtils,
   Mesh,
+  MeshStandardMaterial,
   RepeatWrapping,
   SkinnedMesh,
   SRGBColorSpace,
@@ -80,11 +82,20 @@ export async function decodeModel(data: ArrayBuffer) {
     parser.textureLoader = new TextureLoader(manager)
     return { name: 'EmbeddedImages' }
   })
-  const { scene, animations } = await loader.parseAsync(data, '')
+  const { scene, animations, parser } = await loader.parseAsync(data, '')
   if (failed) throw new Error('Unreadable embedded image')
   let bound = !!animations.length
   scene.traverse((node) => {
     if (node instanceof Light || node instanceof Camera) node.visible = false
+    // No material assigned: match the workshop's neutral surface, not glTF's implicit metal.
+    if (
+      node instanceof Mesh &&
+      node.material instanceof MeshStandardMaterial &&
+      parser.associations.get(node.material)?.materials === undefined
+    ) {
+      node.material.roughness = 0.6
+      node.material.metalness = 0
+    }
     if (node instanceof SkinnedMesh) {
       bound = true
       node.frustumCulled = false
@@ -97,7 +108,8 @@ export async function decodeModel(data: ArrayBuffer) {
   const factor = 2 / Math.max(size.x, size.y, size.z)
   if (!Number.isFinite(factor) || factor <= 0) throw new Error('Empty mesh')
   const offset = box.getCenter(new Vector3()).setY(box.min.y).multiplyScalar(-factor)
-  const fit = { width: size.x * factor, height: size.y * factor, bound }
+  const placement = bound ? undefined : levelMesh(new Uint8Array(data))
+  const fit = { width: size.x * factor, height: size.y * factor, bound, ...(placement && { levelled: true }) }
   const duration = Math.max(0, ...animations.map((clip) => clip.duration))
   return {
     fit,
@@ -107,7 +119,9 @@ export async function decodeModel(data: ArrayBuffer) {
       const normalized = new Group().add(content)
       normalized.scale.setScalar(factor)
       normalized.position.copy(offset)
-      const root = new Group().add(normalized)
+      // The transform gizmo edits root only. Never write the automatic correction back into the recipe.
+      const correction = editable && placement ? new Group().add(normalized) : undefined
+      const root = new Group().add(correction ?? normalized)
       const meshes: Mesh[] = []
       content.traverse((node) => {
         if (node instanceof Mesh) meshes.push(node)
@@ -124,6 +138,16 @@ export async function decodeModel(data: ArrayBuffer) {
           const [x, y, z] = object.rotation
           root.rotation.set(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z), 'XYZ')
           root.scale.setScalar(object.scale)
+          if (correction && placement) {
+            if (object.autoLevel && !object.rig) {
+              const [rx, ry, rz] = placement.rotation
+              correction.rotation.set(MathUtils.degToRad(rx), MathUtils.degToRad(ry), MathUtils.degToRad(rz))
+              correction.position.fromArray(placement.position)
+            } else {
+              correction.rotation.set(0, 0, 0)
+              correction.position.set(0, 0, 0)
+            }
+          }
           for (const part of surfaces) part.update(object.material, texture)
           seek(time)
         },

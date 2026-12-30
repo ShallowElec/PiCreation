@@ -864,15 +864,15 @@ export class Projects {
     const incompatible = (job: Job | undefined, request?: PaidRequest['request']) =>
       (to < 12 && (job?.recipe.speech !== undefined || job?.bound !== undefined)) ||
       (to < 7 && (job?.recipe.creation !== undefined || job?.drawing !== undefined || request?.creation !== undefined)) ||
-      newerStudio(to, job?.recipe.creation?.studio?.spec.kind) ||
-      newerStudio(to, request?.creation?.studio?.kind)
+      newerStudio(to, job?.recipe.creation?.studio?.spec) ||
+      newerStudio(to, request?.creation?.studio)
     const newerResult = (r: Result) =>
       (to < 12 && r.made?.recipe.speech !== undefined) ||
       (to < 7 && (r.drawing !== undefined || r.made?.recipe.creation !== undefined)) ||
       (to < 8 && (r.layers !== undefined || r.tracking !== undefined)) ||
       (to < 9 && r.extras !== undefined) ||
       (to < 11 && r.mesh !== undefined) ||
-      newerStudio(to, r.made?.recipe.creation?.studio?.spec.kind, r.studioData)
+      newerStudio(to, r.made?.recipe.creation?.studio?.spec, r.studioData)
     const checkRuns = async ({ dir, name }: Pick<ProjectSummary, 'dir' | 'name'>) => {
       const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, dir), (cause) => {
         this.#o.warn('回退前发现无法读取的任务记录')

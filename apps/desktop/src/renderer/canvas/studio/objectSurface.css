@@ -51,6 +51,10 @@
   }
 }
 
+.scene-original {
+  flex: 1;
+}
+
 .scene-texture img,
 .scene-motion video {
   display: block;

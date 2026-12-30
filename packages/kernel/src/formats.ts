@@ -15,11 +15,11 @@ import { IMAGE, promptOf, readImage, settingsFor, stepChain, type Result } from 
 import { withAvoided, withSettings } from './shared/shotWords'
 import { FILM_TYPES, isFilmType, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
-import { studioTitle } from './shared/studio'
+import { studioTitle, type Studio } from './shared/studio'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 12
+export const FORMAT = 13
 
 /** Also used by experimental film editors. Only their records, not the number alone, require translation. */
 export const mayBeExperimental = (version: number) => version >= 7 && version <= 10
@@ -37,8 +37,9 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 
 /** Applies `change` to every picture, and `film` when given to the records of a film. */
 function mapParams(file: Json, change: (params: Json, id: string) => Json, film?: (type: FilmType, params: Json) => Json): Json {
-  const document = isObject(file['document']) ? file['document'] : {}
-  const nodes = isObject(document['nodes']) ? document['nodes'] : {}
+  const document = file['document']
+  if (!isObject(document) || !isObject(document['nodes'])) return file
+  const nodes = document['nodes']
   const changed = Object.fromEntries(
     Object.entries(nodes).map(([id, node]) => {
       if (!isObject(node)) return [id, node]
@@ -53,19 +54,23 @@ function mapParams(file: Json, change: (params: Json, id: string) => Json, film?
 
 /**
  * Applies `change` to a picture's recipe and to the recipe each of its results was made from, so a picture up to date
- * stays up to date.
+ * stays up to date. A null recipe means imported media: no generation record to rerun.
  */
-function mapRecipes(params: Json, change: (recipe: Json) => unknown, result?: (r: Json) => Json): Json {
+function mapRecipes(params: Json, change: (recipe: Json, historical: boolean) => unknown, result?: (r: Json) => Json): Json {
   const { recipe, results } = params
   const next = { ...params }
-  if (isObject(recipe)) next['recipe'] = change(recipe)
+  if (isObject(recipe)) next['recipe'] = change(recipe, false)
   if (Array.isArray(results)) {
     next['results'] = results.map((value: unknown) => {
       if (!isObject(value)) return value
       const r = result ? result(value) : value
       const made = r['made']
       if (!isObject(made) || !isObject(made['recipe'])) return r
-      const changed = change(made['recipe'])
+      const changed = change(made['recipe'], true)
+      if (changed === null) {
+        const { made: _record, ...rest } = r
+        return rest
+      }
       return changed === made['recipe'] ? r : { ...r, made: { ...made, recipe: changed } }
     })
   }
@@ -85,6 +90,57 @@ function recipeTo2(recipe: Json): Json {
     shift: rest['shift'] ?? SHIFT_BEFORE_2,
     control: rest['control'] ?? CONTROL_BEFORE_2,
   }
+}
+
+/** Only rewrite the scene objects that changed. In particular the ordered inputs still name the original models. */
+function mapScene(recipe: Json, change: (item: Json, material: Json) => Json): Json {
+  const creation = recipe['creation']
+  if (!isObject(creation)) return recipe
+  const studio = creation['studio']
+  if (!isObject(studio)) return recipe
+  const spec = studio['spec']
+  if (!isObject(spec) || spec['kind'] !== 'scene3d' || !Array.isArray(spec['objects'])) return recipe
+  const original: unknown[] = spec['objects']
+  let objects = original
+  for (const [i, item] of original.entries()) {
+    if (!isObject(item) || !isObject(item['material'])) continue
+    const next = change(item, item['material'])
+    if (next === item) continue
+    if (objects === original) objects = original.slice()
+    objects[i] = next
+  }
+  if (objects === original) return recipe
+  return { ...recipe, creation: { ...creation, studio: { ...studio, spec: { ...spec, objects } } } }
+}
+
+/** A texture used to replace the whole surface, including its normal map. Numeric overrides alone never did. */
+function oldSwap(item: Json, material: Json): boolean {
+  return (
+    item['autoLevel'] === undefined &&
+    material['texture'] !== undefined &&
+    typeof material['roughness'] === 'number' &&
+    typeof material['metalness'] === 'number'
+  )
+}
+
+function surfaceTo13(item: Json, material: Json): Json {
+  if (!oldSwap(item, material) || material['replaceSurface'] !== undefined) return item
+  return { ...item, material: { ...material, replaceSurface: true } }
+}
+
+/**
+ * The runs journal has no format number. Keep old swaps readable by the old app. Only a new swap with exactly
+ * the old shape needs a marker on disk: false is stripped before the recipe is validated or used.
+ */
+export function journalScene(recipe: unknown, direction: 'read' | 'write'): unknown {
+  if (!isObject(recipe)) return recipe
+  return mapScene(recipe, (item, material) => {
+    if (direction === 'read' && material['replaceSurface'] !== false) return surfaceTo13(item, material)
+    if (!oldSwap(item, material)) return item
+    const { replaceSurface, ...surface } = material
+    if (direction === 'write' && !replaceSurface) surface['replaceSurface'] = false
+    return { ...item, material: surface }
+  })
 }
 
 const steps: Record<number, (file: Json) => Json> = {
@@ -116,6 +172,8 @@ const steps: Record<number, (file: Json) => Json> = {
   10: (file) => ({ ...file, version: 11 }),
   // Format 12 adds editing controls, production records and explicitly bound dialogue cards. Old audio remains sound.
   11: (file) => ({ ...file, version: 12 }),
+  // Format 13 adds high-resolution reconstruction and optional scene corrections. Leave old placement and overrides alone.
+  12: (file) => ({ ...mapParams(file, (params) => mapRecipes(params, (recipe) => mapScene(recipe, surfaceTo13))), version: 13 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -448,9 +506,12 @@ const analysisIn10 = [
 const addedIn11 = ['model3d', 'scene3d'] as const
 
 /** The runs journal keeps both project recipes and submitted specs, and cannot be flattened like a saved card. */
-export function newerStudio(to: number, kind: unknown, data?: Result['studioData']): boolean {
+export function newerStudio(to: number, spec?: Studio['spec'], data?: Result['studioData']): boolean {
+  const kind = spec?.kind
   if (kind === undefined && data === undefined) return false
   if (to < 8) return true
+  if (to < 13 && spec?.kind === 'model3d' && spec.resolution === 1024) return true
+  if (to < 13 && spec?.kind === 'scene3d' && spec.objects.some((o) => o.autoLevel !== undefined || newerSurface(o.material))) return true
   if (to < 9 && (data !== undefined || addedIn9.some((k) => k === kind))) return true
   if (to < 11 && addedIn11.some((k) => k === kind)) return true
   return to < 10 && (addedIn10.some((k) => k === kind) || (data !== undefined && analysisIn10.some(([k]) => data[k] !== undefined)))
@@ -571,27 +632,52 @@ function to11(file: Json, changes = editingChanges(file)): { file: Json; lost: s
   if (!changes.speech) return { file: old, lost: lost() }
   // Dropping only the binding would let the older app send the script as a sound-effect prompt, even via a past take.
   const pictures = mapParams(old, (params) =>
-    mapRecipes(
-      params,
-      (recipe) => {
-        if (recipe['speech'] === undefined) return recipe
-        lose('份文字配音参数和引擎绑定（旧版无法重跑）')
-        return null
-      },
-      (result) => {
-        const made = result['made']
-        if (!isObject(made) || !isObject(made['recipe']) || made['recipe']['speech'] === undefined) return result
-        lose('条文字配音生成记录和引擎绑定（保留录音）')
-        const { made: _record, ...rest } = result
-        return rest
-      },
-    ),
+    mapRecipes(params, (recipe, historical) => {
+      if (recipe['speech'] === undefined) return recipe
+      lose(historical ? '条文字配音生成记录和引擎绑定（保留录音）' : '份文字配音参数和引擎绑定（旧版无法重跑）')
+      return null
+    }),
   )
   return { file: pictures, lost: lost() }
 }
 
+function newerSurface(material: Json): boolean {
+  return (
+    material['roughness'] === undefined ||
+    material['metalness'] === undefined ||
+    (material['texture'] !== undefined && !material['replaceSurface'])
+  )
+}
+
+/** Format 12 can still edit the scene and use every GLB. It requires fixed surface values and knows no auto-level. */
+function to12(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const scene = (item: Json, material: Json) => {
+    if (item['autoLevel'] === undefined && material['replaceSurface'] === undefined && !newerSurface(material)) return item
+    const { autoLevel, ...rest } = item
+    const { replaceSurface, ...surface } = material
+    if (autoLevel) lose('处三维物体自动调平与落地（保留手动变换）')
+    if (surface['roughness'] === undefined) lose('处模型原始粗糙度（旧版改用 0.6）')
+    if (surface['metalness'] === undefined) lose('处模型原始金属度（旧版改用 0）')
+    if (surface['texture'] !== undefined && !replaceSurface) lose('处换贴图时保留的原始材质细节（旧版替换整个表面）')
+    return { ...rest, material: { ...surface, roughness: surface['roughness'] ?? 0.6, metalness: surface['metalness'] ?? 0 } }
+  }
+  const convert = (recipe: Json, historical: boolean) => {
+    const creation = recipe['creation']
+    const studio = isObject(creation) && creation['studio']
+    const spec = isObject(studio) && studio['spec']
+    if (isObject(spec) && spec['kind'] === 'model3d' && spec['resolution'] === 1024) {
+      lose(historical ? '条 1024 建模生成记录（保留预览和模型，无法复用参数）' : '份 1024 建模参数和输入图片引用（旧版无法重跑）')
+      return null
+    }
+    return isObject(spec) && spec['kind'] === 'scene3d' ? mapScene(recipe, scene) : recipe
+  }
+  return { file: { ...mapParams(file, (params) => mapRecipes(params, convert)), version: 12 }, lost: lost() }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
 const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = {
+  12: to12,
   11: to11,
   10: (file) => studioTo(file, 10),
   9: (file) => studioTo(file, 9),

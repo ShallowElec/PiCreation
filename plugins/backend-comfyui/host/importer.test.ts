@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses, modelOffers } from '@picreation/kernel/testing'
 import type { DownloadRequest } from '@picreation/plugin-api'
 import { png } from '@picreation/provider-kit/testing'
 import { fakeComfy, type FakeComfy } from '../test/fakeComfy.ts'
@@ -61,6 +61,13 @@ async function backend(): Promise<ComfyBackend> {
     remove: async () => {},
     refresh: async () => {},
   }
+  const models = { dir: '/library', list: () => [], onChange: () => () => {} }
+  const downloads = {
+    enqueue: async (request: DownloadRequest) => (enqueued.push(request), 'download'),
+    list: () => [],
+    onProgress: () => () => {},
+    cancel: () => {},
+  }
   const comfy = new ComfyBackend(
     {
       credentials: { get: () => undefined, onChange: () => () => {} },
@@ -69,13 +76,8 @@ async function backend(): Promise<ComfyBackend> {
       ask: async (question) => (asked.push(question), true),
       process: processes,
       components: { need: async (id) => Promise.reject(new Error(`no ${id} here`)) },
-      models: { dir: '/library', list: () => [] },
-      downloads: {
-        enqueue: async (request) => (enqueued.push(request), 'download'),
-        list: () => [],
-        onProgress: () => () => {},
-        cancel: () => {},
-      },
+      models: { ...models, offers: (list) => modelOffers({ models, downloads, dataDir, log: () => {} }, list) },
+      downloads,
       dataDir,
       log: () => {},
     },

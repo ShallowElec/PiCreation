@@ -34,6 +34,8 @@ export interface Choice {
   choose: boolean
 }
 
+const reconstructionRank = ({ tool }: Choice) => (tool.reconstruction === 'trellis2' ? 0 : tool.reconstruction === 'pixal3d' ? 1 : 2)
+
 /** A tool is an offer by a particular local backend, not a property of every model with the same id. */
 export function studioChoices(info: BackendInfo, envs: EnvInfo[]): Choice[] {
   const choices: Choice[] = []
@@ -57,7 +59,10 @@ export function studioChoices(info: BackendInfo, envs: EnvInfo[]): Choice[] {
       choose: placeOf(info, model.id) !== model.backend,
     })
   }
-  return choices.sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked) || Number(a.choose) - Number(b.choose))
+  return choices.sort(
+    (a, b) =>
+      Number(!!a.blocked) - Number(!!b.blocked) || Number(a.choose) - Number(b.choose) || reconstructionRank(a) - reconstructionRank(b),
+  )
 }
 
 export type Request = NonNullable<State['studio']>

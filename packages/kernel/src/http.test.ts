@@ -1127,6 +1127,14 @@ describe('tokens and their scopes', () => {
     expect((await call('undo', rev, { step: rev })).body).toMatchObject({ ok: true, result: { label: '添加卡片' } })
   })
 
+  it('redoes, when a page names the step it means, only the step that was taken back at that revision', async () => {
+    await call('execute', note)
+    const { rev } = (await call('undo')).body as { rev: number }
+    expect(((await call('session')).body as Session).history).toMatchObject({ redo: '添加卡片', redoRev: rev })
+    expect((await call('redo', rev, { step: rev + 1 })).body).toMatchObject({ ok: false, code: 'other_step' })
+    expect((await call('redo', rev, { step: rev })).body).toMatchObject({ ok: true, result: { label: '添加卡片' } })
+  })
+
   it('tells the other pages who opened another project and from which page', async () => {
     const { token } = await makeToken([...ROLES.editor])
     const page = await openStream('editor-tab', token)

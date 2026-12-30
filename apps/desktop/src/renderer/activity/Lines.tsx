@@ -106,7 +106,7 @@ function DeleteButton({
   const remove = async () => {
     setBusy(true)
     // The cards are there until the page has the step, and a second press on them would be refused.
-    await act.removeCards(store, ids, edited?.()).then(() => store.caughtUp())
+    await act.removeCards(store, ids, edited?.(), true).then(() => store.caughtUp())
     setBusy(false)
   }
   return (
