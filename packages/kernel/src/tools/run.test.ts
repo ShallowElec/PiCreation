@@ -25,6 +25,7 @@ import { askerOf } from '../questions'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
+import type { AgentState, Receipt } from '../shared/agent'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { AgentMode } from '../shared/agentMode'
 import type { BackendInfo } from '../shared/api'
@@ -404,11 +405,25 @@ async function setup(
   }
 }
 
+// A prompt only starts a turn. Wait for its published receipt, not a polling deadline during image writes.
+// An approval can start another turn, and progress updates can repeat the previous receipt.
+function receiptEvents() {
+  const turns: PromiseWithResolvers<Receipt>[] = []
+  const at = (n: number) => (turns[n - 1] ??= Promise.withResolvers<Receipt>())
+  return {
+    emit({ receipts }: AgentState) {
+      if (receipts.length) at(receipts.length).resolve(receipts[0]!)
+    },
+    received: (n: number) => at(n).promise,
+  }
+}
+
 function serviceFor(
   registry: ToolRegistry,
   dispatcher: Dispatcher,
   models: ReturnType<typeof fauxAgentModels>,
   mode: AgentMode = 'bypass',
+  emit: (state: AgentState) => void = () => undefined,
 ) {
   if (!registry.get('canvas_view')) registry.register({ ...registry.get('look')!, name: 'canvas_view' })
   let turns = 0
@@ -423,7 +438,7 @@ function serviceFor(
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
     mode: () => ({ is: mode }),
     systemPrompt: 'Generate the selected picture.',
-    emit: () => undefined,
+    emit,
     newId: () => `local-turn-${++turns}`,
     warn: unused,
     error: unused,
@@ -954,9 +969,10 @@ it.each([
     order('show', { items: ['p1'], recommend: true }),
     fauxAssistantMessage('第一张最接近。'),
   ])
-  const agent = serviceFor(registry, dispatcher, models, 'auto')
-  await agent.prompt('画一组灯塔，允许补画失败的卡片，成功的不要重提。')
-  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(2)
+  const events = receiptEvents()
+  const agent = serviceFor(registry, dispatcher, models, 'auto', events.emit)
+  const { turn } = await agent.prompt('画一组灯塔，允许补画失败的卡片，成功的不要重提。')
+  expect(await events.received(1)).toMatchObject({ turn, counts: { generated: 2 } })
   const cards = Object.values(session.bus.document.nodes)
   expect(cards.map((c) => (c.params as ImageParams).results.length)).toEqual(expected)
   expect(render.mock.calls.slice(history ? 2 : 0).map(([job]) => job.node)).toEqual([cards[0]!.id, cards[1]!.id, cards[0]!.id])
@@ -1035,13 +1051,15 @@ it.each([
     order('show', { items: [winner], recommend: true }),
     fauxAssistantMessage('已比较。'),
   ])
-  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  const events = receiptEvents()
+  const agent = serviceFor(registry, dispatcher, models, 'auto', events.emit)
   session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
-  await agent.prompt(`画一组灯塔与帆船，${limit}。`)
-  await expect.poll(async () => (await agent.state(OWNER)).receipts.length).toBe(1)
+  const { turn } = await agent.prompt(`画一组灯塔与帆船，${limit}。`)
+  const first = await events.received(1)
+  expect(first.turn).toBe(turn)
   expect(await answer(true)).toMatchObject(model === 'cloud' ? [{ lines: [{ cost: [yuan(0.5)] }] }] : [])
-  const count = refine ? 3 : 2
-  await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(count)
+  const final = model === 'cloud' ? await events.received(2) : first
+  expect(final.counts.generated).toBe(refine ? 3 : 2)
   expect(session.questions!.pending()).toEqual([])
   const cards = Object.values(session.bus.document.nodes)
   const selected = cards[refine ? 2 : 0]!
@@ -1051,7 +1069,7 @@ it.each([
     ...(refine ? ['白灯塔对岸有小帆船'] : []),
   ])
   expect(focused).toEqual([[selected.id]])
-  expect((await agent.state(OWNER)).receipts[0]?.recommendation).toEqual({
+  expect(final.recommendation).toEqual({
     node: selected.id,
     asset: (selected.params as ImageParams).results[0]!.asset,
   })
@@ -1245,15 +1263,13 @@ it.each(['p1', 'p2'])('reconciles a failed run only when its own card succeeds n
   const { registry, dispatcher } = await setup(['local', 'local'], { live })
   const draw = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
   const wait = (run: string) => fauxAssistantMessage(fauxToolCall('wait_for_run', { runs: [run] }), { stopReason: 'toolUse' })
-  const service = serviceFor(
-    registry,
-    dispatcher,
-    fauxAgentModels([draw('p1'), wait('r1'), draw(next), wait('r2'), fauxAssistantMessage('好')]),
-  )
-  await service.prompt('重新生成')
+  const events = receiptEvents()
+  const models = fauxAgentModels([draw('p1'), wait('r1'), draw(next), wait('r2'), fauxAssistantMessage('好')])
+  const service = serviceFor(registry, dispatcher, models, 'bypass', events.emit)
+  const { turn } = await service.prompt('重新生成')
   const words = expect.stringContaining(next === 'p1' ? '已生成 1 个结果' : '首次生成失败')
   const outcome = next === 'p1' ? { outcome: 'done', reply: words } : { outcome: 'error', message: words }
-  await expect.poll(async () => (await service.state(OWNER)).receipts[0]).toMatchObject({ ...outcome, counts: { generated: 1 } })
+  expect(await events.received(1)).toMatchObject({ turn, ...outcome, counts: { generated: 1 } })
 })
 
 it('checks both outputs but compares the canvas only with the final take after a redraw in the same turn', async () => {
