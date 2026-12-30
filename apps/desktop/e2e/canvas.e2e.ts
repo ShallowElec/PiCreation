@@ -786,7 +786,7 @@ test('with nothing able to run, a sample step’s panel keeps its reason to two 
     await stillCamera(window)
     await node(window, '白瓷花瓶').locator('.card2d-media').click()
     await window.keyboard.press('e')
-    await editRail(window).getByRole('button', { name: '放大' }).click()
+    await editRail(window).getByRole('button', { name: '放大', exact: true }).click()
     const foot = editPanel(window)
     const run = foot.getByRole('button', { name: '放大' })
     await expect(run).toBeVisible()
