@@ -709,7 +709,7 @@ export function RecipeSections({
                 {whole}
               </>
             ))}
-          {taken.negative && (words ? field('反向提示词', negative) : negative)}
+          {taken.negative && (words ? field('反向提示词', negative) : <div className="field">{negative}</div>)}
           {taken.negative && sent.negative !== recipe.negative && <FullWords label="完整反向提示词" text={sent.negative} />}
         </Section>
       )}
