@@ -235,8 +235,16 @@
 .film-export-button:enabled:active {
   background: var(--sr-star-pressed);
 }
-/* One primary to a page: an open panel's own next step takes it over from 导出. */
-.film-workspace:has(:is(.studio-primary, .finish-primary, .film-create .primary, .film-export-dialog .primary):enabled)
+/*
+ * One primary to a page: the next step of an open panel, or of a cut with nothing in it yet, takes it over from 导出. A
+ * button in a folded section or a hidden tab does not count.
+ */
+.film-workspace:has(
+    :is(.studio-primary, .finish-primary, .film-create .primary, .film-export-dialog .primary, .film-start .film-export-button):enabled:not(
+        details:not([open]) *,
+        [hidden] *
+      )
+  )
   .film-commandbar
   > .film-export-button:enabled {
   background: var(--sr-s3);

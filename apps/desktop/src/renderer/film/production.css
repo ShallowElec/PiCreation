@@ -193,6 +193,16 @@ details.studio-section > :not(summary) {
 .film-studio button.studio-primary:enabled:hover:not(.film-monitor *) {
   background: var(--sr-star-hover);
 }
+/* Of the sections open at once, the last whose step can be taken keeps the primary: 核对配音计划 waits for 角色音色. */
+details.studio-section[open]:has(~ details.studio-section[open] .studio-primary:enabled) button.studio-primary:enabled {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  font-weight: inherit;
+
+  &:hover {
+    background: var(--sr-s4);
+  }
+}
 .studio-tabs {
   position: sticky;
   z-index: 2;
