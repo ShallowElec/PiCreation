@@ -546,7 +546,7 @@ it.each([
   ['says to undo step by step once the person has changed something since', 2, { undo: '改名', undoRev: 2 }, [], [STEP_BY_STEP]],
 ])('删除这张 says so with 撤销, which %s', async (_, rev, history, undos, told) => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除结果', kept: 0 }, rev: 3 } as never)
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除结果', kept: 0, nodes: [] }, rev: 3 } as never)
   const store = withResults('ab')
   await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
   const [said, , action] = vi.mocked(toast).mock.calls[0] ?? []
@@ -606,7 +606,7 @@ it.each([
   ],
 ])('deleting cards says so with 撤销: %s', async (_, ids, newest, said, undos, told) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 } as never)
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0, nodes: [] }, rev: 3 } as never)
   const store = cardsPage()
   await removeCards(store, ids)
   const [notice, , action] = vi.mocked(toast).mock.calls[0] ?? []
@@ -667,14 +667,14 @@ it.each([
       landed(store, 2, history)
       return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2 })
     })
-    .mockResolvedValueOnce({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 })
+    .mockResolvedValueOnce({ ok: true, result: { label: '删除', kept: 0, nodes: [] }, rev: 3 })
   action?.run()
   await vi.waitFor(() => expect({ undos: undo.mock.calls, told: toldAfter() }).toEqual({ undos, told }))
 })
 
 it('撤销 on the notice of a deletion, clicked before the page has the deletion, waits for it and takes it back', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 } as never)
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0, nodes: [] }, rev: 3 } as never)
   const store = cardsPage()
   await removeCards(store, ['p'])
   const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
@@ -701,7 +701,7 @@ it('撤销 on the notice of a deletion, refused as stale three times as changes 
     .mockImplementationOnce(stale)
     .mockImplementationOnce(stale)
     .mockImplementationOnce(stale)
-    .mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 9 })
+    .mockResolvedValue({ ok: true, result: { label: '删除', kept: 0, nodes: [] }, rev: 9 })
   action?.run()
   await vi.waitFor(() =>
     expect({ undos: undo.mock.calls.length, told: toldAfter() }).toEqual({ undos: 3, told: ['项目刚被改过，请再试一次'] }),
@@ -721,7 +721,7 @@ it('撤销 on the notice of a deletion that the kernel refuses as it would take 
 
 it('撤销 on the notice of a deletion, once the project is view-only for the person, says to ask the owner and takes nothing back', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 } as never)
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0, nodes: [] }, rev: 3 } as never)
   const store = cardsPage()
   await removeCards(store, ['p'])
   const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
@@ -818,14 +818,16 @@ function filmPage(workspace: State['workspace']): Store {
   const cuts = [emptyCut('cut-1'), emptyCut('cut-2')]
   const review = { id: 'n1', cutId: 'cut-2', created: 1, time: 0, text: '太暗', author: '', assignee: '', status: 'open' as const }
   const episodes = [
-    { ...film.episodes[0]!, cuts, reviews: [review] },
-    { ...emptyEpisode('two', '第 2 集'), cuts },
+    { ...film.episodes[0]!, story: { title: '', script: '灯塔', shots: [{ ...SHOT, id: 's1' }] }, cuts, reviews: [review] },
+    { ...emptyEpisode('two', '第 2 集'), story: { title: '', script: '夜', shots: [] }, cuts },
   ]
   const nodes = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => {
-    return { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
+    return { id, type: filmPlace(id)!.type as string, position: { x: 0, y: 0 }, params: params as NodeRecord['params'] }
   })
+  const card = picture('灯塔')
+  nodes.push(card, { ...card, id: 'ofShot', params: { ...card.params, shotId: 's1' } })
   const document = { nodes: Object.fromEntries(nodes.map((node) => [node.id, node])), edges: {} }
-  const session = { documentId: 'opening', document, rev: 1, runs: [], principal: EDITS }
+  const session = { documentId: 'opening', document, rev: 1, history: {}, runs: [], principal: EDITS }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ workspace })
   return store
@@ -833,22 +835,181 @@ function filmPage(workspace: State['workspace']): Store {
 
 const FIRST_OPEN: Opened = { cuts: {} }
 
-it.each<[string, State['workspace'], string[], Opened]>([
-  ['a cut of another episode opens both', 'edit', ['cut/two/cut-2'], { episode: 'two', cuts: { two: 'cut-2' } }],
-  ['the script of another episode opens that', 'script', ['story/two'], { episode: 'two', cuts: {} }],
-  ['a comment on another cut opens that', 'edit', ['review/episode-1/n1'], { episode: 'episode-1', cuts: { 'episode-1': 'cut-2' } }],
-  ['what is open, among more, opens nothing else', 'board', ['story/two', 'story/episode-1'], FIRST_OPEN],
-  ['what all episodes share opens nothing else', 'edit', ['entity/lin'], FIRST_OPEN],
-  ['another episode opens nothing on the canvas', 'canvas', ['story/two'], FIRST_OPEN],
-])('an undo or a redo of %s', async (_, workspace, nodes, opened) => {
-  const outcome = { ok: true as const, result: { label: '编辑剪辑', kept: 0, nodes }, rev: 1 }
-  vi.spyOn(api, 'undo').mockResolvedValue(outcome)
-  vi.spyOn(api, 'redo').mockResolvedValue(outcome)
-  for (const travel of [undo, redo]) {
+type Page = State['workspace']
+/** The page the person is on after, what is open there, and whether a toast tells of the change. */
+type Seen = [Page, Opened, boolean]
+const SHOT = { number: '', source: '', action: '灯塔', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+
+/** Has `travel` change the nodes to `to` in the document of `store`, at its revision 2, as the kernel answers it. */
+function travels(store: Store, travel: 'undo' | 'redo', nodes: string[], to: (n: NodeRecord) => NodeRecord | undefined, history: History) {
+  return vi.spyOn(api, travel).mockImplementationOnce(() => {
+    const changes = nodes.map((id) => ({ table: 'nodes' as const, id, after: to(store.state.doc.nodes[id]!) }))
+    store.update({ broadcast: { rev: 2, actor: 'user', command: travel, changes }, history })
+    return Promise.resolve({ ok: true as const, result: { label: '改动', kept: 0, nodes }, rev: 2 })
+  })
+}
+const params = (patch: object) => (n: NodeRecord) => ({ ...n, params: { ...n.params, ...patch } })
+const gone = () => undefined
+
+it.each<[string, Page, string[], (n: NodeRecord) => NodeRecord | undefined, Seen]>([
+  ['a cut of another episode opens both', 'edit', ['cut/two/cut-2'], gone, ['edit', { episode: 'two', cuts: {} }, true]],
+  [
+    'the name of another episode’s cut, from the canvas, turns to 剪辑',
+    'canvas',
+    ['cut/two/cut-2'],
+    params({ name: '预告片' }),
+    ['edit', { episode: 'two', cuts: { two: 'cut-2' } }, true],
+  ],
+  [
+    'the script of another episode opens that',
+    'script',
+    ['story/two'],
+    params({ script: '海' }),
+    ['script', { episode: 'two', cuts: {} }, true],
+  ],
+  [
+    'a comment on another cut opens that',
+    'edit',
+    ['review/episode-1/n1'],
+    params({ text: '太亮' }),
+    ['edit', { episode: 'episode-1', cuts: { 'episode-1': 'cut-2' } }, true],
+  ],
+  [
+    'what is open, among more, opens nothing else',
+    'board',
+    ['story/two', 'story/episode-1'],
+    params({ shots: [{ ...SHOT, id: 's' }] }),
+    ['board', FIRST_OPEN, false],
+  ],
+  [
+    'shots, from the canvas, turns to 分镜',
+    'canvas',
+    ['story/episode-1'],
+    params({ shots: [{ ...SHOT, id: 's' }] }),
+    ['board', { episode: 'episode-1', cuts: {} }, true],
+  ],
+  [
+    'the text of a script, from 分镜, turns to 剧本',
+    'board',
+    ['story/episode-1'],
+    params({ script: '海' }),
+    ['script', { episode: 'episode-1', cuts: {} }, true],
+  ],
+  [
+    'shots stays on 剪辑, whose cut follows them',
+    'edit',
+    ['story/episode-1'],
+    params({ shots: [{ ...SHOT, id: 's' }] }),
+    ['edit', FIRST_OPEN, false],
+  ],
+  ['a card, from 剪辑, turns to the canvas', 'edit', ['p'], gone, ['canvas', FIRST_OPEN, true]],
+  ['a line, from 分镜, turns to the canvas', 'board', [], gone, ['canvas', FIRST_OPEN, true]],
+  ['a card and the script beside it stays on the canvas', 'canvas', ['story/two', 'p'], gone, ['canvas', FIRST_OPEN, false]],
+  ['a shot’s picture stays on 分镜, which shows it', 'board', ['ofShot'], params({ name: '夜景' }), ['board', FIRST_OPEN, false]],
+  [
+    'where a shot’s picture lies turns to the canvas',
+    'board',
+    ['ofShot'],
+    (n) => ({ ...n, position: { x: 9, y: 9 } }),
+    ['canvas', FIRST_OPEN, true],
+  ],
+  ['what all episodes share opens nothing else', 'edit', ['entity/lin'], gone, ['edit', FIRST_OPEN, false]],
+])('an undo or a redo of %s', async (_, workspace, nodes, to, [page, opened, isTold]) => {
+  for (const [name, travel] of Object.entries({ undo, redo })) {
+    vi.mocked(toast).mockClear()
     const store = filmPage(workspace)
+    travels(store, name as 'undo', nodes, to, name === 'undo' ? { redo: '改动' } : { undo: '改动', undoRev: 2 })
     await travel(store)
-    expect(store.state.opened).toEqual(opened)
+    const [said, label] = name === 'undo' ? ['已撤销「改动」', '重做'] : ['已重做「改动」', '撤销']
+    const told = vi.mocked(toast).mock.calls.map(([text, ms, action]) => [text, ms, action?.label])
+    expect({ page: store.state.workspace, opened: store.state.opened, told }).toEqual({
+      page,
+      opened,
+      told: isTold ? [[said, UNDO_MS, label]] : [],
+    })
   }
+})
+
+it.each<[string, (store: Store) => void, Page]>([
+  ['has turned to another page meanwhile', (store) => store.set({ workspace: 'edit' }), 'edit'],
+  ['is in 设置', (store) => store.set({ place: { place: 'settings', section: 'general' } as State['place'] }), 'canvas'],
+  ['is on the project page', (store) => store.set({ home: true }), 'canvas'],
+])('an undo out of sight tells who %s, and leaves them there', async (_, moves, page) => {
+  const store = filmPage('canvas')
+  travels(store, 'undo', ['story/episode-1'], params({ script: '海' }), { redo: '改动' })
+  const undoing = undo(store)
+  moves(store)
+  await undoing
+  expect([store.state.workspace, vi.mocked(toast).mock.calls.map(([said]) => said)]).toEqual([page, ['已撤销「改动」']])
+})
+
+it('an undo out of sight that kept later changes says it all in one toast', async () => {
+  const store = filmPage('canvas')
+  vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '改动', kept: 1, nodes: ['story/episode-1'] }, rev: 1 })
+  await undo(store)
+  const told = vi.mocked(toast).mock.calls.map(([said]) => said)
+  expect([store.state.workspace, told]).toEqual(['script', ['已撤销「改动」，之后改过的 1 处保留']])
+})
+
+/** The toast of an undo out of sight, on a page whose undo would next take the step made at revision 1. */
+async function undoneOutOfSight() {
+  const store = filmPage('canvas')
+  travels(store, 'undo', ['story/episode-1'], params({ script: '海' }), { undo: '移动', undoRev: 1, redo: '改动' })
+  vi.mocked(toast).mockReturnValueOnce(7)
+  await undo(store)
+  // The notice of the test before this one gave way to it.
+  vi.mocked(dismiss).mockClear()
+  const redoing = vi
+    .spyOn(api, 'redo')
+    .mockResolvedValue({ ok: true, result: { label: '改动', kept: 0, nodes: ['story/episode-1'] }, rev: 9 })
+  return { store, redoing, action: vi.mocked(toast).mock.calls[0]?.[2] }
+}
+const next = { undo: '移动', undoRev: 1, redo: '改动' }
+
+it.each<[string, [number, History][], number[], boolean]>([
+  ['does the step again while it is the one to redo', [], [2], false],
+  ['does so after someone else’s change', [[3, next]], [3], false],
+  ['is gone once the person has done something else', [[3, { undo: '改名', undoRev: 3 }]], [], true],
+  // Undone in turn, a later step of the same name is the next to redo.
+  [
+    'is gone, though a step of the same name was undone since',
+    [
+      [3, { undo: '改动', undoRev: 3 }],
+      [4, next],
+    ],
+    [],
+    true,
+  ],
+  ['is gone once the person has undone another step too', [[3, { redo: '移动' }]], [], true],
+])('重做 on the toast of an undo %s', async (_, since, sent, isGone) => {
+  const { store, redoing, action } = await undoneOutOfSight()
+  for (const [rev, history] of since) landed(store, rev, history)
+  expect(vi.mocked(dismiss).mock.calls).toEqual(isGone ? [[7]] : [])
+  if (!isGone) action?.run()
+  expect(redoing.mock.calls.map(([baseRev]) => baseRev)).toEqual(sent)
+})
+
+it('重做 on the toast of an undo takes no other step where the person’s own was still on its way to the page', async () => {
+  const { store, redoing, action } = await undoneOutOfSight()
+  redoing.mockImplementationOnce(() => {
+    landed(store, 3, { undo: '改名', undoRev: 3, redo: '改名' })
+    return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 3 })
+  })
+  action?.run()
+  await vi.waitFor(() => expect(toldAfter()).toEqual(['之后又改过项目，未重做']))
+  expect(redoing).toHaveBeenCalledOnce()
+})
+
+it('撤销 on the toast of a redo takes back that step and no later one', async () => {
+  const store = filmPage('canvas')
+  travels(store, 'redo', ['story/episode-1'], params({ script: '海' }), { undo: '改动', undoRev: 2 })
+  await redo(store)
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 2 })
+  const action = vi.mocked(toast).mock.calls[0]?.[2]
+  action?.run()
+  landed(store, 3, { undo: '改动', undoRev: 3 })
+  action?.run()
+  expect(undoing.mock.calls).toEqual([[2, { step: 2 }]])
 })
 
 it.each([

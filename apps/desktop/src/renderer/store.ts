@@ -111,6 +111,7 @@ export class Store {
       store: this,
       documentId: this.#state.documentId,
       baseRev: this.#state.rev,
+      doc: this.#state.doc,
       current,
       here: () => current() && visit === this.#visit,
     }

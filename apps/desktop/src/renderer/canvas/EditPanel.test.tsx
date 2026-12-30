@@ -672,7 +672,7 @@ it.each<[string, string | null, (opened: Awaited<ReturnType<typeof finding>>) =>
     ({ page, store, kernel }) => {
       vi.spyOn(api, 'undo').mockImplementation(() => {
         kernel.change(paint({ mask: asset('d') }))
-        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
+        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, nodes: [] } })
       })
       return page.settle(() => void undo(store))
     },
@@ -785,7 +785,7 @@ const WAYS_BACK: [string, (opened: Finding) => Promise<unknown>][] = [
     ({ page, store, kernel }) => {
       vi.spyOn(api, 'undo').mockImplementation(() => {
         kernel.change(paint({ mask: asset('c') }))
-        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
+        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, nodes: [] } })
       })
       return page.settle(() => void undo(store))
     },
