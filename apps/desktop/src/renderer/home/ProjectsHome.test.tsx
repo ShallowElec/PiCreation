@@ -271,10 +271,21 @@ it('greys every way to make or bring in a project where the page may not', async
   ).toEqual(starts)
 })
 
+const EMPTY = { name: '未命名项目 2', dir: '/projects/empty' }
+/** Where a server has the page of the project it made. */
+const MADE = '/p/fedcba9876543210/'
+
+/** A window at the project page, which goes where it is sent. */
+function atHome() {
+  const at = { hostname: '127.0.0.1', pathname: '/', assign: (to: string) => void (at.pathname = to) }
+  vi.stubGlobal('location', at)
+  return at
+}
+
 it.each<[string, () => Promise<Navigation | null>, object]>([
   [
     'the page of the new project starts with it, once',
-    () => Promise.resolve({ navigate: '/p/fedcba9876543210/' }),
+    () => Promise.resolve({ navigate: MADE }),
     { workspace: 'board', homeAction: 'board' },
   ],
   [
@@ -284,7 +295,7 @@ it.each<[string, () => Promise<Navigation | null>, object]>([
   ],
 ])('starts 分镜 in a new project, never in the open one: %s', async (_, made, there) => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  vi.stubGlobal('location', { ...location, assign: () => undefined })
+  atHome()
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
   vi.spyOn(api, 'newProject').mockImplementation(made)
   const store = homeStore()
@@ -294,10 +305,48 @@ it.each<[string, () => Promise<Navigation | null>, object]>([
   await page.settle()
   expect(store.state).toMatchObject({ home: true, workspace: 'canvas', homeAction: null })
 
-  const [next, later] = [homeStore(), homeStore()]
+  const [next, later] = [homeStore({ project: EMPTY }), homeStore({ project: EMPTY })]
   startAsked(next)
   startAsked(later)
   expect([next.state, later.state]).toMatchObject([there, { workspace: 'canvas', homeAction: null }])
+})
+
+const card = { id: 'n1', kind: 'text', x: 0, y: 0, text: '灯塔' }
+
+it.each<[string, string, string, object, object]>([
+  ['with a start', '新建项目：剧本', MADE, { project: EMPTY }, { agentDraft: '雾里的灯塔', homeAction: 'script' }],
+  ['without one', '新建项目', MADE, { project: EMPTY }, { agentDraft: '雾里的灯塔', homeAction: null, home: false }],
+  ['at another address', '新建项目：剧本', '/p/0123456789abcdef/', { project: EMPTY }, { agentDraft: '雾里的灯塔', homeAction: null }],
+  ['in a project with a name', '新建项目：剧本', MADE, {}, { agentDraft: '雾里的灯塔', homeAction: null }],
+  [
+    'in a project that holds a card',
+    '新建项目：剧本',
+    MADE,
+    { project: EMPTY, document: { nodes: { n1: card }, edges: {} } },
+    { agentDraft: '雾里的灯塔', homeAction: null },
+  ],
+  [
+    'for someone else',
+    '新建项目：剧本',
+    MADE,
+    { project: EMPTY, principal: { account: 'lin', scopes: ['view', 'edit', 'run', 'own'] } },
+    { agentDraft: '', homeAction: null },
+  ],
+])('takes the words typed for the assistant along, and starts only in the new project: %s', async (_, start, at, session, there) => {
+  const window = atHome()
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  vi.spyOn(api, 'newProject').mockResolvedValue({ navigate: MADE })
+  const store = homeStore()
+  store.set({ agentDraft: '雾里的灯塔' })
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+  await page.click(start)
+  await page.settle()
+
+  window.pathname = at
+  const next = homeStore(session)
+  startAsked(next)
+  expect(next.state).toMatchObject(there)
 })
 
 it('says which page the open project was left on, and its card goes back there, after a restart too', async () => {

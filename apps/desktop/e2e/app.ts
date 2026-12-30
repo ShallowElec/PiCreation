@@ -326,6 +326,14 @@ export async function openCurrentProject(page: Page): Promise<void> {
   })
   const card = home.getByRole('button', { name: `打开「${name}」`, exact: true })
   await ((await card.count()) > 0 ? card : home.getByRole('button', { name: '新建项目', exact: true })).click()
+  // It opens on the page it was left on.
+  await page
+    .locator('.canvas')
+    .or(page.getByRole('main', { name: /^(剧本|分镜|剪辑)$/ }))
+    .first()
+    .waitFor()
+  if (!(await page.locator('.canvas').count()))
+    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.canvas').waitFor()
   await startOf(page).or(page.locator('[data-node], .frame')).first().waitFor()
   if (await startOf(page).count()) await canvasKeys(page)

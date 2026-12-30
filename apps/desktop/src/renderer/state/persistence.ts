@@ -91,7 +91,12 @@ export function keepPage(store: Store): void {
     const { home, workspace } = store.state
     if (home || workspace === last) return
     last = workspace
-    localStorage.setItem(pageKey(store.state), workspace)
+    // With no room left, it costs only where the project is opened next.
+    try {
+      localStorage.setItem(pageKey(store.state), workspace)
+    } catch (error) {
+      console.error('[store] the page shown could not be kept on this device:', error)
+    }
   }
   keep()
   store.subscribe(keep)

@@ -91,7 +91,7 @@ test('the project page starts a script, returns to its pages and only appends sh
     await openProjects(page)
     await open('打开「未命名项目」')
     await expect(page.locator('.header-project')).toHaveText('未命名项目')
-    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+    // It opens on the page it was left on.
     await expect(script).toHaveValue('林夏走到海边。')
   } finally {
     await app.close()

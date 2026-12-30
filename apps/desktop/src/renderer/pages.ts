@@ -1,9 +1,10 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
+import { UNTITLED } from '@picreation/kernel/shared/calls/project'
 import { bringIntoSight, failed } from './actions'
 import { stayed } from './modal'
 import { CANVAS } from './places/places'
 import { shotSelection } from './state/workspace'
-import { holds, type State, type Store, type Workspace } from './store'
+import { holds, personOf, type State, type Store, type Workspace } from './store'
 
 export interface Target {
   /** The page; left out, the canvas. */
@@ -44,14 +45,36 @@ export function startFromHome(store: Store, action: Start | 'agent'): void {
 /** Where a page keeps, over the reload, what the new project it opens starts with; per tab, as the reload is. */
 const START_NEXT = 'picreation.startNext'
 
-/** Has the page that loads next, with a new project open, start with `action`. */
-export const startNext = (action: Start): void => sessionStorage.setItem(START_NEXT, action)
+/** What the person asked for with a new project: `action`, if anything, and the words not sent yet. */
+interface NextStart {
+  action?: Start | undefined
+  draft: string
+  /** Whose the words are, as another may sign in here before a page loads. */
+  by: string
+  /** The address of the new project's page, on a server. */
+  at?: string | undefined
+}
 
-/** Starts with what the page before this one was asked for, once. */
+/** Has the page that loads next, with a new project open, start with `action`, and with what is typed for the assistant. */
+export function startNext({ state }: Store, action?: Start, at?: string): void {
+  const next: NextStart = { action, draft: state.agentDraft, by: personOf(state), at }
+  sessionStorage.setItem(START_NEXT, JSON.stringify(next))
+}
+
+/**
+ * Starts with what the page before this one was asked for, once. Another project may have opened instead, as when the new
+ * one's page did not load: it gets the words, or they would be lost, and nothing is started in it.
+ */
 export function startAsked(store: Store): void {
-  const action = sessionStorage.getItem(START_NEXT) as Start | null
+  const next = JSON.parse(sessionStorage.getItem(START_NEXT) ?? 'null') as NextStart | null
   sessionStorage.removeItem(START_NEXT)
-  if (action) startFromHome(store, action)
+  if (!next || next.by !== personOf(store.state)) return
+  store.set({ agentDraft: next.draft })
+  const { project, doc } = store.state
+  if ((next.at && next.at !== location.pathname) || !UNTITLED.test(project.name) || Object.keys(doc.nodes).length) return
+  if (next.action) startFromHome(store, next.action)
+  // An earlier project in its folder may have been left on another page.
+  else goTo(store, {})
 }
 
 const isStory = (page: Workspace) => page === 'script' || page === 'board'

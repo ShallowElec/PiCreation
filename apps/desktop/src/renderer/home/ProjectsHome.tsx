@@ -333,10 +333,12 @@ export function ProjectsHome({ store }: { store: Store }) {
     if (busy) return
     if (blank !== undefined) return enter(start ? pageOf(start) : 'canvas', start)
     setBusy(true)
-    void act.projects.create(start && (() => startNext(start))).catch((err: unknown) => {
-      setBusy(false)
-      act.failed(err)
-    })
+    void act.projects
+      .create((made) => startNext(store, start, made?.navigate))
+      .catch((err: unknown) => {
+        setBusy(false)
+        act.failed(err)
+      })
   }
 
   /** Asks where the project whose folder is gone is now, and opens it there. */
