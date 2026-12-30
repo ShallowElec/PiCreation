@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, media, node, stillCamera, TWO_RUNS } from './app'
+import { draftAt, launch, makePicture, media, node, stillCamera, TWO_RUNS, openParams } from './app'
 
 // Delete, undo, copy and paste, compare and select-all are pinned in canvas.e2e.ts.
 
@@ -12,7 +12,7 @@ async function boxOf(picture: Locator) {
 /**
  * How far the middle of the given pictures, taken together, is from the middle of the window, in pixels, once the camera
  * is at rest: a fit glides there, and a look on the way may already be within a pixel or two while it still moves, so
- * the next click would land on a card still moving. With the inspector open at the right, a fit shows the pictures in
+ * the next click would land on a card still moving. With 更多参数 open at the right, a fit shows the pictures in
  * the part of the window left of it, so the middle is taken of the window up to the panel's left edge, `right`.
  */
 async function offCentre(window: Page, pictures: Locator[], right?: number): Promise<number> {
@@ -130,8 +130,7 @@ test('Shift+1 brings every picture into view, and Shift+2 only the selected one'
     await window.keyboard.press('Shift+Digit1')
     await expect.poll(() => offCentre(window, both)).toBeLessThan(2)
     await node(window, '甲').click()
-    const inspector = window.getByRole('complementary', { name: '参数面板' })
-    await expect(inspector).toBeVisible()
+    const inspector = await openParams(window)
     await window.keyboard.press('Shift+Digit2')
     // ⇧2 fits the card as drawn, title and control row too; the card's wrapper pads that box evenly on every side.
     await expect.poll(async () => offCentre(window, [node(window, '甲')], (await boxOf(inspector)).x)).toBeLessThan(2)
@@ -198,11 +197,10 @@ test('Escape closes the focus view first, and only the next Escape lets go of th
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
     await window.keyboard.press('Escape')
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
-    // Still selected: its settings stay in the inspector.
-    const inspector = window.getByRole('complementary', { name: '参数面板' })
-    await expect(inspector).toBeVisible()
+    const selected = window.locator('.node.selected')
+    await expect(selected).toHaveCount(1)
     await window.keyboard.press('Escape')
-    await expect(inspector).toHaveCount(0)
+    await expect(selected).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -228,7 +226,7 @@ test('Escape on a new picture keeps what was typed as a picture not made yet, un
     await expect(making).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-prompt')).toHaveText('还没生成')
-    await expect(window.locator('.inspector')).toHaveCount(0)
+    await expect(window.locator('.node.selected')).toHaveCount(0)
     await window.keyboard.press('Control+z')
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {

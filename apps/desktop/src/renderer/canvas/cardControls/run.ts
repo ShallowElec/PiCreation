@@ -217,7 +217,7 @@ function openFix(store: Store, id: string, stop: Stop, fix: Fix): void {
  * workflow that waits for its owner, as only the owner's approval fixes it, or whose engine only the owner sees to.
  * Nothing here changes the recipe: that is only ever a way the person picks.
  */
-export function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
+function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
   if (stop.fix === 'wait') return
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()

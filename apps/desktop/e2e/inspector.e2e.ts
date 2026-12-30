@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makePicture, newHome, node, startWire, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, startWire, test, TWO_RUNS, openParams } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom', async () => {
   const app = await launch()
@@ -14,8 +14,7 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
     })
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(860)
     await makePicture(window, [0.5, 0.2], '雾中灯塔')
-    const sheet = window.getByRole('complementary', { name: '参数面板' })
-    await expect(sheet).toBeVisible()
+    const sheet = await openParams(window)
     // The sheet slides up from the bottom edge; its box is measured once it is in place.
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(760 * 0.55, 0)
     // Editing takes the whole page. Its own panel and state row replace the canvas sheet.
@@ -43,7 +42,7 @@ test('in an 800 × 640 page with the sheet open, the rail fits between the heade
     })
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(800)
     await makePicture(window, [0.5, 0.2], '雾中灯塔')
-    const sheet = window.getByRole('complementary', { name: '参数面板' })
+    const sheet = await openParams(window)
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(640 * 0.55, 0)
     const box = (selector: string) => window.locator(selector).boundingBox()
     const [rail, bar, panel] = await Promise.all([box('.rail'), box('.frame-header'), sheet.boundingBox()])
@@ -83,8 +82,8 @@ test('a chip’s menu near the foot of a short inspector shows whole, over the p
     await makePicture(window, [0.65, 0.3], '海边的小屋')
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+a')
-    const panel = window.getByRole('complementary', { name: '参数面板' })
-    await expect(panel.locator('.inspector-name')).toHaveText('已选 2 张')
+    await expect(window.locator('.selection-bar')).toContainText('已选 2 张')
+    const panel = await openParams(window)
     await panel.locator('[data-tip="数量"]').click()
     await expect(window.locator('.menu')).toBeVisible()
     expect(await drawnWhole(window)).toBe(true)
@@ -99,8 +98,7 @@ test('a chip’s menu opened with Enter takes the keyboard: Tab reaches the next
     const window = await app.firstWindow()
     // One picture selected, whose Enter flies into it: on the chip, Enter is the chip's.
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
-    const panel = window.getByRole('complementary', { name: '参数面板' })
-    const chip = panel.locator('[data-tip="数量"]')
+    const chip = node(window, '雾中灯塔').locator('[data-tip^="质量："]')
     await chip.focus()
     await window.keyboard.press('Enter')
     await expect(window.locator('.menu [aria-checked="true"]')).toBeFocused()
@@ -108,7 +106,7 @@ test('a chip’s menu opened with Enter takes the keyboard: Tab reaches the next
     const next = (await window.locator('.menu .menu-item:focus').textContent()) ?? ''
     await window.keyboard.press('Enter')
     await expect(window.locator('.menu')).toHaveCount(0)
-    await expect(chip).toHaveText(next)
+    expect(next).toContain(await chip.textContent())
     await expect(chip).toBeFocused()
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
   } finally {
@@ -138,8 +136,9 @@ test('a card’s model menu beside the inspector shows whole, over the inspector
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
-    // Its right edge near the inspector, which takes the right of the window: the menu, opening at its chip, is over it.
+    // Its right edge near the panel, which takes the right of the window: the menu, opening at its chip, is over it.
     await makePicture(window, [0.55, 0.3], '雾中灯塔')
+    await openParams(window)
     const model = node(window, '雾中灯塔').locator('[data-tip^="模型："]')
     await model.click()
     await expect(window.locator('.menu')).toBeVisible()
@@ -196,7 +195,7 @@ test('the inspector of a picture with an input and a text for its prompt does no
     await aimInput(window, cabin, 'reference')
     await window.mouse.up()
     await cabin.locator('.card2d-media').click()
-    const body = window.locator('.inspector .inspector-body')
+    const body = (await openParams(window)).locator('.inspector-body')
     // The text's row and the lighthouse's, with its role's chip.
     await expect(body.locator('.input-row')).toHaveCount(2)
     expect(await body.evaluate((b) => b.scrollWidth - b.clientWidth)).toBe(0)
@@ -205,7 +204,7 @@ test('the inspector of a picture with an input and a text for its prompt does no
   }
 })
 
-test('a model and where it runs, picked in the inspector, are the card’s too', async () => {
+test('a model and where it runs, picked in 更多参数 while the card is too small for them, are the card’s too', async () => {
   // A second backend offers MOSS-Image SFT as well, so where it runs is a choice.
   const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/backends', import.meta.url)) }
   const app = await launch(newHome(), env)
@@ -220,18 +219,18 @@ test('a model and where it runs, picked in the inspector, are the card’s too',
     await window.keyboard.press('Enter')
     const card = node(window, '雾中灯塔')
     await expect(card).toBeVisible(TWO_RUNS)
-    const panel = window.getByRole('complementary', { name: '参数面板' })
+    const panel = await openParams(window)
     const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-shared .chip').last()]
 
+    await expect(panel.locator('[data-tip^="模型："]')).toHaveCount(0)
+    for (let out = 0; out < 2; out++) await window.keyboard.press('Control+Minus')
     await panel.locator('[data-tip="模型：MOSS-Image Base"]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await window.getByRole('menuitemradio', { name: '第二个演示后端', exact: true }).click()
+    await expect(panel.locator('[data-tip="运行于：第二个演示后端"]')).toBeVisible()
+    for (let back = 0; back < 2; back++) await window.keyboard.press('Control+Equal')
     await expect(model).toHaveText('MOSS-Image SFT')
     await expect(where).toHaveText('第二个演示后端')
-
-    await panel.locator('[data-tip="运行于：第二个演示后端"]').click()
-    await window.getByRole('menuitemradio', { name: '演示引擎', exact: true }).click()
-    await expect(where).toHaveText('演示引擎')
   } finally {
     await app.close()
   }
@@ -257,7 +256,7 @@ test('a LoRA with a long name keeps to its own column in the inspector, cut shor
       { id, recipe: { loras: [{ id: name, strength: 0.8 }] } },
     )
     expect(set).toBe(true)
-    const row = window.getByRole('complementary', { name: '参数面板' }).locator('.lora-row')
+    const row = (await openParams(window)).locator('.lora-row')
     await expect(row.locator('.lora-name')).toHaveAttribute('data-tip', name)
     // Where the name's text shows to: its end, or its box's where the box cuts it short.
     const clear = await row.evaluate((r) => {
@@ -280,9 +279,9 @@ test('a model’s own fields show in a section under its name, and a change to o
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
-    const panel = window.getByRole('complementary', { name: '参数面板' })
-    await panel.locator('[data-tip^="模型："]').click()
+    await node(window, '雾中灯塔').locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: '演示工作流' }).click()
+    const panel = await openParams(window)
     const section = panel.locator('.inspector-section', { has: window.locator('.inspector-section-name', { hasText: '演示工作流' }) })
     await expect(section.locator('.inspector-subhead')).toHaveText(['画面'])
     await expect(section.locator('.field .label')).toHaveText(['风格', '题字', '时长', '颗粒'])

@@ -102,7 +102,9 @@ test('the rail in focus offers nothing that would act on the canvas hidden behin
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
-    await expect(window.getByRole('navigation', { name: '工具', exact: true }).getByRole('button', { name: '更多' })).toHaveCount(0)
+    await expect(
+      window.getByRole('navigation', { name: '工具', exact: true }).getByRole('button', { name: '更多', exact: true }),
+    ).toHaveCount(0)
   } finally {
     await app.close()
   }

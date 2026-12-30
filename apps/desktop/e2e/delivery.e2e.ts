@@ -60,7 +60,7 @@ for (const [width, height] of [
       const picture = node(window, '雾中灯塔')
       await expect(picture.locator('.card2d-state')).toHaveCount(0)
       await picture.locator('.card2d-media').click()
-      await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+      await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
       await window.getByRole('menuitem', { name: '分享链接' }).click()
       const card = window.getByRole('dialog', { name: '分享链接' })
       await card.getByRole('button', { name: '创建链接' }).click()

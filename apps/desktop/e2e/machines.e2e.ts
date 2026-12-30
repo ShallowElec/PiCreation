@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, newHome, test, openSidebar } from './app'
+import { draftAt, launch, newHome, test, openSidebar, openParams } from './app'
 
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 const TOKEN = 'machines-e2e-token'
@@ -209,9 +209,9 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await window.keyboard.type('灯塔')
     await window.keyboard.press('Enter')
     // Progress only the worker gives: the job is on the machine, which is what this test is about.
-    await expect(window.locator('.run-status', { hasText: /\b[1-9]\d?%/ }).first()).toBeVisible({ timeout: 15_000 })
+    await expect(window.locator('.node.selected .card2d-state', { hasText: /\b[1-9]\d?%/ })).toBeVisible({ timeout: 15_000 })
     await stopWorker(worker)
-    const away = window.locator('.run-away').first()
+    const away = (await openParams(window)).locator('.run-away')
     await expect(away).toContainText('远程生成中（已断开）')
     await expect(away).toContainText('测试机')
     await expect(away).toContainText('已重试')
