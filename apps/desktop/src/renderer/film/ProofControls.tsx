@@ -115,7 +115,7 @@ function Reel({ cut, index, frame, length, hasTake, trial, viewing, playing, pro
         const size = clip.frames * scale
         const name = clip.source?.name || clip.name
         const badge = i === index && trying
-        const label = `第 ${i + 1} 镜，${name}，${clip.frames} 帧${badge ? '，试播备选' : ''}`
+        const label = `第 ${i + 1} 镜，${name}，${clip.frames} 帧${badge ? '，预览备选' : ''}`
         return (
           <button
             key={clip.id}
@@ -134,7 +134,7 @@ function Reel({ cut, index, frame, length, hasTake, trial, viewing, playing, pro
                   <Cells key={clip.source?.poster ?? clip.source?.asset} clip={clip} fps={fps} width={Math.min(width, size)} />
                 )}
               </span>
-              {badge && <span className="take-badge">试播备选</span>}
+              {badge && <span className="take-badge">预览备选</span>}
               <span className="take-legend">
                 <b className="ui-mono">{String(i + 1).padStart(2, '0')}</b>
                 {size >= 114 && <span>{name}</span>}
@@ -187,9 +187,9 @@ export function ProofControls(props: Props) {
   const { cut, index, frame, length, hasTake, trial, viewing, playing, context, block, problem, wait } = props
   const { onStart, onPlay, onTrial, onContext, onLength, onUse } = props
   const { frames } = cut.clips[index]!
-  const edit = block || (viewing ? (hasTake ? '请先返回比稿' : `请先回到第 ${index + 1} 镜`) : undefined)
+  const edit = block || (viewing ? '请先返回对比' : undefined)
   const shorter = edit || (frames === 1 ? '最短为一帧' : undefined)
-  const use = edit || problem || (!trial ? '先在试播中选择备选' : undefined)
+  const use = edit || problem || (!trial ? '先在预览中选择备选' : undefined)
   return (
     <div className="take-controls">
       <div className="film-transport">
@@ -213,8 +213,8 @@ export function ProofControls(props: Props) {
             <Play playing={playing} />
           </button>
           {hasTake && (
-            <div className="take-audition" role="group" aria-label={`第 ${index + 1} 镜试播用稿`}>
-              <span>试播</span>
+            <div className="take-audition" role="group" aria-label={`第 ${index + 1} 镜预览画面`}>
+              <span>预览</span>
               <button type="button" className="film-tool" aria-label="在用" aria-pressed={!trial} onClick={() => onTrial(false)}>
                 在用
               </button>
@@ -255,9 +255,9 @@ export function ProofControls(props: Props) {
             </button>
           </div>
           {hasTake && (
-            <button type="button" className="film-export-button" aria-label="选用此稿" {...unavailable(use)} onClick={onUse}>
+            <button type="button" className="film-export-button" aria-label="替换画面" {...unavailable(use)} onClick={onUse}>
               <Check />
-              选用此稿
+              替换画面
             </button>
           )}
         </div>

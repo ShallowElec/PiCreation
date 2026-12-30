@@ -959,7 +959,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               }}
             >
               <icon.Compare />
-              比稿试剪
+              对比画面
             </button>
           )}
           <span className="film-spacer" />

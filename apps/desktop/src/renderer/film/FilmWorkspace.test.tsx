@@ -431,7 +431,7 @@ function editing(edited: Film) {
   return { store, shown, cut, playhead }
 }
 
-it.each(['镜头保护', '画面轨锁定', '仅查看'] as const)('keeps the take and duration fixed under %s in 比稿试剪', async (restriction) => {
+it.each(['镜头保护', '画面轨锁定', '仅查看'] as const)('keeps the take and duration fixed under %s in 对比画面', async (restriction) => {
   const project = film()
   const initial = project.episodes[0]!.cuts[0]!
   if (restriction === '镜头保护') initial.clips[0]!.protected = true
@@ -439,10 +439,10 @@ it.each(['镜头保护', '画面轨锁定', '仅查看'] as const)('keeps the ta
   const alternate = { ...picture, asset: asset('c', 'png'), name: '夜景' }
   project.materials = [{ id: 'night', source: alternate, tags: [], collection: '', origin: '导入', created: 1 }]
   const { store, shown, cut } = editing(project)
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   await shown.fire('change', '备选画面', {}, { value: alternate.asset })
   if (restriction === '仅查看') await shown.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
-  for (const name of ['缩短一秒', '延长一秒', '选用此稿']) {
+  for (const name of ['缩短一秒', '延长一秒', '替换画面']) {
     expect(shown.tagged('button').find((item) => item['aria-label'] === name)).toMatchObject({ disabled: '' })
   }
   await shown.click('返回剪辑')
@@ -462,7 +462,7 @@ it('compares two takes within the frame of a portrait film', async () => {
   const { project, alternate, cut } = withAlternate()
   Object.assign(cut, { width: 1080, height: 1920 })
   const { shown } = editing(project)
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   await shown.fire('change', '备选画面', {}, { value: alternate.asset })
   expect(shown.styleOf('proof-frame')).toMatchObject({ '--film-aspect': '1080 / 1920' })
 })
@@ -479,14 +479,14 @@ it('keeps the words typed and the work running in the panels while comparing tak
   await shown.click('创作')
   await shown.click('配音')
   await shown.type('目标语言', '英语')
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   expect(editor()).toHaveProperty('inert')
   await shown.click('返回剪辑')
   expect(editor()).not.toHaveProperty('inert')
   expect(shown.valueOf('目标语言')).toBe('英语')
   await shown.click('节奏')
   await shown.click('预览节奏优化')
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   await shown.settle(() => composed.resolve({ cut: { ...emptyCut('cut', '初剪'), clips: [] }, notices: ['收紧停顿'], points: [] }))
   await shown.click('返回剪辑')
   expect(cancelFilm).not.toHaveBeenCalled()
@@ -501,21 +501,21 @@ it('stops a sound played from the library as the takes are compared', async () =
   await shown.settle(() => openPanel(store, 'left', true))
   const pause = vi.fn()
   await shown.fire('play', '试听 潮声', {}, { pause })
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   expect(pause).toHaveBeenCalled()
 })
 
 it('waits for the alternate with every way to play, but not once the monitor has taken over from its still', async () => {
   const { project, alternate } = withAlternate()
   const { shown } = editing(project)
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   await shown.fire('change', '备选画面', {}, { value: alternate.asset })
   const waits = () => shown.tagged('button').filter((button) => button['data-tip'] === '正在加载备选')
-  expect(waits().map((button) => button['aria-label'])).toEqual(['从头播放', '播放', '备选', '连看前后', '选用此稿'])
+  expect(waits().map((button) => button['aria-label'])).toEqual(['从头播放', '播放', '备选', '连看前后', '替换画面'])
   await shown.settle(() => press(' '))
   expect(shown.said()).not.toContain('暂停')
   await shown.click('后一镜 / 02初剪')
-  expect(shown.said()).toContain('返回比稿')
+  expect(shown.said()).toContain('返回对比')
   expect(waits()).toEqual([])
   await shown.settle(() => press(' '))
   expect(shown.said()).toContain('暂停')
@@ -525,32 +525,32 @@ it('keeps the focus and the way of comparing from shot to shot, and gives the fo
   const { project, alternate } = withAlternate()
   const { store, shown } = editing(project)
   const compare = () => shown.fire('change', '备选画面', {}, { value: alternate.asset })
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   expect(shown.focused()).toBe('第 1 镜，灯塔，48 帧')
   await compare()
   await shown.fire('load', '夜景')
   await shown.fire('focus', '在用与备选的分割线', {}, { valueAsNumber: 30 })
   await shown.type('在用与备选的分割线', '30')
-  await shown.click('完整并排')
+  await shown.click('并排')
   await shown.settle(() => store.set({ focusClip: 'ferry' }))
   expect(shown.text()).toContain('第 2 镜在用 · 初剪')
   expect(shown.focused()).toBe('第 1 镜，灯塔，48 帧')
-  expect(shown.said()).not.toContain('选用此稿')
+  expect(shown.said()).not.toContain('替换画面')
   await compare()
   expect(shown.tagged('input').map((input) => input['aria-label'])).not.toContain('在用与备选的分割线')
   await shown.click('滑动对比')
   expect(shown.valueOf('在用与备选的分割线')).toBe('30')
   await shown.click('返回剪辑')
-  expect(shown.focused()).toBe('比稿试剪')
+  expect(shown.focused()).toBe('对比画面')
 })
 
 it('returns to the same clip without applying a hidden timeline shortcut while comparing takes', async () => {
   const { shown, store, cut } = editing(film())
   await shown.click('渡轮，48 帧')
-  await shown.click('比稿试剪')
+  await shown.click('对比画面')
   await shown.settle(() => press('Delete'))
   await shown.settle(() => press('Escape'))
-  expect(shown.said()).toContain('比稿试剪')
+  expect(shown.said()).toContain('对比画面')
   expect(store.state.focusClip).toBe('ferry')
   expect(cut().clips.map((clip) => clip.id)).toEqual(['shot', 'ferry'])
 })

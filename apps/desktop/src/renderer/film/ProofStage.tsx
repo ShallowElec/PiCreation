@@ -203,21 +203,21 @@ export function ProofStage({
               <>
                 <Identity label="在用" clip={current} />
                 {current.source && (
-                  <div className="proof-modes" role="group" aria-label="比稿方式">
+                  <div className="proof-modes" role="group" aria-label="对比方式">
                     <button type="button" aria-pressed={!paired} onClick={() => setPaired(false)}>
                       <BeforeAfter />
                       滑动对比
                     </button>
                     <button type="button" aria-pressed={paired} onClick={() => setPaired(true)}>
                       <Compare />
-                      完整并排
+                      并排
                     </button>
                   </div>
                 )}
                 <Identity label="备选" clip={candidate} />
               </>
             ) : visible ? (
-              <Identity label={`第 ${shotNumber(at)} 镜 · ${at === index && trial && candidate ? '试播备选' : '在用'}`} clip={visible} />
+              <Identity label={`第 ${shotNumber(at)} 镜 · ${at === index && trial && candidate ? '预览备选' : '在用'}`} clip={visible} />
             ) : (
               '主画面已结束'
             )}
@@ -240,7 +240,7 @@ export function ProofStage({
         {(viewing || (jump && reference !== index)) && (
           <button type="button" onClick={viewing ? onReturn : () => onJump(jump!.start)}>
             <Sort />
-            {viewing ? '返回比稿' : `对照${destination}`}
+            {viewing ? '返回对比' : `对照${destination}`}
           </button>
         )}
       </div>

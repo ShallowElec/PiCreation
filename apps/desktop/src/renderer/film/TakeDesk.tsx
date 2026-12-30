@@ -53,7 +53,7 @@ function options(store: Store, doc: FilmEditor['doc'], materials: FilmEditor['fi
   const name = (source: FilmSource, i: number) => `${source.name} · 版本 ${i + 1}`
   versions.forEach(({ source }, i) => add(source, name(source, i)))
   const suggested = sources.values().next().value
-  if (former) add(former, `原稿 · ${former.name}`)
+  if (former) add(former, `原画面 · ${former.name}`)
   for (const { source } of materials) add(source, `素材 · ${source.name}`)
   for (const source of canvasMedia(store)) add(source, `画布 · ${source.name}`)
   const index = versions.findIndex((v) => v.source.asset === clip.source?.asset)
@@ -196,7 +196,7 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
   }
 
   return (
-    <main className="film-workspace take-desk" aria-label="比稿试剪">
+    <main className="film-workspace take-desk" aria-label="对比画面">
       <div className="take-header">
         <button type="button" className="film-tool" onClick={onClose}>
           <Back />
