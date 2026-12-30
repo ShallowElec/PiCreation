@@ -1,0 +1,167 @@
+{
+  "agent/presence.css": {
+    "hex": 1
+  },
+  "canvas/controlStudio.css": {
+    "hex": 3
+  },
+  "canvas/editPage.css": {
+    "font": 12,
+    "radius": 19,
+    "hex": 14
+  },
+  "canvas/editPanel.css": {
+    "font": 11,
+    "radius": 10,
+    "hex": 9
+  },
+  "canvas/layoutEditor.css": {
+    "hex": 9
+  },
+  "canvas/motionEditor.css": {
+    "hex": 4
+  },
+  "canvas/studio/StudioSetup.css": {
+    "hex": 1
+  },
+  "canvas/studio/castEditors.css": {
+    "hex": 1
+  },
+  "canvas/studio/colorizeEditor.css": {
+    "hex": 2
+  },
+  "canvas/studio/filmEditors.css": {
+    "hex": 3
+  },
+  "canvas/studio/layerEditor.css": {
+    "hex": 4
+  },
+  "canvas/studio/mangaEditor.css": {
+    "hex": 5
+  },
+  "canvas/studio/marksEditor.css": {
+    "hex": 3
+  },
+  "canvas/studio/motionTools.css": {
+    "hex": 5
+  },
+  "canvas/studio/pictureSurface.css": {
+    "hex": 4
+  },
+  "canvas/studio/relightEditor.css": {
+    "hex": 6
+  },
+  "canvas/studio/scene3d.css": {
+    "hex": 3
+  },
+  "canvas/studio/studio.css": {
+    "hex": 2
+  },
+  "canvas/studio/studioDetections.css": {
+    "hex": 3
+  },
+  "canvas/studio/studioWave.css": {
+    "hex": 2
+  },
+  "canvas/studio/vectorEditor.css": {
+    "hex": 4
+  },
+  "canvas/transparent.css": {
+    "hex": 6
+  },
+  "canvas2d.css": {
+    "font": 106,
+    "radius": 116,
+    "hex": 60
+  },
+  "chrome/header.css": {
+    "font": 9,
+    "radius": 7,
+    "hex": 1
+  },
+  "chrome/settings/plugins.css": {
+    "font": 8,
+    "radius": 6
+  },
+  "chrome/sidePanel.css": {
+    "hex": 1
+  },
+  "collaboration/collaboration.css": {
+    "hex": 16
+  },
+  "collaboration/peer.css": {
+    "hex": 3
+  },
+  "film/creation.css": {
+    "hex": 1
+  },
+  "film/exportDialog.css": {
+    "hex": 9
+  },
+  "film/finishing.css": {
+    "hex": 1
+  },
+  "film/inspector.css": {
+    "font": 12,
+    "radius": 10,
+    "hex": 17
+  },
+  "film/library.css": {
+    "hex": 2
+  },
+  "film/mediaUsage.css": {
+    "hex": 1
+  },
+  "film/monitor.css": {
+    "font": 2,
+    "hex": 19
+  },
+  "film/previewCache.css": {
+    "hex": 7
+  },
+  "film/production.css": {
+    "hex": 1
+  },
+  "film/project.css": {
+    "hex": 1
+  },
+  "film/subtitleImport.css": {
+    "hex": 1
+  },
+  "film/timeline.css": {
+    "font": 16,
+    "radius": 15,
+    "hex": 39
+  },
+  "film/versions.css": {
+    "hex": 13
+  },
+  "film/workspace.css": {
+    "font": 10,
+    "radius": 5,
+    "hex": 3
+  },
+  "home/home.css": {
+    "font": 16,
+    "radius": 12,
+    "hex": 3
+  },
+  "home/studio.css": {
+    "font": 21,
+    "radius": 8,
+    "hex": 14
+  },
+  "shell.css": {
+    "font": 242,
+    "radius": 156,
+    "hex": 15
+  },
+  "storyboard/storyEditor.css": {
+    "font": 59,
+    "radius": 35,
+    "hex": 2
+  },
+  "ui/ui.css": {
+    "hex": 14
+  }
+}

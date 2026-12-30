@@ -1,0 +1,41 @@
+import { expect, it } from 'vitest'
+import { check, shrink } from './check.mjs'
+
+it.each([
+  ['a font size', 'a {\n  font-size: 12.5px;\n}', '12.5px: use var(--sr-f12)'],
+  ['a font size inside font', "a {\n  font: 600 17px/21px 'Inter';\n}", "600 17px/21px 'Inter': use var(--sr-f16)"],
+  ['a fluid font size', 'a {\n  font-size: clamp(var(--sr-f12), 2vw, var(--sr-f20));\n}', 'use one of var(--sr-f24)'],
+  ['a radius', 'a {\n  border-radius: 8px;\n}', '8px: use var(--sr-r6)'],
+  ['a round written by hand', 'a {\n  border-radius: 50%;\n}', '50%: use var(--sr-round)'],
+  ['one corner among good ones', 'a {\n  border-radius: 0 var(--sr-r4) 9px 0;\n}', 'use var(--sr-r10)'],
+  ['a single corner', 'a {\n  border-top-left-radius: 14px;\n}', '14px: use var(--sr-r16)'],
+  ['a hex colour, also as a fallback', 'a {\n  color: var(--x, #fff0be)\n}', '#fff0be: use a colour variable'],
+])('names %s with its line and what to use', (_, css, says) => {
+  expect(check({ 'a.css': css }, {})).toEqual([expect.stringContaining('a.css: 1 '), expect.stringMatching(/^ {2}a\.css:2 /)])
+  expect(check({ 'a.css': css }, {})[1]).toContain(says)
+})
+
+it('passes the scale, sums on it, inherited and em sizes, comments and ids', () => {
+  const css = `/* 11px #fff */ #add:hover { font: var(--sr-f12)/18px ui-monospace, monospace; border-radius: 0 0 var(--sr-r6) var(--sr-round) }
+    b { font: inherit; font-size: 0.92em; border-radius: calc(var(--sr-r10) * min(1, var(--inv) * 2)); mask: url(#fade) }
+    i { font-size: calc(var(--sr-f13) * var(--t)); border-radius: inherit; width: 11px }`
+  expect(check({ 'a.css': css }, {})).toEqual([])
+})
+
+const two = { 'a.css': 'a { color: #111; background: #222; border-radius: 8px }' }
+
+it('allows what is listed and no more', () => {
+  expect(check(two, { 'a.css': { hex: 2, radius: 1 } })).toEqual([])
+  expect(check(two, { 'a.css': { hex: 1, radius: 1 } })).toHaveLength(3)
+})
+
+it('asks for the list to shrink with the stylesheets, also when one is gone', () => {
+  const allowed = { 'a.css': { hex: 3, radius: 1 }, 'gone.css': { font: 1 } }
+  expect(check(two, allowed)).toEqual([expect.stringContaining('--shrink'), expect.stringContaining('--shrink')])
+  expect(shrink(two, allowed)).toEqual({ 'a.css': { radius: 1, hex: 2 } })
+})
+
+it('refuses to raise a count', () => {
+  expect(() => shrink(two, { 'a.css': { hex: 1, radius: 1 } })).toThrow('2 hex off the scale, 1 allowed')
+  expect(() => shrink(two, {})).toThrow('0 allowed')
+})

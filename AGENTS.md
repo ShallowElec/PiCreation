@@ -46,6 +46,7 @@ Rank by the demonstrated impact. These labels guide review and do not change mer
 - Handle an error only where you can do something about it; let the rest propagate. No empty `catch`, no fallback value that hides a failure.
 - Fix the cause. Add a retry, a sleep or a longer timeout only once you know why something fails, and say why.
 - A new dependency needs an agreed issue and a sentence in the PR: what it does that 30 lines of our own code would not.
+- Type sizes, corners and colours in the renderer's CSS are the variables of `packages/starry/src/tokens.css` and `ui.css`; `pnpm lint` fails for others (`tools/scale`), and its list of old ones only shrinks.
 - Performance changes: profile before and after, and show numbers on named hardware with the command that reproduces them.
 
 ## Tests
