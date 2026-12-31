@@ -22,6 +22,7 @@ import {
   castAmong,
   fitChange,
   IMAGE,
+  initialSampling,
   inputIssue,
   inputName,
   isSettingNode,
@@ -193,7 +194,7 @@ export function newShotDraft(
     },
     info,
   )
-  const recipe = shapedRecipe(fitted, cut, info)
+  const recipe = shapedRecipe(initialSampling(fitted, info), cut, info)
   if (recipe.model !== model.id || recipe.output !== output) throw changed()
   const { images } = modelInputs(info, model.id, output)
   const last = images.some((s) => s.role === 'last' && s.min)

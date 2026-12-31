@@ -16,7 +16,18 @@ import {
   type EnvInfo,
 } from './api'
 import { SERVER_MACHINE } from './calls/machines'
-import { canMake, canMakeFromText, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, shownFor, type Recipe } from './image'
+import {
+  canMake,
+  canMakeFromText,
+  defaultRecipe,
+  fitRecipe,
+  initialSampling,
+  placeOf,
+  placesOf,
+  runnableModels,
+  shownFor,
+  type Recipe,
+} from './image'
 import { costsNothing, type LibraryModel, type ModelState } from './models'
 import type { Lack } from './steps'
 
@@ -229,7 +240,8 @@ export function modelUnreached(info: BackendInfo, model: string): string | undef
  * Of those, one whose platform the last check reached comes before one it did not, which a run still tries. While
  * the backends are starting none is known to run yet, and the default stays, as the run waits for its backend. The
  * recipe is fitted to its model, so a default size the model does not make starts as its size of the nearest shape
- * rather than as a run its model refuses.
+ * rather than as a run its model refuses. One that then goes to another model takes that one's steps and CFG
+ * (`initialSampling`).
  */
 export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], info: BackendInfo, prompt = ''): Recipe {
   // A deliberate default can be a non-text workflow. A fallback must work in the empty canvas's prompt field.
@@ -241,7 +253,7 @@ export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], 
   const recipe = defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
   // Fitted against its own model alone: against them all, fitting would trade an empty model, or one not reported
   // while the backends start, for the first that can make pictures.
-  return fitRecipe(recipe, { ...info, models: info.models.filter((m) => m.id === recipe.model) })
+  return initialSampling(fitRecipe(recipe, { ...info, models: info.models.filter((m) => m.id === recipe.model) }), info)
 }
 
 /** A blocker that is a state of the app's set, which a word and its tip can say. */

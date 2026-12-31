@@ -12,6 +12,7 @@ import { createKernel, type Kernel } from '../kernel'
 import { emptyEpisode, filmEdit, readFilm } from '../shared/film'
 import { currentInputs, readImage } from '../shared/image'
 import { shotShows } from '../shared/shots'
+import type { BackendInfo } from '../shared/api'
 import { boardClips, emptyCut, type Cut } from '../shared/timeline'
 import * as registration from '../routes/studioBatch'
 import { voiceCards } from '../tools/cutVoice'
@@ -20,6 +21,7 @@ import {
   batchEstimate,
   batchGenerators,
   generateShot,
+  newShotDraft,
   regenerate,
   regenerationEstimate,
   type GenerationCheckpoint,
@@ -73,6 +75,19 @@ async function project() {
   }
   return start()
 }
+
+it('starts a shot it generates with the steps and CFG of its model, not of the usual one', () => {
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  const model = (id: string, samplingDefaults?: { steps?: number; cfg?: number }) => ({
+    ...{ id, name: id, backend: 'local', tiers: ['high'], capabilities: ['text-to-image' as const] },
+    ...(samplingDefaults && { samplingDefaults }),
+  })
+  const models = [model('turbo', { steps: 4, cfg: 1 }), model('sdxl', { cfg: 5 })]
+  const info: BackendInfo = { models, backends: [{ id: 'local', name: '本地', plugin: 'p', ready: true, offers }], runsOn: {} }
+  const usual = { model: 'turbo', tier: 'high', width: 1024, height: 1024, count: 1 }
+  const draft = newShotDraft({ nodes: {}, edges: {} }, episode, board, info, usual, { model: models[1]!, output: 'image' })
+  expect(draft.job.recipe).toMatchObject({ model: 'sdxl', steps: 30, cfg: 5 })
+})
 
 it(
   'makes one independent video, journals it before submission and collects the same paid result after reopening',

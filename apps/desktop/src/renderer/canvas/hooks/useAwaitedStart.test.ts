@@ -76,6 +76,20 @@ it.each<[string, string, string[][]]>([
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(ran)
 })
 
+it.each<[string, object, object]>([
+  ['its model starts from', {}, { steps: 4, cfg: 1 }],
+  ['somebody set, its model giving the rest', { steps: 12 }, { steps: 12, cfg: 1 }],
+])('the picture waiting on a start is made with the steps and CFG %s', async (_, own, expected) => {
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  execute.mockClear()
+  const { store, page } = waiting({ ...defaultRecipe(start, backend(false), '雾中灯塔'), model: '', ...own }, { rev: 99 })
+  await page.settle(() => store.set({ backend: backend(true, [{ ...sketch, samplingDefaults: { steps: 4, cfg: 1 } }]) }))
+  // Only what changes is sent.
+  const { recipe } = execute.mock.calls[0]![0].args as { recipe: object }
+  expect({ ...own, ...recipe }).toMatchObject({ model: 'sketch', ...expected })
+})
+
 it('a start that something can run while the connection is lost is kept until that is back', async () => {
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()

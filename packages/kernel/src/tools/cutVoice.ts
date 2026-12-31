@@ -7,7 +7,7 @@ import type { KernelParts } from '../parts'
 import type { BackendInfo } from '../shared/api'
 import type { VoiceCue } from '../shared/filmCreation'
 import { voiceCues } from '../shared/creationVoice'
-import { cardRects, defaultRecipe, fitRecipe, IMAGE, speechModels, type ImageParams } from '../shared/image'
+import { cardRects, defaultRecipe, fitRecipe, IMAGE, initialSampling, speechModels, type ImageParams } from '../shared/image'
 import { NODE_SIZE, placeAround } from '../shared/layout'
 import { fieldPatch } from '../shared/modelFields'
 import { voiceRoleProblem, voiceValues } from '../shared/performanceVoice'
@@ -135,7 +135,10 @@ export function voiceCards(info: BackendInfo, cut: Cut, cues: VoiceCue[], args: 
       const fields = new Map(model.fields?.map((f) => [f.id, f]))
       const roles = castVoices(model, cues, batch, cut.cast)
       const catalog = { models: [model], backends: info.backends }
-      const base = defaultRecipe({ ...SOUND_STRIP, count: 1, model: model.id, tier: model.tiers[0] ?? '' }, catalog)
+      const base = initialSampling(
+        defaultRecipe({ ...SOUND_STRIP, count: 1, model: model.id, tier: model.tiers[0] ?? '' }, catalog),
+        catalog,
+      )
       if ([...roles.values()].includes('auto')) notices.add('模型使用默认音色，不能保证不同台词音色一致。')
       return [id, { model, plugin, fields, roles, catalog, base }]
     }),

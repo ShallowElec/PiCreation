@@ -80,11 +80,11 @@ import { textsMade } from './text'
 
 export { NODE_SIZE }
 
-/** Choose the model before taking its sampling defaults: a different model may have supplied the initial size and tier. */
+/** What a new picture or video starts with, on the model `pick` names where it names one. */
 export function newRecipe(store: Store, prompt = '', pick?: Pick<Recipe, 'model' | 'output'>): Recipe {
   const { settings, backend } = store.state
   const base = newPictureRecipe(settings, backend, prompt)
-  return initialSampling(pick ? fitRecipe({ ...base, ...pick }, backend) : base, backend)
+  return pick ? initialSampling(fitRecipe({ ...base, ...pick }, backend), backend) : base
 }
 
 /** The model that redraws a part of a picture made with `recipe`, none for one brought in, while the step names none. */
@@ -119,7 +119,7 @@ export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe 
     const recipe = newRecipe(store, '', { model, output: canMake(backend, model, 'image') ? 'image' : 'video' })
     return runnableModels(backend).some((m) => m.id === model) ? recipe : { ...recipe, refs: [ref] }
   }
-  if (ref.kind === 'model') return { ...newPictureRecipe(settings, backend), model: ref.name, refs: [ref] }
+  if (ref.kind === 'model') return initialSampling({ ...newPictureRecipe(settings, backend), model: ref.name, refs: [ref] }, backend)
   return applyRefs({ ...newRecipe(store), refs: [ref] }, backend, models.models)
 }
 

@@ -3,7 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import type { Episode } from './film'
 import { clipsInCut } from './followCut'
-import { fitChange, shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
+import { fitChange, initialSampling, shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
 import { newVideoSeconds } from './shotLength'
 import { shotAt, type ShotPlace } from './shotPlaces'
 import { askedSeconds, cardsOf, shotShows } from './shots'
@@ -78,7 +78,8 @@ export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recip
 
 /**
  * `usual`, what a person's new picture starts with, with the model and 质量 that the storyboard of `episode` used last: those
- * of the card that came to a shot of it last, of a model offered here.
+ * of the card that came to a shot of it last, of a model offered here. Its steps and CFG are that model's: the usual ones
+ * were nobody's choice, and the last card's were for that card.
  */
 export function boardRecipe(doc: ProjectDocument, episode: Pick<Episode, 'story'>, usual: Recipe, offering: Offering): Recipe {
   const [last] = episode.story.shots
@@ -86,7 +87,7 @@ export function boardRecipe(doc: ProjectDocument, episode: Pick<Episode, 'story'
     .filter(({ p: { recipe } }) => recipe?.output === 'image' && offering.models.some(({ id }) => id === recipe.model))
     .toSorted((a, b) => (b.p.shotSince ?? 0) - (a.p.shotSince ?? 0))
   const { model, tier } = last?.p.recipe ?? usual
-  return model === usual.model && tier === usual.tier ? usual : fitChange(usual, { model, tier }, offering)
+  return model === usual.model && tier === usual.tier ? usual : initialSampling(fitChange(usual, { model, tier }, offering), offering)
 }
 
 /** What a person last chose to make shots with, on a storyboard; its size only where they picked one other than the film's. */
@@ -115,7 +116,9 @@ export function pickedRecipe(
   const { all, shots } = picks[episode.id] ?? {}
   const pick = [shots?.[shot], all].find((one) => one && offering.models.some(({ id }) => id === one.model))
   const one = { ...usual, count: 1 }
-  const start = pick ? fitChange(one, { model: pick.model, tier: pick.tier }, offering) : boardRecipe(doc, episode, one, offering)
+  const start = pick
+    ? initialSampling(fitChange(one, { model: pick.model, tier: pick.tier }, offering), offering)
+    : boardRecipe(doc, episode, one, offering)
   return { ...shotRecipe(doc, shot, start, offering), ...pick?.size }
 }
 

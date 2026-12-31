@@ -1,4 +1,4 @@
-import { fitChange, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { fitChange, initialSampling, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { useEffect } from 'react'
 import * as act from '../../actions'
@@ -41,7 +41,11 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
       const { backend, doc } = store.state
       if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
         const { model, tier } = act.newRecipe(store)
-        const fitted = fitChange(p.recipe, { model, tier }, backend)
+        // Steps or CFG other than those it was given are somebody's; the rest are the new model's to give.
+        const { steps, cfg } = p.recipe
+        const given = initialSampling(p.recipe, backend)
+        const set = { ...(steps !== given.steps && { steps }), ...(cfg !== given.cfg && { cfg }) }
+        const fitted = initialSampling(fitChange(p.recipe, { model, tier }, backend), backend, set)
         // As its draft would: its own old length is not that of its shot.
         const { [waiting]: _own, ...nodes } = doc.nodes
         const recipe = act.startedAgain(p.recipe, fitted, (r) => shotRecipe({ ...doc, nodes }, p.shotId, r, backend))
