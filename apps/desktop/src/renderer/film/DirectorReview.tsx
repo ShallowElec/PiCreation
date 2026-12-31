@@ -12,11 +12,10 @@ import {
   type ReviewTarget,
 } from '@picreation/kernel/shared/reviewArchive'
 import { playedCut } from '@picreation/kernel/shared/timeline'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
-import { SidePanel } from '../chrome/SidePanel'
-import { Area, Eye, Trash } from '../icons'
+import { Area, Trash } from '../icons'
 import { closesOnEscape } from '../modal'
 import { useUnsent } from '../panels'
 import { holds, useStore } from '../store'
@@ -28,73 +27,45 @@ import { EventReview } from './EventReview'
 import { finishModel, sendReview, type FinishView } from './finishJob'
 import './directorReview.css'
 
-interface Props extends Pick<FinishView, 'store' | 'editor' | 'episode' | 'cut' | 'frame' | 'box' | 'readOnly'> {
-  reviewer: string
+export interface NotesView extends Pick<FinishView, 'store' | 'editor' | 'episode' | 'cut' | 'frame' | 'box' | 'readOnly'> {
   length: number
   playing: boolean
   boxing: boolean
   onPause(): void
   onBox?(): void
   onSeek(frame: number, box?: Box): void
-  onClose(): void
 }
 
-const tabs = ['我的批注', '只看改动', '工程检查'] as const
-type Tab = (typeof tabs)[number]
-type Draft = Pick<ReviewNote, 'frame' | 'box' | 'text'> & { rev: number; fps: number }
+export type NoteTab = '批注' | '只看改动' | '工程检查'
+export type NoteDraft = Pick<ReviewNote, 'frame' | 'box' | 'text'> & { rev: number; fps: number }
+export const NO_NOTE = null
+/** Where the words of a note not kept yet are, for its author and cut alone (`useUnsent`). */
+export const noteDraft = (reviewer: string | undefined) => `review ${reviewer}`
 
-export function DirectorReview(view: Props) {
-  const { store, editor, cut, boxing } = view
-  const own = useStore(store, (s) => holds(s, 'own'))
-  const online = useStore(store, (s) => s.online && !s.paused && !s.closed && !s.signedOut)
-  const rev = useStore(store, (s) => s.rev)
-  const [tab, select] = useState<Tab>('我的批注')
-  if ((boxing || (!own && tab === '工程检查')) && tab !== '我的批注') select('我的批注')
-  const blocked = !online
-    ? '重新连接后可继续审片。'
-    : view.readOnly
-      ? '当前剪辑无法读取。'
-      : editor.status !== 'saved'
-        ? '请先保存剪辑，再查看审片记录。'
-        : ''
-  return (
-    <SidePanel label="审片" name={`审片 · ${cut.name}`} icon={<Eye />} close={view.onClose}>
-      <div className="film-studio film-director-review">
-        <div className="studio-tabs" role="group" aria-label="审片工具">
-          {tabs.map((name) => {
-            const check = name === '工程检查'
-            if (check && !own) return null
-            return (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={tab === name}
-                {...(check && { 'aria-expanded': tab === name })}
-                onClick={() => {
-                  if (boxing) view.onBox?.()
-                  select(check && tab === name ? '我的批注' : name)
-                }}
-              >
-                {name}
-              </button>
-            )
-          })}
-        </div>
-        {blocked ? (
-          <p role="status">{blocked}</p>
-        ) : (
-          <Session key={`${rev}:${own}:${store.cuts}`} view={view} tab={tab} own={own} rev={rev} write={() => select('我的批注')} />
-        )}
-      </div>
-    </SidePanel>
-  )
+interface Props {
+  view: NotesView
+  tab: NoteTab
+  own: boolean
+  rev: number
+  /** Whose notes to 小派 to show; unset while there are none to be had, which `waits` tells of. */
+  reviewer: string | undefined
+  waits: string
+  /** A note to 小派 is written here, not a comment for everyone. */
+  composing: boolean
+  /** The comments for everyone, which stand among the notes. */
+  shared: { id: string; at: number; row: ReactNode }[]
+  scope: ReactNode
+  write(): void
 }
 
-/** Changing versions or accounts drops the loaded history and any consent. Unsent words stay with their author and cut. */
-function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: boolean; rev: number; write(): void }) {
-  const { store, reviewer, editor, episode, cut, length, frame, box, boxing, onSeek } = view
+/**
+ * One's own notes to 小派, among the comments for everyone, and what 小派 changed. Changing versions or accounts drops the
+ * loaded history and any consent. Unsent words stay with their author and cut.
+ */
+export function Notes({ view, tab, own, rev, reviewer, waits, composing, shared, scope, write }: Props) {
+  const { store, editor, episode, cut, length, frame, box, boxing, onSeek } = view
   const [target] = useState(() => ({ documentId: store.state.documentId, episodeId: episode.id, cutId: cut.id }))
-  const [draft, compose] = useUnsent<Draft | null>(store, `review ${reviewer}`, null)
+  const [draft, compose] = useUnsent<NoteDraft | null>(store, noteDraft(reviewer), NO_NOTE)
   const [history, show] = useState<ReviewHistory>()
   const loading = useRef<symbol | undefined>(undefined)
   const written = (result: ReviewHistory) => {
@@ -107,14 +78,15 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
   const [busy, save] = useState(false)
   const [checked, choose] = useState<string[]>([])
   const [page, turn] = useState(0)
-  const { pages, pageIndex, rows } = useMemo(() => {
-    const notes = history?.notes ?? []
+  const { total, pages, pageIndex, rows } = useMemo(() => {
+    // A note's row is written below, with what is to be done with it.
+    const notes = [...(history?.notes ?? []).map((note) => ({ id: note.id, at: note.at, note })), ...shared].sort((a, b) => a.at - b.at)
     const size = 12
     const pages = Math.ceil(notes.length / size)
     const pageIndex = Math.max(0, Math.min(page, pages - 1))
     const end = notes.length - pageIndex * size
-    return { pages, pageIndex, rows: notes.slice(Math.max(0, end - size), end).reverse() }
-  }, [history, page])
+    return { total: notes.length, pages, pageIndex, rows: notes.slice(Math.max(0, end - size), end).reverse() }
+  }, [history, page, shared])
   const { selected, pending, batch } = useMemo(() => {
     const selected = new Set(checked)
     const pending = history?.notes.filter((note) => !note.sent && !note.stale) ?? []
@@ -150,6 +122,7 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
     )
   }
   useEffect(() => {
+    if (!reviewer) return
     const request = Symbol()
     loading.current = request
     void api.agentReviewHistory(target).then(
@@ -157,15 +130,15 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
         if (loading.current === request) show(result)
       },
       (reason: unknown) => {
-        if (loading.current === request) fail(wordsOf(reason, '未能读取审片记录').message)
+        if (loading.current === request) fail(wordsOf(reason, '未能读取自己的批注').message)
       },
     )
     return () => {
       loading.current = undefined
     }
-  }, [target, attempt, receipt])
+  }, [reviewer, target, attempt, receipt])
 
-  const here = (text: string): Draft => ({ rev, fps: cut.fps, frame, ...(box && { box }), text })
+  const here = (text: string): NoteDraft => ({ rev, fps: cut.fps, frame, ...(box && { box }), text })
   useLayoutEffect(() => {
     if (drawing.current && box && !boxing) {
       if (draft?.frame === frame && draft.rev === rev) compose({ ...draft, box })
@@ -177,25 +150,27 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
       focusDraft.current = false
     }
   })
-  if ((tab !== '我的批注' || boxing) && preview) confirm(false)
+  if ((tab !== '批注' || !composing || boxing) && preview) confirm(false)
   if (tab === '工程检查') return <EventReview store={store} episode={episode} cut={cut} onSeek={onSeek} />
-  if (!history)
-    return error ? (
-      <div role="alert">
-        {error}{' '}
-        <button
-          type="button"
-          onClick={() => {
-            fail('')
-            retry(attempt + 1)
-          }}
-        >
-          重试读取
-        </button>
-      </div>
-    ) : (
-      <p role="status">正在读取审片记录…</p>
-    )
+  const loadingNote = waits ? (
+    <p role="status">{waits}</p>
+  ) : error ? (
+    <div role="alert">
+      {error}{' '}
+      <button
+        type="button"
+        onClick={() => {
+          fail('')
+          retry(attempt + 1)
+        }}
+      >
+        重试读取
+      </button>
+    </div>
+  ) : (
+    <p role="status">正在读取自己的批注…</p>
+  )
+  if (tab === '只看改动' && !history) return loadingNote
 
   const rework = (group: CutGroup) => {
     const played = playedCut(cut)
@@ -212,7 +187,7 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
     tell('')
     write()
   }
-  if (tab === '只看改动')
+  if (tab === '只看改动' && history)
     return history.records.length ? (
       <Changes records={history.records} view={view} target={target} drafting={!!draft || busy} onRework={rework} />
     ) : (
@@ -233,7 +208,7 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
       if (action.action === 'add') {
         compose((value) => (value === draft ? null : value))
         turn(0)
-        tell('已记下批注')
+        tell('已添加批注')
       } else choose(checked.filter((id) => !action.ids.includes(id)))
     } catch (reason) {
       fail(wordsOf(reason, '未能保存批注，请重试').message)
@@ -264,180 +239,182 @@ function Session({ view, tab, own, rev, write }: { view: Props; tab: Tab; own: b
   const stamp = timecode(anchor.frame, anchor.fps)
   return (
     <>
-      <section className="studio-section" aria-label="添加批注">
-        <div className="studio-row">
-          <strong>仅自己可见</strong>
-          {!!length && (
-            <time>
-              {stamp}
-              {anchor.box ? ' · 局部' : ''}
-            </time>
-          )}
-          {view.onBox && (
-            <button type="button" aria-pressed={boxing} className="review-box" onClick={view.onBox}>
-              <Area />
-              {boxing ? '取消框选' : '框选批注'}
-            </button>
-          )}
-        </div>
-        {length ? (
-          <>
-            <textarea
-              ref={field}
-              aria-label="审片批注"
-              rows={2}
-              maxLength={4000}
-              placeholder={anchor.box ? '框中的地方要怎么改？' : '这处画面或声音要怎么改？'}
-              disabled={busy}
-              value={anchor.text}
-              onFocus={view.onPause}
-              onChange={(e) => {
-                const text = e.currentTarget.value
-                compose(text ? { ...anchor, text } : null)
-                tell('')
-              }}
-            />
-            {stale && <p className="studio-warning">原位置已变化，请在当前版本重新选帧。</p>}
-            <div className="studio-row">
-              {moved && (
-                <button type="button" disabled={busy} onClick={() => compose(here(anchor.text))}>
-                  {box ? '改用当前选框' : '改到当前帧'}
-                </button>
-              )}
-              {notice && <span role="status">{notice}</span>}
-              <button
-                type="button"
-                className="review-add"
-                disabled={busy || boxing || stale || !anchor.text.trim()}
-                onClick={() =>
-                  void update({
-                    ...target,
-                    rev,
-                    action: 'add',
-                    frame: anchor.frame,
-                    text: anchor.text.trim(),
-                    ...(anchor.box && { box: anchor.box }),
-                  })
-                }
-              >
-                记下批注
-              </button>
-            </div>
-          </>
-        ) : (
-          <p>请先在时间线上添加片段。</p>
-        )}
-        {error && <p role="alert">{error}</p>}
-      </section>
-      {!!history.notes.length && (
-        <section className="studio-section">
+      {!history && (reviewer || waits) && loadingNote}
+      {composing && history && (
+        <section className="studio-section" aria-label="添加批注">
           <div className="studio-row">
-            <h4>批注 · {history.notes.length}</h4>
-            {own && !!pending.length && (
-              <button
-                type="button"
-                className="link"
-                disabled={busy}
-                onClick={() => choose(batch.length === pending.length ? [] : pending.map((note) => note.id))}
-              >
-                {batch.length === pending.length ? '清空选择' : '全选待发送'}
+            <span className="review-private">仅自己可见</span>
+            {!!length && (
+              <time>
+                {stamp}
+                {anchor.box ? ' · 局部' : ''}
+              </time>
+            )}
+            {view.onBox && (
+              <button type="button" aria-pressed={boxing} className="review-box" onClick={view.onBox}>
+                <Area />
+                {boxing ? '取消框选' : '框选批注'}
               </button>
             )}
           </div>
-          <ol className="studio-list" aria-label="我的批注" key={pageIndex}>
-            {rows.map((note) => {
-              const time = timecode(note.frame, cut.fps)
-              const label = `${time} ${note.text}`
-              return (
-                <li key={note.id}>
-                  <div className="review-note">
-                    {own && !note.sent && !note.stale && (
-                      <input
-                        type="checkbox"
-                        aria-label={`选择批注 ${label}`}
-                        checked={selected.has(note.id)}
-                        disabled={busy}
-                        onChange={() => choose(toggleChoice(checked, note.id))}
-                      />
-                    )}
-                    <button
-                      className="studio-point"
-                      type="button"
-                      aria-label={`定位批注 ${label}`}
-                      disabled={note.stale}
-                      onClick={() => onSeek(note.frame, note.box)}
-                    >
-                      <time>
-                        {note.stale ? `原位置失效 · 第 ${note.frame} 帧` : time}
-                        {note.box ? ' · 框选' : ''}
-                        {note.sent ? ' · 已发送' : ''}
-                      </time>
-                      {note.text}
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`删除批注 ${label}`}
-                      disabled={busy}
-                      onClick={() => remove(note.id)}
-                    >
-                      <Trash />
-                    </button>
-                  </div>
-                  {removing === note.id && (
-                    <div className="studio-row" onKeyDown={closesOnEscape(() => remove(undefined))}>
-                      <span>删除这条批注？</span>
-                      <button type="button" disabled={busy} onClick={() => remove(undefined)}>
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void update({ ...target, rev, action: 'remove', ids: [note.id] })}
-                      >
-                        确认删除
-                      </button>
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          </ol>
-          {pages > 1 && (
-            <div className="review-step">
-              <button type="button" disabled={!pageIndex} onClick={() => turn(pageIndex - 1)}>
-                上一页
-              </button>
-              <span>
-                {pageIndex + 1} / {pages}
-              </span>
-              <button type="button" disabled={pageIndex + 1 === pages} onClick={() => turn(pageIndex + 1)}>
-                下一页
-              </button>
-            </div>
-          )}
-          {own && !!pending.length && (
+          {length ? (
             <>
-              {blocked && <p>{blocked}</p>}
-              <div className="studio-row studio-apply">
-                <strong>已选 {batch.length} 条</strong>
+              <textarea
+                ref={field}
+                aria-label="批注内容"
+                rows={2}
+                maxLength={4000}
+                placeholder={anchor.box ? '框中的地方要怎么改？' : '这处画面或声音要怎么改？'}
+                disabled={busy}
+                value={anchor.text}
+                onFocus={view.onPause}
+                onChange={(e) => {
+                  const text = e.currentTarget.value
+                  compose(text ? { ...anchor, text } : null)
+                  tell('')
+                }}
+              />
+              {stale && <p className="studio-warning">原位置已变化，请在当前版本重新选帧。</p>}
+              <div className="studio-row">
+                {moved && (
+                  <button type="button" disabled={busy} onClick={() => compose(here(anchor.text))}>
+                    {box ? '改用当前选框' : '改到当前帧'}
+                  </button>
+                )}
+                {notice && <span role="status">{notice}</span>}
                 <button
                   type="button"
-                  className="studio-primary"
-                  disabled={busy || !!blocked || !batch.length}
-                  onClick={() => {
-                    view.onPause()
-                    fail('')
-                    confirm(true)
-                  }}
+                  className="review-add"
+                  disabled={busy || boxing || stale || !anchor.text.trim()}
+                  onClick={() =>
+                    void update({
+                      ...target,
+                      rev,
+                      action: 'add',
+                      frame: anchor.frame,
+                      text: anchor.text.trim(),
+                      ...(anchor.box && { box: anchor.box }),
+                    })
+                  }
                 >
-                  预览发送
+                  添加批注
                 </button>
               </div>
             </>
+          ) : (
+            <p>请先在时间线上添加片段。</p>
           )}
         </section>
       )}
+      {error && history && <p role="alert">{error}</p>}
+      <section className="studio-section">
+        <div className="studio-row">
+          <h4>批注{!!total && ` ${total}`}</h4>
+          {scope}
+          {own && !!pending.length && (
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => choose(batch.length === pending.length ? [] : pending.map((note) => note.id))}
+            >
+              {batch.length === pending.length ? '清空选择' : '全选待发送'}
+            </button>
+          )}
+        </div>
+        <ol className="studio-list" aria-label="批注" key={pageIndex}>
+          {rows.map((item) => {
+            if ('row' in item) return <li key={item.id}>{item.row}</li>
+            const { note } = item
+            const time = timecode(note.frame, cut.fps)
+            const label = `${time} ${note.text}`
+            return (
+              <li key={note.id}>
+                <div className="review-note">
+                  {own && !note.sent && !note.stale && (
+                    <input
+                      type="checkbox"
+                      aria-label={`选择批注 ${label}`}
+                      checked={selected.has(note.id)}
+                      disabled={busy}
+                      onChange={() => choose(toggleChoice(checked, note.id))}
+                    />
+                  )}
+                  <button
+                    className="studio-point"
+                    type="button"
+                    aria-label={`定位批注 ${label}`}
+                    disabled={note.stale}
+                    onClick={() => onSeek(note.frame, note.box)}
+                  >
+                    <time>
+                      {note.stale ? `原位置失效 · 第 ${note.frame} 帧` : time}
+                      {note.box ? ' · 框选' : ''}
+                      {note.sent ? ' · 已发送' : ''}
+                    </time>
+                    {note.text}
+                  </button>
+                  <span className="review-private">仅自己可见</span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`删除批注 ${label}`}
+                    disabled={busy}
+                    onClick={() => remove(note.id)}
+                  >
+                    <Trash />
+                  </button>
+                </div>
+                {removing === note.id && (
+                  <div className="studio-row" onKeyDown={closesOnEscape(() => remove(undefined))}>
+                    <span>删除这条批注？</span>
+                    <button type="button" disabled={busy} onClick={() => remove(undefined)}>
+                      取消
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void update({ ...target, rev, action: 'remove', ids: [note.id] })}>
+                      确认删除
+                    </button>
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+        {!total && (history || !reviewer) && <p>还没有批注</p>}
+        {pages > 1 && (
+          <div className="review-step">
+            <button type="button" disabled={!pageIndex} onClick={() => turn(pageIndex - 1)}>
+              上一页
+            </button>
+            <span>
+              {pageIndex + 1} / {pages}
+            </span>
+            <button type="button" disabled={pageIndex + 1 === pages} onClick={() => turn(pageIndex + 1)}>
+              下一页
+            </button>
+          </div>
+        )}
+        {own && !!pending.length && (
+          <>
+            {blocked && <p>{blocked}</p>}
+            <div className="studio-row studio-apply">
+              <strong>已选 {batch.length} 条</strong>
+              <button
+                type="button"
+                className="studio-primary"
+                disabled={busy || !!blocked || !batch.length}
+                onClick={() => {
+                  view.onPause()
+                  fail('')
+                  confirm(true)
+                }}
+              >
+                预览发送
+              </button>
+            </div>
+          </>
+        )}
+      </section>
     </>
   )
 }
@@ -451,7 +428,7 @@ function SendNotes({
   onBack,
   onSent,
 }: {
-  view: Props
+  view: NotesView
   target: ReviewTarget
   rev: number
   notes: ReviewNote[]
@@ -564,7 +541,7 @@ function Changes({
 }: {
   records: ReviewRecord[]
   target: ReviewTarget
-  view: Props
+  view: NotesView
   drafting: boolean
   onRework(group: CutGroup): void
 }) {
@@ -674,7 +651,7 @@ function Playback({
   group,
   playing,
   onPause,
-}: Pick<Props, 'playing' | 'onPause'> & {
+}: Pick<NotesView, 'playing' | 'onPause'> & {
   target: ReviewTarget
   record: ReviewRecord
   group: CutGroup

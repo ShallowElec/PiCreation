@@ -58,11 +58,11 @@ import { toast } from '../toast'
 import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
 import { AiTools } from './AiTools'
+import { Comments } from './Comments'
 import { chooseTool, runs, type AiTool } from './aiTools'
 import { AgentChanges } from './AgentChanges'
 import { timecode } from './assemble'
 import { CompareMonitor } from './CompareMonitor'
-import { DirectorReview } from './DirectorReview'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
 import { AllCaptions, Inspector } from './Inspector'
@@ -81,7 +81,7 @@ import { usePlayhead } from './usePlayhead'
 import { Versions, type Comparison } from './Versions'
 import './workspace.css'
 
-type Panel = 'inspector' | 'versions' | 'settings' | 'tools' | 'review'
+type Panel = 'inspector' | 'versions' | 'settings' | 'tools' | 'comments'
 const audioUrl = (s: FilmSource) => assetUrl(s.asset)
 const pictureChannels = ['x', 'y', 'scale', 'rotation', 'opacity'] as const
 const message = (e: unknown) => act.tell(act.wordsOf(e, '无法编辑片段，请重试'))
@@ -278,12 +278,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const target = current && (current.kind !== 'clip' || chosenOverlay) ? current.item : range?.clip
   // With nothing selected it shows the settings of the cut itself.
   const panel = review ? 'changes' : side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
-  const reviewing = panel === 'review' && mayEdit
+  const reviewing = panel === 'comments' && mayEdit
   const reviewer = useMemo(
     () => (reviewing ? JSON.stringify([principal.account, principal.id, store.state.documentId, episode.id, cut.id]) : undefined),
     [reviewing, principal.account, principal.id, store, episode.id, cut.id],
   )
-  if (asked === 'review' && !mayEdit) setAsked('inspector')
   if (finding && (panel !== 'tools' || tool !== '质检' || finding.cutId !== cut.id)) setFinding(undefined)
   const right = useMemo(() => {
     if (panel !== 'versions' || comparison?.left !== cut.id || comparison.right === cut.id) return
@@ -310,7 +309,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const box = region?.box
   const inspectSelection = () => {
     if (panel === 'changes') store.set({ agentVisit: null })
-    if (!reviewing && panel !== 'tools') setAsked('inspector')
+    if (panel !== 'comments' && panel !== 'tools') setAsked('inspector')
   }
   const select = (id: string | undefined, shot?: string) => {
     setMulti(undefined)
@@ -973,13 +972,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             AI 工具
           </PanelButton>
           <PanelButton className="film-tool" {...opens('versions')}>
-            版本与审阅{openReviews.length > 0 && <b>{openReviews.length}</b>}
+            版本
           </PanelButton>
-          {mayEdit && (
-            <PanelButton className="film-tool" aria-label="导演审片" {...opens('review')}>
-              审片
-            </PanelButton>
-          )}
+          <PanelButton className="film-tool" aria-label="批注" {...opens('comments')}>
+            批注{openReviews.length > 0 && <b>{openReviews.length}</b>}
+          </PanelButton>
           {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
           <PanelButton
             className="icon-button"
@@ -1233,12 +1230,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               />
             </SidePart>
           )}
-          {reviewer && (
-            <SidePart id="panel review" label="审片" at={cut.id} close={closeSide}>
-              <DirectorReview
+          {panel === 'comments' && (
+            <SidePart id="panel comments" label="批注" at={cut.id} close={closeSide}>
+              <Comments
                 key={reviewer}
                 {...editView}
                 reviewer={reviewer}
+                seen={seen}
+                author={principal.name}
+                onChange={changeVersions}
+                onReview={openReview}
                 length={length}
                 {...previewAudio}
                 onSeek={seekReview}
@@ -1248,17 +1249,15 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             </SidePart>
           )}
           {panel === 'versions' && (
-            <SidePart id="panel versions" label="版本与审阅" at={episode.id} close={closeSide}>
+            <SidePart id="panel versions" label="版本" at={episode.id} close={closeSide}>
               <Versions
                 store={store}
                 episode={episode}
                 seen={seen}
                 frame={frame}
-                author={principal.name}
                 readOnly={readOnly}
                 onChange={changeVersions}
                 onSeek={seek}
-                onReview={openReview}
                 {...(comparison && { compare: comparison })}
                 onCompare={setComparison}
                 onClose={closeSide}

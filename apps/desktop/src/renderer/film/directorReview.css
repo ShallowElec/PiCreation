@@ -123,3 +123,27 @@
     height: 34px;
   }
 }
+
+/* Only the author sees it; how far a comment for everyone is stands in the same place. */
+.review-private,
+.review-meta > b {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--sr-r4);
+  background: var(--sr-s3);
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+  font-weight: 400;
+}
+.review-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.review-meta > b[data-status='open'] {
+  color: var(--sr-star);
+}
+.review-meta > small {
+  flex: 1;
+}
