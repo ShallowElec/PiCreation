@@ -145,7 +145,7 @@ export function holderOf(principal?: Principal): string {
 }
 
 export function privateReceipt(owner: string, receipt: Receipt): Receipt {
-  const { assessment: _assessment, detail: _detail, message: _message, warning: _warning, ...rest } = receipt
+  const { notes: _notes, detail: _detail, message: _message, warning: _warning, ...rest } = receipt
   const visible = { ...rest, reply: '本轮回复仅发起人可见' }
   privateReceipts.set(visible, { owner, receipt })
   return visible

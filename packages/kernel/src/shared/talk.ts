@@ -12,7 +12,10 @@ export type TalkPart =
   | { is: 'answered'; text: string }
 
 /** How a turn ended. What it made, changed and spent is in 活动 and the ledger under the same turn. */
-export type TalkEnd = { at: number } & Pick<Receipt, 'outcome' | 'message' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'step'>
+export type TalkEnd = { at: number } & Pick<
+  Receipt,
+  'outcome' | 'message' | 'notes' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'step'
+>
 
 export interface TalkTurn {
   turn: string

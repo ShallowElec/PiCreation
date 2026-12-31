@@ -121,14 +121,14 @@ export interface Receipt {
   exportId?: string
   step?: AgentStep
   desk?: CutDeskHint
-  /** The reply shown to the person, grounded in the turn's results when it made pictures or checked a film. */
+  /** What it said last, word for word. */
   reply: string
   /** A non-blocking notice for the person who asked, independent of any later review decision. */
   warning?: string
   /** A reviewed take, not a star on every version of the card. */
   recommendation?: { node: string; asset: string }
-  /** The model's own words, without repeating the kernel's verified facts in the result panel. */
-  assessment?: string
+  /** What the kernel knows and its words may leave out, such as pictures it never looked at. Shown beside them. */
+  notes?: string[]
   /** Why it stopped, in words for the person, when it did not end by itself. */
   message?: string
   /** What the model's provider said of a failed request, as it said it, for 明细. */

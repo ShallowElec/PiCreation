@@ -71,7 +71,8 @@ it('reports an intentional-looking transition as a draft note, never as evidence
   const checks = new Map([[check.scope, check]])
   expect(taskResult({ text: '初剪已保存。', tools: [] }, true, checks)).toMatchObject({
     outcome: 'done',
-    reply: expect.stringContaining(check.issue),
+    reply: '初剪已保存。',
+    notes: [expect.stringContaining(check.issue)],
   })
   expect(taskResult({ text: '已导出。', tools: [] }, true, checks).outcome).toBe('unverified')
   expect(taskResult({ text: '已检查。', tools: [] }, false, checks).outcome).toBe('unverified')

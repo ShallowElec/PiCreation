@@ -1597,7 +1597,7 @@ describe('AgentService', () => {
     async (text) => {
       const { agent, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('全部正常')]) })
       const end = await receipt((await agent.prompt(text)).turn)
-      expect(end.reply).toContain('时间线没有画面')
+      expect(end).toMatchObject({ reply: '全部正常', notes: [expect.stringContaining('时间线没有画面'), expect.any(String)] })
       expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'blocked', checksOnly: true })
     },
   )
@@ -1673,7 +1673,7 @@ describe('AgentService', () => {
     expect(session.activity!.newest(1)[0]).toMatchObject({
       title: '检查已结束',
       creation: { state: 'blocked' },
-      said: expect.stringContaining('时间线没有画面'),
+      said: '检查完毕',
     })
     await receipt((await agent.prompt('你好')).turn)
     expect((await agent.state(OWNER)).creation).toBeUndefined()

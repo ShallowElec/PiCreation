@@ -826,7 +826,9 @@ it('resumes a comparison without new orders and requires fresh previews before r
   await agent.prompt('画一组灯塔。')
   await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(2)
   const { turn } = await agent.prompt('继续按原要求比较。')
-  await expect.poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('推荐「海岸 · 2」')
+  await expect
+    .poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.recommendation?.node)
+    .toBe(Object.keys(session.bus.document.nodes)[1])
   expect(session.generated(turn)).toBe(0)
   expect(focused).toEqual([[Object.keys(session.bus.document.nodes)[1]]])
 })
@@ -873,9 +875,9 @@ it.each([true, false])('submits one paid comparison and recommends only after se
   expect(cards.map(({ card }) => card.results.length)).toEqual([1, 1])
   expect(cards.every(({ card }) => !card.results[0]!.liked)).toBe(true)
   expect(focused).toEqual(vision ? [[cards[1]!.id]] : [])
-  expect(end.reply).toContain(vision ? '推荐「海岸 · 2」' : '画面内容尚未核验')
+  expect(end.reply).toBe('船头视角更清楚。')
+  expect(end.notes).toEqual(vision ? undefined : ['它看不到图：当前模型不支持看图'])
   expect(end.recommendation).toEqual(vision ? { node: cards[1]!.id, asset: cards[1]!.card.results[0]!.asset } : undefined)
-  expect(end.assessment).toBe(vision ? '船头视角更清楚。' : undefined)
 })
 
 it('follows the running image rather than the last queued card, and counts only the pictures this turn delivered', async () => {
@@ -919,7 +921,7 @@ it('follows the running image rather than the last queued card, and counts only 
   expect(await active()).toBeUndefined()
 })
 
-it('does not tell someone to look for other candidates when the recommendation was the only picture', async () => {
+it('keeps its words as they are when the recommendation was the only picture', async () => {
   const catalog = computeCatalog()
   const { registry, dispatcher } = await setup(['local'], { catalog })
   candidateTools(registry, catalog, 'local')
@@ -936,8 +938,7 @@ it('does not tell someone to look for other candidates when the recommendation w
   )
   await agent.prompt('只生成一张水彩灯塔，画好后展示给我。')
   const reply = async () => (await agent.state(OWNER)).receipts[0]?.reply
-  await expect.poll(reply).toContain('推荐「灯塔」')
-  expect(await reply()).not.toContain('其他候选')
+  await expect.poll(reply).toBe('灯塔在左侧。')
 })
 
 it.each([
@@ -1163,7 +1164,7 @@ it('still recommends a reviewed original after declining an over-budget revision
 })
 
 it.each([
-  ['text only', false, undefined, '画面内容尚未核验'],
+  ['text only', false, undefined, '已经画好帆船'],
   ['vision with a preview', true, undefined, '没有看到帆船'],
   ['a replaced file', true, 0, '生成文件缺失、已更改或无法读取'],
   ['a damaged unselected second file', true, 1, '生成文件缺失、已更改或无法读取'],
@@ -1192,14 +1193,13 @@ it.each([
   const resolve = models.resolve
   models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
   const service = serviceFor(registry, dispatcher, models)
-  const { turn } = await service.prompt('请画一艘帆船')
+  await service.prompt('请画一艘帆船')
   const words = expect.stringContaining(expected)
   await expect
     .poll(async () => (await service.state(OWNER)).receipts[0])
-    .toMatchObject(corrupt ? { outcome: 'error', message: words } : { outcome: 'done', reply: words })
-  const end = session.activity!.newest(1)[0]!
-  expect(end).toMatchObject({ turn, kind: 'end', ...(corrupt ? { outcome: 'failed', reason: words } : { said: words }) })
-  expect(end.said ?? '').not.toContain('已经画好帆船')
+    .toMatchObject(corrupt ? { outcome: 'error', message: words } : { outcome: 'done', reply: expected })
+  const { notes } = (await service.state(OWNER)).receipts[0]!
+  expect(notes).toEqual(corrupt || vision ? undefined : ['它看不到图：当前模型不支持看图'])
 })
 
 it.each([
@@ -1245,8 +1245,9 @@ it.each([
   ])
   const service = serviceFor(registry, dispatcher, models)
   const { turn } = await service.prompt('只用本机，拆分海报图层。')
-  const words = expect.stringContaining(damaged ? '生成文件缺失' : '已生成 1 个结果')
-  const outcome = damaged ? { outcome: 'error', message: words } : { outcome: 'done', reply: words }
+  const outcome = damaged
+    ? { outcome: 'error', message: expect.stringContaining('生成文件缺失') }
+    : { outcome: 'done', notes: ['这张它还没看过'] }
   await expect
     .poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn))
     .toMatchObject({ ...outcome, counts: { generated: 1 } })
@@ -1269,8 +1270,7 @@ it.each(['p1', 'p2'])('reconciles a failed run only when its own card succeeds n
   const models = fauxAgentModels([draw('p1'), wait('r1'), draw(next), wait('r2'), fauxAssistantMessage('好')])
   const service = serviceFor(registry, dispatcher, models, 'bypass', events.emit)
   const { turn } = await service.prompt('重新生成')
-  const words = expect.stringContaining(next === 'p1' ? '已生成 1 个结果' : '首次生成失败')
-  const outcome = next === 'p1' ? { outcome: 'done', reply: words } : { outcome: 'error', message: words }
+  const outcome = next === 'p1' ? { outcome: 'done' } : { outcome: 'error', message: expect.stringContaining('首次生成失败') }
   expect(await events.received(1)).toMatchObject({ turn, ...outcome, counts: { generated: 1 } })
 })
 
@@ -2989,13 +2989,13 @@ describe('wait_for_run', () => {
     models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
     const service = serviceFor(registry, dispatcher, models)
     await service.prompt('执行编辑步骤并检查成图')
-    const report = vision ? '模型回复（已收到预览）：改完后背景变暗了' : '当前模型不支持看图，画面内容尚未核验'
     await expect
       .poll(async () => (await service.state(OWNER)).receipts[0])
       .toMatchObject({
         counts: { generated: 0 },
         outcome: 'done',
-        reply: expect.stringContaining(`编辑步骤已结束。${vision ? '\n' : ''}${report}`),
+        reply: '改完后背景变暗了',
+        ...(!vision && { notes: ['它看不到图：当前模型不支持看图'] }),
       })
   })
 

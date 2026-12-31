@@ -1272,6 +1272,7 @@ export class AgentService {
         const desk = edits?.hint
         if (evidence) {
           delete ended.message
+          delete ended.notes
           delete ended.exportId
           Object.assign(ended, taskResult(evidence.summary, ended.wrote, evidence.checks, accepted))
         }
@@ -1474,7 +1475,7 @@ export class AgentService {
     const stopTracking = session.runs.listen((states) => {
       if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
     })
-    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'evidence'>
+    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'notes' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'evidence'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
     try {
@@ -1524,7 +1525,7 @@ export class AgentService {
             checkpoint: () => this.#checkpoint(running),
           })
           running.ended = true
-          if (running.stalled) return { outcome: 'error' as const, reply: '', message: running.stalled }
+          if (running.stalled) return { outcome: 'error' as const, reply: summary.text, message: running.stalled }
           if (summary.aborted || running.stop.signal.aborted) {
             keep = !!(running.interrupted || running.capped)
             return stopped(summary.text)
@@ -1561,7 +1562,11 @@ export class AgentService {
     const { actor, account, label, task } = running
     const changes = session.bus.turnChanges(turn)
     if (ended.outcome === 'error' && changes.length) ended.outcome = 'partial'
-    if (ended.outcome === 'done') Object.assign(ended, await running.pictures.reply(session, turn, ended.reply))
+    if (ended.outcome === 'done') {
+      const facts = await running.pictures.facts(session, turn)
+      const notes = [...(ended.notes ?? []), ...(facts.notes ?? [])]
+      Object.assign(ended, facts, notes.length && { notes })
+    }
     if (task && ended.outcome !== 'done') {
       task.interrupted = ended.outcome === 'aborted'
       // Re-evaluate file findings on every decision. A stale warning must not mask a broken or replaced file.
@@ -1571,7 +1576,7 @@ export class AgentService {
       task && !session.closed ? await this.#snapshot(session, account, task, await this.#intents.keys(session, account), true) : undefined
     const reported = running.inspections?.values().next().value?.blockedCut
     if (ended.outcome === 'done' && !reported && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
-      ended.reply = `${creation.reason}。下一步：${creation.next}`
+      ended.notes = [creation.reason, ...(creation.next ? [`下一步：${creation.next}`] : [])]
     const personal = running.learning || running.learningUnavailable
     session.activity?.add({
       id: randomUUID(),
@@ -1581,7 +1586,7 @@ export class AgentService {
       account,
       turn,
       task: label.replace(/^Agent：/, ''),
-      title: running.checksOnly ? '检查已结束' : '本轮结束',
+      title: running.checksOnly ? '检查已结束' : '任务结束',
       ...(creation && task && { creation, brief: task.brief }),
       // Stopped by the person, it was their no to the rest.
       outcome: ended.outcome === 'done' ? 'done' : ended.outcome === 'aborted' ? 'declined' : 'failed',
@@ -1604,11 +1609,12 @@ export class AgentService {
       counts: nodeCounts(changes, session.bus.document),
       wrote: changes.length > 0,
     }
-    const { outcome, message, detail, failure, recommendation, exportId } = ended
+    const { outcome, message, notes, detail, failure, recommendation, exportId } = ended
     this.#talk.end(session, account, turn, {
       at: receipt.at,
       outcome,
       ...(message !== undefined && { message }),
+      ...(notes && { notes }),
       ...(detail !== undefined && { detail }),
       ...(failure && { failure }),
       ...(recommendation && { recommendation }),
@@ -1623,7 +1629,7 @@ export class AgentService {
     running: Running,
     summary: TurnSummary,
     approval: boolean,
-  ): Promise<Pick<Ended, 'outcome' | 'message' | 'reply' | 'exportId' | 'evidence'>> {
+  ): Promise<Pick<Ended, 'outcome' | 'message' | 'notes' | 'reply' | 'exportId' | 'evidence'>> {
     const { session, turn, inspections, declined } = running
     // Refusing an extra variant or a premature pick doesn't invalidate the batch. PictureReview verifies
     // the actual files and which previews reached this model; failed orders and timeline edits still count.
@@ -1642,14 +1648,15 @@ export class AgentService {
     if (running.checksOnly && running.task && check?.blockedCut && check.issue && !tools.some((tool) => tool.isError)) {
       const { goal } = running.task.brief
       const { episode, cut, error } = check.blockedCut
+      const { reply } = taskResult(summary, false)
       if (episode === goal.episode && cut === goal.cut) {
         const film = await running.task.assess(session, () => this.#o.catalog?.(running.account))
         if (film.reason && film.preflight === error.code && (error.code === 'empty-picture' || film.reason.endsWith(error.message)))
-          return { outcome: 'done', reply: `${film.reason}。下一步：${film.next}` }
+          return { outcome: 'done', reply, notes: [film.reason, ...(film.next ? [`下一步：${film.next}`] : [])] }
         // The delivery assessment checks the brief and files, not the export runtime.
         const next = PREFLIGHT_NEXT[error.code] ?? '根据提示检查素材和导出设置后重试'
         running.task.failureNext = next
-        return { outcome: 'unverified', message: check.issue, reply: `${check.issue}。下一步：${next}` }
+        return { outcome: 'unverified', message: check.issue, reply, notes: [`下一步：${next}`] }
       }
     }
     const answer = { text: summary.text, tools }
@@ -1690,7 +1697,7 @@ export class AgentService {
       declined?.has('inspect_cut_frames') &&
       tools.every((tool) => (tool.name === 'inspect_cut_frames' ? tool.isError : !tool.isError))
     )
-      return { outcome: 'aborted', reply: '已取消查看素材画面。' }
+      return { outcome: 'aborted', reply: result.reply, notes: ['你没有允许查看素材画面'] }
     if (inspections) {
       for (const check of inspections.values()) {
         if (check.reviewPoints?.some((p) => p.intentKey) || check.findings?.some((f) => f.key))
