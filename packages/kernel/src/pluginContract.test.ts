@@ -197,6 +197,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     models: {
       dir: join(dataDir, 'models'),
       list: () => [],
+      familyName: () => undefined,
       find: () => [],
       onChange: none,
       register: async (entry) => {

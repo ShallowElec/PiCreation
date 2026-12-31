@@ -189,7 +189,13 @@ class SdcppBackend implements Backend {
       const devices = await this.#devices
       for (const path of this.#headers.keys()) if (!listed.some((m) => m.path === path)) this.#headers.delete(path)
       if (seen !== this.#finds) return
-      this.#found = choicesFrom(entries, headers, devices && cardsOf(this.#engines.engine()?.variant, devices), devices)
+      this.#found = choicesFrom(
+        entries,
+        headers,
+        devices && cardsOf(this.#engines.engine()?.variant, devices),
+        devices,
+        (id) => this.#context.models.familyName(id) ?? id,
+      )
       this.#changed()
     })()
     return this.#finding

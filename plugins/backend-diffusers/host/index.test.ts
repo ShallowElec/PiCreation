@@ -132,6 +132,7 @@ async function backend(env: Env, library: ModelEntry[] = [MODEL]): Promise<Backe
       list: () => library,
       find: () => [],
       onChange: () => () => {},
+      familyName: () => undefined,
       register: () => Promise.resolve(),
       classify: () => {},
       header: async () => null,

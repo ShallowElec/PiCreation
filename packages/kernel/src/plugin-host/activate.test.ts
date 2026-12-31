@@ -36,6 +36,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   models: {
     dir,
     list: () => [],
+    familyName: () => undefined,
     find: () => [],
     onChange: () => () => {},
     register: async () => {},

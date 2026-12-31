@@ -42,6 +42,8 @@ export interface StepRunScope {
 export interface SharedState {
   /** The model library: where its downloads go and what it lists. */
   models: { dir: string; models: ModelEntry[] }
+  /** The names of the model families the plugins turned on contribute, by id. */
+  families: Record<string, string>
   /** The download queue; pushed a few times a second at most while something downloads. */
   downloads: DownloadInfo[]
   /** The proxy every request goes through, empty for none. */

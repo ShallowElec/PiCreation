@@ -5,6 +5,7 @@
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { AgentSecrets } from '@picreation/agent'
+import { equal } from '@picreation/core'
 import {
   settingValueSchema,
   type CheckResult,
@@ -33,7 +34,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { plain } from './plain'
 import { commandAgent, pluginApi, type Payer, type PluginApiServices, type PluginCaller, type ProjectPluginApi } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
-import type { HostedPlugin } from './plugin-host/protocol'
+import type { HostedPlugin, SharedState } from './plugin-host/protocol'
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
 import type { ProviderHealth } from './providerHealth'
@@ -391,7 +392,12 @@ export class PluginManager {
       },
       log: (source, level, message) => logs.add(source, level, message),
       ownFolders: options.ownFolders,
-      shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
+      shared: () => ({
+        models: { dir: library.dir, models: library.list() },
+        families: this.#families(),
+        downloads: queue.list(),
+        proxy: options.net().proxy,
+      }),
       api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
       // A crash too: the programs and transfers of a process that is gone are nobody's, and a restarted one starts its own.
@@ -725,6 +731,7 @@ export class PluginManager {
         return reason ? [[manifest.id, plain(reason, 200)] as const] : []
       }),
     )
+    const families = this.#families()
     // A blocked plugin declares nothing that runs, as if it were off.
     const left = contributions.rebuild(
       plugins.map(({ manifest, dir }) => ({
@@ -738,6 +745,8 @@ export class PluginManager {
       })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
+    const named = this.#families()
+    if (!equal(named, families)) for (const host of this.#hosts.values()) host.event('families', named)
     this.#found = plugins
     this.#problems = [
       ...problems,
@@ -984,6 +993,10 @@ export class PluginManager {
   /** The model library changed. */
   models(dir: string, models: ModelEntry[]): void {
     for (const host of this.#hosts.values()) host.event('models', { dir, models })
+  }
+
+  #families(): SharedState['families'] {
+    return Object.fromEntries(this.#o.contributions.list('modelFamilies', { enabled: true }).map(({ id, data }) => [id, data.name]))
   }
 
   /** The download queue changed. */

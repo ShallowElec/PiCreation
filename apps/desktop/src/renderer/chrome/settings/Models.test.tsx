@@ -10,6 +10,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { EDITOR_TYPE } from '../../canvas/incoming'
 import { mount } from '../../fakeDom'
+import { familyNames } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { CANVAS, placeAt } from '../../places/places'
@@ -21,7 +22,6 @@ import {
   draggedOf,
   EngineForImported,
   FacetColumn,
-  familyNames,
   Held,
   ModelLine,
   Models,

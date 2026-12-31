@@ -106,6 +106,11 @@ export interface ModelLibrary {
   /** The models on this machine; a file that is not whole, as a copy cut short leaves it, is not among them. */
   list(): ModelEntry[]
   /**
+   * What people call the family `id` of `ModelEntry.architecture`, as the plugins turned on name it (`modelFamilies`);
+   * undefined when none does. `onChange` tells of a change of these too.
+   */
+  familyName(id: string): string | undefined
+  /**
    * The header of the model file at `path`, for telling more of a file than the library does, such as which variant of
    * its family it is; null for one that is not of `format` or ends within its header, and rejects for a file that
    * cannot be read.

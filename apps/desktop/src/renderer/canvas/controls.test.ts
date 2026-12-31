@@ -259,6 +259,7 @@ const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, 
         document: { nodes: {}, edges: {} },
         runs: [],
         envs: [],
+        contributions: { entries: [] },
         preferences: {},
         principal: { scopes: ['view', 'edit', 'run'] },
       }

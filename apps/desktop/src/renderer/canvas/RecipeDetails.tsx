@@ -34,7 +34,7 @@ import { api } from '../bridge'
 import { kindName } from '../film/shotSettings'
 import { CancelButton, Text as TextGlyph } from '../icons'
 import { Said } from '../said'
-import { byFamily, familyName, loraName } from '../labels'
+import { byFamily, familyNames, loraName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -110,6 +110,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
+  const families = familyNames(useStore(store, (s) => s.contributions).entries)
   // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
   const [all, setAll] = useState(false)
   const cast = useCast(store, id)
@@ -167,7 +168,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
               { value: '', label: '模型自带' },
               ...vaes.shown.map(({ choice: v, other }) => ({
                 value: v.id,
-                label: <NameChip name={v.name} chip={familyChip(v.family, other)} />,
+                label: <NameChip name={v.name} chip={familyChip(families, v.family, other)} />,
               })),
             ]}
             onChange={(vae) => set({ vae })}
@@ -258,7 +259,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                       close()
                     }}
                   >
-                    <NameChip name={l.name} chip={familyChip(l.family, other)} />
+                    <NameChip name={l.name} chip={familyChip(families, l.family, other)} />
                   </MenuItem>
                 ))
               }
@@ -401,8 +402,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   return { bodies, vae, lackedVae: lackedVae !== undefined }
 }
 
-/** The chip of a choice made for another base model than the recipe's model, once 显示全部 lists it: which one. */
-const familyChip = (family: string | undefined, other: boolean): string | undefined => (other && family ? familyName(family) : undefined)
+/** The chip of a choice made for another base model than the recipe's model, once 显示全部 lists it: which one, as `families` name it. */
+const familyChip = (families: ReadonlyMap<string, string>, family: string | undefined, other: boolean): string | undefined =>
+  other && family ? (families.get(family) ?? family) : undefined
 
 /**
  * The values a picker of the recipe's sampler or scheduler offers: those its model's backend does, and the recipe's
@@ -512,6 +514,7 @@ function ControlFields({
   set(patch: Partial<Recipe>): void
 }) {
   const listed = byFamily(controls, family, all, adapter?.id)
+  const families = familyNames(useStore(store, (s) => s.contributions).entries)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
   const takeFor = (from: 'picture' | 'map') => set({ control: withLayout(recipe, from).control })
   return (
@@ -522,7 +525,7 @@ function ControlFields({
             value={adapter?.id ?? ''}
             options={listed.shown.map(({ choice: c, other }) => ({
               value: c.id,
-              label: <NameChip name={c.name} chip={familyChip(c.family, other)} />,
+              label: <NameChip name={c.name} chip={familyChip(families, c.family, other)} />,
             }))}
             onChange={(id) => change({ adapter: id })}
           />

@@ -137,7 +137,11 @@ class DiffusersBackend implements Backend {
   }
 
   #show(entries: ReturnType<PluginContext['models']['list']>): void {
-    this.#found = choicesFrom(entries, new Map([...this.#videos].map(([path, { row }]) => [path, row])))
+    this.#found = choicesFrom(
+      entries,
+      new Map([...this.#videos].map(([path, { row }]) => [path, row])),
+      (id) => this.#context.models.familyName(id) ?? id,
+    )
     this.#studio.add(entries, this.#found)
     this.changed()
   }

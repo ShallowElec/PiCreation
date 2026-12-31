@@ -258,7 +258,8 @@ function familyIn(name: string): string | undefined {
   if (/sd21/i.test(name)) return 'sd2'
   if (/xl/i.test(name)) return 'sdxl'
 }
-const FAMILIES: Record<string, string> = { sd1: 'SD 1.5', sd2: 'SD 2', sdxl: 'SDXL' }
+/** The base models the extension has ControlNet models for, by the library's families. */
+const BASES = new Set(['sd1', 'sd2', 'sdxl'])
 
 /** The extension tells which named model accepts each control type; only the base model is read from a name. */
 function controlsOf(value: unknown): Controls {
@@ -302,6 +303,8 @@ export interface Options {
   log?(message: string, level: LogLevel): void
   /** The app's model library, which may hold the files the WebUI lists. */
   library?(): ModelEntry[]
+  /** What people call a model family of the library's. */
+  familyName?(id: string): string | undefined
 }
 
 export class WebUiBackend implements Backend {
@@ -311,6 +314,7 @@ export class WebUiBackend implements Backend {
   readonly #pollMs: number
   readonly #log: (message: string, level: LogLevel) => void
   readonly #library: () => ModelEntry[]
+  readonly #familyName: (id: string) => string
   #listed: Listed | null = null
   #problem: string | undefined = '正在连接 WebUI'
   #base = DEFAULT_URL
@@ -326,6 +330,7 @@ export class WebUiBackend implements Backend {
     this.#pollMs = options.pollMs ?? 1000
     this.#log = options.log ?? (() => {})
     this.#library = options.library ?? (() => [])
+    this.#familyName = (id) => options.familyName?.(id) ?? id
   }
 
   catalog(): BackendCatalog {
@@ -489,8 +494,11 @@ export class WebUiBackend implements Backend {
     // The extension refuses one of SDXL with a model that is not, or the other way about, inside the run, which goes on
     // without it (`#skippedControl`); told before the run where the files say so.
     const [made, base] = [adapter?.family, control && this.#architecture(r.model)]
-    if (made && base && FAMILIES[base] && (made === 'sdxl') !== (base === 'sdxl'))
-      throw runError(`ControlNet「${adapter!.name}」用于 ${FAMILIES[made]}，不适用于 ${FAMILIES[base]} 模型`, 'webui_control_family')
+    if (made && base && BASES.has(base) && (made === 'sdxl') !== (base === 'sdxl'))
+      throw runError(
+        `ControlNet「${adapter!.name}」用于 ${this.#familyName(made)}，不适用于 ${this.#familyName(base)} 模型`,
+        'webui_control_family',
+      )
     if (
       control &&
       (![control.strength, control.start, control.end].every(Number.isFinite) ||
@@ -642,6 +650,7 @@ export function activate(context: PluginContext): void {
   const backend = new WebUiBackend(context.credentials, {
     log: (message, level) => context.log(message, level),
     library: () => context.models.list(),
+    familyName: (id) => context.models.familyName(id),
   })
   context.backends.register(backend)
   context.credentials.onChange(() => backend.refresh())

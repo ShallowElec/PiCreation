@@ -95,6 +95,7 @@ const credentialListeners = new Set<() => void | Promise<void>>()
 /** The kernel's model library and download queue as last sent, and who listens to them. */
 let modelsDir = ''
 let models: ModelEntry[] = []
+let families: SharedState['families'] = {}
 const modelListeners = new Set<() => void>()
 let downloads: DownloadInfo[] = []
 const progressListeners = new Map<string, Set<(download: DownloadInfo) => void>>()
@@ -261,6 +262,10 @@ const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
     models = library.models
     for (const listener of modelListeners) listener()
   },
+  families: (names) => {
+    families = names
+    for (const listener of modelListeners) listener()
+  },
   downloads: receiveDownloads,
   // The process's own requests, such as a provider's, go through the proxy too; `context.net` goes through the kernel.
   proxy: useProxy,
@@ -283,6 +288,7 @@ function modelsFor(host: Omit<OffersHost, 'models'>): ModelLibrary {
       return modelsDir
     },
     list: () => models,
+    familyName: (id) => families[id],
     header: readHeader,
     find: ({ kind, architecture }) => {
       const kinds = kind === undefined ? null : [kind].flat()

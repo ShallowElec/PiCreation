@@ -9,8 +9,6 @@ import type { Capability, Choice, ClassifierRule, Limits, ModelChoice, ModelEntr
 import type { VideoRow } from './video.ts'
 
 interface Family {
-  /** How the user reads it. */
-  name: string
   /**
    * Its single files load too. An SD3, Flux or Qwen-Image file usually holds the transformer alone, and
    * `from_single_file` would fetch the rest from their gated Hugging Face repos.
@@ -29,15 +27,14 @@ const MP = 2 ** 20
 
 /** The library's family names of the image models this backend runs. */
 const FAMILIES: Record<string, Family> = {
-  sd1: { name: 'SD 1.5', single: true },
-  sdxl: { name: 'SDXL', single: true },
-  sd3: { name: 'SD 3' },
-  flux: { name: 'Flux' },
+  sd1: { single: true },
+  sdxl: { single: true },
+  sd3: {},
+  flux: {},
   // Its pipeline draws at about a megapixel by default; past about three, edits lose detail and drift. The server loads
   // its folders in bfloat16 only, 54 GB of weights, which offloading keeps in system memory; the 38 GB transformer plus
   // the server's 3 GB of headroom must fit in free GPU memory, or it runs layer by layer.
   'qwen-image-edit': {
-    name: 'Qwen-Image-Edit',
     capabilities: ['instruct-edit'],
     limits: { pixels: { native: MP, max: 3 * MP } },
     loras: 'qwen-image',
@@ -45,11 +42,8 @@ const FAMILIES: Record<string, Family> = {
   },
 }
 
-/** The LoRA families the FAMILIES take, and how the user reads them. */
-const LORA_FAMILIES: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(FAMILIES).flatMap(([id, f]) => (f.loras ? [] : [[id, f.name]]))),
-  'qwen-image': 'Qwen-Image',
-}
+/** The LoRA families the FAMILIES take. */
+const LORA_FAMILIES = new Set(Object.entries(FAMILIES).map(([id, f]) => f.loras ?? id))
 
 /** The family of the LoRAs a model of `architecture` takes. */
 export const loraFamily = (architecture: string): string => FAMILIES[architecture]?.loras ?? architecture
@@ -112,7 +106,11 @@ function videoChoice(m: ModelEntry, row: VideoRow): ModelChoice {
 }
 
 /** The choice `m` is, when the server can load it. */
-function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } | { lora: Choice } | null {
+function choiceOf(
+  m: ModelEntry,
+  architecture: string,
+  nameOf: (family: string) => string,
+): { model: ModelChoice } | { lora: Choice } | null {
   const identity = { file: m.path, family: architecture }
   const family = FAMILIES[architecture]
   const task = TASK_MODELS[architecture]
@@ -122,7 +120,7 @@ function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } |
       ...(capabilities ? { capabilities } : {}),
       ...(limits ? { limits } : {}),
     }
-    const note = [family.name, gib(m.size), ...(needs ? [needs] : [])].join(' · ')
+    const note = [nameOf(architecture), gib(m.size), ...(needs ? [needs] : [])].join(' · ')
     return { model: { id: m.path, name: m.card.name, tiers: ['standard'], note, ...offers, ...identity } }
   }
   if (task && m.format === 'safetensors')
@@ -136,14 +134,17 @@ function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } |
         ...identity,
       },
     }
-  const lora = LORA_FAMILIES[architecture]
-  if (m.kind === 'lora' && lora && m.format === 'safetensors')
-    return { lora: { id: m.path, name: m.card.name, note: `${lora} · ${mib(m.size)}`, ...identity } }
+  if (m.kind === 'lora' && LORA_FAMILIES.has(architecture) && m.format === 'safetensors')
+    return { lora: { id: m.path, name: m.card.name, note: `${nameOf(architecture)} · ${mib(m.size)}`, ...identity } }
   return null
 }
 
 /** The choices among `entries`; a video folder is one once its pipeline is read, which `videos` holds by path. */
-export function choicesFrom(entries: ModelEntry[], videos: ReadonlyMap<string, VideoRow | null> = new Map()): Found {
+export function choicesFrom(
+  entries: ModelEntry[],
+  videos: ReadonlyMap<string, VideoRow | null> = new Map(),
+  nameOf: (family: string) => string = (id) => id,
+): Found {
   const found: Found = { models: [], loras: [], sources: new Map() }
   for (const m of entries) {
     const video = m.kind === 'video' && m.format === 'folder' ? videos.get(m.path) : undefined
@@ -152,7 +153,7 @@ export function choicesFrom(entries: ModelEntry[], videos: ReadonlyMap<string, V
       found.sources.set(m.path, { path: m.path, architecture: m.architecture ?? '', size: m.size, video })
       continue
     }
-    const choice = m.architecture ? choiceOf(m, m.architecture) : null
+    const choice = m.architecture ? choiceOf(m, m.architecture, nameOf) : null
     if (!choice) continue
     if ('model' in choice) found.models.push(choice.model)
     else found.loras.push(choice.lora)
