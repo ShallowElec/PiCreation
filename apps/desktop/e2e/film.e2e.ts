@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, type ElectronApplication } from '@playwright/test'
+import { expect, type ElectronApplication, type Locator } from '@playwright/test'
 import { launch, newHome, startOf, test } from './app'
 
 const dockStill = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4EBQEAAOaAYXYH7PuAAAAAElFTkSuQmCC', 'base64')
@@ -27,6 +27,17 @@ async function twoStills(app: ElectronApplication) {
   await expect(editor.getByRole('button', { name: /lighthouse.*72 帧/ })).toBeVisible()
   await button('关闭素材与设定').click()
   return { page, editor, button }
+}
+
+/** Brings `tool` of 「AI 工具」, which is open, into hand. */
+async function chooseTool(editor: Locator, part: string, tool: string) {
+  await editor.getByRole('group', { name: 'AI 工具分类' }).getByRole('button', { name: part }).click()
+  await editor.getByRole('group', { name: part, exact: true }).getByRole('button', { name: tool, exact: true }).click()
+}
+
+async function openTool(editor: Locator, part: string, tool: string) {
+  await editor.getByRole('button', { name: 'AI 工具', exact: true }).click()
+  await chooseTool(editor, part, tool)
 }
 
 test('asks for missing text, then reads an unsplit script from the page without a paste into chat', async () => {
@@ -102,19 +113,19 @@ test('reopens a private boxed note and replays only the chosen edit with the dir
     await changes.getByRole('textbox', { name: '决定理由' }).fill('保留第二镜的留白')
     await changes.getByRole('button', { name: '接受所选并继续' }).click()
     await expect(changes.getByRole('heading', { name: '小派改动 · 已应用 1/2 组' })).toBeVisible()
-    await editor.getByRole('button', { name: '导演审片', exact: true }).click()
-    const review = editor.getByRole('complementary', { name: '审片', exact: true })
+    await editor.getByRole('button', { name: '批注', exact: true }).click()
+    const review = editor.getByRole('complementary', { name: '批注', exact: true })
     await review.getByRole('button', { name: '框选批注' }).click()
     await editor.getByRole('button', { name: '框选画面区域' }).press('Enter')
-    await review.getByRole('textbox', { name: '审片批注' }).fill('灯塔的光暗一些')
-    await review.getByRole('button', { name: '记下批注' }).click()
-    await expect(review.getByRole('list', { name: '我的批注' })).toContainText('框选')
+    await review.getByRole('textbox', { name: '批注内容' }).fill('灯塔的光暗一些')
+    await review.getByRole('button', { name: '添加批注' }).click()
+    await expect(review.getByRole('list', { name: '批注', exact: true })).toContainText('框选')
     await app.close()
     app = await launch(home, options)
     const reopened = await app.firstWindow()
     await reopened.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剪辑', exact: true }).click()
-    await reopened.getByRole('button', { name: '导演审片', exact: true }).click()
-    const panel = reopened.getByRole('complementary', { name: '审片', exact: true })
+    await reopened.getByRole('button', { name: '批注', exact: true }).click()
+    const panel = reopened.getByRole('complementary', { name: '批注', exact: true })
     await panel.getByRole('button', { name: /定位批注 .*灯塔的光暗一些/ }).click()
     await expect(reopened.locator('.film-box-area')).toBeVisible()
     await panel.getByRole('button', { name: '只看改动' }).click()
@@ -162,11 +173,10 @@ test('applies the local directing instruction as an editable cut without silentl
   const app = await launch()
   try {
     const { editor, button } = await twoStills(app)
-    await button('制作').click()
-    await editor.getByRole('group', { name: '制作工具' }).getByRole('button', { name: '导演', exact: true }).click()
+    await openTool(editor, '生成', '导演')
     await editor.getByLabel('导演意图', { exact: true }).fill('节奏紧凑，别动第一镜')
     await button('本地预览意图剪辑').click()
-    const preview = editor.getByRole('dialog', { name: '制作预览' })
+    const preview = editor.getByRole('dialog', { name: '预览', exact: true })
     await expect(preview).toContainText('收紧节奏')
     await expect(editor.getByRole('button', { name: /lighthouse.*72 帧/ })).toBeVisible()
     await preview.getByRole('button', { name: '应用到当前剪辑' }).click()
@@ -191,8 +201,7 @@ test('traces a script passage through the cut and returns to that exact line', a
     await expect(page.getByRole('main', { name: '分镜' })).toBeVisible()
     await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剪辑', exact: true }).click()
     const editor = page.getByRole('main', { name: '剪辑' })
-    await editor.getByRole('button', { name: '制作', exact: true }).click()
-    await editor.getByRole('group', { name: '制作工具' }).getByRole('button', { name: '导演', exact: true }).click()
+    await openTool(editor, '生成', '导演')
     await editor.getByText('改动影响与局部更新', { exact: true }).click()
     await editor.getByRole('combobox', { name: '改动来源' }).selectOption({ label: `剧本 · 第 2 行 · ${second}` })
     const links = editor.getByRole('list', { name: '关联项' })
@@ -210,15 +219,13 @@ test('previews a chapter in Production and exposes its accepted range on the edi
   const app = await launch()
   try {
     const { editor, button } = await twoStills(app)
-    await button('制作').click()
-    const tabs = editor.getByRole('group', { name: '制作工具' })
-    await tabs.getByRole('button', { name: '章节', exact: true }).click()
+    await openTool(editor, '批量', '章节')
     await button('新建章节').click()
     await editor.getByLabel('章节或标记名称').fill('进港')
     await editor.getByLabel('起始帧', { exact: true }).fill('0')
     await editor.getByLabel('末帧（含）', { exact: true }).fill('71')
     await button('预览添加章节').click()
-    const preview = editor.getByRole('dialog', { name: '制作预览' })
+    const preview = editor.getByRole('dialog', { name: '预览', exact: true })
     const chapter = editor.getByRole('button', { name: /定位章节 .*进港/ })
     await expect(preview).toBeVisible()
     await expect(chapter).toHaveCount(0)
@@ -227,7 +234,7 @@ test('previews a chapter in Production and exposes its accepted range on the edi
     await chapter.click()
     await expect(editor.getByRole('group', { name: '章节导航' })).toContainText('进港')
     await expect(editor.getByRole('button', { name: /dock.*72 帧/ })).toBeVisible()
-    await tabs.getByRole('button', { name: '文件', exact: true }).click()
+    await chooseTool(editor, '批量', '导入导出')
     await editor.getByLabel('分段方式').selectOption('chapter')
     await expect(editor.getByLabel('导出分段')).toContainText(/进港.*72 帧/)
     await button('导出 OTIO 交接包').click()
@@ -242,15 +249,13 @@ test('saves local director findings and shows the limit and manual decisions bef
   const app = await launch()
   try {
     const { editor, button } = await twoStills(app)
-    await button('制作').click()
-    const tabs = editor.getByRole('group', { name: '制作工具' })
-    await tabs.getByRole('button', { name: '导演', exact: true }).click()
+    await openTool(editor, '生成', '导演')
     await editor.getByRole('checkbox', { name: '标记叙事问题' }).check()
     await button('分析叙事与情绪').click()
-    const preview = editor.getByRole('dialog', { name: '制作预览' })
+    const preview = editor.getByRole('dialog', { name: '预览', exact: true })
     await expect(preview).toContainText('按成片顺序 2 镜')
     await preview.getByRole('button', { name: '保存审片结果' }).click()
-    await tabs.getByRole('button', { name: '审片', exact: true }).click()
+    await chooseTool(editor, '修整', '审片')
     await button('全选待修复').click()
     await editor.getByLabel('修复轮数上限').selectOption('2')
     await button('查看修复计划').click()
@@ -328,7 +333,7 @@ async function spokenCut(app: ElectronApplication) {
   await button('检查字幕').click()
   await button('导入').click()
   await expect(editor.getByText('已追加 2 条')).toBeVisible()
-  await button('创作').click()
+  await openTool(editor, '修整', '文本')
   return scene
 }
 
@@ -340,7 +345,7 @@ test('previews a transcript edit without writing and cuts picture time as well a
     const original = editor.getByRole('button', { name: /dock.*72 帧/ })
     await words.check()
     await button('预览删除').click()
-    const preview = editor.getByRole('dialog', { name: '创作预览' })
+    const preview = editor.getByRole('dialog', { name: '预览', exact: true })
     await expect(preview.getByRole('slider', { name: '方案播放头' })).toBeVisible()
     await expect(original).toBeVisible()
     await preview.getByRole('button', { name: '返回' }).click()
@@ -397,9 +402,7 @@ test('searches locally before sharing one chosen visual and makes a trailer with
     page.on('request', (request) => {
       if (request.url().endsWith('/rpc/agentFilmAssist')) sent.push(request.postDataJSON()[0].task)
     })
-    await button('创作').click()
-    const tabs = editor.getByRole('group', { name: '创作工具' })
-    await tabs.getByRole('button', { name: '素材' }).click()
+    await openTool(editor, '生成', '素材')
     await editor.getByRole('searchbox', { name: '搜索项目素材' }).fill('dock')
     await editor.getByRole('checkbox', { name: /^画面样本 dock/ }).check()
     await button('小派查找画面').click()
@@ -408,10 +411,10 @@ test('searches locally before sharing one chosen visual and makes a trailer with
     await button('确认发送画面').click()
     await expect(editor.getByText(/看见蓝色的海/)).toBeVisible()
     expect(sent).toMatchObject([{ type: 'vision', refs: [expect.any(String)], query: 'dock' }])
-    await tabs.getByRole('button', { name: '成片' }).click()
+    await chooseTool(editor, '生成', '预告片')
     const versions = editor.getByLabel('剪辑版本', { exact: true })
     const original = await versions.inputValue()
-    await editor.getByLabel('目标时长（秒）').fill('2')
+    await editor.getByLabel('目标时长（秒）', { exact: true }).fill('2')
     await button('预览预告片').click()
     await button('新建预告片').click()
     await expect(versions.locator('option')).toHaveCount(2)
@@ -431,7 +434,7 @@ test('plans a local repair before writing and sends a continuity sheet only on e
     page.on('request', (r) => {
       if (r.url().endsWith('/rpc/agentContinuity')) sent.push(r.url())
     })
-    await button('精修').click()
+    await openTool(editor, '修整', '质检')
     await button('本地质检').click()
     const match = editor.getByRole('button', { name: /^定位 .*RGB/ })
     await expect(match).toBeVisible()
@@ -479,14 +482,13 @@ test('keeps the active edit while comparing alternate cuts, and scopes the promp
     await prompt.press('Escape')
     expect(submitted).toEqual([])
     await button('清除画面选框').click()
-    await button('精修').click()
-    await button('项目偏好').click()
+    await openTool(editor, '生成', '偏好')
     await button('添加偏好').click()
     await editor.getByLabel('偏好分类').selectOption('look')
     await editor.getByLabel('偏好内容').fill('海面偏冷，灯光偏暖')
     await button('保存偏好').click()
     await expect(editor.getByText('海面偏冷，灯光偏暖')).toBeVisible()
-    await button('版本与审阅').click()
+    await button('版本').click()
     const version = editor.getByLabel('剪辑版本', { exact: true })
     const first = await version.inputValue()
     await button('广告版').click()
@@ -502,8 +504,7 @@ test('keeps the active edit while comparing alternate cuts, and scopes the promp
     await expect(divider).toHaveAttribute('aria-valuenow', '60')
     await button('退出对比').click()
     await expect(compare).toHaveCount(0)
-    await button('精修').click()
-    await button('项目偏好').click()
+    await openTool(editor, '生成', '偏好')
     await expect(editor.getByText('海面偏冷，灯光偏暖')).toBeVisible()
   } finally {
     await app.close()

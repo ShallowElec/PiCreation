@@ -124,7 +124,7 @@ export async function planBatch(
   const check = () => {
     if (parts.current() !== session || session.bus.rev !== rev || session.bus.document !== doc) throw staleBatch()
   }
-  if (unreadable.length) plan.blockers.push('影片中存在无法读取的记录，先修复记录再批制。')
+  if (unreadable.length) plan.blockers.push('影片中存在无法读取的记录，先修复记录再制作。')
   let requests = 0
   let media = false
   for (const [index, id] of spec.episodeIds.entries()) {
@@ -164,7 +164,7 @@ export async function planBatch(
       requests += shots.length
       if (film.episodes.some((other) => other.id !== id && other.story.shots.some((shot) => needed.has(shot.id))))
         plan.blockers.push(`${prefix}镜头标识与其他剧集重复，无法安全关联画面。`)
-      if (requests > 256) throw new KernelError('invalid', '一次批制最多生成 256 个缺失镜头，请减少剧集')
+      if (requests > 256) throw new KernelError('invalid', '一次最多生成 256 个缺失镜头，请减少剧集')
       for (const version of episode.cuts) {
         const follows = followCut(doc, episode, version, offering).clips.some(
           (clip) => clip.follows && clip.shotId && needed.has(clip.shotId),
@@ -180,7 +180,7 @@ export async function planBatch(
           const prior = outstanding.find((entry) => entry.shot === shot.id)?.request
           const quote = await batchEstimate(parts, session, ctx, episode, shot, spec.generator, prior)
           if (prior && prior.fingerprint !== quote.fingerprint)
-            plan.blockers.push(`${prefix}${what}还有不同配方的任务，请先在任务列表核对。`)
+            plan.blockers.push(`${prefix}${what}还有不同参数的任务，请先在任务列表核对。`)
           add(
             'generate',
             `${what} · ${prior ? '先核对原任务，不重复提交。' : ''}${quote.description}`,
@@ -200,7 +200,7 @@ export async function planBatch(
     if (unresolved.length)
       (spec.export || spec.generate ? plan.blockers : plan.warnings).push(`${prefix}${unresolved.length} 段缺少画面，不会导出空镜头。`)
     media ||= !!possible.size || playing.clips.some((c) => c.source) || !!playing.sounds.length || !!playing.overlays?.length
-    add('audit', '审查整版画面、声音、时间线与分镜，写入审片意见；缺失媒体只做结构检查。')
+    add('audit', '审查整版画面、声音、时间线与分镜，写入审片问题；缺失媒体只做结构检查。')
     if (spec.rounds) {
       const ids = repairIds(episode, cut).slice(0, 24)
       const existing = ids.length ? repairSchedule(episode, cut, { type: 'repairLoop', ids, rounds: spec.rounds }) : undefined

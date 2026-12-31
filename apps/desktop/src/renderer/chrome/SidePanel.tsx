@@ -26,6 +26,8 @@ interface Props {
   fold?: { folded: boolean; keys: string; set(folded: boolean): void }
   /** What × does, and Escape with the focus in the panel. */
   close?: () => void
+  /** Out of sight while another panel has its place, with what goes on in it going on. */
+  hidden?: boolean
   /** At the foot's left: what the action takes and costs. */
   foot?: ReactNode
   /** Its one bright button. */
@@ -33,7 +35,7 @@ interface Props {
   children: ReactNode
 }
 
-export function SidePanel({ label, icon, name, context, menu, fold, close, foot, action, children }: Props) {
+export function SidePanel({ label, icon, name, context, menu, fold, close, hidden, foot, action, children }: Props) {
   if (fold?.folded)
     return (
       <aside className="side-bar" aria-label={label}>
@@ -51,7 +53,7 @@ export function SidePanel({ label, icon, name, context, menu, fold, close, foot,
     close?.()
   }
   return (
-    <aside className="side-panel" aria-label={label} tabIndex={-1} onKeyDown={close && closesOnEscape(() => shut(true))}>
+    <aside className="side-panel" aria-label={label} hidden={hidden} tabIndex={-1} onKeyDown={close && closesOnEscape(() => shut(true))}>
       <header>
         {icon}
         <h2>{name}</h2>

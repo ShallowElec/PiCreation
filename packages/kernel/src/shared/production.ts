@@ -117,7 +117,7 @@ export function productionAtomic(result: ProductionResult, operation?: Productio
   if (!result.cut) return
   if (operation?.type === 'separate' && operation.action === 'split') return '分离轨道和原声静音需一起应用，避免重复播放。'
   const linked = [
-    (operation?.type === 'repairLoop' || result.resolved?.length || result.findings?.length) && '审片意见',
+    (operation?.type === 'repairLoop' || result.resolved?.length || result.findings?.length) && '审片问题',
     result.story && '分镜',
     (result.versions?.length || result.otherCuts?.length) && '其他版本',
     (result.materials?.length || result.basedOn !== undefined) && '候选素材',

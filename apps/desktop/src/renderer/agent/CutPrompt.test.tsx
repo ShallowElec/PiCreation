@@ -996,8 +996,8 @@ it('shares one desk request, ignores stale replies and another page, and keeps p
   await shown.settle(() => old.resolve({ ...desk, version: 2 }))
   expect(read).toHaveBeenCalledTimes(2)
   expect(store.state.workspace).toBe('canvas')
-  expect(shown.said()).toContain('审阅待确认改动')
-  await shown.click('审阅待确认改动')
+  expect(shown.said()).toContain('查看待确认改动')
+  await shown.click('查看待确认改动')
   expect(store.state).toMatchObject({
     workspace: 'edit',
     agentVisit: { turn: 't1', visit: 'last' },

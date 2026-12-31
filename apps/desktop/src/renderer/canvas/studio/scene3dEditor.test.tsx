@@ -169,7 +169,7 @@ it('opts an older object in and a new object out of levelling without resetting 
   delete spec.objects[0]!.autoLevel
   spec.objects[0]!.rotation = [0, 37, -5]
   const recipe = studioRecipe(defaultRecipe(settings, backend), 'stage', { spec, media: [actor] }, '', backend)
-  const page = await open({ ...actor, made: { recipe, inputs: [] } }, '复用结果配方')
+  const page = await open({ ...actor, made: { recipe, inputs: [] } }, '复用结果参数')
   const level = (checked: boolean) => page.fire('click', '自动扶正并接地', {}, { type: 'checkbox', checked })
   await level(true)
   await page.click('添加对象')
@@ -194,7 +194,7 @@ it('removes the binding, donor and paint of a deleted object when reusing a rend
   const media = [actor, prop, image('1'), paint, motion]
   const recipe = studioRecipe(defaultRecipe(settings, backend), 'stage', { spec, media }, '', backend)
   const result = { ...image('3'), mesh: `${'4'.repeat(64)}.glb`, made: { recipe, inputs: [] } }
-  const page = await open(result, '复用结果配方')
+  const page = await open(result, '复用结果参数')
   await page.click('移除对象 1')
   const saved = (await page.save())?.creation?.studio
   expect(saved?.media).toEqual([prop, paint])

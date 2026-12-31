@@ -14,6 +14,7 @@ import {
   type ProductionResult,
 } from '@picreation/kernel/shared/production'
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { RepairLoopOp } from '@picreation/kernel/shared/repairLoop'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { failed } from '../actions'
@@ -21,7 +22,8 @@ import { api, randomId } from '../bridge'
 import { remember } from '../chrome/ExportCard'
 import { holds, type State } from '../store'
 import { modelBlock, type creationTarget } from './creationJob'
-import { finishJob, finishModel, type FinishView } from './finishJob'
+import type { Scoped } from './JobScope'
+import { finishJob, finishModel, lostResult, type FinishView } from './finishJob'
 
 export interface StudioTab extends FinishView {
   media: MediaEntry[]
@@ -36,8 +38,12 @@ export interface StudioTab extends FinishView {
   onInspect(id: string): void
   ask(text: string): void
   present(result: ProductionResult): void
-  /** Start only after obtaining consent. The panel owns cancellation and the revision on both sides of the call. */
-  task(work: (signal: AbortSignal) => Promise<ProductionResult>): void
+  /**
+   * Start only after obtaining consent. The panel owns cancellation and the revision on both sides of the call, but for
+   * work that saved what it made and says so. `free` is what is shown while work runs that costs nothing.
+   */
+  /** `saving` says that what `work` made is on its way into the project, which stopping it would no longer keep out. */
+  task(work: (signal: AbortSignal, saving: () => void) => Promise<ProductionResult | Done>, free?: string, range?: FilmRange): void
 }
 
 type Target = ReturnType<typeof creationTarget>
@@ -47,6 +53,8 @@ export interface Preview {
   target: Target
   result: ProductionResult
   next: OpenFilm | undefined
+  /** What it was asked for. */
+  of?: Scoped
   review?: { full: Cut; groups: CutGroup[]; keep: ReadonlySet<string> }
   atomic?: string
 }
@@ -58,23 +66,24 @@ export type StudioRequest =
   | ProductionStep
   | { type: 'produce'; target: Target; operation: ProductionOp; folder?: string }
   | { type: 'present'; target: Target; result: ProductionResult }
-  | { type: 'task'; target: Target; work: Parameters<StudioTab['task']>[0] }
+  | { type: 'task'; target: Target; work: Parameters<StudioTab['task']>[0]; free?: string; range?: FilmRange }
 export interface ProductionJob {
   request: StudioRequest
   id: string
   controller: AbortController
+  saving?: boolean
 }
 
-const stale = '剪辑、选区或项目已变更，请返回后重新确认'
+const stale = '剪辑或项目已变更，请返回后重新确认'
 
 export function productionAccess(state: State, readOnly: boolean) {
   if (!state.online) return '未连接，请恢复连接后重试'
   if (readOnly || !holds(state, 'edit')) return '当前版本只读'
-  if (!holds(state, 'own')) return '制作需要项目所有者或成员权限'
+  if (!holds(state, 'own')) return '本地处理需要项目所有者或成员权限'
   return ''
 }
 
-/** The playhead may move while reviewing the evidence. A different selection or an edit on another episode invalidates it. */
+/** The playhead, the selection and the range may move: a job keeps those it was started with. An edit of any episode invalidates it. */
 export function productionBlock(target: Target, now: FinishView) {
   const { view, documentId, principal, rev, connection, backend } = target
   const { store } = now
@@ -90,12 +99,10 @@ export function productionBlock(target: Target, now: FinishView) {
     state.rev !== rev ||
     !equal(now.editor.film, view.editor.film) ||
     !equal(now.episode, view.episode) ||
-    !equal(now.cut, view.cut) ||
-    !equal(now.range, view.range) ||
-    !equal(now.selectedIds, view.selectedIds)
+    !equal(now.cut, view.cut)
   )
     return stale
-  if (!equal(state.backend, backend)) return '模型或后端已变更，请重新确认'
+  if (!equal(state.backend, backend)) return '模型或运行位置已变更，请重新确认'
   return ''
 }
 
@@ -110,12 +117,11 @@ export function stepBlock(step: ProductionStep, now: FinishView) {
     if (!equal(step.model, finishModel(state))) return '模型或费用设置已变更，请重新确认'
     const unavailable = modelBlock(state)
     if (unavailable) return unavailable
-    if (now.frame !== step.target.view.frame || !equal(now.box, step.target.view.box)) return stale
   }
   return holds(state, 'run') ? '' : '当前账号没有生成权限'
 }
 
-type Done = { type: 'done'; message: string; versions?: string[] }
+type Done = Worded & { type: 'done'; versions?: string[]; error?: boolean }
 
 function previewFilm({ view, backend }: Target, result: ProductionResult) {
   const { editor, episode, cut, store } = view
@@ -134,7 +140,11 @@ export function chooseProduction(preview: Preview, keep: ReadonlySet<string>): P
 }
 
 /** Plan, execution, audition and commit are separate. Applying a preview never sends the operation a second time. */
-export async function productionJob(job: ProductionJob, current: () => FinishView | undefined): Promise<ProductionStep | Done> {
+export async function productionJob(
+  job: ProductionJob,
+  current: () => FinishView | undefined,
+  saving: () => void,
+): Promise<ProductionStep | Done> {
   const {
     request,
     id,
@@ -143,15 +153,15 @@ export async function productionJob(job: ProductionJob, current: () => FinishVie
   const { target } = request
   const { view, documentId, rev } = target
   const { store, editor, episode, cut } = view
+  let answered = false
   const check = (scope = target) => {
     signal.throwIfAborted()
     const now = current()
     if (!now) throw new Error(stale)
     const block = productionBlock(scope, now)
-    if (block) throw new Error(block)
-    if (request.type !== 'preview' && view.box && (now.frame !== view.frame || !equal(now.box, view.box))) throw new Error(stale)
+    if (block) throw new Error(answered && block === stale ? lostResult : block)
     if (!editor.isCurrent(editor.film) || !equal(followCut(store.state.doc, episode, activeCut(episode), store.state.backend), cut))
-      throw new Error(stale)
+      throw new Error(answered ? lostResult : stale)
     return now
   }
   if (request.type === 'ask') {
@@ -186,7 +196,9 @@ export async function productionJob(job: ProductionJob, current: () => FinishVie
   let result: ProductionResult
   if (request.type === 'task') {
     const recipient = finishModel(store.state)
-    result = await request.work(signal)
+    const made = await request.work(signal, saving)
+    if ('type' in made) return made
+    result = made
     if (!equal(recipient, finishModel(store.state))) throw new Error('模型或费用设置已变更，请重新确认')
   } else if (request.type === 'present') result = request.result
   else {
@@ -224,10 +236,13 @@ export async function productionJob(job: ProductionJob, current: () => FinishVie
     if (request.type !== 'repair' || !request.operation.generate || result.basedOn <= rev) throw new Error(stale)
     scope = { ...target, rev: result.basedOn }
   }
+  answered = true
   check(scope)
   if (request.type === 'produce' && request.folder && result.delivery?.path) remember(store, request.folder)
   const next = previewFilm(scope, result)
   const preview: Preview = { type: 'preview', target: scope, result, next }
+  if (request.type === 'produce' || request.type === 'repair') preview.of = request.operation
+  else if (request.type === 'task' && request.range) preview.of = { range: request.range }
   if (next) {
     const reason = productionAtomic(result, 'operation' in request ? request.operation : undefined)
     if (reason) preview.atomic = reason

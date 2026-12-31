@@ -1,12 +1,12 @@
 import type { AgentStep, AgentTurn, CutTarget, Receipt } from '@picreation/kernel/shared/agent'
-import { filmPlace, readFilm, type Opened } from '@picreation/kernel/shared/film'
+import { filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { useLayoutEffect, useRef } from 'react'
 import { client } from '../bridge'
 import { OWN_WHEEL } from '../canvas/hooks/useWheel'
 import { keymapOf, matchKey, withKeys } from '../keymap'
 import { held } from '../modal'
-import { goTo, type Target } from '../pages'
+import { goTo, keepsPage, type Target } from '../pages'
 import { whenContext } from '../registry'
 import { holds, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
@@ -51,7 +51,7 @@ export function followStep(owner: AgentTurn | Receipt | undefined, entry: State[
 
 export function followBlocked(state: State, turn: string): boolean {
   const { focus, question, result, exportDialog, filmPlays, following } = state
-  if (held() || question || exportDialog || filmPlays || following || left().length) return true
+  if (keepsPage() || held() || question || exportDialog || filmPlays || following || left().length) return true
   if (result && !state.results.some(({ end }) => end.id === result && end.turn === turn)) return true
   if (focus.depth || focus.edit || focus.review || focus.comparing || state.growing || state.drafts.length) return true
   const field = document.activeElement
@@ -74,14 +74,23 @@ export function agentNavigation(store: Store, show: () => void) {
   }
 }
 
-function visit(store: Store, target: Target, opened?: Opened, agentSeek: CutTarget | null = null) {
-  agentNavigation(store, () => {
-    store.set({ agentSeek, agentEdit: null, ...(opened && { opened }) })
-    if (!agentSeek || target.shot || store.state.workspace !== 'edit') goTo(store, target)
-  })
+/** `arrived` belongs to the visit: it waits with it where the page asks first, and does not happen where that is refused. */
+function visit(store: Store, target: Target, arrived?: () => void) {
+  goTo(
+    store,
+    { seek: null, ...target },
+    {
+      around: (move) =>
+        agentNavigation(store, () => {
+          if (!move()) return
+          store.set({ agentEdit: null })
+          arrived?.()
+        }),
+    },
+  )
 }
 
-function showCut(store: Store, target: CutTarget): boolean {
+function showCut(store: Store, target: CutTarget, arrived?: () => void): boolean {
   const { episodeId, cutId, workspace = 'edit', shot } = target
   const { doc, opened } = store.state
   const episode = readFilm(doc.nodes).film.episodes.find((e) => e.id === episodeId)
@@ -89,8 +98,9 @@ function showCut(store: Store, target: CutTarget): boolean {
   const edit = workspace === 'edit'
   if (edit && !episode.cuts.some((cut) => cut.id === cutId)) return false
   const cuts = edit && opened.cuts[episodeId] !== cutId ? { ...opened.cuts, [episodeId]: cutId } : opened.cuts
-  const next = opened.episode === episodeId && cuts === opened.cuts ? undefined : { episode: episodeId, cuts }
-  visit(store, { workspace, ...(shot && { shot }) }, next, edit ? target : null)
+  const isOpen = opened.episode === episodeId && cuts === opened.cuts
+  const next = !isOpen && { opened: { episode: episodeId, cuts } }
+  visit(store, { workspace, ...(shot && { shot }), ...next, ...(edit && { seek: target }) }, arrived)
   return true
 }
 
@@ -109,12 +119,13 @@ export function showAgentNode(store: Store, node: string): void {
     return
   }
   if (type !== 'story' && type !== 'shot') return
-  const next = opened.episode === episode ? undefined : { ...opened, episode }
-  visit(store, type === 'shot' ? { workspace: 'board', shot: item } : { workspace: 'script' }, next)
+  const next = opened.episode !== episode && { opened: { ...opened, episode } }
+  visit(store, { ...(type === 'shot' ? { workspace: 'board', shot: item } : { workspace: 'script' }), ...next })
 }
 
-export function showCutStep(store: Store, target: CutTarget): boolean {
-  if (showCut(store, target)) return true
+/** Whether there is that version to show. `arrived` follows once it shows, which the page may ask about first. */
+export function showCutStep(store: Store, target: CutTarget, arrived?: () => void): boolean {
+  if (showCut(store, target, arrived)) return true
   toast('这个剪辑版本已不存在')
   return false
 }

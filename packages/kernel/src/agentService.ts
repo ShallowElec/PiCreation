@@ -1051,7 +1051,7 @@ export class AgentService {
         check()
         if (error instanceof KernelError) throw error
         // Provider and parser errors can quote the request, including the picture.
-        throw new KernelError('unavailable', `${task}失败，请检查 Agent 设置后重试`)
+        throw new KernelError('unavailable', `${task}失败，请检查「设置 › Agent」后重试`)
       } finally {
         this.#oneShots.delete(key)
       }

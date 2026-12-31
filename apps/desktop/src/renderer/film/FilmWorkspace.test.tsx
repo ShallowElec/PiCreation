@@ -476,7 +476,7 @@ it('keeps the words typed and the work running in the panels while comparing tak
   vi.spyOn(api, 'composeFilm').mockReturnValue(composed.promise)
   const editor = () => shown.tagged('main').find((main) => main['aria-label'] === '剪辑')
   await shown.click('灯塔，48 帧')
-  await shown.click('创作')
+  await shown.click('AI 工具')
   await shown.click('配音')
   await shown.type('目标语言', '英语')
   await shown.click('对比画面')
@@ -484,6 +484,7 @@ it('keeps the words typed and the work running in the panels while comparing tak
   await shown.click('返回剪辑')
   expect(editor()).not.toHaveProperty('inert')
   expect(shown.valueOf('目标语言')).toBe('英语')
+  await shown.click('修整')
   await shown.click('节奏')
   await shown.click('预览节奏优化')
   await shown.click('对比画面')
@@ -683,7 +684,7 @@ it('seeks an open finding at its current picture and opens that review in the on
   const { shown, playhead, store } = editing(edited)
   await shown.click('定位问题 00:02:06 逆光')
   expect([playhead(), store.state.focusClip]).toEqual([54, 'ferry'])
-  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['精修'])
+  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['AI 工具'])
   expect(shown.said()).toContain('定位 逆光')
 })
 
@@ -691,13 +692,40 @@ it('keeps the creation panel while choosing a clip and opens an explicit transcr
   const edited = film()
   edited.episodes[0]!.cuts[0]!.captions = [{ id: 'cue', text: '潮水来了', start: 18, frames: 16 }]
   const { shown, playhead, store } = editing(edited)
-  await shown.click('创作')
+  await shown.click('AI 工具')
+  await shown.click('修整')
   await shown.click('渡轮，48 帧')
   await shown.click('定位字幕 00:00:00:18 潮水来了')
   expect([playhead(), store.state.focusClip]).toEqual([18, 'ferry'])
   await shown.click('校对字幕 00:00:00:18 潮水来了')
-  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['检视器'])
+  const seen = shown.tagged('aside').filter((panel) => !('hidden' in panel))
+  expect(seen.map((panel) => panel['aria-label'])).toEqual(['检视器'])
   expect(store.state.focusClip).toBe('cue')
+})
+
+it('keeps a preview nobody confirmed, or a job, from 匹配切换 of 检视器, and says what waits', async () => {
+  const { shown } = editing(film())
+  const compose = vi.spyOn(api, 'composeFilm')
+  const trailer = { ...emptyCut('preview', '潮汐预告'), clips: [{ ...makePicture(24, picture), frames: 24 }] }
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.composeFilm>>>()
+  compose.mockReturnValueOnce(pending.promise)
+  const match = async () => {
+    await shown.click('检视器')
+    await shown.fire('change', '转场', {}, { value: 'match' })
+  }
+  await shown.click('渡轮，48 帧')
+  await shown.click('AI 工具')
+  await shown.click('预告片')
+  await shown.click('预览预告片')
+  await match()
+  expect(toast).toHaveBeenLastCalledWith('请先等「预告片」完成')
+  await shown.settle(() => pending.resolve({ cut: trailer, notices: [], points: [] }))
+  await match()
+  expect(toast).toHaveBeenLastCalledWith('「预告片」待确认，请先应用或返回')
+  expect(shown.said()).toContain('新建预告片')
+  await shown.click('返回')
+  expect(shown.said()).toContain('预览预告片')
+  expect(compose).toHaveBeenCalledOnce()
 })
 
 it('auditions the proposed cut separately, seeks its evidence in the original and commits the preview once', async () => {
@@ -709,7 +737,8 @@ it('auditions the proposed cut separately, seeks its evidence in the original an
     notices: ['收紧停顿'],
     points: [{ frame: 48, label: '转场' }],
   })
-  await shown.click('创作')
+  await shown.click('AI 工具')
+  await shown.click('修整')
   await shown.click('节奏')
   await shown.click('预览节奏优化')
   await shown.type('方案播放头', '9')
@@ -728,8 +757,8 @@ it('adds a trailer as a separate editable version, leaving the original open for
   const before = cut()
   const trailer = { ...emptyCut('preview', '潮汐预告'), clips: [{ ...makePicture(24, picture), frames: 24 }] }
   vi.spyOn(api, 'composeFilm').mockResolvedValue({ cut: trailer, notices: [], points: [] })
-  await shown.click('创作')
-  await shown.click('成片')
+  await shown.click('AI 工具')
+  await shown.click('预告片')
   await shown.type('新版本名称', trailer.name)
   await shown.click('预览预告片')
   const versions = () => readFilm(store.state.doc.nodes).film.episodes[0]!.cuts
@@ -753,7 +782,7 @@ it('keeps comparison on A’s clock, leaving comparison on a switch of A or clos
   episode.cuts.push({ ...episode.cuts[0]!, id: 'alternate', name: '另一版', fps: 48 })
   const { shown, playhead } = editing(edited)
   const comparing = () => shown.tagged('div').some((div) => div['aria-label'] === '版本对比')
-  await shown.click('版本与审阅')
+  await shown.click('版本')
   await shown.click('分屏对比')
   await shown.click('下一个切点')
   expect([comparing(), playhead()]).toEqual([true, 48])
@@ -762,7 +791,7 @@ it('keeps comparison on A’s clock, leaving comparison on a switch of A or clos
   expect([comparing(), playhead()]).toEqual([false, 96])
   await shown.click('滑动对比')
   expect(comparing()).toBe(true)
-  await shown.click('关闭版本与审阅')
+  await shown.click('关闭版本')
   expect(comparing()).toBe(false)
 })
 
@@ -835,7 +864,7 @@ it.each([
   expect(replaced).toMatchObject({ source, inFrame, frames: 37, retime: { curve } })
 })
 
-it.each(['小派改动', '导演审片'])('keeps the source and %s preview mutually exclusive without moving the programme', async (panel) => {
+it.each(['小派改动', '批注'])('keeps the source and %s preview mutually exclusive without moving the programme', async (panel) => {
   const edited = film()
   const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 2 }
   edited.materials = [{ id: 'sea', source, tags: [], collection: '', origin: '', created: 1 }]
@@ -868,7 +897,7 @@ it.each(['小派改动', '导演审片'])('keeps the source and %s preview mutua
     vi.spyOn(api, 'agentReviewPreview').mockResolvedValue({ before, after })
   }
   await shown.click(panel)
-  if (panel === '导演审片') await shown.click('只看改动')
+  if (panel === '批注') await shown.click('只看改动')
   await shown.click(panel === '小派改动' ? '预览已应用' : '回放改动')
   await shown.settle(() => openPanel(store, 'left', true))
   await shown.click('选段 潮声')
@@ -1384,14 +1413,14 @@ it('has one panel at the right: the clip selected, the settings of the cut with 
   const { shown } = cutPage('s3')
   const panels = () => shown.tagged('aside').map((aside) => aside['aria-label'])
   const seen = [panels()]
-  for (const press of ['版本与审阅', '关闭版本与审阅', '检视器', '剪辑设置']) {
+  for (const press of ['版本', '关闭版本', '检视器', '剪辑设置']) {
     await shown.click(press)
     seen.push(panels())
   }
   await shown.click('关闭剪辑设置')
   await shown.click('检视器')
   await shown.fire('pointerdown', 'film-lane')
-  expect([...seen, panels()]).toEqual([['检视器'], ['版本与审阅'], [], ['检视器'], ['剪辑设置'], ['剪辑设置']])
+  expect([...seen, panels()]).toEqual([['检视器'], ['版本'], [], ['检视器'], ['剪辑设置'], ['剪辑设置']])
 })
 
 it('keeps a caption being typed, whose caret it follows letter by letter', async () => {

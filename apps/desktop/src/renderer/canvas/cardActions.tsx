@@ -335,7 +335,7 @@ export function cardActions(
         id: 'studio',
         label: '创作工具箱',
         group: 'make',
-        about: '设计声音、处理素材或修改创作配方',
+        about: '设计声音、处理素材或修改创作参数',
         icon: <icon.Spark />,
         run: () => store.set({ studio: { id: first } }),
       },

@@ -114,7 +114,7 @@ export async function saveJournal(file: string, journal: BatchJournal) {
   try {
     await writeAtomic(file, JSON.stringify(journal), 0o600)
   } catch (cause) {
-    throw new KernelError('unavailable', '无法保存批制进度，请检查磁盘空间和写入权限', { cause })
+    throw new KernelError('unavailable', '无法保存逐集制作进度，请检查磁盘空间和写入权限', { cause })
   }
 }
 
@@ -122,7 +122,7 @@ export async function saveJournal(file: string, journal: BatchJournal) {
 export async function reconcile(journal: BatchJournal, session: Session) {
   if (journal.intent && batchStamp(session.bus.document) === journal.intent.after) {
     const reason = await session.unsaved()
-    if (reason) throw new KernelError('unavailable', `批制结果尚未保存：${reason}`)
+    if (reason) throw new KernelError('unavailable', `逐集制作结果尚未保存：${reason}`)
     if (batchStamp(session.bus.document) !== journal.intent.after) throw staleBatch()
     acknowledge(journal, session.bus.rev, journal.intent)
   }
@@ -141,7 +141,7 @@ export async function restoreJournal(file: string, session: Session): Promise<Ba
   try {
     journal = journalSchema.parse(JSON.parse(text))
   } catch (cause) {
-    throw new KernelError('unavailable', '批制记录损坏，请先核查项目与平台任务；未重新提交生成', { cause })
+    throw new KernelError('unavailable', '逐集制作记录损坏，请先核查项目与平台任务；未重新提交生成', { cause })
   }
   const { plan } = journal
   if (plan.state === 'done' || plan.state === 'cancelled') return journal

@@ -49,11 +49,17 @@
   padding-bottom: 12px;
   mask: none;
 }
-.film-director-review:has(.review-send) {
-  grid-template-rows: auto minmax(0, 1fr);
+.film-director-review:has(> .review-send) {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
 }
+/* What is written next waits until these are sent or taken back. */
+.film-director-review:has(> .review-send) > :not(.studio-tabs, .review-send) {
+  display: none;
+}
 .review-send {
+  flex: 1;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
 }
@@ -122,4 +128,28 @@
   .film-upper > .side-panel:has(.film-director-review) > header {
     height: 34px;
   }
+}
+
+/* Only the author sees it; how far a comment for everyone is stands in the same place. */
+.review-private,
+.review-meta > b {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--sr-r4);
+  background: var(--sr-s3);
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+  font-weight: 400;
+}
+.review-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.review-meta > b[data-status='open'] {
+  color: var(--sr-star);
+}
+.review-meta > small {
+  flex: 1;
 }

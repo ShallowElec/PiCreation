@@ -9,8 +9,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
+import { saveFilm } from './fakeFilm'
 import { makePicture } from './assemble'
-import { Creation } from './Creation'
+import { AiTools } from './AiTools'
+import type { AiTool } from './toolParts'
 import { useFilm } from './project'
 
 vi.hoisted(() => {
@@ -58,13 +60,13 @@ const original: Cut = {
 }
 const change: Result = { cut: { ...original, captions: [] }, points: [], notices: ['删去停顿'] }
 
-function open() {
+function open(tool: AiTool = '文本') {
   const episode = { ...emptyEpisode('ep', '第 1 集'), cuts: [storedCut(original)], activeCut: 'v' }
   const { film } = readFilm({})
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
   const { store, saves } = openProject(
-    [],
+    [saveFilm],
     { nodes, edges: {} },
     {
       project: { dir: '/projects/coast', name: '海边' },
@@ -74,7 +76,7 @@ function open() {
     },
   )
   const agent = { providers: [provider], running: [], receipts: [] }
-  store.set({ workspace: 'edit', agent, agentDraft: '个人草稿' })
+  store.set({ workspace: 'edit', agent, agentDraft: '个人草稿', aiTools: [tool] })
   const compose = vi.spyOn(api, 'composeFilm').mockResolvedValue(change)
   const cancel = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
   const assist = vi.spyOn(api, 'agentFilmAssist').mockResolvedValue({ type: 'translate', lines: [{ cue: 'a', text: 'The wind stopped.' }] })
@@ -85,7 +87,9 @@ function open() {
     const episode = activeEpisode(editor.film)
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
-      <Creation
+      <AiTools
+        onWork={vi.fn()}
+        shown
         store={store}
         editor={editor}
         cut={cut}
@@ -97,6 +101,10 @@ function open() {
         onPause={vi.fn()}
         onVersion={vi.fn()}
         onSeek={vi.fn()}
+        onInspect={vi.fn()}
+        onRange={vi.fn()}
+        onZoom={vi.fn()}
+        onHandoff={vi.fn()}
         onClose={vi.fn()}
       />
     )
@@ -104,8 +112,8 @@ function open() {
   return { page: mount(<Page />), Page, store, agent, saves, compose, cancel, assist, abort, prompt }
 }
 
-it('never offers a write for an analysis or unchanged result, and rejects a preview after a selection change', async () => {
-  const { page, Page, compose, saves } = open()
+it('never offers a write for an analysis or unchanged result', async () => {
+  const { page, compose, saves } = open()
   compose.mockResolvedValueOnce({ notices: ['节奏平稳'], points: [] }).mockResolvedValueOnce({ ...change, cut: original })
   await page.click('节奏')
   for (const label of ['查看节奏报告', '预览节奏优化']) {
@@ -114,12 +122,22 @@ it('never offers a write for an analysis or unchanged result, and rejects a prev
     expect(page.said()).not.toContain('应用到当前剪辑')
     await page.click('返回')
   }
-  await page.click('预览节奏优化')
-  expect(page.said()).toContain('应用到当前剪辑')
-  page.show(<Page selected="b" />)
-  await page.click('应用到当前剪辑')
-  expect(page.text()).toContain('选区或项目已变更')
   expect(saves).not.toHaveBeenCalled()
+})
+
+it('applies a preview to the line it was asked for, which it names, whatever is selected since', async () => {
+  const { page, Page, compose, saves } = open()
+  const pending = Promise.withResolvers<Result>()
+  compose.mockReturnValue(pending.promise)
+  await page.fire('click', '选择字幕 00:00:00:08 风停了。', {}, { type: 'checkbox', checked: true })
+  await page.click('预览删除')
+  page.show(<Page selected="b" />)
+  await page.settle(() => pending.resolve(change))
+  expect(page.text()).toContain('字幕「风停了。」')
+  expect(page.text()).not.toContain('字幕「门开了。」')
+  await page.click('应用到当前剪辑')
+  expect(page.text()).toContain('已应用到当前剪辑')
+  expect(saves).toHaveBeenCalledOnce()
 })
 
 it('cancels exactly the pending local job and refuses a late answer after losing ownership', async () => {
@@ -128,7 +146,7 @@ it('cancels exactly the pending local job and refuses a late answer after losing
   compose.mockReturnValueOnce(delayed.promise).mockReturnValueOnce(delayed.promise)
   await page.click('节奏')
   await page.click('预览节奏优化')
-  await page.click('取消')
+  await page.click('停止')
   await page.click('预览节奏优化')
   expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[0]![1])
   await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } }))
@@ -153,6 +171,7 @@ it('recovers from a local error and stops a subsequent analysis when the panel c
 
 it('binds one-shot consent to the exact timed lines and provider, returning translations to the same editable form', async () => {
   const { page, store, agent, assist, prompt, saves } = open()
+  await page.click('生成')
   await page.click('配音')
   await page.type('目标语言', '英语')
   await page.click('翻译空白句')
@@ -183,6 +202,7 @@ it('shows only the chosen visual sample names and discards a result after the ma
   const { page, assist, abort } = open()
   const delayed = Promise.withResolvers<Assistance>()
   assist.mockReturnValue(delayed.promise)
+  await page.click('生成')
   await page.click('素材')
   await page.type('搜索项目素材', '灯塔')
   await page.fire('click', '画面样本 灯塔', {}, { type: 'checkbox', checked: true })
@@ -193,15 +213,14 @@ it('shows only the chosen visual sample names and discards a result after the ma
   await page.click('确认发送画面')
   const request = assist.mock.calls[0]![0]
   expect(request.task).toMatchObject({ type: 'vision', query: '灯塔' })
-  await page.click('取消')
+  await page.click('停止')
   expect(abort).toHaveBeenCalledExactlyOnceWith(request.id)
   await page.settle(() => delayed.resolve({ type: 'vision', matches: [] }))
   expect(page.said()).not.toContain('画面匹配')
 })
 
 it('previews the actual dialogue in the spoiler-safe story range and requires new consent on a new revision', async () => {
-  const { page, store, assist } = open()
-  await page.click('成片')
+  const { page, store, assist } = open('预告片')
   await page.click('请小派选镜')
   expect(page.text()).toContain('风停了。')
   expect(page.text()).not.toContain('门开了。')
@@ -213,6 +232,7 @@ it('previews the actual dialogue in the spoiler-safe story range and requires ne
 
 it('rejects a changed speech backend and sends only the reviewed plan, never the conversation draft', async () => {
   const { page, store, prompt, assist } = open()
+  await page.click('生成')
   await page.click('配音')
   await page.click('生成配音')
   await page.fire('change', '配音模型', {}, { value: 'reader' })

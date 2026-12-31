@@ -11,7 +11,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { saveFilm } from './fakeFilm'
-import { Finishing } from './Finishing'
+import { AiTools } from './AiTools'
 import { useFilm } from './project'
 
 vi.hoisted(() => {
@@ -90,6 +90,7 @@ function open(findings: Finding[] = [], value = original) {
   replace(initial)
   store.set({
     workspace: 'edit',
+    aiTools: ['质检'],
     opened: { episode: 'tide', cuts: { tide: 'v' } },
     agent: { providers: [provider], running: [], receipts: [] },
   })
@@ -104,7 +105,9 @@ function open(findings: Finding[] = [], value = original) {
     const episode = activeEpisode(editor.film)
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
-      <Finishing
+      <AiTools
+        onWork={vi.fn()}
+        shown
         store={store}
         editor={editor}
         episode={episode}
@@ -115,7 +118,14 @@ function open(findings: Finding[] = [], value = original) {
         selectedIds={[selection]}
         readOnly={false}
         onSeek={onSeek}
+        onPause={() => undefined}
+        onVersion={() => undefined}
+        onInspect={() => undefined}
+        onRange={() => undefined}
+        onZoom={() => undefined}
+        onHandoff={() => undefined}
         onClose={() => undefined}
+        playing={false}
       />
     )
   }
@@ -229,7 +239,7 @@ it('invalidates frame consent when the model changes and discards an answer that
   await page.click('小派看画面')
   await page.click('确认发送画面')
   expect(vision.mock.calls[0]?.[0]).toMatchObject({ model: 'other', provider: 'named', range: marked, rev: 1, cut: { id: 'v' } })
-  await page.click('取消')
+  await page.click('停止')
   expect(abort).toHaveBeenCalledWith(vision.mock.calls[0]![0].id)
   await page.settle(() => delayed.resolve({ findings: [wardrobe], notices: [] }))
   expect(saves).not.toHaveBeenCalled()
@@ -237,7 +247,7 @@ it('invalidates frame consent when the model changes and discards an answer that
 
 it('keeps a selected shot and reference distinct and stops a boxed reframe when the panel closes', async () => {
   const { page, finish, cancel, saves } = open()
-  await page.click('画面与声音')
+  await page.click('全片调整')
   await page.fire('change', '画面范围', {}, { value: 'selected' })
   await page.fire('change', '调色参考', {}, { value: 'a' })
   await page.click('统一调色')
@@ -254,7 +264,21 @@ it('keeps a selected shot and reference distinct and stops a boxed reframe when 
   expect(saves).not.toHaveBeenCalled()
 })
 
-it('does not apply a late repair to a newly selected interval', async () => {
+it('grades the shot it was asked for, and says which, with another selected since', async () => {
+  const { page, Page, finish } = open()
+  const pending = Promise.withResolvers<FinishResult>()
+  finish.mockReturnValue(pending.promise)
+  await page.click('全片调整')
+  await page.fire('change', '画面范围', {}, { value: 'selected' })
+  await page.click('统一调色')
+  page.show(<Page selection="a" />)
+  await page.settle(() => pending.resolve({ cut: original, notices: ['已统一'], repaired: [], findings: [] }))
+  const said = page.text()
+  expect(said).toContain('已统一')
+  expect(said).toContain(`${original.clips[1]!.name}已统一`)
+})
+
+it('applies a late repair to what it was asked for with another interval marked since', async () => {
   const { page, Page, finish, saves, stored } = open([caption])
   const delayed = Promise.withResolvers<FinishResult>()
   finish.mockReturnValue(delayed.promise)
@@ -262,7 +286,7 @@ it('does not apply a late repair to a newly selected interval', async () => {
   await page.click('确认本地修复')
   page.show(<Page range={{ start: 0, end: 24 }} />)
   await page.settle(() => delayed.resolve({ cut: { ...original, captions: [] }, notices: [], repaired: ['review-1'], findings: [] }))
-  expect(page.text()).toContain('检查范围已变更')
-  expect(stored().reviews[0]?.status).toBe('open')
-  expect(saves).not.toHaveBeenCalled()
+  expect(page.text()).toContain('1 项已修改，待复核')
+  expect(stored().reviews[0]?.status).toBe('changed')
+  expect(saves).toHaveBeenCalledOnce()
 })

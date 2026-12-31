@@ -7,25 +7,12 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.finish-tabs,
 .finish-actions,
 .finish-inline {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-}
-.finish-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: 0.8fr 1.2fr 1fr;
-  gap: 2px;
-  padding: 3px;
-  background: var(--sr-s1);
-  border-radius: var(--sr-r6);
-  box-shadow: 0 0 0 4px var(--sr-s0);
 }
 .film-finish :where(button, select) {
   min-width: 0;
@@ -43,14 +30,6 @@
 .film-finish select:disabled {
   opacity: 0.5;
 }
-.finish-tabs button {
-  border-radius: var(--sr-r4);
-  border: 0;
-  padding-inline: 2px;
-  color: var(--sr-t2);
-  background: none;
-}
-.finish-tabs button[aria-pressed='true'],
 .film-finish button:enabled:hover {
   color: var(--sr-t1);
   background: var(--sr-s4);

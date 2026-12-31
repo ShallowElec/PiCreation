@@ -12,6 +12,7 @@ import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
+import type { AiTool } from '../film/toolParts'
 import { CANVAS, type Away, type Where } from '../places/places'
 import type { State, Store } from '../store'
 
@@ -324,6 +325,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   focusClip?: string
   /** What the person opened or closed beside each page of a film (panels.ts); this device keeps it (`keepPanels`). */
   panels: Panels
+  /** The tools of 「AI 工具」 used in 剪辑, the last first, which is the one it opens at. */
+  aiTools: readonly AiTool[]
   /** The film plays in 剪辑. */
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
@@ -427,6 +430,7 @@ export function workspaceState(): WorkspaceState {
     toRemove: null,
     workspace: 'canvas',
     panels: {},
+    aiTools: ['导演'],
     filmPlays: false,
     exportDialog: null,
     writeScript: false,

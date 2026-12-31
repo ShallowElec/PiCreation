@@ -136,7 +136,7 @@ it('does not reuse marked-picture consent for a whole film and sends no script w
   await page.click('小派看画面 · 联网')
   expect(vision).not.toHaveBeenCalled()
   await page.click('确认发送画面')
-  await task.mock.calls[0]![0](new AbortController().signal)
+  await task.mock.calls[0]![0](new AbortController().signal, vi.fn())
   expect(vision.mock.calls[0]?.[0]).toMatchObject({
     range: { start: 0, end: 72 },
     script: false,
@@ -155,7 +155,7 @@ it('seeks and inspects evidence and plans only selected open findings, in frame 
   expect(onSeek).toHaveBeenCalledWith(27)
   expect(onInspect).toHaveBeenCalledWith('line')
   await check('选择 00:00:01:03 字幕出界')
-  expect(page.text()).not.toContain('允许按原配方重新生成')
+  expect(page.text()).not.toContain('允许按原参数重新生成')
   await page.click('查看修复计划')
   await check('选择 00:00:01:00 外套变化')
   await page.fire('change', '修复轮数上限', {}, { value: '3' })

@@ -15,7 +15,7 @@ import { KernelError } from '../shared/rpc'
 const NAMES: Record<FilmJob['kind'], string> = {
   export: '导出',
   transcribe: '转写',
-  finish: '精修',
+  finish: '剪辑处理',
   compose: '剪辑分析',
   cache: '预览缓存',
   handoff: '工程交付',

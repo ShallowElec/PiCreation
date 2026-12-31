@@ -1,0 +1,68 @@
+.ai-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: var(--sr-f12);
+}
+/* The parts stay as a tool scrolls; its tools scroll away with it. */
+.ai-parts {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  box-shadow: 0 0 0 4px var(--sr-s0);
+}
+.ai-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.ai-tools > :is(.ai-parts, .ai-list) > button {
+  min-height: 28px;
+  padding: 2px 4px;
+  border-radius: var(--sr-r4);
+  color: var(--sr-t2);
+  font: inherit;
+}
+.ai-parts > button:is(:hover, [aria-pressed='true']),
+.ai-list > button:is(:hover, [aria-pressed='true']) {
+  color: var(--sr-t1);
+  background: var(--sr-s4);
+}
+/* A form is drawn as if its tool's sections stood in the runner itself. */
+.ai-form:not([hidden]) {
+  display: contents;
+}
+.ai-feet {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+}
+.side-panel > footer:has(> .ai-feet:empty) {
+  display: none;
+}
+.ai-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ai-foot > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.job-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--sr-t1);
+}
+@media (width < 900px) {
+  .film-upper > .side-panel:has(.ai-tools) {
+    height: min(100%, max(56%, 245px));
+  }
+}

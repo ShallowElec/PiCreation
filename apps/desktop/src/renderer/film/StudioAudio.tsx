@@ -788,23 +788,23 @@ function SoundTools({ view, choices }: Tools) {
 export function StudioAudio(view: View) {
   const { cut, media, selectedIds } = view
   const choices = useMemo(() => options(cut, media), [cut, media])
+  return <SoundTools view={view} choices={choices} key={selectedIds[0]} />
+}
+
+export function StudioEffects(view: View) {
+  const { cut, media, selectedIds } = view
+  const choices = useMemo(() => options(cut, media), [cut, media])
+  if (!choices.length) return <p>请先将素材加入时间线。</p>
   return (
     <>
-      <SoundTools view={view} choices={choices} key={selectedIds[0]} />
-      {choices.length > 0 ? (
-        <>
-          <details className="studio-section" open={!choices.sounds.length} onToggle={pauseClosed}>
-            <summary>动作拟音</summary>
-            <Foley view={view} choices={choices} key={selectedIds[0]} />
-          </details>
-          <details className="studio-section" onToggle={pauseClosed}>
-            <summary>环境声补齐</summary>
-            <Ambience view={view} choices={choices} />
-          </details>
-        </>
-      ) : (
-        <p>请先将素材加入时间线。</p>
-      )}
+      <details className="studio-section" open onToggle={pauseClosed}>
+        <summary>动作拟音</summary>
+        <Foley view={view} choices={choices} key={selectedIds[0]} />
+      </details>
+      <details className="studio-section" onToggle={pauseClosed}>
+        <summary>环境声补齐</summary>
+        <Ambience view={view} choices={choices} />
+      </details>
     </>
   )
 }

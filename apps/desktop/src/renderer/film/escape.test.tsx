@@ -134,7 +134,8 @@ it.each<['script' | 'board' | 'edit', string]>([
   ['board', '详情'],
   ['edit', '检视器'],
   ['edit', '剪辑设置'],
-  ['edit', '版本与审阅'],
+  ['edit', '版本'],
+  ['edit', '批注'],
 ])('on %s, %s shows whether what it opens is open, and closes it by a second press and by Escape on it', async (workspace, button) => {
   const { store, page, press } = filmPage(workspace)
   await page.settle(() => openPanel(store, 'right', false))
@@ -149,7 +150,7 @@ it.each<['script' | 'board' | 'edit', string]>([
 
 it.each<['script' | 'edit', string[], string, string, string]>([
   ['script', ['版本与建议'], '导入候选草稿', 'side-panel', '版本与建议'],
-  ['edit', ['版本与审阅'], '审阅意见', 'side-panel', '版本与审阅'],
+  ['edit', ['批注', '给所有人'], '批注内容', 'side-panel', '批注'],
   ['edit', ['剪辑设置'], '字幕内容', 'side-panel', '剪辑设置'],
   ['edit', ['设定与素材', '设定'], '新设定名称', 'film-library', '素材与设定'],
   ['edit', ['设定与素材'], '图片网址', 'film-library', '素材与设定'],

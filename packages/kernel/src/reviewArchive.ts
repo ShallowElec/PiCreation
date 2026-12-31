@@ -67,12 +67,12 @@ const note = z.strictObject({
 })
 const history = z.strictObject({ notes: z.array(note).max(MAX_NOTES), records: z.array(record).max(MAX_RECORDS) })
 type Book = z.infer<typeof history>
-const stale = () => new KernelError('conflict', '项目、剪辑或审片记录已变更，请刷新后再试')
+const stale = () => new KernelError('conflict', '项目、剪辑或批注已变更，请刷新后再试')
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 function owner({ principal }: CallContext) {
   requireScope(principal, 'edit')
-  if (principal?.kind === 'agent') throw new KernelError('forbidden', '请从自己的项目页面审片')
+  if (principal?.kind === 'agent') throw new KernelError('forbidden', '请在自己的项目页面批注')
   return JSON.stringify([accountOf(principal), principal?.kind ?? 'owner', principal?.id ?? 'owner'])
 }
 
@@ -127,7 +127,7 @@ async function load(file: string): Promise<Book> {
     return history.parse(JSON.parse(await readFile(file, 'utf8')))
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return { notes: [], records: [] }
-    throw new KernelError('unavailable', '无法读取本机审片记录，请检查存储和文件权限', { cause })
+    throw new KernelError('unavailable', '无法读取本机的批注与改动记录，请检查存储和文件权限', { cause })
   }
 }
 
@@ -190,7 +190,7 @@ export class ReviewArchive {
         })
         .catch((cause: unknown) => {
           if (cause instanceof KernelError) throw cause
-          throw new KernelError('unavailable', '无法访问本机审片记录，请检查磁盘空间和文件权限', { cause })
+          throw new KernelError('unavailable', '无法访问本机的批注与改动记录，请检查磁盘空间和文件权限', { cause })
         })
       this.#tail = task.then(
         () => undefined,
@@ -287,7 +287,7 @@ export class ReviewArchive {
     return this.#access(session, caller, target, 'read', async ({ records }, folder) => {
       locate(session, target)
       const entry = records.find((item) => item.id === id)
-      if (!entry) throw new KernelError('not-found', '找不到这条审片记录')
+      if (!entry) throw new KernelError('not-found', '找不到这条改动记录')
       const preview = previewSchema.parse(JSON.parse(await readFile(join(folder, `${entry.id}.json`), 'utf8')))
       if (preview.before.id !== target.cutId || preview.after.id !== target.cutId) throw stale()
       return preview

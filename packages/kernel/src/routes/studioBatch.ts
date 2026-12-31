@@ -38,7 +38,7 @@ interface Book {
   running?: { control: Control; done: Promise<BatchPlan> }
   disclosed?: { confirmation: string; terms: ReadonlyMap<number, string>; clients: Set<string> }
 }
-const busy = () => new KernelError('conflict', '已有批制操作，请先等待或停止该任务')
+const busy = () => new KernelError('conflict', '已有逐集制作任务，请先等待或停止该任务')
 const permitted = (ctx: CallContext, spec: BatchSpec) => {
   if (batchNeedsRun(spec)) requireScope(ctx.principal, 'run')
 }
@@ -51,7 +51,7 @@ export function studioBatchRoutes(parts: KernelParts, processes: ProcessSupervis
     requireScope(ctx.principal, 'own')
     requireScope(ctx.principal, 'edit')
     if (ctx.principal?.kind === 'agent' || (parts.accountNeeded && !ctx.principal?.account))
-      throw new KernelError('forbidden', '请从项目所有者的页面发起批制')
+      throw new KernelError('forbidden', '请从项目所有者的页面发起逐集制作')
     const session = parts.current()
     if (session.documentId !== documentId) throw staleBatch()
     const account = accountOf(ctx.principal)
@@ -120,11 +120,11 @@ export function studioBatchRoutes(parts: KernelParts, processes: ProcessSupervis
         signal.throwIfAborted()
         if (parts.current() !== session) throw staleBatch()
         const gateway = parts.gateway
-        const about = { id, kind: 'production' as const, cut: `批制 ${plan.spec.episodeIds.length} 集`, by: namedAccount(ctx.principal) }
+        const about = { id, kind: 'production' as const, cut: `制作 ${plan.spec.episodeIds.length} 集`, by: namedAccount(ctx.principal) }
         await service.start(
           session,
           about,
-          '批制失败，请检查媒体和本机运行环境',
+          '逐集制作失败，请检查媒体和本机运行环境',
           (work) =>
             runBatch(
               parts,
@@ -147,7 +147,7 @@ export function studioBatchRoutes(parts: KernelParts, processes: ProcessSupervis
           ? '已暂停，已完成的结果保留。'
           : error instanceof KernelError
             ? error.message
-            : '批制中断，请检查保存状态与本机运行环境。'
+            : '逐集制作中断，请检查保存状态与本机运行环境。'
       pauseBatch(plan, message, running.cancel)
     } finally {
       signal.removeEventListener('abort', stop)

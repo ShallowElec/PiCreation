@@ -47,7 +47,9 @@ export interface FinishJob {
   stop?: () => Promise<void>
 }
 
-export const staleFinish = '剪辑或检查范围已变更，请重新确认'
+export const staleFinish = '剪辑已变更，请重新确认'
+/** What was asked for came back, to a cut or a project that is not what it was made from. */
+export const lostResult = '剪辑或项目已改动，结果未应用'
 
 /** Only a changed cut can advance findings, and only the local steps in the confirmed plan. */
 function applied(episode: Episode, cut: Cut, action: FinishOp, result: FinishResult) {
@@ -140,7 +142,8 @@ export async function finishJob(
   const { editor, store, episode, cut } = view
   const { documentId, principal } = store.state
   const remote = action.type === 'vision' || action.type === 'generate'
-  const scoped = (action.type === 'grade' || action.type === 'reframe') && !!action.ids
+  let answered = false
+  // The selection, the range and the playhead may move meanwhile: `action` holds those it was started with.
   const check = (rev?: number) => {
     const now = current()
     const state = store.state
@@ -157,12 +160,9 @@ export async function finishJob(
       !equal(now.episode, episode) ||
       !equal(now.cut, cut) ||
       !equal(followCut(state.doc, episode, activeCut(episode), state.backend), cut) ||
-      (remote && !equal(finishModel(state), action.model)) ||
-      ((remote || action.type === 'audit' || action.type === 'repair' || scoped) && !equal(now.range, view.range)) ||
-      (scoped && !equal(now.selectedIds, view.selectedIds)) ||
-      (action.type === 'reframe' && action.box && (now.frame !== action.frame || !equal(now.box, action.box)))
+      (remote && !equal(finishModel(state), action.model))
     )
-      throw new Error(staleFinish)
+      throw new Error(answered ? lostResult : staleFinish)
   }
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
   check(confirmedRev)
@@ -195,12 +195,14 @@ export async function finishJob(
         action.type === 'vision'
           ? await api.agentContinuity({ ...target, id, provider: action.model.provider, model: action.model.model, range: action.range })
           : await api.finishFilm({ ...target, operation: action }, id)
+      answered = true
       check(rev)
       next = addFindings(episode, cut, result.findings, randomId, Date.now())
       const count = next.reviews.length - episode.reviews.length
       notices = [...result.notices, count ? `新增 ${count} 个问题` : '没有新增问题']
     } else {
       const result = await api.finishFilm({ ...target, operation: action }, id)
+      answered = true
       check(rev)
       next = applied(episode, cut, action, result)
       const changed = next.reviews.filter((item, i) => item !== episode.reviews[i]).length

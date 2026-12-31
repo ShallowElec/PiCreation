@@ -26,7 +26,7 @@ import * as icon from '../icons'
 import { isTyping } from '../keys'
 import { matchKey } from '../keymap'
 import { closesOnEscape, held } from '../modal'
-import { goTo } from '../pages'
+import { goTo, leave } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { useKeymap, useKeyOf, useWhenContext } from '../registry'
 import { holds, PAGES, useProjectSpent, useStore, type State, type Store, type Workspace } from '../store'
@@ -135,7 +135,7 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
       count={episodes.length}
       make={(name) => {
         close()
-        void editor.open(randomId(), name)
+        leave(store, () => void editor.open(randomId(), name))
       }}
     />
   )
@@ -146,7 +146,7 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
         picked={id === open.id}
         onPick={() => {
           close()
-          if (id !== open.id) void editor.open(id)
+          if (id !== open.id) leave(store, () => void editor.open(id))
         }}
       >
         {name}

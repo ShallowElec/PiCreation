@@ -1,4 +1,4 @@
-/* The cut's versions and comments, in the page's side panel, which spaces its sections. */
+/* The cut's versions, in the page's side panel, which spaces its sections. */
 .side-panel:has(.film-versions) {
   background: var(--sr-s2);
 }
@@ -11,6 +11,9 @@
   padding-bottom: 16px;
   border-bottom: 1px solid oklch(0.975 0.014 85 / 0.07);
 }
+.film-versions-section:last-child {
+  border-bottom: 0;
+}
 .film-versions-section h3 {
   margin: 0 0 5px;
   color: var(--sr-t1);
@@ -20,8 +23,7 @@
 .film-versions-variants {
   margin-bottom: 16px;
 }
-.film-versions-section > label,
-.film-versions-section-head {
+.film-versions-section > label {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
@@ -29,15 +31,8 @@
   min-height: 29px;
   color: var(--sr-t2);
 }
-.film-versions-section-head h3 {
-  grid-column: 1;
-}
-.film-versions-section-head select {
-  grid-column: 2;
-}
 .film-versions-section input,
-.film-versions-section select,
-.film-versions-section textarea {
+.film-versions-section select {
   min-width: 0;
   box-sizing: border-box;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
@@ -47,22 +42,13 @@
   background: var(--sr-s2);
   font: inherit;
 }
-.film-versions-section textarea {
-  width: 100%;
-  min-height: 58px;
-  margin-top: 7px;
-  resize: vertical;
-  line-height: 1.45;
-}
 .film-versions-section input:focus,
-.film-versions-section select:focus,
-.film-versions-section textarea:focus {
+.film-versions-section select:focus {
   outline: 1px solid var(--sr-star);
   border-color: var(--sr-star);
 }
 .film-versions-section input:disabled,
-.film-versions-section select:disabled,
-.film-versions-section textarea:disabled {
+.film-versions-section select:disabled {
   opacity: 0.5;
 }
 .film-versions-actions,
@@ -75,8 +61,7 @@
 }
 .film-versions-restore,
 .film-versions-actions button,
-.film-versions-switch button,
-.film-versions-reviews li > div button {
+.film-versions-switch button {
   min-height: 28px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
@@ -87,15 +72,13 @@
 }
 .film-versions-restore:hover:not(:disabled),
 .film-versions-actions button:hover:not(:disabled),
-.film-versions-switch button:hover:not(:disabled),
-.film-versions-reviews li > div button:hover:not(:disabled) {
+.film-versions-switch button:hover:not(:disabled) {
   color: var(--sr-t1);
   background: var(--sr-s3);
 }
 .film-versions-restore:disabled,
 .film-versions-actions button:disabled,
-.film-versions-switch button:disabled,
-.film-versions-reviews li > div button:disabled {
+.film-versions-switch button:disabled {
   opacity: 0.4;
 }
 .film-versions :is(.film-versions-actions, .film-versions-switch) button[aria-pressed='true'] {
@@ -116,8 +99,7 @@
   display: flex;
   gap: 4px;
 }
-.film-versions-differences,
-.film-versions-reviews {
+.film-versions-differences {
   display: grid;
   gap: 4px;
   margin: 8px 0 0;
@@ -138,8 +120,7 @@
   background: var(--sr-s3);
   border-radius: var(--sr-r6);
 }
-.film-versions-differences > li > button:first-child,
-.film-versions-review-main {
+.film-versions-differences > li > button:first-child {
   width: 100%;
   display: grid;
   grid-template-columns: max-content max-content minmax(0, 1fr);
@@ -152,51 +133,19 @@
   text-align: left;
   font: inherit;
 }
-.film-versions-differences > li > button:first-child:hover,
-.film-versions-review-main:hover {
+.film-versions-differences > li > button:first-child:hover {
   color: var(--sr-t1);
   background: var(--sr-s2);
 }
-.film-versions-differences time,
-.film-versions-review-main time {
+.film-versions-differences time {
   color: var(--sr-star);
   font-variant-numeric: tabular-nums;
 }
 .film-versions-differences b {
   color: var(--sr-t3);
 }
-.film-versions-differences span,
-.film-versions-review-main span {
+.film-versions-differences span {
   overflow-wrap: anywhere;
-}
-.film-versions-reviews li {
-  padding: 6px 0;
-  border-top: 1px solid oklch(0.975 0.014 85 / 0.06);
-}
-.film-versions-review-main {
-  grid-template-columns: 62px minmax(0, 1fr);
-  padding: 0 0 4px;
-}
-.film-versions-reviews small {
-  display: block;
-  color: var(--sr-t3);
-}
-.film-versions-reviews li > div {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 5px;
-}
-.film-versions-reviews li > div b {
-  padding: 2px 5px;
-  border-radius: var(--sr-r4);
-  color: var(--sr-star);
-  background: var(--sr-s3);
-  font-size: var(--sr-f12);
-}
-.film-versions-reviews li > div b[data-status='approved'] {
-  color: #9cc6a7;
-  background: oklch(0.72 0.1 145 / 0.12);
 }
 .film-versions-empty {
   margin: 8px 0 0;

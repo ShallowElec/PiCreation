@@ -9,8 +9,10 @@ import { createKernel, type Kernel } from './kernel'
 import { shownSaid } from './said'
 import type { ActivityEntry } from './shared/activity'
 import { filmEdit, readFilm, type Entity } from './shared/film'
+import { storedCut } from './shared/followCut'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { TEXT } from './shared/text'
+import { emptyCut } from './shared/timeline'
 
 const entry = (id: string, more: Partial<ActivityEntry> = {}): ActivityEntry => ({
   id,
@@ -191,6 +193,24 @@ describe('what a person does', () => {
     expect(step?.undone).toBe(true)
     await kernel.redo()
     expect((await entries()).at(-1)?.undone).toBe(false)
+  })
+
+  it('tells which cut the next undo and redo change, and none for what is of no cut', async () => {
+    const cuts = async () => {
+      const { undoCuts, redoCuts } = (await kernel.session()).history
+      return [undoCuts, redoCuts]
+    }
+    const { document } = await kernel.session()
+    const { film } = readFilm(document.nodes)
+    const [episode] = film.episodes
+    const episodes = [{ ...episode!, cuts: [...episode!.cuts, storedCut(emptyCut('fast', '快剪'))] }]
+    const fast = expect.arrayContaining([`cut/${episode!.id}/fast`]) as unknown
+    await write('film.save', filmEdit(film, { ...film, episodes }, document.nodes, 1))
+    expect(await cuts()).toEqual([fast, undefined])
+    await kernel.undo()
+    expect(await cuts()).toEqual([undefined, fast])
+    await addText()
+    expect(await cuts()).toEqual([undefined, undefined])
   })
 
   it('names the step an entry was made in by the revision undo takes back', async () => {

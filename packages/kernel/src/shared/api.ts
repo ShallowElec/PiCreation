@@ -877,9 +877,12 @@ export interface History {
   undo?: string
   /** The revision the step `undo` names last wrote at, which tells it from another step of the same name. */
   undoRev?: number
+  /** The cuts, by their records' ids, that the step `undo` names changed, or whose comments it did; absent for none. */
+  undoCuts?: string[]
   redo?: string
   /** The revision at which the step `redo` names was last taken back, as `undoRev` tells it apart. */
   redoRev?: number
+  redoCuts?: string[]
 }
 
 /**

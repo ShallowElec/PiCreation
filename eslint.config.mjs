@@ -137,6 +137,26 @@ const boundaries = [
   },
 ]
 
+const rendererSyntax = [
+  // The browser's own tooltip is not the page's tip (popover.tsx `Tips`): it shows late, unstyled and never on keyboard
+  // focus. Components such as `Chip` take a `title` prop and turn it into a `data-tip`.
+  {
+    selector: "JSXOpeningElement[name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
+    message: 'Use data-tip, or Unavailable for a control that cannot be used, instead of a native title tooltip.',
+  },
+  // React runs an updater as late as the next render, when the event is over and its currentTarget null.
+  {
+    selector: "CallExpression[callee.name=/^set[A-Z]/] > :function MemberExpression[property.name='currentTarget']",
+    message: 'Read it from currentTarget before the setter: it is null by the time the updater runs.',
+  },
+]
+
+// A page may be at work that ends with it, so whatever turns the page asks there first (`leave` in the renderer's pages.ts).
+const turnsPage = ['Property', 'SpreadElement Property'].map((property) => ({
+  selector: `CallExpression[callee.property.name='set'] > ObjectExpression > ${property}[key.name=/^(workspace|home|opened)$/]`,
+  message: 'Open a page, episode or cut with goTo (pages.ts), which asks before work on the page shown is lost.',
+}))
+
 export default tseslint.config(
   { ignores: ['**/node_modules/**', '**/dist/**', '**/out/**', '**/coverage/**'] },
   js.configs.recommended,
@@ -173,21 +193,14 @@ export default tseslint.config(
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
-      // The browser's own tooltip is not the page's tip (popover.tsx `Tips`): it shows late, unstyled and never on keyboard
-      // focus. Components such as `Chip` take a `title` prop and turn it into a `data-tip`.
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "JSXOpeningElement[name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
-          message: 'Use data-tip, or Unavailable for a control that cannot be used, instead of a native title tooltip.',
-        },
-        // React runs an updater as late as the next render, when the event is over and its currentTarget null.
-        {
-          selector: "CallExpression[callee.name=/^set[A-Z]/] > :function MemberExpression[property.name='currentTarget']",
-          message: 'Read it from currentTarget before the setter: it is null by the time the updater runs.',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...rendererSyntax],
     },
+  },
+  {
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
+    // The gate itself, what a session opens on, and the film's writer, whose callers have asked.
+    ignores: ['**/*.test.{ts,tsx}', '**/renderer/pages.ts', '**/renderer/store.ts', '**/renderer/film/project.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...rendererSyntax, ...turnsPage] },
   },
   {
     files: ['**/*.test.{ts,tsx}'],

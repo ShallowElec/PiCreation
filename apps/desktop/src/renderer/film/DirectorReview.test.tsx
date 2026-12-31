@@ -129,7 +129,7 @@ async function open(notes: ReviewNote[] = [], own = true) {
   const inspect = vi.spyOn(api, 'agentEditReview').mockResolvedValue(pending)
   const cancel = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
   const page = mount(<FilmWorkspace store={store} />)
-  await page.click('导演审片')
+  await page.click('批注')
   const frame = () => page.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']
   return { store, page, frame, send, write, prompt, target, preview, inspect, cancel, saves }
 }
@@ -139,25 +139,40 @@ it('keeps a boxed draft at its original programme frame across scrubbing and pan
   await page.click('灯塔，24 帧')
   await page.click('框选画面')
   await page.key('Enter')
-  expect(page.focused()).toBe('审片批注')
+  expect(page.focused()).toBe('批注内容')
   expect(store.state.openAgent).toBeFalsy()
-  await page.type('审片批注', '  这里太亮 ')
+  await page.type('批注内容', '  这里太亮 ')
   await page.click('上一个切点')
-  await page.click('关闭审片')
-  await page.click('导演审片')
-  expect(page.valueOf('审片批注')).toBe('  这里太亮 ')
+  await page.click('关闭批注')
+  await page.click('批注')
+  expect(page.valueOf('批注内容')).toBe('  这里太亮 ')
   expect(frame()).toBe(0)
   write.mockResolvedValue({ notes: [right], records: [] })
-  await page.click('记下批注')
+  await page.click('添加批注')
   expect(write).toHaveBeenCalledExactlyOnceWith({ ...target, rev: 0, action: 'add', frame: 24, box: right.box, text: right.text })
-  expect(page.valueOf('审片批注')).toBe('')
+  expect(page.valueOf('批注内容')).toBe('')
   await page.click('定位批注 00:00:01:00 这里太亮')
   expect(frame()).toBe(24)
   expect(page.styleOf('film-box-area')).toMatchObject({ left: '25%', top: '25%', width: '50%', height: '50%' })
-  await page.click('关闭审片')
+  await page.click('关闭批注')
   expect(page.said()).not.toContain('清除画面选框')
   expect(saves).not.toHaveBeenCalled()
   expect(prompt).not.toHaveBeenCalled()
+})
+
+it('offers a box for a note to 小派 only', async () => {
+  const { page } = await open()
+  await page.click('框选画面')
+  await page.click('给所有人')
+  expect(page.said()).not.toContain('框选画面')
+  expect(page.said()).not.toContain('框选画面区域')
+  await page.type('批注内容', '太亮')
+  await page.click('关闭批注')
+  await page.click('框选画面')
+  await page.click('批注')
+  expect(page.valueOf('批注内容')).toBe('太亮')
+  expect(page.said()).not.toContain('框选画面')
+  expect(page.said()).not.toContain('框选画面区域')
 })
 
 it('shows readable timecodes and rounded box edges until the director asks for the exact outgoing words', async () => {
@@ -176,6 +191,14 @@ it('shows readable timecodes and rounded box edges until the director asks for t
   expect(page.text()).not.toContain('documentId')
   await page.click('发送给小派')
   expect(original).toContain(send.mock.lastCall![0].text)
+})
+
+it('shows what is to be sent to 小派 also while writing for everyone', async () => {
+  const { page } = await open([left])
+  await page.click('给所有人')
+  await page.click('全选待发送')
+  await page.click('预览发送')
+  expect(page.said()).toContain('发送给小派')
 })
 
 it('sends only consented notes as text with their own frames and marks them only after a successful new turn', async () => {
@@ -233,7 +256,7 @@ it.each(['provider', 'principal', 'cut', 'revision', 'closed'])(
     register({ left: () => '正在保存', save: () => saved.promise })
     await page.click('发送给小派')
     expect(store.state.agentSending).not.toBeNull()
-    if (change === 'closed') await page.click('关闭审片')
+    if (change === 'closed') await page.click('关闭批注')
     if (change === 'cut') await page.fire('change', '剪辑版本', {}, { value: 'alt' })
     await page.settle(() => {
       const { principal, preferences } = store.state
@@ -266,14 +289,14 @@ it('never puts an in-flight submission or returned private notes in the next acc
 
 it('requires a new anchor for an unsent draft after the cut changes', async () => {
   const { page, store, write, target } = await open()
-  await page.type('审片批注', left.text)
+  await page.type('批注内容', left.text)
   await page.settle(() => store.set({ rev: 1 }))
-  await page.click('记下批注')
+  await page.click('添加批注')
   expect(write).not.toHaveBeenCalled()
-  expect(page.valueOf('审片批注')).toBe(left.text)
+  expect(page.valueOf('批注内容')).toBe(left.text)
   await page.click('下一个切点')
   await page.click('改到当前帧')
-  await page.click('记下批注')
+  await page.click('添加批注')
   expect(write).toHaveBeenCalledExactlyOnceWith({ ...target, rev: 1, action: 'add', frame: 24, text: left.text })
 })
 
@@ -305,8 +328,8 @@ it('plays only the adopted subset on demand, then opens a new note on the curren
   expect(frame()).toBe(0)
   await page.click('再改一次')
   expect(frame()).toBe(24)
-  expect(page.valueOf('审片批注')).toContain('灯塔')
-  expect(page.valueOf('审片批注')).not.toContain(record.decision)
+  expect(page.valueOf('批注内容')).toContain('灯塔')
+  expect(page.valueOf('批注内容')).not.toContain(record.decision)
   expect(write).not.toHaveBeenCalled()
   expect(saves).not.toHaveBeenCalled()
 })

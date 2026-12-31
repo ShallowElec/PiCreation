@@ -127,7 +127,7 @@ it('reuses the selected historical result’s original inputs, not its composite
   const composite = image('d')
   const results = [original, current].map((recipe) => ({ ...composite, made: { recipe, inputs: [] } }))
   const { page, added } = await toolbox({ ...imported, recipe: current, results, current: 1 }, 0)
-  await page.click('复用结果配方')
+  await page.click('复用结果参数')
   expect(page.valueOf('全局提示词')).toBe('傍晚')
   await page.click('另存为新卡')
   expect(added()?.recipe?.creation?.studio?.media).toEqual([first])
@@ -362,8 +362,8 @@ it('rejects a model replaced while the picker was reading its video metadata', a
 it('does not overwrite a recipe before edits, after undo, or after another editor changes it', async () => {
   const recipe = studioRecipe(base, 'split', studioDefault('layered', first), '傍晚', backend)
   const { page, store, saves } = await toolbox({ ...imported, recipe, results: [] })
-  await page.click('编辑当前配方')
-  const disabled = () => 'disabled' in page.tagged('button')[page.said().indexOf('更新配方')]!
+  await page.click('编辑当前参数')
+  const disabled = () => 'disabled' in page.tagged('button')[page.said().indexOf('更新参数')]!
   expect(disabled()).toBe(true)
   await page.type('全局提示词', '光线柔和')
   expect(disabled()).toBe(false)
@@ -381,7 +381,7 @@ it('does not overwrite a recipe before edits, after undo, or after another edito
     }),
   )
   expect(disabled()).toBe(true)
-  await page.click('更新配方')
+  await page.click('更新参数')
   expect(saves).not.toHaveBeenCalled()
 })
 

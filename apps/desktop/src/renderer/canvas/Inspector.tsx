@@ -641,7 +641,7 @@ export function RecipeSections({
   if (studio) {
     const size = studioNativeSize(studio)
     return (
-      <Section store={store} name="创作配方" locked={locked}>
+      <Section store={store} name="创作参数" locked={locked}>
         <strong>{studioSummary(studio)}</strong>
         {!card && field('模型', modelTitle(backend, library, recipe))}
         {recipe.output === 'audio'

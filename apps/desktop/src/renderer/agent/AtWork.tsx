@@ -666,9 +666,8 @@ function AgentList({
                     onClick={() => {
                       // Closed first: the press that closes it later would let go again.
                       close()
-                      goTo(store, {})
-                      // A page that keeps the window, such as a token shown once, has refused.
-                      if (store.state.place.place === 'canvas') store.set({ following: agent.id })
+                      // A page that keeps the window, such as a token shown once, refuses.
+                      goTo(store, {}, { around: (move) => void (move() && store.set({ following: agent.id })) })
                     }}
                   >
                     <icon.Eye />

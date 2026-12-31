@@ -13,6 +13,9 @@
   outline: none;
 }
 
+.side-panel[hidden] {
+  display: none;
+}
 .side-panel > header {
   flex: none;
   display: flex;

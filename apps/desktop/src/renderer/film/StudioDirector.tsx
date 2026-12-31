@@ -34,15 +34,13 @@ function useReading(view: StudioTab, range: FilmRange, label: string, refs?: str
   const [reading, set] = useState<{
     target: ReturnType<typeof creationTarget>
     range: FilmRange
-    refs?: string[]
+    refs: string[]
     evidence: DirectionEvidence
   }>()
-  const stale = useStore(
-    view.store,
-    () => !!reading && (!!productionBlock(reading.target, view) || !equal(reading.range, range) || !equal(reading.refs, refs)),
-  )
+  const stale = useStore(view.store, () => !!reading && !!productionBlock(reading.target, view))
   if (stale) set(undefined)
-  const evidence = stale ? undefined : reading?.evidence
+  // Paid for: kept while other frames or files are chosen, for when these are again.
+  const evidence = !stale && reading && equal(reading.range, range) && equal(reading.refs, refs ?? []) ? reading.evidence : undefined
   const consent = evidence?.length ? (
     <div className="studio-row">
       <span>将参考 {evidence.length} 条画面观测，不再联网。</span>
@@ -56,7 +54,7 @@ function useReading(view: StudioTab, range: FilmRange, label: string, refs?: str
       range={range}
       refs={refs}
       label={label}
-      onEvidence={(evidence) => set({ target: creationTarget(view), range, refs, evidence })}
+      onEvidence={(evidence, range, refs) => set({ target: creationTarget(view), range, refs, evidence })}
     />
   )
   return { consent, facts: evidence?.length ? { evidence } : {} }

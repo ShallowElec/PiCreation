@@ -39,7 +39,7 @@ import { runtimeAt } from '../chrome/settings/Components'
 import { folderFor, remember, SavedHere, Written } from '../chrome/ExportCard'
 import { ArrowBack, ArrowForward } from '../icons'
 import { stayed, useEscapeBack } from '../modal'
-import { CANVAS, jump, placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { saveHere, serverSaves, serverShell, shell } from '../shell'
 import { holds, useStore, type State, type Store } from '../store'
@@ -78,7 +78,7 @@ const captionsChosen = new WeakMap<Store, Readonly<Record<string, CaptionExport>
 const underWay: Record<FilmJob['kind'], string> = {
   export: '正在导出',
   transcribe: '正在转写',
-  finish: '正在精修',
+  finish: '正在处理剪辑',
   compose: '正在分析剪辑',
   cache: '正在生成预览缓存',
   handoff: '正在打包交接文件',
@@ -743,8 +743,8 @@ function Inspection({
   const openSource = () => {
     if (!source || stayed()) return
     const { episodeId } = source
-    if (showCutStep(store, { episodeId, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev }))
-      store.set({ home: false, place: CANVAS, exportDialog: { record, reviewPoints } })
+    const target = { episodeId, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev }
+    showCutStep(store, target, () => store.set({ exportDialog: { record, reviewPoints } }))
   }
   const here = editable && source?.active && editing
   if (scope && !here) request(undefined)

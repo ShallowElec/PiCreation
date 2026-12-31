@@ -397,6 +397,12 @@ export class CommandBus {
     return next && lastOf(next.entry)
   }
 
+  /** The nodes that the step `undoLabelOf(target)` or `redoLabelOf(target)` names wrote, for a page that shows only some of them. */
+  nodesOf(way: 'undo' | 'redo', target: UndoTarget | undefined): string[] {
+    const changes = this.#step(way, target)?.changes ?? []
+    return [...new Set(changes.flatMap(({ table, id }) => (table === 'nodes' ? [id] : [])))]
+  }
+
   /**
    * The revision at which `table`'s record `id` was last written, by anyone, undo and redo too; 0 when it has not been
    * since the document was loaded. A sender checks with it a record it relies on but does not change.

@@ -50,28 +50,28 @@ import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { chordText } from '../keymap'
 import { held } from '../modal'
-import { goTo } from '../pages'
+import { goTo, leave, useAskToLeave, type Leaving } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
 import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
-import { Chip } from '../ui/labels'
+import { Chip, StatusDot } from '../ui/labels'
 import { Ring } from '../ui/meters'
+import { AiTools } from './AiTools'
+import { Comments } from './Comments'
+import { PAID_STOP, type ToolWork } from './ToolForms'
+import { chooseTool, runs, type AiTool, type Runner } from './toolParts'
 import { AgentChanges } from './AgentChanges'
 import { timecode } from './assemble'
 import { CompareMonitor } from './CompareMonitor'
-import { Creation } from './Creation'
-import { DirectorReview } from './DirectorReview'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
-import { Finishing } from './Finishing'
 import { AllCaptions, Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { PreviewCache } from './PreviewCache'
 import { alsoDeleted } from './names'
-import { Production, type StudioSection } from './Production'
 import { useFilm, type FilmEditor } from './project'
 import { nextLane, placeSource, type Destination, type Marks } from './source'
 import { SourceMonitor } from './SourceMonitor'
@@ -82,7 +82,7 @@ import { usePlayhead } from './usePlayhead'
 import { Versions, type Comparison } from './Versions'
 import './workspace.css'
 
-type Panel = 'inspector' | 'versions' | 'settings' | 'creation' | 'finishing' | 'production' | 'review'
+type Panel = 'inspector' | 'versions' | 'settings' | 'tools' | 'comments'
 const audioUrl = (s: FilmSource) => assetUrl(s.asset)
 const pictureChannels = ['x', 'y', 'scale', 'rotation', 'opacity'] as const
 const message = (e: unknown) => act.tell(act.wordsOf(e, '无法编辑片段，请重试'))
@@ -174,7 +174,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
   const [asked, setAsked] = useState<Panel>('inspector')
-  const [studio, setStudio] = useState<StudioSection>('导演')
+  const tool = useStore(store, (s) => s.aiTools[0]!)
   const [handoff, setHandoff] = useState(false)
   const [analysis, setAnalysis] = useState<CreateOf<'trackMask' | 'matchCut'>>()
   const [comparison, setComparison] = useState<Comparison>()
@@ -279,13 +279,33 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const target = current && (current.kind !== 'clip' || chosenOverlay) ? current.item : range?.clip
   // With nothing selected it shows the settings of the cut itself.
   const panel = review ? 'changes' : side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
-  const reviewing = panel === 'review' && mayEdit
+  // What the tools are at goes on under another panel and with the side closed. Only 停止 ends it, or what is asked first.
+  const [tooled, keepTools] = useState(false)
+  if (panel === 'tools' && !tooled) keepTools(true)
+  const [works, setWorks] = useState<Partial<Record<Runner, ToolWork | undefined>>>({})
+  const onWork = useCallback((runner: Runner, work: ToolWork | undefined) => setWorks((all) => ({ ...all, [runner]: work })), [])
+  const doing = Object.values(works).filter((work) => work !== undefined)
+  const working = doing.find(({ left }) => !left)
+  const waiting = doing.find(({ left }) => left)
+  /** The move that would lose what the tools are at, while the person is asked about it. */
+  const [leaving, setLeaving] = useState<{ what: Leaving; go(): void }>()
+  const ending = doing.filter(({ left }) => !left || left === '待确认')
+  useAskToLeave({ loses: () => ending.length > 0, ask: (go, what) => setLeaving({ what, go }) })
+  // It ended while the question was open, or was stopped at the tool: what the person asked for goes on by itself.
+  const free = leaving && !ending.length ? leaving : undefined
+  useLayoutEffect(() => {
+    if (!free) return
+    setLeaving(undefined)
+    free.go()
+  }, [free])
+  const reviewing = panel === 'comments' && mayEdit
+  /** A comment for everyone has no box. */
+  const [toAll, setToAll] = useState(false)
   const reviewer = useMemo(
     () => (reviewing ? JSON.stringify([principal.account, principal.id, store.state.documentId, episode.id, cut.id]) : undefined),
     [reviewing, principal.account, principal.id, store, episode.id, cut.id],
   )
-  if (asked === 'review' && !mayEdit) setAsked('inspector')
-  if (finding && (panel !== 'finishing' || finding.cutId !== cut.id)) setFinding(undefined)
+  if (finding && (panel !== 'tools' || tool !== '质检' || finding.cutId !== cut.id)) setFinding(undefined)
   const right = useMemo(() => {
     if (panel !== 'versions' || comparison?.left !== cut.id || comparison.right === cut.id) return
     const other = episode.cuts.find((version) => version.id === comparison.right)
@@ -311,7 +331,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const box = region?.box
   const inspectSelection = () => {
     if (panel === 'changes') store.set({ agentVisit: null })
-    if (!reviewing && panel !== 'finishing' && panel !== 'creation' && panel !== 'production') setAsked('inspector')
+    if (panel !== 'comments' && panel !== 'tools') setAsked('inspector')
   }
   const select = (id: string | undefined, shot?: string) => {
     setMulti(undefined)
@@ -393,7 +413,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       return
     }
     // A studio tool may be following a different lane, such as a sound attached to a moving subject.
-    if (panel === 'production') return
+    if (panel === 'tools' && runs('studio', tool)) return
     // Scrubbing doesn't change the timeline selection. Keep a selected visible layer or group, not a shot on another frame.
     if (!selectedIds.includes(boxTarget.id) && !played.overlays?.some((clip) => onFrame(clip) && selectedIds.includes(clip.id)))
       select(boxTarget.id)
@@ -408,6 +428,21 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       setFrame(Math.min(filmLength(playedCut(to)), Math.round((frame * to.fps) / cut.fps)))
     }
   }
+  /** Opens a version of the episode, or adds one and opens that, in the episode as it is once nothing would be lost by it. */
+  const openVersion = (next: string | StoredCut, opened?: (done: Promise<boolean>) => void) =>
+    leave(
+      store,
+      () => {
+        const done = editor.changeEpisode((_, open) => {
+          const version = typeof next === 'string' ? open.cuts.find((c) => c.id === next) : next
+          if (!version) return { episode: open }
+          changeClock(version)
+          return { episode: { ...open, cuts: typeof next === 'string' ? open.cuts : [...open.cuts, next], activeCut: version.id } }
+        })
+        opened?.(done)
+      },
+      '切换版本',
+    )
   const changeEpisode = (next: Episode) => {
     changeClock(activeCut(next))
     return editor.change(replaceEpisode(film, next))
@@ -538,26 +573,36 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     show('inspector')
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seek only once per edit, as soon as the item exists in the open cut
   }, [edited, available, store])
+  const openTool = (tool: AiTool) => {
+    chooseTool(store, tool)
+    show('tools')
+  }
   const analyze = (operation: CreateOf<'trackMask' | 'matchCut'>) => {
     pause()
+    // It is of the same runner as these, which shows one at a time.
+    const { create } = works
+    if (create && (!create.left || create.left === '待确认')) {
+      toast(create.left ? `「${create.tool}」待确认，请先应用或返回` : `请先等「${create.tool}」完成`)
+      return openTool(create.tool)
+    }
     setAnalysis(operation)
-    show('creation')
+    openTool('节奏')
   }
   const openReview = (review: Review, target: Cut) => {
     const at = reviewFrame(review, target, episode)
-    if (target.id === cut.id) seek(at)
-    else {
-      void changeEpisode({ ...episode, activeCut: target.id })
-      setFrame(Math.min(at, filmLength(playedCut(target))))
-    }
-    if (review.finding) {
+    const go = () => {
+      if (target.id === cut.id) seek(at)
+      else setFrame(Math.min(at, filmLength(playedCut(target))))
+      if (!review.finding) return
       const id = review.finding.item ?? review.clip?.id
       const item = id ? selectedTimelineItem(target, id) : undefined
       setMulti(undefined)
       chooseShot(store, item?.kind === 'clip' ? (item.raw.shotId ?? null) : null, item?.item.id)
       setFinding({ cutId: target.id, id: review.id })
-      show('finishing')
+      openTool('质检')
     }
+    if (target.id !== cut.id) openVersion(target.id, go)
+    else go()
   }
   const closeSide = useCallback(() => {
     if (store.state.agentVisit) store.set({ agentVisit: null })
@@ -591,8 +636,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const saveAs = () => {
     if (readOnly) return
     const copy = storedCut(copyCut(cut, randomId(), '剪辑 ' + (episode.cuts.length + 1)))
-    void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
-    show('versions')
+    openVersion(copy, () => show('versions'))
   }
   const assemble = (shots: { id: string }[]) => {
     try {
@@ -835,11 +879,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       if (compare) {
         pause()
         setComparison({ left: cut.id, right: id, mode: 'split' })
-      } else {
-        void changeEpisode({ ...episode, activeCut: id })
-        setFrame(0)
-      }
-      show('versions')
+        show('versions')
+      } else
+        openVersion(id, () => {
+          setFrame(0)
+          show('versions')
+        })
     },
   }
   const compareTake = (id: string) => {
@@ -871,7 +916,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       {/* Under the desk the panels go on with their work and keep what was typed in them. */}
       <main ref={page} className="film-workspace" aria-label="剪辑" inert={comparing} onDragEnd={() => setDropTarget(undefined)}>
         <div className="film-commandbar">
-          <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
+          <select aria-label="剪辑版本" value={cut.id} onChange={({ target: { value } }) => openVersion(value)}>
             {episode.cuts.map((c) => (
               <option value={c.id} key={c.id}>
                 {c.name}
@@ -966,23 +1011,20 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>
             {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
           </PanelButton>
-          <PanelButton className="film-tool" {...opens('creation')}>
-            创作
-          </PanelButton>
-          <PanelButton className="film-tool" {...opens('finishing')}>
-            精修
-          </PanelButton>
-          <PanelButton className="film-tool" {...opens('production')}>
-            制作
+          <PanelButton className="film-tool" {...opens('tools')}>
+            AI 工具
+            {working ? (
+              <StatusDot tone="info" label="处理中" />
+            ) : (
+              waiting?.left && panel !== 'tools' && <StatusDot tone={waiting.left === '未完成' ? 'warn' : 'ok'} label={waiting.left} />
+            )}
           </PanelButton>
           <PanelButton className="film-tool" {...opens('versions')}>
-            版本与审阅{openReviews.length > 0 && <b>{openReviews.length}</b>}
+            版本
           </PanelButton>
-          {mayEdit && (
-            <PanelButton className="film-tool" aria-label="导演审片" {...opens('review')}>
-              审片
-            </PanelButton>
-          )}
+          <PanelButton className="film-tool" aria-label="批注" {...opens('comments')}>
+            批注{openReviews.length > 0 && <b>{openReviews.length}</b>}
+          </PanelButton>
           {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
           <PanelButton
             className="icon-button"
@@ -998,6 +1040,28 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <ConfirmBar
             question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
             onClose={() => setAsking(undefined)}
+          />
+        )}
+        {leaving && (
+          <ConfirmBar
+            question={{
+              text: ending
+                .map(({ tool, left, stopped }) =>
+                  left
+                    ? `「${tool}」待确认，${leaving.what}会放弃。`
+                    : stopped
+                      ? `「${tool}」处理中，${leaving.what}会停止${stopped === PAID_STOP ? '，已发出的请求仍可能计费' : ''}。`
+                      : `「${tool}」处理中，${leaving.what}后看不到结果。`,
+                )
+                .join(''),
+              actionLabel: leaving.what,
+              danger: true,
+              run: () => {
+                for (const { left, stopped, stop } of doing) if (!left && stopped) stop()
+                leaving.go()
+              },
+            }}
+            onClose={() => setLeaving(undefined)}
           />
         )}
         <div className="film-upper">
@@ -1128,7 +1192,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               )}
               {head.transport}
               <div className="film-edit-tools">
-                {!readOnly && !right && (
+                {!readOnly && !right && !(reviewing && toAll) && (
                   <button
                     type="button"
                     className="film-tool film-box-toggle"
@@ -1139,11 +1203,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         ? '取消框选'
                         : !boxTarget
                           ? '请先定位到有画面的帧'
-                          : panel === 'production'
-                            ? '框选制作区域'
+                          : panel === 'tools' && runs('studio', tool)
+                            ? '框选处理区域'
                             : reviewing
                               ? '框选批注区域'
-                              : '框选画面，交给小派或精修'
+                              : '框选画面，交给小派或智能重构'
                     }
                     disabled={!boxTarget}
                     onClick={toggleBox}
@@ -1221,28 +1285,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               />
             </SidePart>
           )}
-          {panel === 'creation' && (
-            <SidePart id="panel creation" label="创作" at={cut.id} close={closeSide}>
-              <Creation
+          {tooled && (
+            <SidePart id="panel tools" label="AI 工具" at={cut.id} close={closeSide}>
+              <AiTools
+                shown={panel === 'tools'}
+                onWork={onWork}
                 {...editView}
                 {...previewTools}
                 {...(analysis && { analysis, onStarted: () => setAnalysis(undefined) })}
+                {...(finding && { finding })}
                 onImportCaptions={() => show('settings')}
-              />
-            </SidePart>
-          )}
-          {panel === 'finishing' && (
-            <SidePart id="panel finishing" label="精修" at={cut.id} close={closeSide}>
-              <Finishing {...editView} {...(finding && { finding })} />
-            </SidePart>
-          )}
-          {panel === 'production' && (
-            <SidePart id="panel production" label="制作" at={cut.id} close={closeSide}>
-              <Production
-                {...editView}
-                {...previewTools}
-                tab={studio}
-                onTab={setStudio}
                 onRange={setMarkers}
                 onZoom={(range) => setZoom({ ...range })}
                 {...(!readOnly && boxTarget && { onBox: toggleBox })}
@@ -1250,12 +1302,17 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               />
             </SidePart>
           )}
-          {reviewer && (
-            <SidePart id="panel review" label="审片" at={cut.id} close={closeSide}>
-              <DirectorReview
+          {panel === 'comments' && (
+            <SidePart id="panel comments" label="批注" at={cut.id} close={closeSide}>
+              <Comments
                 key={reviewer}
                 {...editView}
                 reviewer={reviewer}
+                seen={seen}
+                author={principal.name}
+                onChange={changeVersions}
+                onReview={openReview}
+                onAudience={setToAll}
                 length={length}
                 {...previewAudio}
                 onSeek={seekReview}
@@ -1265,17 +1322,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             </SidePart>
           )}
           {panel === 'versions' && (
-            <SidePart id="panel versions" label="版本与审阅" at={episode.id} close={closeSide}>
+            <SidePart id="panel versions" label="版本" at={episode.id} close={closeSide}>
               <Versions
                 store={store}
                 episode={episode}
                 seen={seen}
                 frame={frame}
-                author={principal.name}
                 readOnly={readOnly}
                 onChange={changeVersions}
+                onOpen={openVersion}
                 onSeek={seek}
-                onReview={openReview}
                 {...(comparison && { compare: comparison })}
                 onCompare={setComparison}
                 onClose={closeSide}
@@ -1501,10 +1557,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             {...(marked && { range: marked })}
             {...(zoom && { zoom })}
             onRange={setMarkers}
-            onChapters={() => {
-              setStudio('章节')
-              show('production')
-            }}
+            onChapters={() => openTool('章节')}
             onFinding={(id) => {
               const review = openReviews.find((r) => r.id === id)
               if (review) openReview(review, cut)
