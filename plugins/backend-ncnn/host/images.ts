@@ -42,7 +42,6 @@ const pictures: (ModelChoice & { id: Pack })[] = [
     id: 'z-image',
     name: 'Z-Image',
     takes: [...basic, 'steps', 'negative'],
-    samplingDefaults: { steps: 50 },
     note: '建议 50 步，局部重绘幅度固定为 100%',
   },
   {
