@@ -7,6 +7,7 @@ import { assistSchema, type Assistance } from '../filmCreation'
 import { deskActionSchema, type CutDesk, type CutPreview, type DeskResult } from '../cutDesk'
 import { directionRefs, maxDirectionCalls, type DirectionResult } from '../directionEvidence'
 import type { Finding } from '../finish'
+import type { WorkedOn } from '../takes'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { learningChangeSchema, type LearningState } from '../learning'
 import { PICTURE_ID } from '../mediaId'
@@ -112,7 +113,11 @@ export const agentCalls = {
     undo: 'none',
     note: '把选中的批注发送给确认的模型，可能计费；剪辑改动仍需确认',
   }),
-  agentContinuity: call({ scope: 'edit', spending: '发送' }, continuity).returns<{ findings: Finding[]; notices: string[] }>({
+  agentContinuity: call({ scope: 'edit', spending: '发送' }, continuity).returns<{
+    findings: Finding[]
+    notices: string[]
+    workedOn?: WorkedOn
+  }>({
     title: '检查画面连续性',
     at: 'film',
     risks: ['money', 'send'],

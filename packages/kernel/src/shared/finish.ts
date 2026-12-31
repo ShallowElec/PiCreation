@@ -1,6 +1,7 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { keyframesSchema } from './motion'
+import type { WorkedOn } from './takes'
 import type { Cut, FilmClip } from './timeline'
 
 const id = z.string().min(1).max(256)
@@ -105,6 +106,7 @@ export interface FinishResult {
   findings: Finding[]
   notices: string[]
   repaired: string[]
+  workedOn?: WorkedOn
 }
 
 /** A ripple before a protected picture can move it without ever writing that picture. Compare actual starts as well. */

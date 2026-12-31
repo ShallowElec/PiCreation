@@ -151,6 +151,26 @@ it.each([
   expect(now.clips[1]!.source?.asset).toBe('shotId' in of ? elsewhere : original.clips[1]!.source!.asset)
 })
 
+it('keeps where a clip was trimmed to in a picture that came before the kernel read the project', async () => {
+  const pier = { asset: `${'c'.repeat(64)}.mp4`, duration: 5 }
+  const trims = { [pier.asset]: 12 }
+  const { page, compose, others, store } = open('节奏', {
+    ...following,
+    clips: following.clips.map((clip, i) => (i ? { ...clip, trims } : clip)),
+  })
+  const stored = () => readFilm(store.state.doc.nodes).film.episodes[0]!
+  compose.mockImplementation(async () => {
+    others('picture.finish', { ...pier, shotId: 'pier' })
+    const cut = structuredClone(followCut(store.state.doc, stored(), activeCut(stored()), backend))
+    const louder = cut.clips.map((clip) => ({ ...clip, volume: 0.5 }))
+    return { ...change, cut: { ...cut, clips: louder }, workedOn: { rev: store.state.rev, cut } }
+  })
+  await page.click('预览节奏优化')
+  await page.settle()
+  await page.click('应用到当前剪辑')
+  expect(activeCut(stored()).clips[1]).toMatchObject({ volume: 0.5, trims })
+})
+
 it('says why a previewed trim does not hold for a video that lasts another time', async () => {
   const { page, compose, others, saves } = open('文本', following)
   others('picture.finish', { asset: `${'c'.repeat(64)}.mp4`, shotId: 'pier', duration: 5 })

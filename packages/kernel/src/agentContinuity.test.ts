@@ -102,6 +102,7 @@ it('sends only the selected programme panels and maps each coded comparison to t
   expect(result.findings).toEqual(
     codes.map((code) => ({ code, frame: 20, item: 'private-2', reference: 'private-1', text: wardrobe.text })),
   )
+  expect(result.workedOn).toMatchObject({ rev: request.rev, cut: { clips: cut.clips.map(({ id, source }) => ({ id, source })) } })
   const { pixel, messages, width } = await sheet()
   expect(pixel(40, 30, 0)).toBeGreaterThan(240)
   expect(pixel(width - 40, 30, 2)).toBeGreaterThan(240)

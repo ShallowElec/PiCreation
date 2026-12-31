@@ -24,7 +24,7 @@ import { remember } from '../chrome/ExportCard'
 import { holds, type State } from '../store'
 import { modelBlock, type creationTarget } from './creationJob'
 import type { Scoped } from './JobScope'
-import { cutNow, finishJob, finishModel, lostResult, type FinishView } from './finishJob'
+import { cutNow, cutWorkedOn, finishJob, finishModel, lostResult, type FinishView } from './finishJob'
 
 export interface StudioTab extends FinishView {
   media: MediaEntry[]
@@ -82,6 +82,7 @@ export interface ProductionJob {
 }
 
 const stale = '剪辑或项目已变更，请返回后重新确认'
+const lostPaid = `剪辑或项目已变更，${goOn(true, '')}`
 
 export function productionAccess(state: State, readOnly: boolean) {
   if (!state.online) return '未连接，请恢复连接后重试'
@@ -117,7 +118,7 @@ export function productionBlock(target: Target, now: FinishView) {
 
 export function stepBlock(step: ProductionStep, now: FinishView) {
   const block = productionBlock(step.target, now)
-  if (block === stale && step.type === 'preview' && step.result.basedOn !== undefined) return `剪辑或项目已变更，${goOn(true, '')}`
+  if (block === stale && step.type === 'preview' && step.result.basedOn !== undefined) return lostPaid
   if (block) return block
   if (step.type === 'preview') return previewNow(step, now).refused ?? ''
   const { state } = now.store
@@ -202,14 +203,15 @@ export async function productionJob(
   const { target } = request
   const { view, documentId } = target
   const { store, editor, episode, cut } = view
-  let answered = false
+  /** What is said once the cut is no more the one it was started with. */
+  let gone = stale
   const check = () => {
     signal.throwIfAborted()
     const now = current()
     if (!now) throw new Error(stale)
     const block = productionBlock(target, now)
-    if (block) throw new Error(answered && block === stale ? lostResult : block)
-    if (!editor.isCurrent(editor.film) || !cutNow(view, now)) throw new Error(answered ? lostResult : stale)
+    if (block) throw new Error(block === stale ? gone : block)
+    if (!editor.isCurrent(editor.film) || !cutNow(view, now)) throw new Error(gone)
     return now
   }
   if (request.type === 'ask') {
@@ -283,20 +285,24 @@ export async function productionJob(
       signal.removeEventListener('abort', cancel)
     }
   }
-  answered = true
-  // What a repair generated is a card by now, which its answer may be ahead of.
-  if (result.basedOn !== undefined) await store.received(documentId, result.basedOn)
-  check()
+  gone = result.basedOn === undefined ? lostResult : lostPaid
+  // What a repair generated is a card by now, as is a picture that came before it was worked on. The answer may be ahead of both.
+  const { workedOn } = result
+  const rev = workedOn?.rev ?? result.basedOn
+  if (rev !== undefined) await store.received(documentId, rev)
+  const basis = cutWorkedOn(view, cutNow(view, check()) ?? cut, workedOn)
+  if (!basis) throw new Error(gone)
+  const made: Target = { ...target, view: { ...view, cut: basis } }
   if (request.type === 'produce' && request.folder && result.delivery?.path) remember(store, request.folder)
-  const next = previewFilm(target, result)
-  const preview: Preview = { type: 'preview', target, result, next }
+  const next = previewFilm(made, result)
+  const preview: Preview = { type: 'preview', target: made, result, next }
   if (request.type === 'produce' || request.type === 'repair') preview.of = request.operation
   else if (request.type === 'task' && request.range) preview.of = { range: request.range }
   if (next) {
     const reason = productionAtomic(result, 'operation' in request ? request.operation : undefined)
     if (reason) preview.atomic = reason
     if (result.cut) {
-      const groups = cutChanges(cut, result.cut)
+      const groups = cutChanges(basis, result.cut)
       if (groups.length) preview.review = { full: result.cut, groups, keep: new Set(groups.map(({ id }) => id)) }
     }
   }

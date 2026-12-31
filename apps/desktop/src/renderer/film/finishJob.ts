@@ -5,7 +5,7 @@ import { addFindings } from '@picreation/kernel/shared/filmReview'
 import { protectedChange, type Box, type FinishOp, type FinishResult } from '@picreation/kernel/shared/finish'
 import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import type { ReviewSubmission } from '@picreation/kernel/shared/reviewArchive'
-import { newTakes, onNewTakes, samePlot, updatedNote } from '@picreation/kernel/shared/takes'
+import { newTakes, onNewTakes, samePlot, updatedNote, type WorkedOn } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { allSaved } from '../actions'
 import { pageTurn } from '../agent/follow'
@@ -57,6 +57,17 @@ export function cutNow({ store, cut }: Pick<FinishView, 'store' | 'cut'>, { epis
   const { doc, backend } = store.state
   const now = followCut(doc, episode, activeCut(episode), backend)
   return newTakes(cut, now) && now
+}
+
+/**
+ * The cut of `view` as the kernel worked on it, of which its answer is: a picture may have come between the click and that.
+ * Null where that differs in more. An answer brings clips of its own; those the page has keep what is stored of them.
+ */
+export function cutWorkedOn(view: FinishView, now: Cut, on: WorkedOn | undefined): Cut | null {
+  if (!on) return view.cut
+  if (!newTakes(view.cut, on.cut)) return null
+  const known = [...view.cut.clips, ...now.clips]
+  return { ...on.cut, clips: on.cut.clips.map((clip) => known.find((had) => equal(had, clip)) ?? clip) }
 }
 
 /** Only a changed cut can advance findings, and only the local steps in the confirmed plan. */
@@ -179,6 +190,15 @@ export async function finishJob(
     await sendPlan(store, action.text, 'generate', check)
     return { notices: ['已交给小派制定生成计划；生成项仍待修复。'] }
   }
+  /** `check` once `on`, what the kernel worked on, is here. */
+  const answer = async (on: WorkedOn | undefined) => {
+    answered = true
+    if (on) await store.received(documentId, on.rev)
+    const { latest, now } = check()
+    const basis = cutWorkedOn(view, latest, on)
+    if (!basis) throw new Error(lostResult)
+    return { latest, now, basis }
+  }
   // What a finished picture may have changed in the episode since: only which card shows a shot.
   let base = check().now
   let next: Episode
@@ -205,20 +225,18 @@ export async function finishJob(
         action.type === 'vision'
           ? await api.agentContinuity({ ...target, id, provider: action.model.provider, model: action.model.model, range: action.range })
           : await api.finishFilm({ ...target, operation: action }, id)
-      answered = true
-      const { latest, now } = check()
-      const note = updatedNote(cut, latest, now, action)
+      const { latest, now, basis } = await answer(result.workedOn)
+      const note = updatedNote(basis, latest, now, action)
       base = now
-      next = addFindings(base, cut, result.findings, randomId, Date.now())
+      next = addFindings(base, basis, result.findings, randomId, Date.now())
       const count = next.reviews.length - base.reviews.length
       notices = [...(note && [`${note}，请核对`]), ...result.notices, count ? `新增 ${count} 个问题` : '没有新增问题']
     } else {
       const result = await api.finishFilm({ ...target, operation: action }, id)
-      answered = true
-      const { latest, now } = check()
-      const note = updatedNote(cut, latest, now, action)
+      const { latest, now, basis } = await answer(result.workedOn)
+      const note = updatedNote(basis, latest, now, action)
       base = now
-      next = applied(base, latest, action, { ...result, cut: onNewTakes(cut, latest, result.cut, now, action) })
+      next = applied(base, latest, action, { ...result, cut: onNewTakes(basis, latest, result.cut, now, action) })
       const changed = next.reviews.filter((item, i) => item !== now.reviews[i]).length
       notices = [
         ...(note && [`${note}，请核对`]),

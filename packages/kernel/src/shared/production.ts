@@ -23,6 +23,7 @@ import { separateSchema } from './separate'
 import { soundSyncSchema } from './soundSync'
 import type { StoryDraft } from './story'
 import { templatesSchema } from './templates'
+import type { WorkedOn } from './takes'
 import type { Cut, FilmSource } from './timeline'
 import type { HandoffResult } from './workprint'
 
@@ -118,6 +119,7 @@ export interface ProductionResult {
   derived?: Derived[]
   /** A generation can commit new canvas cards, but never an unreviewed change to the edit. */
   basedOn?: number
+  workedOn?: WorkedOn
 }
 
 /** Choosing only part of these proposals could desynchronise the mix, invalidate the verification or break a story constraint. */

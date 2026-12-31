@@ -17,6 +17,7 @@ import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
 import { defaultRecipe, IMAGE, NOTHING_OFFERED } from '../shared/image'
 import type { CallContext } from '../shared/rpc'
+import type { WorkedOn } from '../shared/takes'
 import { emptyCut, type Cut, type FilmClip, type FilmSource } from '../shared/timeline'
 
 vi.mock(import('../film/production'), { spy: true })
@@ -542,6 +543,45 @@ it.each([
   const result = await call('apply_cut_production', { preview })
   expect([result.isError, result.text.includes(refusal)]).toEqual([!!refusal, true])
   expect((await played())[0]!.source?.asset === file('2')).toBe(!!refusal)
+})
+
+it.each<
+  [string, (at: Pick<Parameters<Kernel['finishFilm']>[0], 'documentId' | 'rev' | 'episodeId' | 'cut'>) => Promise<{ workedOn?: WorkedOn }>]
+>([
+  [
+    '制作',
+    (at) => (puts(file('9')), kernel.produceFilm({ ...at, operation: { type: 'selectTakes', action: 'select', id: 'one' } }, 'job')),
+  ],
+  ['质检', (at) => kernel.finishFilm({ ...at, operation: { type: 'audit' } }, 'job')],
+  ['创作', (at) => kernel.composeFilm({ ...at, operation: { type: 'pacing', optimize: false } }, 'job')],
+])('says with the answer of %s which pictures it is of, where one came after the page last heard', async (_, ask) => {
+  await board()
+  await finished('one', file('1'))
+  const { documentId, rev, document } = await kernel.session()
+  const episode = readFilm(document.nodes).film.episodes[0]!
+  await finished('one', file('2'))
+  await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
+  const { workedOn } = await ask({ documentId, rev, episodeId: episode.id, cut: episode.cuts[0]! })
+  expect(workedOn!.rev).toBeGreaterThan(rev)
+  expect(workedOn!.cut.clips).toEqual(await played())
+})
+
+it('says with an answer that changes another version what that played, too', async () => {
+  await board()
+  await finished('one', file('1'))
+  const [first] = await played()
+  const other = { ...value(), id: 'other', clips: [{ ...first!, frames: 24 }] }
+  const { film } = readFilm((await kernel.session()).document.nodes)
+  const [episode] = film.episodes
+  const cuts = [...episode!.cuts, storedCut(other)]
+  const { nodes } = (await kernel.session()).document
+  await kernel.execute({ command: 'film.save', args: filmEdit(film, replaceEpisode(film, { ...episode!, cuts }), nodes, 1) })
+  const changed = { ...other, clips: other.clips.map((clip) => ({ ...clip, volume: 0 })) }
+  vi.mocked(produce).mockResolvedValueOnce({ points: [], notices: [], otherCuts: [{ episodeId: episode!.id, cut: changed }] })
+  const { documentId, rev } = await kernel.session()
+  const at = { documentId, rev, episodeId: episode!.id, cut: (await saved()).cuts[0]! }
+  const { workedOn } = await kernel.produceFilm({ ...at, operation: { type: 'selectTakes', action: 'select', id: first!.id } }, 'job')
+  expect(workedOn!.others).toMatchObject([{ episodeId: episode!.id, cut: { id: 'other', clips: other.clips } }])
 })
 
 it('asks before a candidate takes the place of a picture that came since, and again of one that comes meanwhile', async () => {

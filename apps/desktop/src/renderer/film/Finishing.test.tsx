@@ -182,6 +182,44 @@ it.each([
   expect(JSON.stringify(stored().reviews)).not.toContain(elsewhere)
 })
 
+it.each([
+  ['a local check', ['本地质检']],
+  ['a check by 小派', ['小派看画面', '确认发送画面']],
+])('says after %s of no picture to be new that came before the kernel read the project', async (_, steps) => {
+  const { page, finish, vision, others, store, stored } = open([], following)
+  const read = () => {
+    others('picture.finish', { asset: elsewhere, shotId: 'b' })
+    const cut = structuredClone(followCut(store.state.doc, stored(), stored().cuts[1]!, store.state.backend))
+    return { cut, notices: [], repaired: [], findings: [wardrobe], workedOn: { rev: store.state.rev, cut } }
+  }
+  finish.mockImplementation(async () => read())
+  vision.mockImplementation(async () => read())
+  for (const step of steps) await page.click(step)
+  await page.settle()
+  expect(page.text()).toContain('新增 1 个问题')
+  expect(page.text()).not.toContain('的画面已更新')
+  expect(stored().reviews).toMatchObject([{ finding: { itemFile: elsewhere } }])
+})
+
+it('keeps where a clip was trimmed to in a picture that came before the kernel read the project', async () => {
+  const boat = { asset: `${'c'.repeat(64)}.mp4`, duration: 5 }
+  const trims = { [boat.asset]: 12 }
+  const { page, finish, others, store, stored } = open([], {
+    ...following,
+    clips: following.clips.map((clip, i) => (i ? { ...clip, trims } : clip)),
+  })
+  finish.mockImplementation(async () => {
+    others('picture.finish', { ...boat, shotId: 'b' })
+    const cut = structuredClone(followCut(store.state.doc, stored(), stored().cuts[1]!, store.state.backend))
+    const graded = { ...cut, clips: cut.clips.map((clip) => ({ ...clip, volume: 0.5 })) }
+    return { cut: graded, notices: [], repaired: [], findings: [], workedOn: { rev: store.state.rev, cut } }
+  })
+  await page.click('全片调整')
+  await page.click('统一调色')
+  await page.settle()
+  expect(stored().cuts[1]!.clips[1]).toMatchObject({ volume: 0.5, trims })
+})
+
 it('shows every in-range step first, commits local work once and hands only the remaining IDs to a separately confirmed agent turn', async () => {
   const { page, finish, prompt, stored, store, saves } = open([
     caption,

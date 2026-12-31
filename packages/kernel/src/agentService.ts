@@ -938,11 +938,11 @@ export class AgentService {
   continuity(request: ContinuityRequest, caller: CallContext = {}) {
     return this.#once('画面检查', request, caller, async (session, signal, send) => {
       if (!this.#o.continuityInput) throw new KernelError('unavailable', '当前项目无法检查画面')
-      const { sheets, check, notices } = await this.#o.continuityInput(request, session, signal, caller)
+      const { sheets, check, cut, notices } = await this.#o.continuityInput(request, session, signal, caller)
       const findings: Finding[] = []
       for await (const { message, panels } of sheets) findings.push(...parseContinuity(await send(message, check), panels))
       check()
-      return { findings, notices }
+      return { findings, notices, workedOn: { rev: session.bus.rev, cut } }
     })
   }
 

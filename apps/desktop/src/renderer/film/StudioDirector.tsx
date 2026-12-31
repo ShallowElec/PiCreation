@@ -58,7 +58,7 @@ function useReading(view: StudioTab, range: FilmRange, label: string, refs?: str
       range={range}
       refs={refs}
       label={label}
-      onEvidence={(evidence, range, refs) => set({ target: creationTarget(view), range, refs, evidence })}
+      onEvidence={(evidence, range, refs, cut) => set({ target: creationTarget({ ...view, cut }), range, refs, evidence })}
     />
   )
   return { consent, facts: facts?.length ? { evidence: facts } : {} }
