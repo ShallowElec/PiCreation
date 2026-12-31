@@ -1,7 +1,17 @@
 import { equal } from '@picreation/core'
 import { chooseCut, cutChanges, restoreCut } from './shared/cutChanges'
 import { privateText } from './shared/creationMedia'
-import type { CutDesk, CutDeskHint, CutGroup, CutMark, CutPreview, CutVisit, DeskAction, DeskResult } from './shared/cutDesk'
+import {
+  replacedBy,
+  type CutDesk,
+  type CutDeskHint,
+  type CutGroup,
+  type CutMark,
+  type CutPreview,
+  type CutVisit,
+  type DeskAction,
+  type DeskResult,
+} from './shared/cutDesk'
 import { because } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { goOn, newTakes } from './shared/takes'
@@ -61,8 +71,8 @@ const pictureIn = (cut: Cut, id: string) => cut.clips.find((clip) => clip.id ===
 function told({ before, current, made = [], replaces }: CutDraft, groups: CutGroup[], pictures: DeskAction['pictures'] = {}) {
   const now = current()
   const unknown = new Set<string>()
-  for (const { item, track, kind } of groups.flatMap(({ marks }) => marks)) {
-    if (track !== 'picture' || kind !== 'replace' || made.includes(item)) continue
+  for (const item of replacedBy(groups)) {
+    if (made.includes(item)) continue
     const picture = pictureIn(now, item)
     if (picture !== pictureIn(before, item) && picture !== pictures[item]) unknown.add(item)
   }

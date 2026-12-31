@@ -1,5 +1,5 @@
 import { chooseCut } from '@picreation/kernel/shared/cutChanges'
-import type { CutDesk, CutGroup, CutMark, CutPreview, CutVisit } from '@picreation/kernel/shared/cutDesk'
+import { replacedBy, type CutDesk, type CutGroup, type CutMark, type CutPreview, type CutVisit } from '@picreation/kernel/shared/cutDesk'
 import { lockText } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { equal } from '@picreation/core'
@@ -189,9 +189,7 @@ export const AgentChanges = memo(function AgentChanges({
   const touched = groups.flatMap(({ marks }) => marks.map(({ item }) => item))
   const updated = waiting && then && updatedNote(then, waiting.cut, waiting.episode, { ids: touched })
   const again = waiting && takes && againNote(takes, visit.made ?? [], waiting.episode)
-  const placed = groups.flatMap(({ marks }) =>
-    marks.flatMap(({ item, track, kind }) => (track === 'picture' && kind === 'replace' ? item : [])),
-  )
+  const placed = replacedBy(groups)
   const replaces =
     waiting &&
     replacesText(
