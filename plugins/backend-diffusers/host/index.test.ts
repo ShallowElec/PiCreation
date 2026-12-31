@@ -136,7 +136,6 @@ async function backend(
       list: () => library,
       find: () => [],
       onChange: () => () => {},
-      familyName: () => undefined,
       register,
       classify: () => {},
       header: async () => null,

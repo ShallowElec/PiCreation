@@ -650,7 +650,7 @@ export function activate(context: PluginContext): void {
   const backend = new WebUiBackend(context.credentials, {
     log: (message, level) => context.log(message, level),
     library: () => context.models.list(),
-    familyName: (id) => context.models.familyName(id),
+    familyName: (id) => context.models.familyName?.(id),
   })
   context.backends.register(backend)
   context.credentials.onChange(() => backend.refresh())

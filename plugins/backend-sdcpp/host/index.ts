@@ -194,7 +194,7 @@ class SdcppBackend implements Backend {
         headers,
         devices && cardsOf(this.#engines.engine()?.variant, devices),
         devices,
-        (id) => this.#context.models.familyName(id) ?? id,
+        (id) => this.#context.models.familyName?.(id) ?? id,
       )
       this.#changed()
     })()

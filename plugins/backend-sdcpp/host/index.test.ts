@@ -178,7 +178,6 @@ async function open(library: ModelEntry[] = [], devices: GpuDevice[] = []): Prom
     models: {
       dir: root,
       list: () => library,
-      familyName: () => undefined,
       header: readHeader,
       onChange: () => () => {},
       offers: (list: Parameters<PluginContext['models']['offers']>[0]) => modelOffers(context, list),
