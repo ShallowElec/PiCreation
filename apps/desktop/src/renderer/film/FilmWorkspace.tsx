@@ -55,7 +55,7 @@ import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
 import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
-import { Chip } from '../ui/labels'
+import { Chip, StatusDot } from '../ui/labels'
 import { Ring } from '../ui/meters'
 import { AiTools } from './AiTools'
 import { Comments } from './Comments'
@@ -562,6 +562,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const analyze = (operation: CreateOf<'trackMask' | 'matchCut'>) => {
     pause()
+    // It is of the same runner as these, which shows one at a time.
+    const { create } = works
+    if (create && (!create.left || create.left === '待确认')) {
+      toast(create.left ? `「${create.tool}」待确认，请先应用或返回` : `请先等「${create.tool}」完成`)
+      return openTool(create.tool)
+    }
     setAnalysis(operation)
     openTool('节奏')
   }
@@ -1004,7 +1010,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           </PanelButton>
           <PanelButton className="film-tool" {...opens('tools')}>
             AI 工具
-            {working ? <b>处理中</b> : waiting && panel !== 'tools' && <b>{waiting.left}</b>}
+            {working ? (
+              <StatusDot tone="info" label="处理中" />
+            ) : (
+              waiting?.left && panel !== 'tools' && <StatusDot tone={waiting.left === '未完成' ? 'warn' : 'ok'} label={waiting.left} />
+            )}
           </PanelButton>
           <PanelButton className="film-tool" {...opens('versions')}>
             版本

@@ -278,23 +278,25 @@ it('goes on with a tool’s work and keeps its words while another is used, and 
   expect(saves).not.toHaveBeenCalled()
 })
 
-const button = (page: Awaited<ReturnType<typeof open>>['page']) => page.said().find((name) => name.startsWith('AI 工具'))
+/** What the dot on the button of 「AI 工具」 is read out as. */
+const dot = (page: Awaited<ReturnType<typeof open>>['page']) =>
+  page.tagged('span').find((s) => s.class?.startsWith('ui-dot') && s.role === 'img')?.['aria-label']
 
 it.each(['版本', '关闭AI 工具'])(
-  'goes on with a tool’s work after %s, and its button says so and then that its preview waits',
+  'goes on with a tool’s work after %s, and the dot on its button says so and then that its preview waits',
   async (press) => {
     const { page, produce, cancel } = await open()
     const pending = Promise.withResolvers<ProductionResult>()
     produce.mockReturnValueOnce(pending.promise)
     await page.click('预览导演剪辑')
     await page.click(press)
-    expect(button(page)).toBe('AI 工具处理中')
+    expect(dot(page)).toBe('处理中')
     await page.settle(() => pending.resolve(changed))
     expect(cancel).not.toHaveBeenCalled()
-    expect(button(page)).toBe('AI 工具待确认')
-    await page.click('AI 工具待确认')
+    expect(dot(page)).toBe('待确认')
+    await page.click('AI 工具')
     expect(page.said()).toContain('应用到当前剪辑')
-    expect(button(page)).toBe('AI 工具')
+    expect(dot(page)).toBeUndefined()
   },
 )
 
@@ -385,7 +387,7 @@ it('goes on importing behind another tool with the panel closed, and ends it onl
   await page.settle(goOn)
   await page.settle()
   expect(materials()).toBe(2)
-  expect(button(page)).toBe('AI 工具已完成')
+  expect(dot(page)).toBe('已完成')
 })
 
 it('reads the batch again when an answer to its plan came while another tool was in hand', async () => {

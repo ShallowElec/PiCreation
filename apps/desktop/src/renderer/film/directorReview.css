@@ -49,11 +49,17 @@
   padding-bottom: 12px;
   mask: none;
 }
-.film-director-review:has(.review-send) {
-  grid-template-rows: auto minmax(0, 1fr);
+.film-director-review:has(> .review-send) {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
 }
+/* What is written next waits until these are sent or taken back. */
+.film-director-review:has(> .review-send) > :not(.studio-tabs, .review-send) {
+  display: none;
+}
 .review-send {
+  flex: 1;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
 }

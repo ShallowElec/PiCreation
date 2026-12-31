@@ -703,6 +703,31 @@ it('keeps the creation panel while choosing a clip and opens an explicit transcr
   expect(store.state.focusClip).toBe('cue')
 })
 
+it('keeps a preview nobody confirmed, or a job, from 匹配切换 of 检视器, and says what waits', async () => {
+  const { shown } = editing(film())
+  const compose = vi.spyOn(api, 'composeFilm')
+  const trailer = { ...emptyCut('preview', '潮汐预告'), clips: [{ ...makePicture(24, picture), frames: 24 }] }
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.composeFilm>>>()
+  compose.mockReturnValueOnce(pending.promise)
+  const match = async () => {
+    await shown.click('检视器')
+    await shown.fire('change', '转场', {}, { value: 'match' })
+  }
+  await shown.click('渡轮，48 帧')
+  await shown.click('AI 工具')
+  await shown.click('预告片')
+  await shown.click('预览预告片')
+  await match()
+  expect(toast).toHaveBeenLastCalledWith('请先等「预告片」完成')
+  await shown.settle(() => pending.resolve({ cut: trailer, notices: [], points: [] }))
+  await match()
+  expect(toast).toHaveBeenLastCalledWith('「预告片」待确认，请先应用或返回')
+  expect(shown.said()).toContain('新建预告片')
+  await shown.click('返回')
+  expect(shown.said()).toContain('预览预告片')
+  expect(compose).toHaveBeenCalledOnce()
+})
+
 it('auditions the proposed cut separately, seeks its evidence in the original and commits the preview once', async () => {
   const { shown, cut, playhead } = editing(film())
   const first = cut()
