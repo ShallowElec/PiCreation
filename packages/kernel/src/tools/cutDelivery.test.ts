@@ -1870,3 +1870,16 @@ it('keeps the terminal status of an export when a listener immediately starts an
   await expect(jobs.finished('first')).resolves.toMatchObject({ id: 'first', state: 'done' })
   await expect(jobs.finished('second')).resolves.toMatchObject({ id: 'second', state: 'failed' })
 })
+it('says a film job is all done only once it has ended, though its work reports all of it before the file is stored', async () => {
+  const jobs = new FilmJobs()
+  const stored = Promise.withResolvers<void>()
+  const about = { id: 'film', cut: '片名', kind: 'export' as const, by: { id: 'owner', name: 'Owner' } }
+  const { done } = jobs.start(about, async ({ progress }) => {
+    progress(1)
+    await stored.promise
+  })
+  expect(jobs.job).toMatchObject({ state: 'running', progress: 99 })
+  stored.resolve()
+  await done
+  expect(jobs.job).toMatchObject({ state: 'done', progress: 100 })
+})
