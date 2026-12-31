@@ -35,8 +35,8 @@ export interface VideoRow {
    * recipe's wins.
    */
   shift: 'none' | 'own' | { sd: number; hd: number }
-  /** The guidance this very folder states, where its pipeline reads it from there: 1 in one distilled to run without. */
-  cfg?: number
+  /** What this very folder starts from, as its configs tell it apart from the others of its family. */
+  samplingDefaults?: { steps?: number; cfg?: number }
   /** What its note says of video memory, when loading in groups of layers does not make it fit a small card. */
   needs?: string
 }
@@ -122,9 +122,11 @@ const HUNYUAN: Omit<VideoRow, 'cls' | 'capabilities'> = {
  * hunyuan_video15: HunyuanVideo-1.5 draws up to 121 frames, 4k+1, at 24 fps, on a grid of 16 (16x VAE, patch 1);
  * text-to-video and image-to-video are separate folders. Each checkpoint was trained at one resolution, which only its
  * transformer's `target_size` tells: 640 in the 480p folders (hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v),
- * 960 in the 720p ones. A folder without it is offered both. Its transformer attends with a mask over all its tokens,
- * whose memory grows with the square of size × length and stays on the GPU however the weights are placed: 848×480 at
- * 121 frames needs about 23 GB in groups of layers (python/placement.py).
+ * 960 in the 720p ones. Its guider states its guidance, 1 in a distilled folder; one distilled for few steps
+ * (`use_meanflow`) is made for 12, which no config states. A folder without `target_size` is offered both.
+ * Its transformer attends with a mask over all its tokens, whose memory grows with the square of size × length and stays
+ * on the GPU however the weights are placed: 848×480 at 121 frames needs about 23 GB in groups of layers
+ * (python/placement.py).
  */
 function hunyuan15(cls: string, c: FolderConfig): VideoRow {
   const target = c.transformer?.['target_size']
@@ -141,7 +143,7 @@ function hunyuan15(cls: string, c: FolderConfig): VideoRow {
     frames: { mult: 4, plus: 1, min: 5, max: 121 },
     grid: 16,
     shift: 'own',
-    ...(typeof cfg === 'number' ? { cfg } : {}),
+    samplingDefaults: { ...(c.transformer?.['use_meanflow'] === true ? { steps: 12 } : {}), ...(typeof cfg === 'number' ? { cfg } : {}) },
     needs: '所需显存随尺寸和时长迅速增加，分批加载也无法让小显存显卡运行',
   }
 }

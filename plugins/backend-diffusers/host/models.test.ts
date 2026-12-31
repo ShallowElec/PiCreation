@@ -143,7 +143,12 @@ describe('the models the server can load', () => {
 
     it.each([
       ['starts a HunyuanVideo 1.5 folder at the guidance its guider states', { guider: { guidance_scale: 1 } }, { cfg: 1 }],
-      ['leaves the guidance of one that states none to its family', {}, undefined],
+      [
+        'starts one distilled for few steps at the 12 it is made for',
+        { transformer: { use_meanflow: true }, guider: { guidance_scale: 1 } },
+        { steps: 12, cfg: 1 },
+      ],
+      ['leaves one that states nothing to its family', { transformer: { use_meanflow: false } }, {}],
     ])('%s', (_, config, samplingDefaults) => {
       const row = videoRow({ index: { _class_name: 'HunyuanVideo15Pipeline' }, ...config })
       const [model] = choicesFrom([folder({ architecture: 'hunyuan_video15' })], new Map([['/m', row]])).models
