@@ -8,7 +8,7 @@
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
-import { canStartFromPicture, shownResult, type GenerationRecord, type ImageParams } from '@picreation/kernel/shared/image'
+import { canStartFromPicture, shownResult, titleAt, type GenerationRecord, type ImageParams } from '@picreation/kernel/shared/image'
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { FocusBack } from '../chrome/Header'
@@ -179,6 +179,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const key = useKeyOf(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const backend = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => s.doc)
   const shown = shownOf(review, pictures)
   const current = currentOf(review, pictures)
   const ms = duration('glide', STEP_MS)
@@ -188,7 +189,9 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
     const made = p?.results[item.result]
     // The result the picture shows is drawn as the canvas draws it, after its edit steps.
     const r = p && made && (item.result === p.current ? shownResult(p) : made)
-    return p && made && r ? { name: p.name, r, liked: !!made.liked, made: made.made, current: item.result === p.current } : null
+    return p && made && r
+      ? { name: titleAt(doc, item.node) ?? p.name, r, liked: !!made.liked, made: made.made, current: item.result === p.current }
+      : null
   }
   const laid = (item: ReviewItem): Rect => {
     const d = drawn(item)

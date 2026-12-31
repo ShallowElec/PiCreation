@@ -11,6 +11,7 @@ import {
   readImage,
   runRecipe,
   takes,
+  titleAt,
   withLayout,
   type Recipe,
   type Socket,
@@ -800,7 +801,7 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
 
   const why = draft && refusals.get(draft)
   for (const { from } of draft?.inputs ?? []) {
-    const name = readImage(doc.nodes[from])?.name ?? readText(doc.nodes[from])?.name
+    const name = titleAt(doc, from) ?? readText(doc.nodes[from])?.name
     if (name) names.current.set(from, name)
   }
   const gone = draft ? act.goneInputs(doc, draft, names.current) : undefined

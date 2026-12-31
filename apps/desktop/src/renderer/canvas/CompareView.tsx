@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { currentResult, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { cardTitle, currentResult, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import * as act from '../actions'
 import { FocusBack } from '../chrome/Header'
@@ -96,7 +96,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
             index,
             // Of results of one picture, which each is, and which it shows.
             nth: result === undefined ? undefined : { n: result + 1, current: result === p.current },
-            name: p.name,
+            name: cardTitle(doc, p),
             model: made && modelTitle(backend, library, made),
             // The tier only tells pictures apart where the model has more than one.
             tier: made && model && model.tiers.length > 1 ? tierName(made.tier, model) : undefined,

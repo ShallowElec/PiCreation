@@ -7,7 +7,7 @@ import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/sha
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { followCut } from '@picreation/kernel/shared/followCut'
-import { emptyWords, money, readImage } from '@picreation/kernel/shared/image'
+import { emptyWords, money, readImage, titleAt } from '@picreation/kernel/shared/image'
 import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
@@ -126,7 +126,7 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
   const paused = going.filter((r) => mayContinue({ doc, server, principal }, r))
   // Rows that tell what became of a run the app was closed on, each cleared by its ×, all of them at once here.
   const interrupted = list.filter((r) => r.state === 'failed' && r.interrupted)
-  const { rows, held, hold } = useSteadyRows(list, (id) => readImage(doc.nodes[id])?.name)
+  const { rows, held, hold } = useSteadyRows(list, (id) => titleAt(doc, id))
   // A queue that empties while it shows has nothing left to show, so it closes, once the pointer has left its rows,
   // where a click would otherwise land on the page behind.
   useEffect(() => {
@@ -233,8 +233,8 @@ function requestText(
  * opens. Taking it off the list only forgets it: nothing is cancelled at the platform.
  */
 function RequestRow({ store, request: r, mayRun, show }: { store: Store; request: OpenRequest; mayRun: boolean; show(id: string): void }) {
-  const picture = readImage(useStore(store, (s) => (r.node === undefined ? undefined : s.doc.nodes[r.node])))
-  const name = picture ? picture.name || UNNAMED : undefined
+  const title = useStore(store, (s) => (r.node === undefined ? undefined : titleAt(s.doc, r.node)))
+  const name = title === undefined ? undefined : title || UNNAMED
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
@@ -364,6 +364,7 @@ function QueueRow({
   show(id: string): void
 }) {
   const p = readImage(useStore(store, (s) => s.doc.nodes[r.node]))
+  const title = useStore(store, (s) => titleAt(s.doc, r.node))
   const step = useRunStep(store, r.node, r)
   const failure = useFailure(store, r.node, r)
   const queue = useQueuePlace(store, r.node)
@@ -394,7 +395,7 @@ function QueueRow({
   return (
     <div className="run">
       <button className="link" data-first onClick={() => show(r.node)}>
-        {p?.name || UNNAMED}
+        {title || UNNAMED}
       </button>
       <span className={bad ? 'run-state bad' : 'run-state quiet'}>
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}

@@ -25,7 +25,7 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, titleAt, type ImageParams } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -922,7 +922,7 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
   const owner = useStore(store, (s) => s.project.owner)
   // One picture's link is about that picture: it is titled by it, as several pictures' by their project.
   const [title, setTitle] = useState(
-    () => (picks.length === 1 && picks[0] && readImage(store.state.doc.nodes[picks[0].node])?.name) || store.state.project.name,
+    () => (picks.length === 1 && picks[0] && titleAt(store.state.doc, picks[0].node)) || store.state.project.name,
   )
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [busy, setBusy] = useState(false)

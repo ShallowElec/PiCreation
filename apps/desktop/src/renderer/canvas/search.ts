@@ -7,7 +7,8 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelChoice } from '@picreation/plugin-api'
-import { readImage, runRecipe, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, runRecipe, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { shotLabel } from '@picreation/kernel/shared/storyboard'
 import { readWords } from '@picreation/kernel/shared/text'
 
 export interface Hit {
@@ -264,11 +265,13 @@ export function search(
     if (met) found.push({ hit: { node: node.id, ...met }, at: -1 })
     const p = readImage(node)
     if (!p) continue
+    // A picture of a shot is asked for by the shot's number too, which its badge says.
+    const names = [cardTitle(ctx.doc, p), p.shotId && shotLabel(ctx.doc.nodes, p.shotId)].filter((name) => name !== undefined)
     // Of equally good matches, the result the picture shows, then the newest.
     const rank = (f: Facet, score: number) => [score, f.result === p.current ? 1 : 0, f.at ?? -1] as const
     let best: { facet: Facet; score: number; match?: Hit['match']; why: string[] } | null = null
     for (const facet of facets(ctx.doc, node.id, p)) {
-      const met = meet(p.name, facet, parsed, modelName)
+      const met = names.reduce<ReturnType<typeof meet>>((found, name) => found ?? meet(name, facet, parsed, modelName), null)
       if (met && (!best || ahead(rank(facet, met.score), rank(best.facet, best.score)))) best = { facet, ...met }
     }
     if (!best) continue

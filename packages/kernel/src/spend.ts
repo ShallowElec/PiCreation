@@ -19,7 +19,7 @@ import type { RunKind, RunState, TaskPlace } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import type { ComputeTarget } from './shared/creation'
-import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
+import { cardTitle, money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
 import { spaced } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -368,7 +368,7 @@ function deed(request: SpendRequest | OutsideSpend, session: Pick<Spending, 'bus
     return `${verb} ${recipes.reduce((sum, recipe) => sum + (recipe?.count ?? 1), 0)} ${recipes.some((r) => r?.output === 'video') ? '段' : '张图'}`
   }
   const [p] = cards.length ? pictures : planned.map(({ on }) => readImage(session.bus.document.nodes[on]))
-  return `${verb}${p?.name ? `「${p.name}」` : ''}`
+  return `${verb}${p?.name ? `「${cardTitle(session.bus.document, p)}」` : ''}`
 }
 
 /** 「Codex 想生成 3 张图」. */

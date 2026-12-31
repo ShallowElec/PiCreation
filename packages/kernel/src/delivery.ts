@@ -31,7 +31,7 @@ import { fileSays, labelFile } from './label/file'
 import { cornerMark, letters, MARK_HEIGHT } from './label/mark'
 import { loadSharp } from './loadSharp'
 import { exportedMade, exportedStep, type StepFields } from './shared/exported'
-import { readImage, type GenerationRecord, type ImageParams, type Provenance, type Recipe } from './shared/image'
+import { cardTitle, readImage, type GenerationRecord, type ImageParams, type Provenance, type Recipe } from './shared/image'
 import { kindOf } from './shared/media'
 import { assetType } from './shared/mediaId'
 import { pathFree } from './shared/models'
@@ -111,7 +111,7 @@ export async function resolvePictures(
       () => true,
       () => false,
     )
-    if (!there) throw new Error(`「${p.name}」的图片文件不在项目文件夹里`)
+    if (!there) throw new Error(`「${cardTitle(doc, p)}」的图片文件不在项目文件夹里`)
     const { made } = from
     const recipe = made?.recipe ?? p.recipe
     const projectOnly = needsProjectMedia(from, recipe)
@@ -121,7 +121,7 @@ export async function resolvePictures(
     const described = describe && made && !projectOnly && kind === 'image' ? await describe(made, pick.node) : null
     const label = await labelOf(file.asset)
     found.push({
-      name: p.name,
+      name: cardTitle(doc, p),
       kind,
       asset: file.asset,
       path,

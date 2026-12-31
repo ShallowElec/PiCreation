@@ -10,6 +10,7 @@ import { thumbUrl, type BackendInfo, type BackendModel, type Contribution, type 
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import {
   canMake,
+  cardTitle,
   connectBlocker,
   currentResult,
   pictureTargets,
@@ -490,7 +491,7 @@ function pictureRows(s: AddSources): AddRow[] {
           {
             key: `picture:${id}`,
             section: 'pictures',
-            name: p.name || '未命名',
+            name: cardTitle(doc, p) || '未命名',
             tile: kind,
             category: kind,
             ...(why ? { disabled: why } : {}),

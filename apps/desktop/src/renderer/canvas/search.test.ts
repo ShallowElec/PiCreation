@@ -2,6 +2,7 @@ import type { NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE, PROMPT, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it } from 'vitest'
+import { storyOf } from '../storyboard/fakeStory'
 import { search } from './search'
 
 /** A day of November 2026 in local time; the 26th is a Thursday. */
@@ -86,6 +87,13 @@ it.each<[string, string[]]>([
   ['  ', []],
 ])('the query %j finds %j', (query, ids) => {
   expect(found(query).sort()).toEqual(ids)
+})
+
+it('finds the card of a shot by the number the shot has now, not by the one it is still named by', () => {
+  const card = picture('card', recipe(''), [], '镜头 7')
+  const nodes = { ...storyOf('s1', '灯塔亮起'), card: { ...card, params: { ...card.params, shotId: 's1' } } }
+  const hits = (query: string) => search(query, { doc: { nodes, edges: {} }, models: MODELS, now: NOW }).map((h) => h.node)
+  expect([hits('镜头 1'), hits('灯塔'), hits('镜头 7')]).toEqual([['card'], ['card'], []])
 })
 
 it.each<[string, string[]]>([

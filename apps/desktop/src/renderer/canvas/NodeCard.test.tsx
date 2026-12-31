@@ -110,6 +110,17 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
   />
 )
 
+it('says on the card of a shot what the shot shows, and its number only on the badge, also as the storyboard changes', async () => {
+  const store = storeWith(picture({ name: '镜头 3', shotId: 's1' }))
+  const says = (action: string) => ({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...storyOf('s1', action) } } })
+  store.set(says('渡轮离岸'))
+  const page = mount(card(store))
+  expect([page.text(), page.tagged('img')[0]?.alt]).toEqual([expect.stringMatching(/^渡轮离岸分镜 1/), '渡轮离岸'])
+  await page.settle(() => store.set(says('雨夜的码头')))
+  expect(page.text()).toMatch(/^雨夜的码头分镜 1/)
+  expect(page.text()).not.toContain('镜头 3')
+})
+
 it('plays a recording on its card without sending the file to image decoding or a picture port', () => {
   const sound = { kind: 'audio' as const, asset: `${'b'.repeat(64)}.wav`, duration: 1.75, width: 1024, height: 256 }
   const store = storeWith(picture({ recipe: null, results: [sound], name: '脚步' }))

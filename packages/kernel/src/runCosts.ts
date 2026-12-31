@@ -5,7 +5,7 @@ import type { Due, KeptRun, KeptRuns, PaidRequest } from './keptRuns'
 import type { Ledger, LedgerEntry } from './ledger'
 import { PaidRequests } from './paid'
 import type { RunOrigin } from './runs'
-import { projectCost, readImage, sumCosts } from './shared/image'
+import { projectCost, sumCosts, titleAt } from './shared/image'
 import type { ShownRun } from './shared/places'
 import type { Unpriced } from './shared/steps'
 import { unpaid, type Estimate } from './spend'
@@ -154,7 +154,7 @@ export class RunCosts {
   charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false, request?: string): void {
     if (!cost.length) return
     if (node !== undefined && !beside) this.#charged.set(node, [...this.recorded(node), ...cost])
-    const name = node === undefined ? undefined : readImage(this.#bus.document.nodes[node])?.name
+    const name = node === undefined ? undefined : titleAt(this.#bus.document, node)
     const title = name ? `${verb}「${name}」` : verb
     const entry: LedgerEntry = {
       at: Date.now(),

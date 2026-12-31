@@ -4,9 +4,8 @@ import { z } from 'zod'
 import { askerOf, cardState, type News, type Question, type Ruling } from '../questions'
 import { nameIn } from '../plain'
 import { filmName, filmPlace } from '../shared/film'
-import { readImage } from '../shared/image'
-import { shotAt } from '../shared/shotPlaces'
-import { shotDisplayNumber } from '../shared/storyboard'
+import { cardTitle, readImage } from '../shared/image'
+import { shotLabel } from '../shared/storyboard'
 import type { Audience, ToolDef, ToolResult } from './registry'
 
 /** Less than the minute many clients give a call. */
@@ -62,12 +61,11 @@ export function cardName(document: ProjectDocument, id: string): string {
   if (filmPlace(id)) return nameIn(filmName(document.nodes, id))
   const node = document.nodes[id]
   const picture = node && readImage(node)
-  const name = picture?.name ?? node?.params.name
+  const name = picture ? cardTitle(document, picture) : node?.params.name
   const title = (typeof name === 'string' && nameIn(name)) || '未命名图片'
-  // A card keeps its name when another shot is inserted before it.
-  const at = picture?.shotId && shotAt(document.nodes, picture.shotId)
-  if (!at) return title
-  const current = nameIn(`镜头 ${shotDisplayNumber(at.shot, at.episode.story.shots.indexOf(at.shot))}`)
+  const label = picture?.shotId && shotLabel(document.nodes, picture.shotId)
+  if (!label) return title
+  const current = nameIn(label)
   return title === current ? title : `${current}（卡片：${title}）`
 }
 

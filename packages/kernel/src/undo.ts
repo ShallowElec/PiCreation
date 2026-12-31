@@ -15,7 +15,7 @@ import { parseArgs } from './shared/rpc'
 import { changedLock, lockText } from './shared/editCut'
 import { filmName, filmPlace, readFilm } from './shared/film'
 import { followCut } from './shared/followCut'
-import { NOTHING_OFFERED, readImage, shownResult } from './shared/image'
+import { NOTHING_OFFERED, readImage, shownResult, titleAt } from './shared/image'
 import { stillOf } from './shared/media'
 import type { CutRecord } from './shared/timeline'
 
@@ -272,7 +272,7 @@ function editedSince(
 function named(doc: ProjectDocument, { table, id }: Conflict): string {
   if (filmPlace(id)) return filmName(doc.nodes, id)
   const name = (node: string) => {
-    const value = doc.nodes[node]?.params.name
+    const value = titleAt(doc, node) ?? doc.nodes[node]?.params.name
     return typeof value === 'string' && value !== '' ? `「${value}」` : '未命名图片'
   }
   const edge = table === 'edges' ? doc.edges[id] : undefined

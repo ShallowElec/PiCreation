@@ -43,6 +43,7 @@ import {
   sockets,
   storedTextMode,
   takes,
+  titleAt,
   videoOf,
   withLayout,
   type ImageParams,
@@ -1115,7 +1116,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const shots = shotNames(doc)
       const added = ids.map((id, i) => {
         const { inUse, params, note } = made[i]!
-        const { name, shotId, recipe } = params
+        const { shotId, recipe } = params
+        const name = titleAt(ctx.session.bus.document, id)
         const shot = shots.get(shotId ?? '')
         const follows = promptOf(ctx.session.bus.document, id).follows ? ', whose words it follows' : ''
         const shown = inUse ? ', which shows it from now on' : ''

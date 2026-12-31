@@ -7,7 +7,7 @@
  * find step back on the canvas (NodesLayer).
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage } from '@picreation/kernel/shared/image'
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { readNote, readWords } from '@picreation/kernel/shared/text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
@@ -197,7 +197,7 @@ export function SearchPanel({
                       </span>
                     </span>
                   )}
-                  <b>{p?.name ?? text?.name}</b>
+                  <b>{p ? cardTitle(doc, p) : text?.name}</b>
                   <span className="hit-why">
                     {hit.match && <MatchLine match={hit.match} />}
                     {hit.why.map((why) => (

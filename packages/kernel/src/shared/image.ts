@@ -701,9 +701,29 @@ export const settingNode = (entityId: string): string => filmId('entity', entity
 /** Whether an input's node is a setting's record rather than a picture a line comes from. */
 export const isSettingNode = (node: string): boolean => filmPlace(node)?.type === 'entity'
 
+/** A name a card got for its shot's number, which its shot may no longer have. */
+const NUMBERED = /^镜头 \d[\w.-]*$/
+
+/**
+ * What picture `p` is called wherever its name shows. One of a shot that has no name yet, or is still named by the shot's
+ * number, as the cards of shots once were, goes by what the shot shows, or once that is gone by its own prompt: its badge
+ * says the number the shot has now.
+ */
+export function cardTitle({ nodes }: Pick<ProjectDocument, 'nodes'>, p: Pick<ImageParams, 'name' | 'shotId' | 'recipe'>): string {
+  if (p.shotId === undefined || (p.name !== nameFromPrompt('') && !NUMBERED.test(p.name))) return p.name
+  const words = shotAt(nodes, p.shotId)?.shot.action.trim() || p.recipe?.prompt.trim()
+  return words ? nameFromPrompt(words) : p.name
+}
+
+/** `cardTitle` of card `node`; undefined for one that is gone or no picture. */
+export function titleAt(doc: ProjectDocument, node: string): string | undefined {
+  const p = readImage(doc.nodes[node])
+  return p ? cardTitle(doc, p) : undefined
+}
+
 /** What the person knows an input's node by: the name of its card, or of the setting whose picture went along. */
 export const inputName = (doc: ProjectDocument, node: string): string =>
-  (isSettingNode(node) ? settingName(doc.nodes, filmPlace(node)?.item ?? '') : readImage(doc.nodes[node])?.name) || '未命名'
+  (isSettingNode(node) ? settingName(doc.nodes, filmPlace(node)?.item ?? '') : titleAt(doc, node)) || '未命名'
 
 /** `recipe` of picture `node` with what it says before a text's words join it as its prompt (`promptOf`). */
 export const wordedRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe => ({
@@ -995,7 +1015,7 @@ export function blockerButWords(doc: ProjectDocument, node: string, info: Offeri
   const recipe = alternate ?? p.recipe
   const { output } = recipe
   const inputs = currentInputs(doc, node)
-  const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
+  const nameOf = (input: { node: string }) => titleAt(doc, input.node) ?? '?'
   const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
   if (misplaced) return `「${nameOf(misplaced)}」不能作${outputName[output]}的${roleName[misplaced.role]}：改接或断开`
   const sent = sendable(doc, inputs)
@@ -1020,7 +1040,7 @@ export function sendable<T extends { node: string; asset: string | null }>(
   inputs: readonly T[],
 ): readonly (T & { asset: string })[] | string {
   if (inputs.every(isPicture)) return inputs
-  const nameOf = (input: { node: string } | undefined) => (input && readImage(doc.nodes[input.node])?.name) ?? '?'
+  const nameOf = (input: { node: string } | undefined) => (input && titleAt(doc, input.node)) ?? '?'
   const missing = inputs.find((i) => i.asset === null)
   if (missing) return `输入「${nameOf(missing)}」还没有图片`
   return `输入「${nameOf(inputs.find((i) => !isPicture(i)))}」不是图片`

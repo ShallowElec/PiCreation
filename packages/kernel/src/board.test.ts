@@ -3,7 +3,7 @@ import type { NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
 import { card, file, recipe, result, setup, shot, starts } from './fakeFilm'
 import { FRAME, membersOf, readFrame } from './shared/frame'
-import { cardRects, IMAGE, nodeRect, readImage } from './shared/image'
+import { cardRects, cardTitle, IMAGE, nodeRect, readImage } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { cardsOf } from './shared/shots'
 import { referenceChoices } from './shared/storyboard'
@@ -48,6 +48,27 @@ it('puts the cards of shots into a frame of their storyboard under what is on th
   expect(film.bus.undoLabelOf({ account: 'a' })).toBe('生成画面')
   film.undo()
   expect(film.bus.document).toEqual(before)
+})
+
+it('names the card of a shot after what the shot shows, not after the number it has for now', () => {
+  const film = setup([card('source', [file('1')], 'gone')], {
+    shots: [shot('s1', { action: '灯塔亮起，渡轮靠岸' }), shot('s2', { action: '他回头' })],
+  })
+  const ids = add(film, [...missing('s1'), { shot: 's2', picture: 'source' }])
+  expect(ids.map((id) => film.bus.document.nodes[id]!.params['name'])).toEqual(['灯塔亮起', '他回头'])
+})
+
+it.each<[string, { name: string; shotId?: string; prompt?: string }, string]>([
+  ['the number of its shot by what the shot shows now', { name: '镜头 7', shotId: 's1' }, '灯塔亮起'],
+  ['nothing yet by what the shot shows now', { name: '未命名', shotId: 's1' }, '灯塔亮起'],
+  ['the number of a shot since deleted by its own prompt', { name: '镜头 7', shotId: 'gone', prompt: '雨夜，码头' }, '雨夜'],
+  ['a name somebody gave it by that', { name: '镜头 特写', shotId: 's1' }, '镜头 特写'],
+  ['a number, but for no shot, by that', { name: '镜头 7' }, '镜头 7'],
+])('calls a card named %s, and leaves the document as it is', (_, { name, shotId, prompt = '' }, title) => {
+  const film = setup([], { shots: [shot('s1', { action: '灯塔亮起，渡轮靠岸' })] })
+  const before = film.bus.document
+  expect(cardTitle(before, { name, ...(shotId && { shotId }), recipe: { ...recipe, prompt } })).toBe(title)
+  expect(film.bus.document).toBe(before)
 })
 
 it('stands the cards in the order of the shots, whichever is added first, moving none', () => {

@@ -374,7 +374,7 @@ it('shows the current shot number alongside a card named before the storyboard w
   await call('edit_shots', { operations: [{ op: 'change', shot: 'h1', number: '04' }] })
   await call('edit_shots', { operations: [{ op: 'use', shot: 'h1', card: 'p1', asset: 'a2' }] }, { mode: 'review' })
   const line = session.questions!.pending()[0]!.lines[0]!
-  expect(line.gives).toContainEqual({ title: '卡片', value: '「镜头 04（卡片：镜头 01）」' })
+  expect(line.gives).toContainEqual({ title: '卡片', value: '「镜头 04（卡片：车门开了）」' })
 })
 
 it('uses a chosen result, wires it as the first frame and follows the generated clip into the cut', async () => {
@@ -581,7 +581,7 @@ it('rejects a raw batch omitting a card from another person that a preceding joi
   const steps = [{ join: { shot: left!.id } }, { delete: { shots: [left!.id] } }]
   const command = 'shot.edit'
   const args = { episode: episode(session).id, steps, cards: [], removing: [id] }
-  expect(othersPictures(before, { command, args }, 'a')).toEqual([{ name: '镜头 01', by: '西风' }])
+  expect(othersPictures(before, { command, args }, 'a')).toEqual([{ name: '车门开了', by: '西风' }])
   const reply = session.execute({ command, args: { ...args, removing: [] } }, undefined)
   expect(reply).toMatchObject({ ok: false, message: expect.stringContaining('重新查看') })
   expect(session.bus.document).toBe(before)

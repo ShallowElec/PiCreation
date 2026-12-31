@@ -42,6 +42,7 @@ test('a scene script becomes editable text shots, whose pictures made in 分镜 
     await pictures.first().click()
     await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，海岛码头，黄昏')
     await expect(pictures.first().getByRole('button', { name: '在分镜中查看镜头 1' })).toBeVisible()
+    await expect(pictures.first().locator('.card2d-name')).toHaveText('阿遥沿海堤跑向灯塔')
 
     await window.keyboard.press('Control+z')
     await expect(window.locator('.frame')).toHaveCount(0)
@@ -231,7 +232,7 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
     await window.locator('.draft-card .card2d-field').click()
     await window.keyboard.type('他回头')
     await makeAt(window, '¥')
-    await expect(window.locator('.node video[aria-label="镜头 1"]')).toBeVisible()
+    await expect(window.locator('.node video[aria-label="阿遥提着录音机跑向灯塔"]')).toBeVisible()
 
     // 分镜 opens at the shot of the video just made, the card selected.
     await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()

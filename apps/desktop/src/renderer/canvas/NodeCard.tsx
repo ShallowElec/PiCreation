@@ -7,6 +7,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import type { CreativeSource } from '@picreation/kernel/shared/creativePlan'
 import {
+  cardTitle,
   modelInputs,
   nameFromPrompt,
   PROMPT,
@@ -231,6 +232,7 @@ function PictureCardView(props: CardProps) {
   const p = useMemo(() => readImage(node), [node])
   // Its own prompt or the words of the shot it follows, which change without the card.
   const words = useStore(store, (s) => (p ? promptOf(s.doc, id, p.recipe).text : ''))
+  const named = useStore(store, (s) => (p ? cardTitle(s.doc, p) : ''))
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
   const audio = result?.kind === 'audio' ? result : undefined
@@ -394,7 +396,7 @@ function PictureCardView(props: CardProps) {
       <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
           <div className="card2d-media">
-            {audio ? <AudioStrip media={audio} name={p.name} compact /> : shown && <img src={shown} alt={p.name} draggable={false} />}
+            {audio ? <AudioStrip media={audio} name={named} compact /> : shown && <img src={shown} alt={named} draggable={false} />}
           </div>
           {wiredInputs.size > 0 &&
             Array.from(wiredInputs.keys(), (role) => {
@@ -409,7 +411,7 @@ function PictureCardView(props: CardProps) {
     )
 
   // Keep the automatic name in the document so a later prompt can still name the picture.
-  const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? p.name) : p.name
+  const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? named) : named
   const older = !artwork && p.results.length > 1
   const body = !artwork && tier === 'full'
   const recipe = body ? p.recipe : null
@@ -511,19 +513,19 @@ function PictureCardView(props: CardProps) {
                 }}
               />
             ) : audio ? (
-              <AudioStrip key={audio.asset} media={audio} name={p.name} compact={tier !== 'full'} />
+              <AudioStrip key={audio.asset} media={audio} name={title} compact={tier !== 'full'} />
             ) : clip ? (
               <Clip
                 key={clip.asset}
                 result={clip}
-                name={p.name}
+                name={title}
                 small={tier !== 'full'}
                 playing={(hovered || selected) && !busy}
                 hidden={false}
                 src={src}
               />
             ) : shown ? (
-              <img src={shown} alt={p.name} draggable={false} onError={() => setFailedSrc(shown)} onLoad={() => setFailedSrc(undefined)} />
+              <img src={shown} alt={title} draggable={false} onError={() => setFailedSrc(shown)} onLoad={() => setFailedSrc(undefined)} />
             ) : (
               // A run's state takes the empty picture's place, and the prompt field below asks for a description; so does
               // the start it waits on, as it did on the new picture's card.

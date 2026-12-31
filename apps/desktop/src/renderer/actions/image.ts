@@ -38,6 +38,7 @@ import {
   storedTextMode,
   sumCosts,
   takes,
+  titleAt,
   videoOf,
   type CastMember,
   type ImageParams,
@@ -695,7 +696,7 @@ async function ready(
     if (leftFiles(masks).length) await saveAll(false, masks)
     const lost = lostMasks(masks)
     const held = lackingMask(store.state.doc, masks)
-    const names = ids.flatMap((id) => (held.has(id) ? [`「${readImage(store.state.doc.nodes[id])?.name}」`] : []))
+    const names = ids.flatMap((id) => (held.has(id) ? [`「${titleAt(store.state.doc, id)}」`] : []))
     if (lost) tell({ ...lost, message: `${names.join('、')}未${then}，${lost.message}` })
     const goes = ids.filter((id) => !held.has(id))
     if (ids.length && !goes.length) return null

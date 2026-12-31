@@ -19,6 +19,7 @@ import {
   IMAGE,
   imageParamsSchema,
   inputEdges,
+  nameFromPrompt,
   NOTHING_OFFERED,
   keptRecipe,
   recipeSchema,
@@ -687,11 +688,10 @@ export const editShots = defineCommand({
       const key = `shot-${i}`
       if ('picture' in card) {
         const { recipe, result, edges } = pictureCopy(doc, card.picture)
-        const name = `镜头 ${shotDisplayNumber(row, at)}`
         return {
           key,
           shape: result,
-          params: { name, shotId: row.id, recipe, results: [result], current: 0, size: NODE_SIZE },
+          params: { name: nameFromPrompt(row.action), shotId: row.id, recipe, results: [result], current: 0, size: NODE_SIZE },
           edges: edges.map(({ from, role }) => ({ from, to: key, port: role, fromPort: OUT })),
           use: true,
           shot: row.id,
@@ -701,7 +701,7 @@ export const editShots = defineCommand({
       if (recipe.output === 'audio' || (first && recipe.output !== 'video')) throw new CommandError('请为镜头选择图片或视频')
       if (!first && row.imageIds.some((id) => !doc.nodes[id]))
         throw new CommandError(`镜头 ${shotDisplayNumber(row, at)} 的参考图已失效，请重新选择`)
-      const { params, edges } = shotPicture(doc, row, at, recipe, key, first)
+      const { params, edges } = shotPicture(doc, row, recipe, key, first)
       const use =
         !!first && readImage(doc.nodes[first])?.shotId === row.id && takesOver(doc, recipe.output, [{ from: first, role: 'first' }])
       return { key, shape: recipe, params, edges, use, shot: row.id }
