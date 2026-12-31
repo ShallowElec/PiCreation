@@ -711,6 +711,8 @@ it('an empty library offers each way in: the recommended models, a folder to imp
   await shown.settle()
   expect(shown.text()).toContain('模型库还是空的')
   expect(shown.said()).toEqual(expect.arrayContaining(['下载推荐模型', '导入文件夹', '共用 /home/me/ComfyUI/models']))
+  // The bar's button and the empty state's: the folders below offer it only once there are models.
+  expect(shown.said().filter((said) => said === '导入文件夹')).toHaveLength(2)
   await shown.click('共用 /home/me/ComfyUI/models')
   expect(share).toHaveBeenCalledWith(['/home/me/ComfyUI/models'])
 })

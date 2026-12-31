@@ -1184,7 +1184,7 @@ function ModelsTab({ store }: { store: Store }) {
               onToggle={() => setUnrecognised(!unrecognised)}
             />
           )}
-          {manages && <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />}
+          {manages && <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} imports={result !== null && !empty} />}
           {manages && <Held store={store} />}
         </div>
       </div>
@@ -1779,9 +1779,19 @@ function TypeForm({ model, families }: { model: LibraryModel; families: Names['f
 
 /**
  * The folders the library reads, with the disk each takes, and other tools' folders found to share, unless an empty
- * library's page offers those already.
+ * library's page offers those already, as it does 导入文件夹 (`imports`).
  */
-function Folders({ store, disk, withFound }: { store: Store; disk: Record<string, number> | undefined; withFound: boolean }) {
+function Folders({
+  store,
+  disk,
+  withFound,
+  imports,
+}: {
+  store: Store
+  disk: Record<string, number> | undefined
+  withFound: boolean
+  imports: boolean
+}) {
   const { folders, found } = useStore(store, (s) => s.models)
   return (
     <Group title="模型文件夹" note="导入仅记录位置，不复制文件。其他工具的模型文件夹可直接共用。">
@@ -1840,11 +1850,13 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
             </li>
           ))}
       </ul>
-      <Foot>
-        <button className="link" onClick={() => void act.models.importPaths('folder')}>
-          导入文件夹
-        </button>
-      </Foot>
+      {imports && (
+        <Foot>
+          <button className="link" onClick={() => void act.models.importPaths('folder')}>
+            导入文件夹
+          </button>
+        </Foot>
+      )}
     </Group>
   )
 }
