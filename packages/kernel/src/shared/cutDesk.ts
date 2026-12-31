@@ -39,6 +39,15 @@ export interface CutVisit {
   pictures?: Record<string, string>
 }
 
+/** The main clips whose picture `groups` put a file in the place of: in the clip itself, or in one that lies where it was. */
+export function replacedBy(groups: readonly CutGroup[]): string[] {
+  const marks = groups.flatMap((group) => group.marks).filter(({ track }) => track === 'picture')
+  const added = marks.flatMap(({ kind, after }) => (kind === 'add' && after ? after : []))
+  const covered = ({ start, frames }: { start: number; frames: number }) =>
+    added.some((one) => one.start < start + frames && start < one.start + one.frames)
+  return marks.flatMap(({ item, kind, before }) => (kind === 'replace' || (kind === 'remove' && before && covered(before)) ? item : []))
+}
+
 /** Only a hint travels in agent status. Footage and choices belong to the initiating page. */
 export interface CutDeskHint {
   version: number

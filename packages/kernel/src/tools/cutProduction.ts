@@ -5,6 +5,7 @@ import type { AgentService } from '../agentService'
 import { accountOf, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { productionRoutes } from '../routes/production'
+import { showsSince } from '../filmWatch'
 import { checkCreation } from '../shared/applyCreation'
 import { applyProduction } from '../shared/applyProduction'
 import type { AskDetail } from '../shared/ask'
@@ -453,6 +454,12 @@ export function registerCutProduction(
       if (!parsed.success)
         throw new KernelError('invalid', `请按 production_options 提供参数：${z.prettifyError(parsed.error).slice(0, 1200)}`)
       if (parsed.data.type === 'repairLoop') throw new KernelError('invalid', '请使用 repair_cut 确认修复计划')
+      if (parsed.data.type === 'rework' && parsed.data.action === 'replace') {
+        const picked = new Set(parsed.data.picks.map(({ id }) => id))
+        // Its versions were chosen before these pictures came.
+        if (before.cut.clips.some((c) => picked.has(c.id) && c.follows && c.shotId && !showsSince(before.bus, args.rev, c.shotId)))
+          throw expired()
+      }
       return perform(ctx, before, parsed.data, args.apply, args.reason, seen)
     },
   })

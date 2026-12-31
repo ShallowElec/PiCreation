@@ -122,11 +122,20 @@ it('keeps a generated candidate that was worked on, and does not have it paid fo
       basedOn: 1,
     })
   expect(lay(0).cut!.clips[0]!.source).toEqual(video('d'))
-  const kept = '修复未应用。已生成的候选保留在画布上，可直接选用'
-  expect(() => lay(1)).toThrow(`镜头 2 的画面已更新，${kept}`)
-  const trimmed = { cut: edit(three, 1, { inFrame: 12, frames: 36 }), points: [], notices: [], basedOn: 1 }
-  const long = basis(edit(three, 1, { source: video('9', 9) }))
-  expect(() => resultOnNewTakes(basis(three), long, trimmed)).toThrow(`镜头 2 的新画面时长不同，按原画面安排的时间已不适用，${kept}`)
+  expect(() => lay(1)).toThrow('镜头 2 的画面已更新，修复未应用。已生成的候选保留在画布上，可直接选用')
+})
+
+const trims = { [video('a').asset]: 12 }
+const mine = edit(cut(video('a')), 0, { trims, inFrame: 12 })
+it.each<[string, FilmSource, Partial<FilmClip>, string[], string, string]>([
+  ['another picture than a file was made of', video('b'), { volume: 0.5 }, ['clip-1'], '镜头 1 的画面已更新', '请重新运行'],
+  ['one of another length', video('b', 9), { frames: 24 }, [], '镜头 1 的新画面时长不同，按原画面安排的时间已不适用', '请重新处理'],
+  ['one without that part', video('b'), { inFrame: 4 }, [], '镜头 1 的画面已更新', '请重新处理'],
+])('says of %s to do it again, unless something was paid for: that is there to use', (_, source, change, made, why, again) => {
+  const lay = (paid: boolean) => () =>
+    onNewTakes(mine, edit(cut(source), 0, { trims }), edit(mine, 0, change), episode, undefined, made, paid)
+  expect(lay(false)).toThrow(`${why}，${again}`)
+  expect(lay(true)).toThrow(`${why}，修复未应用。已生成的候选保留在画布上，可直接选用`)
 })
 
 it('says where a chosen file takes the place of a new picture, and only there', () => {

@@ -236,11 +236,18 @@ it('previews a waiting proposal on the picture its shot came to show, and names 
 
 const later = `${'e'.repeat(64)}.png`
 /** A waiting step that puts a file in the place of the first shot's picture: made of that where `own`. */
-async function replacing(own: boolean | string, meanwhile?: (others: Awaited<ReturnType<typeof editing>>['others']) => void) {
+async function replacing(
+  own: boolean | string,
+  meanwhile?: (others: Awaited<ReturnType<typeof editing>>['others']) => void,
+  id = before.clips[0]!.id,
+) {
   const [first, second] = before.clips.map(({ source: _, ...clip }, i) => ({ ...clip, shotId: `shot-${i}`, follows: true as const }))
   const empty: Cut = { ...before, clips: [first!, second!] }
   const { follows: _follows, ...placed } = first!
-  const next: Cut = { ...empty, clips: [{ ...placed, source: { asset: `${'9'.repeat(64)}.png`, kind: 'image', name: '候选' } }, second!] }
+  const next: Cut = {
+    ...empty,
+    clips: [{ ...placed, id, source: { asset: `${'9'.repeat(64)}.png`, kind: 'image', name: '候选' } }, second!],
+  }
   const step = {
     ...visit,
     groups: cutChanges(empty, next),
@@ -268,8 +275,11 @@ it.each([
   expect(decide).toHaveBeenCalledTimes(own ? 0 : 1)
 })
 
-it('says that a waiting step replaces a picture which came before the page showed that step', async () => {
-  const { page, decide } = await replacing(false, (others) => others('picture.finish', { asset: later, shotId: 'shot-0' }))
+it.each([
+  ['in the clip itself', before.clips[0]!.id],
+  ['with a clip laid over it', 'over'],
+])('says that a waiting step replaces, %s, a picture which came before the page showed that step', async (_, id) => {
+  const { page, decide } = await replacing(false, (others) => others('picture.finish', { asset: later, shotId: 'shot-0' }), id)
   expect(page.text()).toContain('按镜头 1 之前的画面制作，应用后会替换新画面')
   await page.click('接受所选并继续')
   expect(decide.mock.lastCall![0].pictures).toEqual({ [before.clips[0]!.id]: later })

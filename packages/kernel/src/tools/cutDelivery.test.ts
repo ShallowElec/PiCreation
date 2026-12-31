@@ -11,6 +11,7 @@ import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import type { Principal } from '../shared/auth'
 import type { CutDesk } from '../shared/cutDesk'
+import { refOf } from '../shared/creationMedia'
 import { exportIntentKey } from '../shared/exportIntent'
 import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
@@ -608,6 +609,43 @@ it('puts a waiting candidate only over the picture that the person was told of',
   expect((await played())[0]!.source?.asset).toBe(file('3'))
   await accept(undefined, { [id]: file('3') })
   expect((await played())[0]!.source?.asset).toBe(file('9'))
+})
+
+it('takes no version that was picked for a shot before another picture came to it', async () => {
+  await board()
+  await finished('one', file('1'))
+  const [first] = await played()
+  const { rev } = await kernel.session()
+  await finished('one', file('2'))
+  await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
+  const operation = { type: 'rework', action: 'replace', root: { shot: 'one' }, picks: [{ id: first!.id, ref: refOf(file('1')) }] }
+  expect((await call('produce_cut', { operation, rev })).text).toContain('请重新查看当前剪辑')
+  puts(file('1'))
+  expect((await call('produce_cut', { operation })).isError).toBe(false)
+})
+
+it.each([
+  ['lays a waiting picture over a whole clip only where the person was told of what that plays by now', true],
+  ['takes a clip away whatever that plays by now', false],
+])('%s', async (_, over) => {
+  await board()
+  await finished('one', file('1'))
+  const [first] = await played()
+  vi.mocked(produce).mockImplementationOnce(async ({ cut }) => {
+    const { shotId: _shot, follows: _follows, ...own } = first!
+    const placed = { ...own, id: 'over', source: { asset: file('9'), kind: 'image' as const, name: '候选' } }
+    return { points: [], notices: [], cut: { ...cut, clips: [...(over ? [placed] : []), ...cut.clips.slice(1)] } }
+  })
+  const { accept } = await waits('produce_cut', { operation: { ...picks, id: first!.id }, apply: true })
+  await finished('one', file('2'))
+  await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
+  const refused = await accept().then(
+    () => '',
+    (error: Error) => error.message,
+  )
+  expect(refused).toBe(over ? '按镜头 1 之前的画面制作，应用后会替换新画面。请确认后再接受' : '')
+  if (over) await accept(undefined, { [first!.id]: file('2') })
+  expect((await played()).map(({ source }) => source?.asset)).not.toContain(file('2'))
 })
 
 it.each([
