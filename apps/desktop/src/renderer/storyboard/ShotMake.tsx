@@ -127,7 +127,7 @@ export function MakeButton({
     <span className="shot-make-go" ref={at}>
       <button
         type="button"
-        className={look}
+        className={told ? `${look} blocked` : look}
         disabled={isMaking}
         aria-description={press ? undefined : tip}
         data-tip={press ? undefined : tip}

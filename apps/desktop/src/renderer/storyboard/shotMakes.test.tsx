@@ -325,6 +325,21 @@ it('makes the shots of an episode with the model chosen for one, but with 仅此
   expect(cards().map(({ p }) => p.recipe?.model)).toEqual(['ink', 'flow'])
 })
 
+it('leaves the page’s bright button to the shots until an import can be sent', async () => {
+  const { page } = await board()
+  const bright = () => page.tagged('button').flatMap(({ class: look }, i) => (look?.includes('primary') ? [page.said()[i]] : []))
+  await page.click('导入分镜')
+  expect(bright()).toEqual(expect.arrayContaining(['生成缺少的画面']))
+  await page.type('粘贴分镜表', '镜号\t画面\n1\t新稿')
+  expect(bright()).not.toContain('生成缺少的画面')
+})
+
+it('shows the button for all shots blocked while none can be made, saying what stops the first', async () => {
+  const { page } = await board({ nodes: storyOf('s1', '') })
+  const foot = () => page.tagged('button')[page.said().findIndex((said) => said?.startsWith('生成缺少的画面'))]
+  expect(foot()).toMatchObject({ class: 'story-btn blocked', 'data-tip': '请先填写画面描述' })
+})
+
 it('names on a card the shot it shows, and goes to it, also in another episode', async () => {
   const { store } = await board()
   const { film } = readFilm(store.state.doc.nodes)

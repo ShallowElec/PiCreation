@@ -75,6 +75,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* As a card's run button that cannot run yet: it still opens what puts that right. */
+.story-btn.blocked {
+  color: var(--sr-t3);
+
+  &:enabled:hover {
+    color: var(--sr-t1);
+  }
+}
+
 .shot-make-stop {
   padding: 2px 7px;
   border-radius: var(--sr-round);

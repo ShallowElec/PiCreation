@@ -127,9 +127,10 @@
   }
 }
 
-/* One primary to a page: a form open in it takes it over from the page's own. */
-.script-paper:has(.script-request-panel .primary) .script-extract-bar .story-btn.primary:not([aria-pressed]),
-.board-shell:has(.story-import-panel .primary) :is(.board-top .story-btn.primary:not([aria-pressed]), .ui-empty-ways > .pill.primary) {
+/* One primary to a page: a form open in it takes it over from the page's own, once it can be sent. */
+.script-paper:has(.script-request-panel .primary:enabled) .script-extract-bar .story-btn.primary:not([aria-pressed]),
+.board-shell:has(.story-import-panel .primary:enabled)
+  :is(.board-top .story-btn.primary:not([aria-pressed]), .ui-empty-ways > .pill.primary) {
   background: var(--sr-s3);
   color: var(--sr-t1);
   font-weight: 500;

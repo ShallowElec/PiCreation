@@ -402,7 +402,7 @@ export function BoardWorkspace({
             </section>
           )}
         </section>
-        <BoardFoot store={store} episode={episode.id} makes={makes} ways={ways} primary={!entry} />
+        <BoardFoot store={store} episode={episode.id} makes={makes} ways={ways} primary={!entry || !entryText.trim()} />
       </div>
 
       {detailOpen && any && (

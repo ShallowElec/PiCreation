@@ -48,7 +48,7 @@ export function BoardFoot({
         episode={episode}
         make={ready[0] ?? first}
         ways={ways}
-        look={primary ? 'story-btn primary' : 'story-btn'}
+        look={primary && ready.length ? 'story-btn primary' : 'story-btn'}
         words=""
         {...(ready.length ? { press: () => void makeShots(store, episode, ready), starting } : {})}
       >
