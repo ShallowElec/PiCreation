@@ -10,6 +10,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { holdModal } from '../modal'
+import { useAskToLeave } from '../pages'
 import { NO_FOCUS, Store, type Workspace } from '../store'
 import { endsInEdit, register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
@@ -288,6 +289,21 @@ it.each([
       .said()
       .includes('第 1 集'),
   ).toBe(named)
+})
+
+it('has the page asked before another episode is opened from the list of them', async () => {
+  const store = page({ at: 'edit', episodes: 2 })
+  const ask = vi.fn<(go: () => void) => void>()
+  function Page() {
+    useAskToLeave(ask)
+    return <Header store={store} />
+  }
+  const shown = mount(<Page />)
+  await shown.click('第 1 集')
+  await shown.click('第 2 集')
+  expect(store.state.opened.episode).not.toBe('episode-2')
+  await shown.settle(() => ask.mock.lastCall![0]())
+  expect(store.state.opened.episode).toBe('episode-2')
 })
 
 it('opens another episode from the list of them, though something here cannot be saved', async () => {

@@ -87,6 +87,7 @@ function open(tool: AiTool = '文本') {
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
       <AiTools
+        onWork={vi.fn()}
         shown
         store={store}
         editor={editor}
@@ -134,7 +135,7 @@ it('cancels exactly the pending local job and refuses a late answer after losing
   compose.mockReturnValueOnce(delayed.promise).mockReturnValueOnce(delayed.promise)
   await page.click('节奏')
   await page.click('预览节奏优化')
-  await page.click('取消')
+  await page.click('停止')
   await page.click('预览节奏优化')
   expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[0]![1])
   await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } }))
@@ -201,7 +202,7 @@ it('shows only the chosen visual sample names and discards a result after the ma
   await page.click('确认发送画面')
   const request = assist.mock.calls[0]![0]
   expect(request.task).toMatchObject({ type: 'vision', query: '灯塔' })
-  await page.click('取消')
+  await page.click('停止')
   expect(abort).toHaveBeenCalledExactlyOnceWith(request.id)
   await page.settle(() => delayed.resolve({ type: 'vision', matches: [] }))
   expect(page.said()).not.toContain('画面匹配')

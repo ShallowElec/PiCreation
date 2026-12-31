@@ -160,6 +160,21 @@ it('keeps a boxed draft at its original programme frame across scrubbing and pan
   expect(prompt).not.toHaveBeenCalled()
 })
 
+it('offers a box for a note to 小派 only', async () => {
+  const { page } = await open()
+  await page.click('框选画面')
+  await page.click('给所有人')
+  expect(page.said()).not.toContain('框选画面')
+  expect(page.said()).not.toContain('框选画面区域')
+  await page.type('批注内容', '太亮')
+  await page.click('关闭批注')
+  await page.click('框选画面')
+  await page.click('批注')
+  expect(page.valueOf('批注内容')).toBe('太亮')
+  expect(page.said()).not.toContain('框选画面')
+  expect(page.said()).not.toContain('框选画面区域')
+})
+
 it('shows readable timecodes and rounded box edges until the director asks for the exact outgoing words', async () => {
   const boxed: ReviewNote = { ...right, box: [0.5, 0.3800000186411375, 0.7799999940084835, 0.7700000079890582] }
   const { page, send } = await open([left, boxed])

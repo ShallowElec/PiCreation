@@ -55,6 +55,7 @@ export function Versions({
   frame,
   readOnly,
   onChange,
+  onLeave,
   onSeek,
   compare,
   onCompare,
@@ -67,6 +68,8 @@ export function Versions({
   frame: number
   readOnly: boolean
   onChange(episode: Episode): Promise<boolean>
+  /** Goes on with what opens another version, once nothing would be lost by it. */
+  onLeave(go: () => void): void
   onSeek(frame: number): void
   compare?: Comparison
   onCompare?(comparison: Comparison | undefined): void
@@ -175,7 +178,7 @@ export function Versions({
               aria-label="当前版本"
               value={active.id}
               disabled={saving}
-              onChange={(event) => void switchCut(event.currentTarget.value)}
+              onChange={({ currentTarget: { value } }) => onLeave(() => void switchCut(value))}
             >
               {episode.cuts.map((cut) => (
                 <option value={cut.id} key={cut.id}>
@@ -208,7 +211,7 @@ export function Versions({
             <button type="button" disabled={readOnly || saving} onClick={() => void rename()}>
               保存名称
             </button>
-            <button type="button" disabled={readOnly || saving} onClick={() => void duplicate()}>
+            <button type="button" disabled={readOnly || saving} onClick={() => onLeave(() => void duplicate())}>
               复制为新版本
             </button>
           </div>
@@ -238,7 +241,12 @@ export function Versions({
           <h3>对比</h3>
           <label>
             A
-            <select aria-label="A 版本" value={active.id} disabled={saving} onChange={(event) => void switchCut(event.currentTarget.value)}>
+            <select
+              aria-label="A 版本"
+              value={active.id}
+              disabled={saving}
+              onChange={({ currentTarget: { value } }) => onLeave(() => void switchCut(value))}
+            >
               {episode.cuts.map((cut) => (
                 <option value={cut.id} key={cut.id}>
                   {cut.name}
@@ -279,7 +287,7 @@ export function Versions({
                   )}
                 </>
               )}
-              <button type="button" disabled={saving} onClick={() => void switchCut(donor.id)}>
+              <button type="button" disabled={saving} onClick={() => onLeave(() => void switchCut(donor.id))}>
                 切到 B
               </button>
               <span>

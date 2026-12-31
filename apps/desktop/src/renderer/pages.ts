@@ -1,4 +1,5 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
+import { useLayoutEffect } from 'react'
 import { UNTITLED } from '@picreation/kernel/shared/calls/project'
 import { bringIntoSight, failed } from './actions'
 import { stayed } from './modal'
@@ -95,7 +96,26 @@ const isStory = (page: Workspace) => page === 'script' || page === 'board'
  * page it was made on. From a place it goes there too, unless a page of the place keeps the window (`stayed`). 剧本 and 分镜 are one editor, which keeps where its cards go as it turns from one to the other.
  */
 export function goTo(store: Store, target: Target): void {
-  open(store, target)
+  if (target.workspace === store.state.workspace && !target.home) open(store, target)
+  else leave(() => open(store, target))
+}
+
+/** What the page shown asks before it is left, while something on it would end with it. */
+let asks: ((go: () => void) => void) | undefined
+
+/** Goes on with `go`, which takes the page shown or the episode open on it away, once nothing would be lost by it. */
+export function leave(go: () => void): void {
+  if (asks) asks(go)
+  else go()
+}
+
+export function useAskToLeave(ask: (go: () => void) => void): void {
+  useLayoutEffect(() => {
+    asks = ask
+    return () => {
+      asks = undefined
+    }
+  })
 }
 
 function open(store: Store, target: Target, action?: Start | 'agent'): void {

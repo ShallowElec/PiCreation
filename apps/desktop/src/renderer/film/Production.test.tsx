@@ -14,6 +14,7 @@ import { download } from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
+import { goTo } from '../pages'
 import { toast } from '../toast'
 import { makePicture } from './assemble'
 import { saveFilm } from './fakeFilm'
@@ -74,10 +75,10 @@ const provider: AgentProvider = {
   billing: 'metered',
 }
 
-async function open(findings: Finding[] = [], cut = original) {
+async function open(findings: Finding[] = [], cut = original, others: Cut[] = []) {
   // Each project writer listens for composition events for the lifetime of its page.
   resetWindow()
-  const episode = { ...emptyEpisode('ep', '第一集'), cuts: [storedCut(cut)], activeCut: cut.id }
+  const episode = { ...emptyEpisode('ep', '第一集'), cuts: [cut, ...others].map(storedCut), activeCut: cut.id }
   episode.story.shots = cut.clips.map(({ shotId, name }, index) => ({
     ...emptyShot(String(index + 1)),
     id: shotId!,
@@ -97,7 +98,7 @@ async function open(findings: Finding[] = [], cut = original) {
       preferences: defaultPreferences('1'),
     },
   )
-  store.set({ workspace: 'edit', agent: { providers: [provider], running: [], receipts: [] }, agentDraft: '私人草稿' })
+  store.set({ workspace: 'edit', history: {}, agent: { providers: [provider], running: [], receipts: [] }, agentDraft: '私人草稿' })
   vi.spyOn(api, 'filmCache').mockResolvedValue({ bytes: 0, limit: 1024 ** 3, proxies: [], renders: [] })
   const produce = vi.spyOn(api, 'produceFilm').mockResolvedValue(changed)
   const cancel = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
@@ -245,15 +246,15 @@ it('cancels only the displayed job and ignores its late result while a different
     store.set({ filmJob: { id, kind: 'production', cut: '初剪', state: 'running', progress: 42, by: { id: 'alice', name: '小林' } } }),
   )
   expect(page.tagged('span').find(({ role }) => role === 'progressbar')?.['aria-valuenow']).toBe(42)
-  await page.click('取消')
+  await page.click('停止')
   expect(cancel).toHaveBeenCalledExactlyOnceWith(id)
   await page.settle(() => store.set({ filmJob: null }))
   await page.click('预览导演剪辑')
   await page.settle(() => a.resolve(changed))
   expect(page.text()).not.toContain('调整了字幕高度')
-  await page.click('关闭AI 工具')
-  expect(cancel).toHaveBeenLastCalledWith(produce.mock.calls[1]![1])
   await page.settle(() => b.resolve(changed))
+  expect(page.text()).toContain('调整了字幕高度')
+  expect(cancel).toHaveBeenCalledOnce()
   expect(saves).not.toHaveBeenCalled()
 })
 
@@ -265,7 +266,7 @@ it('goes on with a tool’s work and keeps its words while another is used, and 
   await page.click('预览导演剪辑')
   await page.click('修整')
   await page.click('全片调整')
-  expect(page.said()).toContain('取消')
+  expect(page.said()).toContain('停止')
   await page.settle(() => pending.resolve(changed))
   expect(cancel).not.toHaveBeenCalled()
   expect(page.text()).toContain('「导演」待确认')
@@ -277,31 +278,114 @@ it('goes on with a tool’s work and keeps its words while another is used, and 
   expect(saves).not.toHaveBeenCalled()
 })
 
-it('goes on with a tool’s work behind another panel, for which no item is chosen, and has its preview on the way back', async () => {
-  const { page, produce, cancel } = await open()
-  const pending = Promise.withResolvers<ProductionResult>()
-  produce.mockReturnValueOnce(pending.promise)
+const button = (page: Awaited<ReturnType<typeof open>>['page']) => page.said().find((name) => name.startsWith('AI 工具'))
+
+it.each(['版本', '关闭AI 工具'])(
+  'goes on with a tool’s work after %s, and its button says so and then that its preview waits',
+  async (press) => {
+    const { page, produce, cancel } = await open()
+    const pending = Promise.withResolvers<ProductionResult>()
+    produce.mockReturnValueOnce(pending.promise)
+    await page.click('预览导演剪辑')
+    await page.click(press)
+    expect(button(page)).toBe('AI 工具处理中')
+    await page.settle(() => pending.resolve(changed))
+    expect(cancel).not.toHaveBeenCalled()
+    expect(button(page)).toBe('AI 工具待确认')
+    await page.click('AI 工具待确认')
+    expect(page.said()).toContain('应用到当前剪辑')
+    expect(button(page)).toBe('AI 工具')
+  },
+)
+
+const other: Cut = { ...original, id: 'other', name: '快剪' }
+const ways: [string, string, (at: Awaited<ReturnType<typeof open>>) => Promise<void>][] = [
+  ['the version chosen above', '切换版本', ({ page }) => page.fire('change', '剪辑版本', {}, { value: 'other' })],
+  ['a copy of the version', '切换版本', ({ page }) => page.click('另存版本')],
+  [
+    'the version chosen in 版本',
+    '切换版本',
+    async ({ page }) => {
+      if (!page.said().includes('关闭版本')) await page.click('版本')
+      await page.fire('change', '当前版本', {}, { value: 'other' })
+    },
+  ],
+  ['another page', '离开此页', ({ store }) => Promise.resolve(goTo(store, { workspace: 'board' }))],
+  [
+    'an item a tool opens',
+    '打开片段',
+    async ({ page }) => {
+      await page.click('修整')
+      await page.click('文本')
+      await page.click('校对字幕 00:00:00:00 灯火渐远。')
+    },
+  ],
+]
+it.each(ways)('asks before %s ends a tool’s work, which only the person agreeing stops', async (_, what, go) => {
+  const at = await open([], original, [other])
+  const { page, produce, cancel, store } = at
+  produce.mockReturnValue(new Promise(() => undefined))
   await page.click('预览导演剪辑')
-  await page.click('修整')
-  await page.click('文本')
-  await page.click('校对字幕 00:00:00:00 灯火渐远。')
-  expect(toast).toHaveBeenCalledExactlyOnceWith('请先等「导演」完成')
-  await page.click('版本')
-  await page.settle(() => pending.resolve(changed))
+  const place = () => [store.state.workspace, store.state.opened.cuts['ep'], store.state.focusClip]
+  const before = place()
+  await go(at)
+  await page.settle()
+  expect(page.text()).toContain(`「导演」处理中，${what}会停止。`)
+  await page.click('取消')
+  expect(place()).toEqual(before)
   expect(cancel).not.toHaveBeenCalled()
-  expect(page.said()).not.toContain('应用到当前剪辑')
-  await page.click('AI 工具')
-  await page.click('查看')
-  expect(page.said()).toContain('应用到当前剪辑')
+  await go(at)
+  await page.settle()
+  await page.click(what)
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(place()).not.toEqual(before)
 })
 
-it('ends the work as the panel is closed, and says so', async () => {
-  const { page, produce, cancel } = await open()
-  produce.mockReturnValueOnce(new Promise(() => undefined))
+it('says that a tool’s work stopped when another person’s undo took its version away', async () => {
+  const { page, produce, cancel, store } = await open([], original, [other])
+  produce.mockReturnValue(new Promise(() => undefined))
   await page.click('预览导演剪辑')
-  await page.click('关闭AI 工具')
+  await page.settle(() => store.set({ opened: { episode: 'ep', cuts: { ep: 'other' } } }))
   expect(cancel).toHaveBeenCalledOnce()
-  expect(toast).toHaveBeenCalledExactlyOnceWith('AI 工具：已取消')
+  expect(toast).toHaveBeenLastCalledWith('AI 工具：已停止')
+})
+
+it('asks before a preview nobody confirmed is given up for another version', async () => {
+  const { page, store } = await open([], original, [other])
+  await page.click('预览导演剪辑')
+  await page.fire('change', '剪辑版本', {}, { value: 'other' })
+  expect(page.text()).toContain('「导演」待确认，切换版本会放弃。')
+  expect(store.state.opened.cuts).toEqual({})
+})
+
+it('goes on importing behind another tool with the panel closed, and ends it only by 停止', async () => {
+  const { page, store } = await open()
+  const upload = vi.spyOn(api, 'importImage')
+  const picture = (name: string) => new File([name], `${name}.png`, { type: 'image/png' })
+  const start = async () => {
+    const first = Promise.withResolvers<string>()
+    upload.mockReturnValueOnce(first.promise)
+    await page.fire('change', '选择本机图片', {}, { type: 'file', files: [picture('a'), picture('b')] })
+    await page.click('导入到项目')
+    return () => first.resolve(`${'c'.repeat(64)}.png`)
+  }
+  const materials = () => readFilm(store.state.doc.nodes).film.materials.length
+  await page.click('批量')
+  await page.click('导入导出')
+  const stopped = await start()
+  await page.click('停止')
+  expect(upload.mock.calls[0]?.[1]?.aborted).toBe(true)
+  await page.settle(stopped)
+  expect(materials()).toBe(0)
+  await page.click('取消选择')
+  const goOn = await start()
+  await page.click('章节')
+  await page.click('关闭AI 工具')
+  upload.mockResolvedValueOnce(`${'d'.repeat(64)}.png`)
+  await page.settle(goOn)
+  await page.settle()
+  expect(materials()).toBe(2)
+  expect(button(page)).toBe('AI 工具已完成')
 })
 
 it('reads the batch again when an answer to its plan came while another tool was in hand', async () => {
@@ -458,7 +542,10 @@ it('cancels the consented vision request without cancelling an unrelated film jo
   await page.click('小派看画面 · 联网')
   expect(run).not.toHaveBeenCalled()
   await page.click('确认发送画面')
+  await page.click('另存版本')
+  expect(page.text()).toContain('切换版本会停止，已发出的请求仍可能计费。')
   await page.click('取消')
+  await page.click('停止')
   expect(stop).toHaveBeenCalledExactlyOnceWith(run.mock.calls[0]![0].id)
   expect(cancel).not.toHaveBeenCalled()
   await page.settle(() => answer.resolve({ evidence: [], notices: ['旧报告'], findings: [issue], points: [] }))

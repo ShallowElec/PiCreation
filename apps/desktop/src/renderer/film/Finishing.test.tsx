@@ -106,6 +106,7 @@ function open(findings: Finding[] = [], value = original) {
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
       <AiTools
+        onWork={vi.fn()}
         shown
         store={store}
         editor={editor}
@@ -238,7 +239,7 @@ it('invalidates frame consent when the model changes and discards an answer that
   await page.click('小派看画面')
   await page.click('确认发送画面')
   expect(vision.mock.calls[0]?.[0]).toMatchObject({ model: 'other', provider: 'named', range: marked, rev: 1, cut: { id: 'v' } })
-  await page.click('取消')
+  await page.click('停止')
   expect(abort).toHaveBeenCalledWith(vision.mock.calls[0]![0].id)
   await page.settle(() => delayed.resolve({ findings: [wardrobe], notices: [] }))
   expect(saves).not.toHaveBeenCalled()

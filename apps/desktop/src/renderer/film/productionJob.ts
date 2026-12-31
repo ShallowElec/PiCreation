@@ -14,6 +14,7 @@ import {
   type ProductionResult,
 } from '@picreation/kernel/shared/production'
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { RepairLoopOp } from '@picreation/kernel/shared/repairLoop'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { failed } from '../actions'
@@ -36,8 +37,11 @@ export interface StudioTab extends FinishView {
   onInspect(id: string): void
   ask(text: string): void
   present(result: ProductionResult): void
-  /** Start only after obtaining consent. The panel owns cancellation and the revision on both sides of the call. */
-  task(work: (signal: AbortSignal) => Promise<ProductionResult>): void
+  /**
+   * Start only after obtaining consent. The panel owns cancellation and the revision on both sides of the call, but for
+   * work that saved what it made and says so. `free` is what is shown while work runs that costs nothing.
+   */
+  task(work: (signal: AbortSignal) => Promise<ProductionResult | Done>, free?: string): void
 }
 
 type Target = ReturnType<typeof creationTarget>
@@ -58,7 +62,7 @@ export type StudioRequest =
   | ProductionStep
   | { type: 'produce'; target: Target; operation: ProductionOp; folder?: string }
   | { type: 'present'; target: Target; result: ProductionResult }
-  | { type: 'task'; target: Target; work: Parameters<StudioTab['task']>[0] }
+  | { type: 'task'; target: Target; work: Parameters<StudioTab['task']>[0]; free?: string }
 export interface ProductionJob {
   request: StudioRequest
   id: string
@@ -115,7 +119,7 @@ export function stepBlock(step: ProductionStep, now: FinishView) {
   return holds(state, 'run') ? '' : '当前账号没有生成权限'
 }
 
-type Done = { type: 'done'; message: string; versions?: string[] }
+type Done = Worded & { type: 'done'; versions?: string[]; error?: boolean }
 
 function previewFilm({ view, backend }: Target, result: ProductionResult) {
   const { editor, episode, cut, store } = view
@@ -186,7 +190,9 @@ export async function productionJob(job: ProductionJob, current: () => FinishVie
   let result: ProductionResult
   if (request.type === 'task') {
     const recipient = finishModel(store.state)
-    result = await request.work(signal)
+    const made = await request.work(signal)
+    if ('type' in made) return made
+    result = made
     if (!equal(recipient, finishModel(store.state))) throw new Error('模型或费用设置已变更，请重新确认')
   } else if (request.type === 'present') result = request.result
   else {

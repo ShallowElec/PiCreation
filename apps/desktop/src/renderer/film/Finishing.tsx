@@ -7,12 +7,12 @@ import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
 import { Said } from '../said'
 import { holds, useStore } from '../store'
-import type { AiTool, ToolOf } from './toolParts'
+import type { Runner, ToolOf } from './toolParts'
 import { CreativePreferences } from './CreativePreferences'
 import { finishJob, type FinishAction, type FinishJob, type FinishView } from './finishJob'
 import { FinishQuality } from './FinishQuality'
 import { FinishTools } from './FinishTools'
-import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP } from './ToolForms'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
 import './finishing.css'
 
 interface Props extends FinishView {
@@ -20,8 +20,7 @@ interface Props extends FinishView {
   tool: ToolOf<'finish'> | undefined
   foot: HTMLElement | null
   onTool(tool: ToolOf<'finish'>): void
-  /** The tool it is making something for, or none. */
-  onWork(tool: AiTool | undefined): void
+  onWork(runner: Runner, work: ToolWork | undefined): void
   finding?: { id: string }
   onSeek(frame: number): void
 }
@@ -85,18 +84,23 @@ function Panel(view: Props) {
     [abort],
   )
   useLayoutEffect(() => {
-    onWork(workingOn && at)
     latest.current = view
   })
   useLayoutEffect(() => {
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [notices, problem])
 
-  const cancel = () => {
+  const stopped = stopOf(workingOn)
+  const stop = useCallback(() => {
     abort()
     setWorking(undefined)
-    setNotices([stopOf(workingOn) ?? ''])
-  }
+    setNotices([stopped ?? ''])
+  }, [abort, stopped])
+  const left = problem ? '未完成' : notices.length ? '已完成' : undefined
+  useLayoutEffect(() => {
+    onWork('finish', at && (busy || left) ? { tool: at, left: busy ? undefined : left, stopped, stop } : undefined)
+    return () => onWork('finish', undefined)
+  }, [onWork, at, busy, left, stopped, stop])
   const run = async (action: FinishAction, confirmedRev?: number): Promise<{ next?: Episode } | undefined> => {
     if (pending.current || readOnly || !online) return
     const job: FinishJob = { action }
@@ -134,8 +138,8 @@ function Panel(view: Props) {
         slot={foot}
         away={!here && at}
         work={workingOn && <span role="status">{working[workingOn]}…</span>}
-        left={problem ? '未完成' : notices.length ? '已完成' : undefined}
-        cancel={stopOf(workingOn) && cancel}
+        left={left}
+        stop={stopped && stop}
         onShow={() => at && onTool(at)}
       />
       <div className="film-finish">

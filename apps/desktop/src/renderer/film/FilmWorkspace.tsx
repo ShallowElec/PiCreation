@@ -50,7 +50,7 @@ import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { chordText } from '../keymap'
 import { held } from '../modal'
-import { goTo } from '../pages'
+import { goTo, useAskToLeave } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
 import { ConfirmBar } from '../storyboard/ConfirmBar'
@@ -59,7 +59,8 @@ import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
 import { AiTools } from './AiTools'
 import { Comments } from './Comments'
-import { chooseTool, runs, type AiTool } from './toolParts'
+import { PAID_STOP, type ToolWork } from './ToolForms'
+import { chooseTool, runs, type AiTool, type Runner } from './toolParts'
 import { AgentChanges } from './AgentChanges'
 import { timecode } from './assemble'
 import { CompareMonitor } from './CompareMonitor'
@@ -278,10 +279,26 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const target = current && (current.kind !== 'clip' || chosenOverlay) ? current.item : range?.clip
   // With nothing selected it shows the settings of the cut itself.
   const panel = review ? 'changes' : side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
-  // A button of a tool may open another panel, which must not end what the tools are at; only closing the side does.
+  // What the tools are at goes on under another panel and with the side closed. Only 停止 ends it, or what is asked first.
   const [tooled, keepTools] = useState(false)
-  if (tooled ? !panel : panel === 'tools') keepTools(!tooled)
+  if (panel === 'tools' && !tooled) keepTools(true)
+  const [works, setWorks] = useState<Partial<Record<Runner, ToolWork | undefined>>>({})
+  const onWork = useCallback((runner: Runner, work: ToolWork | undefined) => setWorks((all) => ({ ...all, [runner]: work })), [])
+  const doing = Object.values(works).filter((work) => work !== undefined)
+  const working = doing.find(({ left }) => !left)
+  const waiting = doing.find(({ left }) => left)
+  /** What the tools would lose by `what`, and what goes on with it. What a job makes is for the item that was selected. */
+  const [leaving, setLeaving] = useState<{ what: '切换版本' | '离开此页' | '打开片段'; film: OpenFilm; go(): void }>()
+  const ending = (what: string) => doing.filter(({ left }) => !left || (left === '待确认' && what !== '打开片段'))
+  if (leaving && (!ending(leaving.what).length || !equal(leaving.film, film))) setLeaving(undefined)
+  const leaveTools = (what: NonNullable<typeof leaving>['what'], go: () => void) => {
+    if (ending(what).length) setLeaving({ what, film, go })
+    else go()
+  }
+  useAskToLeave((go) => leaveTools('离开此页', go))
   const reviewing = panel === 'comments' && mayEdit
+  /** A comment for everyone has no box. */
+  const [toAll, setToAll] = useState(false)
   const reviewer = useMemo(
     () => (reviewing ? JSON.stringify([principal.account, principal.id, store.state.documentId, episode.id, cut.id]) : undefined),
     [reviewing, principal.account, principal.id, store, episode.id, cut.id],
@@ -550,12 +567,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const openReview = (review: Review, target: Cut) => {
     const at = reviewFrame(review, target, episode)
-    if (target.id === cut.id) seek(at)
-    else {
-      void changeEpisode({ ...episode, activeCut: target.id })
-      setFrame(Math.min(at, filmLength(playedCut(target))))
-    }
-    if (review.finding) {
+    const go = () => {
+      if (target.id === cut.id) seek(at)
+      else {
+        void changeEpisode({ ...episode, activeCut: target.id })
+        setFrame(Math.min(at, filmLength(playedCut(target))))
+      }
+      if (!review.finding) return
       const id = review.finding.item ?? review.clip?.id
       const item = id ? selectedTimelineItem(target, id) : undefined
       setMulti(undefined)
@@ -563,6 +581,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       setFinding({ cutId: target.id, id: review.id })
       openTool('质检')
     }
+    if (target.id !== cut.id) leaveTools('切换版本', go)
+    else if (review.finding) leaveTools('打开片段', go)
+    else go()
   }
   const closeSide = useCallback(() => {
     if (store.state.agentVisit) store.set({ agentVisit: null })
@@ -596,8 +617,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const saveAs = () => {
     if (readOnly) return
     const copy = storedCut(copyCut(cut, randomId(), '剪辑 ' + (episode.cuts.length + 1)))
-    void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
-    show('versions')
+    leaveTools('切换版本', () => {
+      void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
+      show('versions')
+    })
   }
   const assemble = (shots: { id: string }[]) => {
     try {
@@ -833,18 +856,22 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const previewTools = {
     ...previewAudio,
     onInspect(id: string) {
-      jump(id)
-      show('inspector')
+      leaveTools('打开片段', () => {
+        jump(id)
+        show('inspector')
+      })
     },
     onVersion(id: string, compare: boolean) {
       if (compare) {
         pause()
         setComparison({ left: cut.id, right: id, mode: 'split' })
-      } else {
-        void changeEpisode({ ...episode, activeCut: id })
-        setFrame(0)
-      }
-      show('versions')
+        show('versions')
+      } else
+        leaveTools('切换版本', () => {
+          void changeEpisode({ ...episode, activeCut: id })
+          setFrame(0)
+          show('versions')
+        })
     },
   }
   const compareTake = (id: string) => {
@@ -876,7 +903,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       {/* Under the desk the panels go on with their work and keep what was typed in them. */}
       <main ref={page} className="film-workspace" aria-label="剪辑" inert={comparing} onDragEnd={() => setDropTarget(undefined)}>
         <div className="film-commandbar">
-          <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
+          <select
+            aria-label="剪辑版本"
+            value={cut.id}
+            onChange={({ target: { value } }) => leaveTools('切换版本', () => void changeEpisode({ ...episode, activeCut: value }))}
+          >
             {episode.cuts.map((c) => (
               <option value={c.id} key={c.id}>
                 {c.name}
@@ -973,6 +1004,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           </PanelButton>
           <PanelButton className="film-tool" {...opens('tools')}>
             AI 工具
+            {working ? <b>处理中</b> : waiting && panel !== 'tools' && <b>{waiting.left}</b>}
           </PanelButton>
           <PanelButton className="film-tool" {...opens('versions')}>
             版本
@@ -995,6 +1027,28 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <ConfirmBar
             question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
             onClose={() => setAsking(undefined)}
+          />
+        )}
+        {leaving && (
+          <ConfirmBar
+            question={{
+              text: ending(leaving.what)
+                .map(({ tool, left, stopped }) =>
+                  left
+                    ? `「${tool}」待确认，${leaving.what}会放弃。`
+                    : stopped
+                      ? `「${tool}」处理中，${leaving.what}会停止${stopped === PAID_STOP ? '，已发出的请求仍可能计费' : ''}。`
+                      : `「${tool}」处理中，${leaving.what}后看不到结果。`,
+                )
+                .join(''),
+              actionLabel: leaving.what,
+              danger: true,
+              run: () => {
+                for (const { left, stopped, stop } of doing) if (!left && stopped) stop()
+                leaving.go()
+              },
+            }}
+            onClose={() => setLeaving(undefined)}
           />
         )}
         <div className="film-upper">
@@ -1125,7 +1179,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               )}
               {head.transport}
               <div className="film-edit-tools">
-                {!readOnly && !right && (
+                {!readOnly && !right && !(reviewing && toAll) && (
                   <button
                     type="button"
                     className="film-tool film-box-toggle"
@@ -1222,6 +1276,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <SidePart id="panel tools" label="AI 工具" at={cut.id} close={closeSide}>
               <AiTools
                 shown={panel === 'tools'}
+                onWork={onWork}
                 {...editView}
                 {...previewTools}
                 {...(analysis && { analysis, onStarted: () => setAnalysis(undefined) })}
@@ -1244,6 +1299,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 author={principal.name}
                 onChange={changeVersions}
                 onReview={openReview}
+                onAudience={setToAll}
                 length={length}
                 {...previewAudio}
                 onSeek={seekReview}
@@ -1261,6 +1317,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 frame={frame}
                 readOnly={readOnly}
                 onChange={changeVersions}
+                onLeave={(go) => leaveTools('切换版本', go)}
                 onSeek={seek}
                 {...(comparison && { compare: comparison })}
                 onCompare={setComparison}

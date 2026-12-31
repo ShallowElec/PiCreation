@@ -6,6 +6,7 @@ import { NOTHING_OFFERED } from '@picreation/kernel/shared/image'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type StoredCut } from '@picreation/kernel/shared/timeline'
+import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -92,28 +93,32 @@ function open(version = main, remote = false) {
   function Page({ readOnly = false, busy = false }: { readOnly?: boolean; busy?: boolean }) {
     const editor = useFilm(store)
     const active = activeEpisode(editor.film)
+    const [said, say] = useState('')
     return (
-      <StudioFiles
-        store={store}
-        editor={editor}
-        episode={active}
-        cut={followCut(editor.doc, active, activeCut(active), store.state.backend)}
-        media={creationMedia(editor.doc, editor.film, store.state.backend)}
-        frame={0}
-        range={range}
-        selectedIds={[]}
-        busy={busy}
-        readOnly={readOnly}
-        propose={propose}
-        onHandoff={onHandoff}
-        onSeek={onSeek}
-        onRange={vi.fn()}
-        onZoom={vi.fn()}
-        onInspect={vi.fn()}
-        ask={vi.fn()}
-        task={vi.fn()}
-        present={vi.fn()}
-      />
+      <>
+        {said}
+        <StudioFiles
+          store={store}
+          editor={editor}
+          episode={active}
+          cut={followCut(editor.doc, active, activeCut(active), store.state.backend)}
+          media={creationMedia(editor.doc, editor.film, store.state.backend)}
+          frame={0}
+          range={range}
+          selectedIds={[]}
+          busy={busy}
+          readOnly={readOnly}
+          propose={propose}
+          onHandoff={onHandoff}
+          onSeek={onSeek}
+          onRange={vi.fn()}
+          onZoom={vi.fn()}
+          onInspect={vi.fn()}
+          ask={vi.fn()}
+          task={(work) => void work(new AbortController().signal).then((made) => 'type' in made && say(made.message))}
+          present={vi.fn()}
+        />
+      </>
     )
   }
   const page = mount(<Page />)
@@ -203,20 +208,18 @@ it('imports only confirmed images, preserves repeated frames through bin dedupli
   })
 })
 
-it.each(['cancel', 'revise'])('stops a local sequence before a partial save or another upload on %s', async (action) => {
+it('stops a local sequence before a partial save or another upload once the project changed', async () => {
   const { page, pick, saves, change, film } = open()
   const first = Promise.withResolvers<string>()
   const upload = vi.spyOn(api, 'importImage').mockReturnValueOnce(first.promise)
   await pick('选择本机图片', image('a'), image('b'))
   await page.click('导入到项目')
-  if (action === 'cancel') await page.click('取消导入')
-  else change()
+  change()
   await page.settle(() => first.resolve(asset('c')))
   expect(upload).toHaveBeenCalledOnce()
   expect(saves).not.toHaveBeenCalled()
   expect(film().materials).toEqual([])
-  expect(upload.mock.calls[0]?.[1]?.aborted).toBe(true)
-  expect(page.text()).toContain(action === 'cancel' ? '已停止导入' : '已变更')
+  expect(page.text()).toContain('已变更')
 })
 
 it('blocks sequence changes on locked tracks, unavailable ranges and read-only or busy views', async () => {

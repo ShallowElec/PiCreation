@@ -88,6 +88,7 @@ const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
     frame: 12,
     readOnly: false,
     onChange: vi.fn<ComponentProps<typeof Versions>['onChange']>().mockResolvedValue(true),
+    onLeave: (go: () => void) => go(),
     onSeek: vi.fn(),
     onClose: vi.fn(),
     ...over,

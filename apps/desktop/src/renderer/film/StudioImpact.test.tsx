@@ -104,6 +104,7 @@ async function open({ selected = 'sail', readOnly = false, stale = false, duplic
     const active = activeEpisode(editor.film)
     return (
       <AiTools
+        onWork={vi.fn()}
         shown
         store={store}
         editor={editor}

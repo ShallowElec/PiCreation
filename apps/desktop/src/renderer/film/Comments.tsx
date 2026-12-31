@@ -25,12 +25,14 @@ interface Props extends NotesView {
   onChange(episode: Episode): Promise<boolean>
   /** Opens the version a comment is of at its picture; one the checks found, in 质检. */
   onReview(review: Review, cut: Cut): void
+  /** Whether what is written now is for everyone, which has no box. */
+  onAudience(everyone: boolean): void
   onClose(): void
 }
 
 interface CommentDraft extends Pick<Review, 'text' | 'time' | 'clip'> {
-  /** What a note to 小派 could not take along: a picture that changed since, which has to be chosen again, or its box. */
-  lost?: 'picture' | 'box'
+  /** The picture of a note to 小派 changed since it was written, and has to be chosen again. */
+  lost?: true
 }
 const NO_COMMENT: CommentDraft = { text: '', time: 0 }
 const statuses: Record<Review['status'], string> = { open: '待修改', changed: '待复核', approved: '已通过' }
@@ -49,7 +51,7 @@ const steps: Record<Review['status'], [Review['status'], string][]> = {
 const formatDate = (value: number) =>
   new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-export function Comments({ seen, author, onChange, onReview, onClose, ...view }: Props) {
+export function Comments({ seen, author, onChange, onReview, onAudience, onClose, ...view }: Props) {
   const { store, editor, episode, cut, frame, readOnly, boxing, reviewer } = view
   const own = useStore(store, (s) => holds(s, 'own'))
   const online = useStore(store, (s) => s.online && !s.paused && !s.closed && !s.signedOut)
@@ -60,6 +62,8 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
   const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [tab, select] = useState<NoteTab>('批注')
   const [everyone, address] = useState(!reviewer || (!note && !!comment.text))
+  const [unboxing, unbox] = useState(false)
+  if (unboxing && !note?.box) unbox(false)
   const ticks = useState<string[]>([])
   const paging = useState(0)
   const [scope, setScope] = useState<'current' | 'all'>('current')
@@ -99,18 +103,23 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
   const addressTo = (all: boolean) => {
     if (all === everyone) return
     if (all && note && !comment.text) {
-      const lost = note.rev !== rev || note.frame >= view.length ? 'picture' : note.box && 'box'
-      setComment({ text: note.text, ...reviewPlace(cut, lost === 'picture' ? frame : note.frame), ...(lost && { lost }) })
+      const lost = note.rev !== rev || note.frame >= view.length
+      setComment({ text: note.text, ...reviewPlace(cut, lost ? frame : note.frame), ...(lost && { lost }) })
       setNote(NO_NOTE)
     } else if (!all && comment.text && !note) {
-      setNote({ rev: comment.lost === 'picture' ? -1 : rev, fps: cut.fps, frame: at, text: comment.text })
+      setNote({ rev: comment.lost ? -1 : rev, fps: cut.fps, frame: at, text: comment.text })
       setComment(NO_COMMENT)
     }
+    unbox(false)
     address(all)
   }
-  // Only a note to 小派 has a box.
   useLayoutEffect(() => {
-    if (boxing && everyone) addressTo(false)
+    onAudience(everyone)
+    return () => onAudience(false)
+  }, [onAudience, everyone])
+  // A box begun at another panel.
+  useLayoutEffect(() => {
+    if (boxing && everyone) view.onBox?.()
   })
 
   const shared = episode.reviews
@@ -202,10 +211,22 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
                   aria-pressed={everyone}
                   onClick={() => {
                     if (boxing) view.onBox?.()
-                    addressTo(true)
+                    if (note?.box && !comment.text) unbox(true)
+                    else addressTo(true)
                   }}
                 >
                   给所有人
+                </button>
+              </div>
+            )}
+            {unboxing && (
+              <div className="studio-row" role="alert">
+                <span>给所有人的批注不能带选框。</span>
+                <button type="button" onClick={() => unbox(false)}>
+                  取消
+                </button>
+                <button type="button" onClick={() => addressTo(true)}>
+                  去掉选框
                 </button>
               </div>
             )}
@@ -229,14 +250,10 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
                   placeholder="指派给（可选）"
                   onChange={(event) => setAssignee(event.currentTarget.value)}
                 />
-                {comment.lost && (
-                  <p className="studio-warning">
-                    {comment.lost === 'picture' ? '原位置已变化，请在当前版本重新选帧。' : '选框只能发给小派，未随批注带上。'}
-                  </p>
-                )}
+                {comment.lost && <p className="studio-warning">原位置已变化，请在当前版本重新选帧。</p>}
                 <div className="studio-row">
-                  {comment.lost !== 'picture' && <time>{timecode(at, cut.fps)}</time>}
-                  {(comment.lost === 'picture' || at !== frame) && (
+                  {!comment.lost && <time>{timecode(at, cut.fps)}</time>}
+                  {(comment.lost || at !== frame) && (
                     <button type="button" disabled={saving} onClick={() => setComment({ text: comment.text, ...reviewPlace(cut, frame) })}>
                       改到当前帧
                     </button>
@@ -244,7 +261,7 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
                   <button
                     type="button"
                     className="review-add"
-                    disabled={saving || comment.lost === 'picture' || !comment.text.trim()}
+                    disabled={saving || comment.lost || !comment.text.trim()}
                     onClick={() => void add()}
                   >
                     添加批注

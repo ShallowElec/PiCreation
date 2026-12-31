@@ -21,7 +21,7 @@ import { Said } from '../said'
 import { saveHere, serverSaves } from '../shell'
 import { personOf, useStore, type Store } from '../store'
 import { Meter } from '../ui/meters'
-import type { AiTool, ToolOf } from './toolParts'
+import type { AiTool, Runner, ToolOf } from './toolParts'
 import { timecode } from './assemble'
 import { creationTarget, modelBlock } from './creationJob'
 import { finishModel, type FinishView } from './finishJob'
@@ -45,7 +45,7 @@ import { StudioFiles } from './StudioFiles'
 import { StudioReview } from './StudioReview'
 import { StudioVideo } from './StudioVideo'
 import { StudioDialogue, StudioRoles } from './StudioVoice'
-import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP } from './ToolForms'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
 import './production.css'
 
 const forms = {
@@ -66,8 +66,7 @@ interface Props extends FinishView, Pick<StudioTab, 'onSeek' | 'onRange' | 'onZo
   tool: ToolOf<'studio'> | undefined
   foot: HTMLElement | null
   onTool(tool: ToolOf<'studio'>): void
-  /** The tool it is making something for, or none. */
-  onWork(tool: AiTool | undefined): void
+  onWork(runner: Runner, work: ToolWork | undefined): void
   playing: boolean
   onPause(): void
   onVersion(id: string, compare: boolean): void
@@ -82,9 +81,11 @@ function Progress({ store, work }: { store: Store; work: ProductionJob }) {
       ? request.operation.type === 'repairLoop'
         ? '正在核对修复计划'
         : `正在处理 · ${productionLabel[request.operation.type]}`
-      : { preview: '正在保存修改', repair: '正在修复与复检', ask: '正在发送给小派', task: '正在分析', present: '正在核对结果' }[
-          request.type
-        ]
+      : request.type === 'task' && request.free
+        ? request.free
+        : { preview: '正在保存修改', repair: '正在修复与复检', ask: '正在发送给小派', task: '正在分析', present: '正在核对结果' }[
+            request.type
+          ]
   return filmUnderWay(job) ? (
     <Meter progress label={job.state === 'queued' ? '排队中' : label} value={job.progress} max={100} valueText={`${job.progress}%`} />
   ) : (
@@ -659,9 +660,9 @@ export function Production(props: Props) {
 
 /** What to say once a job was stopped; nothing for one that cannot be. */
 const stopOf = (request: StudioRequest | undefined) =>
-  request?.type === 'task' || (request?.type === 'repair' && request.operation.generate)
+  (request?.type === 'task' && !request.free) || (request?.type === 'repair' && request.operation.generate)
     ? PAID_STOP
-    : request?.type === 'repair' || request?.type === 'produce'
+    : request && ['task', 'repair', 'produce'].includes(request.type)
       ? UNPAID_STOP
       : undefined
 
@@ -707,7 +708,6 @@ function Panel(view: Props) {
     [abort],
   )
   useLayoutEffect(() => {
-    onWork(work && at)
     latest.current = view
   })
   useLayoutEffect(() => {
@@ -724,12 +724,18 @@ function Panel(view: Props) {
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [notice])
 
-  const cancel = () => {
-    if (!work) return
+  const stopped = stopOf(work?.request)
+  const stop = useCallback(() => {
     abort()
     setWork(undefined)
-    tell({ message: stopOf(work.request) ?? '' })
-  }
+    tell({ message: stopped ?? '' })
+  }, [abort, stopped])
+  const left = step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')
+  const working = !!work
+  useLayoutEffect(() => {
+    onWork('studio', at && (working || left) ? { tool: at, left: working ? undefined : left, stopped, stop } : undefined)
+    return () => onWork('studio', undefined)
+  }, [onWork, at, working, left, stopped, stop])
   const run = async (request: StudioRequest) => {
     if (pending.current || !latest.current) return
     const job = { request, id: randomId(), controller: new AbortController() }
@@ -767,7 +773,7 @@ function Panel(view: Props) {
     readOnly: !!blocked,
     ...(blocked && { blocked }),
     propose: (operation, folder) => start({ type: 'produce', target, operation, ...(folder && { folder }) }),
-    task: (work) => start({ type: 'task', target, work }),
+    task: (work, free) => start({ type: 'task', target, work, ...(free && { free }) }),
     present: (result) => start({ type: 'present', target, result }),
     ask: (text) => {
       if (busy || blocked) return
@@ -798,8 +804,8 @@ function Panel(view: Props) {
         slot={foot}
         away={!here && at}
         work={work && <Progress store={store} work={work} />}
-        left={step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')}
-        cancel={stopOf(work?.request) && cancel}
+        left={left}
+        stop={stopped && stop}
         onShow={() => at && onTool(at)}
       />
       <div className="film-studio">

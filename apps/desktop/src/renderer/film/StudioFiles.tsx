@@ -89,13 +89,11 @@ function LocalMedia({
   select(files: File[]): void
   onImported(items: Material[]): void
 }) {
-  const { view, disabled, lock, guard } = panel
+  const { view, disabled } = panel
   const { editor, store } = view
   const remote = useStore(store, (s) => !!s.server)
-  const [transfer, setTransfer] = useState<AbortController>()
-  const [done, setDone] = useState(0)
+  const [done, setDone] = useState<number>()
   const [problem, tell] = useState<Worded>()
-  useLayoutEffect(() => () => transfer?.abort(), [transfer])
   const sequence = kind === 'sequence'
   const bytes = useMemo(() => files.reduce((sum, file) => sum + file.size, 0), [files])
   const choose = (picked: File[]) => {
@@ -114,46 +112,36 @@ function LocalMedia({
     }
     select(sequence ? picked.sort((a, b) => order.compare(a.name, b.name)) : picked)
   }
-  const run = async () => {
-    if (disabled || !files.length) return
-    const request = new AbortController()
-    const { signal } = request
-    const check = guard()
+  const run = async (signal: AbortSignal) => {
     const items: Material[] = []
-    setTransfer(request)
-    setDone(0)
-    tell(undefined)
-    lock(true)
+    const { rev } = store.state
+    const check = () => {
+      signal.throwIfAborted()
+      if (store.state.rev !== rev) throw new Error('项目已变更，请重新确认导入。')
+    }
     try {
-      if (!(await editor.flush())) throw new Error('请先保存项目改动。')
-      check()
       for (const file of files) {
-        signal.throwIfAborted()
-        items.push(await importMaterial(file, signal))
-        signal.throwIfAborted()
         check()
         setDone(items.length)
+        items.push(await importMaterial(file, signal))
       }
+      check()
+      setDone(items.length)
       const accepted = await editor.change((film) => {
         if (!equal(film, editor.film)) throw new Error('项目已变更，请重新确认导入。')
         const added = newMaterials(film.materials, items)
         return added.length ? { ...film, materials: [...film.materials, ...added] } : film
       })
       if (!accepted || !(await editor.flush())) throw new Error('素材尚未保存，请检查项目后重试。')
-      if (!signal.aborted) {
-        select([])
-        onImported(items)
-      }
+      select([])
+      onImported(items)
+      return { type: 'done' as const, message: `已导入 ${items.length} 份素材。` }
     } catch (cause) {
-      if (signal.aborted) tell({ message: '已停止导入，未加入素材库。' })
-      else {
-        const { message, ...rest } = wordsOf(cause, '无法导入，请检查文件格式。')
-        const failed = files[items.length]
-        tell({ ...rest, message: failed ? `${failed.name}：${message}` : message })
-      }
+      const { message, ...rest } = wordsOf(cause, '无法导入，请检查文件格式。')
+      const failed = files[items.length]
+      return { type: 'done' as const, error: true, ...rest, message: failed ? `${failed.name}：${message}` : message }
     } finally {
-      setTransfer(undefined)
-      lock(false)
+      setDone(undefined)
     }
   }
   return (
@@ -173,13 +161,8 @@ function LocalMedia({
             {sizeText(bytes)} · {remote ? '确认后上传完整文件到项目服务器' : '确认后加入项目素材库'}，不改时间线。
           </p>
           <div className="studio-actions">
-            {transfer ? (
-              <>
-                <span role="status">{done === files.length ? '正在保存素材…' : `正在导入 ${done + 1}/${files.length}`}</span>
-                <button type="button" disabled={done === files.length} onClick={() => transfer.abort()}>
-                  取消导入
-                </button>
-              </>
+            {done !== undefined ? (
+              <span role="status">{done === files.length ? '正在保存素材…' : `正在导入 ${done + 1}/${files.length}`}</span>
             ) : (
               <>
                 <button
@@ -192,7 +175,7 @@ function LocalMedia({
                 >
                   取消选择
                 </button>
-                <button type="button" disabled={disabled} onClick={() => void run()}>
+                <button type="button" disabled={disabled} onClick={() => view.task(run, '正在导入素材')}>
                   {remote ? '上传到项目' : '导入到项目'}
                 </button>
               </>

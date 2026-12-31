@@ -1,11 +1,21 @@
 import { Activity, memo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from '../toast'
+import type { AiTool } from './toolParts'
 
-export const UNPAID_STOP = '已取消'
+export const UNPAID_STOP = '已停止'
 export const PAID_STOP = '已停止，已发出的请求仍可能计费。'
 
-/** Says that closing the panel or opening another version stopped a job, whose own place to say so is gone. */
+/** What a tool is at, for the page that shows it: a job that goes on, or what it left to be looked at. */
+export interface ToolWork {
+  tool: AiTool
+  left: '待确认' | '已完成' | '未完成' | undefined
+  /** What is said once the job is stopped; none for one that cannot be. */
+  stopped: string | undefined
+  stop(): void
+}
+
+/** Says that a job ended with the page or the version it was for, whose own place to say so is gone. */
 export const tellStopped = (said: string | undefined) => {
   if (said) toast(`AI 工具：${said}`)
 }
@@ -43,13 +53,13 @@ interface FootProps {
   /** What the job is at, while it runs. */
   work: ReactNode
   /** What it left to be looked at. */
-  left: '待确认' | '已完成' | '未完成' | undefined
-  cancel?: (() => void) | undefined
+  left: ToolWork['left']
+  stop?: (() => void) | undefined
   onShow(): void
 }
 
 /** What a tool is at, also from another one: a job goes on there, and says when it waits for the person. */
-export function ToolFoot({ slot, away, work, left, cancel, onShow }: FootProps) {
+export function ToolFoot({ slot, away, work, left, stop, onShow }: FootProps) {
   if (!slot || !(work || (away && left))) return null
   return createPortal(
     <div className="ai-foot">
@@ -63,9 +73,9 @@ export function ToolFoot({ slot, away, work, left, cancel, onShow }: FootProps) 
           查看
         </button>
       )}
-      {cancel && (
-        <button type="button" className="link" onClick={cancel}>
-          取消
+      {stop && (
+        <button type="button" className="link" onClick={stop}>
+          停止
         </button>
       )}
     </div>,

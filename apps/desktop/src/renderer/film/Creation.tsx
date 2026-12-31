@@ -14,7 +14,7 @@ import { closesOnEscape } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { holds, useStore } from '../store'
-import type { AiTool, ToolOf } from './toolParts'
+import type { Runner, ToolOf } from './toolParts'
 import { timecode } from './assemble'
 import { CreateMedia } from './CreateMedia'
 import { CreateRhythm } from './CreateRhythm'
@@ -36,7 +36,7 @@ import {
 import { finishModel } from './finishJob'
 import { Monitor } from './Monitor'
 import { versionDifferences } from './restoreVersion'
-import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP } from './ToolForms'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
 import './creation.css'
 
 interface Props extends CreateView {
@@ -44,8 +44,7 @@ interface Props extends CreateView {
   tool: ToolOf<'create'> | undefined
   foot: HTMLElement | null
   onTool(tool: ToolOf<'create'>): void
-  /** The tool it is making something for, or none. */
-  onWork(tool: AiTool | undefined): void
+  onWork(runner: Runner, work: ToolWork | undefined): void
   analysis?: CreateOf<'trackMask' | 'matchCut'>
   onStarted?(): void
   playing: boolean
@@ -293,7 +292,6 @@ function Panel(view: Props) {
     [abort],
   )
   useLayoutEffect(() => {
-    onWork(work && at)
     latest.current = view
   })
   useLayoutEffect(() => {
@@ -310,11 +308,18 @@ function Panel(view: Props) {
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [notice])
 
-  const cancel = () => {
+  const stopped = stopOf(work)
+  const stop = useCallback(() => {
     abort()
     setWork(undefined)
-    tell({ message: stopOf(work) ?? '' })
-  }
+    tell({ message: stopped ?? '' })
+  }, [abort, stopped])
+  const left = step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')
+  const making = !!work
+  useLayoutEffect(() => {
+    onWork('create', at && (making || left) ? { tool: at, left: making ? undefined : left, stopped, stop } : undefined)
+    return () => onWork('create', undefined)
+  }, [onWork, at, making, left, stopped, stop])
   const problem = (error: unknown) => tell({ error: true, ...wordsOf(error, '未能完成，请重试') })
   const run = async (request: CreationJob['request']) => {
     if (pending.current) return
@@ -400,8 +405,8 @@ function Panel(view: Props) {
         slot={foot}
         away={!here && at}
         work={work && <span role="status">{working[work]}…</span>}
-        left={step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')}
-        cancel={stopOf(work) && cancel}
+        left={left}
+        stop={stopped && stop}
         onShow={() => at && onTool(at)}
       />
       <div className="film-create">
