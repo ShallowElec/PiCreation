@@ -82,7 +82,8 @@ export interface ProductionJob {
 }
 
 const stale = '剪辑或项目已变更，请返回后重新确认'
-const lostPaid = `剪辑或项目已变更，${goOn(true, '')}`
+/** `block` for what was paid for: why, then where it is. How to start over, which follows the reason, would be paid for again. */
+const keptPaid = (block: string) => `${block.split('，')[0]}，${goOn(true, '')}`
 
 export function productionAccess(state: State, readOnly: boolean) {
   if (!state.online) return '未连接，请恢复连接后重试'
@@ -118,7 +119,7 @@ export function productionBlock(target: Target, now: FinishView) {
 
 export function stepBlock(step: ProductionStep, now: FinishView) {
   const block = productionBlock(step.target, now)
-  if (block === stale && step.type === 'preview' && step.result.basedOn !== undefined) return lostPaid
+  if (block && step.type === 'preview' && step.result.basedOn !== undefined) return keptPaid(block)
   if (block) return block
   if (step.type === 'preview') return previewNow(step, now).refused ?? ''
   const { state } = now.store
@@ -205,12 +206,13 @@ export async function productionJob(
   const { store, editor, episode, cut } = view
   /** What is said once the cut is no more the one it was started with. */
   let gone = stale
+  let paid = false
   const check = () => {
     signal.throwIfAborted()
     const now = current()
-    if (!now) throw new Error(stale)
+    if (!now) throw new Error(paid ? gone : stale)
     const block = productionBlock(target, now)
-    if (block) throw new Error(block === stale ? gone : block)
+    if (block) throw new Error(block === stale ? gone : paid ? keptPaid(block) : block)
     if (!editor.isCurrent(editor.film) || !cutNow(view, now)) throw new Error(gone)
     return now
   }
@@ -285,7 +287,8 @@ export async function productionJob(
       signal.removeEventListener('abort', cancel)
     }
   }
-  gone = result.basedOn === undefined ? lostResult : lostPaid
+  paid = result.basedOn !== undefined
+  gone = paid ? keptPaid(stale) : lostResult
   // What a repair generated is a card by now, as is a picture that came before it was worked on. The answer may be ahead of both.
   const { workedOn } = result
   const rev = workedOn?.rev ?? result.basedOn

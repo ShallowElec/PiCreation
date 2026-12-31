@@ -20,7 +20,7 @@ import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject, setParams } from '../fakeProject'
 import { goTo } from '../pages'
-import { drafterOf } from '../store'
+import { drafterOf, type State } from '../store'
 import { toast } from '../toast'
 import { makePicture } from './assemble'
 import { changeFilm, finishPicture, saveFilm } from './fakeFilm'
@@ -1028,6 +1028,25 @@ it('takes what a consented generation made once the page has its card, and never
   await page.click('应用到当前剪辑')
   expect(page.text()).toContain('项目已变更')
   expect(saves).not.toHaveBeenCalled()
+})
+
+const offline: [Partial<State>, string] = [{ online: false }, '未连接']
+const offered: [Partial<State>, string] = [{ backend: { ...backend, models: [] } }, '模型或运行位置已变更']
+it.each([
+  ['the page goes offline waiting for its card', false, ...offline],
+  ['the page goes offline with its preview open', true, ...offline],
+  ['another model is offered as the page waits for its card', false, ...offered],
+  ['another model is offered with its preview open', true, ...offered],
+])('says where a paid candidate is when %s', async (_, landed, change, why) => {
+  const { page, others, produce, store } = await open()
+  if (landed) others('picture.finish', { asset: elsewhere })
+  produce.mockResolvedValue({ ...changed, basedOn: 1 })
+  await page.click('预览导演剪辑')
+  expect(page.text().includes('调整了字幕高度')).toBe(landed)
+  await page.settle(() => store.set(change))
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png` })
+  await page.settle()
+  expect(page.text()).toContain(`${why}，修复未应用。已生成的候选保留在画布上，可直接选用`)
 })
 
 it('sends only the displayed voice proposal, refusing a changed provider and leaving the agent draft intact', async () => {
