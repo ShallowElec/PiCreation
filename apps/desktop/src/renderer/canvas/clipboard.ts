@@ -11,6 +11,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
 import {
+  cardTitle,
   IMAGE,
   PROMPT,
   promptOf,
@@ -32,13 +33,17 @@ import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
-  /** `words`: what the shot that the picture follows says, its prompt where its shot is not; `settings`: those it goes by. */
+  /**
+   * `words`: what the shot that the picture follows says, its prompt where its shot is not; `title`: what it is called for
+   * that shot, its name there; `settings`: those it goes by.
+   */
   nodes: {
     key: string
     type: string
     position: Point
     params: Record<string, unknown>
     words?: string
+    title?: string
     settings?: readonly ShotSetting[]
   }[]
   edges: { from: string; to: string; port: string; fromPort: string }[]
@@ -69,7 +74,8 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
       }
       const { text, follows } = promptOf(doc, id, drawn.recipe)
       const settings = drawn.recipe ? settingsFor(doc, id, drawn.recipe) : []
-      const beside = { ...(follows && { words: text }), ...(settings.length && { settings }) }
+      const title = cardTitle(doc, read)
+      const beside = { ...(follows && { words: text }), ...(title !== read.name && { title }), ...(settings.length && { settings }) }
       return [{ key: id, type: node.type, position: node.position, params, ...beside }]
     }),
     edges: Object.values(doc.edges)
@@ -80,15 +86,16 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
 
 /**
  * The copied cards as they go into `doc`: one of a shot goes on following it where `doc` has the shot, and elsewhere, as
- * in another project, is of no shot and has what the shot said as its own prompt. The settings it went by stay its
- * own where `doc` has them, and elsewhere it says of them what they look like.
+ * in another project, is of no shot and has what the shot said as its own prompt, and the name it showed as
+ * its own. The settings it went by stay its own where `doc` has them, and elsewhere it says of them what they look like.
  */
-export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words' | 'settings'>[] {
-  return nodes.map(({ words, settings = [], ...node }) => {
+export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words' | 'title' | 'settings'>[] {
+  return nodes.map(({ words, title, settings = [], ...node }) => {
     const { shotId, shotSince: _since, lastWords: _last, ...params } = node.params
     if (typeof shotId === 'string' && shotAt(doc.nodes, shotId)) return { ...node, params: { ...params, shotId } }
     if (typeof shotId !== 'string' && !settings.length) return node
-    const { cast: _cast, castOut: _out, ...rest } = params
+    const { cast: _cast, castOut: _out, ...named } = params
+    const rest = { ...named, ...(title !== undefined && { name: title }) }
     const here = settingsNamed(doc.nodes, settings)
     const gone = settings.filter(({ entityId }) => !here.some((one) => one.entityId === entityId))
     const recipe = params.recipe as Recipe | null
