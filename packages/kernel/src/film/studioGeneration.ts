@@ -553,6 +553,7 @@ async function submit(
   bound: Bound,
   prior: GenerationCheckpoint,
   signal: AbortSignal,
+  still: () => void,
   checkpoint?: Checkpoint,
   tool?: ToolContext,
 ) {
@@ -578,6 +579,7 @@ async function submit(
   if (!held && seq !== undefined && !withdrawn(session, account, prior, seq)) throw uncertain()
   const check = () => {
     signal.throwIfAborted()
+    still()
     const info = parts.backends.info(account)
     const at = info.backends.find((b) => b.id === bound.on)
     if (
@@ -620,6 +622,7 @@ async function submit(
   return result(parts, session, account, state, signal)
 }
 
+/** `still` throws once what the candidate is for has changed. It is asked again as the order goes out, however long the approval took. */
 export async function regenerate(
   parts: KernelParts,
   session: Session,
@@ -628,16 +631,18 @@ export async function regenerate(
   id: string,
   cap: Cost,
   signal: AbortSignal,
+  still: () => void,
   approvedFingerprint?: string,
   tool?: ToolContext,
 ): Promise<Take> {
   signal.throwIfAborted()
   const account = access(parts, session, ctx, tool)
   const approved = await plan(parts, session, account, () => repairDraft(session, account, cut, id))
+  still()
   if (approved.quote.fingerprint !== approvedFingerprint) throw changed()
   within(approved.quote.cost, cap)
   const state = await createCard(parts, session, ctx, approved, signal, undefined, tool)
-  return submit(parts, session, ctx, approved.bound, state, signal, undefined, tool)
+  return submit(parts, session, ctx, approved.bound, state, signal, still, undefined, tool)
 }
 
 export async function generateShot(
@@ -649,6 +654,7 @@ export async function generateShot(
   generator: string | undefined,
   cap: Cost | undefined,
   signal: AbortSignal,
+  still: () => void,
   checkpoint: Checkpoint,
   prior?: GenerationCheckpoint,
   approvedFingerprint?: string,
@@ -679,12 +685,12 @@ export async function generateShot(
       ...(job.recipe.creation && { design: designKey(creativePlan(info, job.recipe, job.inputs, on)) }),
       ...(prior.cost[0] && { cost: prior.cost[0] }),
     }
-    return submit(parts, session, ctx, bound, prior, signal, checkpoint, tool)
+    return submit(parts, session, ctx, bound, prior, signal, still, checkpoint, tool)
   }
   const approved = await plan(parts, session, account, () => boardDraft(parts, session, account, episode, shot, generator))
   if (approved.quote.fingerprint !== approvedFingerprint) throw changed()
   within(approved.quote.cost, cap)
   const state =
     prior && session.bus.document.nodes[prior.node] ? prior : await createCard(parts, session, ctx, approved, signal, checkpoint, tool)
-  return submit(parts, session, ctx, approved.bound, state, signal, checkpoint, tool)
+  return submit(parts, session, ctx, approved.bound, state, signal, still, checkpoint, tool)
 }

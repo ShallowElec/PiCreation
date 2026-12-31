@@ -15,6 +15,7 @@ import { followCut, storedCut } from '../shared/followCut'
 import { defaultRecipe, IMAGE, readImage, shownResult } from '../shared/image'
 import { mediaOf } from '../shared/media'
 import { emptyCut, type Cut } from '../shared/timeline'
+import { SpendGate } from '../spend'
 import { localProcesses } from '../testing'
 
 const bin = (process.env['PATH'] ?? '')
@@ -213,29 +214,31 @@ it('compares actual candidate images without switching takes and reuses the full
   expect(readImage(document.nodes[original])?.current).toBe(1)
 })
 
-it.skipIf(!bin)('runs the approved recipe only once and keeps a semantic repair for human comparison, not automatic approval', async () => {
-  const { kernel, original, filmNow } = await project(true)
+/** A repair that generates another picture for the blue clip, which plays what its shot shows. */
+async function repairing() {
+  const at = await project(true)
+  const { kernel } = at
   const { document, documentId, backend } = await kernel.session()
   const { film } = readFilm(document.nodes)
-  const episode = film.episodes[0]!
-  const cut = episode.cuts[0]!
+  const [episode] = film.episodes
+  const played = followCut(document, episode!, episode!.cuts[0]!, backend)
+  const cut = storedCut({ ...played, clips: played.clips.map((clip) => (clip.shotId ? { ...clip, follows: true } : clip)) })
   const reviewed = addFindings(
-    episode,
-    followCut(document, episode, cut, backend),
+    { ...episode!, cuts: [cut] },
+    followCut(document, episode!, cut, backend),
     [{ code: 'character', item: 'blue', frame: 2, text: '核实角色' }],
     () => 'identity',
     1,
   )
   const saved = await kernel.execute({ command: 'film.save', args: filmEdit(film, replaceEpisode(film, reviewed), document.nodes, 1) })
   if (!saved.ok) throw new Error(saved.message)
+  const operation = { type: 'repairLoop' as const, rounds: 1, ids: ['identity'], generate: true, cap: { amount: 0, currency: 'CNY' } }
+  return { ...at, request: { documentId, episodeId: episode!.id, cut, rev: saved.rev, operation } }
+}
+
+it.skipIf(!bin)('runs the approved recipe only once and keeps a semantic repair for human comparison, not automatic approval', async () => {
+  const { kernel, original, filmNow, request } = await repairing()
   const before = await filmNow()
-  const request = {
-    documentId,
-    episodeId: episode.id,
-    cut,
-    rev: saved.rev,
-    operation: { type: 'repairLoop' as const, rounds: 1, ids: ['identity'], generate: true, cap: { amount: 0, currency: 'CNY' } },
-  }
   const plan = await kernel.productionPlan(request)
   expect(plan.steps.join(' ')).toContain('海面')
   const run = () => kernel.produceFilm({ ...request, approval: plan.approval }, 'candidate')
@@ -253,6 +256,42 @@ it.skipIf(!bin)('runs the approved recipe only once and keeps a semantic repair 
   expect(candidates).toHaveLength(1)
   expect(shownResult(candidates[0]!)?.asset).toBeDefined()
   expect(await filmNow()).toEqual(before)
+})
+
+it.skipIf(!bin).each([
+  ['the film was edited', 'film'],
+  ['the clip to repair came to show another picture', 'blue'],
+  ['another shot came to show a picture', 'other'],
+])('orders a repair, once it is agreed to, only where nothing it is for has changed: %s', async (_, what) => {
+  const { kernel, original, results, request } = await repairing()
+  const { approval } = await kernel.productionPlan(request)
+  const order = SpendGate.prototype.run
+  const change = async () => {
+    const { nodes } = (await kernel.session()).document
+    if (what === 'blue') return kernel.execute({ command: 'node.setParams', args: { id: original, params: { current: 0 } } })
+    if (what === 'other') {
+      const params = { ...readImage(nodes[original])!, shotId: 'cliff', results }
+      return kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    }
+    const { film } = readFilm(nodes)
+    const [episode] = film.episodes
+    const next = replaceEpisode(film, { ...episode!, cuts: [{ ...episode!.cuts[0]!, name: '改名' }] })
+    return kernel.execute({ command: 'film.save', args: filmEdit(film, next, nodes, 1) })
+  }
+  // The gate asks a person here, who takes their time.
+  vi.spyOn(SpendGate.prototype, 'run').mockImplementationOnce(async function (this: SpendGate, ...args) {
+    expect((await change()).ok).toBe(true)
+    return order.apply(this, args)
+  })
+  onTestFinished(() => void vi.restoreAllMocks())
+  const outcome = await kernel.produceFilm({ ...request, approval: approval! }, 'candidate').then(
+    () => 'made',
+    (error: { code: string }) => error.code,
+  )
+  expect(outcome).toBe(what === 'other' ? 'made' : 'conflict')
+  const { nodes } = (await kernel.session()).document
+  const candidates = Object.values(nodes).flatMap((node) => (readImage(node)?.from === original ? [readImage(node)!] : []))
+  expect(candidates.map(({ results }) => results.length)).toEqual([what === 'other' ? 1 : 0])
 })
 
 it('regenerates an independent candidate from the shot recipe, never replacing the storyboard version', async () => {

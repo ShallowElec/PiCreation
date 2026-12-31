@@ -228,6 +228,84 @@ it('refuses a trim once the shot shows a video that lasts another time, and says
   expect(saves).not.toHaveBeenCalled()
 })
 
+const videoOf = (digit: string, duration = 5) => ({ asset: `${digit.repeat(64)}.mp4`, duration })
+/** `cut` as a tool hands it back once it split its second clip: the part it added does not follow the shot. */
+function split(cut: Cut): Cut {
+  const [first, { follows: _, ...second }] = cut.clips as [Cut['clips'][0], Cut['clips'][0]]
+  return { ...cut, clips: [first, { ...second, follows: true, frames: 12 }, { ...second, id: 'half', inFrame: 12, frames: 12 }] }
+}
+
+it('never puts an older picture back, whatever lands while the preview is open, nor on undoing it', async () => {
+  const { page, others, undoTheirs, produce, current, store } = await open([], following)
+  const land = async (digit: string) => {
+    others('picture.finish', { ...videoOf(digit), shotId: 'shot-1' })
+    await page.settle()
+  }
+  const played = () => followCut(store.state.doc, current(), current().cuts[0]!, backend).clips.map(({ id, source }) => [id, source?.asset])
+  await land('c')
+  const before = followCut(store.state.doc, current(), current().cuts[0]!, backend)
+  produce.mockResolvedValue({ ...changed, cut: { ...split(before), captions: changed.cut!.captions } })
+  await page.click('预览导演剪辑')
+  await land('d')
+  await land('e')
+  await page.click('应用到当前剪辑')
+  const first = ['clip-0', original.clips[0]!.source!.asset]
+  expect(played()).toEqual([first, ['clip-1', videoOf('e').asset], ['half', videoOf('e').asset]])
+  undoTheirs('user')
+  await page.settle()
+  expect(played()).toEqual([first, ['clip-1', videoOf('e').asset]])
+})
+
+it('makes a new version of the pictures there are once it is agreed to', async () => {
+  const { page, others, produce, current, store } = await open([], following)
+  others('picture.finish', { ...videoOf('c'), shotId: 'shot-1' })
+  await page.settle()
+  const before = followCut(store.state.doc, current(), current().cuts[0]!, backend)
+  produce.mockResolvedValue({ versions: [{ ...split(before), id: 'other', name: '悬疑版' }], points: [], notices: [] })
+  await page.fire('change', '导演方案应用方式', {}, { value: 'new' })
+  await page.click('预览对照版本')
+  others('picture.finish', { ...videoOf('d'), shotId: 'shot-1' })
+  await page.settle()
+  await page.click('新建版本')
+  const { clips } = followCut(store.state.doc, current(), current().cuts[1]!, backend)
+  expect(clips.slice(1).map(({ source }) => source?.asset)).toEqual([videoOf('d').asset, videoOf('d').asset])
+})
+
+it.each([
+  ['takes', 5],
+  ['refuses', 9],
+] as const)('%s a picture of %s s that lands in a version of another episode, which the preview changes', async (does, duration) => {
+  const { page, others, nodes, produce, saves, store } = await open()
+  const { film } = readFilm(nodes())
+  const second = following.clips[1]!
+  const next = {
+    ...emptyEpisode('two', '第二集'),
+    cuts: [storedCut({ ...following, id: 'next', clips: [{ ...second, shotId: 'shot-9' }], captions: [] })],
+    activeCut: 'next',
+  }
+  next.story.shots = [{ ...emptyShot('1'), id: 'shot-9', action: '灯塔', imageIds: [] }]
+  others('film.save', filmEdit(film, { ...film, episodes: [...film.episodes, next] }, nodes(), 1))
+  others('picture.finish', { ...videoOf('c'), shotId: 'shot-9' })
+  await page.settle()
+  const there = () => {
+    const episode = readFilm(store.state.doc.nodes).film.episodes[1]!
+    return followCut(store.state.doc, episode, episode.cuts[0]!, backend)
+  }
+  const { follows: _, ...clip } = there().clips[0]!
+  const cut = { ...there(), clips: [{ ...clip, inFrame: 6, volume: 0.5 }] }
+  produce.mockResolvedValue({ points: [], notices: [], otherCuts: [{ episodeId: 'two', cut }] })
+  await page.click('预览导演剪辑')
+  others('picture.finish', { ...videoOf('e'), shotId: 'shot-9' })
+  await page.settle()
+  others('picture.finish', { ...videoOf('d', duration), shotId: 'shot-9' })
+  await page.settle()
+  expect(page.text().includes('镜头 1 的新画面时长不同')).toBe(does === 'refuses')
+  saves.mockClear()
+  await page.click('更新 1 个目标剪辑')
+  expect(saves).toHaveBeenCalledTimes(does === 'takes' ? 1 : 0)
+  expect(there().clips[0]!.source?.asset).toBe(videoOf('d').asset)
+})
+
 const proposal: Cut = {
   ...original,
   clips: [original.clips[0]!, { ...original.clips[1]!, fit: 'contain' }],

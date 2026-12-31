@@ -34,7 +34,7 @@ const keys = vi.hoisted(() => {
 })
 
 /** The desktop app's own window, while a test has one. */
-const app = vi.hoisted(() => ({ shell: undefined as object | undefined }))
+const app = vi.hoisted(() => ({ shell: undefined as object | undefined, folder: Promise.resolve('/home/me/成片') }))
 vi.mock(import('../shell'), async (original) => {
   const real = await original()
   return {
@@ -42,7 +42,7 @@ vi.mock(import('../shell'), async (original) => {
     get shell() {
       return app.shell as typeof real.shell
     },
-    pickPath: () => Promise.resolve('/home/me/成片'),
+    pickPath: () => app.folder,
   }
 })
 
@@ -96,6 +96,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   app.shell = undefined
+  app.folder = Promise.resolve('/home/me/成片')
   vi.restoreAllMocks()
 })
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
@@ -1092,6 +1093,23 @@ it('saves the chosen files and stems as a ZIP only for the checked cut and revis
   expect(page.text()).toContain(path)
   await page.click('在文件夹中显示')
   expect(reveal).toHaveBeenCalledWith(path)
+})
+
+it('packs nothing where the cut came to differ from the one checked while the folder was chosen', async () => {
+  const folder = Promise.withResolvers<string>()
+  app.shell = {}
+  app.folder = folder.promise
+  const inspect = vi.spyOn(api, 'checkHandoff').mockResolvedValue(report)
+  const pack = vi.spyOn(api, 'handoffFilm')
+  const story = episode()
+  const { page } = await delivery(story)
+  await page.click('交接包')
+  await page.click('保存 ZIP')
+  await page.settle(() => store.set({ rev: 8, doc: savedDocument({ ...story, name: '改名' }) }))
+  await page.settle(() => folder.resolve('/home/me/成片'))
+  expect(pack).not.toHaveBeenCalled()
+  expect(page.text()).toContain('剪辑已变更，请核对后重新打包')
+  expect(inspect).toHaveBeenLastCalledWith(expect.objectContaining({ rev: 8 }))
 })
 
 it('downloads a prepared ZIP in the browser without sending a local path or claiming the file was saved', async () => {

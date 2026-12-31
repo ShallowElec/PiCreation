@@ -79,8 +79,10 @@ export function workOn(session: Session, asked: Asked, offered: () => Offering) 
   const { document } = session.bus
   const { film } = readFilm(document.nodes)
   let read: ReturnType<typeof creationMedia> | undefined
-  const holds = () => {
-    if (!newTakes(cut, savedCut(session, asked, offered()))) return false
+  /** `clip` is one whose picture is to be replaced: another there is one that nobody chose to replace. */
+  const holds = (clip?: string) => {
+    const takes = newTakes(cut, savedCut(session, asked, offered()))
+    if (!takes || (clip !== undefined && takes.has(clip))) return false
     const { document: now } = session.bus
     if (now === document) return true
     const latest = readFilm(now.nodes).film

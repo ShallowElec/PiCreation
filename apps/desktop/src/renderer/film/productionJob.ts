@@ -144,20 +144,22 @@ const laid = new WeakMap<Preview, { cut: Cut; film: OpenFilm; preview: Preview }
 
 /** `preview` on the pictures `now` plays, which may have come while it waited: what is shown and applied is never of older ones. */
 export function previewNow(preview: Preview, { store, editor, episode, cut }: Here): Preview {
-  const { target, of, review } = preview
+  const { target, of, review, result: made } = preview
   const { view, backend: offering } = target
   const takes = newTakes(view.cut, cut)
   const { film } = editor
-  if (!takes || (!takes.size && equal(film, view.editor.film))) return preview
+  const { doc } = store.state
+  // The versions it changes in other episodes have pictures of their own, which this one's do not tell of.
+  const others = !!made.otherCuts?.length && doc !== target.doc
+  if (!takes || (!takes.size && !others && equal(film, view.editor.film))) return preview
   const known = laid.get(preview)
   if (known?.cut === cut && known.film === film) return known.preview
   const updated = updatedNote(view.cut, cut, episode, of)
-  const { doc } = store.state
   const now: Target = { ...target, doc, view: { ...view, editor, episode, cut } }
   let next: Preview = { ...preview, target: now, ...(updated && { updated }) }
   try {
     const basis = ({ doc, view: { editor, episode, cut } }: Target) => ({ doc, film: editor.film, episode, cut, offering })
-    const full = { ...preview.result, ...(review && { cut: review.full }) }
+    const full = { ...made, ...(review && { cut: review.full }) }
     const result = resultOnNewTakes(basis(target), basis(now), full, of)
     next = { ...next, result, next: previewFilm(now, result) }
     if (review && result.cut) {

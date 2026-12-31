@@ -155,6 +155,8 @@ export function FilmHandoff({
     try {
       const folder = shell ? await folderFor(undefined) : undefined
       if (folder === null || !here.current || !sameProject()) return
+      // What was checked is not what would be packed by now.
+      if (here.current !== request) return setResult({ request: here.current, notice: '剪辑已变更，请核对后重新打包' })
       const made = await api.handoffFilm({ ...request.of, rev: store.state.rev, ...(folder && { folder }) }, id)
       if (!sameProject()) return
       const finished: Result = { request }

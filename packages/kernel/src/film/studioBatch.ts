@@ -166,6 +166,7 @@ export async function runBatch(
         plan.spec.generator,
         { ...cap, amount: remaining },
         work.signal,
+        check,
         async (request) => {
           if (plan.state !== 'running') throw staleBatch()
           if (request.phase === 'queued') agent?.cardProgress?.(stage, request.node, '按已确认的参数生成独立候选，完成后再关联分镜')

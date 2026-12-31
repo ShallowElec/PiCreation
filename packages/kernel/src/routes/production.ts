@@ -47,8 +47,8 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     const target = workOn(session, request, () => backends.info(account))
     if (!target) throw stale()
     const { cut, film, episode, media } = target
-    function check() {
-      if (current() !== session || !target!.holds()) throw stale()
+    function check(clip?: string) {
+      if (current() !== session || !target!.holds(clip)) throw stale()
     }
     // A repair may add independent recipe cards. Whatever else happened on the canvas while one was made, it is paid for.
     async function generated<T extends { node: string }>(work: () => Promise<T>) {
@@ -248,7 +248,9 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
               throw new KernelError('refused', '超出已确认的生成范围或预算')
             runs.delete(clip)
             made = true
-            const result = await target.generated(() => regenerate(parts, session, ctx, cut, clip, cap, signal, approved, tool))
+            const result = await target.generated(() =>
+              regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip), approved, tool),
+            )
             remaining -= result.spent.reduce((amount, c) => amount + c.amount, 0)
             return result
           }
