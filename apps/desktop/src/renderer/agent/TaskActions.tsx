@@ -344,7 +344,7 @@ function TaskPreview({
                       className="link"
                       disabled={sending}
                       onClick={() => {
-                        if (current() && showCutStep(store, { ...target, rev, frame: 0 })) refresh(task.id)
+                        if (current()) showCutStep(store, { ...target, rev, frame: 0 }, () => refresh(task.id))
                       }}
                     >
                       查看原剪辑

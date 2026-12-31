@@ -1,6 +1,7 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
 import { useLayoutEffect } from 'react'
 import { UNTITLED } from '@picreation/kernel/shared/calls/project'
+import { activeEpisode, filmId, openFilm, readFilm, type Opened } from '@picreation/kernel/shared/film'
 import { bringIntoSight, failed } from './actions'
 import { stayed } from './modal'
 import { CANVAS } from './places/places'
@@ -30,6 +31,10 @@ export interface Target {
   cards?: readonly string[]
   /** What the canvas brings into sight as a whole. */
   sight?: readonly string[]
+  /** The episode and cuts to have open there; left out, those open now stay so. */
+  opened?: Opened
+  /** Where the playhead goes in the cut; null drops one still on its way. */
+  seek?: State['agentSeek']
 }
 
 /** What a project can start with. */
@@ -95,32 +100,89 @@ const isStory = (page: Workspace) => page === 'script' || page === 'board'
  * Goes to a page at once: what is not saved yet waits with the film's one writer (`film/project.ts`), which outlives the
  * page it was made on. From a place it goes there too, unless a page of the place keeps the window (`stayed`). 剧本 and 分镜 are one editor, which keeps where its cards go as it turns from one to the other.
  */
-export function goTo(store: Store, target: Target): void {
-  if (target.workspace === store.state.workspace && !target.home) open(store, target)
-  else leave(() => open(store, target))
-}
-
-/** What the page shown asks before it is left, while something on it would end with it. */
-let asks: ((go: () => void) => void) | undefined
-
-/** Goes on with `go`, which takes the page shown or the episode open on it away, once nothing would be lost by it. */
-export function leave(go: () => void): void {
-  if (asks) asks(go)
+export function goTo(
+  store: Store,
+  target: Target,
+  {
+    around = (move) => void move(),
+    agreed,
+  }: {
+    /** Makes the move with what belongs to it, once it is agreed to; `move` says whether it was made. */
+    around?(move: () => boolean): void
+    /** The person has said yes to leaving already. */
+    agreed?: boolean
+  } = {},
+): void {
+  const go = () => around(() => open(store, target))
+  const what = agreed ? undefined : leaves(store.state, target)
+  if (what) leave(store, go, what)
   else go()
 }
 
-export function useAskToLeave(ask: (go: () => void) => void): void {
+/** What the person would do by a move, in the words of the question about it. */
+export type Leaving = '切换版本' | '离开此页' | '打开片段'
+
+const openAt = ({ nodes }: State['doc'], opened: Opened) => {
+  const { id, activeCut } = activeEpisode(openFilm(readFilm(nodes).film, opened))
+  return { id, activeCut }
+}
+
+/** What of the page shown `target` takes away: the page or its episode, or in 剪辑 the cut alone. */
+function leaves({ workspace, doc, opened }: State, target: Target): Leaving | undefined {
+  if (target.home || (target.workspace ?? 'canvas') !== workspace) return '离开此页'
+  if (!target.opened) return undefined
+  const [now, next] = [openAt(doc, opened), openAt(doc, target.opened)]
+  if (now.id !== next.id) return '离开此页'
+  return workspace === 'edit' && now.activeCut !== next.activeCut ? '切换版本' : undefined
+}
+
+/** What the page shown would lose by being left, and how it asks about that. */
+interface Kept {
+  loses(what: Leaving): boolean
+  ask(go: () => void, what: Leaving): void
+}
+let kept: Kept | undefined
+
+/** Whether the page shown has something at work or waiting that ends with it: nothing but the person may leave it then. */
+export const keepsPage = (): boolean => !!kept?.loses('离开此页')
+
+/**
+ * The one gate of whatever opens another cut, episode or page: goes on with `go` once nothing would be lost by it, or
+ * the person agrees. The question is on the page, so a place or 导出 over it gives way first.
+ */
+export function leave(store: Store, go: () => void, what: Leaving = '离开此页'): void {
+  if (!kept?.loses(what)) return go()
+  if (store.state.place.place !== 'canvas' && stayed()) return
+  store.set({ place: CANVAS, exportDialog: null })
+  kept.ask(go, what)
+}
+
+export function useAskToLeave(page: Kept): void {
   useLayoutEffect(() => {
-    asks = ask
+    kept = page
     return () => {
-      asks = undefined
+      kept = undefined
     }
   })
 }
 
-function open(store: Store, target: Target, action?: Start | 'agent'): void {
+/**
+ * Asks before the person's next undo or redo where that shows in another cut than the one open in 剪辑, which the page
+ * turns to for it (`showChanged`). `go` is told whether they were asked.
+ */
+export async function leaveToUndo(store: Store, way: 'undo' | 'redo', go: (agreed: boolean) => Promise<void>): Promise<void> {
+  if (!keepsPage()) return go(false)
+  const { history, doc, opened, workspace, home, place } = store.state
+  const cuts = way === 'undo' ? history.undoCuts : history.redoCuts
+  if (!cuts?.length || workspace !== 'edit' || home || place.place !== 'canvas') return go(false)
+  const { id, activeCut } = openAt(doc, opened)
+  if (cuts.includes(filmId('cut', id, activeCut))) return go(false)
+  leave(store, () => void go(true).catch(failed), '切换版本')
+}
+
+function open(store: Store, target: Target, action?: Start | 'agent'): boolean {
   const away = store.state.place.place !== 'canvas'
-  if (away && stayed()) return
+  if (away && stayed()) return false
   const { workspace = 'canvas', home = false, shot, card, cards, sight, edit } = target
   const turns = !home && !store.state.home && isStory(workspace) && isStory(store.state.workspace)
   // Publish the destination and its selection together. Only the last destination owns outstanding reveal requests.
@@ -132,6 +194,8 @@ function open(store: Store, target: Target, action?: Start | 'agent'): void {
     ...(action && { openAgent: action === 'agent' }),
     exportDialog: null,
     scriptJump: !home && workspace === 'script' ? (target.passage ?? (shot ? { shot } : null)) : null,
+    ...(target.opened && { opened: target.opened }),
+    ...(target.seek !== undefined && { agentSeek: target.seek }),
     ...((home || workspace !== 'edit') && { agentSeek: null }),
     storyAt: target.storyAt ?? (turns ? store.state.storyAt : null),
     firstShot: target.firstShot ?? false,
@@ -142,4 +206,5 @@ function open(store: Store, target: Target, action?: Start | 'agent'): void {
     ...(cards && { selected: new Set(cards) }),
   })
   if (sight?.length) void bringIntoSight(store, sight).catch(failed)
+  return true
 }

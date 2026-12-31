@@ -136,7 +136,7 @@ it('does not reuse marked-picture consent for a whole film and sends no script w
   await page.click('小派看画面 · 联网')
   expect(vision).not.toHaveBeenCalled()
   await page.click('确认发送画面')
-  await task.mock.calls[0]![0](new AbortController().signal)
+  await task.mock.calls[0]![0](new AbortController().signal, vi.fn())
   expect(vision.mock.calls[0]?.[0]).toMatchObject({
     range: { start: 0, end: 72 },
     script: false,

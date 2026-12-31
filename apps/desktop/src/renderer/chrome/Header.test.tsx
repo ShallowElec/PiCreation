@@ -295,7 +295,7 @@ it('has the page asked before another episode is opened from the list of them', 
   const store = page({ at: 'edit', episodes: 2 })
   const ask = vi.fn<(go: () => void) => void>()
   function Page() {
-    useAskToLeave(ask)
+    useAskToLeave({ loses: () => true, ask })
     return <Header store={store} />
   }
   const shown = mount(<Page />)

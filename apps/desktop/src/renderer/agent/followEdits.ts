@@ -180,8 +180,8 @@ export function useFollowEdits(store: Store): void {
         const { workspace, episode } = edit
         const piece = workspace === 'script' ? undefined : edit.piece
         const cuts = workspace === 'edit' ? { ...state.opened.cuts, [episode]: edit.cut } : state.opened.cuts
-        store.set({ opened: { episode, cuts }, agentEdit: { workspace, piece }, agentLine: false })
-        goTo(store, { workspace, shot: workspace === 'board' ? (piece ?? null) : null })
+        store.set({ agentEdit: { workspace, piece }, agentLine: false })
+        goTo(store, { workspace, shot: workspace === 'board' ? (piece ?? null) : null, opened: { episode, cuts } })
         arrived()
       })
     }

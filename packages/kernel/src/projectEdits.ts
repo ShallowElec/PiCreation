@@ -25,6 +25,7 @@ import type { History, Request, SaveState } from './shared/api'
 import type { Principal } from './shared/auth'
 import { sameGeneration } from './shared/delivery'
 import { choicesNamed } from './shared/exported'
+import { filmId, filmPlace } from './shared/film'
 import {
   IMAGE,
   readImage,
@@ -116,6 +117,17 @@ interface ProjectEditsOptions {
   onResult(call: string, before: ProjectDocument, after: ProjectDocument): void
   save: (state: SaveState) => void
   error: (error: unknown) => void
+}
+
+/** The cuts that the film records `ids` are, or are comments on, by the ids of their own records. */
+const cutsOf = (ids: readonly string[], { nodes }: ProjectDocument): string[] => {
+  const cuts = ids.flatMap((id) => {
+    const place = filmPlace(id)
+    if (place?.type === 'cut') return [id]
+    const cut = place?.type === 'review' && nodes[id]?.params['cutId']
+    return typeof cut === 'string' ? [filmId('cut', place!.episode!, cut)] : []
+  })
+  return [...new Set(cuts)]
 }
 
 export class ProjectEdits {
@@ -240,11 +252,15 @@ export class ProjectEdits {
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
   history(actor: Actor = 'user', account?: string): History {
     const target = undoTarget(actor, this.stepAccount(account).account)
+    const cuts = (way: 'undo' | 'redo') => cutsOf(this.bus.nodesOf(way, target), this.bus.document)
+    const [undoCuts, redoCuts] = [cuts('undo'), cuts('redo')]
     return {
       undo: this.bus.undoLabelOf(target),
       undoRev: this.bus.undoRevOf(target),
+      ...(undoCuts.length && { undoCuts }),
       redo: this.bus.redoLabelOf(target),
       redoRev: this.bus.redoRevOf(target),
+      ...(redoCuts.length && { redoCuts }),
     }
   }
 

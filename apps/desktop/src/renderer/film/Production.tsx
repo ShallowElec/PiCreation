@@ -659,12 +659,14 @@ export function Production(props: Props) {
 }
 
 /** What to say once a job was stopped; nothing for one that cannot be. */
-const stopOf = (request: StudioRequest | undefined) =>
-  (request?.type === 'task' && !request.free) || (request?.type === 'repair' && request.operation.generate)
-    ? PAID_STOP
-    : request && ['task', 'repair', 'produce'].includes(request.type)
-      ? UNPAID_STOP
-      : undefined
+const stopOf = ({ request, saving }: Partial<ProductionJob> = {}) =>
+  saving
+    ? undefined
+    : (request?.type === 'task' && !request.free) || (request?.type === 'repair' && request.operation.generate)
+      ? PAID_STOP
+      : request && ['task', 'repair', 'produce'].includes(request.type)
+        ? UNPAID_STOP
+        : undefined
 
 function Panel(view: Props) {
   const { store, editor, tool, foot, onTool, onWork } = view
@@ -702,7 +704,7 @@ function Panel(view: Props) {
   useLayoutEffect(
     () => () => {
       latest.current = undefined
-      tellStopped(stopOf(pending.current?.request))
+      tellStopped(stopOf(pending.current))
       abort()
     },
     [abort],
@@ -724,7 +726,7 @@ function Panel(view: Props) {
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [notice])
 
-  const stopped = stopOf(work?.request)
+  const stopped = stopOf(work)
   const stop = useCallback(() => {
     abort()
     setWork(undefined)
@@ -738,7 +740,7 @@ function Panel(view: Props) {
   }, [onWork, at, working, left, stopped, stop])
   const run = async (request: StudioRequest) => {
     if (pending.current || !latest.current) return
-    const job = { request, id: randomId(), controller: new AbortController() }
+    const job: ProductionJob = { request, id: randomId(), controller: new AbortController() }
     pending.current = job
     hold(tool)
     const current = () => (pending.current === job ? latest.current : undefined)
@@ -747,7 +749,10 @@ function Panel(view: Props) {
     show(undefined)
     tell(undefined)
     try {
-      const response = await productionJob(job, current)
+      const response = await productionJob(job, current, () => {
+        job.saving = true
+        if (current()) setWork({ ...job })
+      })
       if (!current()) return
       if (response.type === 'done') tell(response)
       else show(response)

@@ -112,7 +112,7 @@ function LocalMedia({
     }
     select(sequence ? picked.sort((a, b) => order.compare(a.name, b.name)) : picked)
   }
-  const run = async (signal: AbortSignal) => {
+  const run = async (signal: AbortSignal, saving: () => void) => {
     const items: Material[] = []
     const { rev } = store.state
     const check = () => {
@@ -127,6 +127,7 @@ function LocalMedia({
       }
       check()
       setDone(items.length)
+      saving()
       const accepted = await editor.change((film) => {
         if (!equal(film, editor.film)) throw new Error('项目已变更，请重新确认导入。')
         const added = newMaterials(film.materials, items)

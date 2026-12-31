@@ -55,7 +55,7 @@ export function Versions({
   frame,
   readOnly,
   onChange,
-  onLeave,
+  onOpen,
   onSeek,
   compare,
   onCompare,
@@ -68,8 +68,8 @@ export function Versions({
   frame: number
   readOnly: boolean
   onChange(episode: Episode): Promise<boolean>
-  /** Goes on with what opens another version, once nothing would be lost by it. */
-  onLeave(go: () => void): void
+  /** Opens another version, or adds one and opens that, once nothing would be lost by it; `opened` hears of it then. */
+  onOpen(version: string | StoredCut, opened: (done: Promise<boolean>) => void): void
   onSeek(frame: number): void
   compare?: Comparison
   onCompare?(comparison: Comparison | undefined): void
@@ -100,11 +100,11 @@ export function Versions({
 
   const changeDraft = (next: Partial<typeof named>) => names.fill(active.id, named, next)
 
-  const change = async (next: Episode) => {
+  const saved = async (change: () => Promise<boolean>) => {
     if (saving) return false
     setSaving(true)
     try {
-      const done = await onChange(next)
+      const done = await change()
       if (!done) setError('保存失败，请重试')
       else setError('')
       return done
@@ -115,22 +115,23 @@ export function Versions({
       setSaving(false)
     }
   }
-  const save = (next: Episode) => !readOnly && change(next)
-  const switchCut = async (id: string) => {
-    if (id === active.id || !episode.cuts.some((cut) => cut.id === id)) return false
-    const previous = active.id
-    const changed = await change({ ...episode, activeCut: id })
-    if (changed) setCompareId(previous)
-    return changed
+  const save = (next: Episode) => !readOnly && saved(() => onChange(next))
+  const open = (version: string | StoredCut, opened?: () => void) =>
+    onOpen(version, (done) => {
+      void saved(() => done).then((isOpen) => {
+        if (!isOpen) return
+        setCompareId(active.id)
+        opened?.()
+      })
+    })
+  const switchCut = (id: string) => {
+    if (id !== active.id && episode.cuts.some((cut) => cut.id === id)) open(id)
   }
-  const duplicate = async () => {
+  const duplicate = () => {
     const trimmed = draft.name.trim()
     if (!trimmed) return setError('请输入版本名称')
-    const copy = storedCut(copyCut(shown, randomId(), trimmed, draft.language))
-    if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) {
-      names.drop(active.id)
-      setCompareId(active.id)
-    }
+    if (readOnly) return
+    open(storedCut(copyCut(shown, randomId(), trimmed, draft.language)), () => names.drop(active.id))
   }
   const rename = async () => {
     const trimmed = draft.name.trim()
@@ -174,12 +175,7 @@ export function Versions({
         <section className="film-versions-section">
           <label>
             当前版本
-            <select
-              aria-label="当前版本"
-              value={active.id}
-              disabled={saving}
-              onChange={({ currentTarget: { value } }) => onLeave(() => void switchCut(value))}
-            >
+            <select aria-label="当前版本" value={active.id} disabled={saving} onChange={({ currentTarget: { value } }) => switchCut(value)}>
               {episode.cuts.map((cut) => (
                 <option value={cut.id} key={cut.id}>
                   {cut.name}
@@ -211,7 +207,7 @@ export function Versions({
             <button type="button" disabled={readOnly || saving} onClick={() => void rename()}>
               保存名称
             </button>
-            <button type="button" disabled={readOnly || saving} onClick={() => onLeave(() => void duplicate())}>
+            <button type="button" disabled={readOnly || saving} onClick={duplicate}>
               复制为新版本
             </button>
           </div>
@@ -241,12 +237,7 @@ export function Versions({
           <h3>对比</h3>
           <label>
             A
-            <select
-              aria-label="A 版本"
-              value={active.id}
-              disabled={saving}
-              onChange={({ currentTarget: { value } }) => onLeave(() => void switchCut(value))}
-            >
+            <select aria-label="A 版本" value={active.id} disabled={saving} onChange={({ currentTarget: { value } }) => switchCut(value)}>
               {episode.cuts.map((cut) => (
                 <option value={cut.id} key={cut.id}>
                   {cut.name}
@@ -287,7 +278,7 @@ export function Versions({
                   )}
                 </>
               )}
-              <button type="button" disabled={saving} onClick={() => onLeave(() => void switchCut(donor.id))}>
+              <button type="button" disabled={saving} onClick={() => switchCut(donor.id)}>
                 切到 B
               </button>
               <span>

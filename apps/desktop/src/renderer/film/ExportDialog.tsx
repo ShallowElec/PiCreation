@@ -39,7 +39,7 @@ import { runtimeAt } from '../chrome/settings/Components'
 import { folderFor, remember, SavedHere, Written } from '../chrome/ExportCard'
 import { ArrowBack, ArrowForward } from '../icons'
 import { stayed, useEscapeBack } from '../modal'
-import { CANVAS, jump, placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { saveHere, serverSaves, serverShell, shell } from '../shell'
 import { holds, useStore, type State, type Store } from '../store'
@@ -743,8 +743,8 @@ function Inspection({
   const openSource = () => {
     if (!source || stayed()) return
     const { episodeId } = source
-    if (showCutStep(store, { episodeId, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev }))
-      store.set({ home: false, place: CANVAS, exportDialog: { record, reviewPoints } })
+    const target = { episodeId, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev }
+    showCutStep(store, target, () => store.set({ exportDialog: { record, reviewPoints } }))
   }
   const here = editable && source?.active && editing
   if (scope && !here) request(undefined)

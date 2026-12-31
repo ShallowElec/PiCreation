@@ -222,8 +222,8 @@ class Writer {
     if ((opened.episode ?? id) !== id || (opened.cuts[id] ?? activeCut) !== activeCut) this.turnTo(id, activeCut)
   }
 
-  private turnTo(episode: string, cut: string) {
-    this.store.set({ opened: { episode, cuts: { ...this.store.state.opened.cuts, [episode]: cut } } })
+  private turnTo(episode: string, cut?: string) {
+    this.store.set({ opened: { episode, cuts: { ...this.store.state.opened.cuts, ...(cut !== undefined && { [episode]: cut }) } } })
   }
 
   /** Goes on with what the page's copy of the project holds by now. */
@@ -697,7 +697,7 @@ class Writer {
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
   open = async (id: string, name?: string): Promise<boolean> => {
     const made = name === undefined || (await this.change((film) => ({ ...film, episodes: [...film.episodes, emptyEpisode(id, name)] })))
-    if (made) this.store.set({ opened: { ...this.store.state.opened, episode: id } })
+    if (made) this.turnTo(id)
     return made
   }
 

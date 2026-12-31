@@ -9,7 +9,7 @@ import { api, client } from '../bridge'
 import { openShares } from '../chrome/ExportCard'
 import { sectionsOf } from '../chrome/settings/sections'
 import { stayed } from '../modal'
-import { goTo } from '../pages'
+import { goTo, keepsPage } from '../pages'
 import { CANVAS, jump } from '../places/places'
 import { shell } from '../shell'
 import { drafterOf, holds, type Store } from '../store'
@@ -63,15 +63,20 @@ function offer(store: Store, command: ViewCommand, importRecipes: () => void): v
       void shell.reveal(state.project.dir).catch(failed)
       return
     }
-    if (state.home || state.workspace !== 'canvas') goTo(store, {})
-    store.set({ place: CANVAS })
-    if (target.kind === 'agent') return store.set({ openAgent: true, agentDrafts: [...state.agentDrafts, { name, text: target.draft }] })
-    if (target.kind === 'shares') return openShares(store)
-    if (target.kind === 'importRecipes') return importRecipes()
-    // The canvas may only mount after this click, e.g. when the script was open.
-    store.set({ canvasHint: { ...target, client } })
+    const arrive = () => {
+      store.set({ place: CANVAS })
+      if (target.kind === 'agent')
+        return store.set({ openAgent: true, agentDrafts: [...store.state.agentDrafts, { name, text: target.draft }] })
+      if (target.kind === 'shares') return openShares(store)
+      if (target.kind === 'importRecipes') return importRecipes()
+      // The canvas may only mount after this click, e.g. when the script was open.
+      store.set({ canvasHint: { ...target, client } })
+    }
+    if (state.home || state.workspace !== 'canvas') goTo(store, {}, { around: (move) => void (move() && arrive()) })
+    else arrive()
   }
-  if (!manual && store.state.following === agent && store.state.agents.some((a) => a.id === agent && !a.stopped)) return show()
+  if (!manual && !keepsPage() && store.state.following === agent && store.state.agents.some((a) => a.id === agent && !a.stopped))
+    return show()
   if (!manual && target.kind === 'focus' && target.recommend && (store.state.agentSending || store.state.agentPrompts[0]?.turn === agent)) {
     // The suggestion precedes the receipt. Let follow land the choice without flashing a second invitation.
     // If the person takes over first, leave the way there until they use it or focus that same card themselves.

@@ -135,7 +135,7 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
       count={episodes.length}
       make={(name) => {
         close()
-        leave(() => void editor.open(randomId(), name))
+        leave(store, () => void editor.open(randomId(), name))
       }}
     />
   )
@@ -146,7 +146,7 @@ function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEdito
         picked={id === open.id}
         onPick={() => {
           close()
-          if (id !== open.id) leave(() => void editor.open(id))
+          if (id !== open.id) leave(store, () => void editor.open(id))
         }}
       >
         {name}

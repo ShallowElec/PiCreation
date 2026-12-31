@@ -1,4 +1,4 @@
-import type { AgentProvider } from '@picreation/kernel/shared/agent'
+import type { AgentProvider, CutTarget } from '@picreation/kernel/shared/agent'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { addFindings } from '@picreation/kernel/shared/filmReview'
@@ -8,13 +8,18 @@ import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import type { ProductionResult } from '@picreation/kernel/shared/production'
 import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
+import type { ViewCommand } from '@picreation/kernel/shared/view'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { download } from '../actions'
-import { api } from '../bridge'
+import { download, undo } from '../actions'
+import { targetOf } from '../activity/Lines'
+import { showCutStep, useAgentFollow } from '../agent/follow'
+import { usePageHints } from '../agent/pageHints'
+import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { goTo } from '../pages'
+import { drafterOf } from '../store'
 import { toast } from '../toast'
 import { makePicture } from './assemble'
 import { saveFilm } from './fakeFilm'
@@ -301,6 +306,7 @@ it.each(['版本', '关闭AI 工具'])(
 )
 
 const other: Cut = { ...original, id: 'other', name: '快剪' }
+const inOther: CutTarget = { episodeId: 'ep', cutId: 'other', frame: 0, rev: 0 }
 const ways: [string, string, (at: Awaited<ReturnType<typeof open>>) => Promise<void>][] = [
   ['the version chosen above', '切换版本', ({ page }) => page.fire('change', '剪辑版本', {}, { value: 'other' })],
   ['a copy of the version', '切换版本', ({ page }) => page.click('另存版本')],
@@ -310,6 +316,15 @@ const ways: [string, string, (at: Awaited<ReturnType<typeof open>>) => Promise<v
     async ({ page }) => {
       if (!page.said().includes('关闭版本')) await page.click('版本')
       await page.fire('change', '当前版本', {}, { value: 'other' })
+    },
+  ],
+  ['a change listed in another version', '切换版本', ({ store }) => Promise.resolve(void showCutStep(store, inOther))],
+  [
+    'an entry of 活动 about another version',
+    '切换版本',
+    ({ store }) => {
+      const show = targetOf({ kind: 'edit', targets: [{ id: 'cut/ep/other', name: '快剪' }] }, store.state.doc.nodes)
+      return Promise.resolve(typeof show === 'function' && show(store)).then(() => undefined)
     },
   ],
   ['another page', '离开此页', ({ store }) => Promise.resolve(goTo(store, { workspace: 'board' }))],
@@ -341,6 +356,99 @@ it.each(ways)('asks before %s ends a tool’s work, which only the person agreei
   await page.click(what)
   expect(cancel).toHaveBeenCalledOnce()
   expect(place()).not.toEqual(before)
+})
+
+it('comes back from a place to ask, where the question shows', async () => {
+  const { page, produce, store } = await open()
+  produce.mockReturnValue(new Promise(() => undefined))
+  await page.click('预览导演剪辑')
+  await page.settle(() => store.set({ place: { place: 'settings' } }))
+  await page.settle(() => goTo(store, {}))
+  expect(store.state).toMatchObject({ place: { place: 'canvas' }, workspace: 'edit' })
+  expect(page.text()).toContain('「导演」处理中，离开此页会停止。')
+})
+
+/** Has the kernel take back the person's newest step, which gave the record `id` what it holds beside `was`. */
+function takesBack({ store }: Awaited<ReturnType<typeof open>>, id: string, was: object) {
+  return vi.spyOn(api, 'undo').mockImplementation(() => {
+    const node = store.state.doc.nodes[id]!
+    const changes = [{ table: 'nodes' as const, id, after: { ...node, params: { ...node.params, ...was } } }]
+    store.update({ broadcast: { rev: 1, actor: 'user', command: 'undo', changes }, history: {} })
+    return Promise.resolve({ ok: true, result: { label: '改名', rev: 1, kept: 0, nodes: [id] }, rev: 1 })
+  })
+}
+
+it('asks before an undo that shows in another version, and undoes nothing where the person says no', async () => {
+  const at = await open([], original, [other])
+  const { page, store } = at
+  store.set({ history: { undo: '改名', undoRev: 1, undoCuts: ['cut/ep/other'] } })
+  const takeBack = takesBack(at, 'cut/ep/other', { name: '旧名' })
+  await page.click('预览导演剪辑')
+  await undo(store)
+  await page.settle()
+  expect(page.text()).toContain('「导演」待确认，切换版本会放弃。')
+  await page.click('取消')
+  expect([takeBack.mock.calls.length, store.state.opened.cuts]).toEqual([0, {}])
+  await undo(store)
+  await page.settle()
+  await page.click('切换版本')
+  await page.settle()
+  expect([takeBack.mock.calls.length, store.state.opened.cuts]).toEqual([1, { ep: 'other' }])
+  expect(page.said()).not.toContain('取消')
+})
+
+it('stays for a tool’s work on an undo that shows on another page, and tells of the undo', async () => {
+  const at = await open()
+  const { page, store, produce } = at
+  takesBack(at, 'story/ep', { script: '旧稿' })
+  produce.mockReturnValue(new Promise(() => undefined))
+  await page.click('预览导演剪辑')
+  await undo(store)
+  await page.settle()
+  expect([store.state.workspace, page.said().includes('取消')]).toEqual(['edit', false])
+  expect(toast).toHaveBeenLastCalledWith('已撤销「改名」')
+})
+
+it('is not left by the assistant’s own moves while a tool is at work, and asks nothing about them', async () => {
+  const { page, produce, cancel, store } = await open([], original, [other])
+  produce.mockReturnValue(new Promise(() => undefined))
+  function Followed() {
+    useAgentFollow(store)
+    return <FilmWorkspace store={store} />
+  }
+  page.show(<Followed />)
+  await page.click('AI 工具')
+  await page.click('预览导演剪辑')
+  const free = { currency: 'USD', amount: 0 }
+  const step = { ...inOther, index: 1, label: '调整快剪', workspace: 'edit' as const, reason: '节奏偏慢' }
+  const running = [{ client, turn: 't1', label: '调整快剪', status: '思考中', spent: [], step, model: { spent: free, cap: free } }]
+  await page.settle(() => store.set({ agent: { ...store.state.agent!, running } }))
+  expect(store.state).toMatchObject({ workspace: 'edit', opened: { cuts: {} }, agentManual: 't1' })
+  expect(page.said()).not.toContain('取消')
+  expect(cancel).not.toHaveBeenCalled()
+})
+
+it('offers what a followed agent wants to show elsewhere while a tool is at work, in place of going there', async () => {
+  const { page, produce, store } = await open()
+  produce.mockReturnValue(new Promise(() => undefined))
+  const on = vi.spyOn(api, 'on')
+  const importRecipes = () => undefined
+  function Hinted() {
+    usePageHints(store, importRecipes)
+    return <FilmWorkspace store={store} />
+  }
+  page.show(<Hinted />)
+  await page.click('AI 工具')
+  await page.click('预览导演剪辑')
+  store.set({ following: 'x', agents: [{ id: 'x', actor: 'external:one', name: 'Codex', colour: 0, runs: 0 }] })
+  Object.assign(document, { visibilityState: 'visible' })
+  const heard = on.mock.calls.findLast(([channel]) => channel === 'view')![1] as (command: ViewCommand) => void
+  const target = { kind: 'agent' as const, draft: '海边' }
+  await page.settle(() =>
+    heard({ client, account: drafterOf(store.state), agent: 'x', name: 'Codex', title: '查看草稿', manual: false, target }),
+  )
+  expect([store.state.workspace, page.said().includes('取消')]).toEqual(['edit', false])
+  expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('Codex 建议：查看给 Agent 的草稿')
 })
 
 it('says that a tool’s work stopped when another person’s undo took its version away', async () => {
@@ -388,6 +496,28 @@ it('goes on importing behind another tool with the panel closed, and ends it onl
   await page.settle()
   expect(materials()).toBe(2)
   expect(dot(page)).toBe('已完成')
+})
+
+it('goes on where the person asked to once an import ends by itself, which cannot be stopped as it saves', async () => {
+  const { page, store } = await open()
+  const [file, saved] = [Promise.withResolvers<string>(), Promise.withResolvers<void>()]
+  vi.spyOn(api, 'importImage').mockReturnValue(file.promise)
+  await page.click('批量')
+  await page.click('导入导出')
+  const files = ['a.png', 'b.png'].map((name) => new File([name], name, { type: 'image/png' }))
+  await page.fire('change', '选择本机图片', {}, { type: 'file', files })
+  await page.click('导入到项目')
+  await page.settle(() => goTo(store, { workspace: 'board' }))
+  expect(store.state.workspace).toBe('edit')
+  const execute = vi.mocked(api.execute)
+  const save = execute.getMockImplementation()!
+  execute.mockImplementationOnce((...args) => saved.promise.then(() => save(...args)))
+  await page.settle(() => file.resolve(`${'c'.repeat(64)}.png`))
+  expect(page.said()).not.toContain('停止')
+  await page.settle(() => saved.resolve())
+  await page.settle()
+  expect(store.state.workspace).toBe('board')
+  expect(readFilm(store.state.doc.nodes).film.materials).toHaveLength(1)
 })
 
 it('reads the batch again when an answer to its plan came while another tool was in hand', async () => {

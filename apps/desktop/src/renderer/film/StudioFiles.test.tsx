@@ -115,7 +115,7 @@ function open(version = main, remote = false) {
           onZoom={vi.fn()}
           onInspect={vi.fn()}
           ask={vi.fn()}
-          task={(work) => void work(new AbortController().signal).then((made) => 'type' in made && say(made.message))}
+          task={(work) => void work(new AbortController().signal, vi.fn()).then((made) => 'type' in made && say(made.message))}
           present={vi.fn()}
         />
       </>

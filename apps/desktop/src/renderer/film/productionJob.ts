@@ -41,7 +41,8 @@ export interface StudioTab extends FinishView {
    * Start only after obtaining consent. The panel owns cancellation and the revision on both sides of the call, but for
    * work that saved what it made and says so. `free` is what is shown while work runs that costs nothing.
    */
-  task(work: (signal: AbortSignal) => Promise<ProductionResult | Done>, free?: string): void
+  /** `saving` says that what `work` made is on its way into the project, which stopping it would no longer keep out. */
+  task(work: (signal: AbortSignal, saving: () => void) => Promise<ProductionResult | Done>, free?: string): void
 }
 
 type Target = ReturnType<typeof creationTarget>
@@ -67,6 +68,7 @@ export interface ProductionJob {
   request: StudioRequest
   id: string
   controller: AbortController
+  saving?: boolean
 }
 
 const stale = '剪辑、选区或项目已变更，请返回后重新确认'
@@ -138,7 +140,11 @@ export function chooseProduction(preview: Preview, keep: ReadonlySet<string>): P
 }
 
 /** Plan, execution, audition and commit are separate. Applying a preview never sends the operation a second time. */
-export async function productionJob(job: ProductionJob, current: () => FinishView | undefined): Promise<ProductionStep | Done> {
+export async function productionJob(
+  job: ProductionJob,
+  current: () => FinishView | undefined,
+  saving: () => void,
+): Promise<ProductionStep | Done> {
   const {
     request,
     id,
@@ -190,7 +196,7 @@ export async function productionJob(job: ProductionJob, current: () => FinishVie
   let result: ProductionResult
   if (request.type === 'task') {
     const recipient = finishModel(store.state)
-    const made = await request.work(signal)
+    const made = await request.work(signal, saving)
     if ('type' in made) return made
     result = made
     if (!equal(recipient, finishModel(store.state))) throw new Error('模型或费用设置已变更，请重新确认')

@@ -50,7 +50,7 @@ import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { chordText } from '../keymap'
 import { held } from '../modal'
-import { goTo, useAskToLeave } from '../pages'
+import { goTo, leave, useAskToLeave, type Leaving } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
 import { ConfirmBar } from '../storyboard/ConfirmBar'
@@ -288,14 +288,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const working = doing.find(({ left }) => !left)
   const waiting = doing.find(({ left }) => left)
   /** What the tools would lose by `what`, and what goes on with it. What a job makes is for the item that was selected. */
-  const [leaving, setLeaving] = useState<{ what: '切换版本' | '离开此页' | '打开片段'; film: OpenFilm; go(): void }>()
-  const ending = (what: string) => doing.filter(({ left }) => !left || (left === '待确认' && what !== '打开片段'))
-  if (leaving && (!ending(leaving.what).length || !equal(leaving.film, film))) setLeaving(undefined)
-  const leaveTools = (what: NonNullable<typeof leaving>['what'], go: () => void) => {
-    if (ending(what).length) setLeaving({ what, film, go })
-    else go()
-  }
-  useAskToLeave((go) => leaveTools('离开此页', go))
+  const [leaving, setLeaving] = useState<{ what: Leaving; go(): void }>()
+  const ending = (what: Leaving) => doing.filter(({ left }) => !left || (left === '待确认' && what !== '打开片段'))
+  useAskToLeave({ loses: (what) => ending(what).length > 0, ask: (go, what) => setLeaving({ what, go }) })
+  // It ended while the question was open, or was stopped at the tool: what the person asked for goes on by itself.
+  const free = leaving && !ending(leaving.what).length ? leaving : undefined
+  useLayoutEffect(() => {
+    if (!free) return
+    setLeaving(undefined)
+    free.go()
+  }, [free])
   const reviewing = panel === 'comments' && mayEdit
   /** A comment for everyone has no box. */
   const [toAll, setToAll] = useState(false)
@@ -426,6 +428,21 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       setFrame(Math.min(filmLength(playedCut(to)), Math.round((frame * to.fps) / cut.fps)))
     }
   }
+  /** Opens a version of the episode, or adds one and opens that, in the episode as it is once nothing would be lost by it. */
+  const openVersion = (next: string | StoredCut, opened?: (done: Promise<boolean>) => void) =>
+    leave(
+      store,
+      () => {
+        const done = editor.changeEpisode((_, open) => {
+          const version = typeof next === 'string' ? open.cuts.find((c) => c.id === next) : next
+          if (!version) return { episode: open }
+          changeClock(version)
+          return { episode: { ...open, cuts: typeof next === 'string' ? open.cuts : [...open.cuts, next], activeCut: version.id } }
+        })
+        opened?.(done)
+      },
+      '切换版本',
+    )
   const changeEpisode = (next: Episode) => {
     changeClock(activeCut(next))
     return editor.change(replaceEpisode(film, next))
@@ -575,10 +592,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     const at = reviewFrame(review, target, episode)
     const go = () => {
       if (target.id === cut.id) seek(at)
-      else {
-        void changeEpisode({ ...episode, activeCut: target.id })
-        setFrame(Math.min(at, filmLength(playedCut(target))))
-      }
+      else setFrame(Math.min(at, filmLength(playedCut(target))))
       if (!review.finding) return
       const id = review.finding.item ?? review.clip?.id
       const item = id ? selectedTimelineItem(target, id) : undefined
@@ -587,8 +601,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       setFinding({ cutId: target.id, id: review.id })
       openTool('质检')
     }
-    if (target.id !== cut.id) leaveTools('切换版本', go)
-    else if (review.finding) leaveTools('打开片段', go)
+    if (target.id !== cut.id) openVersion(target.id, go)
+    else if (review.finding) leave(store, go, '打开片段')
     else go()
   }
   const closeSide = useCallback(() => {
@@ -623,10 +637,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const saveAs = () => {
     if (readOnly) return
     const copy = storedCut(copyCut(cut, randomId(), '剪辑 ' + (episode.cuts.length + 1)))
-    leaveTools('切换版本', () => {
-      void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
-      show('versions')
-    })
+    openVersion(copy, () => show('versions'))
   }
   const assemble = (shots: { id: string }[]) => {
     try {
@@ -862,10 +873,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const previewTools = {
     ...previewAudio,
     onInspect(id: string) {
-      leaveTools('打开片段', () => {
-        jump(id)
-        show('inspector')
-      })
+      leave(
+        store,
+        () => {
+          jump(id)
+          show('inspector')
+        },
+        '打开片段',
+      )
     },
     onVersion(id: string, compare: boolean) {
       if (compare) {
@@ -873,8 +888,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         setComparison({ left: cut.id, right: id, mode: 'split' })
         show('versions')
       } else
-        leaveTools('切换版本', () => {
-          void changeEpisode({ ...episode, activeCut: id })
+        openVersion(id, () => {
           setFrame(0)
           show('versions')
         })
@@ -909,11 +923,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       {/* Under the desk the panels go on with their work and keep what was typed in them. */}
       <main ref={page} className="film-workspace" aria-label="剪辑" inert={comparing} onDragEnd={() => setDropTarget(undefined)}>
         <div className="film-commandbar">
-          <select
-            aria-label="剪辑版本"
-            value={cut.id}
-            onChange={({ target: { value } }) => leaveTools('切换版本', () => void changeEpisode({ ...episode, activeCut: value }))}
-          >
+          <select aria-label="剪辑版本" value={cut.id} onChange={({ target: { value } }) => openVersion(value)}>
             {episode.cuts.map((c) => (
               <option value={c.id} key={c.id}>
                 {c.name}
@@ -1327,7 +1337,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 frame={frame}
                 readOnly={readOnly}
                 onChange={changeVersions}
-                onLeave={(go) => leaveTools('切换版本', go)}
+                onOpen={openVersion}
                 onSeek={seek}
                 {...(comparison && { compare: comparison })}
                 onCompare={setComparison}
