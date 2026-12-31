@@ -39,18 +39,23 @@ function pictureFacts({ imageInputs }: BackendModel): string[] {
   ]
 }
 
-/** `entry` is the library's file of `m`, `item` what its backend offers to download it as; a fact nobody states is left out. */
-export function modelFacts(m: BackendModel, entry?: LibraryEntry, item?: LibraryItem): string[] {
-  const card = entry?.card
+/** What is said of `m` in words, which a long list has no room for; `card` is that of its file in the library. */
+export function modelWords(m: BackendModel, card?: LibraryEntry['card']): string[] {
+  return [
+    // While parts are missing, the note tells how to get them, which the reason it is not ready says already.
+    ...(m.note && !m.lacking?.length ? [`about: ${said(m.note, 120)}`] : []),
+    ...(card?.notes ? [`notes: ${said(card.notes, 120)}`] : []),
+    ...(card?.triggerWords?.length ? [`trigger words: ${said(card.triggerWords.join(', '), 120)}`] : []),
+  ]
+}
+
+/** `card` is that of its file in the library, `item` what its backend offers to download it as; a fact nobody states is left out. */
+export function modelFacts(m: BackendModel, card?: LibraryEntry['card'], item?: LibraryItem): string[] {
   const terms = m.licence ?? item?.licence
   const licence = terms ? `${terms.name}${terms.commercial ? '' : ' (restricted commercial use)'}` : card?.licence
   return [
     ...sizeFacts(m),
     ...pictureFacts(m),
-    // While parts are missing, the note tells how to get them, which the reason it is not ready says already.
-    ...(m.note && !m.lacking?.length ? [`about: ${said(m.note, 120)}`] : []),
-    ...(card?.notes ? [`notes: ${said(card.notes, 120)}`] : []),
-    ...(card?.triggerWords?.length ? [`trigger words: ${said(card.triggerWords.join(', '), 120)}`] : []),
     // An editing tool's own guide states its terms.
     ...(licence && !(m.creative?.studio && terms) ? [`licence ${said(licence, 80)}`] : []),
   ]

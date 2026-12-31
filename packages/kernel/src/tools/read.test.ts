@@ -756,7 +756,7 @@ describe('find_models', () => {
     expect(inspection).toEqual({ matches: 3, model: 'TWIN', location: 'MOSS', ready: true })
   })
 
-  it('states what is known of a model, and nothing of what is not', async () => {
+  it('states what is known of a model, nothing of what is not, and its words only once text names it', async () => {
     const drawn = {
       ...model('drawn', 'moss', ['text-to-image', 'references']),
       ...{ file: '/m/drawn', note: 'Flux · 6.5 GB', limits: { pixels: { native: 1048576, max: 3145728 }, side: 2048 } },
@@ -772,12 +772,13 @@ describe('find_models', () => {
       ...{ size: 1, modified: 0, downloaded: false, source: {}, card },
     }
     const find = tools(undefined, { ...info, models }, undefined, undefined, [entry])
-    const [first, second, third] = (await find('find_models')).text.split('\n')
-    for (const fact of [
-      'best at 1.05 MP, at most 3.15 MP · longest side 2048 · up to 4 reference pictures',
-      'about: Flux · 6.5 GB · notes: 擅长风景 · trigger words: ohwx, sks · licence Apache-2.0',
-    ])
-      expect(first).toContain(fact)
+    const [hint, first, second, third] = (await find('find_models')).text.split('\n')
+    expect(hint).toMatch(/^Call find_models with text .*trigger words/)
+    expect(first).toContain('best at 1.05 MP, at most 3.15 MP · longest side 2048 · up to 4 reference pictures · licence Apache-2.0')
+    expect(first).not.toMatch(/about|notes|trigger/)
+    const named = (await find('find_models', { text: 'drawn' })).text
+    expect(named).toContain('licence Apache-2.0 · about: Flux · 6.5 GB · notes: 擅长风景 · trigger words: ohwx, sks')
+    expect(named).not.toContain('Call find_models')
     expect(second).toContain('sizes 1280×720 · licence Community (restricted commercial use)')
     expect(third).not.toMatch(/about|sizes|side|pictures|trigger|licence/)
   })

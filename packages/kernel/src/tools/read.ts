@@ -61,7 +61,7 @@ import type { ThumbWidth } from '../shared/thumbs'
 import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
-import { modelFacts } from './modelFacts'
+import { modelFacts, modelWords } from './modelFacts'
 import { localIndexIssue, matchingModels, modelName, remoteModelIssue, usable, type ModelIndex } from './compute'
 import { planOf } from './creation'
 import { MAX_TEXT } from './dispatcher'
@@ -1162,8 +1162,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
       'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, creative modes, palette limits, ' +
-      'drawing kinds, adjustable sampling settings and defaults, sizes, how many pictures it takes, description, trigger words, licence, ' +
-      'video durations and price. A fact left out is unknown. Narrow with text for longer sampler lists. ' +
+      'drawing kinds, adjustable sampling settings and defaults, sizes, how many pictures it takes, licence, ' +
+      'video durations and price. A fact left out is unknown. Narrow with text for descriptions, notes, trigger words and longer sampler lists. ' +
       'Motion is prompt guidance; move uses native paths. Use edit_studio with the listed studio kind. ' +
       'Pass the model id and runsOn directly to create_pictures, edit_recipes or edit_studio unless the backend is already selected.',
     effect: 'read',
@@ -1287,12 +1287,17 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           'Pass runsOn directly in create_pictures or edit_recipes unless already selected. Use runOn only for actions without runsOn.',
         )
       const library = options.library.state().models
+      const narrowed = !!text || found.length === 1
+      let unsaid = false
       const models = found.map((m) => {
         const b = backends.get(m.backend)
         const places = placesOf(info, m.id)
         const place = placeOf(info, m.id)
         const why = blocked(m)
         const sampling = b && samplingControls(m, b.offers)
+        const card = entryOf(m, library)?.card
+        const words = modelWords(m, card)
+        unsaid ||= !narrowed && words.length > 0
         const capabilities =
           m.takes || m.imageInputs
             ? m.capabilities.map((c) => {
@@ -1321,15 +1326,16 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           }),
           ...(['sampler', 'scheduler'] as const).flatMap((key) => {
             const choices = sampling?.[key]
-            return choices ? [`${key}: ${excerpt(choices.join(', '), text || found.length === 1 ? 1600 : 160)}`] : []
+            return choices ? [`${key}: ${excerpt(choices.join(', '), narrowed ? 1600 : 160)}`] : []
           }),
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
           ...(m.creative?.studio ? studioGuide(m, b, why) : []),
           ...modelFacts(
             m,
-            entryOf(m, library),
+            card,
             b?.library?.items.find((i) => i.kind === 'model' && i.id === (m.offer ?? m.id)),
           ),
+          ...(narrowed ? words : []),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
             ? [
                 `${m.capabilities.includes('text-to-audio') ? 'audio' : 'video'} durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`,
@@ -1343,6 +1349,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')
       })
+      if (unsaid) head.push('Call find_models with text for what is said of a model: its description, notes and trigger words.')
       const shown = fit(models, ROOM - size(head))
       const lines = [...head, ...(found.length ? shown : ['No model matches.'])]
       if (shown.length < found.length) lines.push(`${found.length - shown.length} more; narrow with text or capability.`)
