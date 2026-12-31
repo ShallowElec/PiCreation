@@ -75,7 +75,7 @@
 }
 
 .activity-task:hover {
-  background: var(--sr-s1);
+  background: var(--sr-s2);
 }
 
 .activity-task[aria-current='true'] {
@@ -130,7 +130,7 @@
 .activity-panel {
   padding: 24px 28px;
   border-radius: var(--sr-r16) var(--sr-r16) 0 0;
-  background: var(--sr-s1);
+  background: var(--sr-s2);
 }
 
 .activity-panel > header {
@@ -257,7 +257,7 @@ button.activity-what:hover {
   gap: 8px 12px;
   padding: 10px 12px;
   border-radius: var(--sr-r10);
-  background: var(--sr-s2);
+  background: var(--sr-s3);
 }
 
 .task-line-what {
@@ -278,11 +278,11 @@ button.activity-what:hover {
 }
 
 .task-line .btn {
-  background: var(--sr-s3);
+  background: var(--sr-s4);
 }
 
 .task-line .btn:hover:not([aria-disabled='true']) {
-  background: var(--sr-s4);
+  background: var(--sr-s5);
 }
 
 .task-line .activity-picture {

@@ -3652,8 +3652,14 @@ input.number {
   position: absolute;
   inset: 0;
   translate: 100% 0;
-  background: oklch(from var(--sr-void) l c h / 0.82);
+  background: var(--sr-s1);
   pointer-events: none;
+}
+
+/* A backdrop the person chose shows through, by little enough for words to be read on a bright one. */
+.stage.contrast-backdrop::before,
+.backdrop-sky ~ .stage::before {
+  background: oklch(from var(--sr-s1) l c h / 0.86);
 }
 
 /* A place scrolls as one page; places/place.css says where it stands. The backdrop stays readable behind it, even when it
@@ -3737,8 +3743,8 @@ input.number {
 
 @keyframes place-head-over {
   to {
-    background: var(--sr-void);
-    box-shadow: 0 0 0 100vmax var(--sr-void);
+    background: var(--sr-s1);
+    box-shadow: 0 0 0 100vmax var(--sr-s1);
   }
 }
 
