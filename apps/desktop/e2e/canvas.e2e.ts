@@ -2478,12 +2478,14 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
     await window.keyboard.press('Enter')
     const lighthouse = node(window, '海边的灯塔')
     await expect(lighthouse.locator('.pulse')).toHaveCount(1)
+    // In the middle of the room right of the search, which stays open over the window's left, and clear of it.
     await expect
       .poll(() =>
         lighthouse.evaluate((el) => {
           const r = el.getBoundingClientRect()
-          const [x, y] = [innerWidth / 2, innerHeight / 2]
-          return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+          const search = document.querySelector('.search .flyout')!.getBoundingClientRect().right
+          const [x, y] = [(search + innerWidth) / 2, innerHeight / 2]
+          return r.left >= search && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
         }),
       )
       .toBe(true)

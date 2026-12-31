@@ -677,7 +677,9 @@ test.describe('on a phone', () => {
     try {
       await makePicture(page, [0.5, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const sheet = await openParams(page)
+      // By its key: pressed, its button would keep the focus, and Enter would press it again.
+      await page.keyboard.press('i')
+      const sheet = page.getByRole('complementary', { name: '更多参数' })
       // The 3D view is on, as it is by default, and the phone shows the settings in the sheet all the same.
       await expect(sheet.getByRole('button', { name: '高级', exact: true })).toBeVisible()
       await page.keyboard.press('Enter')
