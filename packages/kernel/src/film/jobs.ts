@@ -190,7 +190,8 @@ export class FilmJobs {
     }
     tell({})
     const progress = (fraction: number) => {
-      const percent = Math.floor(fraction * 100)
+      // Work may report all of it before its file is stored: only a job that is done says 100.
+      const percent = Math.min(Math.floor(fraction * 100), 99)
       // Work that was given up on may go on for a while, when another job has started.
       if (filmUnderWay(job) && percent !== job.progress) tell({ progress: percent })
     }
