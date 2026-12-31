@@ -3,7 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { MediaEntry, MediaMatch } from './filmCreation'
 import type { Film } from './film'
 import { followCut } from './followCut'
-import { currentResult, readImage, shownResult, type Offering, type Result } from './image'
+import { cardTitle, currentResult, readImage, shownResult, type Offering, type Result } from './image'
 import { mediaOf, type MediaAsset } from './media'
 import { MEDIA_ID, mediaKindOf, PICTURE_ID } from './mediaId'
 import { sourceAt } from './retime'
@@ -90,7 +90,8 @@ export function creationMedia(doc: ProjectDocument, film: Film, offering: Offeri
     const card = readImage(node)
     if (!card) continue
     const shown = shownResult(card)
-    const { name, shotId } = card
+    const { shotId } = card
+    const name = cardTitle(doc, card)
     const shot = shotId && shots.get(shotId)
     function take(media: MediaAsset, result: Result | undefined, label: string) {
       const source = mediaOf(name, media)

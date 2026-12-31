@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, titleAt } from '@picreation/kernel/shared/image'
 import { ASSET_ID } from '@picreation/kernel/shared/mediaId'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
@@ -467,6 +467,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
   const pick = useStore(store, (s) => (receipt && s.agentPrompts[0]?.turn === end.turn ? recommendationOf(s) : undefined))
   const node = useStore(store, (s) => pick && s.doc.nodes[pick.node])
   const picture = useMemo(() => readImage(node), [node])
+  const title = useStore(store, (s) => pick && titleAt(s.doc, pick.node))
   const asked = useStore(store, (s) => s.agentPrompts.find(({ turn }) => turn === end.turn)?.text)
   const recovered = useStore(store, (s) => s.agentPrompts.some((prompt) => prompt.turn === end.turn && prompt.resumed))
   const busy = useStore(store, (s) => s.agent?.running.some((turn) => turn.client === client) ?? false)
@@ -486,7 +487,7 @@ function WaysOn({ store, end }: { store: Store; end: ActivityView }) {
       {pick && picture && shownResult(picture)?.asset === pick.asset && (
         <button type="button" className="btn small task-recommendation" onClick={() => goTo(store, { card: pick.node })}>
           <icon.Eye />
-          <span>查看推荐「{picture.name}」</span>
+          <span>查看推荐「{title}」</span>
         </button>
       )}
       {receipt && (edit || receipt.exportId || editingStep(receipt.step)) && <CutReceipt store={store} receipt={receipt} inSheet />}

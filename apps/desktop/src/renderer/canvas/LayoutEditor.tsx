@@ -2,7 +2,7 @@ import { equal } from '@picreation/core'
 import type { CreativeTools } from '@picreation/plugin-api'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { readFilm } from '@picreation/kernel/shared/film'
-import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import {
   layoutPatch,
@@ -531,10 +531,11 @@ function TracePicker({ store, pick }: { store: Store; pick(id: string): void }) 
     for (const node of Object.values(nodes)) {
       const picture = readImage(node)
       if (!picture) continue
+      const name = cardTitle({ nodes }, picture)
       const shown = shownResult(picture)
-      if (shown && kindOf(shown) === 'image') choices.set(shown.asset, picture.name)
+      if (shown && kindOf(shown) === 'image') choices.set(shown.asset, name)
       picture.results.forEach((r, i) => {
-        if (kindOf(r) === 'image' && !choices.has(r.asset)) choices.set(r.asset, `${picture.name} · ${i + 1}`)
+        if (kindOf(r) === 'image' && !choices.has(r.asset)) choices.set(r.asset, `${name} · ${i + 1}`)
       })
     }
     for (const { source } of readFilm(nodes).film.materials)

@@ -233,7 +233,7 @@ export const FocusScene = memo(function FocusScene({
       <Clip
         key={shown.asset}
         result={shown}
-        name={p.name}
+        name={cardTitle(doc, p)}
         small={false}
         playing={open && !chosen && !stopped}
         hidden={false}

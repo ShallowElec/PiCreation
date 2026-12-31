@@ -1,12 +1,14 @@
 /** The cards a storyboard's shots get on the canvas, on the real bus with the app's commands. */
 import type { NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
+import { settingsMetas } from './delivery'
 import { card, file, recipe, result, setup, shot, starts } from './fakeFilm'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { FRAME, membersOf, readFrame } from './shared/frame'
-import { cardRects, cardTitle, IMAGE, nodeRect, readImage } from './shared/image'
+import { cardRects, cardTitle, IMAGE, nodeRect, readImage, titleAt } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
-import { cardsOf } from './shared/shots'
+import { recipeFile } from './shared/recipe'
+import { cardShows, cardsOf, shotVersions } from './shared/shots'
 import { referenceChoices } from './shared/storyboard'
 
 const shots = ['s1', 's2', 's3', 's4', 's5'].map((id) => shot(id, { action: id }))
@@ -51,12 +53,40 @@ it('puts the cards of shots into a frame of their storyboard under what is on th
   expect(film.bus.document).toEqual(before)
 })
 
-it('names the card of a shot after what the shot shows, not after the number it has for now', () => {
+it('calls the card of a shot after what the shot shows, also once those words change', () => {
   const film = setup([card('source', [file('1')], 'gone')], {
     shots: [shot('s1', { action: '灯塔亮起，渡轮靠岸' }), shot('s2', { action: '他回头' })],
   })
   const ids = add(film, [...missing('s1'), { shot: 's2', picture: 'source' }])
-  expect(ids.map((id) => film.bus.document.nodes[id]!.params['name'])).toEqual(['灯塔亮起', '他回头'])
+  const titles = () => ids.map((id) => titleAt(film.bus.document, id))
+  expect(titles()).toEqual(['灯塔亮起', '他回头'])
+  const { story } = film.episode()
+  film.edit({ story: { ...story, shots: story.shots.map((s) => ({ ...s, action: `改过${s.action}` })) } })
+  expect(titles()).toEqual(['改过灯塔亮起', '改过他回头'])
+})
+
+it('names what a card of a shot goes out as after what the shot shows, in the film and in files', () => {
+  const words = (action: string) => ({ shots: [shot('s1', { action })] })
+  const made = card('p', [file('1'), file('2')])
+  const nodes = [{ ...made, params: { ...made.params, name: '未命名' } }]
+  for (const [action, title] of [
+    ['灯塔亮起，渡轮靠岸', '灯塔亮起'],
+    ['他回头', '他回头'],
+  ] as const) {
+    // The same record of the card each time, as when only the shot was edited.
+    const { document } = setup(nodes, words(action)).bus
+    expect(cardShows(document.nodes, 'p')?.name).toBe(title)
+    expect(shotVersions(document, 's1').map((v) => v.source.name)).toEqual([title, title])
+    expect(recipeFile(document, ['p'], [], () => null)?.pictures[0]?.name).toBe(title)
+    expect(
+      settingsMetas(
+        document,
+        ['p'],
+        () => '',
+        () => null,
+      )[0]?.name,
+    ).toBe(title)
+  }
 })
 
 it.each<[string, { name: string; shotId?: string; prompt?: string }, string]>([

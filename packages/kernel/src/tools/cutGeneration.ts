@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { KernelParts } from '../parts'
 import type { ProcessSupervisor } from '../processes'
 import { creationMedia } from '../shared/creationMedia'
-import { cardRects, IMAGE, readImage, shownResult, type ImageParams, type Result } from '../shared/image'
+import { cardRects, cardTitle, IMAGE, readImage, shownResult, type ImageParams, type Result } from '../shared/image'
 import { NODE_SIZE, placeAround } from '../shared/layout'
 import { mediaOf } from '../shared/media'
 import { mediaKindOf } from '../shared/mediaId'
@@ -66,7 +66,7 @@ function target(
     result ??= p.current
     const file = result === p.current ? shownResult(p) : p.results[result]
     if (!file) throw new KernelError('not-found', 'No such result. Inspect the card or wait_for_run first.')
-    candidate = mediaOf(p.name, file, picture)
+    candidate = mediaOf(cardTitle(ctx.session.bus.document, p), file, picture)
   }
   const source = visual(candidate)
   const inFrame = !clip ? 0 : clip.source?.asset === source.asset ? clip.inFrame : inPointIn(clip, source, cut.fps)

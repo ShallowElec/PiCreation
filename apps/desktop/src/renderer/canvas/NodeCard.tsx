@@ -17,6 +17,7 @@ import {
   stepChain,
   storedTextMode,
   takes,
+  titleAt,
   type Freshness,
   type ImageParams,
   type Offering,
@@ -173,6 +174,7 @@ function JustMade({
   src(asset: string): string
   done(): void
 }) {
+  const title = useStore(store, (s) => titleAt(s.doc, id)) ?? p.name
   const pick = (index: number) => {
     if (mayEdit && index !== p.current) void act.setCurrent(store, id, index)
     done()
@@ -191,9 +193,9 @@ function JustMade({
             onClick={() => pick(index)}
           >
             {r?.kind === 'audio' ? (
-              <AudioStrip media={r} name={p.name} compact />
+              <AudioStrip media={r} name={title} compact />
             ) : (
-              still && <img src={src(still)} alt={index === p.current ? p.name : ''} draggable={false} />
+              still && <img src={src(still)} alt={index === p.current ? title : ''} draggable={false} />
             )}
           </button>
         )

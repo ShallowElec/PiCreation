@@ -2343,6 +2343,20 @@ it.each([
   expect(overview(page)).toEqual(shown)
 })
 
+it('describes the current one of the two by two of a shot by what the shot shows', async () => {
+  const { store, done } = making(4)
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.settle(() => {
+    done()
+    const { n1 } = store.state.doc.nodes
+    const unnamed = { ...n1!, params: { ...n1!.params, name: '未命名', shotId: 's1' } }
+    store.set({ doc: { nodes: { n1: unnamed, ...storyOf('s1', '渡轮离岸') }, edges: {} } })
+  })
+  expect(overview(page)).toHaveLength(4)
+  expect(page.tagged('img').map(({ alt }) => alt)).toEqual(['渡轮离岸', '', '', ''])
+})
+
 it('a result picked from the two by two is the one the picture shows, and its picture takes the place of the four', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const { store, done } = making(4)

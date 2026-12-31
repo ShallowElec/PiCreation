@@ -1,7 +1,7 @@
 /** The model never supplies filenames, dimensions or playback metadata. A source is a selection in the open document. */
 import { z } from 'zod'
 import { filmId } from '../shared/film'
-import { currentResult, readImage, shownResult, type ImageParams } from '../shared/image'
+import { cardTitle, currentResult, readImage, shownResult, type ImageParams } from '../shared/image'
 import { inWords } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { MAX_LAYERS, studioMedia, type StudioMedia, type TimedPoint } from '../shared/studio'
@@ -71,7 +71,7 @@ export function studioResult(ctx: ToolContext, { card, result }: { card: string;
   const index = result === undefined ? p.current : result - 1
   const file = p.results[index]
   if (!file) throw new KernelError('invalid', 'No such result. Check the card with inspect_item.')
-  return { file, index, name: p.name }
+  return { file, index, name: cardTitle(ctx.session.bus.document, p) }
 }
 
 export function extraOf(ctx: ToolContext, ref: z.infer<typeof extraField>) {
@@ -87,7 +87,7 @@ export function sourceOf(ctx: ToolContext, ref: Source): StudioSource {
       const card = inspected(ctx, ref, true)
       const shown = shownResult(card)
       if (!shown) throw new KernelError('invalid', '卡片还没有结果，请先生成并用 wait_for_run 等待完成。')
-      return { ...studioMedia(shown), name: card.name }
+      return { ...studioMedia(shown), name: cardTitle(ctx.session.bus.document, card) }
     }
     const id = filmId('material', ref)
     const { bus } = ctx.session
@@ -101,21 +101,22 @@ export function sourceOf(ctx: ToolContext, ref: Source): StudioSource {
     return { name, ...file }
   }
   const p = inspected(ctx, card)
+  const title = cardTitle(ctx.session.bus.document, p)
   const file = result === undefined ? currentResult(p) : p.results[result - 1]
   if (input !== undefined) {
     const recipe = result === undefined ? p.recipe : file?.made?.recipe
     const media = recipe?.creation?.studio?.media[input]
-    if (media) return { ...media, name: `${p.name} · 素材 ${input + 1}` }
+    if (media) return { ...media, name: `${title} · 素材 ${input + 1}` }
   } else if (file) {
     if (layer !== undefined) {
       const part = file.layers?.[layer - 1]
       if (part) return { kind: 'image', asset: part.asset, name: part.name, width: file.width, height: file.height }
     } else if (mask) {
-      if (file.tracking) return { ...file.tracking.mask, name: `${p.name} · 蒙版` }
+      if (file.tracking) return { ...file.tracking.mask, name: `${title} · 蒙版` }
       const kind = file.made?.recipe.creation?.studio?.spec.kind
       const alpha = file.extras?.[0]
-      if ((kind === 'matte' || kind === 'keyer') && alpha?.kind === 'video') return { ...alpha, name: `${p.name} · 透明度蒙版` }
-    } else return { ...studioMedia(file), name: p.name }
+      if ((kind === 'matte' || kind === 'keyer') && alpha?.kind === 'video') return { ...alpha, name: `${title} · 透明度蒙版` }
+    } else return { ...studioMedia(file), name: title }
   }
   throw new KernelError('invalid', `No such source on ${ctx.handles.of('p', card)}. Check its results and saved inputs with inspect_item.`)
 }

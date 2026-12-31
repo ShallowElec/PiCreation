@@ -220,7 +220,7 @@ export function settingsMetas(
   if (shown.some(({ p, recipe }) => needsProjectMedia(p.results[p.current], recipe))) return []
   return shown.map(({ id, p, recipe, seed, provenance }) =>
     metaOf({
-      name: p.name,
+      name: cardTitle(doc, p),
       ...exportedMade(recipe, provenance, p),
       ...(seed === undefined ? {} : { seed }),
       // A model nothing names but its id goes by that, which may hold a path.

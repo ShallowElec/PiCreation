@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Episode } from './film'
-import { nameFromPrompt, OUT, readImage, shownResult, videoOf, type ImageParams, type Recipe } from './image'
+import { cardTitle, nameFromPrompt, OUT, readImage, shownResult, videoOf, type ImageParams, type Recipe } from './image'
 import { kindOf } from './media'
 import { NODE_SIZE } from './layout'
 import { shotAt } from './shotPlaces'
@@ -74,7 +74,7 @@ export function referenceChoices(doc: ProjectDocument): { id: string; name: stri
   return Object.values(doc.nodes).flatMap((node) => {
     const picture = readImage(node)
     const result = picture && shownResult(picture)
-    return result && kindOf(result) === 'image' ? [{ id: node.id, name: picture.name }] : []
+    return result && kindOf(result) === 'image' ? [{ id: node.id, name: cardTitle(doc, picture) }] : []
   })
 }
 
@@ -85,7 +85,8 @@ export function shotPicture(doc: ProjectDocument, shot: StoryShot, recipe: Recip
     : [...new Set(shot.imageIds)].map((from) => ({ from, role: 'reference' as const }))
   const inherited = videoOf(doc, recipe.output, inputs)
   const params: ImageParams = {
-    name: nameFromPrompt(shot.action),
+    // It has no name of its own, and so goes by what the shot shows, whatever that becomes (`cardTitle`).
+    name: nameFromPrompt(''),
     ...(inherited.shotId === shot.id && inherited),
     shotId: shot.id,
     recipe,

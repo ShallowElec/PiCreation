@@ -691,7 +691,7 @@ export const editShots = defineCommand({
         return {
           key,
           shape: result,
-          params: { name: nameFromPrompt(row.action), shotId: row.id, recipe, results: [result], current: 0, size: NODE_SIZE },
+          params: { name: nameFromPrompt(''), shotId: row.id, recipe, results: [result], current: 0, size: NODE_SIZE },
           edges: edges.map(({ from, role }) => ({ from, to: key, port: role, fromPort: OUT })),
           use: true,
           shot: row.id,

@@ -20,7 +20,7 @@ import {
 } from '../shared/film'
 import { unedited } from '../shared/followCut'
 import { FRAME } from '../shared/frame'
-import { readImage, shownResult, type Offering, type Recipe } from '../shared/image'
+import { cardTitle, readImage, shownResult, type Offering, type Recipe } from '../shared/image'
 import { mediaOf } from '../shared/media'
 import { filmChange } from '../shared/reviews'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
@@ -173,7 +173,7 @@ export function filmSource(ctx: ToolContext, asset: string): FilmSource {
   if (card) {
     const shown = shownResult(card)
     if (!shown) throw new KernelError('invalid', 'This card has no result. Call generate, then wait_for_run, or choose another source.')
-    return mediaOf(card.name, shown, asset)
+    return mediaOf(cardTitle({ nodes }, card), shown, asset)
   }
   const { film } = readFilm(nodes)
   const material = film.materials.find(({ id, source }) => id === asset || source.asset === asset)
@@ -183,7 +183,7 @@ export function filmSource(ctx: ToolContext, asset: string): FilmSource {
     if (!picture) continue
     const shown = shownResult(picture)
     const made = shown?.asset === asset ? shown : picture.results.find((one) => one.asset === asset)
-    if (made) return mediaOf(picture.name, made, node.id)
+    if (made) return mediaOf(cardTitle({ nodes }, picture), made, node.id)
   }
   for (const { revisions } of film.entities)
     for (const { references } of revisions) {

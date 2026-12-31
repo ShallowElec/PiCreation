@@ -15,7 +15,7 @@ import { changedLock, editCut, finishEdit, lockText } from '../shared/editCut'
 import { activeCut, cutInEdit, filmId, readFilm, replaceEpisode, type Film, type FilmEdit, type Review } from '../shared/film'
 import { gradeSchema, preferenceSchema, protectedChange, variantSchema } from '../shared/finish'
 import { boardOf, followCut, framesOf, storedCut, takeShots } from '../shared/followCut'
-import { readImage, shownResult } from '../shared/image'
+import { cardTitle, readImage, shownResult } from '../shared/image'
 import { mediaOf } from '../shared/media'
 import { mediaKindOf } from '../shared/mediaId'
 import { balanceAudio, copyItems, groupItems, moveItems, placeClip, removeItems } from '../shared/montage'
@@ -664,7 +664,7 @@ async function place(
   const index = op.result ?? card.current
   const result = index === card.current ? shownResult(card) : card.results[index]
   if (!result) invalid('No such result. Wait for generation or select a result from read_cut.')
-  const source = mediaOf(card.name, result, op.picture)
+  const source = mediaOf(cardTitle(before.document, card), result, op.picture)
   if (mediaKindOf(source.asset) !== source.kind) invalid('This result has inconsistent media metadata. Choose another version.')
   if (!(await resolveAsset(ctx.session)(source.asset)))
     invalid('The result file is unavailable. Choose another version or generate it again.')

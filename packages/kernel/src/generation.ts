@@ -334,6 +334,7 @@ export class GenerationRuns {
             const results = await this.#use.results.storePaid(call, forRun(kept), made, since)
             since = performance.now()
             if (signal.aborted) unseen += results.length
+            // Without `missing`: its shot has a picture now, for which 重试 would leave out the rest of its own.
             kept = {
               job,
               results: [...kept.results, ...results],

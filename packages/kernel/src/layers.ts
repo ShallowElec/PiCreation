@@ -12,7 +12,7 @@ import { labelledPicture } from './shared/aiLabel'
 import { packetWith } from './shared/aiLabelXmp'
 import type { Composition, LayerEdit } from './shared/calls/delivery'
 import { cleanName } from './shared/delivery'
-import { readImage } from './shared/image'
+import { cardTitle, readImage } from './shared/image'
 import { kindOf } from './shared/media'
 import { assetType } from './shared/mediaId'
 import { KernelError } from './shared/rpc'
@@ -88,7 +88,7 @@ async function stackOf(session: Session, { id, resultIndex, asset, layers }: Lay
   if (!original.fullPng) throw changed()
   const label = await session.labelOf([asset, ...sources.keys()])
   if (session.closed) throw changed()
-  return { width, height, layers: placed, name: card.name, label }
+  return { width, height, layers: placed, name: cardTitle(session.bus.document, card), label }
 }
 
 /** A replacement fits inside the original frame. Re-encoding also strips any embedded recipes from SVG payloads. */

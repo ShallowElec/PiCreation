@@ -18,6 +18,7 @@ import { creativePlan } from '../shared/creativePlan'
 import { activeCut, type Episode } from '../shared/film'
 import {
   cardRects,
+  cardTitle,
   castAmong,
   fitChange,
   IMAGE,
@@ -120,7 +121,7 @@ function variant(session: Session, account: string, node: string): Draft {
   if (typeof job === 'string' || !card?.recipe || job.recipe.output === 'audio')
     throw new KernelError('unavailable', '这张卡片没有可用的画面生成配方，请检查输入和模型')
   return {
-    name: nameOf(card.name),
+    name: nameOf(cardTitle(session.bus.document, card)),
     job: {
       node,
       recipe: { ...job.recipe, count: 1, seed: null },
@@ -390,10 +391,10 @@ export async function batchDisclosure(
   if (prior?.phase === 'queued') {
     const previous = pending(session, account, prior)
     if (previous.kind !== 'held')
-      return `「${nameOf(previous.card.name)}」只取回原任务结果，不重新提交；原报价 ${prior.cost.map(money).join(' + ') || '免费'}。`
+      return `「${nameOf(cardTitle(session.bus.document, previous.card))}」只取回原任务结果，不重新提交；原报价 ${prior.cost.map(money).join(' + ') || '免费'}。`
     const job = session.job(prior.node, account)
     if (typeof job === 'string') throw changed()
-    const held = await plan(parts, session, account, { job, name: nameOf(previous.card.name) }, prior)
+    const held = await plan(parts, session, account, { job, name: nameOf(cardTitle(session.bus.document, previous.card)) }, prior)
     if (held.quote.fingerprint !== approvedFingerprint) throw changed()
     return held.quote.disclosure
   }
@@ -485,7 +486,7 @@ async function result(
   await session.ledger.saved()
   signal.throwIfAborted()
   if (parts.current() !== session || readImage(session.bus.document.nodes[node])?.results[0]?.asset !== first.asset) throw changed()
-  return { source: mediaOf(card.name, first, node), spent, node }
+  return { source: mediaOf(cardTitle(session.bus.document, card), first, node), spent, node }
 }
 
 async function createCard(

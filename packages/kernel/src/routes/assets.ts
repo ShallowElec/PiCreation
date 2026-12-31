@@ -12,7 +12,7 @@ import type { RawProject } from '../formats'
 import { readFilm } from '../shared/film'
 import { cutSources, type FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
-import { defaultRecipe, readImage, type Recipe } from '../shared/image'
+import { cardTitle, defaultRecipe, readImage, type Recipe } from '../shared/image'
 import { mediaOf } from '../shared/media'
 import { assetType, MESH_ID, PICTURE_ID } from '../shared/mediaId'
 import { isFull, messageOf } from '../shared/reason'
@@ -127,10 +127,11 @@ export function assetsRoutes({
       for (const node of Object.values(doc.nodes)) {
         const p = readImage(node)
         if (!p) continue
+        const name = cardTitle(doc, p)
         for (const [i, result] of p.results.entries()) {
-          add(mediaOf(p.name, result))
+          add(mediaOf(name, result))
           if (!result.extras) continue
-          for (const [n, file] of result.extras.entries()) add(mediaOf(`${p.name} · 结果 ${i + 1} · 附件 ${n + 1}`, file))
+          for (const [n, file] of result.extras.entries()) add(mediaOf(`${name} · 结果 ${i + 1} · 附件 ${n + 1}`, file))
         }
       }
       // A cut can be the last owner of a file after its card or library entry is removed.

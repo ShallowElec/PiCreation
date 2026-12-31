@@ -7,7 +7,7 @@ import { storyboardLines, voiceCues } from './creationVoice'
 import type { Episode } from './film'
 import { dialogueLayout, voicePicture } from './filmDependencies'
 import { followCut } from './followCut'
-import { readImage, shownResult, type Offering } from './image'
+import { cardTitle, readImage, shownResult, type Offering } from './image'
 import { kindOf } from './media'
 import { mediaKindOf } from './mediaId'
 import { itemId, rangeSchema, type FilmRange } from './productionFields'
@@ -211,7 +211,7 @@ function cardTargets(
       continue
     }
     const shot = card.shotId && selected.chosen.get(card.shotId)
-    const label = display(card.name) || '素材卡'
+    const label = display(cardTitle(doc, card)) || '素材卡'
     const shown = shownResult(card)
     const own = !!card.recipe?.prompt.trim()
     const target: ReworkTarget = {

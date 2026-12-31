@@ -6,6 +6,7 @@
 import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { filmId, readFilm } from './film'
 import {
+  cardTitle,
   inputEdges,
   NOTHING_OFFERED,
   readImage,
@@ -48,27 +49,32 @@ interface Shown {
   source: FilmSource
 }
 
-function shotCard(node: NodeRecord): ShotCard | null {
-  const p = readImage(node)
-  if (p?.shotId === undefined) return null
+function shotCard(node: NodeRecord, p: ImageParams, title: string): ShotCard | null {
   const shown = shownResult(p)
   // A voice or a sound made for the shot is heard with it, and is no picture of it.
   if ((shown ? kindOf(shown) : p.recipe?.output) === 'audio') return null
-  return { id: node.id, p, ...(shown && { source: mediaOf(p.name, shown, node.id) }) }
+  return { id: node.id, p, ...(shown && { source: mediaOf(title, shown, node.id) }) }
 }
 
-/** Records never change once stored, so each card is read once, and each document's cards are sorted by shot once. */
-const read = new WeakMap<NodeRecord, ShotCard | null>()
+/**
+ * Records never change once stored, so each card is read once for each title its shot gives it, and each document's cards
+ * are sorted by shot once.
+ */
+const read = new WeakMap<NodeRecord, { p: ImageParams | null; title?: string; card?: ShotCard | null }>()
 const sorted = new WeakMap<Nodes, ReadonlyMap<string, ShotCard[]>>()
 
-function cardOf(node: NodeRecord): ShotCard | null {
-  let card = read.get(node)
-  if (card === undefined) read.set(node, (card = shotCard(node)))
-  return card
+function cardOf(nodes: Nodes, node: NodeRecord): ShotCard | null {
+  let known = read.get(node)
+  if (!known) read.set(node, (known = { p: readImage(node) }))
+  const { p } = known
+  if (p?.shotId === undefined) return null
+  const title = cardTitle({ nodes }, p)
+  if (known.card === undefined || known.title !== title) Object.assign(known, { title, card: shotCard(node, p, title) })
+  return known.card ?? null
 }
 
 /** What the card `id` of a shot shows. */
-export const cardShows = (nodes: Nodes, id: string): FilmSource | undefined => (nodes[id] ? cardOf(nodes[id])?.source : undefined)
+export const cardShows = (nodes: Nodes, id: string): FilmSource | undefined => (nodes[id] ? cardOf(nodes, nodes[id])?.source : undefined)
 
 /**
  * When a card came to its shot; for one that was not told, when its first result was made, and past any time for one
@@ -83,7 +89,7 @@ const since = ({ p }: ShotCard) => p.shotSince ?? p.results[0]?.made?.at ?? Numb
 export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
   let byShot = sorted.get(nodes)
   if (!byShot) {
-    const cards = Object.values(nodes).flatMap((node) => cardOf(node) ?? [])
+    const cards = Object.values(nodes).flatMap((node) => cardOf(nodes, node) ?? [])
     byShot = Map.groupBy(
       cards.sort((a, b) => since(a) - since(b)),
       ({ p }) => p.shotId!,
@@ -259,7 +265,7 @@ export function shotVersions(doc: ProjectDocument, shot: string): Version[] {
   return cardsOf(doc.nodes, shot).flatMap(({ id, p, source }) =>
     p.results.map((result, i) => {
       const current = i === p.current
-      const plays = current && source ? source : mediaOf(p.name, result, id)
+      const plays = current && source ? source : mediaOf(cardTitle(doc, p), result, id)
       return { card: id, result, source: plays, current, inUse: current && id === shown }
     }),
   )

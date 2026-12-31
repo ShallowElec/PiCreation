@@ -15,6 +15,7 @@ import { boardOf, followCut, takeShots } from '../shared/followCut'
 import {
   canMake,
   cardRects,
+  cardTitle,
   IMAGE,
   inputIssue,
   isSettingNode,
@@ -314,7 +315,7 @@ async function inventory(parts: KernelParts, ctx: ToolContext, before: Active, a
         continue
       }
       job = existing
-      name = original.p.name
+      name = cardTitle(document, original.p)
     } else {
       try {
         const draft = newShotDraft(document, episode, shot, info, parts.settings(account), fallback!, seconds)

@@ -14,7 +14,7 @@ import { runEntry, type RunOrigin } from './runs'
 import type { SessionBackends } from './session'
 import { aiLabel, APP } from './shared/aiLabel'
 import { exportedMade } from './shared/exported'
-import { imageParamsSchema, readImage, type GenerationRecord, type Provenance, type Result } from './shared/image'
+import { imageParamsSchema, readImage, titleAt, type GenerationRecord, type Provenance, type Result } from './shared/image'
 import { renamedRecipe } from './shared/models'
 
 interface GenerationResultsOptions {
@@ -315,7 +315,7 @@ export class GenerationResults {
       results.push(result)
     } else {
       const meta: ExportMeta = {
-        name: readImage(this.#use.edits.bus.document.nodes[job.node])?.name ?? '',
+        name: titleAt(this.#use.edits.bus.document, job.node) ?? '',
         ...exportedMade(job.recipe, provenance),
         ...(made.seed === undefined ? {} : { seed: made.seed }),
         ...(modelName ? { modelName } : {}),

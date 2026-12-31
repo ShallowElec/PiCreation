@@ -1,4 +1,4 @@
-import { readImage } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage } from '@picreation/kernel/shared/image'
 import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { useStore } from '../../store'
 import { Field, Slider } from '../controls'
@@ -152,9 +152,10 @@ export function GradeEditor(props: Props) {
     for (const node of Object.values(nodes)) {
       const card = readImage(node)
       if (!card) continue
-      card.results.forEach(({ studioData }, i) => add(studioData?.lut, `result:${i}:${node.id}`, `${card.name} · 结果 ${i + 1}`))
+      const title = cardTitle({ nodes }, card)
+      card.results.forEach(({ studioData }, i) => add(studioData?.lut, `result:${i}:${node.id}`, `${title} · 结果 ${i + 1}`))
       const saved = card.recipe?.creation?.studio?.spec
-      if (saved?.kind === 'grade') add(saved.lut, `card:${node.id}`, `${card.name} · 已存配方`)
+      if (saved?.kind === 'grade') add(saved.lut, `card:${node.id}`, `${title} · 已存配方`)
     }
     add(result?.studioData?.lut, 'selected', '所选结果')
     return Array.from(choices, ([lut, choice]) => ({ lut, ...choice }))

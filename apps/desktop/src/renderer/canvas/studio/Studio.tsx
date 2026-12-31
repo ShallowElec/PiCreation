@@ -1,5 +1,5 @@
 import { equal } from '@picreation/core'
-import { readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { JobCheck } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
@@ -304,7 +304,7 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
         : '已保存的创作配方'
     const text =
       picture && (result || picture.recipe?.creation?.studio)
-        ? `请用本机创作工具处理画布上「${picture.name}」的${which}，保留原卡片，另存为新卡。我的要求是：`
+        ? `请用本机创作工具处理画布上「${cardTitle(store.state.doc, picture)}」的${which}，保留原卡片，另存为新卡。我的要求是：`
         : '请用本机声音设计工具新建配音卡。我的台词和声音要求是：'
     close()
     store.set({ ...(id !== null && { showNode: id }), openAgent: true, agentDrafts: [{ name: title, text }, ...store.state.agentDrafts] })
@@ -426,7 +426,7 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
         )}
         <strong>{heading}</strong>
         <span className="studio-name">
-          {picture?.name}
+          {picture && cardTitle(store.state.doc, picture)}
           {result && picture && picture.results.length > 1 ? ` · 结果 ${index + 1}` : ''}
         </span>
         {choose && source?.asset === start.source?.asset && source?.mesh === start.source?.mesh && (

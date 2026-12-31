@@ -387,7 +387,7 @@ export function cardActions(
             label: entity.name,
             hint: kindName[entity.kind],
             ...(has && { disabled: `已是「${entity.name}」的主图` }),
-            run: () => void givePicture(store, entity, mediaOf(p!.name, shown, first)).catch(act.failed),
+            run: () => void givePicture(store, entity, mediaOf(cardTitle(store.state.doc, p!), shown, first)).catch(act.failed),
           }
         }),
         run: () => undefined,

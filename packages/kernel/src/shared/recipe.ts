@@ -27,6 +27,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { explainIssues, type FieldTitles } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import {
+  cardTitle,
   freshness,
   IMAGE,
   inputEdges,
@@ -37,6 +38,7 @@ import {
   recipeSchema,
   roles,
   runRecipe,
+  titleAt,
   type ImageParams,
   type Recipe,
 } from './image'
@@ -170,7 +172,7 @@ export function recipeFile(
       const written = standaloneRecipe(recipe, p, p.results[p.current])
       if (!written) throw new KernelError('refused', NEEDS_PROJECT)
       return {
-        name: p.name,
+        name: cardTitle(doc, p),
         size: p.size,
         position: { x: node.position.x - middle.x, y: node.position.y - middle.y },
         model: { id: written.model, ...(name ? { name } : {}) },
@@ -178,7 +180,7 @@ export function recipeFile(
         edits: stepsOf(p).map((step) => exportedStep(step, fields, p)),
         inputs: inputs.map(({ role, node: source }) => {
           const from = index.get(source)
-          return { role, name: readImage(doc.nodes[source])?.name ?? '', ...(from === undefined ? {} : { from }) }
+          return { role, name: titleAt(doc, source) ?? '', ...(from === undefined ? {} : { from }) }
         }),
       }
     }),

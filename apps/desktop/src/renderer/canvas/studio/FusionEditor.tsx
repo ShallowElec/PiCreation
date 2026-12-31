@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, EntityRevision, OpenFilm } from '@picreation/kernel/shared/film'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import { currentRevision } from '@picreation/kernel/shared/settingPictures'
 import { shotWords } from '@picreation/kernel/shared/shotWords'
@@ -58,7 +58,7 @@ function referenceSources(film: OpenFilm, { nodes }: ProjectDocument): Source[] 
       seen.add(key)
       sources.push({
         id,
-        title: `${card.name} · ${label} · ${roles.join(' / ')}`,
+        title: `${cardTitle({ nodes }, card)} · ${label} · ${roles.join(' / ')}`,
         read: () => ({ parts: studio.media.map((picture, i) => ({ role: roles[i]!, picture })) }),
       })
     }
@@ -78,8 +78,8 @@ function referenceSources(film: OpenFilm, { nodes }: ProjectDocument): Source[] 
           for (const id of shot.imageIds) {
             const card = readImage(nodes[id])
             const picture = card && shownResult(card)
-            if (!card || !picture || kindOf(picture) !== 'image') missing.push(card?.name ?? '分镜参考图')
-            else if (!parts.some((p) => p.picture.asset === picture.asset)) parts.push({ role: card.name, picture })
+            if (!card || !picture || kindOf(picture) !== 'image') missing.push(card ? cardTitle({ nodes }, card) : '分镜参考图')
+            else if (!parts.some((p) => p.picture.asset === picture.asset)) parts.push({ role: cardTitle({ nodes }, card), picture })
           }
           return { parts, missing, words: shotWords(shot, [], 'image') || shot.source }
         },

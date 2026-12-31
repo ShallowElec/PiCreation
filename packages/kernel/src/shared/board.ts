@@ -73,9 +73,9 @@ const heightOf = ({ width, height }: BoardCard['shape']) => (NODE_SIZE * height)
 /**
  * Where new cards of `episode` go: in its frame, at the place its shot has in the order of the board, or the next one
  * free there. A frame with no room grows down, or else to the right, but never over anything that is not in it; one that
- * cannot is left as it is, and the cards go in a new one, never into a frame of something else that stands in or round it.
- * That stands under everything on the canvas, with a place for
- * every shot, so that the cards added later stand in order without any being moved. Nothing already there moves.
+ * cannot is left as it is, and the cards go in a new one, never into a frame round it that holds cards of another storyboard too.
+ * The new one stands under everything on the canvas, with a place for every shot, so that the cards added later stand in
+ * order without any being moved. Nothing already there moves.
  */
 export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'>, cards: readonly BoardCard[]): BoardPlaces {
   const order = new Map(episode.story.shots.map(({ id }, i) => [id, i]))

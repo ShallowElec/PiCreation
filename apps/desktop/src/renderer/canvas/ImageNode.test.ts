@@ -90,6 +90,7 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
     createElement(ImageNode, {
       node: { id: 'p' } as NodeRecord,
       p,
+      title: '灯塔',
       rect: { x: 0, y: 0, w: 260, h: 260 },
       run: undefined,
       state: null,
@@ -137,6 +138,7 @@ it('the picture edited shows only the state looked at, with no older result behi
     createElement(ImageNode, {
       node: { id: 'p' } as NodeRecord,
       p,
+      title: '灯塔',
       rect: { x: 0, y: 0, w: 260, h: 260 },
       run: undefined,
       state: null,
@@ -160,6 +162,7 @@ it('keeps the picture clear and confines a running masked edit step’s grain to
     createElement(ImageNode, {
       node: { id: 'p' } as NodeRecord,
       p,
+      title: '灯塔',
       rect: { x: 0, y: 0, w: 260, h: 260 },
       run: RUNNING,
       state: 's1',
@@ -187,6 +190,7 @@ it('covers an unmasked running edit step with grain across the whole picture', (
     createElement(ImageNode, {
       node: { id: 'p' } as NodeRecord,
       p,
+      title: '灯塔',
       rect: { x: 0, y: 0, w: 260, h: 260 },
       run: RUNNING,
       state: 's1',
@@ -207,6 +211,7 @@ const looked = (state: string | null, asset: string, run?: RunningState) =>
   createElement(ImageNode, {
     node: { id: 'p' } as NodeRecord,
     p: cutOut('white'),
+    title: '灯塔',
     rect: { x: 0, y: 0, w: 260, h: 260 },
     run,
     state,
@@ -241,6 +246,7 @@ it('turns a crop preview in a swapped box without stretching it, then mirrors it
     createElement(ImageNode, {
       node: { id: 'p' } as NodeRecord,
       p,
+      title: '灯塔',
       rect: { x: 0, y: 0, w: 260, h: 520 },
       run: undefined,
       state: null,

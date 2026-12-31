@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { privateText, refOf } from '@picreation/kernel/shared/creationMedia'
 import { storyboardLines } from '@picreation/kernel/shared/creationVoice'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { reworkReport, type ReworkReport, type ReworkRoot, type ReworkTarget } from '@picreation/kernel/shared/rework'
 import { allCardsOf, shotVersions } from '@picreation/kernel/shared/shots'
 import { audible, cutSources, laidOut } from '@picreation/kernel/shared/timeline'
@@ -53,9 +53,9 @@ function sources({ story }: StudioTab['episode'], cut: StudioTab['cut'], { nodes
     const image = readImage(nodes[card])
     if (!image) continue
     const shown = shownResult(image)
-    if (shown) add({ card, ref: refOf(shown.asset) }, `画布 · ${image.name} · 当前版`)
+    if (shown) add({ card, ref: refOf(shown.asset) }, `画布 · ${cardTitle({ nodes }, image)} · 当前版`)
     for (const [i, result] of image.results.entries()) {
-      if (result.asset !== shown?.asset) add({ card, ref: refOf(result.asset) }, `画布 · ${image.name} · 第 ${i + 1} 版`)
+      if (result.asset !== shown?.asset) add({ card, ref: refOf(result.asset) }, `画布 · ${cardTitle({ nodes }, image)} · 第 ${i + 1} 版`)
     }
   }
   let line = 0

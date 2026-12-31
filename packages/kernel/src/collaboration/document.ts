@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { equal } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import type { Session } from '../session'
 import { peerDocument, peerItem, type PeerItem } from '../shared/calls/collaboration'
 import {
@@ -16,7 +16,7 @@ import {
 } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
 import { peerCut, sharedCut } from '../shared/peerFilm'
-import { IMAGE, NOTHING_OFFERED, readImage, shownResult } from '../shared/image'
+import { cardTitle, IMAGE, NOTHING_OFFERED, readImage, shownResult, titleAt } from '../shared/image'
 import { filmChange } from '../shared/reviews'
 import { mediaOf } from '../shared/media'
 import { cutSources, type Cut, type FilmSource, type StoredCut } from '../shared/timeline'
@@ -28,9 +28,9 @@ const unique = (sources: readonly FilmSource[]) =>
   [...Map.groupBy(sources, ({ asset }) => asset).values()].flatMap((same) =>
     same.filter((source, i) => same.findIndex((other) => equal(other, source)) === i),
   )
-const sourceOf = (image: ReturnType<typeof readImage>): FilmSource | undefined => {
+const sourceOf = (doc: Pick<ProjectDocument, 'nodes'>, image: ReturnType<typeof readImage>): FilmSource | undefined => {
   const shown = image && shownResult(image)
-  return shown ? mediaOf(image.name, shown) : undefined
+  return shown ? mediaOf(cardTitle(doc, image), shown) : undefined
 }
 /** `cut` as a peer sees it. An edit is taken while this says what it was made of, so it follows from the document alone. */
 const seen = (session: Session, episode: Episode, cut: StoredCut): Cut => followCut(session.bus.document, episode, cut, NOTHING_OFFERED)
@@ -48,7 +48,7 @@ function projection(session: Session, opened: Opened) {
     ...(visible ? cutSources(cut) : []),
     ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
     ...Object.values(nodes).flatMap((node) => {
-      const source = sourceOf(readImage(node))
+      const source = sourceOf(session.bus.document, readImage(node))
       return source ? [source] : []
     }),
   ])
@@ -100,7 +100,7 @@ export function snapshot(session: Session, project: string, opened: Opened) {
   for (const node of Object.values(nodes)) {
     const words = readWords(node)
     if (!words && node.type !== IMAGE) continue
-    const name = (words?.name || readImage(node)?.name || '卡片 ' + ++number).slice(0, 256)
+    const name = (words?.name || titleAt(session.bus.document, node.id) || '卡片 ' + ++number).slice(0, 256)
     if (words) items.push({ key: 'text:' + node.id, kind: 'text', name, value: words.text })
     items.push({ key: 'position:' + node.id, kind: 'position', name, value: node.position.x + ',' + node.position.y })
   }
@@ -108,7 +108,7 @@ export function snapshot(session: Session, project: string, opened: Opened) {
     const image = readImage(node)
     const words = readWords(node)
     if (!image && !words) return []
-    const preview = sourceOf(image)
+    const preview = sourceOf(session.bus.document, image)
     return [
       {
         id: node.id,

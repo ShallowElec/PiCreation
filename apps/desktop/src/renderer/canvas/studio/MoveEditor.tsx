@@ -1,5 +1,5 @@
 import { equal } from '@picreation/core'
-import { readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { moveSize, projectTrack, type TimedPoint } from '@picreation/kernel/shared/studio'
 import { pinRuns, pinTrajectory } from '@picreation/kernel/shared/studioReuse'
 import type { StudioData } from '@picreation/plugin-api'
@@ -34,7 +34,7 @@ function usePaths(store: Props['store']) {
     for (const node of Object.values(nodes)) {
       const image = readImage(node)
       if (!image) continue
-      const name = image.name || '未命名'
+      const name = cardTitle({ nodes }, image) || '未命名'
       const from = (recipe: Recipe, label: string, current?: Recipe | null) => {
         const motion = recipe.creation?.motion
         if (motion && !equal(motion, current?.creation?.motion)) {
