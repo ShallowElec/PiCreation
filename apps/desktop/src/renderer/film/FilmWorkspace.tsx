@@ -287,12 +287,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const doing = Object.values(works).filter((work) => work !== undefined)
   const working = doing.find(({ left }) => !left)
   const waiting = doing.find(({ left }) => left)
-  /** What the tools would lose by `what`, and what goes on with it. What a job makes is for the item that was selected. */
+  /** The move that would lose what the tools are at, while the person is asked about it. */
   const [leaving, setLeaving] = useState<{ what: Leaving; go(): void }>()
-  const ending = (what: Leaving) => doing.filter(({ left }) => !left || (left === '待确认' && what !== '打开片段'))
-  useAskToLeave({ loses: (what) => ending(what).length > 0, ask: (go, what) => setLeaving({ what, go }) })
+  const ending = doing.filter(({ left }) => !left || left === '待确认')
+  useAskToLeave({ loses: () => ending.length > 0, ask: (go, what) => setLeaving({ what, go }) })
   // It ended while the question was open, or was stopped at the tool: what the person asked for goes on by itself.
-  const free = leaving && !ending(leaving.what).length ? leaving : undefined
+  const free = leaving && !ending.length ? leaving : undefined
   useLayoutEffect(() => {
     if (!free) return
     setLeaving(undefined)
@@ -602,7 +602,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       openTool('质检')
     }
     if (target.id !== cut.id) openVersion(target.id, go)
-    else if (review.finding) leave(store, go, '打开片段')
     else go()
   }
   const closeSide = useCallback(() => {
@@ -873,14 +872,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const previewTools = {
     ...previewAudio,
     onInspect(id: string) {
-      leave(
-        store,
-        () => {
-          jump(id)
-          show('inspector')
-        },
-        '打开片段',
-      )
+      jump(id)
+      show('inspector')
     },
     onVersion(id: string, compare: boolean) {
       if (compare) {
@@ -1052,7 +1045,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         {leaving && (
           <ConfirmBar
             question={{
-              text: ending(leaving.what)
+              text: ending
                 .map(({ tool, left, stopped }) =>
                   left
                     ? `「${tool}」待确认，${leaving.what}会放弃。`

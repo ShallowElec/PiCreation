@@ -120,7 +120,7 @@ export function goTo(
 }
 
 /** What the person would do by a move, in the words of the question about it. */
-export type Leaving = '切换版本' | '离开此页' | '打开片段'
+export type Leaving = '切换版本' | '离开此页'
 
 const openAt = ({ nodes }: State['doc'], opened: Opened) => {
   const { id, activeCut } = activeEpisode(openFilm(readFilm(nodes).film, opened))
@@ -138,20 +138,20 @@ function leaves({ workspace, doc, opened }: State, target: Target): Leaving | un
 
 /** What the page shown would lose by being left, and how it asks about that. */
 interface Kept {
-  loses(what: Leaving): boolean
+  loses(): boolean
   ask(go: () => void, what: Leaving): void
 }
 let kept: Kept | undefined
 
 /** Whether the page shown has something at work or waiting that ends with it: nothing but the person may leave it then. */
-export const keepsPage = (): boolean => !!kept?.loses('离开此页')
+export const keepsPage = (): boolean => !!kept?.loses()
 
 /**
  * The one gate of whatever opens another cut, episode or page: goes on with `go` once nothing would be lost by it, or
  * the person agrees. The question is on the page, so a place or 导出 over it gives way first.
  */
 export function leave(store: Store, go: () => void, what: Leaving = '离开此页'): void {
-  if (!kept?.loses(what)) return go()
+  if (!kept?.loses()) return go()
   if (store.state.place.place !== 'canvas' && stayed()) return
   store.set({ place: CANVAS, exportDialog: null })
   kept.ask(go, what)

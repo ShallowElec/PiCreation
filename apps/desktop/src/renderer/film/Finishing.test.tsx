@@ -264,7 +264,21 @@ it('keeps a selected shot and reference distinct and stops a boxed reframe when 
   expect(saves).not.toHaveBeenCalled()
 })
 
-it('does not apply a late repair to a newly selected interval', async () => {
+it('grades the shot it was asked for, and says which, with another selected since', async () => {
+  const { page, Page, finish } = open()
+  const pending = Promise.withResolvers<FinishResult>()
+  finish.mockReturnValue(pending.promise)
+  await page.click('全片调整')
+  await page.fire('change', '画面范围', {}, { value: 'selected' })
+  await page.click('统一调色')
+  page.show(<Page selection="a" />)
+  await page.settle(() => pending.resolve({ cut: original, notices: ['已统一'], repaired: [], findings: [] }))
+  const said = page.text()
+  expect(said).toContain('已统一')
+  expect(said).toContain(`${original.clips[1]!.name}已统一`)
+})
+
+it('applies a late repair to what it was asked for with another interval marked since', async () => {
   const { page, Page, finish, saves, stored } = open([caption])
   const delayed = Promise.withResolvers<FinishResult>()
   finish.mockReturnValue(delayed.promise)
@@ -272,7 +286,7 @@ it('does not apply a late repair to a newly selected interval', async () => {
   await page.click('确认本地修复')
   page.show(<Page range={{ start: 0, end: 24 }} />)
   await page.settle(() => delayed.resolve({ cut: { ...original, captions: [] }, notices: [], repaired: ['review-1'], findings: [] }))
-  expect(page.text()).toContain('检查范围已变更')
-  expect(stored().reviews[0]?.status).toBe('open')
-  expect(saves).not.toHaveBeenCalled()
+  expect(page.text()).toContain('1 项已修改，待复核')
+  expect(stored().reviews[0]?.status).toBe('changed')
+  expect(saves).toHaveBeenCalledOnce()
 })

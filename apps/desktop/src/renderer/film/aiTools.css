@@ -55,6 +55,12 @@
   flex: 1;
   min-width: 0;
 }
+.job-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--sr-t1);
+}
 @media (width < 900px) {
   .film-upper > .side-panel:has(.ai-tools) {
     height: min(100%, max(56%, 245px));

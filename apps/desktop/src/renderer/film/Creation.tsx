@@ -37,6 +37,7 @@ import { finishModel } from './finishJob'
 import { Monitor } from './Monitor'
 import { versionDifferences } from './restoreVersion'
 import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
+import { JobScope } from './JobScope'
 import './creation.css'
 
 interface Props extends CreateView {
@@ -436,6 +437,7 @@ function Panel(view: Props) {
             <h3 tabIndex={-1} ref={heading}>
               {step.type === 'preview' ? titles[step.operation.type] : '确认发送给小派'}
             </h3>
+            {step.type === 'preview' && <JobScope cut={step.target.view.cut} of={step.operation} />}
             {step.type === 'preview' ? <Preview view={view} proposal={step} blocked={!!invalid} /> : <ConsentDetails consent={step} />}
             {invalid && <p role="alert">{invalid}</p>}
             <div className="create-actions">

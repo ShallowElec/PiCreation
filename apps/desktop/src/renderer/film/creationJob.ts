@@ -7,7 +7,7 @@ import { followCut } from '@picreation/kernel/shared/followCut'
 import { pageTurn } from '../agent/follow'
 import { api, randomId } from '../bridge'
 import { holds, type State } from '../store'
-import { finishJob, finishModel, type FinishView } from './finishJob'
+import { finishJob, finishModel, lostResult, type FinishView } from './finishJob'
 
 export interface CreateView extends FinishView {
   onSeek(frame: number): void
@@ -57,9 +57,9 @@ export function modelBlock(state: State) {
   return ''
 }
 
-const stale = '剪辑、选区或项目已变更，请返回后重新确认'
+const stale = '剪辑或项目已变更，请返回后重新确认'
 
-/** Seeking through evidence must not invalidate it. Changing the source, selection or recipient must. */
+/** Seeking or selecting must not invalidate a request, which names what it is for. Changing the source or recipient must. */
 export function creationBlock(request: CreationJob['request'], now: CreateView) {
   const { view, documentId, principal, rev, connection, backend } = request.target
   const { state } = now.store
@@ -71,17 +71,12 @@ export function creationBlock(request: CreationJob['request'], now: CreateView) 
     state.rev !== rev ||
     now.store.cuts !== connection ||
     !equal(now.episode, view.episode) ||
-    !equal(now.cut, view.cut) ||
-    !equal(now.range, view.range) ||
-    !equal(now.selectedIds, view.selectedIds)
+    !equal(now.cut, view.cut)
   )
     return stale
   if (!('model' in request)) return holds(state, 'own') ? '' : '本地处理需要项目所有者或成员权限'
   if (!equal(backend, state.backend) || !equal(request.model, finishModel(state))) return '模型、运行位置或费用设置已变更，请重新确认'
-  if (request.type === 'ask') {
-    if (!holds(state, 'run')) return '当前账号没有生成权限'
-    if (now.frame !== view.frame || !equal(now.box, view.box)) return stale
-  }
+  if (request.type === 'ask' && !holds(state, 'run')) return '当前账号没有生成权限'
   return ''
 }
 
@@ -91,13 +86,14 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
   const { request } = job
   const { view, documentId, rev } = request.target
   const { editor, store, cut, episode } = view
+  let answered = false
   const check = () => {
     const now = current()
     if (!now) throw new Error(stale)
     const block = creationBlock(request, now)
-    if (block) throw new Error(block)
+    if (block) throw new Error(answered && block === stale ? lostResult : block)
     if (!editor.isCurrent(editor.film) || !equal(followCut(store.state.doc, episode, activeCut(episode), store.state.backend), cut))
-      throw new Error(stale)
+      throw new Error(answered ? lostResult : stale)
     return now
   }
   if (request.type === 'ask') {
@@ -131,6 +127,7 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
       await api.agentFilmAssistAbort(id)
     }
     const answer = await api.agentFilmAssist({ ...target, id, provider, model, task: request.task })
+    answered = true
     check()
     request.accept(answer)
     return { type: 'done', message: '已收到小派的建议，尚未修改剪辑。' }
@@ -141,6 +138,7 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
     await api.cancelFilm(id)
   }
   const result = await api.composeFilm({ ...target, operation }, id)
+  answered = true
   check()
   const proposal: Proposal = { type: 'preview', target: request.target, operation, result }
   if (result.cut) {

@@ -13,6 +13,7 @@ import { finishJob, type FinishAction, type FinishJob, type FinishView } from '.
 import { FinishQuality } from './FinishQuality'
 import { FinishTools } from './FinishTools'
 import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
+import { JobScope } from './JobScope'
 import './finishing.css'
 
 interface Props extends FinishView {
@@ -53,6 +54,8 @@ function Panel(view: Props) {
   const here = !!tool && tool === at
   const [workingOn, setWorking] = useState<keyof typeof working>()
   const [notices, setNotices] = useState<string[]>([])
+  /** What the notices are about. */
+  const [done, setDone] = useState<FinishAction>()
   const [problem, setProblem] = useState<Worded>()
   const pending = useRef<FinishJob | undefined>(undefined)
   const latest = useRef(view)
@@ -110,6 +113,7 @@ function Panel(view: Props) {
     setWorking(action.type)
     setProblem(undefined)
     setNotices([])
+    setDone(undefined)
     try {
       const result = await finishJob(job, view, current, confirmedRev)
       if (!current()) return
@@ -122,6 +126,7 @@ function Panel(view: Props) {
         if (!editor.isCurrent(replaceEpisode(editor.film, result.next))) throw new Error('剪辑已变更，请核对当前版本')
       }
       setNotices(result.notices)
+      setDone(action)
       return result
     } catch (error) {
       if (current()) setProblem(wordsOf(error, '未能完成，请重试'))
@@ -151,6 +156,7 @@ function Panel(view: Props) {
                 <Said text={problem.detail} />
               </>
             )}
+            {done && <JobScope cut={cut} of={done} />}
             {notices.map((text, index) => (
               <p key={index}>{text}</p>
             ))}

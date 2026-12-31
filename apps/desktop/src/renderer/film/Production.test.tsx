@@ -211,17 +211,16 @@ it('reviews reordered shots together and seeks each timeline at the matching sho
   expect(saves).not.toHaveBeenCalled()
 })
 
-it('cannot apply a partial proposal to a changed timeline selection', async () => {
-  const { page, produce, saves } = await open()
+it('applies the kept part of a proposal with another clip selected since', async () => {
+  const { page, produce, current } = await open()
   produce.mockResolvedValue({ ...changed, cut: proposal })
   await page.click('预览导演剪辑')
   const first = page.tagged('input').find((input) => input['aria-label']?.startsWith('保留第'))!
   await page.fire('click', first['aria-label']!, {}, { type: 'checkbox', checked: false })
-  expect(page.said()).toContain('应用所选 1 组')
   await page.click('渔船，24 帧')
   await page.click('应用所选 1 组')
-  expect(page.text()).toContain('选区或项目已变更')
-  expect(saves).not.toHaveBeenCalled()
+  expect(page.text()).toContain('已应用 1 组')
+  expect(current().cuts).not.toEqual([storedCut(original)])
 })
 
 it('keeps a repair, its review status and derived material in a single edit', async () => {
@@ -328,15 +327,6 @@ const ways: [string, string, (at: Awaited<ReturnType<typeof open>>) => Promise<v
     },
   ],
   ['another page', '离开此页', ({ store }) => Promise.resolve(goTo(store, { workspace: 'board' }))],
-  [
-    'an item a tool opens',
-    '打开片段',
-    async ({ page }) => {
-      await page.click('修整')
-      await page.click('文本')
-      await page.click('校对字幕 00:00:00:00 灯火渐远。')
-    },
-  ],
 ]
 it.each(ways)('asks before %s ends a tool’s work, which only the person agreeing stops', async (_, what, go) => {
   const at = await open([], original, [other])
@@ -554,19 +544,31 @@ it('opens again at the tool used last, each part at its own, and at 章节 from 
   expect(page.text()).toContain('跨集联动')
 })
 
-it('rejects a modified range during analysis and a changed selection during preview', async () => {
+it('gives the result to the range it was asked for, which the preview names, whatever is marked or selected since', async () => {
+  const { page, produce, saves } = await open()
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  for (const button of ['修整', '审片', '渔船，24 帧', '设置入点', '本地审片']) await page.click(button)
+  const { range } = produce.mock.calls[0]![0].operation as { range?: { start: number; end: number } }
+  expect(range).toEqual({ start: 24, end: 48 })
+  await page.click('栈桥，24 帧')
+  await page.click('设置入点')
+  await page.settle(() => pending.resolve(changed))
+  expect(page.text()).toContain('00:00:01:00 – 00:00:01:23')
+  await page.click('应用到当前剪辑')
+  expect(saves).toHaveBeenCalledOnce()
+})
+
+it('says that the cut was changed meanwhile where a result cannot be applied', async () => {
   const { page, produce, saves } = await open()
   const pending = Promise.withResolvers<ProductionResult>()
   produce.mockReturnValueOnce(pending.promise)
   await page.click('预览导演剪辑')
-  await page.click('设置出点')
-  await page.settle(() => pending.resolve(changed))
-  expect(page.text()).toContain('选区或项目已变更')
-  await page.click('预览导演剪辑')
-  expect(page.said()).toContain('应用到当前剪辑')
   await page.click('渔船，24 帧')
-  await page.click('应用到当前剪辑')
-  expect(page.text()).toContain('选区或项目已变更')
+  await page.click('删除所选')
+  saves.mockClear()
+  await page.settle(() => pending.resolve(changed))
+  expect(page.text()).toContain('剪辑或项目已改动，结果未应用')
   expect(saves).not.toHaveBeenCalled()
 })
 

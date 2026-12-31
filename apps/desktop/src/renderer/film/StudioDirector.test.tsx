@@ -342,6 +342,9 @@ it('shows only approved words and reuses semantic evidence only within the inspe
     [{ type: 'director', action: 'analyze', review: false, evidence: result.evidence }],
     [{ type: 'director', action: 'analyze', review: false }],
   ])
+  page.show(<Page />)
+  await page.click('分析叙事与情绪')
+  expect(propose).toHaveBeenLastCalledWith({ type: 'director', action: 'analyze', review: false, evidence: result.evidence })
   expect(send).toHaveBeenCalledTimes(1)
 })
 

@@ -46,6 +46,7 @@ import { StudioReview } from './StudioReview'
 import { StudioVideo } from './StudioVideo'
 import { StudioDialogue, StudioRoles } from './StudioVoice'
 import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
+import { JobScope } from './JobScope'
 import './production.css'
 
 const forms = {
@@ -487,7 +488,7 @@ function Report({ preview, view, choose }: { preview: Preview; view: Props; choo
     const original = previewFrame === undefined
     const frame = previewFrame ?? mark.before!.start
     const fps = original ? cut.fps : result.cut!.fps
-    // Inspecting the item would leave this panel and change the selection that authorises this preview.
+    // Inspecting the item would leave this panel.
     view.onSeek(mark.before?.start ?? Math.round((frame * cut.fps) / fps))
     select(original ? options.findLastIndex((option) => 'candidate' in option && option.candidate === cut) : 0)
     move({ frame, fps })
@@ -778,7 +779,7 @@ function Panel(view: Props) {
     readOnly: !!blocked,
     ...(blocked && { blocked }),
     propose: (operation, folder) => start({ type: 'produce', target, operation, ...(folder && { folder }) }),
-    task: (work, free) => start({ type: 'task', target, work, ...(free && { free }) }),
+    task: (work, free, range) => start({ type: 'task', target, work, ...(free && { free }), ...(range && { range }) }),
     present: (result) => start({ type: 'present', target, result }),
     ask: (text) => {
       if (busy || blocked) return
@@ -846,6 +847,7 @@ function Panel(view: Props) {
             <h3 tabIndex={-1} ref={heading}>
               {headings[step.type]}
             </h3>
+            {step.type === 'preview' && <JobScope cut={step.target.view.cut} of={step.of} />}
             {step.type === 'preview' ? !invalid && <Report preview={step} view={view} choose={choose} /> : <Approval step={step} />}
             {invalid && <p role="alert">{invalid}</p>}
             <div className={step.type === 'preview' ? 'studio-actions studio-apply' : 'studio-actions'}>

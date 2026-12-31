@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
+import { saveFilm } from './fakeFilm'
 import { makePicture } from './assemble'
 import { AiTools } from './AiTools'
 import type { AiTool } from './toolParts'
@@ -65,7 +66,7 @@ function open(tool: AiTool = '文本') {
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
   const { store, saves } = openProject(
-    [],
+    [saveFilm],
     { nodes, edges: {} },
     {
       project: { dir: '/projects/coast', name: '海边' },
@@ -111,8 +112,8 @@ function open(tool: AiTool = '文本') {
   return { page: mount(<Page />), Page, store, agent, saves, compose, cancel, assist, abort, prompt }
 }
 
-it('never offers a write for an analysis or unchanged result, and rejects a preview after a selection change', async () => {
-  const { page, Page, compose, saves } = open()
+it('never offers a write for an analysis or unchanged result', async () => {
+  const { page, compose, saves } = open()
   compose.mockResolvedValueOnce({ notices: ['节奏平稳'], points: [] }).mockResolvedValueOnce({ ...change, cut: original })
   await page.click('节奏')
   for (const label of ['查看节奏报告', '预览节奏优化']) {
@@ -121,12 +122,22 @@ it('never offers a write for an analysis or unchanged result, and rejects a prev
     expect(page.said()).not.toContain('应用到当前剪辑')
     await page.click('返回')
   }
-  await page.click('预览节奏优化')
-  expect(page.said()).toContain('应用到当前剪辑')
-  page.show(<Page selected="b" />)
-  await page.click('应用到当前剪辑')
-  expect(page.text()).toContain('选区或项目已变更')
   expect(saves).not.toHaveBeenCalled()
+})
+
+it('applies a preview to the line it was asked for, which it names, whatever is selected since', async () => {
+  const { page, Page, compose, saves } = open()
+  const pending = Promise.withResolvers<Result>()
+  compose.mockReturnValue(pending.promise)
+  await page.fire('click', '选择字幕 00:00:00:08 风停了。', {}, { type: 'checkbox', checked: true })
+  await page.click('预览删除')
+  page.show(<Page selected="b" />)
+  await page.settle(() => pending.resolve(change))
+  expect(page.text()).toContain('字幕「风停了。」')
+  expect(page.text()).not.toContain('字幕「门开了。」')
+  await page.click('应用到当前剪辑')
+  expect(page.text()).toContain('已应用到当前剪辑')
+  expect(saves).toHaveBeenCalledOnce()
 })
 
 it('cancels exactly the pending local job and refuses a late answer after losing ownership', async () => {
