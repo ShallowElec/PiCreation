@@ -239,6 +239,14 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
             },
           },
         )
+        // Of a file made of one it made before, what that was made from counts as well.
+        const derived = new Map<string, string[]>()
+        const { put } = input
+        input.put = async (file, origins) => {
+          const asset = await put(file, origins)
+          derived.set(asset, [...new Set(origins.flatMap((origin) => [origin, ...(derived.get(origin) ?? [])]))])
+          return asset
+        }
         if (runs?.size && op.type === 'repairLoop' && op.cap) {
           const ceiling = op.cap
           let remaining = ceiling.amount
@@ -278,6 +286,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           throw because('无法应用制作结果', error, 'invalid')
         }
         if (made) result.basedOn = session.bus.rev
+        if (derived.size) result.derived = [...derived].map(([asset, from]) => ({ asset, from }))
         return result
       })
     return startProduction(session, cut, ctx, id, make)

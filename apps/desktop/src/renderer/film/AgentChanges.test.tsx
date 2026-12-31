@@ -9,7 +9,8 @@ import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
-import { openProject } from '../fakeProject'
+import { rename } from '../actions'
+import { openProject, setParams } from '../fakeProject'
 import { makePicture } from './assemble'
 import { finishPicture } from './fakeFilm'
 import { FilmWorkspace } from './FilmWorkspace'
@@ -69,7 +70,7 @@ async function editing(step: CutVisit, current = step.state === 'pending' ? befo
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
   const { store, saves, others } = openProject(
-    [finishPicture],
+    [finishPicture, setParams],
     { nodes, edges: {} },
     {
       project: { name: '潮汐', dir: '/projects/tide' },
@@ -229,6 +230,47 @@ it('previews a waiting proposal on the picture its shot came to show, and names 
   await page.settle()
   expect(page.text()).toContain('镜头 1 的画面已更新')
   expect(JSON.stringify(page.tagged('img'))).toContain(asset)
+  await page.click('接受所选并继续')
+  expect(decide).toHaveBeenCalledOnce()
+})
+
+/** A waiting step that puts a file in the place of the first shot's picture: made of that where `own`. */
+async function replacing(own: boolean) {
+  const [first, second] = before.clips.map(({ source: _, ...clip }, i) => ({ ...clip, shotId: `shot-${i}`, follows: true as const }))
+  const empty: Cut = { ...before, clips: [first!, second!] }
+  const { follows: _follows, ...placed } = first!
+  const next: Cut = { ...empty, clips: [{ ...placed, source: { asset: `${'9'.repeat(64)}.png`, kind: 'image', name: '候选' } }, second!] }
+  const step = { ...visit, groups: cutChanges(empty, next), ...(own && { made: [first!.id] }) }
+  const opened = await editing(step, empty)
+  await opened.page.settle(() => opened.store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
+  return opened
+}
+
+it.each([
+  ['of its picture', true, '镜头 1 的画面已更新，请跳过这一步，让小派重新运行'],
+  ['by itself', false, '按镜头 1 之前的画面制作，应用后会替换新画面'],
+])('says what a waiting step does that puts a file made %s in the place of a new one', async (_, own, said) => {
+  const { page, others, decide } = await replacing(own)
+  expect(page.text()).not.toContain(said)
+  others('picture.finish', { asset: `${'e'.repeat(64)}.png`, shotId: 'shot-0' })
+  await page.settle()
+  expect(page.text()).toContain(said)
+  await page.click('接受所选并继续')
+  expect(decide).toHaveBeenCalledTimes(own ? 0 : 1)
+})
+
+it('asks again where a picture that a waiting step would replace comes while other edits are being saved', async () => {
+  const { page, store, others, decide, saves } = await replacing(false)
+  others('picture.finish', { asset: 'other.png' })
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const save = saves.getMockImplementation()!
+  saves.mockImplementationOnce((request) => promise.then(() => save(request)))
+  await page.settle(() => rename(store, 'card-other.png', '封面'))
+  await page.click('接受所选并继续')
+  others('picture.finish', { asset: `${'e'.repeat(64)}.png`, shotId: 'shot-0' })
+  await page.settle(resolve)
+  expect(decide).not.toHaveBeenCalled()
+  expect(page.text()).toContain('按镜头 1 之前的画面制作，应用后会替换新画面')
   await page.click('接受所选并继续')
   expect(decide).toHaveBeenCalledOnce()
 })

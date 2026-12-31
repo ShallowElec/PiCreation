@@ -31,6 +31,8 @@ export interface CutVisit {
   groups: CutGroup[]
   applied: string[]
   atomic?: string
+  /** While it waits: the clips whose picture was worked into a file, which does for no other. */
+  made?: string[]
 }
 
 /** Only a hint travels in agent status. Footage and choices belong to the initiating page. */

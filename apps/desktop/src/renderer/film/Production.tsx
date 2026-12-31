@@ -851,6 +851,7 @@ function Panel(view: Props) {
             </h3>
             {step.type === 'preview' && <JobScope cut={step.target.view.cut} of={step.of} />}
             {step.type === 'preview' ? !invalid && <Report preview={step} view={view} choose={choose} /> : <Approval step={step} />}
+            {step.type === 'preview' && step.replaces && !invalid && <p role="status">{step.replaces}</p>}
             {step.type === 'preview' && step.updated && !invalid && <p role="status">{step.updated}</p>}
             {invalid && <p role="alert">{invalid}</p>}
             <div className={step.type === 'preview' ? 'studio-actions studio-apply' : 'studio-actions'}>

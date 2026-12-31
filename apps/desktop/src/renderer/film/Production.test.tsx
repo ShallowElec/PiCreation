@@ -12,13 +12,13 @@ import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import type { ViewCommand } from '@picreation/kernel/shared/view'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { download, redo, undo } from '../actions'
+import { download, redo, rename, undo } from '../actions'
 import { targetOf } from '../activity/Lines'
 import { showCutStep, useAgentFollow } from '../agent/follow'
 import { usePageHints } from '../agent/pageHints'
 import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
-import { openProject } from '../fakeProject'
+import { openProject, setParams } from '../fakeProject'
 import { goTo } from '../pages'
 import { drafterOf } from '../store'
 import { toast } from '../toast'
@@ -95,7 +95,7 @@ async function open(findings: Finding[] = [], cut = original, others: Cut[] = []
   const { put } = filmEdit(film, { ...film, episodes: [addFindings(episode, cut, findings, () => 'review', 1)] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
   const project = openProject(
-    [saveFilm, finishPicture],
+    [saveFilm, finishPicture, setParams],
     { nodes, edges: {} },
     {
       project: { name: '航线', dir: '/projects/sea' },
@@ -254,6 +254,60 @@ it('never puts an older picture back, whatever lands while the preview is open, 
   undoTheirs('user')
   await page.settle()
   expect(played()).toEqual([first, ['clip-1', videoOf('e').asset]])
+})
+
+it('gives up what it made of a picture once the shot shows another, not of one that another shot shows', async () => {
+  const { page, others, produce, saves } = await open([], following)
+  const land = async (shot: number, digit: string) => {
+    others('picture.finish', { ...videoOf(digit), shotId: `shot-${shot}` })
+    await page.settle()
+  }
+  await land(1, 'c')
+  const { follows: _, ...own } = following.clips[1]!
+  const cut = { ...following, clips: [following.clips[0]!, { ...own, source: { ...videoOf('e'), kind: 'video' as const, name: '稳定' } }] }
+  produce.mockResolvedValue({ ...changed, cut, derived: [{ asset: videoOf('e').asset, from: [videoOf('c').asset] }] })
+  await page.click('预览导演剪辑')
+  await land(0, 'f')
+  expect(page.text()).not.toContain('请重新运行')
+  await land(1, 'd')
+  expect(page.text()).toContain('镜头 2 的画面已更新，请重新运行')
+  await page.click('应用到当前剪辑')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('keeps a candidate that was paid for, and says first that it takes the place of a picture that came since', async () => {
+  const { page, others, produce, current } = await open([], following)
+  const { follows: _, ...own } = following.clips[1]!
+  const cut = { ...following, clips: [following.clips[0]!, { ...own, source: { ...videoOf('e'), kind: 'video' as const, name: '候选' } }] }
+  produce.mockResolvedValue({ ...changed, cut })
+  await page.click('预览导演剪辑')
+  expect(page.text()).not.toContain('应用后会替换新画面')
+  others('picture.finish', { ...videoOf('d'), shotId: 'shot-1' })
+  await page.settle()
+  expect(page.text()).toContain('按镜头 2 之前的画面制作，应用后会替换新画面')
+  await page.click('应用到当前剪辑')
+  expect(current().cuts[0]!.clips[1]!.source?.asset).toBe(videoOf('e').asset)
+})
+
+it('asks again where a picture that a candidate would replace comes while other edits are being saved', async () => {
+  const { page, others, produce, current, store, saves } = await open([], following)
+  others('picture.finish', { asset: elsewhere })
+  await page.settle()
+  const { follows: _, ...own } = following.clips[1]!
+  const cut = { ...following, clips: [following.clips[0]!, { ...own, source: { ...videoOf('e'), kind: 'video' as const, name: '候选' } }] }
+  produce.mockResolvedValue({ ...changed, cut })
+  await page.click('预览导演剪辑')
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const save = saves.getMockImplementation()!
+  saves.mockImplementationOnce((request) => promise.then(() => save(request)))
+  await page.settle(() => rename(store, `card-${elsewhere}`, '封面'))
+  await page.click('应用到当前剪辑')
+  others('picture.finish', { ...videoOf('d'), shotId: 'shot-1' })
+  await page.settle(resolve)
+  expect(page.text()).toContain('按镜头 2 之前的画面制作，应用后会替换新画面')
+  expect(current().cuts[0]!.clips[1]!.source).toBeUndefined()
+  await page.click('应用到当前剪辑')
+  expect(current().cuts[0]!.clips[1]!.source?.asset).toBe(videoOf('e').asset)
 })
 
 it('makes a new version of the pictures there are once it is agreed to', async () => {

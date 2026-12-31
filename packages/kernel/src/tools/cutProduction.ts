@@ -28,7 +28,7 @@ import { because } from '../shared/reason'
 import { repairLoopSchema } from '../shared/repairLoop'
 import { KernelError } from '../shared/rpc'
 import { linesOf } from '../shared/shotLength'
-import { factsOnNewTakes, newTakes, resultOnNewTakes, updatedNote } from '../shared/takes'
+import { factsOnNewTakes, newTakes, replacesNote, resultOnNewTakes, updatedNote } from '../shared/takes'
 import { filmLength, playedCut, type Cut } from '../shared/timeline'
 import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, isCutOf, isCutTarget, reportPage, saveFilm } from './cut'
 import { cutApproval, cutOwner, withStop } from './cutDelivery'
@@ -109,13 +109,18 @@ export function registerCutProduction(
     })
   }
   const basisOf = ({ document: doc, film, episode, cut, offering }: Active) => ({ doc, film, episode, cut, offering })
-  /** What `operation` made of the cut as it was `before`, on the pictures it plays by `now`, and which of those it did not see. */
-  function onNow(before: Active, now: Active, operation: object, result: ProductionResult, seen = before.cut): ProductionResult {
+  /**
+   * What `operation` made of the cut as it was `before`, on the pictures it plays by `now`, and which of those it did not see.
+   * `replaces` says where it would put a file in the place of a new one, for the person to agree to.
+   */
+  function onNow(before: Active, now: Active, operation: object, result: ProductionResult, seen = before.cut) {
     if (!newTakes(before.cut, now.cut)) throw expired()
     const note = updatedNote(seen, now.cut, before.episode, operation)
     try {
       const laid = resultOnNewTakes(basisOf(before), basisOf(now), result, operation)
-      return note ? { ...laid, notices: [`${note}，请核对`, ...laid.notices] } : laid
+      const replaces = laid.cut ? replacesNote(before.cut, now.cut, laid.cut, before.episode) : ''
+      const notes = [...(replaces && [replaces]), ...(note && [`${note}，请核对`])]
+      return { result: notes.length ? { ...laid, notices: [...new Set([...notes, ...laid.notices])] } : laid, replaces }
     } catch (error) {
       throw error instanceof Error ? because('无法应用结果', error, 'conflict') : error
     }
@@ -124,10 +129,11 @@ export function registerCutProduction(
     ctx: ToolContext,
     before: Active,
     operation: ProductionOp,
-    result: ProductionResult,
+    made: ReturnType<typeof onNow>,
     apply: boolean,
     reason?: string,
-  ) {
+  ): Promise<{ text: string }> {
+    const { result } = made
     const by = cutOwner(ctx)
     const { cut, document, film, offering, episode } = before
     const { points, notices, findings, resolved, scores, comparisons, versions, materials, delivery, otherCuts } = result
@@ -148,7 +154,7 @@ export function registerCutProduction(
         (operation.type === 'chapters' && operation.action === 'trim') ||
         (operation.type === 'director' && ['remember', 'forget', 'inherit'].includes(operation.action)) ||
         (operation.type === 'rework' && operation.action === 'replace')
-      if (approve) {
+      if (approve || made.replaces) {
         const details: AskDetail[] =
           otherCuts?.map(({ episodeId, cut: item }) => ({
             type: 'fact',
@@ -164,10 +170,15 @@ export function registerCutProduction(
         for (const text of notices) details.push({ type: 'text', text })
         for (const point of points) details.push({ type: 'fact', label: `第 ${point.frame + 1} 帧`, value: point.label })
         await confirm(parts, ctx, `应用「${cut.name}」的${label}？`, details, '确认修改')
+        // Another picture that came during the question was not part of it.
+        const now = answered(ctx, target)
+        const late = onNow(before, now, operation, result)
+        if (late.replaces) return finish(ctx, now, operation, late, apply, reason)
       }
       target.rev = await saveFilm(ctx, options, before, next, label, reason ?? notices[0], {
         coupled: productionAtomic(result, operation),
         approved: approve,
+        derived: result.derived,
       })
     }
     if (delivery?.download) parts.emit('handoff', { account: accountOf(by.principal), name: delivery.name, download: delivery.download })
@@ -558,7 +569,7 @@ export function registerCutProduction(
           by,
         )
         const now = answered(ctx, args)
-        const laid = onNow(before, now, { range }, result)
+        const { result: laid } = onNow(before, now, { range }, result)
         const { notices, points, findings } = laid
         const target = identity(now)
         if (args.apply)

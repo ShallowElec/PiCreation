@@ -94,6 +94,10 @@ export interface ProductionPlan {
   warnings: string[]
   approval?: string
 }
+export interface Derived {
+  asset: string
+  from: string[]
+}
 export interface ProductionResult {
   notices: string[]
   points: CreationPoint[]
@@ -110,6 +114,8 @@ export interface ProductionResult {
   comparisons?: { frame: number; before: FilmSource; after: FilmSource }[]
   delivery?: HandoffResult
   materials?: FilmSource[]
+  /** The files it made on this machine, each with those it was made from. What a generation ordered is none of them. */
+  derived?: Derived[]
   /** A generation can commit new canvas cards, but never an unreviewed change to the edit. */
   basedOn?: number
 }

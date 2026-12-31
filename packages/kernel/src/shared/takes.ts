@@ -9,9 +9,9 @@ import { refOf } from './creationMedia'
 import type { DirectionEvidence } from './directionEvidence'
 import { followCut } from './followCut'
 import type { Offering } from './image'
-import type { ProductionResult } from './production'
+import type { Derived, ProductionResult } from './production'
 import { sourceAt } from './retime'
-import { endOf, fitsSource, laidOut, tied, type Cut, type FilmClip, type FilmSource } from './timeline'
+import { endOf, fitsSource, inPointIn, laidOut, tied, type Cut, type FilmClip, type FilmSource } from './timeline'
 
 /** `cut` without what a clip has of the picture its shot shows: its clips, their order, their lengths and all that lies on them. */
 export const shapeOf = (cut: Cut) => ({
@@ -87,7 +87,6 @@ const unseeing = new Set([
   'directionPlan',
   'director',
   'exchange',
-  'foley',
   'localize',
   'performanceVoice',
   'rework',
@@ -102,8 +101,10 @@ const choosing = new Set(['broll', 'exchange'])
 function lookedAt(op: object | undefined, cut: Cut, episode: Pick<Episode, 'reviews'>): (clip: FilmClip) => boolean {
   if (!op) return () => true
   const { type = '', range } = op as Scope
-  const { id, ids, next, motion, evidence } = op as Record<string, unknown>
-  if (!evidence && (unseeing.has(type) || (type === 'beats' && !motion))) return () => false
+  const { id, ids, next, motion, evidence, action } = op as Record<string, unknown>
+  // 断句 works on a recording, which may be the sound of a picture. Casting only sets who speaks.
+  const blind = action !== 'phrase' && (unseeing.has(type) || (type === 'beats' && !motion))
+  if (!evidence && blind) return () => false
   const asked = [id, ids, next].flat().filter((item) => typeof item === 'string')
   const of = type.startsWith('repair')
     ? episode.reviews.flatMap(({ id, finding, clip }) => (asked.includes(id) ? [finding?.item, finding?.reference, clip?.id] : []))
@@ -123,15 +124,55 @@ function lookedAt(op: object | undefined, cut: Cut, episode: Pick<Episode, 'revi
 
 const timing = ({ inFrame, frames, speed, retime, trims, from }: FilmClip) => [inFrame, frames, speed, retime, trims, from]
 
+const filesOf = ({ clips, overlays = [], sounds }: Cut) =>
+  new Set([...clips, ...overlays, ...sounds].flatMap(({ source }) => source?.asset ?? []))
+
+/** The clips of `then` whose own picture or sound was worked into a file that `next` puts in the cut, by their ids. */
+export function madeFrom(then: Cut, next: Cut, derived: readonly Derived[] = []): string[] {
+  if (!derived.length) return []
+  const [had, has] = [filesOf(then), filesOf(next)]
+  const from = new Set(derived.flatMap((file) => (has.has(file.asset) && !had.has(file.asset) ? file.from : [])))
+  return then.clips.flatMap(({ id, source }) => (source && from.has(source.asset) ? id : []))
+}
+
+/** The shots that `clips` are of, or the clips' own names where the storyboard has none of those. */
+const named = (episode: Episode, clips: FilmClip[]) => shotNames(episode, clips) || clips.map(({ name }) => `「${name}」`).join('、')
+
+/** Says that `made` of `takes`, the clips something was worked out from, show another picture; empty where none does. */
+export function againNote(takes: ReadonlyMap<string, FilmClip>, made: readonly string[], episode: Episode): string {
+  const names = named(
+    episode,
+    made.flatMap((id) => takes.get(id) ?? []),
+  )
+  return names && `${names} 的画面已更新`
+}
+
+/** `按镜头 1 之前的画面制作…`, where `next`, laid on `now`, puts a file of its own in the place of a picture that came since `then`; or empty. */
+export function replacesNote(then: Cut, now: Cut, next: Cut, episode: Episode): string {
+  const takes = newTakes(then, now)
+  if (!takes?.size) return ''
+  return replacesText(
+    episode,
+    next.clips.filter(({ id, source }) => takes.has(id) && source && source.asset !== takes.get(id)!.source?.asset),
+  )
+}
+
+export function replacesText(episode: Episode, clips: FilmClip[]): string {
+  const names = named(episode, clips)
+  return names && `按${names} 之前的画面制作，应用后会替换新画面`
+}
+
 /**
  * `next`, which was made of `then`, as made of `now`: the same change, on the pictures the cut plays by now. What `op` put in
  * place of a picture stays, as somebody may have paid for it. Throws where the change was measured by a picture that lasted
- * another time than the one there is now.
+ * another time than the one there is now, or worked the picture of one of `made` into a file.
  */
-export function onNewTakes(then: Cut, now: Cut, next: Cut, episode: Episode, op?: object): Cut {
+export function onNewTakes(then: Cut, now: Cut, next: Cut, episode: Episode, op?: object, made: readonly string[] = []): Cut {
   const takes = newTakes(then, now)
   if (!takes) throw new Error('剪辑已变更，请重新确认')
   if (!takes.size) return next
+  const again = againNote(takes, made, episode)
+  if (again) throw new Error(`${again}，请重新运行`)
   const refuse = (clip: FilmClip): never => {
     const shot = shotNames(episode, [clip])
     throw new Error(`${shot ? `${shot} ` : `「${clip.name}」`}的新画面时长不同，按原画面安排的时间已不适用，请重新处理`)
@@ -148,11 +189,15 @@ export function onNewTakes(then: Cut, now: Cut, next: Cut, episode: Episode, op?
     const timed = clip.id !== was.id || !equal(timing(clip), timing(was))
     if (timed && longer.includes(was)) refuse(was)
     const { source: _, ...rest } = clip
+    // Stored now, it would follow what comes by its own in-point. One that was chosen for the old picture moves with the clip's.
+    const own = clip.inFrame === inPointIn(clip, was.source, next.fps)
+    const inFrame = own ? inPointIn(clip, take.source, next.fps) : clip.inFrame + take.inFrame - was.inFrame
+    if (inFrame < 0) refuse(was)
     const laid: FilmClip = {
       ...rest,
       ...(take.source && { source: take.source }),
       name: clip.name === was.name ? take.name : clip.name,
-      inFrame: clip.inFrame === was.inFrame ? take.inFrame : clip.inFrame,
+      inFrame,
     }
     if (timed && !fitsSource(laid, next.fps)) refuse(was)
     return laid
@@ -201,6 +246,12 @@ export interface Basis {
   offering: Offering
 }
 
+/** The files of what `cut` has of a template that is kept in `episode`. */
+const templatesOf = ({ clips, overlays = [], sounds }: Cut, episode: string) =>
+  new Set(
+    [...clips, ...overlays, ...sounds].flatMap(({ template, source }) => (template?.source === episode && source ? source.asset : [])),
+  )
+
 /** `镜头 1 的画面已更新`, where `op` looked at a picture of `then` that is another in `now`; empty where it did not. */
 export function updatedNote(then: Cut, now: Cut, episode: Episode, op?: object): string {
   const takes = newTakes(then, now)
@@ -217,7 +268,10 @@ export function updatedNote(then: Cut, now: Cut, episode: Episode, op?: object):
 export function resultOnNewTakes(then: Basis, now: Basis, result: ProductionResult, op?: object): ProductionResult {
   const { cut, versions, otherCuts, findings, ...rest } = result
   const { episode } = then
-  const lay = (next: Cut) => onNewTakes(then.cut, now.cut, next, episode, op)
+  const { derived } = result
+  const lay = (next: Cut) => onNewTakes(then.cut, now.cut, next, episode, op, madeFrom(then.cut, next, derived))
+  const takes = newTakes(then.cut, now.cut)
+  const taken = then.cut.clips.filter(({ id }) => takes?.has(id))
   return {
     ...rest,
     ...(cut && { cut: lay(cut) }),
@@ -228,6 +282,13 @@ export function resultOnNewTakes(then: Basis, now: Basis, result: ProductionResu
         const stored = of?.cuts.find(({ id }) => id === other.cut.id)
         if (!of || !stored) return other
         const [was, is] = [then, now].map(({ doc, offering }) => followCut(doc, of, stored, offering))
+        // A template carries clips of the open cut into others, where they follow no shot.
+        const copied = templatesOf(other.cut, episode.id)
+        const again = named(
+          episode,
+          taken.filter(({ source }) => source && copied.has(source.asset)),
+        )
+        if (again) throw new Error(`${again} 的画面已更新，请重新运行`)
         return { ...other, cut: onNewTakes(was!, is!, other.cut, of, op) }
       }),
     }),

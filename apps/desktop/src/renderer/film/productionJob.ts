@@ -15,7 +15,7 @@ import {
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { RepairLoopOp } from '@picreation/kernel/shared/repairLoop'
-import { newTakes, samePlot, resultOnNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
+import { newTakes, replacesNote, samePlot, resultOnNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
@@ -60,6 +60,8 @@ export interface Preview {
   atomic?: string
   /** The shots whose picture came since it looked at them. */
   updated?: string
+  /** Where it puts a file in the place of a picture that came since, for the person to know before they agree. */
+  replaces?: string
   /** Why it does not hold for the pictures there are by now. */
   refused?: string
 }
@@ -168,6 +170,8 @@ export function previewNow(preview: Preview, { store, editor, episode, cut }: He
       next.review = { full: result.cut, groups, keep: new Set(groups.flatMap(({ id }) => (left.has(id) ? [] : id))) }
       if (left.size) next = chooseProduction(next, next.review.keep)
     }
+    const replaces = next.result.cut && replacesNote(view.cut, cut, next.result.cut, episode)
+    if (replaces) next.replaces = replaces
   } catch (error) {
     next.refused = wordsOf(error, stale).message
   }
@@ -213,11 +217,15 @@ export async function productionJob(
     await finishJob({ action: { type: 'generate', text: request.text, model: request.model } }, view, check)
     return { type: 'done', message: '已发送给小派，请在对话中确认生成方案和预算。' }
   }
+  const shown = current()
+  const told = request.type === 'preview' && shown && previewNow(request, shown).replaces
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
   const now = check()
   if (request.type === 'preview') {
-    const { next, result, review, refused } = previewNow(request, { ...now, cut: cutNow(view, now) ?? cut })
+    const { next, result, review, refused, replaces } = previewNow(request, { ...now, cut: cutNow(view, now) ?? cut })
     if (refused) throw new Error(refused)
+    // A picture that came while other edits were being saved: nobody agreed to have it replaced.
+    if (replaces && replaces !== told) return request
     if (!next) throw new Error('没有可应用的改动')
     const accepted = await editor.change((film) => {
       if (!equal(film, now.editor.film)) throw new Error(stale)

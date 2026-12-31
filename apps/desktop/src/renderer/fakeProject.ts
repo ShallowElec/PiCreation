@@ -30,6 +30,15 @@ const write = (tx: Transaction, id: string, change: (steps: Step[]) => Step[]) =
   const node = tx.document.nodes[id]!
   tx.put('nodes', { ...node, params: { ...node.params, steps: change(readImage(node)!.steps) } })
 }
+export const setParams = defineCommand({
+  id: 'node.setParams',
+  title: '修改卡片',
+  effect: 'edit',
+  about: { plumbing: 'a test' },
+  args: anyArgs<{ id: string; params: object }>(),
+  run: (tx, { id, params }) => tx.put('nodes', { ...tx.document.nodes[id]!, params: { ...tx.document.nodes[id]!.params, ...params } }),
+})
+
 /** What sets the edit steps of a picture, for its owner alone. */
 export const stepCommands = [
   defineCommand({

@@ -4,7 +4,7 @@ import { lockText } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { equal } from '@picreation/core'
 import type { Episode } from '@picreation/kernel/shared/film'
-import { newTakes, onNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
+import { againNote, newTakes, onNewTakes, replacesText, updatedNote } from '@picreation/kernel/shared/takes'
 import { endOf, type Cut, type Track } from '@picreation/kernel/shared/timeline'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
@@ -177,6 +177,20 @@ export const AgentChanges = memo(function AgentChanges({
   const waiting = useMemo(() => (takes?.size && cut && episode ? { cut, episode } : undefined), [takes?.size, cut, episode])
   const touched = groups.flatMap(({ marks }) => marks.map(({ item }) => item))
   const updated = waiting && shown.cut && updatedNote(shown.cut, waiting.cut, waiting.episode, { ids: touched })
+  const again = waiting && takes && againNote(takes, visit.made ?? [], waiting.episode)
+  const placed = groups.flatMap(({ marks }) =>
+    marks.flatMap(({ item, track, kind }) => (track === 'picture' && kind === 'replace' ? item : [])),
+  )
+  const replaces =
+    waiting &&
+    replacesText(
+      waiting.episode,
+      placed.flatMap((item) => takes?.get(item) ?? []),
+    )
+  const told = useRef(replaces)
+  useLayoutEffect(() => {
+    told.current = replaces
+  }, [replaces])
   const sending = useStore(store, (s) => !!s.agentSending)
   const [sent, setSent] = useState<number>()
   const saving = sending || sent === desk.version || !!turn?.stopping
@@ -217,7 +231,9 @@ export const AgentChanges = memo(function AgentChanges({
       ? '剪辑只读，不能修改。'
       : changed
         ? '项目已更新，请跳过这一步，让小派重新检查。'
-        : undefined
+        : again
+          ? `${again}，请跳过这一步，让小派重新运行。`
+          : undefined
   const canRestore = !!visit.applied.length && !atomic
   const pendingVisit = desk.visits.find((one) => one.state === 'pending')
   const decide = async (ids: string[] | 'stop') => {
@@ -250,7 +266,8 @@ export const AgentChanges = memo(function AgentChanges({
         state.agentVisit?.turn !== desk.turn ||
         state.agentVisit.visit !== visit.id ||
         (running && pageTurn(state)?.turn !== desk.turn) ||
-        (ids.length && (!editor.isCurrent(editor.film) || changed))
+        // A picture that came while other edits were being saved: nobody agreed to have it replaced.
+        (ids.length && (!editor.isCurrent(editor.film) || changed || told.current !== replaces))
       )
         throw new Error('剪辑已更新，请核对后重试')
       const instruction = running && draft.instruction.trim()
@@ -278,6 +295,7 @@ export const AgentChanges = memo(function AgentChanges({
   }
   const footer = (
     <div className="film-studio film-agent-decisions">
+      {replaces && !reason && <p role="status">{replaces}</p>}
       {updated && !reason && <p role="status">{updated}</p>}
       {(failure || reason) && (
         <div role="alert">

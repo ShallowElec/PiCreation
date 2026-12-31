@@ -18,6 +18,7 @@ interface Draft extends CutPreview {
   coupled?: string
   /** An atomic operation whose exact diff the page already confirmed. */
   approved?: boolean
+  made?: string[]
   commit(cut: Cut): number
   current(): Cut
 }
@@ -144,6 +145,7 @@ export class CutEdits {
       groups,
       applied: review ? [] : groups.map((g) => g.id),
       ...(atomic && { atomic }),
+      ...(review && draft.made?.length && { made: draft.made }),
     }
     const entry: Entry = {
       visit,
@@ -168,7 +170,8 @@ export class CutEdits {
 
   decide(action: DeskAction): DeskResult {
     const entry = this.#entry(action.visit, action.version)
-    const { visit, preview, correction } = entry
+    const { preview, correction } = entry
+    const { made: _made, ...visit } = entry.visit
     const selected = new Set(action.groups)
     const accepting = action.action === 'accept'
     const applied = accepting ? action.groups : visit.applied.filter((id) => !selected.has(id))
@@ -210,7 +213,8 @@ export class CutEdits {
     const { entry, answer } = this.#pending
     this.#pending = undefined
     delete entry.correction
-    entry.visit = { ...entry.visit, state: 'skipped' }
+    const { made: _made, ...visit } = entry.visit
+    entry.visit = { ...visit, state: 'skipped' }
     this.#version++
     answer.reject(new KernelError('refused', '本轮已停止，未采用这一步'))
   }
