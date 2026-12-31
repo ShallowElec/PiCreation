@@ -387,6 +387,27 @@ it('asks before an undo that shows in another version, and undoes nothing where 
   expect(page.said()).not.toContain('取消')
 })
 
+it('asks before an undo in the version a tool is at work on, and takes back no later step in its stead', async () => {
+  const at = await open()
+  const { page, store, produce } = at
+  const history = { undo: '改名', undoRev: 1, undoCuts: ['cut/ep/live'] }
+  store.set({ history })
+  const takeBack = takesBack(at, 'cut/ep/live', { name: '旧名' })
+  produce.mockReturnValue(new Promise(() => undefined))
+  await page.click('预览导演剪辑')
+  await undo(store)
+  await page.settle()
+  expect(page.text()).toContain('「导演」处理中，撤销会停止。')
+  expect(takeBack).not.toHaveBeenCalled()
+  store.set({ history: { ...history, undoRev: 2 } })
+  await page.click('撤销')
+  await page.settle()
+  expect(takeBack).not.toHaveBeenCalled()
+  expect(toast).toHaveBeenLastCalledWith('项目已改动，请再次撤销')
+  await undo(store)
+  expect(takeBack).toHaveBeenCalledOnce()
+})
+
 it('stays for a tool’s work on an undo that shows on another page, and tells of the undo', async () => {
   const at = await open()
   const { page, store, produce } = at

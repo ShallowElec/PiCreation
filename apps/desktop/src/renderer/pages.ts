@@ -7,6 +7,7 @@ import { stayed } from './modal'
 import { CANVAS } from './places/places'
 import { shotSelection } from './state/workspace'
 import { holds, personOf, type State, type Store, type Workspace } from './store'
+import { toast } from './toast'
 
 export interface Target {
   /** The page; left out, the canvas. */
@@ -120,7 +121,7 @@ export function goTo(
 }
 
 /** What the person would do by a move, in the words of the question about it. */
-export type Leaving = '切换版本' | '离开此页'
+export type Leaving = '切换版本' | '离开此页' | '撤销' | '重做'
 
 const openAt = ({ nodes }: State['doc'], opened: Opened) => {
   const { id, activeCut } = activeEpisode(openFilm(readFilm(nodes).film, opened))
@@ -167,8 +168,9 @@ export function useAskToLeave(page: Kept): void {
 }
 
 /**
- * Asks before the person's next undo or redo where that shows in another cut than the one open in 剪辑, which the page
- * turns to for it (`showChanged`). `go` is told whether they were asked.
+ * Asks before the person's next undo or redo where that is of a cut: in the one open in 剪辑 it changes what the job
+ * works on, or takes the version away, and for another the page turns to it (`showChanged`). `go` is told whether they
+ * were asked.
  */
 export async function leaveToUndo(store: Store, way: 'undo' | 'redo', go: (agreed: boolean) => Promise<void>): Promise<void> {
   if (!keepsPage()) return go(false)
@@ -176,8 +178,15 @@ export async function leaveToUndo(store: Store, way: 'undo' | 'redo', go: (agree
   const cuts = way === 'undo' ? history.undoCuts : history.redoCuts
   if (!cuts?.length || workspace !== 'edit' || home || place.place !== 'canvas') return go(false)
   const { id, activeCut } = openAt(doc, opened)
-  if (cuts.includes(filmId('cut', id, activeCut))) return go(false)
-  leave(store, () => void go(true).catch(failed), '切换版本')
+  const rev = way === 'undo' ? history.undoRev : history.redoRev
+  const word = way === 'undo' ? '撤销' : '重做'
+  const step = () => {
+    const now = store.state.history
+    // Another step landed while the question was open, perhaps the job's own: it is not the one agreed to.
+    if ((way === 'undo' ? now.undoRev : now.redoRev) !== rev) toast(`项目已改动，请再次${word}`)
+    else void go(true).catch(failed)
+  }
+  leave(store, step, cuts.includes(filmId('cut', id, activeCut)) ? word : '切换版本')
 }
 
 function open(store: Store, target: Target, action?: Start | 'agent'): boolean {
