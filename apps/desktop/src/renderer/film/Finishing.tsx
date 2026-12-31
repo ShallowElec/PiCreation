@@ -7,12 +7,12 @@ import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
 import { Said } from '../said'
 import { holds, useStore } from '../store'
-import type { ToolOf } from './toolParts'
+import type { AiTool, ToolOf } from './toolParts'
 import { CreativePreferences } from './CreativePreferences'
 import { finishJob, type FinishAction, type FinishJob, type FinishView } from './finishJob'
 import { FinishQuality } from './FinishQuality'
 import { FinishTools } from './FinishTools'
-import { ToolFoot, ToolForms } from './ToolForms'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP } from './ToolForms'
 import './finishing.css'
 
 interface Props extends FinishView {
@@ -20,6 +20,8 @@ interface Props extends FinishView {
   tool: ToolOf<'finish'> | undefined
   foot: HTMLElement | null
   onTool(tool: ToolOf<'finish'>): void
+  /** The tool it is making something for, or none. */
+  onWork(tool: AiTool | undefined): void
   finding?: { id: string }
   onSeek(frame: number): void
 }
@@ -41,8 +43,12 @@ export function Finishing(props: Props) {
   return <Panel key={JSON.stringify([principal, props.store.state.documentId, props.episode.id, props.cut.id])} {...props} />
 }
 
+/** What to say once a job was stopped; nothing for one that cannot be. */
+const stopOf = (work: keyof typeof working | undefined) =>
+  work === 'vision' ? PAID_STOP : work && !['saving', 'generate', 'review'].includes(work) ? UNPAID_STOP : undefined
+
 function Panel(view: Props) {
-  const { editor, store, cut, readOnly, onSeek, finding, tool, foot, onTool } = view
+  const { editor, store, cut, readOnly, onSeek, finding, tool, foot, onTool, onWork } = view
   /** The tool the job or its answer is of. */
   const [at, hold] = useState(tool)
   const here = !!tool && tool === at
@@ -58,7 +64,6 @@ function Panel(view: Props) {
   const otherJob = useStore(store, (s) => filmUnderWay(s.filmJob))
   const localBlock = !own ? '本地处理需要项目所有者或成员权限' : otherJob && !workingOn ? '请等待当前影片任务完成' : ''
   const busy = !!workingOn
-  const cancellable = workingOn && workingOn !== 'saving' && workingOn !== 'generate' && workingOn !== 'review'
   const [was, setWas] = useState(here)
   if (was !== here) {
     setWas(here)
@@ -72,8 +77,15 @@ function Panel(view: Props) {
     pending.current = undefined
     if (job?.stop) void job.stop().catch(failed)
   }, [])
-  useLayoutEffect(() => abort, [abort])
+  useLayoutEffect(
+    () => () => {
+      tellStopped(stopOf(pending.current?.action.type))
+      abort()
+    },
+    [abort],
+  )
   useLayoutEffect(() => {
+    onWork(workingOn && at)
     latest.current = view
   })
   useLayoutEffect(() => {
@@ -83,7 +95,7 @@ function Panel(view: Props) {
   const cancel = () => {
     abort()
     setWorking(undefined)
-    setNotices([workingOn === 'vision' ? '已停止，已发送的画面仍可能计费。' : '已取消'])
+    setNotices([stopOf(workingOn) ?? ''])
   }
   const run = async (action: FinishAction, confirmedRev?: number): Promise<{ next?: Episode } | undefined> => {
     if (pending.current || readOnly || !online) return
@@ -123,7 +135,7 @@ function Panel(view: Props) {
         away={!here && at}
         work={workingOn && <span role="status">{working[workingOn]}…</span>}
         left={problem ? '未完成' : notices.length ? '已完成' : undefined}
-        cancel={cancellable ? cancel : undefined}
+        cancel={stopOf(workingOn) && cancel}
         onShow={() => at && onTool(at)}
       />
       <div className="film-finish">

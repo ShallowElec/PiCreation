@@ -69,7 +69,7 @@ export function StudioReview(view: StudioTab) {
   return (
     <>
       <section className="studio-section">
-        <h4>成片质检</h4>
+        <h4>审片范围</h4>
         {length ? chooser : <p>{empty ? '请先添加剧本、分镜或时间线素材。' : '时间线为空，仅核对剧本和分镜。'}</p>}
         {invalid ? (
           <p className="studio-error" role="alert">

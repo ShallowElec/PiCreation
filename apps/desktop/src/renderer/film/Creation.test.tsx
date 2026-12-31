@@ -87,6 +87,7 @@ function open(tool: AiTool = '文本') {
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
       <AiTools
+        shown
         store={store}
         editor={editor}
         cut={cut}

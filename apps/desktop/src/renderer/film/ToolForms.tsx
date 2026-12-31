@@ -1,5 +1,14 @@
 import { Activity, memo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { toast } from '../toast'
+
+export const UNPAID_STOP = '已取消'
+export const PAID_STOP = '已停止，已发出的请求仍可能计费。'
+
+/** Says that closing the panel or opening another version stopped a job, whose own place to say so is gone. */
+export const tellStopped = (said: string | undefined) => {
+  if (said) toast(`AI 工具：${said}`)
+}
 
 /** One out of sight stays as it was left: it neither follows the playhead nor draws until it is back. */
 const Form = memo(

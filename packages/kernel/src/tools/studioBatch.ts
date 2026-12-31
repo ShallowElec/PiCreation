@@ -21,7 +21,7 @@ function question(plan: BatchPlan, disclosures: BatchDisclosure[]): Confirm {
   const resume = plan.state === 'paused'
   const cost = (list: BatchPlan['cost']) => list.map(({ amount, currency }) => `${amount} ${currency}`).join(' + ') || '0'
   return {
-    title: `${resume ? '确认继续' : '确认'}批制 ${plan.spec.episodeIds.length} 集？`,
+    title: `${resume ? '确认继续' : '确认'}制作 ${plan.spec.episodeIds.length} 集？`,
     details: [
       { type: 'text', text: '按下列顺序自动编辑并保存；已完成的步骤不再执行。可暂停，已提交的生成仍可能计费。' },
       {
@@ -42,7 +42,7 @@ function question(plan: BatchPlan, disclosures: BatchDisclosure[]): Confirm {
         text: `第 ${step + 1} 步 · ${plan.steps[step]!.episode}\n${text}`,
       })),
     ],
-    accept: resume ? '确认并继续' : '确认并批制',
+    accept: resume ? '确认并继续' : '确认并开始',
     danger: true,
   }
 }
@@ -113,7 +113,7 @@ export function registerBatchTools(registry: ToolRegistry, parts: KernelParts, b
     ...common,
     name: 'studio_batch_status',
     does: [],
-    title: '查看批制进度',
+    title: '查看逐集制作进度',
     effect: 'read',
     description:
       'Read this account’s saved batch, episode and version numbers, and available fallback generators. Call before planning, resuming or stopping. Use nextOffset for additional entries.',
@@ -148,7 +148,7 @@ export function registerBatchTools(registry: ToolRegistry, parts: KernelParts, b
     ...common,
     name: 'plan_studio_batch',
     does: [],
-    title: '预览批制计划',
+    title: '预览逐集制作计划',
     effect: 'edit',
     description:
       'Save a sequential production plan, with no edits to the film and no generation. Use episode and optional version numbers from studio_batch_status. Omit version for the active cut. Audit always runs. Optional fallback generator number is for missing shots without a configured card. A zero cap permits free runs only.',
@@ -190,7 +190,7 @@ export function registerBatchTools(registry: ToolRegistry, parts: KernelParts, b
     ...common,
     name: 'run_studio_batch',
     does: [],
-    title: '按计划批制',
+    title: '按计划逐集制作',
     effect: 'run',
     description:
       'Run or resume the exact saved plan last read. Always shows the entire plan, providers, steps and caps for explicit human approval. Never resubmits a charge of unknown status.',
@@ -217,7 +217,7 @@ export function registerBatchTools(registry: ToolRegistry, parts: KernelParts, b
     ...common,
     name: 'stop_studio_batch',
     does: [],
-    title: '停止批制',
+    title: '停止逐集制作',
     effect: 'edit',
     description:
       'Interrupt the current batch and pause it. Set cancel only to abandon remaining work permanently. Completed outputs are retained.',
@@ -229,7 +229,7 @@ export function registerBatchTools(registry: ToolRegistry, parts: KernelParts, b
       requested.set(ctx, plan)
       return cancel
         ? {
-            title: '取消剩余批制任务？',
+            title: '取消剩余的逐集制作任务？',
             ...cutApproval(ctx),
             details: [{ type: 'text', text: '保留已完成的结果。已发送的请求仍可能计费。' }],
             accept: '结束计划',

@@ -99,7 +99,7 @@ export async function runBatch(
     }
     progress(0)
     check()
-    const stage = `批制 ${i + 1}/${plan.steps.length} · ${labels[step.kind]}`
+    const stage = `逐集制作 ${i + 1}/${plan.steps.length} · ${labels[step.kind]}`
     agent?.progress(stage, {
       episodeId: step.episodeId,
       cutId: task.cutId,

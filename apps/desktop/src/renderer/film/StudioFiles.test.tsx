@@ -215,8 +215,8 @@ it.each(['cancel', 'revise'])('stops a local sequence before a partial save or a
   expect(upload).toHaveBeenCalledOnce()
   expect(saves).not.toHaveBeenCalled()
   expect(film().materials).toEqual([])
-  const stopped = action === 'cancel' ? upload.mock.calls[0]?.[1]?.aborted : page.text().includes('已变更')
-  expect(stopped).toBe(true)
+  expect(upload.mock.calls[0]?.[1]?.aborted).toBe(true)
+  expect(page.text()).toContain(action === 'cancel' ? '已停止导入' : '已变更')
 })
 
 it('blocks sequence changes on locked tracks, unavailable ranges and read-only or busy views', async () => {

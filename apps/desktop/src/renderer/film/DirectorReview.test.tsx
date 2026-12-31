@@ -178,6 +178,14 @@ it('shows readable timecodes and rounded box edges until the director asks for t
   expect(original).toContain(send.mock.lastCall![0].text)
 })
 
+it('shows what is to be sent to 小派 also while writing for everyone', async () => {
+  const { page } = await open([left])
+  await page.click('给所有人')
+  await page.click('全选待发送')
+  await page.click('预览发送')
+  expect(page.said()).toContain('发送给小派')
+})
+
 it('sends only consented notes as text with their own frames and marks them only after a successful new turn', async () => {
   const { store, page, write, prompt, send, target } = await open([
     left,

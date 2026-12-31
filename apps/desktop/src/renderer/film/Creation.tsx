@@ -14,7 +14,7 @@ import { closesOnEscape } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { holds, useStore } from '../store'
-import type { ToolOf } from './toolParts'
+import type { AiTool, ToolOf } from './toolParts'
 import { timecode } from './assemble'
 import { CreateMedia } from './CreateMedia'
 import { CreateRhythm } from './CreateRhythm'
@@ -36,7 +36,7 @@ import {
 import { finishModel } from './finishJob'
 import { Monitor } from './Monitor'
 import { versionDifferences } from './restoreVersion'
-import { ToolFoot, ToolForms } from './ToolForms'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP } from './ToolForms'
 import './creation.css'
 
 interface Props extends CreateView {
@@ -44,6 +44,8 @@ interface Props extends CreateView {
   tool: ToolOf<'create'> | undefined
   foot: HTMLElement | null
   onTool(tool: ToolOf<'create'>): void
+  /** The tool it is making something for, or none. */
+  onWork(tool: AiTool | undefined): void
   analysis?: CreateOf<'trackMask' | 'matchCut'>
   onStarted?(): void
   playing: boolean
@@ -234,8 +236,11 @@ export function Creation(props: Props) {
   return <Panel key={key} {...props} />
 }
 
+/** What to say once a job was stopped; nothing for one that cannot be. */
+const stopOf = (work: keyof typeof working | undefined) => (work === 'assist' ? PAID_STOP : work === 'compose' ? UNPAID_STOP : undefined)
+
 function Panel(view: Props) {
-  const { editor, store, tool, foot, onTool } = view
+  const { editor, store, tool, foot, onTool, onWork } = view
   /** The tool the job, its answer or its question is of. */
   const [at, hold] = useState(tool)
   const here = !!tool && tool === at
@@ -280,8 +285,15 @@ function Panel(view: Props) {
     pending.current = undefined
     if (job?.stop) void job.stop().catch(failed)
   }, [])
-  useLayoutEffect(() => abort, [abort])
+  useLayoutEffect(
+    () => () => {
+      tellStopped(stopOf(pending.current?.request.type))
+      abort()
+    },
+    [abort],
+  )
   useLayoutEffect(() => {
+    onWork(work && at)
     latest.current = view
   })
   useLayoutEffect(() => {
@@ -301,7 +313,7 @@ function Panel(view: Props) {
   const cancel = () => {
     abort()
     setWork(undefined)
-    tell({ message: work === 'assist' ? '已停止，已发送的内容仍可能计费。' : '已取消' })
+    tell({ message: stopOf(work) ?? '' })
   }
   const problem = (error: unknown) => tell({ error: true, ...wordsOf(error, '未能完成，请重试') })
   const run = async (request: CreationJob['request']) => {
@@ -389,7 +401,7 @@ function Panel(view: Props) {
         away={!here && at}
         work={work && <span role="status">{working[work]}…</span>}
         left={step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')}
-        cancel={work === 'compose' || work === 'assist' ? cancel : undefined}
+        cancel={stopOf(work) && cancel}
         onShow={() => at && onTool(at)}
       />
       <div className="film-create">

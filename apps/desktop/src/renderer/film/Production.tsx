@@ -45,7 +45,7 @@ import { StudioFiles } from './StudioFiles'
 import { StudioReview } from './StudioReview'
 import { StudioVideo } from './StudioVideo'
 import { StudioDialogue, StudioRoles } from './StudioVoice'
-import { ToolFoot, ToolForms } from './ToolForms'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP } from './ToolForms'
 import './production.css'
 
 const forms = {
@@ -66,6 +66,8 @@ interface Props extends FinishView, Pick<StudioTab, 'onSeek' | 'onRange' | 'onZo
   tool: ToolOf<'studio'> | undefined
   foot: HTMLElement | null
   onTool(tool: ToolOf<'studio'>): void
+  /** The tool it is making something for, or none. */
+  onWork(tool: AiTool | undefined): void
   playing: boolean
   onPause(): void
   onVersion(id: string, compare: boolean): void
@@ -655,8 +657,16 @@ export function Production(props: Props) {
   return <Panel key={key} {...props} />
 }
 
+/** What to say once a job was stopped; nothing for one that cannot be. */
+const stopOf = (request: StudioRequest | undefined) =>
+  request?.type === 'task' || (request?.type === 'repair' && request.operation.generate)
+    ? PAID_STOP
+    : request?.type === 'repair' || request?.type === 'produce'
+      ? UNPAID_STOP
+      : undefined
+
 function Panel(view: Props) {
-  const { store, editor, tool, foot, onTool } = view
+  const { store, editor, tool, foot, onTool, onWork } = view
   /** The tool the job, its answer or its question is of. */
   const [at, hold] = useState(tool)
   const here = !!tool && tool === at
@@ -691,11 +701,13 @@ function Panel(view: Props) {
   useLayoutEffect(
     () => () => {
       latest.current = undefined
+      tellStopped(stopOf(pending.current?.request))
       abort()
     },
     [abort],
   )
   useLayoutEffect(() => {
+    onWork(work && at)
     latest.current = view
   })
   useLayoutEffect(() => {
@@ -714,15 +726,9 @@ function Panel(view: Props) {
 
   const cancel = () => {
     if (!work) return
-    const { request } = work
     abort()
     setWork(undefined)
-    tell({
-      message:
-        request.type === 'task' || (request.type === 'repair' && request.operation.generate)
-          ? '已停止，已发出的请求仍可能计费。'
-          : '已取消',
-    })
+    tell({ message: stopOf(work.request) ?? '' })
   }
   const run = async (request: StudioRequest) => {
     if (pending.current || !latest.current) return
@@ -786,7 +792,6 @@ function Panel(view: Props) {
   }
   const back = () => show(undefined)
   const action = step && actionName(step)
-  const cancellable = work && ['produce', 'repair', 'task'].includes(work.request.type)
   return (
     <>
       <ToolFoot
@@ -794,7 +799,7 @@ function Panel(view: Props) {
         away={!here && at}
         work={work && <Progress store={store} work={work} />}
         left={step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')}
-        cancel={cancellable ? cancel : undefined}
+        cancel={stopOf(work?.request) && cancel}
         onShow={() => at && onTool(at)}
       />
       <div className="film-studio">

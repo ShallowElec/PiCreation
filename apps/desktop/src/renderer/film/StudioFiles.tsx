@@ -145,7 +145,8 @@ function LocalMedia({
         onImported(items)
       }
     } catch (cause) {
-      if (!signal.aborted) {
+      if (signal.aborted) tell({ message: '已停止导入，未加入素材库。' })
+      else {
         const { message, ...rest } = wordsOf(cause, '无法导入，请检查文件格式。')
         const failed = files[items.length]
         tell({ ...rest, message: failed ? `${failed.name}：${message}` : message })

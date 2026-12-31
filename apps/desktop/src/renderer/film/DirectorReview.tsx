@@ -55,6 +55,9 @@ interface Props {
   /** The comments for everyone, which stand among the notes. */
   shared: { id: string; at: number; row: ReactNode }[]
   scope: ReactNode
+  /** Which notes are ticked, and the page of the list: a comment saved draws this anew, and must not lose them. */
+  ticks: [string[], (ids: string[]) => void]
+  paging: [number, (page: number) => void]
   write(): void
 }
 
@@ -62,7 +65,7 @@ interface Props {
  * One's own notes to 小派, among the comments for everyone, and what 小派 changed. Changing versions or accounts drops the
  * loaded history and any consent. Unsent words stay with their author and cut.
  */
-export function Notes({ view, tab, own, rev, reviewer, waits, composing, shared, scope, write }: Props) {
+export function Notes({ view, tab, own, rev, reviewer, waits, composing, shared, scope, ticks, paging, write }: Props) {
   const { store, editor, episode, cut, length, frame, box, boxing, onSeek } = view
   const [target] = useState(() => ({ documentId: store.state.documentId, episodeId: episode.id, cutId: cut.id }))
   const [draft, compose] = useUnsent<NoteDraft | null>(store, noteDraft(reviewer), NO_NOTE)
@@ -76,8 +79,8 @@ export function Notes({ view, tab, own, rev, reviewer, waits, composing, shared,
   const [attempt, retry] = useState(0)
   const [error, fail] = useState('')
   const [busy, save] = useState(false)
-  const [checked, choose] = useState<string[]>([])
-  const [page, turn] = useState(0)
+  const [checked, choose] = ticks
+  const [page, turn] = paging
   const { total, pages, pageIndex, rows } = useMemo(() => {
     // A note's row is written below, with what is to be done with it.
     const notes = [...(history?.notes ?? []).map((note) => ({ id: note.id, at: note.at, note })), ...shared].sort((a, b) => a.at - b.at)
@@ -150,7 +153,7 @@ export function Notes({ view, tab, own, rev, reviewer, waits, composing, shared,
       focusDraft.current = false
     }
   })
-  if ((tab !== '批注' || !composing || boxing) && preview) confirm(false)
+  if ((tab !== '批注' || boxing) && preview) confirm(false)
   if (tab === '工程检查') return <EventReview store={store} episode={episode} cut={cut} onSeek={onSeek} />
   const loadingNote = waits ? (
     <p role="status">{waits}</p>

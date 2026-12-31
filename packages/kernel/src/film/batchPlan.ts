@@ -124,7 +124,7 @@ export async function planBatch(
   const check = () => {
     if (parts.current() !== session || session.bus.rev !== rev || session.bus.document !== doc) throw staleBatch()
   }
-  if (unreadable.length) plan.blockers.push('影片中存在无法读取的记录，先修复记录再批制。')
+  if (unreadable.length) plan.blockers.push('影片中存在无法读取的记录，先修复记录再制作。')
   let requests = 0
   let media = false
   for (const [index, id] of spec.episodeIds.entries()) {
@@ -164,7 +164,7 @@ export async function planBatch(
       requests += shots.length
       if (film.episodes.some((other) => other.id !== id && other.story.shots.some((shot) => needed.has(shot.id))))
         plan.blockers.push(`${prefix}镜头标识与其他剧集重复，无法安全关联画面。`)
-      if (requests > 256) throw new KernelError('invalid', '一次批制最多生成 256 个缺失镜头，请减少剧集')
+      if (requests > 256) throw new KernelError('invalid', '一次最多生成 256 个缺失镜头，请减少剧集')
       for (const version of episode.cuts) {
         const follows = followCut(doc, episode, version, offering).clips.some(
           (clip) => clip.follows && clip.shotId && needed.has(clip.shotId),

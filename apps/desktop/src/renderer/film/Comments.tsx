@@ -2,7 +2,7 @@
  * 「批注」 beside the cut: what others say of it and one's own notes to 小派, in one list, newest first. A note to 小派 is
  * its author's alone, and says so; what is for everyone is in the project, with who it is for and how far it is.
  */
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import type { Episode, Review } from '@picreation/kernel/shared/film'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { reviewFrame, reviewPlace, withReview, withReviewStatus } from '@picreation/kernel/shared/reviews'
@@ -28,7 +28,11 @@ interface Props extends NotesView {
   onClose(): void
 }
 
-const NO_COMMENT: Pick<Review, 'text' | 'time' | 'clip'> = { text: '', time: 0 }
+interface CommentDraft extends Pick<Review, 'text' | 'time' | 'clip'> {
+  /** What a note to 小派 could not take along: a picture that changed since, which has to be chosen again, or its box. */
+  lost?: 'picture' | 'box'
+}
+const NO_COMMENT: CommentDraft = { text: '', time: 0 }
 const statuses: Record<Review['status'], string> = { open: '待修改', changed: '待复核', approved: '已通过' }
 /** What a comment can become from where it is. */
 const steps: Record<Review['status'], [Review['status'], string][]> = {
@@ -56,11 +60,12 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
   const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [tab, select] = useState<NoteTab>('批注')
   const [everyone, address] = useState(!reviewer || (!note && !!comment.text))
+  const ticks = useState<string[]>([])
+  const paging = useState(0)
   const [scope, setScope] = useState<'current' | 'all'>('current')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<Worded>()
   if ((boxing || !reviewer || (!own && tab === '工程检查')) && tab !== '批注') select('批注')
-  if (boxing && everyone) address(false)
   const blocked = !online
     ? '未连接，恢复连接后可查看自己的批注'
     : readOnly
@@ -86,7 +91,7 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
     }
   }
   const add = async () => {
-    const { text, ...place } = comment
+    const { text, lost: _, ...place } = comment
     if (await save(withReview(episode, { id: randomId(), cutId: cut.id, created: Date.now(), ...place, text, author, assignee })))
       setComment(NO_COMMENT)
   }
@@ -94,15 +99,19 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
   const addressTo = (all: boolean) => {
     if (all === everyone) return
     if (all && note && !comment.text) {
-      setComment({ text: note.text, ...reviewPlace(cut, note.rev === rev ? note.frame : frame) })
+      const lost = note.rev !== rev || note.frame >= view.length ? 'picture' : note.box && 'box'
+      setComment({ text: note.text, ...reviewPlace(cut, lost === 'picture' ? frame : note.frame), ...(lost && { lost }) })
       setNote(NO_NOTE)
     } else if (!all && comment.text && !note) {
-      setNote({ rev, fps: cut.fps, frame: at, text: comment.text })
+      setNote({ rev: comment.lost === 'picture' ? -1 : rev, fps: cut.fps, frame: at, text: comment.text })
       setComment(NO_COMMENT)
     }
-    if (boxing) view.onBox?.()
     address(all)
   }
+  // Only a note to 小派 has a box.
+  useLayoutEffect(() => {
+    if (boxing && everyone) addressTo(false)
+  })
 
   const shared = episode.reviews
     .filter((review) => scope === 'all' || review.cutId === cut.id)
@@ -188,7 +197,14 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
                 <button type="button" aria-pressed={!everyone} onClick={() => addressTo(false)}>
                   给小派
                 </button>
-                <button type="button" aria-pressed={everyone} onClick={() => addressTo(true)}>
+                <button
+                  type="button"
+                  aria-pressed={everyone}
+                  onClick={() => {
+                    if (boxing) view.onBox?.()
+                    addressTo(true)
+                  }}
+                >
                   给所有人
                 </button>
               </div>
@@ -213,14 +229,24 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
                   placeholder="指派给（可选）"
                   onChange={(event) => setAssignee(event.currentTarget.value)}
                 />
+                {comment.lost && (
+                  <p className="studio-warning">
+                    {comment.lost === 'picture' ? '原位置已变化，请在当前版本重新选帧。' : '选框只能发给小派，未随批注带上。'}
+                  </p>
+                )}
                 <div className="studio-row">
-                  <time>{timecode(at, cut.fps)}</time>
-                  {at !== frame && (
+                  {comment.lost !== 'picture' && <time>{timecode(at, cut.fps)}</time>}
+                  {(comment.lost === 'picture' || at !== frame) && (
                     <button type="button" disabled={saving} onClick={() => setComment({ text: comment.text, ...reviewPlace(cut, frame) })}>
                       改到当前帧
                     </button>
                   )}
-                  <button type="button" className="review-add" disabled={saving || !comment.text.trim()} onClick={() => void add()}>
+                  <button
+                    type="button"
+                    className="review-add"
+                    disabled={saving || comment.lost === 'picture' || !comment.text.trim()}
+                    onClick={() => void add()}
+                  >
                     添加批注
                   </button>
                 </div>
@@ -247,6 +273,8 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
             waits={reviewer ? blocked : ''}
             composing={!everyone}
             shared={shared}
+            ticks={ticks}
+            paging={paging}
             scope={
               <select
                 aria-label="批注范围"

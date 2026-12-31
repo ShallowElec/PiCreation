@@ -14,6 +14,7 @@ import { download } from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
+import { toast } from '../toast'
 import { makePicture } from './assemble'
 import { saveFilm } from './fakeFilm'
 import { FilmWorkspace } from './FilmWorkspace'
@@ -28,6 +29,7 @@ const resetWindow = vi.hoisted(() => {
   return reset
 })
 vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1) }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock(import('../actions'), async (original) => ({ ...(await original()), download: vi.fn() }))
 afterEach(() => vi.restoreAllMocks())
@@ -273,6 +275,50 @@ it('goes on with a tool’s work and keeps its words while another is used, and 
   await page.click('返回')
   expect(page.valueOf('记忆名称')).toBe('潮汐')
   expect(saves).not.toHaveBeenCalled()
+})
+
+it('goes on with a tool’s work behind another panel, for which no item is chosen, and has its preview on the way back', async () => {
+  const { page, produce, cancel } = await open()
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  await page.click('预览导演剪辑')
+  await page.click('修整')
+  await page.click('文本')
+  await page.click('校对字幕 00:00:00:00 灯火渐远。')
+  expect(toast).toHaveBeenCalledExactlyOnceWith('请先等「导演」完成')
+  await page.click('版本')
+  await page.settle(() => pending.resolve(changed))
+  expect(cancel).not.toHaveBeenCalled()
+  expect(page.said()).not.toContain('应用到当前剪辑')
+  await page.click('AI 工具')
+  await page.click('查看')
+  expect(page.said()).toContain('应用到当前剪辑')
+})
+
+it('ends the work as the panel is closed, and says so', async () => {
+  const { page, produce, cancel } = await open()
+  produce.mockReturnValueOnce(new Promise(() => undefined))
+  await page.click('预览导演剪辑')
+  await page.click('关闭AI 工具')
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(toast).toHaveBeenCalledExactlyOnceWith('AI 工具：已取消')
+})
+
+it('reads the batch again when an answer to its plan came while another tool was in hand', async () => {
+  const { page } = await open()
+  vi.spyOn(api, 'studioBatchStatus').mockResolvedValue({ generators: [] })
+  const pending = Promise.withResolvers<never>()
+  vi.spyOn(api, 'studioBatchPlan').mockReturnValue(pending.promise)
+  await page.click('批量')
+  await page.click('逐集制作')
+  await page.settle()
+  await page.click('查看制作计划')
+  expect(page.text()).toContain('正在核对范围和费用')
+  await page.click('章节')
+  await page.click('逐集制作')
+  await page.settle()
+  expect(page.text()).not.toContain('正在核对范围和费用')
+  expect(page.said()).toContain('刷新批次状态')
 })
 
 it('opens again at the tool used last, each part at its own, and at 章节 from the timeline', async () => {

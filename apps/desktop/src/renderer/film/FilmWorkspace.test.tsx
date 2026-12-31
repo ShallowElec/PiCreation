@@ -698,7 +698,8 @@ it('keeps the creation panel while choosing a clip and opens an explicit transcr
   await shown.click('定位字幕 00:00:00:18 潮水来了')
   expect([playhead(), store.state.focusClip]).toEqual([18, 'ferry'])
   await shown.click('校对字幕 00:00:00:18 潮水来了')
-  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['检视器'])
+  const seen = shown.tagged('aside').filter((panel) => !('hidden' in panel))
+  expect(seen.map((panel) => panel['aria-label'])).toEqual(['检视器'])
   expect(store.state.focusClip).toBe('cue')
 })
 

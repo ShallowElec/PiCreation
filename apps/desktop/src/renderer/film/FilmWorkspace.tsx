@@ -278,6 +278,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const target = current && (current.kind !== 'clip' || chosenOverlay) ? current.item : range?.clip
   // With nothing selected it shows the settings of the cut itself.
   const panel = review ? 'changes' : side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
+  // A button of a tool may open another panel, which must not end what the tools are at; only closing the side does.
+  const [tooled, keepTools] = useState(false)
+  if (tooled ? !panel : panel === 'tools') keepTools(!tooled)
   const reviewing = panel === 'comments' && mayEdit
   const reviewer = useMemo(
     () => (reviewing ? JSON.stringify([principal.account, principal.id, store.state.documentId, episode.id, cut.id]) : undefined),
@@ -1215,9 +1218,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               />
             </SidePart>
           )}
-          {panel === 'tools' && (
+          {tooled && (
             <SidePart id="panel tools" label="AI 工具" at={cut.id} close={closeSide}>
               <AiTools
+                shown={panel === 'tools'}
                 {...editView}
                 {...previewTools}
                 {...(analysis && { analysis, onStarted: () => setAnalysis(undefined) })}

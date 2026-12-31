@@ -106,6 +106,7 @@ function open(findings: Finding[] = [], value = original) {
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
       <AiTools
+        shown
         store={store}
         editor={editor}
         episode={episode}

@@ -10,6 +10,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { makePicture } from './assemble'
 import { Comments } from './Comments'
+import { noteDraft, type NoteDraft } from './DirectorReview'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -37,7 +38,7 @@ async function render(over: Partial<ComponentProps<typeof Comments>> = {}) {
   vi.spyOn(api, 'agentReviewHistory').mockResolvedValue({ notes: [{ id: 'mine', at: 5, frame: 24, text: '浪声再大些' }], records: [] })
   const now = over.episode ?? episode
   const props: ComponentProps<typeof Comments> = {
-    store: new Store({ runs: [], preferences: {}, principal: { id: 'me', scopes: ['view', 'edit'] } } as unknown as Session, {
+    store: new Store({ rev: 0, runs: [], preferences: {}, principal: { id: 'me', scopes: ['view', 'edit'] } } as unknown as Session, {
       state: 'idle',
     }),
     editor: { status: 'saved' } as ComponentProps<typeof Comments>['editor'],
@@ -159,4 +160,50 @@ it('marks a comment as changed for everyone', async () => {
   const { props, page } = await render()
   await page.click('已修改')
   expect(made(props).reviews[0]).toMatchObject({ id: 'review', status: 'changed' })
+})
+
+const noted = (props: ComponentProps<typeof Comments>, note: Partial<NoteDraft> = {}) =>
+  props.store.set({ unsent: { [noteDraft('me')]: { rev: 0, fps: 24, frame: 24, text: '浪太急', ...note } } })
+
+it('keeps a note whose picture changed from going to everyone until its picture is chosen again', async () => {
+  const { props, page } = await render()
+  await page.settle(() => noted(props, { rev: 7 }))
+  await page.click('给所有人')
+  expect(page.valueOf('批注内容')).toBe('浪太急')
+  expect(page.text()).toContain('原位置已变化')
+  await page.click('添加批注')
+  expect(props.onChange).not.toHaveBeenCalled()
+  await page.click('改到当前帧')
+  await page.click('添加批注')
+  expect(made(props).reviews.at(-1)).toMatchObject({ text: '浪太急', time: 0.5 })
+})
+
+it('says that the box of a note does not go to everyone, and keeps its picture', async () => {
+  const { props, page } = await render()
+  await page.settle(() => noted(props, { box: [0, 0, 0.5, 0.5] }))
+  await page.click('给所有人')
+  expect(page.text()).toContain('选框只能发给小派')
+  await page.click('添加批注')
+  expect(made(props).reviews.at(-1)).toMatchObject({ text: '浪太急', time: 1 })
+  expect(made(props).reviews.at(-1)).not.toHaveProperty('lost')
+})
+
+it('takes words for everyone along to 小派 as a box is drawn', async () => {
+  const { props, page } = await render()
+  await page.click('给所有人')
+  await page.type('批注内容', '海浪')
+  page.show(<Comments {...props} boxing onBox={vi.fn()} />)
+  await page.settle()
+  expect(page.valueOf('批注内容')).toBe('海浪')
+  expect(page.text()).toContain('取消框选')
+})
+
+it('keeps the notes ticked as a comment is saved', async () => {
+  const { props, page } = await render()
+  props.store.set({ principal: { id: 'me', scopes: ['view', 'edit', 'own'] } } as never)
+  await page.settle()
+  await page.click('给所有人')
+  await page.click('全选待发送')
+  await page.settle(() => props.store.set({ rev: 1 }))
+  expect(page.text()).toContain('已选 1 条')
 })
