@@ -41,6 +41,8 @@ const SCHEDULERS = ['normal', 'karras']
  */
 const PLATFORM = 'Diffusers 本地引擎需要 Linux 或 Windows 上的 NVIDIA 显卡'
 const NO_MODELS = '未找到可用的模型：在「模型库」中下载 Qwen-Image-Layered 或 IC-Light，或导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
+/** The page the app offers SDXL Turbo from, which publishes 1 to 4 steps without guidance. */
+const SDXL_TURBO = 'https://huggingface.co/stabilityai/sdxl-turbo'
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const unsupported = () => (process.platform === 'linux' || process.platform === 'win32' ? undefined : PLATFORM)
 
@@ -115,6 +117,11 @@ class DiffusersBackend implements Backend {
   find(): void {
     const look = ++this.#finds
     const entries = this.#context.models.list()
+    // SDXL's settings would spoil its pictures. Its card keeps them, so they go with the file to every engine.
+    for (const { path } of entries.filter((m) => m.source.page === SDXL_TURBO && !m.card.settings))
+      this.#context.models
+        .register({ path, card: { settings: { steps: 4, cfg: 1 } } })
+        .catch((error: unknown) => this.#context.log(`无法记录 SDXL Turbo 的推荐参数：${messageOf(error)}`, 'warn'))
     const folders = videoFolders(entries)
     const paths = new Set(folders.map((m) => m.path))
     for (const path of this.#videos.keys()) if (!paths.has(path)) this.#videos.delete(path)

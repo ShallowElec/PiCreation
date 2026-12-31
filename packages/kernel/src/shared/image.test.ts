@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
 import type { BackendInfo } from './api'
 import {
+  initialSampling,
   connectBlocker,
   fitBlocker,
   fitChange,
@@ -438,6 +439,12 @@ describe('fitChange keeps the 质量 level across models', () => {
   ])('%s', (_, from, model, tier) => {
     expect(fitChange({ ...recipe, ...from }, { model }, levels).tier).toBe(tier)
   })
+})
+
+it('starts a new video with what its model states, not what suits a picture', () => {
+  const model = { id: 'v', name: 'V', tiers: [], backend: 'b', capabilities: ['text-to-video'], samplingDefaults: { steps: 50, cfg: 6 } }
+  const video: Recipe = { ...recipe, model: 'v', output: 'video' }
+  expect(initialSampling(video, { runsOn: {}, backends: [], models: [model] } as BackendInfo)).toMatchObject({ steps: 50, cfg: 6 })
 })
 
 describe('takes', () => {

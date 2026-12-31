@@ -43,6 +43,7 @@
         "id": "qwen-image-edit",
         "name": "Qwen-Image-Edit",
         "kind": "image",
+        "samplingDefaults": { "cfg": 4 },
         "diffusersClass": "QwenImageEdit",
         "before": "qwen-image"
       },

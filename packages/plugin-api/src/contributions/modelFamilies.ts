@@ -19,7 +19,8 @@ const signature = z.array(z.string().min(1)).min(1)
  * that two families claim without a `before` between them. A family with no test is only named, for the models its
  * plugin says are of it. `usualParts`: its files keep their VAE and text encoders under the names Stable Diffusion's
  * checkpoints use, and its diffusers folders in vae/ and text_encoder/, so the library can tell which parts a model of
- * it lacks.
+ * it lacks. `samplingDefaults`: the steps and CFG its publisher recommends, which a new picture or video with a model of it
+ * starts from on every engine, unless the model's card or its plugin says otherwise.
  */
 export const modelFamilies = defineKind({
   schema: z
@@ -40,6 +41,7 @@ export const modelFamilies = defineKind({
           .optional(),
         embeddingTensors: z.array(z.string().min(1)).min(1).optional(),
         usualParts: z.literal(true).optional(),
+        samplingDefaults: z.strictObject({ steps: z.int().min(1).optional(), cfg: z.number().min(0).optional() }).optional(),
       }),
     )
     .refine(uniqueIds, 'each family needs an id of its own'),

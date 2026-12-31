@@ -6017,6 +6017,37 @@ describe('Session.renameModels', () => {
     expect(p?.results[0]?.made?.provenance?.models.map((m) => m.id)).toEqual([VAE, DEPTH])
   })
 
+  it('opens a stored picture and video with the steps and CFG they were saved with, whatever their model suggests now', async () => {
+    const requests = await RequestFolders.create()
+    const own = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    own.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    const lists = { vaes: [], loras: [], samplers: ['euler'], schedulers: [], controls: [] }
+    const file = { id: 'old', name: 'Old', tiers: [], file: '/m/old', family: 'sdxl' }
+    own.catalog('local', { ready: true, capabilities: ['text-to-image', 'text-to-video'], ...lists, models: [file] })
+    own.libraryModels([
+      {
+        ...{ id: SDXL, sha256: 'a'.repeat(64), path: '/m/old', copies: [], kind: 'model', format: 'safetensors' },
+        ...{ size: 1, modified: 0, downloaded: false, source: {}, card: { name: 'Old' } },
+      },
+    ])
+    own.modelFamilies([{ id: 'sdxl', samplingDefaults: { steps: 40, cfg: 5 } }])
+    expect(own.info(OWNER).models[0]).toMatchObject({ id: SDXL, samplingDefaults: { steps: 40, cfg: 5 } })
+    const using: SessionBackends = { ...backends, current: (kind, id) => own.current(kind, id) }
+    const first = await open(APP_NODE_TYPES, using)
+    const saved = (['image', 'video'] as const).map((output) => {
+      const p = params({ model: 'old', output, steps: 30, cfg: 3 })
+      return { id: first.create(p), recipe: p.recipe }
+    })
+    await first.session.close()
+    const { session } = await open(APP_NODE_TYPES, using)
+    session.renameModels()
+    for (const { id, recipe } of saved) expect(readImage(session.bus.document.nodes[id])?.recipe).toEqual({ ...recipe, model: SDXL })
+  })
+
   it('leaves an id no backend has as it was, so the picture shows the model it needs', async () => {
     const { session, create } = await open(APP_NODE_TYPES, renaming)
     const id = create(params({ model: 'gone.safetensors' }))

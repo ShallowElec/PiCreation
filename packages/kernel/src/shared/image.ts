@@ -1210,7 +1210,6 @@ const BASE_SAMPLING = { steps: 30, cfg: 3 }
 
 /** Use the final offer, not the model that supplied the starting recipe. Imports and variants keep their own values. */
 export function initialSampling(recipe: Recipe, info: Offering, patch?: Partial<Recipe>): Recipe {
-  if (recipe.output !== 'image') return recipe
   const defaults = info.models.find((m) => m.id === recipe.model)?.samplingDefaults
   if (!defaults) return recipe
   return { ...recipe, steps: patch?.steps ?? defaults.steps ?? recipe.steps, cfg: patch?.cfg ?? defaults.cfg ?? recipe.cfg }
@@ -1225,8 +1224,8 @@ export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept
     return next
   const old = info.models.find((m) => m.id === before.model)
   const model = info.models.find((m) => m.id === next.model)
-  const was = before.output === 'image' ? old?.samplingDefaults : undefined
-  const now = next.output === 'image' ? model?.samplingDefaults : undefined
+  const was = old?.samplingDefaults
+  const now = model?.samplingDefaults
   if (!was && !now) return next
   const range = model?.limits?.steps
   const steps = !kept?.steps && (was?.steps !== undefined || now?.steps !== undefined)

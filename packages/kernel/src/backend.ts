@@ -24,6 +24,7 @@ import {
   type Made,
   type MediaKind,
   type ModelChoice,
+  type ModelFamily,
   type ModelField,
   type Output,
   type Progress,
@@ -473,17 +474,29 @@ function selectionProblem({ selection }: ModelChoice): string | undefined {
   return undefined
 }
 
-/** A plugin or worker may report arbitrary data. Keep only numeric defaults this model and the recipe can use. */
-function checkedSampling(model: ModelChoice, catalog: BackendCatalog): ModelChoice {
-  if (model.samplingDefaults === undefined) return model
-  const { samplingDefaults, ...rest } = model
+/** Values to start sampling from, as a plugin, a worker or a model's card may give them. */
+type SamplingSource = { steps?: unknown; cfg?: unknown } | undefined
+
+/**
+ * `model` with the first value for each of steps and CFG that `sources` give, best first, and that it and the recipe can
+ * use: a plugin or worker may report arbitrary data.
+ */
+function withSampling(
+  model: ModelChoice,
+  catalog: Pick<BackendCatalog, 'samplers' | 'schedulers'>,
+  sources: SamplingSource[],
+): ModelChoice {
+  if (sources.every((s) => s === undefined)) return model
+  const { samplingDefaults: _, ...rest } = model
   const controls = samplingControls(model, catalog)
   const kept: NonNullable<ModelChoice['samplingDefaults']> = {}
   for (const key of ['steps', 'cfg'] as const) {
     const range = controls[key]
-    const value = samplingDefaults?.[key]
-    if (range && typeof value === 'number' && value >= range.min && value <= range.max && (key === 'cfg' || Number.isInteger(value)))
-      kept[key] = value
+    if (!range) continue
+    const fits = (value: unknown): value is number =>
+      typeof value === 'number' && value >= range.min && value <= range.max && (key === 'cfg' || Number.isInteger(value))
+    const value = sources.map((s) => s?.[key]).find(fits)
+    if (value !== undefined) kept[key] = value
   }
   return kept.steps === undefined && kept.cfg === undefined ? rest : { ...rest, samplingDefaults: kept }
 }
@@ -550,7 +563,12 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
     const problem = selectionProblem(m)
     if (problem !== undefined) return refused(`模型「${m.name}」的选区设置无法识别：需要更新插件`, `model "${m.name}": ${problem}`)
   }
-  return { kept: { ...catalog, models: catalog.models.map((m) => doesItself(checkedSampling(m, catalog), catalog.capabilities)) } }
+  return {
+    kept: {
+      ...catalog,
+      models: catalog.models.map((m) => doesItself(withSampling(m, catalog, [m.samplingDefaults]), catalog.capabilities)),
+    },
+  }
 }
 
 /**
@@ -1011,6 +1029,8 @@ export class Backends {
   readonly #updates: (backend: string) => UpdatePolicy
   /** The app's model library, which tells the hash and family of a model whose file a backend names. */
   #files: LibraryEntry[] = []
+  /** What new pictures and videos start from with a model of each family that says so, by family. */
+  #families: ReadonlyMap<string, ModelFamily['samplingDefaults']> = new Map()
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
@@ -1481,6 +1501,12 @@ export class Backends {
     }
   }
 
+  /** The model families the plugins turned on contribute may have changed. */
+  modelFamilies(families: readonly Pick<ModelFamily, 'id' | 'samplingDefaults'>[]): void {
+    this.#families = new Map(families.flatMap((f) => (f.samplingDefaults ? [[f.id, f.samplingDefaults] as const] : [])))
+    this.#emit()
+  }
+
   /** The app's model library changed. */
   libraryModels(models: LibraryEntry[]): void {
     this.#files = models
@@ -1712,11 +1738,16 @@ export class Backends {
       return c.models
         .filter((m) => offered(id, m))
         .map((m) => {
-          const sha256 = entryOf(m, this.#files)?.sha256
+          const entry = entryOf(m, this.#files)
+          const sha256 = entry?.sha256
           const family = familyOf(m, this.#files)
           const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
           return {
-            ...m,
+            ...withSampling(m, c, [
+              entry?.card.settings,
+              m.samplingDefaults,
+              family === undefined ? undefined : this.#families.get(family),
+            ]),
             capabilities: capabilitiesOf(c, m.id),
             backend: id,
             ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),

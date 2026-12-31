@@ -43,7 +43,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
-import { choicesOf, isEditor, isRecord, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { choicesOf, isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
@@ -121,7 +121,7 @@ function samplingDefaults(values?: { steps?: unknown; cfg?: unknown }): Pick<Mod
   return defaults.steps === undefined && defaults.cfg === undefined ? {} : { samplingDefaults: defaults }
 }
 
-interface Offers extends Pick<ModelChoice, 'samplingDefaults'> {
+interface Offers {
   /** ComfyUI's version, as `/system_stats` says it. */
   version: string | undefined
   checkpoints: string[]
@@ -394,7 +394,6 @@ export class ComfyBackend implements Backend {
         name: name.replace(/\.[^.]+$/, ''),
         tiers: [],
         ...file('checkpoints', name),
-        ...(offers?.samplingDefaults && { samplingDefaults: offers.samplingDefaults }),
       })),
       ...(origin && offers?.move ? [offers.move.model] : []),
       ...(offers ? this.#workflows : []).flatMap((w) => {
@@ -506,19 +505,11 @@ export class ComfyBackend implements Backend {
       ])
       const version = stats?.system?.comfyui_version
       const inputs = sampler['KSampler']?.input?.required
-      const initial = (name: string) => {
-        const options = inputs?.[name]?.[1]
-        if (!isRecord(options)) return
-        const { default: value, min, max } = options
-        if (typeof value !== 'number' || (typeof min === 'number' && value < min) || (typeof max === 'number' && value > max)) return
-        return value
-      }
       offers = {
         version: typeof version === 'string' ? version : undefined,
         checkpoints: checkpoints!,
         samplers: choicesOf(inputs?.['sampler_name']) ?? [],
         schedulers: choicesOf(inputs?.['scheduler']) ?? [],
-        ...samplingDefaults({ steps: initial('steps'), cfg: initial('cfg') }),
         loras: loras!,
         vaes: vaes!,
       }
