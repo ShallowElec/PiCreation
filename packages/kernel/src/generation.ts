@@ -28,6 +28,7 @@ import type { SessionBackends } from './session'
 import { inputEdges, isSettingNode, madeFrom, readImage, sendable, shownAsset, sumCosts, type Recipe } from './shared/image'
 import { dearerWords, offerOfAll, priceOf, type JobCheck, type RunPlaces, type ShownPlaces, type ShownPrice } from './shared/places'
 import { because, worded } from './shared/reason'
+import { hasPicture } from './shared/shots'
 import { agreedCost, beyond, NOTHING, together, unpaid, type Estimate, type GenerationTerms, type WeighMore } from './spend'
 import { NOWHERE, type StepRuns } from './stepRuns'
 
@@ -106,7 +107,7 @@ interface GenerationRunsOptions {
   backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'laneOf' | 'platforms' | 'newRecipe'>
   runner: Runner
   kept: Pick<KeptRuns, 'list' | 'set'>
-  runs: Pick<RunQueue, 'madeFrom' | 'spent' | 'where' | 'latest' | 'cancel'>
+  runs: Pick<RunQueue, 'madeFrom' | 'spent' | 'where' | 'latest' | 'cancel' | 'states'>
   costs: Pick<RunCosts, 'paid' | 'charge' | 'charged' | 'restore' | 'weigh' | 'ends'>
   steps: Pick<StepRuns, 'lane' | 'namedFor' | 'chainToRun' | 'runChain' | 'runFree' | 'buy'>
   jobs: Pick<PictureJobs, 'job' | 'prepare'>
@@ -160,6 +161,7 @@ export class GenerationRuns {
       ...(origin ? { origin } : {}),
       ...(places ? { named: places.named } : {}),
       ...(told === undefined ? {} : { told, ...(press === undefined ? {} : { press }) }),
+      ...(terms.missing && { missing: true as const }),
     }
     this.#keep(kept)
     this.#use.costs.weigh(node, weighed)
@@ -168,6 +170,15 @@ export class GenerationRuns {
     this.#use.edits.startedBy(node, origin)
     const lane = this.lane(node, job.recipe.model, origin, shown)
     return { run, lane, reads: sourcesOf(job), agreed: agreedCost(weighed, more) }
+  }
+
+  /** Ends the run of `kept`, whose turn has come, when its shot needs it no more. One whose request is out is paid for already. */
+  #leaveOut({ missing, sent, job: { node } }: KeptRun, signal: AbortSignal): void {
+    if (!missing || sent) return
+    const running = this.#use.runs.states().flatMap((run) => (run.state === 'running' ? [run.node] : []))
+    if (!hasPicture(this.#use.edits.bus.document, node, new Set(running))) return
+    this.#use.runs.cancel(node)
+    signal.throwIfAborted()
   }
 
   /** What it made before the restart was charged as it was stored. */
@@ -198,6 +209,7 @@ export class GenerationRuns {
     const run: Run = async (signal, progress, preview, aside) => {
       const held = mode.kind === 'continue' ? mode.terms() : undefined
       const { weighed: at = NOTHING, more } = fresh ?? held ?? {}
+      this.#leaveOut(kept, signal)
       // Kept again as the person let it go, with what they were shown then.
       if (held) kept = this.#use.kept.list().find((k) => k.job.node === kept.job.node) ?? kept
       const { making, steps }: NonNullable<Estimate['generation']> = at.generation ?? { making: NOTHING, steps: at }
@@ -237,6 +249,8 @@ export class GenerationRuns {
           await more.weigh(job.node, undefined, together([agreed, steps]), signal, aside)
         }
       }
+      // Getting it ready, and an answer to what it costs, can take long.
+      this.#leaveOut(kept, signal)
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()

@@ -205,6 +205,22 @@ export function joinsFollowed(doc: ProjectDocument, now: number): NodeRecord[] {
 export const cardOfShot = (doc: ProjectDocument, shot: string): string | undefined =>
   shotShows(doc, shot)?.card ?? cardsOf(doc.nodes, shot)[0]?.id
 
+/** The card of shot `shot` that makes its `output` or has it already, so that no other is needed: `cardOfShot` of those alone. */
+export function cardToMake(doc: ProjectDocument, shot: string, output: Recipe['output']): string | undefined {
+  const cards = cardsOf(doc.nodes, shot).filter(({ p, source }) => (source?.kind ?? p.recipe?.output) === output)
+  const shown = shotShows(doc, shot)?.card
+  return cards.find(({ id }) => id === shown)?.id ?? cards[0]?.id
+}
+
+/**
+ * Whether the shot that `card` was to give its first picture has one by now, or gets one of another of its cards: `runs`
+ * are the cards being made.
+ */
+export const hasPicture = (doc: ProjectDocument, card: string, runs: ReadonlySet<string>): boolean => {
+  const shot = readImage(doc.nodes[card])?.shotId
+  return shot !== undefined && (!!shotShows(doc, shot) || cardsOf(doc.nodes, shot).some(({ id }) => id !== card && runs.has(id)))
+}
+
 /**
  * Whether a new card that sets a picture in motion (`setInMotion`) is what its shot shows from then on: when that picture
  * is what the shot shows now. A video of another version is one more to choose from.

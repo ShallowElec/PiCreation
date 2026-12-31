@@ -42,6 +42,8 @@ export interface KeptRun {
   told?: ShownPrice | null
   /** The press that started it with others, which stop together where they cost more than that. */
   press?: string
+  /** It is left out when its shot has a picture by the time it starts (`SpendRequest.missing`). */
+  missing?: true
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
@@ -120,6 +122,7 @@ const keptSchema = z.object({
   origin: originSchema.optional(),
   named: runPlacesSchema.optional(),
   told: shownPriceSchema.nullable().optional(),
+  missing: z.literal(true).optional(),
   press: z.string().optional(),
   sent: z.literal(true).optional(),
 })

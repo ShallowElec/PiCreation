@@ -1133,6 +1133,33 @@ describe('Session', () => {
     await idle()
   })
 
+  it.each(['at once', 'after a restart'])(
+    'neither makes nor charges for the first picture of a shot that has got one on another card by its turn, %s',
+    async (when) => {
+      let opened = await open()
+      const [ahead, id] = [opened.create(params({ count: 1 })), opened.create({ ...params({ model: 'cloud' }), shotId: 's1' })]
+      const other = { ...params(), shotId: 's1', results: [{ asset: await photo(opened.session), width: 40, height: 30 }] }
+      if (when === 'at once') {
+        opened.session.generate([ahead, id], undefined, { missing: true })
+        opened.create(other)
+      } else {
+        const { session } = opened
+        const waiting = Promise.withResolvers<never>()
+        const priceable = vi.spyOn(backends, 'priceable').mockReturnValue(waiting.promise)
+        session.generate([ahead, id], undefined, { missing: true })
+        opened.create(other)
+        await session.close(true)
+        priceable.mockRestore()
+        opened = await open()
+        opened.session.resume()
+        opened.session.continueRuns([ahead, id], undefined)
+      }
+      await opened.idle()
+      const made = (node: string) => readImage(opened.session.bus.document.nodes[node])!.results.length
+      expect([made(id), opened.session.ledger.total(), opened.session.runs.states()]).toEqual([0, [], []])
+    },
+  )
+
   it('waits a generation where the model of the job the budget gate weighed runs, not where its picture’s model runs now', async () => {
     const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
