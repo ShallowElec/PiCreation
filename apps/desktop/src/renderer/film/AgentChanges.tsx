@@ -3,6 +3,8 @@ import type { CutDesk, CutGroup, CutMark, CutPreview, CutVisit } from '@picreati
 import { lockText } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { equal } from '@picreation/core'
+import type { Episode } from '@picreation/kernel/shared/film'
+import { newTakes, onNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
 import { endOf, type Cut, type Track } from '@picreation/kernel/shared/timeline'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
@@ -65,6 +67,8 @@ function currentItems(cut: Cut | undefined) {
   return items
 }
 
+/** The cut a step waits on as it plays by now, and what of it is for the person to look at again. */
+type Waiting = { cut: Cut; episode: Episode }
 type View = { side: keyof CutPreview; group?: CutGroup; mark?: CutMark }
 
 function Preview({
@@ -72,9 +76,10 @@ function Preview({
   visit,
   view,
   selected,
+  waiting,
   playing,
   onPause,
-}: Pick<Props, 'desk' | 'visit' | 'playing' | 'onPause'> & { view: View; selected: string[] }) {
+}: Pick<Props, 'desk' | 'visit' | 'playing' | 'onPause'> & { view: View; selected: string[]; waiting: Waiting | undefined }) {
   const { documentId, turn, version } = desk
   const [pair, setPair] = useState<CutPreview>()
   const [failure, fail] = useState<Worded>()
@@ -95,10 +100,11 @@ function Preview({
   }, [documentId, turn, visit.id, version, attempt])
   const result = useMemo(() => {
     if (!pair) return
-    const { before, after } = pair
     const ids = view.group ? [view.group.id] : selected
     if (!ids.length) return
     try {
+      const before = waiting?.cut ?? pair.before
+      const after = waiting ? onNewTakes(pair.before, before, pair.after, waiting.episode) : pair.after
       const candidate = visit.atomic || ids.length === visit.groups.length ? after : chooseCut(before, after, ids)
       const included = new Set(ids)
       const group = view.group ?? {
@@ -110,7 +116,7 @@ function Preview({
     } catch (error) {
       return { error: wordsOf(error, '无法组合所选改动，请调整选择') }
     }
-  }, [pair, selected, view, visit])
+  }, [pair, selected, view, visit, waiting])
   const issue = failure ?? result?.error
   if (issue)
     return (
@@ -165,7 +171,12 @@ export const AgentChanges = memo(function AgentChanges({
   // The step is of the cut as it was when the page had caught up with it. Its preview outlives pictures that finish elsewhere.
   const [shown, show] = useState({ rev, cut })
   if (shown.rev < visit.rev && shown.rev < rev) show({ rev, cut })
-  const changed = pending && !equal(shown.cut, cut)
+  const takes = pending && shown.cut && cut ? newTakes(shown.cut, cut) : undefined
+  const changed = pending && !equal(shown.cut, cut) && !takes
+  const episode = editor.film.episodes.find(({ id }) => id === visit.episodeId)
+  const waiting = useMemo(() => (takes?.size && cut && episode ? { cut, episode } : undefined), [takes?.size, cut, episode])
+  const touched = groups.flatMap(({ marks }) => marks.map(({ item }) => item))
+  const updated = waiting && shown.cut && updatedNote(shown.cut, waiting.cut, waiting.episode, { ids: touched })
   const sending = useStore(store, (s) => !!s.agentSending)
   const [sent, setSent] = useState<number>()
   const saving = sending || sent === desk.version || !!turn?.stopping
@@ -267,6 +278,7 @@ export const AgentChanges = memo(function AgentChanges({
   }
   const footer = (
     <div className="film-studio film-agent-decisions">
+      {updated && !reason && <p role="status">{updated}</p>}
       {(failure || reason) && (
         <div role="alert">
           {failure?.message ?? reason}
@@ -408,7 +420,16 @@ export const AgentChanges = memo(function AgentChanges({
                     {atomic ? '对比整步' : '仅对比此组'} · {view.group.label}
                   </p>
                 )}
-                <Preview key={desk.version} desk={desk} visit={visit} view={view} selected={selected} playing={playing} onPause={onPause} />
+                <Preview
+                  key={desk.version}
+                  desk={desk}
+                  visit={visit}
+                  view={view}
+                  selected={selected}
+                  waiting={waiting}
+                  playing={playing}
+                  onPause={onPause}
+                />
               </>
             ))}
         </div>

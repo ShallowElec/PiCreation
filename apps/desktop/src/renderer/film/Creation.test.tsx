@@ -134,18 +134,34 @@ const following: Cut = {
 }
 
 it.each([
-  ['keeps a result while a picture that the cut does not play finishes', original, {}, true],
-  ['refuses a result once a picture that the cut plays finished', following, { shotId: 'pier' }, false],
-])('%s', async (_, cut, of, kept) => {
-  const { page, compose, others } = open('文本', cut)
+  ['the cut does not play', original, {}],
+  ['the cut plays', following, { shotId: 'pier' }],
+])('keeps a result while a picture that %s finishes, and applies it to that', async (_, cut, of) => {
+  const { page, compose, others, store } = open('文本', cut)
   const pending = Promise.withResolvers<Result>()
   compose.mockReturnValue(pending.promise)
   await page.fire('click', '选择字幕 00:00:00:08 风停了。', {}, { type: 'checkbox', checked: true })
   await page.click('预览删除')
   others('picture.finish', { asset: elsewhere, ...of })
-  await page.settle(() => pending.resolve(change))
-  expect(page.text().includes('剪辑或项目已改动，结果未应用')).toBe(!kept)
-  expect(page.said().includes('应用到当前剪辑')).toBe(kept)
+  await page.settle(() => pending.resolve({ ...change, cut: { ...cut, captions: [] } }))
+  await page.click('应用到当前剪辑')
+  const episode = readFilm(store.state.doc.nodes).film.episodes[0]!
+  const now = followCut(store.state.doc, episode, activeCut(episode), backend)
+  expect(now.captions).toEqual([])
+  expect(now.clips[1]!.source?.asset).toBe('shotId' in of ? elsewhere : original.clips[1]!.source!.asset)
+})
+
+it('says why a previewed trim does not hold for a video that lasts another time', async () => {
+  const { page, compose, others, saves } = open('文本', following)
+  others('picture.finish', { asset: `${'c'.repeat(64)}.mp4`, shotId: 'pier', duration: 5 })
+  compose.mockResolvedValue({ ...change, cut: { ...following, clips: following.clips.map((clip) => ({ ...clip, frames: 24 })) } })
+  await page.fire('click', '选择字幕 00:00:00:08 风停了。', {}, { type: 'checkbox', checked: true })
+  await page.click('预览删除')
+  others('picture.finish', { asset: `${'d'.repeat(64)}.mp4`, shotId: 'pier', duration: 9 })
+  await page.settle()
+  expect(page.text()).toContain('的新画面时长不同')
+  await page.click('应用到当前剪辑')
+  expect(saves).not.toHaveBeenCalled()
 })
 
 it('applies a preview to the line it was asked for, which it names, whatever is selected since', async () => {

@@ -82,7 +82,7 @@ export function FilmHandoff({
     () => ({ of: { documentId, episodeId: episode.id, cut, options: media ? allSources : options }, seen }),
     [documentId, episode.id, cut, seen, options, media],
   )
-  /** What the page asks for now, while it is here. */
+  /** What the page last asked for, while it is here. */
   const here = useRef<Request>(undefined)
   useLayoutEffect(() => {
     here.current = request

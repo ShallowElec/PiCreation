@@ -13,6 +13,7 @@ import { storedCut } from './shared/followCut'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { TEXT } from './shared/text'
 import { emptyShot } from './shared/shotTable'
+import { pictureClip } from './shared/assemble'
 import { emptyCut } from './shared/timeline'
 
 const entry = (id: string, more: Partial<ActivityEntry> = {}): ActivityEntry => ({
@@ -214,29 +215,40 @@ describe('what a person does', () => {
     expect(await cuts()).toEqual([undefined, undefined])
   })
 
-  it('tells under which cuts the next undo changes the film or what they play, and none for a card they do not play', async () => {
+  it('tells under which cuts the next undo changes the film or how long a shot of theirs lasts, and none for another picture', async () => {
     const { document } = await kernel.session()
     const { film } = readFilm(document.nodes)
     const [episode] = film.episodes
     const story = { ...episode!.story, shots: [{ ...emptyShot('1'), id: 'one', imageIds: [] }] }
-    const cuts = [...episode!.cuts, storedCut(emptyCut('fast', '快剪'))]
+    const clip = { ...pictureClip('clip', 24), shotId: 'one', follows: true as const }
+    const cuts = [...episode!.cuts, storedCut({ ...emptyCut('fast', '快剪'), clips: [clip] })]
     const first = `cut/${episode!.id}/${episode!.cuts[0]!.id}`
     const next = { ...film, episodes: [{ ...episode!, story, cuts }] }
     await write('film.save', filmEdit(film, next, document.nodes, 1))
     const over = async (way: 'undoOver' | 'redoOver' = 'undoOver') => (await kernel.session()).history[way]
-    expect(await over()).toEqual([first, `cut/${episode!.id}/fast`])
-    const results = ['a', 'b'].map((c) => ({ asset: `${c.repeat(64)}.png`, width: 16, height: 9 }))
+    const both = [first, `cut/${episode!.id}/fast`]
+    expect(await over()).toEqual(both)
+    const results = [4, 4, 2].map((duration, i) => ({ kind: 'video', asset: `${`${i}`.repeat(64)}.mp4`, width: 16, height: 9, duration }))
     const params = { name: '灯塔', recipe, results, current: 0, size: 256 }
     const create = (more: object) => write('node.create', { type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, ...more } }, 'v')
     const { id } = await create({ shotId: 'one' })
-    expect(await over()).toEqual([first])
+    expect(await over()).toEqual(both)
     await kernel.undo()
     expect(await over('redoOver')).toEqual([first])
     await kernel.redo()
     await write('image.setCurrent', { id, index: 1 })
-    expect(await over()).toEqual([first])
+    expect(await over()).toBeUndefined()
+    await write('image.setCurrent', { id, index: 2 })
+    expect(await over()).toEqual(both)
     await write('node.setParams', { id, params: { size: 300 } })
     expect(await over()).toBeUndefined()
+    const other = await create({ shotId: 'one' })
+    const choose = (card: string, at: number) => write('shot.use', { shot: 'one', card, asset: results[at]!.asset })
+    await choose(other.id, 2)
+    expect(await over()).toBeUndefined()
+    await choose(id, 2)
+    await write('film.save', filmEdit(next, { ...next, preferences: [{ id: 'calm', kind: 'look', text: '少用推镜' }] }, document.nodes, 1))
+    expect(await over()).toEqual(both)
     const { id: apart } = await create({})
     await write('image.setCurrent', { id: apart, index: 1 })
     expect(await over()).toBeUndefined()

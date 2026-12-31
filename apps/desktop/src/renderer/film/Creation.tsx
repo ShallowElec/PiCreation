@@ -23,6 +23,7 @@ import { CreateTranscript } from './CreateTranscript'
 import { CreateVoice } from './CreateVoice'
 import {
   creationBlock,
+  proposalNow,
   creationJob,
   creationTarget,
   modelBlock,
@@ -244,7 +245,8 @@ function Panel(view: Props) {
   /** The tool the job, its answer or its question is of. */
   const [at, hold] = useState(tool)
   const here = !!tool && tool === at
-  const [step, show] = useState<Proposal | Consent>()
+  const [asked, show] = useState<Proposal | Consent>()
+  const step = asked?.type === 'preview' ? proposalNow(asked, view) : asked
   const [work, setWork] = useState<keyof typeof working>()
   const [notice, tell] = useState<Worded & { version?: string; error?: boolean }>()
   const pending = useRef<CreationJob | undefined>(undefined)
@@ -271,8 +273,8 @@ function Panel(view: Props) {
         : otherJob && !work
           ? '请等待当前影片任务完成'
           : ''
-  const stale = useStore(store, () => step && creationBlock(step, view))
-  const invalid = stale || local || (step?.type === 'preview' ? '' : blocked)
+  const stale = useStore(store, () => asked && creationBlock(asked, view))
+  const invalid = stale || (step?.type === 'preview' && step.refused) || local || (step?.type === 'preview' ? '' : blocked)
   const busy = !!work || !!step
   const version = notice?.version && view.episode.cuts.find((item) => item.id === notice.version)
   const [was, setWas] = useState(here)
@@ -439,13 +441,14 @@ function Panel(view: Props) {
             </h3>
             {step.type === 'preview' && <JobScope cut={step.target.view.cut} of={step.operation} />}
             {step.type === 'preview' ? <Preview view={view} proposal={step} blocked={!!invalid} /> : <ConsentDetails consent={step} />}
+            {step.type === 'preview' && step.updated && !invalid && <p role="status">{step.updated}</p>}
             {invalid && <p role="alert">{invalid}</p>}
             <div className="create-actions">
               <button type="button" onClick={back}>
                 返回
               </button>
               {action && (
-                <button type="button" className="primary" disabled={!!invalid} onClick={() => void run(step)}>
+                <button type="button" className="primary" disabled={!!invalid} onClick={() => asked && void run(asked)}>
                   {action}
                 </button>
               )}

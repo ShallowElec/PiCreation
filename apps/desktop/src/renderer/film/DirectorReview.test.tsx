@@ -4,6 +4,7 @@ import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import type { ReviewNote, ReviewRecord } from '@picreation/kernel/shared/reviewArchive'
+import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -86,14 +87,15 @@ const pending: EditReview = {
   pending: 1,
 }
 
-async function open(notes: ReviewNote[] = [], own = true) {
+async function open(notes: ReviewNote[] = [], own = true, cut: Cut = before) {
   resetWindow()
   const { film } = readFilm({})
   const episode = {
     ...emptyEpisode('ep', '海边'),
     activeCut: before.id,
-    cuts: [storedCut(before), storedCut({ ...before, id: 'alt', name: '另一版' })],
+    cuts: [storedCut(cut), storedCut({ ...before, id: 'alt', name: '另一版' })],
   }
+  episode.story.shots = [{ ...emptyShot('1'), id: 'shot', imageIds: [] }]
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
   const project = openProject(
@@ -355,15 +357,17 @@ it('reads coverage without rendering, then checks changed spans locally and seek
 it.each(['停止复查', 'a change of the film'])(
   'cancels a running scan on %s, not as pictures finish, and ignores its late findings',
   async (stop) => {
-    const at = await open()
+    const { source: _, ...shown } = before.clips[1]!
+    const at = await open([], true, { ...before, clips: [before.clips[0]!, { ...shown, shotId: 'shot', follows: true }] })
     const { page, inspect, cancel } = at
     await page.click('工程检查')
     const scan = Promise.withResolvers<EditReview>()
     inspect.mockReturnValueOnce(scan.promise)
     await page.click('复查改动')
     const job = inspect.mock.lastCall![0].job
-    at.others('picture.finish', { asset: `${'e'.repeat(64)}.png` })
+    at.others('picture.finish', { asset: `${'e'.repeat(64)}.png`, shotId: 'shot' })
     expect(cancel).not.toHaveBeenCalled()
+    expect(page.text()).toContain('镜头 1 的画面已更新')
     if (stop === '停止复查') await page.click(stop)
     else changeFilm(at)
     expect(cancel).toHaveBeenCalledExactlyOnceWith(job)

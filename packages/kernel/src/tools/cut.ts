@@ -2,7 +2,8 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { actorOf, OWNER } from '../auth'
-import { seenSince } from '../filmWatch'
+import { filmSince, seenSince } from '../filmWatch'
+import { newTakes, onNewTakes, samePlot, withCardsOf } from '../shared/takes'
 import { applyCreation } from '../shared/applyCreation'
 import { preflightCut } from '../film/render'
 import { resolveAsset } from '../routes/film'
@@ -105,12 +106,15 @@ export function activeCutFor(ctx: ToolContext, options: Reader) {
 type Active = ReturnType<typeof activeCutFor>
 const targetOf = ({ documentId, rev, episode, cut }: Active): Target => ({ documentId, rev, episodeId: episode.id, cutId: cut.id })
 
-/** Whether `target`, read earlier, still is the open cut as it was then. A picture that finished elsewhere since changes nothing in it. */
-export const isCutTarget = (now: Active, target: Target): boolean =>
+/** Whether `target`, read earlier, still is the open cut as it was then, but for the pictures its shots show (`seenSince`). */
+export const isCutTarget = (now: Active, target: Target): boolean => isCutOf(now, target) && seenSince(now.bus, target.rev, now.cut)
+
+/** The same whatever its shots last by now, for what is laid on that itself (`onNewTakes`). */
+export const isCutOf = (now: Active, target: Target): boolean =>
   now.documentId === target.documentId &&
   now.episode.id === target.episodeId &&
   now.cut.id === target.cutId &&
-  seenSince(now.bus, target.rev, now.cut)
+  filmSince(now.bus, target.rev)
 
 export function checkCutTarget(before: Active, target: Target): void {
   if (!isCutTarget(before, target)) stale()
@@ -120,9 +124,37 @@ function stillActive(ctx: ToolContext, options: Reader, before: Active) {
   const now = activeCutFor(ctx, options)
   const { documentId, episode } = now
   // A newly available video model can also change the timing of a cut that follows its storyboard.
-  if (documentId !== before.documentId || episode.id !== before.episode.id || !equal(now.film, before.film) || !equal(now.cut, before.cut))
+  if (
+    documentId !== before.documentId ||
+    episode.id !== before.episode.id ||
+    !samePlot(before.film, now.film) ||
+    !newTakes(before.cut, now.cut)
+  )
     stale()
   return now
+}
+
+/** `next`, made of the film as it was `before`, with the open cut laid on the pictures it plays by `now`. */
+function onNow(before: Active, now: Active, made: Film, selected?: Cut): Film {
+  const { cut, episode } = before
+  const next = withCardsOf(made, before.film, now.film)
+  const updated = next.episodes.find(({ id }) => id === episode.id)
+  const stored = updated?.cuts.find(({ id }) => id === cut.id)
+  if (!updated || !stored) return next
+  const after =
+    selected ??
+    followCut(before.document, { ...updated, shots: made.episodes.find(({ id }) => id === episode.id)!.shots }, stored, before.offering)
+  if (!selected && !newTakes(cut, now.cut)?.size) return next
+  let laid: Cut
+  try {
+    laid = onNewTakes(cut, now.cut, after, episode)
+  } catch (error) {
+    throw error instanceof Error ? because('无法应用剪辑改动', error, 'conflict') : error
+  }
+  enforceLocks(now.cut, laid)
+  // Where nothing of the change is left on the cut, it stays as it is stored.
+  const base = selected ? now.episode : { ...updated, cuts: updated.cuts.map((item) => (item.id === cut.id ? now.stored : item)) }
+  return replaceEpisode(next, applyCreation(base, now.cut, laid))
 }
 
 function enforceLocks(before: Cut, next: Cut) {
@@ -225,9 +257,10 @@ export async function saveFilm(
   reason?: string,
   policy?: { coupled?: string | undefined; approved?: boolean },
 ): Promise<number> {
-  const { film, episode, cut } = before
   if (!ctx.stands()) throw new KernelError('refused', '授权方式已更改，请重新确认剪辑操作')
-  const { document, offering, rev } = stillActive(ctx, options, before)
+  const now = stillActive(ctx, options, before)
+  const { film, episode, cut, document, offering, rev } = now
+  next = onNow(before, now, next)
   const edit = filmChange(document, film, next, offering, options.now())
   if (!edit.put.length && !edit.remove.length) return before.rev
   if (!ctx.cutEdit || !title) return writeFilm(ctx, edit, rev)
@@ -253,18 +286,18 @@ export async function saveFilm(
     reason: reason && !privateText.test(reason) ? reason : '',
     before: cut,
     after,
-    rev: before.rev,
+    rev,
     ...(!independent && { atomic: policy?.coupled ?? '这次还同步修改了分镜、其他版本或批注状态，需整组处理。' }),
     ...(independent && policy?.coupled && { coupled: policy.coupled }),
     ...(policy?.approved && { approved: true }),
     ...correction(author, options, episode.id, cut.id),
     commit(selected) {
-      const now = stillActive(ctx, options, before)
-      if (selected === after) return writeFilm(ctx, edit, now.rev)
-      if (selected.id !== cut.id || !independent || policy?.coupled) stale()
-      enforceLocks(cut, selected)
-      const partial = replaceEpisode(next, applyCreation(episode, cut, selected))
-      return writeFilm(ctx, filmChange(now.document, film, partial, now.offering, options.now()), now.rev)
+      const latest = stillActive(ctx, options, now)
+      const whole = selected === after
+      if (whole && equal(latest.cut, cut)) return writeFilm(ctx, edit, latest.rev)
+      if (!whole && (selected.id !== cut.id || !independent || policy?.coupled)) stale()
+      const chosen = onNow(now, latest, next, whole ? undefined : selected)
+      return writeFilm(ctx, filmChange(latest.document, latest.film, chosen, latest.offering, options.now()), latest.rev)
     },
   })
 }

@@ -32,6 +32,7 @@ import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { exportMedia } from '../shared/filmExport'
 import { followCut } from '../shared/followCut'
 import type { Offering } from '../shared/image'
+import { newTakes, samePlot } from '../shared/takes'
 import { DISK_FULL, isFull, messageOf } from '../shared/reason'
 import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
 import { detached, filmLength, laidOut, playedCut, type Cut, type FilmSource } from '../shared/timeline'
@@ -68,8 +69,8 @@ type Asked = Pick<Output, 'documentId' | 'episodeId' | 'cut'> & { rev: number }
 
 /**
  * The cut a job was asked to work on, with all that it reads of the project, and whether the project still has that: the
- * film, the cut as it plays, and once the job read the files on the canvas, those. A picture that finishes elsewhere
- * meanwhile, or a card somebody moves, is nothing to it. Null when the cut is no more what whoever asked had seen.
+ * film, the cut but for the pictures its shots show, and once the job read the files on the canvas, those. A card somebody
+ * moves meanwhile is nothing to it, and what it made is laid on a picture that finishes (`shared/takes.ts`). Null when the cut is no more what whoever asked had seen.
  */
 export function workOn(session: Session, asked: Asked, offered: () => Offering) {
   const offering = offered()
@@ -79,11 +80,11 @@ export function workOn(session: Session, asked: Asked, offered: () => Offering) 
   const { film } = readFilm(document.nodes)
   let read: ReturnType<typeof creationMedia> | undefined
   const holds = () => {
-    if (!equal(savedCut(session, asked, offered()), cut)) return false
+    if (!newTakes(cut, savedCut(session, asked, offered()))) return false
     const { document: now } = session.bus
     if (now === document) return true
     const latest = readFilm(now.nodes).film
-    if (!equal(latest, film)) return false
+    if (!samePlot(film, latest)) return false
     if (!read?.length) return true
     const files = new Set(creationMedia(now, latest, offering).map(({ ref }) => ref))
     return read.every(({ ref }) => files.has(ref))

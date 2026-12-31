@@ -3,7 +3,6 @@ import { basename } from 'node:path'
 import {
   builtinCommands,
   CommandBus,
-  equal,
   type Actor,
   type Change,
   type Effect,
@@ -17,7 +16,7 @@ import type { ModelEntry } from '@picreation/plugin-api'
 import { accountOf, actorOf } from './auth'
 import { appCommands } from './commands'
 import { stepsProblem } from './editSteps'
-import { watchFilm } from './filmWatch'
+import { shownAnew, watchFilm } from './filmWatch'
 import type { NodeTypes } from './nodeTypes'
 import { authorizer, type Grants } from './permissions'
 import { folderThere, type Project } from './project'
@@ -48,6 +47,7 @@ import { readiness } from './shared/readiness'
 import { inWords, UNKNOWN } from './shared/reason'
 import { resolveRefs } from './shared/refs'
 import { mapCalls, type StepCallRecord } from './shared/steps'
+import { newTakes, otherLength } from './shared/takes'
 import type { StoredCut } from './shared/timeline'
 import { keepWordsOnUndo } from './shotCommands'
 import { currentBatch } from './tools/documentActions'
@@ -138,20 +138,25 @@ const cutsOf = (ids: readonly string[], { nodes }: ProjectDocument): string[] =>
 
 /**
  * The cuts, by their records' ids, under which a step that wrote the nodes `ids` changes something: every one where it is
- * of the rest of the film, which whatever works on a cut has read too, else those that play something else in the document
- * `after` it.
+ * of the rest of the film, which whatever works on a cut has read too, else those whose shots last another time in the document
+ * `after` it. Another picture alone takes nothing from work on a cut (`shared/takes.ts`).
  */
 function cutsOver(ids: readonly string[], now: ProjectDocument, after: () => ProjectDocument): string[] {
   const { nodes } = now
   const { episodes } = readFilm(nodes).film
   const those = (is: (episode: Episode, cut: StoredCut) => boolean) =>
     episodes.flatMap((episode) => episode.cuts.flatMap((cut) => (is(episode, cut) ? [filmId('cut', episode.id, cut.id)] : [])))
-  if (ids.some((id) => filmPlace(id))) return those(() => true)
-  // Only a card of a shot has any part in a cut, and one that is not here may have been such a card.
-  if (!ids.some((id) => !nodes[id] || nodes[id].params['shotId'] !== undefined)) return []
+  const films = ids.filter((id) => filmPlace(id))
+  // Else only a card of a shot has any part in a cut, and one that is not here may have been such a card.
+  if (!films.length && !ids.some((id) => !nodes[id] || nodes[id].params['shotId'] !== undefined)) return []
   const then = after()
-  const plays = (doc: ProjectDocument, episode: Episode, cut: StoredCut) => followCut(doc, episode, cut, NOTHING_OFFERED).clips
-  return those((episode, cut) => !equal(plays(then, episode, cut), plays(now, episode, cut)))
+  if (films.some((id) => shownAnew(id, then, now) === undefined)) return those(() => true)
+  const plays = (doc: ProjectDocument, episode: Episode, cut: StoredCut) => followCut(doc, episode, cut, NOTHING_OFFERED)
+  return those((episode, cut) => {
+    const { clips } = plays(now, episode, cut)
+    const takes = newTakes(plays(now, episode, cut), plays(then, episode, cut))
+    return !takes || clips.some(({ id, source }) => takes.has(id) && otherLength(source, takes.get(id)!.source))
+  })
 }
 
 export class ProjectEdits {

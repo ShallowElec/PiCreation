@@ -1,9 +1,10 @@
 import type { AgentProvider, CutTarget } from '@picreation/kernel/shared/agent'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { refOf } from '@picreation/kernel/shared/creationMedia'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { addFindings } from '@picreation/kernel/shared/filmReview'
 import type { Finding } from '@picreation/kernel/shared/finish'
-import { storedCut } from '@picreation/kernel/shared/followCut'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import type { ProductionResult } from '@picreation/kernel/shared/production'
 import { emptyShot } from '@picreation/kernel/shared/shotTable'
@@ -153,15 +154,77 @@ it('keeps what a tool made while a picture that the cut does not play finished, 
   expect(current().cuts).toEqual([storedCut(changed.cut!)])
 })
 
-it('refuses what a tool made of a cut that plays the picture finished meanwhile, and says why', async () => {
-  const { page, others, produce, saves } = await open([], following)
+it('lays what a tool made on the pictures that a batch fills its shots with, at work and as the preview waits', async () => {
+  const empty: Cut = { ...original, clips: original.clips.map(({ source: _, ...clip }) => ({ ...clip, follows: true })) }
+  const { page, others, produce, store, current } = await open([], empty)
   const pending = Promise.withResolvers<ProductionResult>()
   produce.mockReturnValueOnce(pending.promise)
   await page.click('预览导演剪辑')
+  const made = [elsewhere, `${'d'.repeat(64)}.png`]
+  others('picture.finish', { asset: made[0], shotId: 'shot-0' })
+  // It hands back whole clips, with what they showed when it began.
+  await page.settle(() => pending.resolve({ ...changed, cut: { ...empty, clips: empty.clips.toReversed() } }))
+  others('picture.finish', { asset: made[1], shotId: 'shot-1' })
+  await page.settle()
+  expect(page.text()).not.toContain('的画面已更新')
+  await page.click('应用到当前剪辑')
+  const [cut] = current().cuts
+  expect(cut!.clips.map(({ id }) => id)).toEqual(['clip-1', 'clip-0'])
+  const shown = followCut(store.state.doc, current(), cut!, backend).clips
+  expect(shown.map(({ source }) => source?.asset)).toEqual(made.toReversed())
+})
+
+it('applies a preview over another version chosen for a shot since, which stays chosen', async () => {
+  const { page, others, nodes, produce, current, store } = await open([], following)
+  produce.mockResolvedValue({ ...changed, cut: { ...following, captions: [] } })
   others('picture.finish', { asset: elsewhere, shotId: 'shot-1' })
-  await page.settle(() => pending.resolve(changed))
-  expect(page.text()).toContain('剪辑或项目已改动，结果未应用')
-  expect(page.said()).not.toContain('应用到当前剪辑')
+  await page.click('预览导演剪辑')
+  const { film } = readFilm(nodes())
+  const shots = [{ id: 'shot-1', references: [], card: 'card-shot-1' }]
+  others('film.save', filmEdit(film, { ...film, episodes: [{ ...film.episodes[0]!, shots }] }, nodes(), 1))
+  await page.click('应用到当前剪辑')
+  expect(current()).toMatchObject({ shots, cuts: [{ captions: [] }] })
+  expect(followCut(store.state.doc, current(), current().cuts[0]!, backend).clips[1]!.source?.asset).toBe(elsewhere)
+})
+
+it('keeps what 小派 was paid to see of a shot that shows another picture since, and names the shot', async () => {
+  const { page, others, produce } = await open([], following)
+  const words = { emotion: '平静', lens: '平视', framing: '居中', reason: '海面平静' }
+  const scores = { energy: 20, acting: 60, continuity: 60, plot: 60 }
+  const seen = { item: 'clip-1', frame: 24, ref: refOf(`${'d'.repeat(64)}.png`) }
+  const fact = { ...words, ...scores, ...seen, beat: 'setup', role: 'action', size: 'wide' } as const
+  vi.spyOn(api, 'agentDirection').mockResolvedValue({ evidence: [fact], notices: ['画面连贯'], findings: [issue], points: [] })
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png`, shotId: 'shot-1' })
+  await page.settle()
+  await page.click('小派看画面 · 联网')
+  await page.click('确认发送画面')
+  expect(page.text()).not.toContain('的画面已更新')
+  others('picture.finish', { asset: elsewhere, shotId: 'shot-1' })
+  await page.settle()
+  expect(page.text()).toContain('画面连贯')
+  expect(page.text()).toContain('镜头 2 的画面已更新')
+  await page.click('返回')
+  expect(page.text()).toMatch(/将参考 1 条画面观测.*镜头 2 的画面已更新/s)
+  await page.click('预览导演剪辑')
+  // It says of the new picture what was seen in the old.
+  expect(produce.mock.lastCall![0].operation).toMatchObject({ evidence: [{ ...fact, ref: refOf(elsewhere) }] })
+})
+
+it('refuses a trim once the shot shows a video that lasts another time, and says so', async () => {
+  const { page, others, produce, saves } = await open([], following)
+  const take = (digit: string, duration: number) =>
+    others('picture.finish', { asset: `${digit.repeat(64)}.mp4`, shotId: 'shot-1', duration })
+  take('c', 5)
+  await page.settle()
+  produce.mockResolvedValue({ ...changed, cut: { ...following, clips: following.clips.map((clip) => ({ ...clip, inFrame: 6 })) } })
+  await page.click('预览导演剪辑')
+  take('d', 5)
+  await page.settle()
+  expect(page.text()).not.toContain('时长不同')
+  take('e', 9)
+  await page.settle()
+  expect(page.text()).toContain('镜头 2 的新画面时长不同')
+  await page.click('应用到当前剪辑')
   expect(saves).not.toHaveBeenCalled()
 })
 

@@ -12,7 +12,8 @@ import type { Principal } from '../shared/auth'
 import type { CutDesk } from '../shared/cutDesk'
 import { exportIntentKey } from '../shared/exportIntent'
 import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
-import { storedCut } from '../shared/followCut'
+import { followCut, storedCut } from '../shared/followCut'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from '../shared/image'
 import type { CallContext } from '../shared/rpc'
 import { emptyCut, type Cut, type FilmClip, type FilmSource } from '../shared/timeline'
 
@@ -192,6 +193,90 @@ async function pendingBatch(name: string, args: ToolArgs) {
   return { original, groups, action, visit, turn }
 }
 
+/** The two shots of the first cut, which nobody has edited: they show what their cards do. */
+async function board() {
+  const { nodes } = (await kernel.session()).document
+  const { film } = readFilm(nodes)
+  const [episode] = film.episodes
+  const story = { ...episode!.story, shots: ['one', 'two'].map((id) => ({ ...boardShot(id), duration: '2 秒' })) }
+  await kernel.execute({ command: 'film.save', args: filmEdit(film, replaceEpisode(film, { ...episode!, story }), nodes, 1) })
+}
+/** A card of shot `shotId` that has finished `asset`. */
+async function finished(shotId: string, asset: string, more: object = {}) {
+  const results = [{ asset, width: 64, height: 36, ...more }]
+  const recipe = defaultRecipe({ model: 'moss', tier: 'high', width: 64, height: 64, count: 1 }, NOTHING_OFFERED)
+  const params = { name: shotId, shotId, recipe, results, current: 0, size: 256 }
+  const made = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+  expect(made).toMatchObject({ ok: true })
+  return (made as { result: { id: string } }).result.id
+}
+const played = async () => {
+  const { document } = await kernel.session()
+  const [episode] = readFilm(document.nodes).film.episodes
+  return followCut(document, episode!, episode!.cuts[0]!, NOTHING_OFFERED).clips
+}
+
+/** 小派's trim of the first shot, which waits for the person while each shot comes to show one of `files`. */
+async function trimWaits(files: string[], more: object = {}) {
+  kernel.connect(page.client, owner)
+  await board()
+  const [clip] = await played()
+  const { documentId, rev } = await kernel.session()
+  const target = { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1' }
+  request = { name: 'edit_timeline', args: { ...target, operations: [{ type: 'trim', clip: clip!.id, edge: 'end', frames: 24 }] } }
+  const { turn } = (await kernel.dispatch('agentPrompt', ['剪短开头', null, true], page)) as { turn: string }
+  await expect.poll(async () => (await kernel.agentState()).running.find((r) => r.turn === turn)?.desk?.pending).toBe(true)
+  const { version, visits } = (await kernel.dispatch('agentCutDesk', [documentId, turn], page)) as CutDesk
+  const [visit] = visits
+  for (const [i, asset] of files.entries()) await finished(['one', 'two'][i]!, asset, more)
+  const groups = visit!.groups.map((group) => group.id)
+  return async () =>
+    kernel.dispatch(
+      'agentCutDecide',
+      [{ documentId, turn, version, visit: visit!.id, rev: (await kernel.session()).rev, action: 'accept', groups }],
+      page,
+    )
+}
+
+it('lays a waiting proposal on the pictures that a batch filled its shots with', async () => {
+  const files = ['1', '2'].map((digit) => `${digit.repeat(64)}.png`)
+  const accept = await trimWaits(files)
+  await accept()
+  const clips = await played()
+  expect(clips.map(({ source }) => source?.asset)).toEqual(files)
+  expect(clips.map(({ frames }) => frames)).toEqual([24, 48])
+})
+
+it('keeps the version somebody chose for a shot while a proposal waited', async () => {
+  const [first, other] = ['1', '3'].map((digit) => `${digit.repeat(64)}.png`)
+  await finished('one', first!)
+  const card = await finished('one', other!)
+  const accept = await trimWaits([])
+  expect(await kernel.execute({ command: 'shot.use', args: { shot: 'one', card, asset: other! } })).toMatchObject({ ok: true })
+  await accept()
+  expect((await saved()).shots).toMatchObject([{ id: 'one', card }])
+  expect((await played())[0]).toMatchObject({ frames: 24, source: { asset: other } })
+})
+
+it('refuses a waiting trim of a video that the shot shows a longer one in place of, and says why', async () => {
+  await board()
+  const [short, long] = ['1', '3'].map((digit) => `${digit.repeat(64)}.mp4`)
+  await finished('one', short!, { kind: 'video', duration: 5 })
+  const card = await finished('one', long!, { kind: 'video', duration: 9 })
+  const { source: _, ...own } = clip('own', scene)
+  await save({ ...value(), edited: true, clips: [{ ...own, shotId: 'one', follows: true, frames: 48 }] })
+  const accept = await trimWaits([])
+  expect(await kernel.execute({ command: 'shot.use', args: { shot: 'one', card, asset: long! } })).toMatchObject({ ok: true })
+  await expect(accept()).rejects.toThrow('镜头 1 的新画面时长不同')
+  expect((await played())[0]!.frames).toBe(48)
+})
+
+it('refuses a waiting proposal once a shot shows a video that changes how long the cut runs', async () => {
+  const accept = await trimWaits([`${'1'.repeat(64)}.mp4`], { kind: 'video', duration: 1 })
+  await expect(accept()).rejects.toThrow('已变更')
+  expect((await saved()).cuts[0]!.edited).toBeUndefined()
+})
+
 const copyWithNote = { copy: '副本', operations: [{ op: 'review', at: 3, text: '保留' }] }
 
 it('refuses to accept a copy without its review note', async () => {
@@ -369,6 +454,22 @@ it('applies the original production preview once, with the same marker identity,
   expect((await call('apply_cut_production', { preview })).isError).toBe(true)
   expect((await kernel.undoTurn(result.receipt.turn)).ok).toBe(true)
   expect((await saved()).cuts[0]!.chapters).toBeUndefined()
+})
+
+it('applies a production preview to the pictures its shots came to show since', async () => {
+  await board()
+  const proposed = await call('produce_cut', {
+    operation: { type: 'chapters', action: 'add', name: '涨潮', kind: 'marker', start: 8, frames: 1 },
+  })
+  expect(proposed.isError, proposed.text).toBe(false)
+  const { preview } = JSON.parse(proposed.text) as { preview: string }
+  const files = ['1', '2'].map((digit) => `${digit.repeat(64)}.png`)
+  await finished('one', files[0]!)
+  await finished('two', files[1]!)
+  const result = await call('apply_cut_production', { preview })
+  expect(result.isError, result.text).toBe(false)
+  expect((await saved()).cuts[0]!.chapters).toMatchObject([{ name: '涨潮' }])
+  expect((await played()).map(({ source }) => source?.asset)).toEqual(files)
 })
 
 it('keeps production instructions out of the cut when the owner declines the exact proposed memory', async () => {

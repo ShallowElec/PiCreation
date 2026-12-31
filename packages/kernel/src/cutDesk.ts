@@ -4,6 +4,7 @@ import { privateText } from './shared/creationMedia'
 import type { CutDesk, CutDeskHint, CutGroup, CutMark, CutPreview, CutVisit, DeskAction, DeskResult } from './shared/cutDesk'
 import { because } from './shared/reason'
 import { KernelError } from './shared/rpc'
+import { newTakes } from './shared/takes'
 import type { Cut } from './shared/timeline'
 
 interface Draft extends CutPreview {
@@ -44,9 +45,9 @@ interface Pending {
 const VISITS = 32
 const stale = () => new KernelError('conflict', '这一步或项目已变更，请刷新后再试；过期的提议可以跳过')
 
-/** What else the change was worked out from is for `commit` to check. A picture that finishes elsewhere takes no proposal away. */
+/** What else the change was worked out from is for `commit` to check, which lays it on pictures that came to the cut since. */
 function check(draft: CutDraft) {
-  if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !equal(draft.current(), draft.before)) throw stale()
+  if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !newTakes(draft.before, draft.current())) throw stale()
 }
 
 /** The user keeps these items for this turn, even after their previews age out. A retried insertion gets a fresh id. */

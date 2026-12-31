@@ -166,17 +166,20 @@ const following: Cut = {
 }
 
 it.each([
-  ['records what a check found while a picture that the cut does not play finished', original, {}, true],
-  ['refuses what a check found of a cut that plays the picture finished meanwhile', following, { shotId: 'b' }, false],
-])('%s', async (_, cut, of, kept) => {
+  ['nothing of a picture that the cut does not play', original, {}, ''],
+  ['which shot shows another picture by now', following, { shotId: 'b' }, '镜头 2 的画面已更新，请核对'],
+])('records what a check found, and says %s', async (_, cut, of, note) => {
   const { page, finish, others, stored } = open([], cut)
   const pending = Promise.withResolvers<FinishResult>()
   finish.mockReturnValue(pending.promise)
   await page.click('本地质检')
   others('picture.finish', { asset: elsewhere, ...of })
   await page.settle(() => pending.resolve({ cut, notices: [], repaired: [], findings: [wardrobe] }))
-  expect(page.text().includes('剪辑或项目已改动，结果未应用')).toBe(!kept)
-  expect(stored().reviews).toHaveLength(kept ? 1 : 0)
+  expect(page.text()).toContain(note)
+  expect(page.text().includes('的画面已更新')).toBe(!!note)
+  // It was found in the picture there was.
+  expect(stored().reviews).toMatchObject([{ finding: { code: 'wardrobe', ...(!note && { itemFile: original.clips[1]!.source!.asset }) } }])
+  expect(JSON.stringify(stored().reviews)).not.toContain(elsewhere)
 })
 
 it('shows every in-range step first, commits local work once and hands only the remaining IDs to a separately confirmed agent turn', async () => {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { equal, type ProjectDocument } from '@picreation/core'
+import type { ProjectDocument } from '@picreation/core'
 import { accountOf, namedAccount, requireScope } from '../auth'
 import { reviewEdits } from '../film/editReview'
 import type { EditReviewRequest } from '../shared/editReview'
@@ -22,6 +22,7 @@ import { followCut } from '../shared/followCut'
 import { money, pastBudget, sumCosts } from '../shared/image'
 import { productionNeedsRun, type ProductionPlan, type ProductionResult } from '../shared/production'
 import { because } from '../shared/reason'
+import { newTakes, shapeOf } from '../shared/takes'
 import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
 import { filmLength, playedCut, type Cut } from '../shared/timeline'
 import type { ToolContext } from '../tools/registry'
@@ -93,7 +94,8 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           ctx.remote,
           request.documentId,
           episode.id,
-          cut,
+          shapeOf(cut),
+          cut.clips.filter(({ id }) => runs.has(id)),
           op,
           steps,
           warnings,
@@ -254,15 +256,16 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
         const result = await produce(input, op)
         signal.throwIfAborted()
         check()
-        // It read those of other versions too, which may have come to play another take.
+        // It read other versions too, whose shots may have come to last another time.
         const plays = (doc: ProjectDocument, id: string, version: string) => {
           const of = input.film.episodes.find((e) => e.id === id)
           const stored = of?.cuts.find((c) => c.id === version)
-          return of && stored && followCut(doc, of, stored, input.offering)
+          if (!of || !stored) throw stale()
+          return followCut(doc, of, stored, input.offering)
         }
         if (
           result.otherCuts?.some(
-            ({ episodeId, cut: { id } }) => !equal(plays(input.doc, episodeId, id), plays(session.bus.document, episodeId, id)),
+            ({ episodeId, cut: { id } }) => !newTakes(plays(input.doc, episodeId, id), plays(session.bus.document, episodeId, id)),
           )
         )
           throw stale()

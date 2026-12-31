@@ -5,7 +5,6 @@ import { chooseCut, cutChanges } from '@picreation/kernel/shared/cutChanges'
 import type { CutGroup } from '@picreation/kernel/shared/cutDesk'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
-import { followCut } from '@picreation/kernel/shared/followCut'
 import {
   productionAtomic,
   productionNeedsRun,
@@ -16,14 +15,16 @@ import {
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { RepairLoopOp } from '@picreation/kernel/shared/repairLoop'
+import { newTakes, samePlot, resultOnNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
+import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
 import { api, randomId } from '../bridge'
 import { remember } from '../chrome/ExportCard'
 import { holds, type State } from '../store'
 import { modelBlock, type creationTarget } from './creationJob'
 import type { Scoped } from './JobScope'
-import { finishJob, finishModel, lostResult, type FinishView } from './finishJob'
+import { cutNow, finishJob, finishModel, lostResult, type FinishView } from './finishJob'
 
 export interface StudioTab extends FinishView {
   media: MediaEntry[]
@@ -57,6 +58,10 @@ export interface Preview {
   of?: Scoped
   review?: { full: Cut; groups: CutGroup[]; keep: ReadonlySet<string> }
   atomic?: string
+  /** The shots whose picture came since it looked at them. */
+  updated?: string
+  /** Why it does not hold for the pictures there are by now. */
+  refused?: string
 }
 export type ProductionStep =
   | Preview
@@ -84,8 +89,8 @@ export function productionAccess(state: State, readOnly: boolean) {
 }
 
 /**
- * The playhead, the selection and the range may move: a job keeps those it was started with, and a
- * picture that finishes elsewhere leaves it be. An edit of any episode invalidates it.
+ * The playhead, the selection and the range may move: a job keeps those it was started with. A picture that finishes is taken
+ * into what it made (`previewNow`). An edit of any episode invalidates it.
  */
 export function productionBlock(target: Target, now: FinishView) {
   const { view, documentId, principal, connection, backend } = target
@@ -99,9 +104,9 @@ export function productionBlock(target: Target, now: FinishView) {
     state.workspace !== 'edit' ||
     state.documentId !== documentId ||
     state.principal.id !== principal ||
-    !equal(now.editor.film, view.editor.film) ||
-    !equal(now.episode, view.episode) ||
-    !equal(now.cut, view.cut)
+    !samePlot(view.editor.film, now.editor.film) ||
+    now.episode.id !== view.episode.id ||
+    !newTakes(view.cut, now.cut)
   )
     return stale
   if (!equal(state.backend, backend)) return '模型或运行位置已变更，请重新确认'
@@ -110,7 +115,8 @@ export function productionBlock(target: Target, now: FinishView) {
 
 export function stepBlock(step: ProductionStep, now: FinishView) {
   const block = productionBlock(step.target, now)
-  if (block || step.type === 'preview') return block
+  if (block) return block
+  if (step.type === 'preview') return previewNow(step, now).refused ?? ''
   const { state } = now.store
   if (step.type === 'repair') {
     if (!step.plan.approval || !step.plan.steps.length) return '没有可执行的修复步骤，请调整范围。'
@@ -125,12 +131,46 @@ export function stepBlock(step: ProductionStep, now: FinishView) {
 
 type Done = Worded & { type: 'done'; versions?: string[]; error?: boolean }
 
-function previewFilm({ view, backend }: Target, result: ProductionResult) {
-  const { editor, episode, cut, store } = view
-  const applied = applyProduction(editor.film, episode, cut, result, store.state.doc, backend, randomId, Date.now())
+function previewFilm({ view, doc, backend }: Target, result: ProductionResult) {
+  const { editor, episode, cut } = view
+  const applied = applyProduction(editor.film, episode, cut, result, doc, backend, randomId, Date.now())
   const next = { ...applied, activeEpisode: editor.film.activeEpisode }
   if (activeEpisode(next).activeCut !== cut.id) throw new Error(stale)
   return equal(editor.film, next) ? undefined : next
+}
+
+type Here = Pick<FinishView, 'store' | 'editor' | 'episode' | 'cut'>
+const laid = new WeakMap<Preview, { cut: Cut; film: OpenFilm; preview: Preview }>()
+
+/** `preview` on the pictures `now` plays, which may have come while it waited: what is shown and applied is never of older ones. */
+export function previewNow(preview: Preview, { store, editor, episode, cut }: Here): Preview {
+  const { target, of, review } = preview
+  const { view, backend: offering } = target
+  const takes = newTakes(view.cut, cut)
+  const { film } = editor
+  if (!takes || (!takes.size && equal(film, view.editor.film))) return preview
+  const known = laid.get(preview)
+  if (known?.cut === cut && known.film === film) return known.preview
+  const updated = updatedNote(view.cut, cut, episode, of)
+  const { doc } = store.state
+  const now: Target = { ...target, doc, view: { ...view, editor, episode, cut } }
+  let next: Preview = { ...preview, target: now, ...(updated && { updated }) }
+  try {
+    const basis = ({ doc, view: { editor, episode, cut } }: Target) => ({ doc, film: editor.film, episode, cut, offering })
+    const full = { ...preview.result, ...(review && { cut: review.full }) }
+    const result = resultOnNewTakes(basis(target), basis(now), full, of)
+    next = { ...next, result, next: previewFilm(now, result) }
+    if (review && result.cut) {
+      const left = new Set(review.groups.flatMap(({ id }) => (review.keep.has(id) ? [] : id)))
+      const groups = cutChanges(cut, result.cut)
+      next.review = { full: result.cut, groups, keep: new Set(groups.flatMap(({ id }) => (left.has(id) ? [] : id))) }
+      if (left.size) next = chooseProduction(next, next.review.keep)
+    }
+  } catch (error) {
+    next.refused = wordsOf(error, stale).message
+  }
+  laid.set(preview, { cut, film, preview: next })
+  return next
 }
 
 export function chooseProduction(preview: Preview, keep: ReadonlySet<string>): Preview {
@@ -162,8 +202,7 @@ export async function productionJob(
     if (!now) throw new Error(stale)
     const block = productionBlock(target, now)
     if (block) throw new Error(answered && block === stale ? lostResult : block)
-    if (!editor.isCurrent(editor.film) || !equal(followCut(store.state.doc, episode, activeCut(episode), store.state.backend), cut))
-      throw new Error(answered ? lostResult : stale)
+    if (!editor.isCurrent(editor.film) || !cutNow(view, now)) throw new Error(answered ? lostResult : stale)
     return now
   }
   if (request.type === 'ask') {
@@ -175,10 +214,11 @@ export async function productionJob(
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
   const now = check()
   if (request.type === 'preview') {
-    const { next, result, review } = request
+    const { next, result, review, refused } = previewNow(request, { ...now, cut: cutNow(view, now) ?? cut })
+    if (refused) throw new Error(refused)
     if (!next) throw new Error('没有可应用的改动')
     const accepted = await editor.change((film) => {
-      if (!equal(film, editor.film)) throw new Error(stale)
+      if (!equal(film, now.editor.film)) throw new Error(stale)
       return next
     })
     if (!accepted) throw new Error('未能应用，请检查编辑权限和剪辑状态')

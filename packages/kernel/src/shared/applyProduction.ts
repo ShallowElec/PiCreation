@@ -55,7 +55,7 @@ export function applyProduction<F extends Film>(
       ),
     }
   }
-  if (result.findings?.length) next = addFindings(next, result.cut ?? cut, result.findings, newId, now)
+  if (result.findings?.length) next = addFindings(next, result.seen ?? result.cut ?? cut, result.findings, newId, now)
   let edited = next === episode ? film : replaceEpisode(film, next)
   if (result.otherCuts?.length) {
     const seen = new Set([JSON.stringify([episode.id, cut.id])])

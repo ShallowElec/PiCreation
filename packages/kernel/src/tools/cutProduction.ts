@@ -28,8 +28,9 @@ import { because } from '../shared/reason'
 import { repairLoopSchema } from '../shared/repairLoop'
 import { KernelError } from '../shared/rpc'
 import { linesOf } from '../shared/shotLength'
-import { filmLength, playedCut } from '../shared/timeline'
-import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, isCutTarget, reportPage, saveFilm } from './cut'
+import { factsOnNewTakes, newTakes, resultOnNewTakes, updatedNote } from '../shared/takes'
+import { filmLength, playedCut, type Cut } from '../shared/timeline'
+import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, isCutOf, isCutTarget, reportPage, saveFilm } from './cut'
 import { cutApproval, cutOwner, withStop } from './cutDelivery'
 import type { ToolContext, ToolRegistry } from './registry'
 
@@ -37,7 +38,7 @@ type Active = ReturnType<typeof activeCutFor>
 const identity = ({ episode, cut, rev, documentId }: Active) => ({ documentId, rev, episodeId: episode.id, cutId: cut.id })
 type Target = ReturnType<typeof identity>
 type Report = { target: Target; text: string }
-type Preview = { target: Target; cut: Active['cut']; operation: ProductionOp; result: ProductionResult; id: string; reason?: string }
+type Preview = { target: Target; before: Active; operation: ProductionOp; result: ProductionResult; id: string; reason?: string }
 const expired = () => new KernelError('conflict', '预览或证据已失效，请重新查看当前剪辑')
 
 /** The page approves the actual computed plan, not a summary supplied by the model. */
@@ -71,10 +72,16 @@ export function registerCutProduction(
   const previews = new WeakMap<ToolContext['handles'], Preview>()
   const observations = new WeakMap<ToolContext['handles'], { target: Target; cut: Active['cut']; evidence: DirectionResult['evidence'] }>()
   function active(ctx: ToolContext, target: Target) {
+    const now = answered(ctx, target)
+    checkCutTarget(now, target)
+    return now
+  }
+  /** The cut that something made of `target` is laid on. */
+  function answered(ctx: ToolContext, target: Target) {
     cutOwner(ctx)
     if (parts.current() !== ctx.session) throw expired()
     const now = activeCutFor(ctx, options)
-    checkCutTarget(now, target)
+    if (!isCutOf(now, target)) throw expired()
     return now
   }
   function page(ctx: ToolContext, report: Report, offset = 0) {
@@ -100,6 +107,18 @@ export function registerCutProduction(
       ...(point?.item && { clip: point.item }),
       ...(reason && !privateText.test(reason) && { reason }),
     })
+  }
+  const basisOf = ({ document: doc, film, episode, cut, offering }: Active) => ({ doc, film, episode, cut, offering })
+  /** What `operation` made of the cut as it was `before`, on the pictures it plays by `now`, and which of those it did not see. */
+  function onNow(before: Active, now: Active, operation: object, result: ProductionResult, seen = before.cut): ProductionResult {
+    if (!newTakes(before.cut, now.cut)) throw expired()
+    const note = updatedNote(seen, now.cut, before.episode, operation)
+    try {
+      const laid = resultOnNewTakes(basisOf(before), basisOf(now), result, operation)
+      return note ? { ...laid, notices: [`${note}，请核对`, ...laid.notices] } : laid
+    } catch (error) {
+      throw error instanceof Error ? because('无法应用结果', error, 'conflict') : error
+    }
   }
   async function finish(
     ctx: ToolContext,
@@ -153,7 +172,7 @@ export function registerCutProduction(
     }
     if (delivery?.download) parts.emit('handoff', { account: accountOf(by.principal), name: delivery.name, download: delivery.download })
     const preview = changed && !apply ? randomUUID() : undefined
-    if (preview) previews.set(ctx.handles, { id: preview, target, cut, operation, result, ...(reason && { reason }) })
+    if (preview) previews.set(ctx.handles, { id: preview, target, before, operation, result, ...(reason && { reason }) })
     else previews.delete(ctx.handles)
     show(ctx, { ...before, rev: target.rev }, label, points[0], reason)
     const links = result.dependencies
@@ -186,7 +205,7 @@ export function registerCutProduction(
       ...(delivery && { readyForSave: true, expiresInMinutes: 10 }),
     })
   }
-  async function perform(ctx: ToolContext, before: Active, operation: ProductionOp, apply: boolean, reason?: string) {
+  async function perform(ctx: ToolContext, before: Active, operation: ProductionOp, apply: boolean, reason?: string, seen?: Cut) {
     const by = cutOwner(ctx)
     if (productionNeedsRun(operation)) requireScope(by.principal, 'run')
     const target = identity(before)
@@ -249,12 +268,14 @@ export function registerCutProduction(
         'local',
       )
     }
-    if (!equal(active(ctx, target).cut, before.cut)) throw expired()
+    const asked = answered(ctx, target)
+    const takes = newTakes(before.cut, asked.cut)
+    // Its lips were cleared to be moved; those in another picture were not.
+    if (!takes || (operation.type === 'lipSync' && takes.has(operation.id))) throw expired()
     const id = randomUUID()
     const result = await withStop(ctx, by, id, production.run({ ...request, ...(approval && { approval }) }, id, by, ctx))
-    const now = active(ctx, target)
-    if (!equal(before.cut, now.cut)) throw expired()
-    return finish(ctx, now, operation, result, apply, reason)
+    const now = answered(ctx, target)
+    return finish(ctx, now, operation, onNow(asked, now, operation, result, seen), apply, reason)
   }
 
   const spokenLine = z
@@ -409,16 +430,18 @@ export function registerCutProduction(
       const before = active(ctx, args)
       if ('evidence' in args.operation) throw new KernelError('invalid', '请用「小派看画面」已授权的结果，不要手写审片证据')
       let operation = args.operation
+      let seen: Cut | undefined
       if (args.useEvidence) {
         const facts = observations.get(ctx.handles)
-        if (!facts || !isCutTarget(before, facts.target) || !equal(facts.cut, before.cut)) throw expired()
-        operation = { ...operation, evidence: facts.evidence }
+        if (!facts || !isCutOf(before, facts.target) || !newTakes(facts.cut, before.cut)) throw expired()
+        operation = { ...operation, evidence: factsOnNewTakes(facts.cut, before.cut, facts.evidence) }
+        seen = facts.cut
       }
       const parsed = productionSchema.safeParse(operation)
       if (!parsed.success)
         throw new KernelError('invalid', `请按 production_options 提供参数：${z.prettifyError(parsed.error).slice(0, 1200)}`)
       if (parsed.data.type === 'repairLoop') throw new KernelError('invalid', '请使用 repair_cut 确认修复计划')
-      return perform(ctx, before, parsed.data, args.apply, args.reason)
+      return perform(ctx, before, parsed.data, args.apply, args.reason, seen)
     },
   })
   registry.register({
@@ -431,11 +454,11 @@ export function registerCutProduction(
     description: 'Apply the exact latest produce_cut preview once on its original target. No re-render or new model request.',
     input: z.strictObject({ ...cutTarget, preview: z.string().uuid() }),
     async run(args, ctx) {
-      const before = active(ctx, args)
+      const before = answered(ctx, args)
       const value = previews.get(ctx.handles)
-      if (!value || value.id !== args.preview || !isCutTarget(before, value.target) || !equal(before.cut, value.cut)) throw expired()
+      if (!value || value.id !== args.preview || !isCutOf(before, value.target)) throw expired()
       if (productionNeedsRun(value.operation)) requireScope(cutOwner(ctx).principal, 'run')
-      return finish(ctx, before, value.operation, value.result, true, value.reason)
+      return finish(ctx, before, value.operation, onNow(value.before, before, value.operation, value.result), true, value.reason)
     },
   })
   registry.register({
@@ -534,18 +557,19 @@ export function registerCutProduction(
           },
           by,
         )
-        if (!equal(active(ctx, args).cut, cut)) throw expired()
-        const target = identity(before)
+        const now = answered(ctx, args)
+        const laid = onNow(before, now, { range }, result)
+        const { notices, points, findings } = laid
+        const target = identity(now)
         if (args.apply)
           target.rev = await saveFilm(
             ctx,
             options,
-            before,
-            applyProduction(film, episode, cut, result, document, offering, randomUUID, Date.now()),
+            now,
+            applyProduction(now.film, now.episode, now.cut, laid, now.document, now.offering, randomUUID, Date.now()),
           )
         observations.set(ctx.handles, { target, cut, evidence: result.evidence })
-        const { notices, points, findings } = result
-        return report(ctx, target, { notices, points, findings, observations: result.evidence.length, changed: target.rev !== before.rev })
+        return report(ctx, target, { notices, points, findings, observations: result.evidence.length, changed: target.rev !== now.rev })
       } finally {
         ctx.signal.removeEventListener('abort', stop)
       }

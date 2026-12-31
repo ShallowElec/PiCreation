@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { card, file, setup, starts } from './fakeFilm'
-import { seenSince, watchFilm } from './filmWatch'
+import { card, file, result, setup, shot, starts } from './fakeFilm'
+import { seenSince, showsSince, watchFilm } from './filmWatch'
 import { workOn } from './routes/film'
 import type { Session } from './session'
 import { NOTHING_OFFERED } from './shared/image'
@@ -16,6 +16,7 @@ function project() {
   const apart = { ...card('apart'), params: ofNoShot }
   const nodes = [
     card('a', [file('1'), file('2')]),
+    card('other', [file('7')]),
     card('early', [file('6')], 's2'),
     card('from', [file('3')], 's2'),
     card('b', [], 's2'),
@@ -40,7 +41,8 @@ const changes: [string, boolean, (p: ReturnType<typeof project>) => unknown][] =
   ['a picture of no shot', true, ({ choose }) => choose('apart', 0)],
   ['a shot that the cut does not play', true, ({ run }) => run('edge.disconnect', { id: 'from-b' })],
   ['how the card it plays is laid out', true, ({ run }) => run('node.setParams', { id: 'a', params: { size: 300 } })],
-  ['the picture it plays', false, ({ choose }) => choose('a', 0)],
+  ['the picture it plays', true, ({ choose }) => choose('a', 0)],
+  ['the card that shows the shot it plays', true, ({ run }) => run('shot.use', { shot: 's1', card: 'other', asset: file('7') })],
   ['a setting of the film', false, ({ edit }) => edit({ name: '第二集' })],
 ]
 
@@ -56,7 +58,25 @@ it('knows the picture a shot starts from for what it plays, until it has its own
   const { bus, run, cut } = project()
   const { rev } = bus
   expect(run('edge.disconnect', { id: 'from-b' }).ok).toBe(true)
-  expect(seenSince(bus, rev, cut(0))).toBe(false)
+  expect([showsSince(bus, rev, 's2'), showsSince(bus, rev, 's1')]).toEqual([false, true])
+  expect(seenSince(bus, rev, cut(0))).toBe(true)
+})
+
+it('tells an edited cut, and one that follows the storyboard, of a shot that came to last another time', () => {
+  const takes = [5, 5, 2].map((duration, i) => ({ ...result(file(`${i}`, 'mp4')), duration }))
+  const long = card('a')
+  const { bus, run, cut, edit, episode } = setup([{ ...long, params: { ...long.params, results: takes } }], { shots: [shot('s1')] })
+  watchFilm(bus)
+  expect(edit({ cuts: [...episode().cuts, storedCut({ ...cut(), id: 'edited', edited: true })] }).ok).toBe(true)
+  const { rev } = bus
+  const same = (index: number) => {
+    expect(run('image.setCurrent', { id: 'a', index }).ok).toBe(true)
+    return [0, 1].map((at) => seenSince(bus, rev, cut(at)))
+  }
+  expect([same(1), same(2)]).toEqual([
+    [true, true],
+    [false, false],
+  ])
 })
 
 it.each(changes)('goes on with a job across a change of %s: %s', (_, same, change) => {

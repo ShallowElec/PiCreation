@@ -2,14 +2,16 @@ import type { AgentTurn, Receipt } from '@picreation/kernel/shared/agent'
 import { cutChanges } from '@picreation/kernel/shared/cutChanges'
 import type { CutDesk, CutVisit } from '@picreation/kernel/shared/cutDesk'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
-import { storedCut } from '@picreation/kernel/shared/followCut'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { makePicture } from './assemble'
+import { finishPicture } from './fakeFilm'
 import { FilmWorkspace } from './FilmWorkspace'
 
 vi.hoisted(() => {
@@ -62,11 +64,12 @@ const turn: AgentTurn = {
 
 async function editing(step: CutVisit, current = step.state === 'pending' ? before : after, ended = false) {
   const episode = { ...emptyEpisode('episode', '第一集'), cuts: [storedCut(current)], activeCut: current.id }
+  episode.story.shots = current.clips.flatMap(({ shotId }) => (shotId ? { ...emptyShot(shotId), id: shotId, imageIds: [] } : []))
   const { film } = readFilm({})
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
-  const { store, saves } = openProject(
-    [],
+  const { store, saves, others } = openProject(
+    [finishPicture],
     { nodes, edges: {} },
     {
       project: { name: '潮汐', dir: '/projects/tide' },
@@ -103,7 +106,7 @@ async function editing(step: CutVisit, current = step.state === 'pending' ? befo
   await page.settle()
   const head = () => Number(page.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow'])
   const duration = () => Number(page.tagged('input').find((d) => d['aria-label'] === '预览播放头')?.max)
-  return { page, store, saves, load, preview, decide, desk, head, duration }
+  return { page, store, saves, others, load, preview, decide, desk, head, duration }
 }
 
 it('opens the exact timeline mark without replacing a manual inspector, and restores just its group against the latest revision', async () => {
@@ -210,6 +213,41 @@ it('takes a proposal that waited while a picture the cut does not play finished'
   expect(page.text()).not.toContain('项目已更新')
   await page.click('接受所选并继续')
   expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'accept', rev: 1 }))
+})
+
+it('previews a waiting proposal on the picture its shot came to show, and names the shot', async () => {
+  const clips = before.clips.map(({ source: _, ...clip }, i) => ({ ...clip, shotId: `shot-${i}`, follows: true as const }))
+  const empty: Cut = { ...before, clips }
+  const louder: Cut = { ...empty, clips: [{ ...clips[0]!, volume: 0.5 }, clips[1]!] }
+  const { page, store, others, preview, decide } = await editing({ ...visit, groups: cutChanges(empty, louder) }, empty)
+  preview.mockResolvedValue({ before: empty, after: louder })
+  await page.settle(() => store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
+  await page.click('预览所选')
+  const asset = `${'e'.repeat(64)}.png`
+  expect(JSON.stringify(page.tagged('img'))).not.toContain(asset)
+  others('picture.finish', { asset, shotId: 'shot-0' })
+  await page.settle()
+  expect(page.text()).toContain('镜头 1 的画面已更新')
+  expect(JSON.stringify(page.tagged('img'))).toContain(asset)
+  await page.click('接受所选并继续')
+  expect(decide).toHaveBeenCalledOnce()
+})
+
+it('says why a waiting trim does not hold for a video that lasts another time', async () => {
+  const clips = before.clips.map(({ source: _, ...clip }, i) => ({ ...clip, shotId: `shot-${i}`, follows: true as const }))
+  const { page, store, others, preview } = await editing(visit, { ...before, clips })
+  await page.settle(() => store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
+  const take = (digit: string, duration: number) =>
+    others('picture.finish', { asset: `${digit.repeat(64)}.mp4`, shotId: 'shot-0', duration })
+  take('c', 5)
+  const [episode] = readFilm(store.state.doc.nodes).film.episodes
+  const now = followCut(store.state.doc, episode!, episode!.cuts[0]!, store.state.backend)
+  preview.mockResolvedValue({ before: now, after: { ...now, clips: [{ ...now.clips[0]!, frames: 12 }, now.clips[1]!] } })
+  await page.click('预览所选')
+  expect(page.text()).not.toContain('时长不同')
+  take('d', 9)
+  await page.settle()
+  expect(page.text()).toContain('镜头 1 的新画面时长不同')
 })
 
 it('takes no proposal of a cut that has changed since', async () => {

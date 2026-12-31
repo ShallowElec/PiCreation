@@ -20,23 +20,23 @@ const recipe = defaultRecipe(
   { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
 )
 
-/** A picture `asset` that a card of shot `shotId`, or of none, has finished. */
+/** A picture `asset`, or with `duration` a video, that the card of shot `shotId`, or one of none, has finished. */
 export const finishPicture = defineCommand({
   id: 'picture.finish',
   title: '生成图片',
   effect: 'edit',
   about: { plumbing: 'a test' },
-  args: anyArgs<{ asset: string; shotId?: string }>(),
-  run(tx, { asset, shotId }) {
+  args: anyArgs<{ asset: string; shotId?: string; duration?: number }>(),
+  run(tx, { asset, shotId, duration }) {
     const params = {
       name: '新图',
       recipe,
-      results: [{ asset, width: 1280, height: 720 }],
+      results: [{ asset, width: 1280, height: 720, ...(duration && { kind: 'video', duration }) }],
       current: 0,
       size: 256,
       ...(shotId && { shotId }),
     }
-    tx.put('nodes', { id: `card-${asset}`, type: IMAGE, position: { x: 0, y: 0 }, params })
+    tx.put('nodes', { id: `card-${shotId ?? asset}`, type: IMAGE, position: { x: 0, y: 0 }, params })
   },
 })
 

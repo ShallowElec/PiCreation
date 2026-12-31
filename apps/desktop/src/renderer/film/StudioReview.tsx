@@ -4,6 +4,7 @@ import { findingLabels } from '@picreation/kernel/shared/filmReview'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { repairLoopSchema, repairSchedule } from '@picreation/kernel/shared/repairLoop'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
+import { plotOf, shapeOf } from '@picreation/kernel/shared/takes'
 import { endOf, filmLength } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { Said } from '../said'
@@ -137,7 +138,7 @@ function Report({
   const [filter, setFilter] = useState('all')
   const [page, setPage] = useState(0)
   const [chosen, select] = useState<{ seen: number; ids: string[] }>()
-  const seen = useSeen(view.editor.film, cut)
+  const seen = useSeen(plotOf(view.editor.film), shapeOf(cut))
   const setChosen = (ids: string[]) => select({ seen, ids })
   const issues = useMemo(() => {
     if (!episode.reviews.length) return []

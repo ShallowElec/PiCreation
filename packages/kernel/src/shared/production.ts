@@ -103,6 +103,8 @@ export interface ProductionResult {
   story?: StoryDraft
   otherCuts?: { episodeId: string; cut: Cut }[]
   findings?: Finding[]
+  /** The cut `findings` were made in, where a shot of it shows another picture by now. */
+  seen?: Cut
   resolved?: string[]
   scores?: { name: string; before: number; after: number; accepted: boolean; frame: number }[]
   comparisons?: { frame: number; before: FilmSource; after: FilmSource }[]

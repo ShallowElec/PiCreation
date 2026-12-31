@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
 import sharp from 'sharp'
 import { expect, it, onTestFinished } from 'vitest'
+import { shot } from '../fakeFilm'
 import { createKernel } from '../kernel'
 import type { Principal } from '../shared/auth'
 import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
@@ -33,7 +34,9 @@ const bin = (process.env['PATH'] ?? '')
   .find((dir) => ['ffmpeg', 'ffprobe'].every((name) => existsSync(join(dir, process.platform === 'win32' ? `${name}.exe` : name))))
 
 /** Only the request is scripted; the page report, agent permissions, plugin, files and undo history are the project's. */
-async function open(options: { plugin?: boolean; video?: boolean; width?: number; clip?: Partial<FilmClip>; locked?: boolean } = {}) {
+async function open(
+  options: { plugin?: boolean; video?: boolean; width?: number; clip?: Partial<FilmClip>; locked?: boolean; follows?: boolean } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'picreation-patch-'))
   const plugins = join(root, 'plugins')
   await mkdir(plugins)
@@ -116,7 +119,14 @@ async function open(options: { plugin?: boolean; video?: boolean; width?: number
     args: {
       type: IMAGE,
       position: { x: 0, y: 0 },
-      params: { name: '原片', recipe: null, results: [result], current: 0, size: 260 },
+      params: {
+        name: '原片',
+        recipe: null,
+        results: [result, ...(options.follows ? [{ ...result, width: 80 }] : [])],
+        current: 0,
+        size: 260,
+        shotId: 'pier',
+      },
     },
   })
   if (!sourceCard.ok) throw new Error(sourceCard.message)
@@ -141,14 +151,18 @@ async function open(options: { plugin?: boolean; video?: boolean; width?: number
     locked: options.locked ? ['picture'] : [],
     clips: [
       { ...clip, id: 'previous' },
-      { ...clip, ...options.clip },
+      { ...clip, ...options.clip, ...(options.follows && { shotId: 'pier', follows: true }) },
     ],
   }
   const {
     document: { nodes },
   } = await kernel.session()
   const { film } = readFilm(nodes)
-  const next = replaceEpisode(film, { ...film.episodes[0]!, cuts: [storedCut(cut)] })
+  const next = replaceEpisode(film, {
+    ...film.episodes[0]!,
+    story: { title: '', script: '', shots: [shot('pier')] },
+    cuts: [storedCut(cut)],
+  })
   const saved = await kernel.execute({ command: 'film.save', args: filmEdit(film, next, nodes, 1) })
   if (!saved.ok) throw new Error(saved.message)
   const selection = { episodeId: 'episode-1', cutId: cut.id, frame, selectedIds: [clip.id], box, range: { start: 8, end: 16 } }
@@ -185,7 +199,7 @@ async function open(options: { plugin?: boolean; video?: boolean; width?: number
     const mask = await sharp(file).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true })
     return { p, step, info: mask.info, at: (x: number, y: number) => mask.data[y * width + x] }
   }
-  return { kernel, call, report, candidate, result }
+  return { kernel, call, report, candidate, result, original }
 }
 
 it('projects cover, zoom and pan into an editable erase mask without sending the image, changing the cut or touching its shared card', async () => {
@@ -225,6 +239,14 @@ it('inverts interpolated translation, scale and 45-degree rotation at the local 
   const { step, at } = await candidate()
   expect(step).toMatchObject({ kind: 'picreation.steps-basic:inpaint', settings: { prompt: '一盏灯' } })
   expect([at(80, 40), at(60, 40), at(100, 40), at(60, 20), at(56, 40), at(100, 60)]).toEqual([255, 255, 255, 0, 0, 0])
+})
+
+it('rejects a box drawn on a picture that the shot has shown another in place of since', async () => {
+  const { kernel, call, original } = await open({ follows: true })
+  const { rev } = await kernel.session()
+  expect((await kernel.execute({ command: 'image.setCurrent', args: { id: original, index: 1 } })).ok).toBe(true)
+  expect((await call({ rev })).error).toBe(true)
+  expect((await call()).error).toBe(false)
 })
 
 it('rejects another page, stale targets, raw mask injection, mismatched frame, selection and range, and a box in a letterbox', async () => {
