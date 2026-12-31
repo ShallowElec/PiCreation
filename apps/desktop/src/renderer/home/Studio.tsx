@@ -134,6 +134,11 @@ export function Studio({
         {/* A place opened from here has the bar over it, whose slot it is then. */}
         {!away && <AgentsSlot />}
       </header>
+      <div className="home-edge" aria-hidden="true">
+        <div className="home-scene">
+          <div className="home-art" />
+        </div>
+      </div>
       <div ref={scroll} className="home-scroll" onScroll={onScroll}>
         <section className="home-studio" aria-label="画室">
           <div className="home-scene">

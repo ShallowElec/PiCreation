@@ -1,4 +1,5 @@
 .projects-home {
+  --studio-height: max(42dvh, 240px);
   position: fixed;
   inset: 0;
   display: grid;

@@ -30,19 +30,56 @@
   max-width: min(18em, 40vw);
 }
 
-.home-studio {
+.home-studio,
+.home-edge {
   position: relative;
   container-type: size;
-  height: max(42dvh, 240px);
+  height: var(--studio-height);
   overflow: clip;
 }
 
+/*
+ * The strip of the picture behind the room kept for the page's scrollbar (`.home-scroll`), which nothing in the page
+ * reaches. It leaves with the page as that scrolls, and is left out where a browser cannot have it do so.
+ */
+.home-edge {
+  display: none;
+  grid-area: 2 / 2;
+  z-index: -1;
+  clip-path: inset(0 0 0 calc(100% - 24px));
+}
+
+@supports (timeline-scope: --home) {
+  .projects-home {
+    timeline-scope: --home;
+  }
+
+  .home-scroll {
+    scroll-timeline: --home;
+  }
+
+  .home-edge {
+    display: block;
+    animation: home-leave linear both;
+    animation-timeline: --home;
+    animation-range: 0 var(--studio-height);
+  }
+}
+
+@keyframes home-leave {
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+/* As wide as the page with the scrollbar's room, so that the picture goes on in the strip there. */
 .home-scene {
+  --page: calc(100vw - var(--side));
   position: absolute;
-  left: 56%;
+  left: calc(0.56 * var(--page));
   top: 39%;
   transform: translate(-56%, -39%);
-  width: max(100%, 177.7778cqh);
+  width: max(var(--page), 177.7778cqh);
   aspect-ratio: 16 / 9;
 }
 
@@ -154,7 +191,8 @@
   background: oklch(from var(--sr-t1) l c h / 0.14);
 }
 
-.home-studio::after {
+.home-studio::after,
+.home-edge::after {
   content: '';
   position: absolute;
   inset: auto 0 0;
