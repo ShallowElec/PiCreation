@@ -211,8 +211,8 @@ export interface ModelChoice extends Choice {
    */
   takes?: ModelSetting[]
   /**
-   * What a new picture or video starts from with this very model or workflow, never an engine's general defaults: a model
-   * file must start alike on every engine. The card in the model library comes before these, the model's family
+   * What a new picture or video starts from with this very model or workflow, never an engine's general defaults, except
+   * for a file whose family is not known: a model file must start alike on every engine. The card in the model library comes before these, the model's family
    * (`modelFamilies`) after. Never overrides an explicit or saved value.
    */
   samplingDefaults?: { steps?: number; cfg?: number }

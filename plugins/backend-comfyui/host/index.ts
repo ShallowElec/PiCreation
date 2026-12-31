@@ -35,6 +35,7 @@ import type {
   LogLevel,
   Made,
   ModelChoice,
+  ModelEntry,
   ModelLibrary,
   ModelOffer,
   ModelRef,
@@ -43,7 +44,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
-import { choicesOf, isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { choicesOf, isEditor, isRecord, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
@@ -121,10 +122,22 @@ function samplingDefaults(values?: { steps?: unknown; cfg?: unknown }): Pick<Mod
   return defaults.steps === undefined && defaults.cfg === undefined ? {} : { samplingDefaults: defaults }
 }
 
-interface Offers {
+/**
+ * Whether the library knows the family of the checkpoint `name`, which is at `path` where that can be told: found as the
+ * app finds a choice's entry, so by its name only when just one entry has it.
+ */
+function familyKnown(name: string, path: string | undefined, models: ModelEntry[]): boolean {
+  const leaf = (p: string) => p.replace(/^.*[\\/]/, '')
+  const held = models.filter((m) => [m.path, ...m.copies].some((p) => (path === undefined ? leaf(p) === leaf(name) : p === path)))
+  return held.length === 1 && held[0]!.architecture !== undefined
+}
+
+interface Offers extends Pick<ModelChoice, 'samplingDefaults'> {
   /** ComfyUI's version, as `/system_stats` says it. */
   version: string | undefined
   checkpoints: string[]
+  /** The checkpoints that start from `samplingDefaults`, KSampler's own: those of no known family, which has better ones. */
+  unfamiliar: Set<string>
   samplers: string[]
   schedulers: string[]
   loras: string[]
@@ -394,6 +407,7 @@ export class ComfyBackend implements Backend {
         name: name.replace(/\.[^.]+$/, ''),
         tiers: [],
         ...file('checkpoints', name),
+        ...(offers?.unfamiliar.has(name) && offers.samplingDefaults && { samplingDefaults: offers.samplingDefaults }),
       })),
       ...(origin && offers?.move ? [offers.move.model] : []),
       ...(offers ? this.#workflows : []).flatMap((w) => {
@@ -505,11 +519,23 @@ export class ComfyBackend implements Backend {
       ])
       const version = stats?.system?.comfyui_version
       const inputs = sampler['KSampler']?.input?.required
+      const initial = (name: string) => {
+        const options = inputs?.[name]?.[1]
+        if (!isRecord(options)) return
+        const { default: value, min, max } = options
+        if (typeof value !== 'number' || (typeof min === 'number' && value < min) || (typeof max === 'number' && value > max)) return
+        return value
+      }
+      const library = this.#host.models.list()
       offers = {
         version: typeof version === 'string' ? version : undefined,
         checkpoints: checkpoints!,
+        unfamiliar: new Set(
+          checkpoints!.filter((name) => !familyKnown(name, managed ? this.#runner?.file('checkpoints', name) : undefined, library)),
+        ),
         samplers: choicesOf(inputs?.['sampler_name']) ?? [],
         schedulers: choicesOf(inputs?.['scheduler']) ?? [],
+        ...samplingDefaults({ steps: initial('steps'), cfg: initial('cfg') }),
         loras: loras!,
         vaes: vaes!,
       }

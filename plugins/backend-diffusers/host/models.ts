@@ -100,6 +100,7 @@ function videoChoice(m: ModelEntry, row: VideoRow): ModelChoice {
     note: [row.name, gib(m.size), row.needs ?? '显存不足时自动分批加载'].join(' · '),
     capabilities: row.capabilities,
     limits: row.limits,
+    ...(row.cfg === undefined ? {} : { samplingDefaults: { cfg: row.cfg } }),
     file: m.path,
     ...(m.architecture ? { family: m.architecture } : {}),
   }

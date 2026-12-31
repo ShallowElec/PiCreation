@@ -42,7 +42,7 @@ const pictures: (ModelChoice & { id: Pack })[] = [
     id: 'z-image',
     name: 'Z-Image',
     takes: [...basic, 'steps', 'negative'],
-    note: '建议 50 步，局部重绘幅度固定为 100%',
+    note: '建议 28–50 步，局部重绘幅度固定为 100%',
   },
   {
     ...qwen,

@@ -141,13 +141,19 @@ describe("a folder's pipeline", () => {
 })
 
 describe('the configs read from a diffusers folder', () => {
-  it('are its model index with the VAE and transformer configs it has, and none without a model index', async () => {
+  it('are its model index with the VAE, transformer and guider configs it has, and none without a model index', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'picreation-video-'))
     try {
       await mkdir(join(dir, 'wan', 'vae'), { recursive: true })
       await writeFile(join(dir, 'wan', 'model_index.json'), '{"_class_name": "WanPipeline"}')
       await writeFile(join(dir, 'wan', 'vae', 'config.json'), '{"z_dim": 48}')
-      expect(await readFolder(join(dir, 'wan'))).toEqual({ index: { _class_name: 'WanPipeline' }, vae: { z_dim: 48 } })
+      await mkdir(join(dir, 'wan', 'guider'))
+      await writeFile(join(dir, 'wan', 'guider', 'guider_config.json'), '{"guidance_scale": 1.0}')
+      expect(await readFolder(join(dir, 'wan'))).toEqual({
+        index: { _class_name: 'WanPipeline' },
+        vae: { z_dim: 48 },
+        guider: { guidance_scale: 1 },
+      })
       expect(await readFolder(dir)).toBeNull()
     } finally {
       await rm(dir, { recursive: true, force: true })

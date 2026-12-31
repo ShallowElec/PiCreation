@@ -141,6 +141,15 @@ describe('the models the server can load', () => {
       expect(model!.note).toBe('HunyuanVideo 1.5 · 2.0 GB · 所需显存随尺寸和时长迅速增加，分批加载也无法让小显存显卡运行')
     })
 
+    it.each([
+      ['starts a HunyuanVideo 1.5 folder at the guidance its guider states', { guider: { guidance_scale: 1 } }, { cfg: 1 }],
+      ['leaves the guidance of one that states none to its family', {}, undefined],
+    ])('%s', (_, config, samplingDefaults) => {
+      const row = videoRow({ index: { _class_name: 'HunyuanVideo15Pipeline' }, ...config })
+      const [model] = choicesFrom([folder({ architecture: 'hunyuan_video15' })], new Map([['/m', row]])).models
+      expect(model!.samplingDefaults).toEqual(samplingDefaults)
+    })
+
     it.each<[string, ModelEntry, ReturnType<typeof videoRow> | undefined]>([
       ['whose configs are not read yet', folder(), undefined],
       ['whose pipeline is not one the server runs', folder(), null],

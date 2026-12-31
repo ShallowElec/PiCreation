@@ -248,15 +248,54 @@ describe('the ComfyUI backend', () => {
     })
   })
 
-  it('states the editable saved values of a workflow, and none of its own for a checkpoint, which starts alike on every engine', async () => {
+  it('states only the editable saved values of a workflow', async () => {
     fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
     const editor = fixture('editor-txt2img') as { extra: object }
     fake.saved['marked.json'] = { ...editor, extra: { ...editor.extra, linearData: { inputs: [[3, 'steps']] } } }
     const backend = await backendOn(fake.url)
-    const defaults = (id: string) => backend.catalog().models.find((m) => m.id === id)?.samplingDefaults
-    expect(backend.catalog().models.map((m) => m.id)).toContain('v1-5-pruned-emaonly.safetensors')
-    expect(defaults('v1-5-pruned-emaonly.safetensors')).toBeUndefined()
-    expect(defaults('workflow:saved/marked.json')).toEqual({ steps: 25 })
+    expect(backend.catalog().models.find((m) => m.id === 'workflow:saved/marked.json')?.samplingDefaults).toEqual({ steps: 25 })
+  })
+
+  describe("a checkpoint's start", () => {
+    const NAME = 'SD15/dreamshaper_8.safetensors'
+    const held = (path: string, architecture?: string): ModelEntry => ({
+      ...{ id: `path:${path}`, path, copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0, downloaded: false },
+      ...{ source: {}, card: { name: 'dreamshaper' }, ...(architecture && { architecture }) },
+    })
+    const own = { steps: 20, cfg: 8 }
+    beforeEach(() => {
+      fake.nodes['KSampler'] = {
+        input: { required: { sampler_name: [['euler']], steps: ['INT', { default: 20 }], cfg: ['FLOAT', { default: 8 }] } },
+      }
+    })
+    it.each<[string, boolean, ModelEntry[], typeof own | undefined]>([
+      ["is KSampler's for a file outside the library", false, [], own],
+      ['is left to the family of a file inside it', false, [held(`/library/${NAME}`, 'sd1')], undefined],
+      ["is KSampler's for a file whose family the library cannot tell", false, [held(`/library/${NAME}`)], own],
+      ["is KSampler's for a name two files have", false, [held(`/library/${NAME}`, 'sd1'), held(`/b/${NAME}`, 'sdxl')], own],
+      ['is left to the family of a file its own ComfyUI has from the library', true, [held(`/library/${NAME}`, 'sd1')], undefined],
+      [
+        "is KSampler's for a file its own ComfyUI has, which only shares a name with one of the library",
+        true,
+        [held(`/b/${NAME}`, 'sd1')],
+        own,
+      ],
+    ])('%s', async (_, managed, models, start) => {
+      library = models
+      const backend = await backendOn(managed ? undefined : fake.url, [], managed ? ownComfy().managed : undefined)
+      expect(backend.catalog().models.find((m) => m.id === NAME)).toMatchObject({ id: NAME })
+      expect(backend.catalog().models.find((m) => m.id === NAME)?.samplingDefaults).toEqual(start)
+    })
+
+    it('follows the library, which may tell its family later', async () => {
+      const backend = await backendOn(fake.url)
+      const changed = vi.fn()
+      backend.onCatalog(changed)
+      library = [held(`/library/${NAME}`, 'sd1')]
+      await backend.refresh()
+      expect(backend.catalog().models.find((m) => m.id === NAME)?.samplingDefaults).toBeUndefined()
+      expect(changed).toHaveBeenCalled()
+    })
   })
 
   it('offers an editor-format file in the workflow folder as a model, and runs it converted', async () => {

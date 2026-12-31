@@ -35,6 +35,8 @@ export interface VideoRow {
    * recipe's wins.
    */
   shift: 'none' | 'own' | { sd: number; hd: number }
+  /** The guidance this very folder states, where its pipeline reads it from there: 1 in one distilled to run without. */
+  cfg?: number
   /** What its note says of video memory, when loading in groups of layers does not make it fit a small card. */
   needs?: string
 }
@@ -126,6 +128,7 @@ const HUNYUAN: Omit<VideoRow, 'cls' | 'capabilities'> = {
  */
 function hunyuan15(cls: string, c: FolderConfig): VideoRow {
   const target = c.transformer?.['target_size']
+  const cfg = c.guider?.['guidance_scale']
   return {
     name: 'HunyuanVideo 1.5',
     cls,
@@ -138,6 +141,7 @@ function hunyuan15(cls: string, c: FolderConfig): VideoRow {
     frames: { mult: 4, plus: 1, min: 5, max: 121 },
     grid: 16,
     shift: 'own',
+    ...(typeof cfg === 'number' ? { cfg } : {}),
     needs: '所需显存随尺寸和时长迅速增加，分批加载也无法让小显存显卡运行',
   }
 }
@@ -195,6 +199,7 @@ export interface FolderConfig {
   index: Config
   vae?: Config
   transformer?: Config
+  guider?: Config
 }
 
 /** The row of a folder, or null when its pipeline is not a video one the server runs. */
@@ -218,11 +223,13 @@ async function json(file: string): Promise<Config | undefined> {
 
 /** The configs of the diffusers folder at `dir`, or null when it has no model_index.json. */
 export async function readFolder(dir: string): Promise<FolderConfig | null> {
-  const [index, vae, transformer] = await Promise.all(
-    ['model_index.json', join('vae', 'config.json'), join('transformer', 'config.json')].map((f) => json(join(dir, f))),
+  const [index, vae, transformer, guider] = await Promise.all(
+    ['model_index.json', join('vae', 'config.json'), join('transformer', 'config.json'), join('guider', 'guider_config.json')].map((f) =>
+      json(join(dir, f)),
+    ),
   )
   if (!index) return null
-  return { index, ...(vae ? { vae } : {}), ...(transformer ? { transformer } : {}) }
+  return { index, ...(vae ? { vae } : {}), ...(transformer ? { transformer } : {}), ...(guider ? { guider } : {}) }
 }
 
 /** What the server is asked to make of a video request on a row's model. */
