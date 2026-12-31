@@ -163,19 +163,34 @@ export function replacesText(episode: Episode, clips: FilmClip[]): string {
 }
 
 /**
+ * How to go on where a result was not applied: `again`, or by what was `paid` for, which is a card by now. Made again, that
+ * would be charged for again.
+ */
+export const goOn = (paid: boolean | undefined, again: string): string =>
+  paid ? '修复未应用。已生成的候选保留在画布上，可直接选用' : again
+
+/**
  * `next`, which was made of `then`, as made of `now`: the same change, on the pictures the cut plays by now. What `op` put in
  * place of a picture stays, as somebody may have paid for it. Throws where the change was measured by a picture that lasted
  * another time than the one there is now, or worked the picture of one of `made` into a file.
  */
-export function onNewTakes(then: Cut, now: Cut, next: Cut, episode: Episode, op?: object, made: readonly string[] = []): Cut {
+export function onNewTakes(
+  then: Cut,
+  now: Cut,
+  next: Cut,
+  episode: Episode,
+  op?: object,
+  made: readonly string[] = [],
+  paid?: boolean,
+): Cut {
   const takes = newTakes(then, now)
-  if (!takes) throw new Error('剪辑已变更，请重新确认')
+  if (!takes) throw new Error(`剪辑已变更，${goOn(paid, '请重新确认')}`)
   if (!takes.size) return next
   const again = againNote(takes, made, episode)
-  if (again) throw new Error(`${again}，请重新运行`)
+  if (again) throw new Error(`${again}，${goOn(paid, '请重新运行')}`)
   const refuse = (clip: FilmClip): never => {
-    const shot = shotNames(episode, [clip])
-    throw new Error(`${shot ? `${shot} ` : `「${clip.name}」`}的新画面时长不同，按原画面安排的时间已不适用，请重新处理`)
+    const why = longer.includes(clip) ? '的新画面时长不同，按原画面安排的时间已不适用' : '的画面已更新'
+    throw new Error(`${named(episode, [clip])} ${why}，${goOn(paid, '请重新处理')}`)
   }
   const before = new Map(then.clips.map((clip) => [clip.id, clip]))
   const taken = then.clips.filter(({ id }) => takes.has(id))
@@ -192,7 +207,7 @@ export function onNewTakes(then: Cut, now: Cut, next: Cut, episode: Episode, op?
     // Stored now, it would follow what comes by its own in-point. One that was chosen for the old picture moves with the clip's.
     const own = clip.inFrame === inPointIn(clip, was.source, next.fps)
     const inFrame = own ? inPointIn(clip, take.source, next.fps) : clip.inFrame + take.inFrame - was.inFrame
-    if (inFrame < 0) throw new Error(`${named(episode, [was])} 的新画面没有这一段，请重新处理`)
+    if (inFrame < 0) refuse(was)
     const laid: FilmClip = {
       ...rest,
       ...(take.source && { source: take.source }),
@@ -270,13 +285,8 @@ export function resultOnNewTakes(then: Basis, now: Basis, result: ProductionResu
   const { episode } = then
   const { derived } = result
   const takes = newTakes(then.cut, now.cut)
-  const lay = (next: Cut) => {
-    const made = madeFrom(then.cut, next, derived)
-    const again = result.basedOn !== undefined && takes && againNote(takes, made, episode)
-    // Run again, it would charge again for what is there already.
-    if (again) throw new Error(`${again}，修复未应用。已生成的候选保留在画布上，可直接选用`)
-    return onNewTakes(then.cut, now.cut, next, episode, op, made)
-  }
+  const paid = result.basedOn !== undefined
+  const lay = (next: Cut) => onNewTakes(then.cut, now.cut, next, episode, op, madeFrom(then.cut, next, derived), paid)
   const taken = then.cut.clips.filter(({ id }) => takes?.has(id))
   return {
     ...rest,

@@ -5,7 +5,6 @@ import type { AgentService } from '../agentService'
 import { accountOf, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { productionRoutes } from '../routes/production'
-import { showsSince } from '../filmWatch'
 import { checkCreation } from '../shared/applyCreation'
 import { applyProduction } from '../shared/applyProduction'
 import type { AskDetail } from '../shared/ask'
@@ -29,7 +28,7 @@ import { because } from '../shared/reason'
 import { repairLoopSchema } from '../shared/repairLoop'
 import { KernelError } from '../shared/rpc'
 import { linesOf } from '../shared/shotLength'
-import { factsOnNewTakes, newTakes, replacesNote, resultOnNewTakes, updatedNote } from '../shared/takes'
+import { factsOnNewTakes, goOn, newTakes, replacesNote, resultOnNewTakes, updatedNote } from '../shared/takes'
 import { filmLength, playedCut, type Cut } from '../shared/timeline'
 import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, isCutOf, isCutTarget, reportPage, saveFilm } from './cut'
 import { cutApproval, cutOwner, withStop } from './cutDelivery'
@@ -40,7 +39,7 @@ const identity = ({ episode, cut, rev, documentId }: Active) => ({ documentId, r
 type Target = ReturnType<typeof identity>
 type Report = { target: Target; text: string }
 type Preview = { target: Target; before: Active; operation: ProductionOp; result: ProductionResult; id: string; reason?: string }
-const expired = () => new KernelError('conflict', '预览或证据已失效，请重新查看当前剪辑')
+const expired = (paid?: boolean) => new KernelError('conflict', `预览或证据已失效，${goOn(paid, '请重新查看当前剪辑')}`)
 
 /** The page approves the actual computed plan, not a summary supplied by the model. */
 async function confirm(parts: KernelParts, ctx: ToolContext, title: string, details: AskDetail[], accept: string, run?: 'local' | 'paid') {
@@ -78,11 +77,11 @@ export function registerCutProduction(
     return now
   }
   /** The cut that something made of `target` is laid on. */
-  function answered(ctx: ToolContext, target: Target) {
+  function answered(ctx: ToolContext, target: Target, paid?: boolean) {
     cutOwner(ctx)
     if (parts.current() !== ctx.session) throw expired()
     const now = activeCutFor(ctx, options)
-    if (!isCutOf(now, target)) throw expired()
+    if (!isCutOf(now, target)) throw expired(paid)
     return now
   }
   function page(ctx: ToolContext, report: Report, offset = 0) {
@@ -115,7 +114,7 @@ export function registerCutProduction(
    * `replaces` says where it would put a file in the place of a new one, for the person to agree to.
    */
   function onNow(before: Active, now: Active, operation: object, result: ProductionResult, seen = before.cut) {
-    if (!newTakes(before.cut, now.cut)) throw expired()
+    if (!newTakes(before.cut, now.cut)) throw expired(result.basedOn !== undefined)
     const note = updatedNote(seen, now.cut, before.episode, operation)
     try {
       const laid = resultOnNewTakes(basisOf(before), basisOf(now), result, operation)
@@ -172,7 +171,7 @@ export function registerCutProduction(
         for (const point of points) details.push({ type: 'fact', label: `第 ${point.frame + 1} 帧`, value: point.label })
         await confirm(parts, ctx, `应用「${cut.name}」的${label}？`, details, '确认修改')
         // Another picture that came during the question was not part of it.
-        const now = answered(ctx, target)
+        const now = answered(ctx, target, result.basedOn !== undefined)
         const late = onNow(before, now, operation, result)
         if (late.replaces) return finish(ctx, now, operation, late, apply, reason)
       }
@@ -180,6 +179,7 @@ export function registerCutProduction(
         coupled: productionAtomic(result, operation),
         approved: approve,
         derived: result.derived,
+        paid: result.basedOn !== undefined,
       })
     }
     if (delivery?.download) parts.emit('handoff', { account: accountOf(by.principal), name: delivery.name, download: delivery.download })
@@ -286,7 +286,7 @@ export function registerCutProduction(
     if (!takes || (operation.type === 'lipSync' && takes.has(operation.id))) throw expired()
     const id = randomUUID()
     const result = await withStop(ctx, by, id, production.run({ ...request, ...(approval && { approval }) }, id, by, ctx))
-    const now = answered(ctx, target)
+    const now = answered(ctx, target, result.basedOn !== undefined)
     return finish(ctx, now, operation, onNow(asked, now, operation, result, seen), apply, reason)
   }
 
@@ -453,12 +453,6 @@ export function registerCutProduction(
       if (!parsed.success)
         throw new KernelError('invalid', `请按 production_options 提供参数：${z.prettifyError(parsed.error).slice(0, 1200)}`)
       if (parsed.data.type === 'repairLoop') throw new KernelError('invalid', '请使用 repair_cut 确认修复计划')
-      if (parsed.data.type === 'rework' && parsed.data.action === 'replace') {
-        const picked = new Set(parsed.data.picks.map(({ id }) => id))
-        // Its versions were chosen before these pictures came.
-        if (before.cut.clips.some((c) => picked.has(c.id) && c.follows && c.shotId && !showsSince(before.bus, args.rev, c.shotId)))
-          throw expired()
-      }
       return perform(ctx, before, parsed.data, args.apply, args.reason, seen)
     },
   })

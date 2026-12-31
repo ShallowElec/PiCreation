@@ -33,6 +33,8 @@ export interface CutVisit {
   atomic?: string
   /** While it waits: the clips whose picture was worked into a file, which does for no other. */
   made?: string[]
+  /** While it waits: whether it holds something that a run was charged for. */
+  paid?: boolean
   /** While it waits: the picture that each main clip it changes played when it was made, by the file; empty for none. */
   pictures?: Record<string, string>
 }

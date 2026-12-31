@@ -22,7 +22,7 @@ import { followCut } from '../shared/followCut'
 import { money, pastBudget, sumCosts } from '../shared/image'
 import { productionNeedsRun, type ProductionPlan, type ProductionResult } from '../shared/production'
 import { because } from '../shared/reason'
-import { newTakes, shapeOf } from '../shared/takes'
+import { goOn, newTakes, shapeOf } from '../shared/takes'
 import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
 import { filmLength, playedCut, type Cut } from '../shared/timeline'
 import type { ToolContext } from '../tools/registry'
@@ -31,7 +31,7 @@ import { filmLabel, filmService, resolveAsset, workOn } from './film'
 import { filmZip } from './workprint'
 
 type Task = ArgsOut<typeof productionCalls.produceFilm>[0]
-const stale = () => new KernelError('conflict', '项目、剪辑或生成条件已更改，请重新确认制作计划')
+const stale = (paid?: boolean) => new KernelError('conflict', `项目、剪辑或生成条件已更改，${goOn(paid, '请重新确认制作计划')}`)
 
 export function productionRoutes(parts: KernelParts, processes: ProcessSupervisor, prepared: PreparedDownloads) {
   const { current, backends, gateway } = parts
@@ -47,16 +47,22 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     const target = workOn(session, request, () => backends.info(account))
     if (!target) throw stale()
     const { cut, film, episode, media } = target
-    function check(clip?: string) {
-      if (current() !== session || !target!.holds(clip)) throw stale()
+    function check(clip?: string, paid?: boolean) {
+      try {
+        if (current() === session && target!.holds(clip)) return
+      } catch (error) {
+        // An edit of the cut itself has a reason of its own, which says to start over.
+        if (!paid) throw error
+      }
+      throw stale(paid)
     }
     // A repair may add independent recipe cards. Whatever else happened on the canvas while one was made, it is paid for.
-    async function generated<T extends { node: string }>(work: () => Promise<T>) {
-      check()
+    async function generated<T extends { node: string }>(work: () => Promise<T>, paid: boolean) {
+      check(undefined, paid)
       const before = session.bus.document
       const answer = await work()
       if (!session.bus.document.nodes[answer.node] || before.nodes[answer.node]) throw stale()
-      check()
+      check(undefined, true)
       return answer
     }
     return { session, account, cut, film, episode, media, check, generated }
@@ -255,22 +261,23 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
             if (!approved || cap.currency !== ceiling.currency || cap.amount < 0 || cap.amount > remaining + 1e-9)
               throw new KernelError('refused', '超出已确认的生成范围或预算')
             runs.delete(clip)
-            made = true
-            const result = await target.generated(() =>
-              regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip), approved, tool),
+            const result = await target.generated(
+              () => regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip, made), approved, tool),
+              made,
             )
+            made = true
             remaining -= result.spent.reduce((amount, c) => amount + c.amount, 0)
             return result
           }
         }
         const result = await produce(input, op)
         signal.throwIfAborted()
-        check()
+        check(undefined, made)
         // It read other versions too, whose shots may have come to last another time.
         const plays = (doc: ProjectDocument, id: string, version: string) => {
           const of = input.film.episodes.find((e) => e.id === id)
           const stored = of?.cuts.find((c) => c.id === version)
-          if (!of || !stored) throw stale()
+          if (!of || !stored) throw stale(made)
           return followCut(doc, of, stored, input.offering)
         }
         if (
@@ -278,7 +285,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
             ({ episodeId, cut: { id } }) => !newTakes(plays(input.doc, episodeId, id), plays(session.bus.document, episodeId, id)),
           )
         )
-          throw stale()
+          throw stale(made)
         try {
           applyProduction(input.film, episode, cut, result, input.doc, input.offering, input.newId, Date.now())
         } catch (error) {

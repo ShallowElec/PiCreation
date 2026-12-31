@@ -4,7 +4,7 @@ import { lockText } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { equal } from '@picreation/core'
 import type { Episode } from '@picreation/kernel/shared/film'
-import { againNote, newTakes, onNewTakes, replacesText, updatedNote } from '@picreation/kernel/shared/takes'
+import { againNote, goOn, newTakes, onNewTakes, replacesText, updatedNote } from '@picreation/kernel/shared/takes'
 import { endOf, type Cut, type Track } from '@picreation/kernel/shared/timeline'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
@@ -104,7 +104,7 @@ function Preview({
     if (!ids.length) return
     try {
       const before = waiting?.cut ?? pair.before
-      const after = waiting ? onNewTakes(pair.before, before, pair.after, waiting.episode) : pair.after
+      const after = waiting ? onNewTakes(pair.before, before, pair.after, waiting.episode, undefined, [], visit.paid) : pair.after
       const candidate = visit.atomic || ids.length === visit.groups.length ? after : chooseCut(before, after, ids)
       const included = new Set(ids)
       const group = view.group ?? {
@@ -237,9 +237,9 @@ export const AgentChanges = memo(function AgentChanges({
     : readOnly
       ? '剪辑只读，不能修改。'
       : changed
-        ? '项目已更新，请跳过这一步，让小派重新检查。'
+        ? `项目已更新，${goOn(visit.paid, '请跳过这一步，让小派重新检查')}。`
         : again
-          ? `${again}，请跳过这一步，让小派重新运行。`
+          ? `${again}，${goOn(visit.paid, '请跳过这一步，让小派重新运行')}。`
           : undefined
   const canRestore = !!visit.applied.length && !atomic
   const pendingVisit = desk.visits.find((one) => one.state === 'pending')

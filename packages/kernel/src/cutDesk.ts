@@ -4,7 +4,7 @@ import { privateText } from './shared/creationMedia'
 import type { CutDesk, CutDeskHint, CutGroup, CutMark, CutPreview, CutVisit, DeskAction, DeskResult } from './shared/cutDesk'
 import { because } from './shared/reason'
 import { KernelError } from './shared/rpc'
-import { newTakes } from './shared/takes'
+import { goOn, newTakes } from './shared/takes'
 import type { Cut } from './shared/timeline'
 
 interface Draft extends CutPreview {
@@ -19,6 +19,10 @@ interface Draft extends CutPreview {
   /** An atomic operation whose exact diff the page already confirmed. */
   approved?: boolean
   made?: string[]
+  /** Whether it holds something that a run was charged for. */
+  paid?: boolean
+  /** Says that it takes the place of the pictures that clips `ids` of `now` play. */
+  replaces?(now: Cut, ids: ReadonlySet<string>): string
   commit(cut: Cut): number
   current(): Cut
 }
@@ -44,23 +48,26 @@ interface Pending {
 }
 
 const VISITS = 32
-const stale = () => new KernelError('conflict', '这一步或项目已变更，请刷新后再试；过期的提议可以跳过')
+const stale = (paid?: boolean) => new KernelError('conflict', `这一步或项目已变更，${goOn(paid, '请刷新后再试；过期的提议可以跳过')}`)
 
 /** What else the change was worked out from is for `commit` to check, which lays it on pictures that came to the cut since. */
 function check(draft: CutDraft) {
-  if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !newTakes(draft.before, draft.current())) throw stale()
+  if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !newTakes(draft.before, draft.current())) throw stale(draft.paid)
 }
 
 const pictureIn = (cut: Cut, id: string) => cut.clips.find((clip) => clip.id === id)?.source?.asset ?? ''
 
 /** Whoever accepts a file in the place of a picture knows which picture that is: one can come while they look, or are elsewhere. */
-function told({ before, current, made = [] }: CutDraft, groups: CutGroup[], pictures: DeskAction['pictures'] = {}) {
+function told({ before, current, made = [], replaces }: CutDraft, groups: CutGroup[], pictures: DeskAction['pictures'] = {}) {
   const now = current()
+  const unknown = new Set<string>()
   for (const { item, track, kind } of groups.flatMap(({ marks }) => marks)) {
     if (track !== 'picture' || kind !== 'replace' || made.includes(item)) continue
     const picture = pictureIn(now, item)
-    if (picture !== pictureIn(before, item) && picture !== pictures[item]) throw new KernelError('conflict', '镜头画面已更新，请核对后重试')
+    if (picture !== pictureIn(before, item) && picture !== pictures[item]) unknown.add(item)
   }
+  const note = replaces?.(now, unknown)
+  if (note) throw new KernelError('conflict', `${note}。请确认后再接受`)
 }
 
 /** The user keeps these items for this turn, even after their previews age out. A retried insertion gets a fresh id. */
@@ -159,6 +166,7 @@ export class CutEdits {
       applied: review ? [] : groups.map((g) => g.id),
       ...(atomic && { atomic }),
       ...(review && draft.made?.length && { made: draft.made }),
+      ...(review && draft.paid && { paid: true }),
       ...(review && {
         pictures: Object.fromEntries(before.clips.filter(({ id }) => changed.has(id)).map(({ id, source }) => [id, source?.asset ?? ''])),
       }),
@@ -187,7 +195,7 @@ export class CutEdits {
   decide(action: DeskAction): DeskResult {
     const entry = this.#entry(action.visit, action.version)
     const { preview, correction } = entry
-    const { made: _made, pictures: _pictures, ...visit } = entry.visit
+    const { made: _made, paid: _paid, pictures: _pictures, ...visit } = entry.visit
     const selected = new Set(action.groups)
     const accepting = action.action === 'accept'
     const applied = accepting ? action.groups : visit.applied.filter((id) => !selected.has(id))
@@ -234,7 +242,7 @@ export class CutEdits {
     const { entry, answer } = this.#pending
     this.#pending = undefined
     delete entry.correction
-    const { made: _made, pictures: _pictures, ...visit } = entry.visit
+    const { made: _made, paid: _paid, pictures: _pictures, ...visit } = entry.visit
     entry.visit = { ...visit, state: 'skipped' }
     this.#version++
     answer.reject(new KernelError('refused', '本轮已停止，未采用这一步'))

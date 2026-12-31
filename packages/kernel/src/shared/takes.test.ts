@@ -67,7 +67,7 @@ it('splits a trimmed clip where the picture of now goes on without a jump', () =
 it('refuses an in-point chosen in the old picture that the one of now has nothing at', () => {
   const trims = { [video('a').asset]: 12 }
   const [trimmed, anew] = [edit(cut(video('a')), 0, { trims, inFrame: 12 }), edit(cut(video('b')), 0, { trims })]
-  expect(() => onNewTakes(trimmed, anew, edit(trimmed, 0, { inFrame: 4 }), episode)).toThrow('镜头 1 的新画面没有这一段')
+  expect(() => onNewTakes(trimmed, anew, edit(trimmed, 0, { inFrame: 4 }), episode)).toThrow('镜头 1 的画面已更新，请重新处理')
 })
 
 const three = cut(video('a'), video('b'), video('c'))
@@ -122,7 +122,11 @@ it('keeps a generated candidate that was worked on, and does not have it paid fo
       basedOn: 1,
     })
   expect(lay(0).cut!.clips[0]!.source).toEqual(video('d'))
-  expect(() => lay(1)).toThrow('镜头 2 的画面已更新，修复未应用。已生成的候选保留在画布上')
+  const kept = '修复未应用。已生成的候选保留在画布上，可直接选用'
+  expect(() => lay(1)).toThrow(`镜头 2 的画面已更新，${kept}`)
+  const trimmed = { cut: edit(three, 1, { inFrame: 12, frames: 36 }), points: [], notices: [], basedOn: 1 }
+  const long = basis(edit(three, 1, { source: video('9', 9) }))
+  expect(() => resultOnNewTakes(basis(three), long, trimmed)).toThrow(`镜头 2 的新画面时长不同，按原画面安排的时间已不适用，${kept}`)
 })
 
 it('says where a chosen file takes the place of a new picture, and only there', () => {

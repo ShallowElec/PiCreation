@@ -294,12 +294,29 @@ it.skipIf(!bin).each([
   expect(candidates.map(({ results }) => results.length)).toEqual([what === 'other' ? 1 : 0])
 })
 
+it.skipIf(!bin)('says that a candidate is there to use, not to make it again, where the film was edited as it was generated', async () => {
+  const { kernel, request } = await repairing()
+  const { approval } = await kernel.productionPlan(request)
+  const order = SpendGate.prototype.run
+  vi.spyOn(SpendGate.prototype, 'run').mockImplementationOnce(async function (this: SpendGate, ...args) {
+    const ordered = await order.apply(this, args)
+    const { nodes } = (await kernel.session()).document
+    const { film } = readFilm(nodes)
+    const [episode] = film.episodes
+    const next = replaceEpisode(film, { ...episode!, cuts: [{ ...episode!.cuts[0]!, name: '改名' }] })
+    expect((await kernel.execute({ command: 'film.save', args: filmEdit(film, next, nodes, 1) })).ok).toBe(true)
+    return ordered
+  })
+  onTestFinished(() => void vi.restoreAllMocks())
+  await expect(kernel.produceFilm({ ...request, approval: approval! }, 'candidate')).rejects.toThrow('已生成的候选保留在画布上')
+})
+
 type Pick = { clip: string; picture: string; result: number }
 it.each<[string, boolean, (pick: Pick) => object]>([
   ['a version of the shot', false, (pick) => ({ type: 'candidate', ...pick })],
   ['a picture in its place', false, (pick) => ({ type: 'place', mode: 'replace', ...pick })],
   ['a picture over it', false, ({ picture, result }) => ({ type: 'place', mode: 'overwrite', at: 0, picture, result })],
-  ['the version there is', false, ({ clip }) => ({ type: 'lockVersion', clip })],
+  ['the version there is', true, ({ clip }) => ({ type: 'lockVersion', clip })],
   ['a trim', true, ({ clip }) => ({ type: 'trim', clip, edge: 'end', frames: 6 })],
 ])('sets %s on a shot whose picture changed since the cut was read: %s', async (_, taken, operation) => {
   const { kernel, original, ask, read } = await repairing()
@@ -309,6 +326,7 @@ it.each<[string, boolean, (pick: Pick) => object]>([
   expect((await kernel.execute({ command: 'node.setParams', args: { id: original, params: { current: 0 } } })).ok).toBe(true)
   const { error, text } = await ask('edit_timeline', { ...target(at), operations })
   expect([error, text.includes('Call read_cut again')]).toEqual([!taken, !taken])
+  expect(text.includes('镜头 1 的画面已更新')).toBe(!taken)
   const again = await ask('edit_timeline', { ...target(await read()), operations })
   expect(again.error, again.text).toBe(false)
 })

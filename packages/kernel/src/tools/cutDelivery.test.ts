@@ -11,7 +11,6 @@ import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import type { Principal } from '../shared/auth'
 import type { CutDesk } from '../shared/cutDesk'
-import { refOf } from '../shared/creationMedia'
 import { exportIntentKey } from '../shared/exportIntent'
 import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
@@ -501,7 +500,7 @@ it('applies a production preview to the pictures its shots came to show since', 
 })
 
 /** Has the next tool put a picture of its own in the place of the first clip's: worked out of that, or a `candidate` made anew. */
-function puts(candidate?: string, meanwhile?: () => Promise<unknown>) {
+function puts(candidate?: string, meanwhile?: () => Promise<unknown>, more: object = {}) {
   vi.mocked(produce).mockImplementationOnce(async ({ cut, dir, put }) => {
     const [first, ...rest] = cut.clips
     const { follows: _, ...own } = first!
@@ -513,7 +512,12 @@ function puts(candidate?: string, meanwhile?: () => Promise<unknown>) {
     }
     const asset = candidate ?? (await step('green', await step('blue', first!.source!.asset)))
     await meanwhile?.()
-    return { points: [], notices: [], cut: { ...cut, clips: [{ ...own, source: { asset, kind: 'image', name: '候选' } }, ...rest] } }
+    return {
+      ...more,
+      points: [],
+      notices: [],
+      cut: { ...cut, clips: [{ ...own, source: { asset, kind: 'image', name: '候选' } }, ...rest] },
+    }
   })
 }
 const blank = async (background: string) =>
@@ -598,40 +602,33 @@ it('puts a waiting candidate only over the picture that the person was told of',
     await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file(digit) } })
   }
   await land('2')
-  await expect(accept()).rejects.toThrow('镜头画面已更新，请核对后重试')
+  await expect(accept()).rejects.toThrow('按镜头 1 之前的画面制作，应用后会替换新画面。请确认后再接受')
   await land('3')
-  await expect(accept(undefined, { [id]: file('2') })).rejects.toThrow('镜头画面已更新，请核对后重试')
+  await expect(accept(undefined, { [id]: file('2') })).rejects.toThrow('按镜头 1 之前的画面制作，应用后会替换新画面。请确认后再接受')
   expect((await played())[0]!.source?.asset).toBe(file('3'))
   await accept(undefined, { [id]: file('3') })
   expect((await played())[0]!.source?.asset).toBe(file('9'))
 })
 
-it('takes no version that was picked for a shot before another picture came to it', async () => {
-  await board()
-  await finished('one', file('1'))
-  const [first] = await played()
-  const { rev } = await kernel.session()
-  await finished('one', file('2'))
-  await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
-  const operation = { type: 'rework', action: 'replace', root: { shot: 'one' }, picks: [{ id: first!.id, ref: refOf(file('1')) }] }
-  expect((await call('produce_cut', { operation, rev })).text).toContain('请重新查看当前剪辑')
-  puts(file('1'))
-  expect((await call('produce_cut', { operation })).isError).toBe(false)
-})
-
-it('tells the page which clips a waiting step worked into a file, and gives that up once one shows another picture', async () => {
-  await board()
-  await finished('one', file('1'))
-  const [first] = await played()
-  puts()
-  const { accept, visit } = await waits('produce_cut', { operation: { ...picks, id: first!.id }, apply: true })
-  expect(visit.made).toEqual([first!.id])
-  await finished('one', file('2'))
-  await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
-  await expect(accept()).rejects.toThrow('镜头 1 的画面已更新，请重新运行')
-  await accept([])
-  expect((await played())[0]!.source?.asset).toBe(file('2'))
-})
+it.each([
+  ['', undefined, '镜头 1 的画面已更新，请重新运行'],
+  [' of a repair that was paid for', 1, '镜头 1 的画面已更新，修复未应用。已生成的候选保留在画布上，可直接选用'],
+])(
+  'tells the page which clips a waiting step%s worked into a file, and gives that up once one shows another picture',
+  async (_, basedOn, refusal) => {
+    await board()
+    await finished('one', file('1'))
+    const [first] = await played()
+    puts(undefined, undefined, { ...(basedOn && { basedOn }) })
+    const { accept, visit } = await waits('produce_cut', { operation: { ...picks, id: first!.id }, apply: true })
+    expect([visit.made, visit.paid]).toEqual([[first!.id], basedOn && true])
+    await finished('one', file('2'))
+    await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
+    await expect(accept()).rejects.toThrow(refusal)
+    await accept([])
+    expect((await played())[0]!.source?.asset).toBe(file('2'))
+  },
+)
 
 it('keeps production instructions out of the cut when the owner declines the exact proposed memory', async () => {
   kernel.connect(page.client, owner)

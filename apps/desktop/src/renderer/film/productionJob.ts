@@ -15,7 +15,7 @@ import {
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { RepairLoopOp } from '@picreation/kernel/shared/repairLoop'
-import { newTakes, replacesNote, samePlot, resultOnNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
+import { goOn, newTakes, replacesNote, samePlot, resultOnNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
@@ -117,6 +117,7 @@ export function productionBlock(target: Target, now: FinishView) {
 
 export function stepBlock(step: ProductionStep, now: FinishView) {
   const block = productionBlock(step.target, now)
+  if (block === stale && step.type === 'preview' && step.result.basedOn !== undefined) return `剪辑或项目已变更，${goOn(true, '')}`
   if (block) return block
   if (step.type === 'preview') return previewNow(step, now).refused ?? ''
   const { state } = now.store

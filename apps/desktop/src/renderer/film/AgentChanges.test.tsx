@@ -236,12 +236,18 @@ it('previews a waiting proposal on the picture its shot came to show, and names 
 
 const later = `${'e'.repeat(64)}.png`
 /** A waiting step that puts a file in the place of the first shot's picture: made of that where `own`. */
-async function replacing(own: boolean, meanwhile?: (others: Awaited<ReturnType<typeof editing>>['others']) => void) {
+async function replacing(own: boolean | string, meanwhile?: (others: Awaited<ReturnType<typeof editing>>['others']) => void) {
   const [first, second] = before.clips.map(({ source: _, ...clip }, i) => ({ ...clip, shotId: `shot-${i}`, follows: true as const }))
   const empty: Cut = { ...before, clips: [first!, second!] }
   const { follows: _follows, ...placed } = first!
   const next: Cut = { ...empty, clips: [{ ...placed, source: { asset: `${'9'.repeat(64)}.png`, kind: 'image', name: '候选' } }, second!] }
-  const step = { ...visit, groups: cutChanges(empty, next), pictures: { [first!.id]: '' }, ...(own && { made: [first!.id] }) }
+  const step = {
+    ...visit,
+    groups: cutChanges(empty, next),
+    pictures: { [first!.id]: '' },
+    ...(own && { made: [first!.id] }),
+    ...(own === 'paid' && { paid: true }),
+  }
   const opened = await editing(step, empty)
   meanwhile?.(opened.others)
   await opened.page.settle(() => opened.store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
@@ -250,6 +256,7 @@ async function replacing(own: boolean, meanwhile?: (others: Awaited<ReturnType<t
 
 it.each([
   ['of its picture', true, '镜头 1 的画面已更新，请跳过这一步，让小派重新运行'],
+  ['of its picture, with one paid for,', 'paid', '镜头 1 的画面已更新，修复未应用。已生成的候选保留在画布上，可直接选用'],
   ['by itself', false, '按镜头 1 之前的画面制作，应用后会替换新画面'],
 ])('says what a waiting step does that puts a file made %s in the place of a new one', async (_, own, said) => {
   const { page, others, decide } = await replacing(own)
