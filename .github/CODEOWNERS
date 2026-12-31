@@ -12,6 +12,7 @@
 /plugins/backend-moss/ @xycld
 /plugins/backend-ncnn/ @xycld
 /plugins/backend-onnx/ @xycld
+/plugins/backend-pi3d/ @xycld
 /plugins/backend-retarget/ @xycld
 /plugins/backend-sdcpp/ @xycld
 /plugins/backend-semantic/ @xycld

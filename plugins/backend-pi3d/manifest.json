@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-pi3d",
+  "version": "0.1.1",
+  "license": "Apache-2.0",
+  "name": "Pi3D.cpp 本地引擎",
+  "description": "用本机的 Pi3D.cpp 和 TRELLIS.2 或 Pixal3D 将单张图片做成带材质的三维模型。需要 Linux 和 NVIDIA 显卡，不用启动 ComfyUI。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-pi3d",
+  "engines": { "@picreation/plugin-api": "^0.7.14" },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [{ "id": "pi3d", "name": "Pi3D.cpp 本地引擎" }],
+    "settings": {
+      "enginePath": {
+        "type": "file",
+        "title": "Pi3D.cpp 程序",
+        "description": "可直接安装推荐版本。未使用托管版本时，也可指定可信的 pi3d-server 或 pi3d 程序，选中后会检测显卡。"
+      },
+      "modelRoots": {
+        "type": "folders",
+        "title": "权重目录",
+        "description": "选择包含 diffusion_models、vae 等子目录的 models 文件夹。可添加多个目录，或复用模型库中已校验的权重，无需复制文件。"
+      },
+      "vram": {
+        "type": "choice",
+        "title": "引擎显存预算",
+        "description": "自动按可用显存安排。预算不含 CUDA 环境和库开销。较低的预算可能增加耗时，模型过大时仍会失败。",
+        "options": [
+          { "value": "auto", "title": "自动" },
+          { "value": "3072", "title": "3 GiB" },
+          { "value": "4096", "title": "4 GiB" },
+          { "value": "6144", "title": "6 GiB" },
+          { "value": "8192", "title": "8 GiB" }
+        ]
+      }
+    }
+  }
+}
