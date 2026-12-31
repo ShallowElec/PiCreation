@@ -213,7 +213,7 @@ it('V puts away the active tool on the picture page', () => {
 
 /**
  * What `key` does on the picture's page, with the focus on `target`, a button there `pressed` with the pointer or come to
- * by the keys, and a tool in hand that works at once, or not; or, `reviewing`, in 浏览结果 over it, with the target `within` it.
+ * by the keys, and a tool in hand that works at once, or not; or, `reviewing`, in 浏览结果 over it, with the target `within` one of its parts.
  */
 function keyed(
   key: string,
@@ -232,7 +232,7 @@ function keyed(
     tagName = tagName
     isContentEditable = false
     matches = (selector: string) => is !== '' && selector.includes(is)
-    closest = (selector: string) => (selector === within ? this : null)
+    closest = (selector: string) => (selector.includes(within) && within ? { matches: (s: string) => s === within } : null)
   }
   vi.stubGlobal('HTMLElement', Focused)
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
@@ -277,8 +277,9 @@ it.each([
 })
 
 it.each([
-  ['picks the result shown, not the button of the canvas behind that still has the focus', '', true],
+  ['picks the result shown, not the button of the canvas behind that still has the focus', '.canvas', true],
   ['presses a button of its own that has the focus', '.review', false],
+  ['presses a button of the header that has the focus', '', false],
 ])('Enter in 浏览结果 %s', (_, within, picks) => {
   expect(keyed('Enter', 'button', { reviewing: true, within })).toMatchObject({ picked: picks, kept: picks })
 })

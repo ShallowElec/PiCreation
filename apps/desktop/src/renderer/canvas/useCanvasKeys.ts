@@ -119,7 +119,8 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       // would do the last thing again, as turning the picture once more: there Enter is 完成, as that button says. A button
       // the keys went to is there to be pressed.
       // Behind 浏览结果, a button of the canvas pressed before it opened still has the focus, and is not what is meant.
-      const presses = isPressable(e.target) && !(k.reviewing && !(e.target as HTMLElement).closest('.review'))
+      const behind = () => k.reviewing && (e.target as HTMLElement).closest('.review, .canvas')?.matches('.canvas')
+      const presses = isPressable(e.target) && !behind()
       const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && presses && !ends) return
       if (e.code === 'Space') {
