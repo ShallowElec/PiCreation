@@ -16,12 +16,12 @@ import { Meter } from '../ui/meters'
 import { timecode } from './assemble'
 import { mayCancel } from './exports'
 import { MonitorCache } from './Monitor'
-import { useFilm } from './project'
+import { useFilm, useSeen } from './project'
 import './previewCache.css'
 
 type Range = CacheStatus['renders'][number]['range']
 type Change = Exclude<CacheAction, { type: 'status' }>
-type Target = { documentId: string; episodeId: string; cut: StoredCut; rev: number }
+type Target = { of: { documentId: string; episodeId: string; cut: StoredCut }; seen: number }
 interface Answer {
   target: Target
   after: string | undefined
@@ -45,7 +45,7 @@ export function PreviewCache({
 }) {
   const editor = useFilm(store)
   const documentId = useStore(store, (s) => s.documentId)
-  const rev = useStore(store, (s) => s.rev)
+  const seen = useSeen(editor.film, cut)
   const online = useStore(store, (s) => s.online)
   const allowed = useStore(store, (s) => holds(s, 'own') && holds(s, 'edit')) && !editor.closed.has(filmId('cut', episode.id, cut.id))
   const job = useStore(store, (s) => s.filmJob)
@@ -55,8 +55,8 @@ export function PreviewCache({
   const blocked = !online ? '未连接，正在使用原片' : editor.status !== 'saved' ? '改动保存后即可使用预览缓存' : undefined
   const target = useMemo(() => {
     const stored = activeCut(episode)
-    return allowed && !blocked && stored.id === cut.id ? { documentId, episodeId: episode.id, cut: stored, rev } : undefined
-  }, [allowed, blocked, documentId, episode, cut, rev])
+    return allowed && !blocked && stored.id === cut.id ? { of: { documentId, episodeId: episode.id, cut: stored }, seen } : undefined
+  }, [allowed, blocked, documentId, episode, cut, seen])
   const [answer, setAnswer] = useState<Answer>()
   const [pending, setPending] = useState<string>()
   const [stopping, setStopping] = useState(false)
@@ -86,7 +86,7 @@ export function PreviewCache({
     // A cache job started by the agent can finish without changing the document revision.
     if (!target || current || pending || cachingNow) return
     let live = true
-    void api.filmCache({ ...target, action: { type: 'status' } }, randomId()).then(
+    void api.filmCache({ ...target.of, rev: store.state.rev, action: { type: 'status' } }, randomId()).then(
       (status) => {
         if (live) setAnswer({ target, after, status })
       },
@@ -97,7 +97,7 @@ export function PreviewCache({
     return () => {
       live = false
     }
-  }, [target, current, after, pending, cachingNow])
+  }, [store, target, current, after, pending, cachingNow])
 
   const change = async (action: Change) => {
     if (!target || busy || !status) return
@@ -105,7 +105,7 @@ export function PreviewCache({
     setPending(id)
     setProblem(undefined)
     try {
-      const next = await api.filmCache({ ...target, action }, id)
+      const next = await api.filmCache({ ...target.of, rev: store.state.rev, action }, id)
       setAnswer({ target, after: id, status: next })
     } catch (cause) {
       // A cancelled batch may already have published some proxies or evicted old files.

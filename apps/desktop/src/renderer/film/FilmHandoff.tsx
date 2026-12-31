@@ -3,7 +3,7 @@ import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { sizeText } from '@picreation/kernel/shared/size'
 import type { HandoffOptions, HandoffReport } from '@picreation/kernel/shared/workprint'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api, randomId } from '../bridge'
@@ -18,6 +18,7 @@ import { Meter } from '../ui/meters'
 import { Choice, toggleChoice } from './DeliveryChoices'
 import { mayCancel } from './exports'
 import { MediaUsage } from './MediaUsage'
+import { useFilm, useSeen } from './project'
 
 const contents = [
   { value: 'otio', label: 'OTIO 时间线与原片' },
@@ -33,7 +34,10 @@ const tracks = [
 ] as const
 const allSources: HandoffOptions = { project: true }
 
-type Request = Parameters<typeof api.checkHandoff>[0]
+interface Request {
+  of: Omit<Parameters<typeof api.checkHandoff>[0], 'rev'>
+  seen: number
+}
 interface Check {
   request: Request
   report?: HandoffReport
@@ -64,8 +68,9 @@ export function FilmHandoff({
 }) {
   const documentId = useStore(store, (s) => s.documentId)
   const person = useStore(store, personOf)
-  const rev = useStore(store, (s) => s.rev)
   const cut = activeCut(episode)
+  const { film } = useFilm(store)
+  const seen = useSeen(film, cut)
   const [options, setOptions] = useState<HandoffOptions>({ otio: true })
   const included = contents.map(({ value }) => value).filter((key) => options[key])
   const selected = media || !!included.length || !!options.stems?.length
@@ -73,23 +78,24 @@ export function FilmHandoff({
   const [pending, setPending] = useState<string>()
   const [result, setResult] = useState<Result>()
   const job = useStore(store, (s) => s.filmJob)
-  const here = useRef(false)
-  useEffect(() => {
-    here.current = true
-    return () => {
-      here.current = false
-    }
-  }, [])
-  const request = useMemo(
-    () => ({ documentId, episodeId: episode.id, cut, rev, options: media ? allSources : options }),
-    [documentId, episode.id, cut, rev, options, media],
+  const request: Request = useMemo(
+    () => ({ of: { documentId, episodeId: episode.id, cut, options: media ? allSources : options }, seen }),
+    [documentId, episode.id, cut, seen, options, media],
   )
+  /** What the page asks for now, while it is here. */
+  const here = useRef<Request>(undefined)
+  useLayoutEffect(() => {
+    here.current = request
+    return () => {
+      here.current = undefined
+    }
+  }, [request])
   const disabled = !!blocked || !!pending
   const current = check?.request === request ? check : undefined
   useEffect(() => {
     if (disabled || !selected || current) return
     let live = true
-    void api.checkHandoff(request).then(
+    void api.checkHandoff({ ...request.of, rev: store.state.rev }).then(
       (report) => {
         if (live) setCheck({ request, report })
       },
@@ -100,7 +106,7 @@ export function FilmHandoff({
     return () => {
       live = false
     }
-  }, [request, selected, disabled, current])
+  }, [store, request, selected, disabled, current])
   const report = current?.report
   const checking = !disabled && selected && !current
   const retryCheck = () => setCheck(undefined)
@@ -149,7 +155,7 @@ export function FilmHandoff({
     try {
       const folder = shell ? await folderFor(undefined) : undefined
       if (folder === null || !here.current || !sameProject()) return
-      const made = await api.handoffFilm({ ...request, ...(folder && { folder }) }, id)
+      const made = await api.handoffFilm({ ...request.of, rev: store.state.rev, ...(folder && { folder }) }, id)
       if (!sameProject()) return
       const finished: Result = { request }
       if (made.path) {
@@ -166,7 +172,7 @@ export function FilmHandoff({
           finished.notice = `已请求下载「${made.name}」`
         }
       } else throw new Error('未收到交接包，请重新打包')
-      if (here.current && store.state.rev === rev) setResult(finished)
+      if (here.current === request) setResult(finished)
       else
         keep(
           toast(
@@ -179,7 +185,7 @@ export function FilmHandoff({
       if (!sameProject()) return
       const last = store.state.filmJob
       if (last?.id === id && last.state === 'cancelled') setResult({ request, notice: '已取消打包' })
-      else if (here.current && store.state.rev === rev) {
+      else if (here.current === request) {
         setResult({ request, problem: act.wordsOf(error, '打包失败，请重试') })
         retryCheck()
       } else act.failed(error)

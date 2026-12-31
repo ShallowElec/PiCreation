@@ -21,6 +21,7 @@ import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../f
 import { transcribe } from '../film/transcribe'
 import { watched } from '../film/watched'
 import { rememberFilmExport } from '../filmAcceptance'
+import { seenSince } from '../filmWatch'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessOwner, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
@@ -61,6 +62,39 @@ export function savedCut(
   const stored = episode?.cuts.find(({ id }) => id === cut.id)
   if (s.documentId !== documentId || !episode || !stored || !equal(stored, cut)) throw changed()
   return followCut(document, episode, stored, offering)
+}
+
+type Asked = Pick<Output, 'documentId' | 'episodeId' | 'cut'> & { rev: number }
+
+/**
+ * The cut a job was asked to work on, with all that it reads of the project, and whether the project still has that: the
+ * film, the cut as it plays, and once the job read the files on the canvas, those. A picture that finishes elsewhere
+ * meanwhile, or a card somebody moves, is nothing to it. Null when the cut is no more what whoever asked had seen.
+ */
+export function workOn(session: Session, asked: Asked, offered: () => Offering) {
+  const offering = offered()
+  const cut = savedCut(session, asked, offering)
+  if (!seenSince(session.bus, asked.rev, cut)) return null
+  const { document } = session.bus
+  const { film } = readFilm(document.nodes)
+  let read: ReturnType<typeof creationMedia> | undefined
+  const holds = () => {
+    if (!equal(savedCut(session, asked, offered()), cut)) return false
+    const { document: now } = session.bus
+    if (now === document) return true
+    const latest = readFilm(now.nodes).film
+    if (!equal(latest, film)) return false
+    if (!read?.length) return true
+    const files = new Set(creationMedia(now, latest, offering).map(({ ref }) => ref))
+    return read.every(({ ref }) => files.has(ref))
+  }
+  return {
+    cut,
+    film,
+    episode: film.episodes.find((e) => e.id === asked.episodeId)!,
+    media: () => (read ??= creationMedia(document, film, offering)),
+    holds,
+  }
 }
 
 /** The storyboard can change a saved cut's length. Validate the selected end against what it plays now. */
@@ -288,22 +322,13 @@ export function filmRoutes(parts: FilmParts, processes: ProcessSupervisor) {
   ) => {
     requireScope(ctx.principal, 'edit')
     const session = current()
-    if (session.bus.rev !== request.rev) throw changed()
     const account = accountOf(ctx.principal)
-    const offering = backends.info(account)
-    const cut = savedCut(session, request, offering)
-    const { document } = session.bus
-    const { film } = readFilm(document.nodes)
-    const episode = film.episodes.find((e) => e.id === request.episodeId)!
+    const target = workOn(session, request, () => backends.info(account))
+    if (!target) throw changed()
+    const { cut, film, episode, media } = target
     const about = { id: job, kind, cut: cut.name, by: namedAccount(ctx.principal) }
     const check = () => {
-      if (
-        current() !== session ||
-        session.bus.document !== document ||
-        session.bus.rev !== request.rev ||
-        !equal(savedCut(session, request, backends.info(account)), cut)
-      )
-        throw changed()
+      if (current() !== session || !target.holds()) throw changed()
     }
     const make = async ({ signal }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
       check()
@@ -321,7 +346,7 @@ export function filmRoutes(parts: FilmParts, processes: ProcessSupervisor) {
             resolve: resolveAsset(session),
             runtime: () => (tools ??= runtime(signal, false).then((found) => ({ ...found, process: heard(found.process) }))),
           },
-          () => creationMedia(document, film, offering),
+          media,
         ),
       )
       signal.throwIfAborted()

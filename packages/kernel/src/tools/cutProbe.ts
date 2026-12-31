@@ -74,7 +74,7 @@ function selection({ eventId, frames, range, compareEventIds, box }: Request, be
   played.captions = []
   played.sounds = []
   const scope = JSON.stringify(['probe', before.episode.id, before.cut.id, before.rev, ordered, box])
-  return { played, panels, box, scope, eventFrame: event?.frame, document: before.document, cut: before.cut }
+  return { played, panels, box, scope, eventFrame: event?.frame, cut: before.cut }
 }
 
 /** Include only whole pixels inside the approved box on the reduced programme. */
@@ -149,8 +149,7 @@ export function registerCutProbe(
         const { played, panels, scope, box, eventFrame } = probe
         const check = () => {
           signal.throwIfAborted()
-          const now = active(ctx, args)
-          if (now.document !== probe.document || !equal(now.cut, probe.cut)) throw changed()
+          if (!equal(active(ctx, args).cut, probe.cut)) throw changed()
         }
         async function render() {
           const renderer = await programmeFrames(parts, processes, ctx.session, signal, by, played)
@@ -159,7 +158,7 @@ export function registerCutProbe(
             const sharp = area && (await loadSharp())
             const images: Buffer[] = []
             for (const { panel, frame, cues } of panels) {
-              if (ctx.session.bus.rev !== args.rev || !present(by)) throw changed()
+              check()
               const clip = clipAt(played.clips, frame) ?? played.overlays?.findLast((item) => item.start <= frame && frame < endOf(item))
               ctx.progress(`剪辑 · 核对画面 ${panel}/${panels.length}`, {
                 episodeId: args.episodeId,

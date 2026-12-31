@@ -121,13 +121,13 @@ export const agentCalls = {
   }),
   agentContinuityAbort: call('edit', consent.id).returns(cancelReview('画面检查')),
   agentDirection: call({ scope: 'edit', spending: '发送' }, direction).returns<DirectionResult>({
-    title: '导演审片',
+    title: '小派看画面',
     at: 'film',
     risks: ['money', 'send'],
     undo: 'none',
     note: '按确认的范围、素材和请求次数向指定模型发送审片证据，可能计费',
   }),
-  agentDirectionAbort: call('edit', consent.id).returns(cancelReview('导演审片')),
+  agentDirectionAbort: call('edit', consent.id).returns(cancelReview('看画面')),
   agentFilmAssist: call({ scope: 'edit', spending: '发送' }, filmAssist).returns<Assistance>({
     title: '剪辑辅助',
     at: 'film',

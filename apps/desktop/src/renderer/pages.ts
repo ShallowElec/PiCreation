@@ -166,16 +166,18 @@ export function useAskToLeave(page: Kept): void {
 }
 
 /**
- * Asks before the person's next undo or redo where that is of a cut: in the one open in 剪辑 it changes what the job
- * works on, or takes the version away, and for another the page turns to it (`showChanged`). `go` is told whether they
- * were asked.
+ * Asks before the person's next undo or redo where that is of a cut: in the one open in 剪辑, or in what that plays and the
+ * film around it, it changes what the job works on, or takes the version away, and for another the page turns to it
+ * (`showChanged`). `go` is told whether they were asked.
  */
 export async function leaveToUndo(store: Store, way: 'undo' | 'redo', go: (agreed: boolean) => Promise<void>): Promise<void> {
   if (!keepsPage()) return go(false)
   const { history, doc, opened, workspace, home, place } = store.state
-  const cuts = way === 'undo' ? history.undoCuts : history.redoCuts
-  if (!cuts?.length || workspace !== 'edit' || home || place.place !== 'canvas') return go(false)
+  const [cuts = [], over = []] = way === 'undo' ? [history.undoCuts, history.undoOver] : [history.redoCuts, history.redoOver]
   const { id, activeCut } = openAt(doc, opened)
+  const cut = filmId('cut', id, activeCut)
+  const isHere = cuts.includes(cut) || (!cuts.length && over.includes(cut))
+  if ((!isHere && !cuts.length) || workspace !== 'edit' || home || place.place !== 'canvas') return go(false)
   const rev = way === 'undo' ? history.undoRev : history.redoRev
   const word = way === 'undo' ? '撤销' : '重做'
   const step = () => {
@@ -184,7 +186,7 @@ export async function leaveToUndo(store: Store, way: 'undo' | 'redo', go: (agree
     if ((way === 'undo' ? now.undoRev : now.redoRev) !== rev) toast(`项目已改动，请再次${word}`)
     else void go(true).catch(failed)
   }
-  leave(store, step, cuts.includes(filmId('cut', id, activeCut)) ? word : '切换版本')
+  leave(store, step, isHere ? word : '切换版本')
 }
 
 function open(store: Store, target: Target, action?: Start | 'agent'): boolean {

@@ -2,6 +2,7 @@ import { chooseCut } from '@picreation/kernel/shared/cutChanges'
 import type { CutDesk, CutGroup, CutMark, CutPreview, CutVisit } from '@picreation/kernel/shared/cutDesk'
 import { lockText } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { equal } from '@picreation/core'
 import { endOf, type Cut, type Track } from '@picreation/kernel/shared/timeline'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
@@ -161,6 +162,10 @@ export const AgentChanges = memo(function AgentChanges({
   const turn = useStore(store, pageTurn)
   const running = turn?.turn === desk.turn
   const rev = useStore(store, (s) => s.rev)
+  // The step is of the cut as it was when the page had caught up with it. Its preview outlives pictures that finish elsewhere.
+  const [shown, show] = useState({ rev, cut })
+  if (shown.rev < visit.rev && shown.rev < rev) show({ rev, cut })
+  const changed = pending && !equal(shown.cut, cut)
   const sending = useStore(store, (s) => !!s.agentSending)
   const [sent, setSent] = useState<number>()
   const saving = sending || sent === desk.version || !!turn?.stopping
@@ -199,7 +204,7 @@ export const AgentChanges = memo(function AgentChanges({
     ? '原剪辑已删除，请跳过这一步。'
     : readOnly
       ? '剪辑只读，不能修改。'
-      : pending && rev !== visit.rev
+      : changed
         ? '项目已更新，请跳过这一步，让小派重新检查。'
         : undefined
   const canRestore = !!visit.applied.length && !atomic
@@ -234,7 +239,7 @@ export const AgentChanges = memo(function AgentChanges({
         state.agentVisit?.turn !== desk.turn ||
         state.agentVisit.visit !== visit.id ||
         (running && pageTurn(state)?.turn !== desk.turn) ||
-        (ids.length && (!editor.isCurrent(editor.film) || (pending && state.rev !== visit.rev)))
+        (ids.length && (!editor.isCurrent(editor.film) || changed))
       )
         throw new Error('剪辑已更新，请核对后重试')
       const instruction = running && draft.instruction.trim()

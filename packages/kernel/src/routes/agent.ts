@@ -55,7 +55,7 @@ export function agentRoutes(
     agentContinuity: (request, ctx) => agent.continuity(request, ctx),
     agentContinuityAbort: (id, ctx) => agent.abortOnce('画面检查', id, ctx),
     agentDirection: (request, ctx) => agent.direction(request, ctx),
-    agentDirectionAbort: (id, ctx) => agent.abortOnce('导演审片', id, ctx),
+    agentDirectionAbort: (id, ctx) => agent.abortOnce('看画面', id, ctx),
     agentFilmAssist: (request, ctx) => agent.filmAssist(request, ctx),
     agentFilmAssistAbort: (id, ctx) => agent.abortOnce('剪辑辅助', id, ctx),
     agentNew: (ctx) => agent.reset(ctx),

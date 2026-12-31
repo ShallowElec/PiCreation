@@ -228,7 +228,8 @@ it.skipIf(!bin)(
     const plan = await audio({ apply: true })
     expect(plan.generate).toHaveLength(2)
     expect(plan.steps).toHaveLength(2)
-    await expect(audio({ rev: preview.rev, apply: true })).rejects.toThrow('changed')
+    // Asked for once more at the revision it had read, it finds its own cards and makes no second set.
+    expect(await audio({ rev: preview.rev, apply: true })).toMatchObject({ generate: plan.generate, steps: plan.steps })
     expect(await audio({ apply: true })).toEqual(plan)
     const prepared = await kernel.session()
     expect(prepared.runs).toEqual([])

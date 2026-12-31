@@ -83,9 +83,12 @@ export function productionAccess(state: State, readOnly: boolean) {
   return ''
 }
 
-/** The playhead, the selection and the range may move: a job keeps those it was started with. An edit of any episode invalidates it. */
+/**
+ * The playhead, the selection and the range may move: a job keeps those it was started with, and a
+ * picture that finishes elsewhere leaves it be. An edit of any episode invalidates it.
+ */
 export function productionBlock(target: Target, now: FinishView) {
-  const { view, documentId, principal, rev, connection, backend } = target
+  const { view, documentId, principal, connection, backend } = target
   const { store } = now
   const { state } = store
   const denied = productionAccess(state, now.readOnly)
@@ -96,7 +99,6 @@ export function productionBlock(target: Target, now: FinishView) {
     state.workspace !== 'edit' ||
     state.documentId !== documentId ||
     state.principal.id !== principal ||
-    state.rev !== rev ||
     !equal(now.editor.film, view.editor.film) ||
     !equal(now.episode, view.episode) ||
     !equal(now.cut, view.cut)
@@ -151,14 +153,14 @@ export async function productionJob(
     controller: { signal },
   } = job
   const { target } = request
-  const { view, documentId, rev } = target
+  const { view, documentId } = target
   const { store, editor, episode, cut } = view
   let answered = false
-  const check = (scope = target) => {
+  const check = () => {
     signal.throwIfAborted()
     const now = current()
     if (!now) throw new Error(stale)
-    const block = productionBlock(scope, now)
+    const block = productionBlock(target, now)
     if (block) throw new Error(answered && block === stale ? lostResult : block)
     if (!editor.isCurrent(editor.film) || !equal(followCut(store.state.doc, episode, activeCut(episode), store.state.backend), cut))
       throw new Error(answered ? lostResult : stale)
@@ -167,7 +169,7 @@ export async function productionJob(
   if (request.type === 'ask') {
     const problem = stepBlock(request, check())
     if (problem) throw new Error(problem)
-    await finishJob({ action: { type: 'generate', text: request.text, model: request.model } }, view, check, rev)
+    await finishJob({ action: { type: 'generate', text: request.text, model: request.model } }, view, check)
     return { type: 'done', message: '已发送给小派，请在对话中确认生成方案和预算。' }
   }
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
@@ -204,7 +206,7 @@ export async function productionJob(
   else {
     const { operation } = request
     if (productionNeedsRun(operation) && !holds(store.state, 'run')) throw new Error('当前账号没有生成权限')
-    const input = { documentId, rev, episodeId: episode.id, cut: activeCut(episode), operation }
+    const input = { documentId, rev: store.state.rev, episodeId: episode.id, cut: activeCut(episode), operation }
     if (request.type === 'produce' && operation.type === 'repairLoop') {
       const plan = await api.productionPlan(input)
       check()
@@ -230,17 +232,13 @@ export async function productionJob(
       signal.removeEventListener('abort', cancel)
     }
   }
-  // Only a confirmed generation can have advanced the canvas. The whole film, including its stored and followed cuts, must still match.
-  let scope = target
-  if (result.basedOn !== undefined) {
-    if (request.type !== 'repair' || !request.operation.generate || result.basedOn <= rev) throw new Error(stale)
-    scope = { ...target, rev: result.basedOn }
-  }
   answered = true
-  check(scope)
+  // What a repair generated is a card by now, which its answer may be ahead of.
+  if (result.basedOn !== undefined) await store.received(documentId, result.basedOn)
+  check()
   if (request.type === 'produce' && request.folder && result.delivery?.path) remember(store, request.folder)
-  const next = previewFilm(scope, result)
-  const preview: Preview = { type: 'preview', target: scope, result, next }
+  const next = previewFilm(target, result)
+  const preview: Preview = { type: 'preview', target, result, next }
   if (request.type === 'produce' || request.type === 'repair') preview.of = request.operation
   else if (request.type === 'task' && request.range) preview.of = { range: request.range }
   if (next) {

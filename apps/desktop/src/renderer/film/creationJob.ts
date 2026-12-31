@@ -61,15 +61,15 @@ const stale = '剪辑或项目已变更，请返回后重新确认'
 
 /** Seeking or selecting must not invalidate a request, which names what it is for. Changing the source or recipient must. */
 export function creationBlock(request: CreationJob['request'], now: CreateView) {
-  const { view, documentId, principal, rev, connection, backend } = request.target
+  const { view, documentId, principal, connection, backend } = request.target
   const { state } = now.store
   if (!state.online) return '未连接，请恢复连接后重试'
   if (now.readOnly || !holds(state, 'edit')) return '当前版本只读'
   if (
     state.documentId !== documentId ||
     state.principal.id !== principal ||
-    state.rev !== rev ||
     now.store.cuts !== connection ||
+    !equal(now.editor.film, view.editor.film) ||
     !equal(now.episode, view.episode) ||
     !equal(now.cut, view.cut)
   )
@@ -84,7 +84,7 @@ type Notice = { type: 'done'; message: string; version?: string }
 
 export async function creationJob(job: CreationJob, current: () => CreateView | undefined): Promise<Proposal | Notice> {
   const { request } = job
-  const { view, documentId, rev } = request.target
+  const { view, documentId } = request.target
   const { editor, store, cut, episode } = view
   let answered = false
   const check = () => {
@@ -99,7 +99,7 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
   if (request.type === 'ask') {
     const { text, model } = request
     // The regular conversation owns the turn, approval and cancellation. Never send or replace its draft.
-    await finishJob({ action: { type: 'generate', text, model } }, view, check, rev)
+    await finishJob({ action: { type: 'generate', text, model } }, view, check)
     return { type: 'done', message: '已交给小派制定配音计划，请在对话中确认方案和预算。' }
   }
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
@@ -117,7 +117,7 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
     if (result.cut.id !== cut.id) return { type: 'done', message: `已新建「${result.cut.name}」，原版未改动。`, version: result.cut.id }
     return { type: 'done', message: '已应用到当前剪辑，可撤销。' }
   }
-  const target = { documentId, episodeId: episode.id, cut: activeCut(episode), rev }
+  const target = { documentId, episodeId: episode.id, cut: activeCut(episode), rev: store.state.rev }
   const id = randomId()
   if (request.type === 'assist') {
     const blocked = modelBlock(store.state)

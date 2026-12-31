@@ -36,7 +36,7 @@ import { clipAt, endOf, filmLength, playedCut, type PlayedCut } from './shared/t
 type Send = (message: FilmAssistInput['message'], check: () => void) => Promise<string>
 export type DirectionInput = (send: Send) => Promise<DirectionResult>
 type Panel = Pick<DirectionFact, 'ref' | 'item' | 'second' | 'frame'>
-const invalid = () => new KernelError('refused', '小派没有返回有效的导演审片结果，请缩小范围后重试')
+const invalid = () => new KernelError('refused', '小派看画面后没有返回有效结果，请缩小范围后重试')
 const ordinal = z.int().positive()
 const issue = z.strictObject({
   panel: ordinal,

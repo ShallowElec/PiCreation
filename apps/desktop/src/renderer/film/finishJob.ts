@@ -136,7 +136,6 @@ export async function finishJob(
   job: FinishJob,
   view: FinishView,
   current: () => FinishView | undefined,
-  confirmedRev?: number,
 ): Promise<{ notices: string[]; next?: Episode }> {
   const { action } = job
   const { editor, store, episode, cut } = view
@@ -144,7 +143,7 @@ export async function finishJob(
   const remote = action.type === 'vision' || action.type === 'generate'
   let answered = false
   // The selection, the range and the playhead may move meanwhile: `action` holds those it was started with.
-  const check = (rev?: number) => {
+  const check = () => {
     const now = current()
     const state = store.state
     if (
@@ -155,8 +154,8 @@ export async function finishJob(
       state.principal.id !== principal.id ||
       state.documentId !== documentId ||
       (!remote && action.type !== 'review' && !holds(state, 'own')) ||
-      (rev !== undefined && state.rev !== rev) ||
       !editor.isCurrent(editor.film) ||
+      !equal(now.editor.film, editor.film) ||
       !equal(now.episode, episode) ||
       !equal(now.cut, cut) ||
       !equal(followCut(state.doc, episode, activeCut(episode), state.backend), cut) ||
@@ -165,12 +164,11 @@ export async function finishJob(
       throw new Error(answered ? lostResult : staleFinish)
   }
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
-  check(confirmedRev)
+  check()
   if (action.type === 'generate') {
-    await sendPlan(store, action.text, 'generate', () => check(confirmedRev))
+    await sendPlan(store, action.text, 'generate', check)
     return { notices: ['已交给小派制定生成计划；生成项仍待修复。'] }
   }
-  const rev = store.state.rev
   let next: Episode
   let notices: string[]
   if (action.type === 'review') {
@@ -185,7 +183,7 @@ export async function finishJob(
           : '已恢复到待修复。',
     ]
   } else {
-    const target = { documentId, rev, episodeId: episode.id, cut: activeCut(episode) }
+    const target = { documentId, rev: store.state.rev, episodeId: episode.id, cut: activeCut(episode) }
     const id = randomId()
     job.stop = async () => {
       await (action.type === 'vision' ? api.agentContinuityAbort(id) : api.cancelFilm(id))
@@ -196,14 +194,14 @@ export async function finishJob(
           ? await api.agentContinuity({ ...target, id, provider: action.model.provider, model: action.model.model, range: action.range })
           : await api.finishFilm({ ...target, operation: action }, id)
       answered = true
-      check(rev)
+      check()
       next = addFindings(episode, cut, result.findings, randomId, Date.now())
       const count = next.reviews.length - episode.reviews.length
       notices = [...result.notices, count ? `新增 ${count} 个问题` : '没有新增问题']
     } else {
       const result = await api.finishFilm({ ...target, operation: action }, id)
       answered = true
-      check(rev)
+      check()
       next = applied(episode, cut, action, result)
       const changed = next.reviews.filter((item, i) => item !== episode.reviews[i]).length
       notices = [...result.notices, next === episode ? '未更改剪辑' : changed ? `${changed} 项已修改，待复核` : '已更新剪辑，可撤销']

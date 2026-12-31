@@ -11,7 +11,7 @@ import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import type { ViewCommand } from '@picreation/kernel/shared/view'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { download, undo } from '../actions'
+import { download, redo, undo } from '../actions'
 import { targetOf } from '../activity/Lines'
 import { showCutStep, useAgentFollow } from '../agent/follow'
 import { usePageHints } from '../agent/pageHints'
@@ -22,7 +22,7 @@ import { goTo } from '../pages'
 import { drafterOf } from '../store'
 import { toast } from '../toast'
 import { makePicture } from './assemble'
-import { saveFilm } from './fakeFilm'
+import { changeFilm, finishPicture, saveFilm } from './fakeFilm'
 import { FilmWorkspace } from './FilmWorkspace'
 
 const resetWindow = vi.hoisted(() => {
@@ -93,8 +93,8 @@ async function open(findings: Finding[] = [], cut = original, others: Cut[] = []
   const { film } = readFilm({})
   const { put } = filmEdit(film, { ...film, episodes: [addFindings(episode, cut, findings, () => 'review', 1)] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
-  const { store, saves } = openProject(
-    [saveFilm],
+  const project = openProject(
+    [saveFilm, finishPicture],
     { nodes, edges: {} },
     {
       project: { name: '航线', dir: '/projects/sea' },
@@ -103,6 +103,7 @@ async function open(findings: Finding[] = [], cut = original, others: Cut[] = []
       preferences: defaultPreferences('1'),
     },
   )
+  const { store } = project
   store.set({ workspace: 'edit', history: {}, agent: { providers: [provider], running: [], receipts: [] }, agentDraft: '私人草稿' })
   vi.spyOn(api, 'filmCache').mockResolvedValue({ bytes: 0, limit: 1024 ** 3, proxies: [], renders: [] })
   const produce = vi.spyOn(api, 'produceFilm').mockResolvedValue(changed)
@@ -114,7 +115,7 @@ async function open(findings: Finding[] = [], cut = original, others: Cut[] = []
   await page.click('AI 工具')
   const current = () => readFilm(store.state.doc.nodes).film.episodes[0]!
   const playhead = () => page.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']
-  return { store, saves, plan, produce, cancel, page, current, playhead }
+  return { ...project, plan, produce, cancel, page, current, playhead }
 }
 
 it('keeps the studio open on selection, auditions independently and writes the exact preview once after navigating evidence', async () => {
@@ -131,6 +132,37 @@ it('keeps the studio open on selection, auditions independently and writes the e
   expect(current().cuts).toEqual([storedCut(changed.cut!)])
   expect(produce).toHaveBeenCalledOnce()
   expect(saves).toHaveBeenCalledOnce()
+})
+
+const elsewhere = `${'e'.repeat(64)}.png`
+/** The cut with its second clip playing whatever its shot shows. */
+const following: Cut = {
+  ...original,
+  clips: original.clips.map(({ source, ...clip }, i) => (i ? { ...clip, follows: true } : { ...clip, source: source! })),
+}
+
+it('keeps what a tool made while a picture that the cut does not play finished, and saves it over the newer project', async () => {
+  const { page, others, produce, current } = await open()
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  await page.click('预览导演剪辑')
+  others('picture.finish', { asset: elsewhere })
+  await page.settle(() => pending.resolve(changed))
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png` })
+  await page.click('应用到当前剪辑')
+  expect(current().cuts).toEqual([storedCut(changed.cut!)])
+})
+
+it('refuses what a tool made of a cut that plays the picture finished meanwhile, and says why', async () => {
+  const { page, others, produce, saves } = await open([], following)
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  await page.click('预览导演剪辑')
+  others('picture.finish', { asset: elsewhere, shotId: 'shot-1' })
+  await page.settle(() => pending.resolve(changed))
+  expect(page.text()).toContain('剪辑或项目已改动，结果未应用')
+  expect(page.said()).not.toContain('应用到当前剪辑')
+  expect(saves).not.toHaveBeenCalled()
 })
 
 const proposal: Cut = {
@@ -408,6 +440,27 @@ it('asks before an undo in the version a tool is at work on, and takes back no l
   expect(takeBack).toHaveBeenCalledOnce()
 })
 
+it.each(['undo', 'redo'] as const)(
+  'asks before an %s that changes what the open cut plays, and not where only another plays it',
+  async (way) => {
+    const { page, store, produce } = await open([], original, [other])
+    const back = vi.spyOn(api, way).mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+    const takeBack = way === 'undo' ? undo : redo
+    const over = (cut: string) => store.set({ history: { [way]: '改图', [`${way}Rev`]: 1, [`${way}Over`]: [cut] } })
+    produce.mockReturnValue(new Promise(() => undefined))
+    await page.click('预览导演剪辑')
+    over('cut/ep/live')
+    await takeBack(store)
+    await page.settle()
+    expect(page.text()).toContain(`「导演」处理中，${way === 'undo' ? '撤销' : '重做'}会停止。`)
+    await page.click('取消')
+    expect(back).not.toHaveBeenCalled()
+    over('cut/ep/other')
+    await takeBack(store)
+    expect(back).toHaveBeenCalledOnce()
+  },
+)
+
 it('stays for a tool’s work on an undo that shows on another page, and tells of the undo', async () => {
   const at = await open()
   const { page, store, produce } = at
@@ -637,19 +690,19 @@ it('persists findings only after acceptance and binds repair execution to the ex
   expect(saves).toHaveBeenCalledOnce()
 })
 
-it('invalidates the scoped repair confirmation on a new revision before generation', async () => {
-  const { page, store, produce } = await open([issue])
+it('invalidates the scoped repair confirmation on a change of the film before generation', async () => {
+  const at = await open([issue])
+  const { page, produce } = at
   for (const button of ['修整', '审片', '全选待修复', '查看修复计划']) await page.click(button)
-  await page.settle(() => store.set({ rev: 1 }))
+  changeFilm(at)
   await page.click('确认并执行修复')
   expect(page.text()).toContain('项目已变更')
   expect(produce).not.toHaveBeenCalled()
 })
 
-it('accepts only the acknowledged canvas revision for a consented generation and never rebases a subsequent edit', async () => {
-  const { page, store, produce, saves } = await open([
-    { code: 'wardrobe', item: 'clip-1', reference: 'clip-0', frame: 24, text: '外套变化' },
-  ])
+it('takes what a consented generation made once the page has its card, and never over a later change of the film', async () => {
+  const at = await open([{ code: 'wardrobe', item: 'clip-1', reference: 'clip-0', frame: 24, text: '外套变化' }])
+  const { page, others, produce, saves } = at
   const pending = Promise.withResolvers<ProductionResult>()
   produce.mockReturnValueOnce(pending.promise)
   await page.click('修整')
@@ -660,10 +713,12 @@ it('accepts only the acknowledged canvas revision for a consented generation and
   await page.click('查看修复计划')
   expect(page.text()).toContain('总费用上限 0')
   await page.click('确认并执行修复')
-  await page.settle(() => store.set({ rev: 1 }))
   await page.settle(() => pending.resolve({ ...changed, basedOn: 1 }))
+  expect(page.text()).not.toContain('调整了字幕高度')
+  others('picture.finish', { asset: elsewhere })
+  await page.settle()
   expect(page.text()).toContain('调整了字幕高度')
-  await page.settle(() => store.set({ rev: 2 }))
+  changeFilm(at)
   await page.click('应用到当前剪辑')
   expect(page.text()).toContain('项目已变更')
   expect(saves).not.toHaveBeenCalled()

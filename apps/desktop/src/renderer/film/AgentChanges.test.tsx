@@ -203,6 +203,27 @@ it('previews a director edit as a whole even when its single group combines seve
   expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'accept', groups: [coupled.id] }))
 })
 
+it('takes a proposal that waited while a picture the cut does not play finished', async () => {
+  const { page, store, decide } = await editing(visit)
+  await page.settle(() => store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
+  await page.settle(() => store.set({ rev: 1 }))
+  expect(page.text()).not.toContain('项目已更新')
+  await page.click('接受所选并继续')
+  expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'accept', rev: 1 }))
+})
+
+it('takes no proposal of a cut that has changed since', async () => {
+  const { page, store, decide } = await editing(visit)
+  await page.settle(() => store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
+  const id = 'cut/episode/cut'
+  const { doc } = store.state
+  const changed = { ...doc.nodes[id]!, params: { ...doc.nodes[id]!.params, muted: ['dialogue'] } }
+  await page.settle(() => store.set({ rev: 1, doc: { ...doc, nodes: { ...doc.nodes, [id]: changed } } }))
+  expect(page.text()).toContain('项目已更新')
+  await page.click('接受所选并继续')
+  expect(decide).not.toHaveBeenCalled()
+})
+
 it('declines a deleted, stale proposal with instructions without seeking or writing the cut on screen', async () => {
   const { page, store, decide, saves } = await editing({ ...visit, cutId: 'gone' })
   await page.settle(() => store.set({ rev: 7, agentVisit: { turn: turn.turn, visit: visit.id } }))

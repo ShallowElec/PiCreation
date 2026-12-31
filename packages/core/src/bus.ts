@@ -397,10 +397,21 @@ export class CommandBus {
     return next && lastOf(next.entry)
   }
 
-  /** The nodes that the step `undoLabelOf(target)` or `redoLabelOf(target)` names wrote, for a page that shows only some of them. */
+  /**
+   * The nodes that the step `undoLabelOf(target)` or `redoLabelOf(target)` names wrote, or drew or took a line to, for a page
+   * that shows only some of them.
+   */
   nodesOf(way: 'undo' | 'redo', target: UndoTarget | undefined): string[] {
     const changes = this.#step(way, target)?.changes ?? []
-    return [...new Set(changes.flatMap(({ table, id }) => (table === 'nodes' ? [id] : [])))]
+    const written = ({ table, id, before, after }: Change) =>
+      table === 'nodes' ? [id] : [before, after].flatMap((line) => (line && 'to' in line ? [line.to.node] : []))
+    return [...new Set(changes.flatMap(written))]
+  }
+
+  /** The document as that step would leave it, taken back or done again now. */
+  documentAfter(way: 'undo' | 'redo', target: UndoTarget | undefined): ProjectDocument {
+    const next = this.#step(way, target)
+    return next ? this.#taking(directionOf(way, next), next).forced.doc : this.#doc
   }
 
   /**

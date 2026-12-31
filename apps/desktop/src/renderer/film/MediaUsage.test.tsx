@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
-import { saveFilm } from './fakeFilm'
+import { finishPicture, saveFilm } from './fakeFilm'
 import { MediaUsage } from './MediaUsage'
 import { useFilm } from './project'
 
@@ -65,7 +65,7 @@ function open(locked = false) {
   }
   const image = { id: 'card', type: IMAGE, position: { x: 0, y: 0 }, params }
   const { store, others, saves, nodes } = openProject(
-    [saveFilm],
+    [saveFilm, finishPicture],
     { nodes: { card: image }, edges: {} },
     {
       project: { dir: '/projects/film', name: '港口' },
@@ -105,7 +105,7 @@ function open(locked = false) {
   const choose = () =>
     page.fire('change', '选择本机文件', {}, { type: 'file', files: [new File(['picture'], '起雾.jpg', { type: 'image/jpeg' })] })
   const ref = creationMedia(store.state.doc, film(), store.state.backend).find(({ source }) => source.asset === replacement.asset)!.ref
-  return { page, Page, onSelect, onRefresh, choose, saves, film, ref, replace, episode }
+  return { page, Page, others, onSelect, onRefresh, choose, saves, film, ref, replace, episode }
 }
 
 it('traces a shot across versions using each frame rate and jumps only to the item in the active version', async () => {
@@ -163,6 +163,18 @@ it('imports a new file and relinks the cut together, but restoring identical byt
   expect(film().materials.map(({ source }) => source.name)).toEqual(['起雾'])
   expect(film().episodes[0]?.cuts[1]?.clips[1]?.source?.asset).toBe(local)
   expect(saves).toHaveBeenCalledOnce()
+})
+
+it('relinks with an upload during which a picture finished on the canvas', async () => {
+  const { page, choose, film, others } = open()
+  const task = Promise.withResolvers<string>()
+  const upload = vi.spyOn(api, 'importImage').mockReturnValue(task.promise)
+  await choose()
+  await page.click('导入并重连')
+  others('picture.finish', { asset: `${'e'.repeat(64)}.png` })
+  expect(upload.mock.calls[0]?.[1]?.aborted).toBe(false)
+  await page.settle(() => task.resolve(local))
+  expect(film().episodes[0]?.cuts[1]?.clips[1]?.source?.asset).toBe(local)
 })
 
 it('discards an upload when another editor changes the live cut before it returns', async () => {

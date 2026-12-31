@@ -205,7 +205,7 @@ it('compares actual candidate images without switching takes and reuses the full
   expect((await ask('extract_cut_frames', request, agent(['view']))).error).toBe(true)
   expect((await ask('extract_cut_frames', { ...request, documentId: 'other' })).error).toBe(true)
   const first = await inputs(frames)
-  expect((await ask('extract_cut_frames', request)).error).toBe(true)
+  expect(await colors((await call('extract_cut_frames', request)).images)).toEqual(['red', 'blue'])
   expect(await inputs(frames)).toEqual(first)
   const { document } = await kernel.session()
   const prepared = Object.values(document.nodes).filter((n) => n.type === IMAGE && n.id !== original)
@@ -239,11 +239,15 @@ it.skipIf(!bin)('runs the approved recipe only once and keeps a semantic repair 
   const plan = await kernel.productionPlan(request)
   expect(plan.steps.join(' ')).toContain('海面')
   const run = () => kernel.produceFilm({ ...request, approval: plan.approval }, 'candidate')
-  const outcome = await run()
+  const going = run()
+  // A card added while it generates is no reason to give up what was paid for.
+  const added = { type: 'text', position: { x: 0, y: 0 }, params: { name: '便条', text: '补光' } }
+  expect((await kernel.execute({ command: 'node.create', args: added })).ok).toBe(true)
+  const outcome = await going
   expect(outcome.comparisons?.[0]?.after.kind, JSON.stringify(outcome.points)).toBe('image')
   expect(outcome.resolved ?? []).toEqual([])
   expect(outcome.basedOn).toBe((await kernel.session()).rev)
-  await expect(run()).rejects.toMatchObject({ code: 'conflict' })
+  await expect(run()).rejects.toMatchObject({ code: 'refused' })
   const { nodes } = (await kernel.session()).document
   const candidates = Object.values(nodes).flatMap((node) => (readImage(node)?.from === original ? [readImage(node)!] : []))
   expect(candidates).toHaveLength(1)

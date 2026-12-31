@@ -29,7 +29,7 @@ import { repairLoopSchema } from '../shared/repairLoop'
 import { KernelError } from '../shared/rpc'
 import { linesOf } from '../shared/shotLength'
 import { filmLength, playedCut } from '../shared/timeline'
-import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, reportPage, saveFilm } from './cut'
+import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, isCutTarget, reportPage, saveFilm } from './cut'
 import { cutApproval, cutOwner, withStop } from './cutDelivery'
 import type { ToolContext, ToolRegistry } from './registry'
 
@@ -252,7 +252,7 @@ export function registerCutProduction(
     if (!equal(active(ctx, target).cut, before.cut)) throw expired()
     const id = randomUUID()
     const result = await withStop(ctx, by, id, production.run({ ...request, ...(approval && { approval }) }, id, by, ctx))
-    const now = active(ctx, { ...target, rev: result.basedOn ?? target.rev })
+    const now = active(ctx, target)
     if (!equal(before.cut, now.cut)) throw expired()
     return finish(ctx, now, operation, result, apply, reason)
   }
@@ -379,7 +379,7 @@ export function registerCutProduction(
     async run(args, ctx) {
       const before = active(ctx, args)
       const previous = reports.get(ctx.handles)
-      if (!previous || !equal(previous.target, identity(before))) throw expired()
+      if (!previous || !isCutTarget(before, previous.target)) throw expired()
       return page(ctx, previous, args.offset)
     },
   })
@@ -407,11 +407,11 @@ export function registerCutProduction(
     }),
     async run(args, ctx) {
       const before = active(ctx, args)
-      if ('evidence' in args.operation) throw new KernelError('invalid', '请用已授权的导演审片结果，不要手写审片证据')
+      if ('evidence' in args.operation) throw new KernelError('invalid', '请用「小派看画面」已授权的结果，不要手写审片证据')
       let operation = args.operation
       if (args.useEvidence) {
         const facts = observations.get(ctx.handles)
-        if (!facts || !equal(facts.target, identity(before)) || !equal(facts.cut, before.cut)) throw expired()
+        if (!facts || !isCutTarget(before, facts.target) || !equal(facts.cut, before.cut)) throw expired()
         operation = { ...operation, evidence: facts.evidence }
       }
       const parsed = productionSchema.safeParse(operation)
@@ -433,7 +433,7 @@ export function registerCutProduction(
     async run(args, ctx) {
       const before = active(ctx, args)
       const value = previews.get(ctx.handles)
-      if (!value || value.id !== args.preview || !equal(identity(before), value.target) || !equal(before.cut, value.cut)) throw expired()
+      if (!value || value.id !== args.preview || !isCutTarget(before, value.target) || !equal(before.cut, value.cut)) throw expired()
       if (productionNeedsRun(value.operation)) requireScope(cutOwner(ctx).principal, 'run')
       return finish(ctx, before, value.operation, value.result, true, value.reason)
     },
@@ -455,7 +455,7 @@ export function registerCutProduction(
   registry.register({
     name: 'review_direction',
     does: [],
-    title: '导演审片',
+    title: '小派看画面',
     source: 'builtin',
     audience: ['builtin'],
     effect: 'run',
@@ -507,11 +507,11 @@ export function registerCutProduction(
       const script = args.script ? directionScript(cut, episode, range).flatMap((row) => row.words) : []
       details.push({ type: 'text', text: script.length ? `随附文字：\n${script.join('\n')}` : '不附带剧本、对白或字幕文字。' })
       if (args.apply) details.push({ type: 'text', text: '审片结果将写入本版的审片问题。' })
-      await confirm(parts, ctx, '允许本次导演审片发送这些内容？', details, '确认发送', 'paid')
+      await confirm(parts, ctx, '允许小派看画面时发送这些内容？', details, '确认发送', 'paid')
       if (!equal(active(ctx, args).cut, cut)) throw expired()
-      show(ctx, before, '导演审片', { frame: range.start, label: '导演审片' })
+      show(ctx, before, '小派看画面', { frame: range.start, label: '小派看画面' })
       const id = randomBytes(16).toString('hex')
-      const stop = () => agent.abortOnce('导演审片', id, by)
+      const stop = () => agent.abortOnce('看画面', id, by)
       ctx.signal.throwIfAborted()
       ctx.signal.addEventListener('abort', stop, { once: true })
       try {

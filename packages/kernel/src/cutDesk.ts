@@ -44,9 +44,9 @@ interface Pending {
 const VISITS = 32
 const stale = () => new KernelError('conflict', '这一步或项目已变更，请刷新后再试；过期的提议可以跳过')
 
-function check(draft: CutDraft, rev: number) {
-  if (draft.rev !== rev || draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !equal(draft.current(), draft.before))
-    throw stale()
+/** What else the change was worked out from is for `commit` to check. A picture that finishes elsewhere takes no proposal away. */
+function check(draft: CutDraft) {
+  if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !equal(draft.current(), draft.before)) throw stale()
 }
 
 /** The user keeps these items for this turn, even after their previews age out. A retried insertion gets a fresh id. */
@@ -105,10 +105,10 @@ export class CutEdits {
     return { visit: entry.visit, preview: entry.preview }
   }
 
-  edit(draft: CutDraft, rev: number, review: boolean): number | Pending['answer']['promise'] {
+  edit(draft: CutDraft, review: boolean): number | Pending['answer']['promise'] {
     if (this.#pending || !this.#kept) throw stale()
     if ('batch' in draft && !review) return draft.commit(draft.after)
-    check(draft, rev)
+    check(draft)
     const { before, after, episodeId, cutId, atomic } = draft
     const title = privateText.test(draft.title) ? '调整剪辑' : draft.title
     const reason = draft.reason && !privateText.test(draft.reason) ? draft.reason : title
@@ -120,7 +120,7 @@ export class CutEdits {
       if (!parts.length) throw new KernelError('refused', '无法预览这批修改，请用 read_cut 重新读取，再用 edit_timeline 提交可审阅的改动')
     }
     if (!parts.length) {
-      if (!atomic && equal(before, after)) return rev
+      if (!atomic && equal(before, after)) return draft.rev
       throw new KernelError('refused', '这次改动无法分组，请重新读取剪辑')
     }
     const coupled = !atomic && draft.coupled
@@ -138,7 +138,7 @@ export class CutEdits {
       name: before.name,
       title,
       reason,
-      rev: review ? rev : draft.commit(after),
+      rev: review ? draft.rev : draft.commit(after),
       state: review ? 'pending' : 'applied',
       groups,
       applied: review ? [] : groups.map((g) => g.id),
@@ -179,7 +179,7 @@ export class CutEdits {
       if (applied.length) {
         const all = applied.length === visit.groups.length
         if (visit.atomic && !all) throw new KernelError('refused', '这一步需要整组采用或跳过')
-        check(pending.draft, rev)
+        check(pending.draft)
         const cut = all ? preview.after : merge(() => chooseCut(preview.before, preview.after, applied))
         rev = pending.draft.commit(cut)
       }

@@ -152,7 +152,7 @@ function Relink({
   useLayoutEffect(() => () => pending?.request.abort(), [pending])
   const reason = useMemo(() => blocked(cut, target.asset), [cut, target.asset])
   const remote = useStore(store, (s) => !!s.server)
-  const { documentId, rev } = store.state
+  const { documentId } = store.state
   const options = useMemo(() => {
     if (!query.trim()) return choices
     const sources = new Map(choices.map((entry) => [entry.ref, entry]))
@@ -171,7 +171,7 @@ function Relink({
     const check = () => {
       signal.throwIfAborted()
       const state = store.state
-      if (!holds(state, 'edit') || !state.online || state.documentId !== documentId || state.rev !== rev || !editor.isCurrent(editor.film))
+      if (!holds(state, 'edit') || !state.online || state.documentId !== documentId || !editor.isCurrent(editor.film))
         throw new Error('项目或剪辑已变更，请重新检查素材')
     }
     setPending({ request, restore })
@@ -310,7 +310,6 @@ export function MediaUsage({ store, episode, disabled, missing, onSelect, onRefr
   const editor = useFilm(store)
   const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => s.online && holds(s, 'edit'))
-  const rev = useStore(store, (s) => s.rev)
   const person = useStore(store, personOf)
   const { doc, film } = editor
   const stored = activeCut(episode)
@@ -432,7 +431,7 @@ export function MediaUsage({ store, episode, disabled, missing, onSelect, onRefr
                 <div className="film-usage-detail">
                   {missingHere && editable && (
                     <Relink
-                      key={JSON.stringify([person, store.state.documentId, episode.id, cut.id, rev])}
+                      key={JSON.stringify([person, store.state.documentId, episode.id, cut.id])}
                       store={store}
                       editor={editor}
                       cut={cut}

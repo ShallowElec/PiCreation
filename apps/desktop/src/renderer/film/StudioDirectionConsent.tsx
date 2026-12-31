@@ -137,7 +137,7 @@ export function StudioDirectionConsent({ view, range, refs = noRefs, label = 'å°
             documentId: target.documentId,
             episodeId: view.episode.id,
             cut: activeCut(view.episode),
-            rev: target.rev,
+            rev: view.store.state.rev,
             id,
             provider,
             model: model.model,

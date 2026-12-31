@@ -10,6 +10,7 @@ import {
   activeCut,
   activeEpisode,
   openFilm,
+  readFilm,
   visualRisk,
   type Episode,
   type ExportWarning,
@@ -574,7 +575,7 @@ function ReviewRequest({
   onClose(): void
 }) {
   const [plan] = useState(() => {
-    const { documentId, rev, principal, opened } = store.state
+    const { documentId, rev, principal, opened, doc } = store.state
     const origin = record.range?.start ?? 0
     const range = scope === 'whole' ? undefined : { start: origin + scope.start, end: origin + scope.end }
     const target = { documentId, rev, episodeId, cutId: record.cutId, exportId: record.id, range, includeStills: true }
@@ -584,7 +585,7 @@ function ReviewRequest({
       '如果拒绝发送画面，保留本地检测结论，不要再次请求。不要把抽样或历史记录当作当前剪辑的验收结果。',
       JSON.stringify(target).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
     ].join('\n')
-    return { target, text, model: finishModel(store.state), principal, connection: store.cuts, opened }
+    return { target, text, model: finishModel(store.state), principal, connection: store.cuts, opened, film: readFilm(doc.nodes).film }
   })
   const { model, target } = plan
   const invalid = (s: State) =>
@@ -592,8 +593,8 @@ function ReviewRequest({
     !s.online ||
     !inEditor(s) ||
     !canInspect(s, target.documentId, plan.principal) ||
-    s.rev !== target.rev ||
     s.opened !== plan.opened ||
+    !equal(readFilm(s.doc.nodes).film, plan.film) ||
     store.cuts !== plan.connection ||
     !equal(model, finishModel(s))
   const stale = useStore(store, invalid)
