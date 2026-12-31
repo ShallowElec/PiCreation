@@ -205,9 +205,9 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     if (!el) return
     const from = request.from ?? new DOMRect(innerWidth / 2, innerHeight - 40, 0, 0)
     const { width, height } = el.getBoundingClientRect()
-    // The inspector, open or folded to its tab, where it rests: its offsets in the canvas, which fills the window, leave
+    // The inspector, open, where it rests: its offsets in the canvas, which fills the window, leave
     // out its own slide in and the canvas's slide home, as when the settings search opens the card from another place.
-    const panel = document.querySelectorAll<HTMLElement>('.canvas > :is(.inspector, .inspector-tab)')[0]
+    const panel = document.querySelectorAll<HTMLElement>('.canvas > .inspector')[0]
     const placed = placeCard(
       { x: from.x, y: from.y, w: from.width, h: from.height },
       { w: width, h: height },

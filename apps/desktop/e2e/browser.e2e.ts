@@ -6,7 +6,19 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { devices, expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
-import { makePicture, newHome, node, openCurrentProject, personToken, startKernel, test, TWO_RUNS, openSidebar, openProjects } from './app'
+import {
+  makePicture,
+  newHome,
+  node,
+  openCurrentProject,
+  personToken,
+  startKernel,
+  test,
+  TWO_RUNS,
+  openSidebar,
+  openProjects,
+  openParams,
+} from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
@@ -300,7 +312,7 @@ test('in a browser, one picture is shared from its toolbar, and its link stops o
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await made(page, '雾中灯塔')
-    await page.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await page.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await page.getByRole('menuitem', { name: '分享链接' }).click()
     const card = page.getByRole('dialog', { name: '分享链接' })
     await expect(card.locator('.deliver-head .ui-chip')).toHaveText('1 张')
@@ -381,9 +393,9 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
     try {
       await viewer.goto(`${origin}/?token=${personToken(home, 'viewer')}`)
       await node(viewer, '雾中灯塔').click()
-      // The inspector shows the picture's settings locked; nothing on it, its card or its toolbar makes or changes it.
+      // 更多参数 shows the picture's settings locked; nothing on it, its card or its toolbar makes or changes it.
       // The card keeps its run button in place, greyed with the 仅查看 badge, so the page says why it cannot run.
-      const inspector = viewer.getByRole('complementary', { name: '参数面板' })
+      const inspector = await openParams(viewer)
       await expect(inspector.getByRole('textbox').first()).toBeDisabled()
       const controls = viewer.locator('.inspector, .toolbar2d, .node')
       await expect(controls.getByRole('button', { name: /生成|喜欢|变体/, disabled: false })).toHaveCount(0)
@@ -642,7 +654,7 @@ test.describe('on a phone', () => {
       await expect(picture).toBeVisible()
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const screen = page.viewportSize()!
-      const sheet = page.getByRole('complementary', { name: '参数面板' })
+      const sheet = await openParams(page)
       // The sheet slides up from the bottom edge; its box is measured once it is in place.
       await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(screen.height * 0.55, 0)
       const bar = (await sheet.boundingBox())!
@@ -665,7 +677,7 @@ test.describe('on a phone', () => {
     try {
       await makePicture(page, [0.5, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const sheet = page.getByRole('complementary', { name: '参数面板' })
+      const sheet = await openParams(page)
       // The 3D view is on, as it is by default, and the phone shows the settings in the sheet all the same.
       await expect(sheet.getByRole('button', { name: '高级', exact: true })).toBeVisible()
       await page.keyboard.press('Enter')
@@ -677,14 +689,33 @@ test.describe('on a phone', () => {
     }
   })
 
+  test('on a phone the bar of several pictures keeps 更多参数 on the screen, which opens what they share', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.3], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      await page.keyboard.press('Control+d')
+      await expect(node(page, '雾中灯塔')).toHaveCount(2)
+      await page.keyboard.press('Control+a')
+      await expect(page.locator('.selection-bar')).toContainText('已选 2 张')
+      const params = page.locator('.toolbar2d').getByRole('button', { name: /^更多参数/ })
+      await expect(params).toBeInViewport({ ratio: 1 })
+      await params.tap()
+      await expect(page.getByRole('complementary', { name: '更多参数' })).toBeVisible()
+    } finally {
+      await close()
+    }
+  })
+
   test('on a phone a chip’s menu in the sheet opens inside the screen', async ({ page }) => {
     const { close } = await open(page)
     try {
       await makePicture(page, [0.5, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const sheet = page.getByRole('complementary', { name: '参数面板' })
-      // The model's chip, whose menu is the longest and widest.
-      await sheet.getByRole('button', { name: 'MOSS-Image SFT', exact: true }).tap()
+      const sheet = await openParams(page)
+      // The models to compare with, the longest and widest menu there.
+      await sheet.getByRole('button', { name: '对比与网格', exact: true }).tap()
+      await sheet.locator('[data-tip="同时用其他模型生成"]').tap()
       const menu = page.locator('.menu')
       await expect(menu).toBeVisible()
       const screen = page.viewportSize()!
@@ -752,7 +783,7 @@ test.describe('in a short window', () => {
     try {
       await makePicture(page, [0.2, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const body = page.getByRole('complementary', { name: '参数面板' }).locator('.inspector-body')
+      const body = (await openParams(page)).locator('.inspector-body')
       await expect(body).toBeVisible()
       expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
       const box = (await body.boundingBox())!
@@ -769,7 +800,7 @@ test.describe('in a short window', () => {
     try {
       await makePicture(page, [0.2, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const bar = page.getByRole('complementary', { name: '参数面板' })
+      const bar = await openParams(page)
       // Marked, the panel tells whether it is the same element afterwards or one mounted again.
       await bar.evaluate((el: HTMLElement) => (el.dataset.seen = 'yes'))
       await page.mouse.move(400, 300)

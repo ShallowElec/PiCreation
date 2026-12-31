@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, newHome, node, PROBING, test, TWO_RUNS } from './app'
+import { draftAt, launch, newHome, node, PROBING, test, TWO_RUNS, openParams } from './app'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/backends', import.meta.url)) }
 const layout = (card: Locator) => card.getByRole('button', { name: /^布局 \d/ })
@@ -127,8 +127,9 @@ test('tracing stays local unless image analysis is confirmed, and a plan can be 
     const made = node(page, '黄昏的灯塔')
     await expect(made).toBeVisible(TWO_RUNS)
     // Trace a square picture on a wide board. The boxes must follow its letterboxed position.
-    const panel = page.getByRole('complementary', { name: '参数面板' })
-    await panel.locator('[data-tip^="尺寸 "]').click()
+    // 比例 is on the card, or in 更多参数 where the card's row has no room for it.
+    await openParams(page)
+    await page.locator('.node.selected, .inspector').locator('[data-tip^="尺寸 "]').click()
     await page.getByRole('menuitemradio', { name: /1344×768/ }).click()
     await layout(made).click()
     await button(page, '描图底板').click()

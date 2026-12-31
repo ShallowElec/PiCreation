@@ -24,10 +24,11 @@ import {
   openSidebar,
   startWire,
   openProjects,
+  openParams,
 } from './app'
 
 /** The panel of the selection's settings along the right edge. */
-const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
+const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '更多参数' })
 
 /** The one-picture page and its own three regions. Edit tools make drafts until their named action runs them. */
 const editPage = (window: Page) => window.locator('.edit-page')
@@ -143,8 +144,9 @@ test('words written on an empty canvas while nothing can make them are the first
     await window.keyboard.press('Enter')
     await expect(node(window, '雾中灯塔')).toBeVisible()
     await expect(start).toHaveCount(0)
-    // The first picture is selected with the inspector left folded, as it did not open for this picture by itself.
-    await expect(window.getByRole('button', { name: /^展开参数面板/ })).toBeVisible()
+    // The first picture is selected, and 更多参数 does not open by itself.
+    await expect(window.locator('.node.selected')).toHaveCount(1)
+    await expect(inspectorOf(window)).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -212,8 +214,8 @@ test('with nothing able to run, the sample’s notice comes once a picture is ru
     await node(window, SAMPLE_PICTURES[0] ?? '')
       .locator('.card2d-media')
       .click()
-    // The board opens zoomed out, where a card has no room for its control row: its run button is the inspector's.
-    await inspectorOf(window).locator('.inspector-foot button.card2d-run').click()
+    // The board opens zoomed out, where a card has no room for its control row: its run button is in the bar over it.
+    await window.locator('.selection-run button.card2d-run').click()
     const notice = window.locator('.import-notice')
     const way = notice.getByRole('button', { name: '去引擎与平台' })
     await expect(way).toBeVisible()
@@ -572,8 +574,9 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
     await window.mouse.up()
     await target.locator('.card2d-media').click()
     await expect(target.getByText('已改动', { exact: true })).toBeVisible()
+    const panel = await openParams(window)
     await window.keyboard.press('Control+Enter')
-    await expect(inspectorOf(window).locator('.run-estimate')).toHaveText(/^预计用时约 \d+ 秒预计花费免费$/)
+    await expect(panel.locator('.run-estimate')).toHaveText(/^预计用时约 \d+ 秒预计花费免费$/)
   } finally {
     await app.close()
   }
@@ -598,7 +601,7 @@ test("the inspector never scrolls sideways, with an input's tip at its right edg
     await window.mouse.up()
     await target.locator('.card2d-media').click()
     await window.keyboard.press('Control+Enter')
-    const inspector = inspectorOf(window)
+    const inspector = await openParams(window)
     await expect(inspector.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(8, TWO_RUNS)
     await inspector.getByRole('button', { name: '断开「参考」' }).hover()
     // scrollWidth counts what sticks out even where it is clipped, so it tells what would scroll, not what shows.
@@ -759,7 +762,7 @@ test('the sample keeps both 底图 links visible but reveals picture settings on
     await image.click()
     for (const part of [title, output, like, missing]) await expect(part).toBeVisible()
     await expect(night.getByPlaceholder('描述你想要的画面，回车生成')).toHaveValue(/at night/)
-    await expect(inspectorOf(window).getByText('海边灯塔', { exact: true })).toBeVisible()
+    await expect((await openParams(window)).getByText('海边灯塔', { exact: true })).toBeVisible()
     await expect(branch).not.toHaveCSS('color', rest)
     await expect(watercolour).toHaveCSS('color', rest)
     await hoverWire(window, source, night)
@@ -811,17 +814,21 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
     await stillCamera(window)
     const card = node(window, SAMPLE_PICTURES[0] ?? '')
     await card.locator('.card2d-media').click()
-    // The board opens zoomed out, where a card has no room for its control row: its run button is the inspector's.
-    const foot = inspectorOf(window).locator('.inspector-foot')
-    const run = foot.locator('button.card2d-run')
+    // The board opens zoomed out, where a card has no room for its control row: its run button is in the bar over it.
+    const bar = window.locator('.selection-run')
+    const run = bar.locator('button.card2d-run')
     await run.click()
     await window.locator('.need-row').getByRole('button', { name: '换成默认模型' }).click()
-    await expect(foot.locator('.readiness .chip')).toHaveCount(0)
+    await expect(bar.locator('.readiness .chip')).toHaveCount(0)
     await run.click()
     // The button gives way to the stop of the run under way, which the undo of the swap leaves going.
     await expect(run).toHaveText(/停止生成|取消排队/)
     await window.keyboard.press('Control+z')
-    await expect(inspectorOf(window).getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
+    const panel = await openParams(window)
+    await expect(panel.getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
+    // Closed by its ×, the panel hands the keyboard back to the button that opens it.
+    await panel.getByRole('button', { name: /^关闭更多参数/ }).click()
+    await expect(window.locator('.toolbar2d').getByRole('button', { name: /^更多参数/ })).toBeFocused()
   } finally {
     await app.close()
   }
@@ -918,7 +925,7 @@ test('fitting a compact picture keeps the toolbar clear of the prompt when it op
     const prompt = street.getByPlaceholder('描述你想要的画面，回车生成')
     await expect(prompt).toBeVisible()
     await stillCamera(window)
-    await expect(window.locator('.toolbar2d .bar')).toBeInViewport({ ratio: 1 })
+    await expect(window.locator('.toolbar2d-pill')).toBeInViewport({ ratio: 1 })
     await prompt.click()
     await expect(prompt).toBeFocused()
   } finally {
@@ -1010,7 +1017,6 @@ test('the selected picture expands its prompt without losing a draft or putting 
     await makePicture(window, [0.5, 0.3], '黄昏灯塔')
     const card = window.locator('.node.selected')
     const field = card.locator('.card2d-line .card2d-field')
-    const panel = inspectorOf(window).locator('.prompt-field textarea')
     const words = '雨夜小巷\n灯光\n雨丝\n行人\n冷雾\n胶片\n留白'
     await stillCamera(window)
     expect(await visibleLines(field)).toBeGreaterThanOrEqual(3)
@@ -1019,7 +1025,6 @@ test('the selected picture expands its prompt without losing a draft or putting 
     await field.press('Control+End')
     await field.press('Shift+Enter')
     await window.keyboard.insertText('远景')
-    await expect(panel).toHaveValue('黄昏灯塔')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
     await expect(field).toBeFocused()
@@ -1035,10 +1040,7 @@ test('the selected picture expands its prompt without losing a draft or putting 
         .toBe(true)
     }
     await field.press('Escape')
-    await expect(panel).toHaveValue(`${words}\n远景`)
-    await panel.fill('海边的灯塔')
-    await panel.press('Escape')
-    await expect(field).toHaveValue('海边的灯塔')
+    await expect(field).toHaveValue(`${words}\n远景`)
   } finally {
     await app.close()
   }
@@ -1126,11 +1128,6 @@ test('a line let go near the window’s right edge opens the add panel clear of 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 960))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1600)
     await makePicture(window, [0.7, 0.3], '海')
-    // Fold the inspector without losing the selection and its output port.
-    await inspectorOf(window)
-      .getByRole('button', { name: /^收起参数面板/ })
-      .click()
-    await expect(inspectorOf(window)).toBeHidden()
     const source = node(window, '海')
     const out = source.locator('.card2d-out')
     await out.hover()
@@ -1254,7 +1251,7 @@ test('a line drawn from a picture into the reference area of a new picture feeds
   }
 })
 
-test('生成 on a picture kept with a 参考 and no prompt queues nothing and asks for a prompt in the inspector', async () => {
+test('生成 on a picture kept with a 参考 and no prompt queues nothing and asks for a prompt on its card', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1274,7 +1271,8 @@ test('生成 on a picture kept with a 参考 and no prompt queues nothing and as
     await expect(kept).toHaveCount(1)
     await kept.locator('.card2d-run').click()
     await expect(window.locator('.toasts p', { hasText: '先输入提示词' })).toBeVisible()
-    await expect(inspectorOf(window).getByPlaceholder('描述你想要的画面，回车生成')).toBeFocused()
+    await expect(kept.locator('.card2d-field')).toBeFocused()
+    await expect(inspectorOf(window)).toHaveCount(0)
     await expect(kept).not.toHaveClass(/\b(queued|running|failed)\b/)
   } finally {
     await app.close()
@@ -1296,14 +1294,14 @@ test('Enter on the add panel’s first row starts a new picture whose descriptio
   }
 })
 
-test("Enter in the inspector's description sends the new description and makes the picture again", async () => {
+test("Enter in a picture's description sends the new description and makes the picture again", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.4, 0.3], '灯塔')
     await node(window, '灯塔').click()
-    const inspector = inspectorOf(window)
-    await inspector.getByPlaceholder('描述你想要的画面，回车生成').fill('夜里的灯塔')
+    const inspector = await openParams(window)
+    await node(window, '灯塔').locator('.card2d-field').fill('夜里的灯塔')
     await window.keyboard.press('Enter')
     await expect(node(window, '夜里的灯塔')).toBeVisible()
     await expect(inspector.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2)
@@ -1317,7 +1315,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // At the minimum window width the source's inspector covers the centre of the target's 构图 zone.
+    // The smallest window, where the cards are closest to its edges.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
     await makePicture(window, [0.15, 0.3], '参考')
@@ -1328,7 +1326,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await startWire(window, source)
     await aimInput(window, target, 'reference')
     await window.mouse.up()
-    await expect(inspectorOf(window).locator('.inspector-name')).toHaveText('参考')
+    await expect(source).toHaveClass(/\bselected\b/)
     // A line's tag shows while the pointer is on the line.
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toHaveText('参考图')
@@ -1337,7 +1335,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await aimInput(window, target, 'control')
     await expect(target.locator('.drop-zone.target .drop-zone-name')).toHaveText('作为构图')
     await window.mouse.up()
-    await expect(inspectorOf(window)).toBeVisible()
+    await expect(source).toHaveClass(/\bselected\b/)
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toContainText('构图')
     await window.mouse.click(120, 200)
@@ -1924,8 +1922,9 @@ test('in the 3D view a digit chooses a card and the wheel the next, and a change
     await window.keyboard.press('Escape')
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
     // The scheduler is among the settings under 高级, which starts folded.
-    await inspectorOf(window).getByRole('button', { name: '高级', exact: true }).click()
-    await inspectorOf(window).getByRole('radio', { name: 'karras' }).click()
+    const params = await openParams(window)
+    await params.getByRole('button', { name: '高级', exact: true }).click()
+    await params.getByRole('radio', { name: 'karras' }).click()
     await expect(node(window, '海边').locator('.card2d-tag.warn')).toHaveText('已改动')
   } finally {
     await app.close()
@@ -1963,7 +1962,7 @@ test("a picture's 提交内容 section lists what it would run as, and shows the
     const window = await app.firstWindow()
     await makePicture(window, [0.4, 0.3], '海边')
     await node(window, '海边').click()
-    const inspector = inspectorOf(window)
+    const inspector = await openParams(window)
     // Folded at first, as it asks the kernel each time it shows.
     await inspector.getByRole('button', { name: '提交内容', exact: true }).click()
     await expect(inspector.locator('.flow-name')).toHaveText(['输入', '模型', 'LoRA', '采样', '尺寸', '编辑步骤', '输出'])
@@ -1981,11 +1980,11 @@ test("double-clicking a picture's name renames it", async () => {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '旧名字')
     await node(window, '旧名字').click()
-    const inspector = inspectorOf(window)
-    await inspector.locator('.name').dblclick()
-    await inspector.locator('input.rename').fill('新名字')
+    const picture = window.locator('.node.selected')
+    await picture.locator('.card2d-name').dblclick()
+    await picture.locator('input.rename').fill('新名字')
     await window.keyboard.press('Enter')
-    await expect(inspector.locator('.name')).toHaveText('新名字')
+    await expect(picture.locator('.card2d-name')).toHaveText('新名字')
     await expect(node(window, '新名字')).toBeVisible()
     // The Enter that ends the name opens nothing.
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
@@ -2202,7 +2201,7 @@ test('several selected pictures can be grouped, and moving the group moves the p
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // The second picture's pan brings its output port clear of the inspector too, which leaves the group's corner under the tool rail in the smallest window.
+    // The second picture's pan brings its output port clear of the window's edge too, which leaves the group's corner under the tool rail in the smallest window.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await makePicture(window, [0.3, 0.3], '甲')
     await makePicture(window, [0.6, 0.3], '乙')
@@ -2295,6 +2294,8 @@ test('in the smallest window the minimap is folded, and the zoom pill keeps its 
     await expect(node(window, '角落')).toBeVisible(TWO_RUNS)
     await stillCamera(window)
     const bar = window.locator('.toolbar2d-pill')
+    const panel = await openParams(window)
+    await stillCamera(window)
     await expect(bar).toBeVisible()
     const [pill, size] = [
       await window.locator('.zoom-cluster').boundingBox(),
@@ -2304,7 +2305,7 @@ test('in the smallest window the minimap is folded, and the zoom pill keeps its 
     expect({
       folded: await window.locator('.minimap.open').count(),
       cornered: pill.x + pill.width > size.w - 40 && pill.y + pill.height > size.h - 40,
-      underInspector: overlap(pill, await window.locator('.inspector').boundingBox()),
+      underInspector: overlap(pill, await panel.boundingBox()),
       underToolbar: overlap(pill, await bar.boundingBox()),
     }).toEqual({ folded: 0, cornered: true, underInspector: false, underToolbar: false })
   } finally {
@@ -2320,7 +2321,7 @@ test('a toast about a selected card at the bottom shows at the top, clear of the
     await makePicture(window, [0.45, 0.85], '海边的小屋')
     await expect(node(window, '海边的小屋')).toBeVisible(TWO_RUNS)
     await stillCamera(window)
-    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await window.getByText('拖出到其他应用', { exact: true }).click()
     const toast = window.locator('.toasts p', { hasText: '拖到桌面或其他应用' })
     await expect(toast).toBeVisible()
@@ -2345,7 +2346,7 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
     await makePicture(window, [0.15, 0.3], '甲')
     await makePicture(window, [0.85, 0.3], '乙')
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
-    // Bringing the second into the room beside its inspector moved the first out of the window: fit both back in.
+    // Bringing the second into the room moved the first out of the window: fit both back in.
     await window.keyboard.press('Escape')
     await window.keyboard.press('Shift+Digit1')
     for (const name of ['甲', '乙']) {
@@ -2364,7 +2365,7 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
         })
         return frame?.querySelector('.frame-name')?.textContent ?? null
       })
-    // Wait for the camera to rest: the glide that clears the inspector may still be on when N is pressed.
+    // Wait for the camera to rest: the glide to the frame may still be on when N is pressed.
     await window.evaluate(
       () =>
         new Promise<void>((resolve) => {
@@ -2513,12 +2514,12 @@ test('Escape closes the tool rail’s ⋯ menu and leaves the picture selected',
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
-    await window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: '更多' }).click()
+    await window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: '更多', exact: true }).click()
     const menu = window.locator('.rail .flyout')
     await expect(menu).toBeVisible()
     await window.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
-    await expect(window.locator('.inspector')).toBeVisible()
+    await expect(window.locator('.node.selected')).toHaveCount(1)
   } finally {
     await app.close()
   }
@@ -2689,7 +2690,7 @@ async function makeFour(window: Page, prompt: string) {
   await expect(picture.getByRole('group', { name: '这次生成的结果' }).getByRole('button')).toHaveCount(4, TWO_RUNS)
   await picture.getByRole('button', { name: '第 1 张', exact: true }).click()
   await expect(picture.getByRole('group', { name: '这次生成的结果' })).toHaveCount(0)
-  await expect(inspectorOf(window).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(4)
+  await expect((await openParams(window)).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(4)
 }
 
 test('hover and keyboard focus compare inspector stills without choosing; Escape leaves the selection and click changes it', async () => {
@@ -2943,12 +2944,12 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await window.keyboard.press('Enter')
     await expect(node(window, '灯塔')).toBeVisible()
     await expect.poll(() => lines).toContain('[test.twin] drew "灯塔"')
-    // Selected again, its inspector says where its model runs.
+    // Selected again, its card says where its model runs.
     await node(window, '灯塔').click()
     await window.keyboard.press('Escape')
-    await expect(inspectorOf(window)).toHaveCount(0)
+    await expect(window.locator('.node.selected')).toHaveCount(0)
     await node(window, '灯塔').click()
-    await expect(inspectorOf(window).getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
+    await expect(node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
   } finally {
     await first.close()
   }
@@ -2957,11 +2958,11 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
   try {
     const window = await second.firstWindow()
     await node(window, '灯塔').click()
-    await expect(inspectorOf(window).getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
+    await expect(node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
     await expect(node(window, '灯塔').locator('.card2d-run')).toBeEnabled()
     await expect(node(window, '灯塔').locator('.card2d-go')).not.toHaveClass(/\bblocked\b/)
-    // The same disclosure in the inspector takes the user to the actual download, not another model picker.
-    await inspectorOf(window).getByRole('button', { name: '第二个演示后端', exact: true }).click()
+    // The same disclosure takes the user to the actual download, not another model picker.
+    await node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true }).click()
     await window.getByRole('menuitem', { name: '更多运行方案' }).click()
     const alternative = window.locator('.place-option').filter({ hasText: 'Q4_K' })
     await alternative.getByRole('button', { name: '去获取模型' }).click()
@@ -3040,8 +3041,9 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.15], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
-    await inspectorOf(window).getByRole('button', { name: '对比与网格', exact: true }).click()
-    await inspectorOf(window).locator(`[data-tip="${COMPARE}"]`).click()
+    const params = await openParams(window)
+    await params.getByRole('button', { name: '对比与网格', exact: true }).click()
+    await params.locator(`[data-tip="${COMPARE}"]`).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base 高 生成' }).click()
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+Enter')
@@ -3057,7 +3059,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
-    const bar = inspectorOf(window)
+    const bar = await openParams(window)
     await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
     await bar.getByRole('button', { name: '参数网格', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5')
@@ -3113,10 +3115,10 @@ test('a selected picture with results or a failure keeps to its footprint and co
     await draft.getByRole('button', { name: '多一张' }).click()
     await draft.getByRole('button', { name: '生成', exact: true }).click()
     await node(window, '海边的灯塔').locator('.card2d-media').click()
-    await expect(inspectorOf(window).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2, TWO_RUNS)
+    await expect((await openParams(window)).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2, TWO_RUNS)
 
     // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
-    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await window.getByText('复制参数', { exact: true }).click()
     await expect(window.locator('.toasts p', { hasText: '已复制 1 张图片的参数' })).toBeVisible()
     await resizeCopiedRecipes(app, 2560)
@@ -3138,7 +3140,7 @@ test('a selected picture with results or a failure keeps to its footprint and co
     expect(await worldHeight()).toBeCloseTo(fresh, 0)
 
     await node(window, '海边的灯塔').locator('.card2d-media').click()
-    const bar = inspectorOf(window)
+    const bar = await openParams(window)
     await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
     await bar.getByRole('button', { name: '参数网格', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5, 7')
@@ -3187,7 +3189,7 @@ test('the toolbar of a cell in the top row of a grid keeps off the grid’s name
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
-    const bar = inspectorOf(window)
+    const bar = await openParams(window)
     await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
     await bar.getByRole('button', { name: '参数网格', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5')
@@ -3218,7 +3220,7 @@ test('a sweep of one model at two 质量 levels lands as two pictures named by t
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
-    const bar = inspectorOf(window)
+    const bar = await openParams(window)
     await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
     await bar.getByRole('button', { name: '参数网格', exact: true }).click()
     await bar.locator('[data-tip="横轴参数"]').click()

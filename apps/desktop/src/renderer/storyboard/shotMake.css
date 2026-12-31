@@ -53,14 +53,22 @@
   max-width: 100%;
 }
 
-.shot-make-go > .story-btn {
+/* What it takes and costs is always read whole: in a narrow cell it goes under the word, as does what is missing. */
+.shot-make-go > button.story-btn {
+  flex-wrap: wrap;
+  gap: 0 6px;
   min-width: 0;
   max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding-block: 3px;
+
+  &.primary {
+    min-height: 36px;
+  }
 }
 
 .shot-make-price {
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--sr-t2);
   font-size: var(--sr-f12);
   font-weight: 400;
@@ -68,14 +76,12 @@
 }
 
 .shot-make-stop {
-  overflow: hidden;
   padding: 2px 7px;
   border-radius: var(--sr-round);
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
   font-size: var(--sr-f12);
   font-weight: 500;
-  text-overflow: ellipsis;
 }
 
 .shot-run {

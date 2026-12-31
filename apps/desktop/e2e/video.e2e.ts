@@ -3,7 +3,21 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { aimInput, draftAt, hoverWire, launch, makeAt, makePicture, newHome, node, startWire, test, TWO_RUNS, openSidebar } from './app'
+import {
+  aimInput,
+  draftAt,
+  hoverWire,
+  launch,
+  makeAt,
+  makePicture,
+  newHome,
+  node,
+  startWire,
+  test,
+  TWO_RUNS,
+  openSidebar,
+  openParams,
+} from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置'
@@ -20,7 +34,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     // Wide enough that the video's card, once the pan has brought its ports clear of the inspector, still leaves a line between it and the picture.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1440)
-    // Left of the inspector, which the one selected opens along the right edge.
+    // Left of 更多参数, which opens along the right edge.
     await makePicture(window, [0.18, 0.25], '海边的灯塔')
     const picture = node(window, '海边的灯塔')
     await expect(picture).toBeVisible()
@@ -38,8 +52,8 @@ test('makes a short video from a picture connected as its first frame, plays and
     await makeAt(window, '¥1.00')
     const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
     await expect(clip).toBeVisible()
-    // Made, the video is selected: its settings and what a run costs are in the inspector.
-    const inspector = window.getByRole('complementary', { name: '参数面板' })
+    // Made, the video is selected: its settings and what a run costs are in 更多参数.
+    const inspector = await openParams(window)
     await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
 
     // The picture as its first frame: a dragged line exposes the named frame target instead of an idle socket.
@@ -195,8 +209,8 @@ test('asks before a new video that would take the project past its budget with a
 
     // ¥1.00 of the ¥1.50 starts without asking; a question would hold the video back.
     await video(0.3, '海浪')
-    const status = window.getByRole('complementary', { name: '参数面板' }).locator('.bar-status')
-    await expect(status).toHaveText(/排队中|云端生成中/)
+    const status = window.locator('.node.selected .card2d-state')
+    await expect(status).toContainText(/排队中|%/)
     await window.keyboard.press('Escape')
 
     await video(0.7, '晚霞')
@@ -204,8 +218,8 @@ test('asks before a new video that would take the project past its budget with a
     await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
     await card.getByRole('button', { name: '仍要生成' }).click()
     // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
-    await expect(status).toHaveText('排队中')
-    await expect(window.getByRole('complementary', { name: '参数面板' }).locator('.run-status')).toContainText('约 ¥1.00')
+    await expect(status).toContainText('排队中')
+    await expect(status).toContainText('约 ¥1.00')
   } finally {
     await app.close()
   }
@@ -235,8 +249,8 @@ test('weighs a video made with a second priced model against the budget as a who
     // The new picture is kept, not made, and stays selected with its second model, to try again.
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-run')).toHaveText(/^生成/)
-    const inspector = window.getByRole('complementary', { name: '参数面板' })
-    await expect(inspector.locator('[data-tip="质量"]')).toHaveText('高')
+    await expect(window.locator('.node.selected [data-tip^="质量："]')).toHaveText('高')
+    const inspector = await openParams(window)
     await inspector.getByRole('button', { name: '对比与网格', exact: true }).click()
     await expect(inspector.locator('[data-tip="同时用其他模型生成"]')).toHaveText('另用 1 个模型')
   } finally {

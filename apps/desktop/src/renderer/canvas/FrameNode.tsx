@@ -16,8 +16,8 @@ import { isEnter } from '../keys'
 import { howMany } from '../labels'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { Chip } from '../ui/labels'
 import { TILES } from './AddPanel'
+import { unitOf } from './CardControls'
 import type { GridHeads } from './gridHeads'
 import { PulseRing } from './ImageNode'
 import type { Pulse } from './view'
@@ -134,33 +134,31 @@ function FrameNodeView({ node, f, box, selected, members, heads, pulse, mayEdit,
 export const FrameNode = memo(FrameNodeView)
 
 /**
- * The bar under a selected frame: fold or unfold it, tidy what is in it, or undo the group, as far as the page's token
- * allows; the inspector holds its run button.
+ * The bar under a selected frame: fold or unfold it, tidy what is in it, rename it, or undo the group, as far as the page's token
+ * allows. Its run button is under it (`RunAll`).
  */
 export function FrameBar({
   store,
   id,
   f,
   members,
-  toolbar,
+  more,
 }: {
   store: Store
   id: string
   f: FrameParams
   members: string[]
-  /** In the selection toolbar: `more` ends it, and the inspector holds the name, the count and the run button. */
-  toolbar?: { more: ReactNode }
+  /** What ends it. */
+  more: ReactNode
 }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const doc = useStore(store, (s) => s.doc)
   const key = useKeyOf(store)
   return (
     <div className="bar selection-bar">
-      {!toolbar && (
-        <span className="bar-status">
-          {f.name}
-          <Chip>{members.length} 张</Chip>
-        </span>
-      )}
+      <span className="bar-status">
+        {members.length} {unitOf(doc, members)}
+      </span>
       <div className="bar-actions">
         {mayEdit && (
           <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => act.setFrame(store, id, { collapsed: !f.collapsed })}>
@@ -173,11 +171,16 @@ export function FrameBar({
           </icon.IconButton>
         )}
         {mayEdit && (
+          <icon.IconButton label="重命名" onClick={() => store.set({ renameNode: id })}>
+            <icon.Text />
+          </icon.IconButton>
+        )}
+        {mayEdit && (
           <icon.IconButton label={`取消编组 ${key('ungroup')}`} onClick={() => void act.remove(store, [id])}>
             <icon.Frame />
           </icon.IconButton>
         )}
-        {toolbar?.more}
+        {more}
       </div>
     </div>
   )

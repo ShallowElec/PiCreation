@@ -147,3 +147,34 @@ it('offers a shot the cards that show a picture, not one with none yet', () => {
   const film = setup([card('made', [file('1')], 's1'), card('empty', [], 's2')], { shots })
   expect(referenceChoices(film.bus.document)).toEqual([{ id: 'made', name: 'made' }])
 })
+
+it('leaves the notes and the script an older storyboard put on the canvas where they are, and stands no card on them', () => {
+  const note = (id: string, x: number, y: number): NodeRecord => ({
+    id,
+    type: 'note',
+    position: { x, y },
+    params: { name: id, text: '景别：近景' },
+  })
+  const notes = [note('script', 60, 20), note('words', 60, 600), note('beside', 400, 100)]
+  const film = setup([frame('board', 0, 0, 1000, 900), at(card('made', [file('1')], 's1'), 60, 100), ...notes], { shots })
+  const boxes = cardRects(film.bus.document)
+  const ids = add(film, missing('s2', 's3', 's4'))
+  const { nodes } = film.bus.document
+  expect(notes.map(({ id }) => nodes[id])).toEqual(notes)
+  const added = ids.map((id) => pictureFootprint(nodeRect(nodes[id]!, readImage(nodes[id])!)))
+  expect(added.some((box) => boxes.some((other) => intersects(box, other)))).toBe(false)
+})
+
+it('takes the card of a shot away with it but no note, and brings both back by one undo', () => {
+  const words = { id: 'words', type: 'note', position: { x: 60, y: 600 }, params: { name: '镜头 1', text: '近景' } }
+  const film = setup([card('made', [file('1')], 's1'), words], { shots })
+  const before = film.bus.document
+  expect(film.run('shot.delete', { shots: ['s1'] })).toMatchObject({ ok: true })
+  expect([film.episode().story.shots.length, film.bus.document.nodes['made'], film.bus.document.nodes['words']]).toEqual([
+    4,
+    undefined,
+    words,
+  ])
+  film.undo()
+  expect(film.bus.document).toEqual(before)
+})

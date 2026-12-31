@@ -391,14 +391,15 @@ export function personToken(home: string, role: 'editor' | 'viewer'): string {
 
 /**
  * Double-clicks empty canvas at a share of the window, which opens a new picture's card there. A picture still selected
- * has its inspector resting over the right of a small window, so it is let go of first: the click lands on canvas. On
+ * has its toolbar, and 更多参数 if open, over the canvas, so it is let go of first: the click lands on canvas. On
  * an empty canvas a share that falls on what it starts with is taken just clear of that (`clearOfStart`).
  */
 export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
-  if (await window.locator('.inspector').count()) {
+  const selected = window.locator('.node.selected, .frame.selected')
+  if (await selected.count()) {
     await window.keyboard.press('Escape')
-    await expect(window.locator('.inspector')).toHaveCount(0)
+    await expect(selected).toHaveCount(0)
   }
   const size = await window.evaluate(() => [innerWidth, innerHeight])
   const point = await clearOfStart(window, { x: (size[0] ?? 0) * at[0], y: (size[1] ?? 0) * at[1] })
@@ -438,14 +439,27 @@ async function clearOfStart(window: Page, point: { x: number; y: number }): Prom
 
 /**
  * Double-clicks empty canvas at a share of the window and writes a description in the new picture's card, and returns once
- * the card has become a picture, selected with its inspector open: the next call's guard then sees that inspector.
+ * the card has become a picture, selected: the next call's guard then sees it.
  */
 export async function makePicture(window: Page, at: [number, number], prompt: string) {
   await draftAt(window, at)
   await window.keyboard.type(prompt)
   await window.keyboard.press('Enter')
   await expect(window.locator('.draft-card')).toHaveCount(0)
-  await expect(window.locator('.inspector')).toBeVisible()
+  await expect(window.locator('.node.selected')).toBeVisible()
+}
+
+/** Opens 更多参数 of what is selected, unless it is open already, by the one button for it on the card or its toolbar. */
+export async function openParams(window: Page) {
+  const panel = window.getByRole('complementary', { name: '更多参数' })
+  if (!(await panel.count())) {
+    await window
+      .locator('.node.selected, .toolbar2d')
+      .getByRole('button', { name: /^更多参数/ })
+      .click()
+  }
+  await expect(panel).toBeVisible()
+  return panel
 }
 
 /**

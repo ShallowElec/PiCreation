@@ -1164,7 +1164,8 @@ it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and
   const store = firstRun()
   const info = reported(true)
   store.set({ backend: { ...info, models: info.models.map((m) => (m.id === 'sketch' ? { ...m, tiers: ['low', 'high'] } : m)) } })
-  const { page, seen } = drafting(store)
+  // 不支持 beside a 质量 the model has none of takes the room.
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store), model: 'sketch', tier: 'reference' } })
   await page.settle()
   expect(page.tagged('button').some((b) => b['data-tip']?.startsWith('尺寸'))).toBe(false)
   await page.click(SETTINGS)
@@ -1285,10 +1286,10 @@ it('a new picture run with a model picked in 对比 that needs the words it lack
   })
 })
 
-it.each<[string, boolean, act.ModelPick[]]>([
-  ['alone', true, []],
-  ['compared with another model', false, [{ model: 'other', tier: 'high' }]],
-])('a new picture 320 px wide of a 1:1 model at 最高 %s keeps 质量 on its row only where ⚙ leaves room: %s', async (_, kept, also) => {
+it.each<[string, act.ModelPick[]]>([
+  ['alone', []],
+  ['compared with another model', [{ model: 'other', tier: 'high' }]],
+])('a new picture 320 px wide of a 1:1 model at 最高 %s keeps 质量 on its row, and so out of ⚙', async (_, also) => {
   const store = firstRun()
   const info = reported(true)
   const tiered = info.models.map((m) => (m.id === 'sketch' ? { ...m, tiers: ['low', 'high', 'reference'] } : m))
@@ -1298,7 +1299,7 @@ it.each<[string, boolean, act.ModelPick[]]>([
   await page.settle()
   const row = page.tagged('button').some((b) => b['data-tip'] === '质量：最高')
   await page.click(also.length ? `对比 ${also.length}` : SETTINGS)
-  expect({ row, menu: page.text().includes('质量') }).toEqual({ row: kept, menu: !kept })
+  expect({ row, menu: page.text().includes('质量') }).toEqual({ row: true, menu: false })
 })
 
 it.each([

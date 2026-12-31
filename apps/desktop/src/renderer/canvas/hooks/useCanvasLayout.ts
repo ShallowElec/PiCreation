@@ -192,7 +192,7 @@ export function useCanvasLayout({ scene, placed, view, rootRef, worldRef, naviga
     framesIn: (area: Rect) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
     // The page's own controls and panels over the window, which the wires keep from under, the inspector and the
     // minimap too: measured once the canvas has drawn, since they stand still on screen while the camera moves.
-    chrome: () => measured([...document.querySelectorAll('.frame-header, .rail, .cluster, .inspector, .inspector-tab, .minimap-map')]),
+    chrome: () => measured([...document.querySelectorAll('.frame-header, .rail, .cluster, .inspector, .minimap-map')]),
   }
   return { inReach, measured, freeArea, toolbarRoom, cardOf, drawnOf, drawnAt, onScreen, othersNear, othersInView, wiredFrom, obstacles }
 }

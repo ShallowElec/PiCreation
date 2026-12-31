@@ -247,7 +247,18 @@ function PictureCardView(props: CardProps) {
   const [hovered, setHovered] = useState(false)
   const hover = useHover(setHovered)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
-  const choosing = useState(false)
+  const chosen = useStore(store, (s) => s.choosingPlace === id)
+  const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
+  const choosingModel = useStore(store, (s) => s.choosingModel === id)
+  // A chooser open in the row goes with the row, so it does not come up in 更多参数 as the person zooms out.
+  const rowed = useRef(false)
+  useEffect(() => {
+    if (rowed.current && tier !== 'full') {
+      if (chosen) store.set({ choosingPlace: null })
+      if (choosingModel) store.set({ choosingModel: null })
+    }
+    rowed.current = tier === 'full'
+  }, [tier, chosen, choosingModel, store])
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
   // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
   // menu here.
@@ -337,7 +348,7 @@ function PictureCardView(props: CardProps) {
   const singleStill =
     detailed && !!shown && shown !== failedSrc && !overview && !clip && !audio && (p?.recipe?.output ?? 'image') === 'image'
   const recommended = !!props.recommended && props.recommended === result?.asset
-  const active = selected || renaming || seenBy || marked || drop || dragTakes !== null || away || choosing[0] || needing[0]
+  const active = selected || renaming || seenBy || marked || drop || dragTakes !== null || away || chosen || choosingModel || needing[0]
   // A missing model or a changed recipe affects the next run, not the picture already made. Keep actual problems in view.
   const attention = run || starting || awaited || stopped || note || held || unfit || recommended || planned?.plan.problem
   const resting = singleStill && !active && !attention && !links?.some(({ step, fresh }) => step.on && !fresh)
@@ -405,7 +416,7 @@ function PictureCardView(props: CardProps) {
   const studio = recipe?.creation?.studio
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
-  const controls = !!recipe && (solo || choosing[0] || needing[0] || (hovered && !selected))
+  const controls = !!recipe && (solo || chosen || choosingModel || needing[0] || (hovered && !selected))
   // Where it shows no control row to hold its run's stop, as an imported picture has none and no card selected with
   // others grows one, the stop gets a row of its own while the card is the one selected or under the pointer, as a
   // control row would show: it holds nothing else, so nothing takes the stop's place under the pointer as the run ends.
@@ -421,7 +432,7 @@ function PictureCardView(props: CardProps) {
   const own =
     controls && solo && recipe ? (
       <fieldset disabled={!mayEdit}>
-        <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
+        <PromptField store={store} id={id} recipe={recipe} line asked {...(mayRun ? { run: go } : {})} />
       </fieldset>
     ) : (
       <Prompt p={p} words={words.trim()} fed={!!fromText} />
@@ -458,7 +469,8 @@ function PictureCardView(props: CardProps) {
         titled={titled}
       >
         <SeenTag by={seenBy} />
-        <ShotBadge store={store} shot={p.shotId} />
+        {/* At `compact` the name and the warnings need the room. */}
+        {tier === 'full' && <ShotBadge store={store} shot={p.shotId} />}
         {!overview && !busy && recommended && (
           <span className="card2d-tag recommended" data-tip="Agent 推荐">
             推荐
@@ -642,6 +654,7 @@ function PictureCardView(props: CardProps) {
                       edit={act.pictureEdit(store, id)}
                       recipe={recipe}
                       node={id}
+                      solo={solo}
                       w={rect.w}
                       choosing={choosing}
                       settings={panel}

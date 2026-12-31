@@ -46,7 +46,7 @@ export function SelectionBar({
   label: string
   several: SelectionVerbs
   onTidy(): void
-  /** In the selection toolbar: `more` ends it, and the inspector holds the run button. */
+  /** In the selection toolbar, what ends it. */
   toolbar?: { more: ReactNode }
 }) {
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(store, moves)

@@ -4,7 +4,6 @@
  * run takes and costs. Each menu offers only what the model takes.
  */
 import type { Cost, ModelRef } from '@picreation/plugin-api'
-import { useState } from 'react'
 import {
   leftOf,
   type BackendInfo,
@@ -47,7 +46,7 @@ import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { OFFERED } from '../chrome/settings/Models'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { Engine, Text } from '../icons'
+import { Engine } from '../icons'
 import { modelName, pickTier, priceText as modelPriceText, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
@@ -165,7 +164,7 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
  * not list, as an imported recipe's, comes first, picked and greyed as 不支持, so the menu says why a run is refused
  * rather than showing no size picked.
  */
-export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
+export function SizeItems({ model, recipe, mixed, custom = true, set, close }: ItemsProps & { custom?: boolean }) {
   const sizes = sizesOf(model)
   const off = !mixed && model?.limits?.sizes?.length && !sizes.some((s) => s.width === recipe.width && s.height === recipe.height)
   // Keyed by size: two sizes near one shape, such as 1344×768 and 1280×720, are called by the same.
@@ -194,7 +193,12 @@ export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
       </MenuItem>
     )),
     // A model with exact sizes draws only those; another takes any size it can draw.
-    !mixed && !model?.limits?.sizes?.length ? <CustomSize key="custom" model={model} recipe={recipe} set={set} /> : null,
+    custom && !mixed && !model?.limits?.sizes?.length ? (
+      <div key="custom" className="menu-custom">
+        <span>自定义</span>
+        <CustomSize model={model} recipe={recipe} set={set} />
+      </div>
+    ) : null,
   ]
 }
 
@@ -203,11 +207,11 @@ const LEAST_SIDE = 64
 const SIDE_STEP = 8
 
 /**
- * 自定义 under the size chip's shapes: a width and a height typed in, each sent with Enter or on leaving it, the menu
- * staying open for the other. On multiples of the grid `model` draws on, rounded down, so within what it can draw: its
+ * A width and a height typed in, under the size chip's shapes or in 更多参数, each sent with Enter or on leaving it, a
+ * menu staying open for the other. On multiples of the grid `model` draws on, rounded down, so within what it can draw: its
  * longest side, and its most pixels with the other side as it is, which each field's tip says.
  */
-function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
+export function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
   const side = Math.min(4096, model?.limits?.side ?? 4096)
   const most = model?.limits?.pixels?.max ?? Infinity
   const step = model?.limits?.grid ?? SIDE_STEP
@@ -217,8 +221,7 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
   const tip = (max: number) => `可填 ${least}–${least + Math.floor((max - least) / step) * step}，向下取到 ${step} 的倍数`
   const [widest, highest] = [upTo(recipe.height), upTo(recipe.width)]
   return (
-    <div className="menu-custom">
-      <span>自定义</span>
+    <span className="size-fields">
       <NumberField
         name="宽"
         value={recipe.width}
@@ -238,7 +241,7 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
         tip={tip(highest)}
         onCommit={(height) => set({ height })}
       />
-    </div>
+    </span>
   )
 }
 
@@ -444,46 +447,6 @@ export function OutputItems({ outputs, recipe, set, close }: Omit<ItemsProps, 'm
       {name}
     </MenuItem>
   ))
-}
-
-/**
- * A name that 重命名 beside it, or a double-click on it, turns into a field to rename it in, on a page that may edit;
- * Enter keeps it, Esc does not.
- */
-export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boolean; rename(name: string): void }) {
-  const [renaming, setRenaming] = useState(false)
-  if (!renaming)
-    return mayEdit ? (
-      <span className="renamable">
-        <span className="name" onDoubleClick={() => setRenaming(true)}>
-          {name}
-        </span>
-        <button className="card2d-icon" aria-label="重命名" data-tip="重命名" onClick={() => setRenaming(true)}>
-          <Text />
-        </button>
-      </span>
-    ) : (
-      <span className="name">{name}</span>
-    )
-  return (
-    <input
-      className="rename"
-      defaultValue={name}
-      autoFocus
-      onBlur={(e) => {
-        setRenaming(false)
-        const next = e.currentTarget.value.trim()
-        if (next && next !== name) rename(next)
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
-        if (e.key === 'Escape') {
-          e.stopPropagation()
-          setRenaming(false)
-        }
-      }}
-    />
-  )
 }
 
 // A model its backend names by an id goes by its workflow's name, as the id means nothing to anyone.

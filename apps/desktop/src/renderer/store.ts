@@ -24,6 +24,7 @@ export {
   dropStart,
   keepBoardPicks,
   keepFolds,
+  keepInspector,
   keepOpened,
   keepPage,
   keepPanels,

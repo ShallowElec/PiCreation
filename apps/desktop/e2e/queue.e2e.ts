@@ -24,7 +24,7 @@ test('cancelling a queued picture leaves the running one going', async () => {
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await makePicture(window, [0.7, 0.3], '海边的小屋')
-    await expect(window.locator('.bar-status')).toHaveText('排队中')
+    await expect(window.locator('.node.selected .card2d-state')).toContainText('排队中')
     const waiting = window.locator('[data-node]', { hasText: '海边的小屋' }).locator('.card2d-state')
     await expect(waiting).toContainText('排队中')
     await expect(waiting).toContainText('第 2 位')
@@ -63,7 +63,7 @@ test('Ctrl+Enter on a picture already queued says so and queues it no second tim
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await makePicture(window, [0.7, 0.3], '海边的小屋')
-    await expect(window.locator('.bar-status')).toHaveText('排队中')
+    await expect(window.locator('.node.selected .card2d-state')).toContainText('排队中')
     await window.keyboard.press('Control+Enter')
     await expect(window.getByText('已在排队')).toBeVisible()
     await openQueue(window)
@@ -78,7 +78,7 @@ test('cancelling the running picture stops it', async () => {
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '雾中灯塔')
-    await expect(window.locator('.bar-status')).toHaveText(/^生成中/)
+    await expect(window.locator('.node.selected .card2d-state')).toContainText(/\d+%/)
 
     await openQueue(window)
     await line(window, '雾中灯塔').getByRole('button', { name: '取消' }).click()
@@ -105,8 +105,8 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     await draft.locator('.card2d-field').fill('雾中灯塔')
     await draft.locator('.card2d-field').press('Enter')
     await expect(draft).toHaveCount(0)
-    // The draft closes before its create and run requests finish. Let draftAt dismiss the first inspector.
-    await expect(window.locator('.inspector')).toBeVisible()
+    // The draft closes before its create and run requests finish. Let draftAt let go of the first picture.
+    await expect(window.locator('.node.selected')).toBeVisible()
     await expect(pill(window)).toHaveAttribute('aria-description', '1 项生成中')
     await makePicture(window, [0.7, 0.3], '海边的小屋')
     await expect(pill(window)).toHaveAttribute('aria-description', '1 项生成中，1 项排队中')
@@ -126,7 +126,7 @@ test('移除 on a failed run takes it off the queue, and the queue off the heade
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
     // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
-    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await window.getByText('复制参数', { exact: true }).click()
     await expect(window.locator('.toasts p', { hasText: '已复制 1 张图片的参数' })).toBeVisible()
     await resizeCopiedRecipes(app, 2560)
@@ -196,13 +196,13 @@ test('quitting asks about the picture being made: 继续生成 keeps the window 
   const app = await launch(undefined, SLOW)
   const window = await app.firstWindow()
   await makePicture(window, [0.5, 0.4], '雾中灯塔')
-  await expect(window.locator('.bar-status')).toHaveText(/^生成中/)
+  await expect(window.locator('.node.selected .card2d-state')).toContainText(/\d+%/)
 
   await answerWith(app, '继续生成')
   await app.evaluate(({ app }) => app.quit())
   await expect.poll(() => answered(app), { timeout: 10_000 }).toEqual(['还有 1 个任务正在生成 关闭后会中断 继续生成 关闭'])
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true)
-  await expect(window.locator('.bar-status')).toHaveText(/^生成中/)
+  await expect(window.locator('.node.selected .card2d-state')).toContainText(/\d+%/)
 
   await answerWith(app, '关闭')
   const child = app.process()

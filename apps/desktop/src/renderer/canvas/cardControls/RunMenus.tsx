@@ -10,11 +10,10 @@ import { useLacks } from './runCheck'
 
 /**
  * Opens the 缺 N 项 menu of picture `id`'s run button, as the run key asks where a click on it would: on whichever of its
- * run buttons shows (`useNeeding`). The inspector unfolds, as for 运行于, since its foot holds the button while the card
- * is drawn smaller, and the one of several pictures selected.
+ * run buttons shows (`useNeeding`): the card's, or the one in the bar over it while the card is drawn too small for its own.
  */
 export function askNeeds(store: Store, id: string): void {
-  store.set({ inspectorFolded: false, needsAsked: id })
+  store.set({ needsAsked: id })
 }
 
 /**

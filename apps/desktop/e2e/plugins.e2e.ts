@@ -96,7 +96,7 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await expect.poll(() => lines).toContain('[kernel] activated plugin test.notes')
-    await window.getByRole('button', { name: '更多' }).click()
+    await window.getByRole('button', { name: '更多', exact: true }).click()
     await window.getByRole('button', { name: '添加便签', exact: true }).click()
     await expect(window.locator('[data-node]')).toHaveCount(1)
     await window.keyboard.press('Shift+J')
@@ -314,7 +314,7 @@ async function editPicture(window: Page, name: string) {
 /** Takes an edit tool from its page rail. Fixture steps without a group are under 更多. */
 async function addStep(window: Page, name: string) {
   const rail = window.locator('.edit-page').getByRole('navigation', { name: '编辑工具' })
-  await rail.getByRole('button', { name: '更多' }).click()
+  await rail.getByRole('button', { name: '更多', exact: true }).click()
   await window.getByRole('menuitem', { name }).click()
 }
 
@@ -361,7 +361,7 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     await card.locator('.state-open').click()
     const panel = window.getByRole('complementary', { name: '编辑面板' })
     await expect(panel).toContainText('未安装：插件「test.steps」，安装后恢复')
-    await card.getByRole('button', { name: '更多' }).click()
+    await card.getByRole('button', { name: '更多', exact: true }).click()
     await window.getByRole('menuitem', { name: '移除' }).click()
     await expect(card).toHaveCount(0)
   } finally {
