@@ -178,3 +178,27 @@ it('takes the card of a shot away with it but no note, and brings both back by o
   film.undo()
   expect(film.bus.document).toEqual(before)
 })
+
+it.each<[string, NodeRecord[]]>([
+  // The first episode's, full, and the second's beside it with room, in one round both that has room under them.
+  [
+    'of another episode, or one round both',
+    [frame('both', -100, -100, 1400, 2400), frame('own', 0, 0, 452, 500), frame('other', 460, 0, 800, 500)],
+  ],
+  ['of something else that stands in its own', [frame('own', 0, 0, 1300, 500), frame('other', 460, 0, 800, 500)]],
+])('puts a new card under everything, not into the frame %s, where its own is full and hemmed in', (_, around) => {
+  const hems = [at(card('below', [], 'gone'), 40, 560), at(card('beside', [], 'gone'), 1340, 40)]
+  const film = setup([...around, at(card('one'), 66, 68), ...hems], { shots })
+  const lowest = Math.max(...around.map(({ position, params }) => position.y + Number(params['h'])))
+  const [added] = add(film, missing('s2'))
+  expect(film.bus.document.nodes[added!]!.position.y).toBeGreaterThan(lowest)
+  expect(inside(film, 'other')).toEqual([])
+})
+
+it('opens a collapsed frame that a card goes into', () => {
+  const closed = { ...frame('board', 0, 0, 1000, 1000), params: { name: '夜航', w: 1000, h: 1000, collapsed: true } }
+  const film = setup([closed, at(card('one'), 66, 68)], { shots })
+  const [added] = add(film, missing('s2'))
+  expect(inside(film, 'board')).toContain(added)
+  expect(readFrame(film.bus.document.nodes['board'])).toMatchObject({ w: 1000, h: 1000, collapsed: false })
+})

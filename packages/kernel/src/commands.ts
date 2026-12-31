@@ -36,7 +36,7 @@ import {
   type Socket,
 } from './shared/image'
 import { kindOf, mediaAssetSchema } from './shared/media'
-import { cardOfShot, latestSince, takesOver } from './shared/shots'
+import { cardToMake, latestSince, takesOver } from './shared/shots'
 import { shotDisplayNumber, shotPicture } from './shared/storyboard'
 import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
@@ -678,7 +678,7 @@ export const editShots = defineCommand({
     if (!cards.length) return { ids: [] }
     const doc = tx.document
     const board = readFilm(doc.nodes).film.episodes.find((item) => item.id === episode)
-    const there = cards.map((card) => ('missing' in card && card.missing ? cardOfShot(doc, card.shot) : undefined))
+    const there = cards.map((card) => ('missing' in card && card.missing ? cardToMake(doc, card.shot, card.recipe.output) : undefined))
     const added = cards.flatMap((card, i) => {
       if (there[i] !== undefined) return []
       const at = board?.story.shots.findIndex(({ id }) => id === card.shot) ?? -1
@@ -720,7 +720,8 @@ export const editShots = defineCommand({
     if (ids.some((id) => doc.nodes[id])) return { ids }
     for (const { id, box } of frames) {
       const { x, y, w, h } = box
-      if (id !== undefined) tx.put('nodes', { ...tx.node(id), params: { ...tx.node(id).params, w, h } })
+      // In a collapsed one they would be out of sight.
+      if (id !== undefined) tx.put('nodes', { ...tx.node(id), params: { ...tx.node(id).params, w, h, collapsed: false } })
       else {
         const name = board!.story.title.trim() || board!.name
         tx.add('nodes', { id: tx.newId(), type: FRAME, position: { x, y }, params: { name, w, h, collapsed: false } })

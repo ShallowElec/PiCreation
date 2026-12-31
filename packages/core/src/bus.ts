@@ -274,9 +274,10 @@ export interface BusOptions {
   shown?: (node: NodeRecord, document: ProjectDocument) => NodeRecord | undefined
   /**
    * Whether `node`, which a step of `maker` made and left as `made`, is to stay when the step is undone, for what it has got
-   * since that no step holds, as the pictures of a run. The rest of the step goes back beside it.
+   * since that no step holds, as the pictures of a run. The rest of the step goes back beside it. `beside` are the ids of
+   * all the nodes the step made.
    */
-  holds?: (node: NodeRecord, made: NodeRecord | undefined, maker: Actor) => boolean
+  holds?: (node: NodeRecord, made: NodeRecord | undefined, maker: Actor, beside: ReadonlySet<string>) => boolean
 }
 
 /**
@@ -691,9 +692,10 @@ export class CommandBus {
   #holding({ entry: { actor, nodes }, changes }: Next, kept: ReadonlySet<string> = new Set()): Rules {
     const { holds } = this.#options
     const made = new Map(changes.flatMap(({ table, id, before, after }) => (table === 'nodes' && !before && after ? [[id, after]] : [])))
+    const beside = new Set(made.keys())
     const stays = (node: NodeRecord | undefined) => {
       const first = node && made.get(node.id)
-      return !!first && (kept.has(node.id) || !!holds?.(node, first as NodeRecord, actor))
+      return !!first && (kept.has(node.id) || !!holds?.(node, first as NodeRecord, actor, beside))
     }
     const staysOn = ({ id, from, to }: EdgeRecord) =>
       kept.has(id) || stays(this.#doc.nodes[to.node]) || (!!nodes && !nodes.includes(to.node) && stays(this.#doc.nodes[from.node]))

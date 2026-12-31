@@ -23,6 +23,7 @@ import type { RunOrigin } from './runs'
 import type { SessionBackends } from './session'
 import type { History, Request, SaveState } from './shared/api'
 import type { Principal } from './shared/auth'
+import { holdsOthersShots } from './shared/board'
 import { sameGeneration } from './shared/delivery'
 import { choicesNamed } from './shared/exported'
 import {
@@ -161,8 +162,10 @@ export class ProjectEdits {
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
-      holds: (node, made, maker) =>
-        keepProtectedCut(node, made) || (/^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id))),
+      holds: (node, made, maker, beside) =>
+        keepProtectedCut(node, made) ||
+        holdsOthersShots(this.bus.document, node, beside) ||
+        (/^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id))),
     })
     keepWordsOnUndo(this.bus)
 

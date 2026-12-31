@@ -43,6 +43,16 @@ export function boardsOf(doc: ProjectDocument, episode: Pick<Episode, 'story'>):
     .map(({ id }) => id)
 }
 
+/**
+ * Whether frame `node`, which one step made with the cards of shots `beside` it, holds one of a shot that was added since:
+ * taken back with that step, it would leave that card standing loose.
+ */
+export function holdsOthersShots(doc: ProjectDocument, node: NodeRecord, beside: ReadonlySet<string>): boolean {
+  if (!readFrame(node)) return false
+  const isShot = (id: string) => readImage(doc.nodes[id])?.shotId !== undefined
+  return [...beside].some(isShot) && membersOf(doc, node.id, pictureBox).some((id) => !beside.has(id) && isShot(id))
+}
+
 /** A card to add, by the shape of what it makes or shows. */
 export interface BoardCard {
   shot: string
@@ -51,16 +61,20 @@ export interface BoardCard {
 
 export interface BoardPlaces {
   positions: { x: number; y: number }[]
-  /** Frames to add, or, with the id of one, to make larger. */
+  /** Frames to add, or, with the id of one, to open, as large as it has to be for the cards that go into it. */
   frames: { id?: string; box: Box }[]
 }
+
+const encloses = (outer: Box, { x, y, w, h }: Box): boolean =>
+  outer.x <= x && outer.y <= y && outer.x + outer.w >= x + w && outer.y + outer.h >= y + h
 
 const heightOf = ({ width, height }: BoardCard['shape']) => (NODE_SIZE * height) / width
 
 /**
  * Where new cards of `episode` go: in its frame, at the place its shot has in the order of the board, or the next one
  * free there. A frame with no room grows down, or else to the right, but never over anything that is not in it; one that
- * cannot is left as it is, and the cards go in a new one. That stands under everything on the canvas, with a place for
+ * cannot is left as it is, and the cards go in a new one, never into a frame of something else that stands in or round it.
+ * That stands under everything on the canvas, with a place for
  * every shot, so that the cards added later stand in order without any being moved. Nothing already there moves.
  */
 export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'>, cards: readonly BoardCard[]): BoardPlaces {
@@ -79,11 +93,15 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
   const areas = new Map(
     Object.values(doc.nodes).flatMap((node) => (node.type === FRAME && readFrame(node) ? [[node.id, areaOf(doc, node.id)]] : [])),
   )
-  const grown = new Set<string>()
+  const used = new Set<string>()
   const fresh: Box[] = []
 
-  /** The first place free for a card of `size` in `area` from place `at` on, else before it. */
-  const placeIn = (area: Box, size: { w: number; h: number }, at: number) => {
+  /** The frames but `id` that are not round all of `area`: what stands there is theirs, also where they have room. */
+  const besides = (area: Box, id?: string) => [...areas].flatMap(([other, box]) => (other === id || encloses(box, area) ? [] : [box]))
+
+  /** The first place free for a card of `size` in `area`, that of frame `id`, from place `at` on, else before it. */
+  const placeIn = (area: Box, size: { w: number; h: number }, at: number, id?: string) => {
+    const others = [...taken, ...besides(area, id)]
     const columns = Math.max(1, Math.floor((area.w - 2 * PAD + CARD_GAP) / COLUMN))
     const rows = Math.floor((area.h - 2 * PAD + CARD_GAP) / row)
     const places = Array.from({ length: columns * rows }, (_, i) => i)
@@ -93,7 +111,7 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
         y: area.y + PAD + CARD_CHROME.top + Math.floor(i / columns) * row,
       }
       const box = pictureFootprint({ ...spot, ...size })
-      if (box.x + box.w > area.x + area.w || taken.some((other) => intersects(box, other))) continue
+      if (box.x + box.w > area.x + area.w || others.some((other) => intersects(box, other))) continue
       taken.push(box)
       return spot
     }
@@ -102,9 +120,7 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
 
   /** `area` of frame `id` with room for one more row or column, where nothing but it stands there. */
   const more = (id: string, area: Box): Box | undefined => {
-    const within = (outer: Box) =>
-      outer.x <= area.x && outer.y <= area.y && outer.x + outer.w >= area.x + area.w && outer.y + outer.h >= area.y + area.h
-    const others = [...taken, ...[...areas].flatMap(([other, box]) => (other === id || within(box) ? [] : [box])), ...fresh]
+    const others = [...taken, ...besides(area, id), ...fresh]
     const down = { x: area.x, y: area.y + area.h, w: area.w, h: row }
     const right = { x: area.x + area.w, y: area.y, w: COLUMN, h: area.h }
     // A card that stands across the edge is in the frame, or was put there by a person: it is no reason not to grow.
@@ -117,16 +133,18 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
   const inFrame = (id: string, size: { w: number; h: number }, at: number) => {
     // Twice at most: what stands across the edge may take the first row added.
     for (let area: Box | undefined = areas.get(id)!, tries = 0; area && tries < 3; area = more(id, area), tries++) {
-      const spot = placeIn(area, size, at)
+      const spot = placeIn(area, size, at, id)
       if (!spot) continue
-      if (tries) grown.add(id)
+      used.add(id)
       areas.set(id, area)
       return spot
     }
     return undefined
   }
 
-  const boards = boardsOf(doc, episode)
+  // One round another of them, as a person puts round several storyboards, is not the storyboard's own.
+  const held = boardsOf(doc, episode)
+  const boards = held.filter((id) => !held.some((other) => other !== id && encloses(areas.get(id)!, areas.get(other)!)))
   const positions = cards.map(({ shot }, i) => {
     const size = boxes[i]!
     // Another version of a shot leaves the places of the others to them.
@@ -154,5 +172,5 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
     fresh.push(area)
     return placeIn(area, size, at < places ? at : 0)!
   })
-  return { positions, frames: [...[...grown].map((id) => ({ id, box: areas.get(id)! })), ...fresh.map((box) => ({ box }))] }
+  return { positions, frames: [...[...used].map((id) => ({ id, box: areas.get(id)! })), ...fresh.map((box) => ({ box }))] }
 }
