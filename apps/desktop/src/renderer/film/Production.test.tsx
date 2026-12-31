@@ -471,6 +471,44 @@ it.each([
   expect(there().clips[0]!.source?.asset).toBe(videoOf('d').asset)
 })
 
+it.each([
+  ['a picture came to it before the kernel read it', true],
+  ['one of its shots was joined to another', false],
+])('changes the captions of another episode over its locked pictures, where %s', async (_, lands) => {
+  const { page, others, nodes, produce, store } = await open()
+  const { film } = readFilm(nodes())
+  const clips = following.clips.slice(1).flatMap((clip) => ['shot-9', 'shot-8'].map((shotId) => ({ ...clip, id: `of-${shotId}`, shotId })))
+  const next = {
+    ...emptyEpisode('two', '第二集'),
+    cuts: [storedCut({ ...following, id: 'next', clips, captions: [], locked: ['picture'] })],
+    activeCut: 'next',
+    shots: [{ id: 'shot-9', references: [], joined: [{ shot: 'shot-8', card: 'card-shot-8' }] }],
+  }
+  next.story.shots = [{ ...emptyShot('1'), id: 'shot-9', action: '灯塔', imageIds: [] }]
+  others('film.save', filmEdit(film, { ...film, episodes: [...film.episodes, next] }, nodes(), 1))
+  others('picture.finish', { ...videoOf('c'), shotId: 'shot-8' })
+  await page.settle()
+  const there = () => readFilm(store.state.doc.nodes).film.episodes[1]!
+  const stored = there().cuts[0]!.clips
+  produce.mockImplementation(async () => {
+    if (lands) others('picture.finish', { ...videoOf('d'), shotId: 'shot-9' })
+    const { doc, rev } = store.state
+    const [open, read] = readFilm(doc.nodes).film.episodes.map((episode) =>
+      structuredClone(followCut(doc, episode, episode.cuts[0]!, backend)),
+    )
+    const cut = { ...structuredClone(read!), captions: original.captions }
+    const workedOn = { rev, cut: open!, others: [{ episodeId: 'two', cut: read! }] }
+    return { points: [], notices: [], otherCuts: [{ episodeId: 'two', cut }], workedOn }
+  })
+  await page.click('预览导演剪辑')
+  await page.settle()
+  expect(page.text()).not.toContain('已锁定')
+  await page.click('更新 1 个目标剪辑')
+  await page.settle()
+  expect(there().cuts[0]!.captions).toHaveLength(1)
+  expect(there().cuts[0]!.clips).toEqual(stored)
+})
+
 const proposal: Cut = {
   ...original,
   clips: [original.clips[0]!, { ...original.clips[1]!, fit: 'contain' }],

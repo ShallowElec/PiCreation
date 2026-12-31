@@ -262,6 +262,12 @@ export interface WorkedOn {
   others?: { episodeId: string; cut: Cut }[]
 }
 
+/** `cut` of an answer, which brings clips of its own, with those of `known` that it holds: what is stored of them goes with these. */
+export const withKnownClips = (cut: Cut, known: readonly FilmClip[]): Cut => ({
+  ...cut,
+  clips: cut.clips.map((clip) => known.find((had) => equal(had, clip)) ?? clip),
+})
+
 /** What an answer is of, or is laid on: a film, and one of its cuts as it plays in `doc`. */
 export interface Basis {
   doc: ProjectDocument
