@@ -435,6 +435,16 @@ describe('RunQueue', () => {
     expect(states()).toEqual([{ node: 'a', state: 'running', kind, progress: 0.5, ...reported }])
   })
 
+  it('does not say all is done of a run still under way whose engine does, as while its picture is decoded and stored', () => {
+    const { runs, states } = queue()
+    const decoding: Run = (_signal, progress) => {
+      progress({ fraction: 1, phase: '生成中' })
+      return new Promise(() => undefined)
+    }
+    runs.add('a', decoding, LOCAL_LANE)
+    expect(states()).toEqual([{ node: 'a', state: 'running', kind: 'generate', progress: 0.99, phase: '生成中' }])
+  })
+
   it('cancels a running node without reporting a failure, and moves on', async () => {
     const { runs, plan, ctl, done, states, settle } = queue()
     runs.start(['a', 'b'], plan)
