@@ -575,8 +575,8 @@ test('exports a two-shot episode with inspected previews after switching episode
     const board = page.getByRole('main', { name: '分镜' })
     const shots = board.getByLabel('分镜列表').getByRole('article')
     await expect(shots).toHaveCount(2)
-    await shots.nth(0).getByLabel('画面').fill('码头上的阿遥')
-    await shots.nth(1).getByLabel('画面').fill('灯塔前的阿遥')
+    await shots.nth(0).getByLabel('画面', { exact: true }).fill('码头上的阿遥')
+    await shots.nth(1).getByLabel('画面', { exact: true }).fill('灯塔前的阿遥')
 
     await views.getByRole('button', { name: '剪辑', exact: true }).click()
     const editor = page.getByRole('main', { name: '剪辑' })
