@@ -104,6 +104,7 @@ export type BoardPicks = z.infer<typeof boardPicksSchema>
 /**
  * What a new card of shot `shot` starts with: the choice for that shot, else the one for all of `episode`, while its model
  * is offered here, else what the storyboard used last (`boardRecipe`); in the size picked, or the film's (`shotRecipe`).
+ * It makes one picture, however many a person's others draw: a storyboard has many shots, and more come from the card.
  */
 export function pickedRecipe(
   doc: ProjectDocument,
@@ -113,7 +114,8 @@ export function pickedRecipe(
 ): Recipe {
   const { all, shots } = picks[episode.id] ?? {}
   const pick = [shots?.[shot], all].find((one) => one && offering.models.some(({ id }) => id === one.model))
-  const start = pick ? fitChange(usual, { model: pick.model, tier: pick.tier }, offering) : boardRecipe(doc, episode, usual, offering)
+  const one = { ...usual, count: 1 }
+  const start = pick ? fitChange(one, { model: pick.model, tier: pick.tier }, offering) : boardRecipe(doc, episode, one, offering)
   return { ...shotRecipe(doc, shot, start, offering), ...pick?.size }
 }
 

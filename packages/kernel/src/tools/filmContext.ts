@@ -19,6 +19,7 @@ import {
   type OpenFilm,
 } from '../shared/film'
 import { unedited } from '../shared/followCut'
+import { FRAME } from '../shared/frame'
 import { readImage, shownResult, type Offering, type Recipe } from '../shared/image'
 import { mediaOf } from '../shared/media'
 import { filmChange } from '../shared/reviews'
@@ -78,6 +79,16 @@ const shown = new WeakMap<Handles, Map<string, number>>()
 export function sawFilmCard(ctx: ToolContext, id: string): boolean {
   const rev = shown.get(ctx.handles)?.get(id)
   return rev !== undefined && ctx.session.bus.writtenAt('nodes', id) <= rev
+}
+
+/** Whether the agent has been told of card `id`, however it is by now. */
+export const knowsCard = (ctx: ToolContext, id: string): boolean => !!shown.get(ctx.handles)?.has(id) || ctx.handles.seen(id) !== undefined
+
+/** The agent was told that cards `ids` are there, without what they hold. */
+export function toldOfCards(ctx: ToolContext, ids: Iterable<string>): void {
+  let seen = shown.get(ctx.handles)
+  if (!seen) shown.set(ctx.handles, (seen = new Map()))
+  for (const id of ids) if (!seen.has(id)) seen.set(id, -1)
 }
 
 export function sawFilm(ctx: ToolContext, at: FilmAt, cards?: ReadonlySet<string>): void {
@@ -237,6 +248,8 @@ function commitFilm(ctx: ToolContext, at: FilmAt, command: string, args: unknown
           return STALE
         }
         if (!changedByAnother(id, table)) continue
+        // A storyboard's frame opens or grows for the cards put into it: the command's own doing, which overwrites nobody.
+        if (before && after && command === 'shot.edit' && 'type' in before && before.type === FRAME) continue
         // Choosing a take or joining shots changes their cards, but never edits a recipe on the agent's behalf.
         if (before && command === 'shot.edit' && sawFilmCard(ctx, id)) continue
         if (!before || !after || !handles.seen(id)) return STALE
