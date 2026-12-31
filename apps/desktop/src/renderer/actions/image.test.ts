@@ -431,6 +431,23 @@ it.each<[string, (store: Store) => Promise<unknown>, ShownPrice | undefined, boo
   expect([prices?.['p'], shown?.['p']]).toEqual([price, steps ? carried(1) : undefined])
 })
 
+it('重试 of a press for shots without a picture has those that got one since left out, and says so where all have', async () => {
+  const { store, sent } = instructed()
+  const { nodes } = store.state.doc
+  const shown = nodes['p']!
+  const waiting = { ...shown, id: 'w', params: { ...shown.params, shotId: 's1', results: [], steps: [] } }
+  store.set({ doc: { nodes: { w: waiting }, edges: {} } })
+  const failure = stoppedAt({ cost: usd(0.9) })
+  const press = () => retryPicture(store, { ...failure, node: 'w', retry: { ...failure.retry, missing: true } })
+  await press()
+  expect(sent.mock.lastCall).toEqual([['w'], { missing: true, prices: { w: { cost: usd(0.9) } } }])
+  sent.mockClear()
+  store.set({ doc: { nodes: { w: waiting, p: { ...shown, params: { ...shown.params, shotId: 's1' } } }, edges: {} } })
+  await press()
+  expect(sent).not.toHaveBeenCalled()
+  expect(vi.mocked(toast).mock.lastCall).toEqual(['镜头已有画面，未重新生成'])
+})
+
 it('a 重试 that names the price of the step it stopped on carries that alone, not what was counted of those before it', async () => {
   const { store, steps } = instructed()
   const before = { places: {}, cost: [usd(0.02)] }

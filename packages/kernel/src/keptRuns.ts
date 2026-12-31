@@ -237,6 +237,7 @@ const failedSchema = z.object({
     .object({
       why: z.string(),
       of: z.array(z.object({ node: z.string(), left: z.int(), unit: z.string(), price: shownPriceSchema, told: costSchema.optional() })),
+      missing: z.literal(true).optional(),
     })
     .optional(),
   instead: offerSchema.optional(),

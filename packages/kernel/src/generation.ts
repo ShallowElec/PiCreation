@@ -418,7 +418,7 @@ export class GenerationRuns {
       const together = await stop
       if (together) throw together
     }
-    throw new RunFailure(dearerWords(now, price.cost ? [price.cost] : []), { retry: offerOfAll({ [job.node]: price }) })
+    throw new RunFailure(dearerWords(now, price.cost ? [price.cost] : []), { retry: offerOfAll({ [job.node]: price }, kept.missing) })
   }
 
   /**
@@ -467,8 +467,9 @@ export class GenerationRuns {
     for (const { job } of others) this.#use.runs.cancel(job.node)
     const all = [{ job: first.job, left: first.job.recipe.count - first.index, price, told }, ...others]
     const of = all.map((o) => ({ node: o.job.node, left: o.left, unit: unitOf(o.job), price: o.price, told: o.told?.cost }))
-    const { message, retry } = stoppedWords({ why, of }, first.index)
-    return new RunFailure(message, { retry, stopped: { why, of } })
+    const stopped = { why, of, ...(first.missing && { missing: first.missing }) }
+    const { message, retry } = stoppedWords(stopped, first.index)
+    return new RunFailure(message, { retry, stopped })
   }
 
   /** Keeps a run as it is now, and lets go of the paid request `done`, whose results it has. */

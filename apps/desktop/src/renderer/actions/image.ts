@@ -54,7 +54,7 @@ import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { cardSettings, goesByFilm, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
-import { takesOver } from '@picreation/kernel/shared/shots'
+import { hasPicture, takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { applyRefs } from '@picreation/kernel/shared/refs'
@@ -825,12 +825,15 @@ export async function runDraft(store: Store, id: string, draft: Draft, said: Sai
 /**
  * Makes the picture of failed run `run` again, at what the button pressed `said`. A 重试 that names the price the run
  * stopped on, which is that of the picture alone, pays that and no more: its edit steps then stop at theirs. One for
- * several that stopped together (`Offer.all`) makes them all, each at its own.
+ * several that stopped together (`Offer.all`) makes them all, each at its own. Of a press for the shots without a picture,
+ * those that have got one since are left out, as they would be paid for again.
  */
 export async function retryPicture(store: Store, { node, retry }: Extract<RunState, { state: 'failed' }>, said?: SaidCosts): Promise<void> {
   if (!retry) return run(store, [node], said)
-  const { cost, hourly, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
-  await run(store, Object.keys(all), Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])))
+  const { cost, hourly, missing, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
+  const ids = Object.keys(all)
+  if (missing && ids.every((id) => hasPicture(store.state.doc, id, new Set()))) return void toast('镜头已有画面，未重新生成')
+  await run(store, ids, Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])), missing && { missing })
 }
 
 /**

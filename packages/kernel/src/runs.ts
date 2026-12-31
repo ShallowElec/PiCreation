@@ -79,6 +79,8 @@ export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
 export interface Stopped {
   why: string
   of: { node: string; left: number; unit: string; price: ShownPrice; told?: Cost | undefined }[]
+  /** The press left out shots with a picture (`KeptRun.missing`), as its 重试 is to. */
+  missing?: true | undefined
 }
 
 /** What a run's failure carries besides its message, by name, as most of it is text a wrong place would take as well. */

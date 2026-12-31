@@ -2403,6 +2403,23 @@ describe('Session', () => {
     expect([made(), stopped()]).toEqual([ten().map(() => 1), []])
   })
 
+  it('leaves out on 重试 of a press for shots without a picture one that got a picture since, and pays for the others alone', async () => {
+    const { session, spend, create, stopped, idle } = await several([], platform, yuan(100))
+    const ids = ['a', 'b', 'c'].map((shotId) => create({ ...params({ model: 'cloud', count: 1 }), shotId }))
+    const press = async (prices: Record<string, ShownPrice>, missing?: true) => {
+      await spend.run({ actor: 'user', kind: 'generate', nodes: ids, prices, ...(missing && { missing }) })
+      await idle()
+    }
+    await press(Object.fromEntries(ids.map((id) => [id, at(0.1)])), true)
+    const retry = stopped()[0]!.retry!
+    expect(retry).toMatchObject({ missing: true, all: { [ids[1]!]: at(0.25) } })
+    create({ ...params(), shotId: 'b', results: [{ asset: await photo(session), width: 40, height: 30 }] })
+    await press(retry.all!, retry.missing)
+    const made = ids.map((id) => readImage(session.bus.document.nodes[id])!.results.length)
+    // The runner charges ¥0.2 for each of the two.
+    expect([made, session.ledger.total()]).toEqual([[1, 0, 1], [yuan(0.4)]])
+  })
+
   it.each([
     ['above its budget at the prices its form showed', 0.15, true],
     ['within its budget at those, though they went up since', 0.25, false],
