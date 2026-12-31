@@ -187,6 +187,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // left to render. Reduced motion keeps every picture flat, as turning the 3D view off does: a cut into a scene in depth
   // is the harder to follow. A phone's screen has no room for one.
   const inspectorShown = useStore(store, (s) => paramsOpen(s, solo))
+  const pagePanelShown = useStore(store, (s) => !s.pageFolded)
   const library = usePanel(store, 'left')
   const depth = useStore(store, (s) => s.preferences.depthView) && !motionOff() && !narrow
   const ahead = depth && !editing && !draft && !comparing && !review ? solo : null
@@ -199,7 +200,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     // As it is on the canvas: while the page is open, `scene` gives it the shape of the state looked at.
     rect: focused ? nodeRect(focused.node, focused.p) : null,
     look: page?.look.step,
-    panel: inspectorShown,
+    panel: pagePanelShown,
     library,
     open: openNode !== null,
   })

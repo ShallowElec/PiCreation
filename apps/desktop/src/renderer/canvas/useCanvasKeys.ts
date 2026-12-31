@@ -118,11 +118,14 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       // well would do two things at once. In a tool that works at once, on the button last pressed with the pointer, that
       // would do the last thing again, as turning the picture once more: there Enter is 完成, as that button says. A button
       // the keys went to is there to be pressed.
+      // Behind 浏览结果, a button of the canvas pressed before it opened still has the focus, and is not what is meant.
+      const behind = () => k.reviewing && (e.target as HTMLElement).closest('.review, .canvas')?.matches('.canvas')
+      const presses = isPressable(e.target) && !behind()
       const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
-      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target) && !ends) return
+      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && presses && !ends) return
       if (e.code === 'Space') {
         // A button reached by Tab keeps its native press, in particular a question's answer, which ignores Enter.
-        if (isPressable(e.target)) return
+        if (presses) return
         space.current = true
         root.current?.classList.add('panning')
         e.preventDefault()
@@ -310,7 +313,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       reviewGrid: () => t.review.grid(),
       reviewLike: () => t.review.like(),
       reviewLikedOnly: () => t.review.likedOnly(),
-      reviewPick: () => t.review.pick(),
+      reviewPick: (e) => {
+        // Kept from a button behind the review that still has the focus, which would be pressed as well.
+        e.preventDefault()
+        t.review.pick()
+      },
       reviewRemove: () => t.review.remove(),
       reviewExport: () => t.review.export(),
       onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
