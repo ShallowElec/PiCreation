@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-pi3d",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "Pi3D.cpp 本地引擎",
   "description": "用本机的 Pi3D.cpp 和 TRELLIS.2 或 Pixal3D 将单张图片做成带材质的三维模型。需要 Linux 和 NVIDIA 显卡，不用启动 ComfyUI。",
@@ -15,7 +15,7 @@
       "enginePath": {
         "type": "file",
         "title": "Pi3D.cpp 程序",
-        "description": "选择可信的 pi3d 可执行文件，选中后会运行显卡检测。留空不启用。"
+        "description": "可直接安装推荐版本。未使用托管版本时，也可指定可信的 pi3d-server 或 pi3d 程序，选中后会检测显卡。"
       },
       "modelRoots": {
         "type": "folders",
