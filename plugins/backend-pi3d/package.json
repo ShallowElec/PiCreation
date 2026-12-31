@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-backend-pi3d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Single-image PBR reconstruction using a locally configured Pi3D.cpp executable.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
