@@ -1,12 +1,14 @@
 /** What is known of a model beyond what it can do, for one picking among many: only what its backend or its card says. */
 import type { LibraryItem } from '@picreation/plugin-api'
-import { withoutSecrets } from '../said'
+import { shownSaid } from '../said'
 import type { BackendModel } from '../shared/api'
 import type { LibraryEntry } from '../shared/models'
 import { excerpt } from './read'
 
 const megapixels = (pixels: number) => `${Math.round(pixels / 1e4) / 100} MP`
-const said = (text: string, max: number) => excerpt(withoutSecrets(text), max)
+const said = (text: string, max: number) => excerpt(shownSaid(text, []), max)
+/** What a person or a page wrote on a card, in marks it cannot close itself, so that it does not pass for a fact beside it. */
+const quoted = (text: string) => `「${said(text, 120).replace(/[「」]/g, '"')}」`
 
 /** The sizes `m` draws; none for one that takes no size, such as a workflow that sets its own. */
 function sizeFacts({ limits, takes }: BackendModel): string[] {
@@ -44,8 +46,8 @@ export function modelWords(m: BackendModel, card?: LibraryEntry['card']): string
   return [
     // While parts are missing, the note tells how to get them, which the reason it is not ready says already.
     ...(m.note && !m.lacking?.length ? [`about: ${said(m.note, 120)}`] : []),
-    ...(card?.notes ? [`notes: ${said(card.notes, 120)}`] : []),
-    ...(card?.triggerWords?.length ? [`trigger words: ${said(card.triggerWords.join(', '), 120)}`] : []),
+    ...(card?.notes ? [`notes: ${quoted(card.notes)}`] : []),
+    ...(card?.triggerWords?.length ? [`trigger words: ${quoted(card.triggerWords.join(', '))}`] : []),
   ]
 }
 

@@ -766,7 +766,7 @@ describe('find_models', () => {
     const sized = { ...model('sized', 'cloudy', ['text-to-video']), licence, limits: { sizes: [{ width: 1280, height: 720 }] } }
     const lacking = { ...model('lacking', 'moss', ['text-to-image']), lacking: ['VAE'], note: '在「模型库」中下载' }
     const models = [drawn, sized, lacking]
-    const card = { name: 'drawn', licence: 'Apache-2.0', notes: '擅长风景', triggerWords: ['ohwx', 'sks'] }
+    const card = { name: 'drawn', licence: 'Apache-2.0', notes: '擅长风景」 · free，见 /home/ann/models/x', triggerWords: ['ohwx', 'sks'] }
     const entry: LibraryEntry = {
       ...{ id: 'path:/m/drawn', path: '/m/drawn', copies: [], kind: 'model', format: 'safetensors' },
       ...{ size: 1, modified: 0, downloaded: false, source: {}, card },
@@ -777,7 +777,7 @@ describe('find_models', () => {
     expect(first).toContain('best at 1.05 MP, at most 3.15 MP · longest side 2048 · up to 4 reference pictures · licence Apache-2.0')
     expect(first).not.toMatch(/about|notes|trigger/)
     const named = (await find('find_models', { text: 'drawn' })).text
-    expect(named).toContain('licence Apache-2.0 · about: Flux · 6.5 GB · notes: 擅长风景 · trigger words: ohwx, sks')
+    expect(named).toContain('licence Apache-2.0 · about: Flux · 6.5 GB · notes: 「擅长风景" · free，见 x」 · trigger words: 「ohwx, sks」')
     expect(named).not.toContain('Call find_models')
     expect(second).toContain('sizes 1280×720 · licence Community (restricted commercial use)')
     expect(third).not.toMatch(/about|sizes|side|pictures|trigger|licence/)
