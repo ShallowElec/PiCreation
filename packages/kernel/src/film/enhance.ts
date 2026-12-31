@@ -17,8 +17,8 @@ const labels = {
   denoise: '降噪',
   sharpen: '锐化',
   interpolate: '运动补帧',
-  upscale: '超分辨率',
-  bridge: '补帧衔接',
+  upscale: '放大',
+  bridge: '镜头间补帧',
 }
 const extension = (alpha: boolean) => (alpha ? 'webm' : 'mp4')
 const clock = (fps: number) => `settb=1/${fps},setpts=N`
@@ -255,7 +255,7 @@ async function upscale(input: ProductionInput, work: Work, scale: 2 | 4) {
           '1',
           pattern(images),
         ],
-        '无法拆分超分输入帧',
+        '无法拆分要放大的画面',
       )
       await ncnn(input, runtime, dir, images, native)
       // Some NCNN builds exit successfully even when one frame failed. image2 would stop silently at the gap.
@@ -272,7 +272,7 @@ async function upscale(input: ProductionInput, work: Work, scale: 2 | 4) {
       await videoRun(
         input,
         ['-framerate', String(fps), '-start_number', '1', '-i', pattern(native), ...resize, ...videoEncoding(alpha), join(dir, part)],
-        '超分帧合成失败，请检查 FFmpeg 的 VP9 编码支持',
+        '放大后的画面合成失败，请检查 FFmpeg 的 VP9 编码支持',
       )
       const us = (frame: number) => Math.round((frame * 1e6) / fps)
       files.push(`file ${part}\nduration ${(us(from + size) - us(from)) / 1e6}\n`)
@@ -286,7 +286,7 @@ async function upscale(input: ProductionInput, work: Work, scale: 2 | 4) {
   await writeFile(list, files.join(''), { signal })
   const path = join(dir, `enhanced.${extension(alpha)}`)
   const audio = work.wav ? ['-i', work.wav, '-map', '0:v:0', '-map', '1:a:0', '-c:a', alpha ? 'libopus' : 'aac', '-b:a', '192k'] : []
-  await videoRun(input, ['-f', 'concat', '-safe', '1', '-i', list, ...audio, '-c:v', 'copy', path], '无法合并超分画面和原声')
+  await videoRun(input, ['-f', 'concat', '-safe', '1', '-i', list, ...audio, '-c:v', 'copy', path], '无法合并放大后的画面和原声')
   return replacedVideo(input, work.clip, path, [], { width: width * scale, height: height * scale, audio: work.audio, alpha })
 }
 

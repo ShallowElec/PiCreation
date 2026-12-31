@@ -66,7 +66,7 @@ const enhancements: Record<EnhanceOp['action'], string> = {
   denoise: '降噪',
   sharpen: '锐化',
   interpolate: '运动补帧',
-  upscale: '超分辨率',
+  upscale: '放大',
   bridge: '镜头间补帧',
 }
 
@@ -94,7 +94,7 @@ function Enhance({ view, clip, disabled, next, runBlock }: Tool & { next?: Playe
         operation = { ...base, action, ...(rate && { fps: Number(rate) }), ...(slow && { slow }) }
         break
       case 'upscale':
-        if (server) return { problem: '超分辨率仅可在本机项目中运行。' }
+        if (server) return { problem: '放大仅可在本机项目中运行。' }
         operation = { ...base, action, scale }
         break
       case 'stabilize':
