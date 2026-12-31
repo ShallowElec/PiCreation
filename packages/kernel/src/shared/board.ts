@@ -142,9 +142,15 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
     return undefined
   }
 
-  // One round another of them, as a person puts round several storyboards, is not the storyboard's own.
+  /** Whether frame `id` holds a card of a shot in another storyboard too. */
+  const isShared = (id: string) =>
+    membersOf(doc, id, pictureBox).some((card) => {
+      const shot = readImage(doc.nodes[card])?.shotId
+      return shot !== undefined && !order.has(shot) && shotAt(doc.nodes, shot) !== undefined
+    })
+  // One that a person puts round several storyboards is not this one's own; one with a group of its shots in it is.
   const held = boardsOf(doc, episode)
-  const boards = held.filter((id) => !held.some((other) => other !== id && encloses(areas.get(id)!, areas.get(other)!)))
+  const boards = held.filter((id) => !(isShared(id) && held.some((other) => other !== id && encloses(areas.get(id)!, areas.get(other)!))))
   const positions = cards.map(({ shot }, i) => {
     const size = boxes[i]!
     // Another version of a shot leaves the places of the others to them.

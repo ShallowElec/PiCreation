@@ -2,6 +2,7 @@
 import type { NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
 import { card, file, recipe, result, setup, shot, starts } from './fakeFilm'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { FRAME, membersOf, readFrame } from './shared/frame'
 import { cardRects, cardTitle, IMAGE, nodeRect, readImage } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
@@ -200,20 +201,47 @@ it('takes the card of a shot away with it but no note, and brings both back by o
   expect(film.bus.document).toEqual(before)
 })
 
+/** The records of a second episode, of shot `t1`, beside the first. */
+const second = (): NodeRecord[] => {
+  const { film } = readFilm(setup([], { shots }).bus.document.nodes)
+  const story = { ...film.episodes[0]!.story, shots: [shot('t1')] }
+  const { put } = filmEdit(film, { ...film, episodes: [...film.episodes, { ...emptyEpisode('e2', '第 2 集'), story }] }, {}, 1)
+  const added = put.filter(({ id }) => filmPlace(id)?.episode !== 'episode-1')
+  return added.map(({ id, params }) => ({ id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }))
+}
+
+it('puts a new card in the storyboard’s own frame, beside a group a person made of some of its cards', () => {
+  const grouped = [frame('board', 0, 0, 1400, 1500), frame('night', 10, 10, 430, 480)]
+  const film = setup([...grouped, at(card('one'), 66, 68), at(card('two', [], 's2'), 490, 68), at(card('three', [], 's3'), 914, 68)], {
+    shots,
+  })
+  const ids = add(film, missing('s4', 's5'))
+  expect(frames(film)).toHaveLength(2)
+  expect(inside(film, 'board')).toEqual(expect.arrayContaining(ids))
+  expect(inside(film, 'night')).toEqual(['one'])
+  expect(apart(film)).toBe(true)
+})
+
 it.each<[string, NodeRecord[]]>([
   // The first episode's, full, and the second's beside it with room, in one round both that has room under them.
   [
     'of another episode, or one round both',
-    [frame('both', -100, -100, 1400, 2400), frame('own', 0, 0, 452, 500), frame('other', 460, 0, 800, 500)],
+    [
+      ...second(),
+      frame('both', -100, -100, 1400, 2400),
+      frame('own', 0, 0, 452, 500),
+      frame('other', 460, 0, 800, 500),
+      at(card('t', [], 't1'), 526, 68),
+    ],
   ],
   ['of something else that stands in its own', [frame('own', 0, 0, 1300, 500), frame('other', 460, 0, 800, 500)]],
 ])('puts a new card under everything, not into the frame %s, where its own is full and hemmed in', (_, around) => {
   const hems = [at(card('below', [], 'gone'), 40, 560), at(card('beside', [], 'gone'), 1340, 40)]
   const film = setup([...around, at(card('one'), 66, 68), ...hems], { shots })
-  const lowest = Math.max(...around.map(({ position, params }) => position.y + Number(params['h'])))
+  const lowest = Math.max(...around.flatMap(({ type, position, params }) => (type === FRAME ? position.y + Number(params['h']) : [])))
   const [added] = add(film, missing('s2'))
   expect(film.bus.document.nodes[added!]!.position.y).toBeGreaterThan(lowest)
-  expect(inside(film, 'other')).toEqual([])
+  expect(inside(film, 'other')).not.toContain(added)
 })
 
 it('opens a collapsed frame that a card goes into', () => {
