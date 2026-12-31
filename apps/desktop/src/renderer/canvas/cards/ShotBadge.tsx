@@ -27,6 +27,5 @@ export function ShotBadge({ store, shot }: { store: Store; shot: string | undefi
 function goToShot(store: Store, shot: string): void {
   const place = shotAt(store.state.doc.nodes, shot)
   if (!place) return
-  store.set({ opened: { ...store.state.opened, episode: place.episode.id } })
-  goTo(store, { workspace: 'board', shot })
+  goTo(store, { workspace: 'board', shot, opened: { ...store.state.opened, episode: place.episode.id } })
 }
