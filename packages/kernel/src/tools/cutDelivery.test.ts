@@ -487,7 +487,7 @@ it('applies a production preview to the pictures its shots came to show since', 
 })
 
 /** Has the next tool put a picture of its own in the place of the first clip's: worked out of that, or a `candidate` made anew. */
-function puts(candidate?: string) {
+function puts(candidate?: string, meanwhile?: () => Promise<unknown>) {
   vi.mocked(produce).mockImplementationOnce(async ({ cut, dir, put }) => {
     const [first, ...rest] = cut.clips
     const { follows: _, ...own } = first!
@@ -498,6 +498,7 @@ function puts(candidate?: string) {
       return put(file, [from])
     }
     const asset = candidate ?? (await step('green', await step('blue', first!.source!.asset)))
+    await meanwhile?.()
     return { points: [], notices: [], cut: { ...cut, clips: [{ ...own, source: { asset, kind: 'image', name: '候选' } }, ...rest] } }
   })
 }
@@ -547,6 +548,27 @@ it('asks before a candidate takes the place of a picture that came since, and ag
   expect((await decide('accept')).details).toContainEqual(note)
   expect((await applying).isError).toBe(false)
   expect((await played())[0]!.source?.asset).toBe(file('9'))
+})
+
+it('applies at once nothing that would replace a picture that came at work, unless a candidate is agreed to', async () => {
+  kernel.connect(page.client, owner)
+  await board()
+  await finished('one', file('1'))
+  const [first] = await played()
+  const land = (digit: string) => async () => {
+    await finished('one', file(digit))
+    await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file(digit) } })
+  }
+  const args = { operation: { ...picks, id: first!.id }, apply: true }
+  puts(undefined, land('2'))
+  const refused = await call('produce_cut', args, page)
+  expect([refused.isError, refused.text.includes('镜头 1 的画面已更新，请重新运行')]).toEqual([true, true])
+  puts(file('9'), land('3'))
+  const applying = call('produce_cut', args, page)
+  const asked = await decide('decline')
+  expect(asked.details).toContainEqual({ type: 'text', text: '按镜头 1 之前的画面制作，应用后会替换新画面' })
+  await applying.catch(() => undefined)
+  expect((await played())[0]!.source?.asset).toBe(file('3'))
 })
 
 it('tells the page which clips a waiting step worked into a file, and gives that up once one shows another picture', async () => {

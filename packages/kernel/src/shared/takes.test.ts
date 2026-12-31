@@ -98,6 +98,33 @@ it.each<[string, number, string[], string]>([
   expect(outcome()).toEqual(refusal || ['d', 'b', 'e'])
 })
 
+it('keeps a generated candidate that was worked on, and does not have it paid for again where another part of the repair is given up', () => {
+  const basis = (cut: Cut) => ({
+    doc: { nodes: {}, edges: {} },
+    film: { episodes: [episode], entities: [], materials: [] },
+    episode,
+    cut,
+    offering: NOTHING_OFFERED,
+  })
+  const graded = edit(edit(three, 0, { source: video('d') }), 1, { source: video('e') })
+  const cut = { ...graded, clips: graded.clips.map(({ follows: _, ...clip }) => clip) }
+  // The first is a generated file, `f`, that was worked on; the second is made of the picture there was.
+  const derived = [
+    { asset: video('d').asset, from: [video('f').asset] },
+    { asset: video('e').asset, from: [video('b').asset] },
+  ]
+  const lay = (changed: number) =>
+    resultOnNewTakes(basis(three), basis(edit(three, changed, { source: video('9') })), {
+      cut,
+      points: [],
+      notices: [],
+      derived,
+      basedOn: 1,
+    })
+  expect(lay(0).cut!.clips[0]!.source).toEqual(video('d'))
+  expect(() => lay(1)).toThrow('镜头 2 的画面已更新，修复未应用。已生成的候选保留在画布上')
+})
+
 it('says where a chosen file takes the place of a new picture, and only there', () => {
   const { follows: _, ...own } = then.clips[1]!
   const paid = { ...then, clips: [then.clips[0]!, { ...own, source: video('d') }] }

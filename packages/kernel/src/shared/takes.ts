@@ -269,8 +269,14 @@ export function resultOnNewTakes(then: Basis, now: Basis, result: ProductionResu
   const { cut, versions, otherCuts, findings, ...rest } = result
   const { episode } = then
   const { derived } = result
-  const lay = (next: Cut) => onNewTakes(then.cut, now.cut, next, episode, op, madeFrom(then.cut, next, derived))
   const takes = newTakes(then.cut, now.cut)
+  const lay = (next: Cut) => {
+    const made = madeFrom(then.cut, next, derived)
+    const again = result.basedOn !== undefined && takes && againNote(takes, made, episode)
+    // Run again, it would charge again for what is there already.
+    if (again) throw new Error(`${again}，修复未应用。已生成的候选保留在画布上，可直接选用`)
+    return onNewTakes(then.cut, now.cut, next, episode, op, made)
+  }
   const taken = then.cut.clips.filter(({ id }) => takes?.has(id))
   return {
     ...rest,
