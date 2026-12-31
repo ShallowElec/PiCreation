@@ -90,7 +90,7 @@ export function Comments({ seen, author, onChange, onReview, onClose, ...view }:
     if (await save(withReview(episode, { id: randomId(), cutId: cut.id, created: Date.now(), ...place, text, author, assignee })))
       setComment(NO_COMMENT)
   }
-  /** The words go along to whom they are for now, unless some were begun there. */
+  /** The words go along to the new audience, unless some were begun there. */
   const addressTo = (all: boolean) => {
     if (all === everyone) return
     if (all && note && !comment.text) {

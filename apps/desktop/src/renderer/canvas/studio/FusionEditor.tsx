@@ -62,7 +62,7 @@ function referenceSources(film: OpenFilm, { nodes }: ProjectDocument): Source[] 
         read: () => ({ parts: studio.media.map((picture, i) => ({ role: roles[i]!, picture })) }),
       })
     }
-    add(card.recipe?.creation?.studio, `card:${node.id}`, '当前配方')
+    add(card.recipe?.creation?.studio, `card:${node.id}`, '当前参数')
     card.results.forEach(({ made }, i) => add(made?.recipe.creation?.studio, `result:${i}:${node.id}`, `结果 ${i + 1}`))
   }
   for (const episode of film.episodes) {
@@ -217,12 +217,12 @@ function Reuse(props: Props & { limit: number }) {
   const sources = useMemo(() => referenceSources(film, doc), [film, doc])
   const [id, select] = useState('')
   const group = useMemo(() => sources.find((s) => s.id === id)?.read(), [id, sources])
-  if (!sources.length) return <small>保存配方后，可以在其他卡片复用参考组。也可从分镜和项目设定导入。</small>
+  if (!sources.length) return <small>保存参数后，可以在其他卡片复用参考组。也可从分镜和项目设定导入。</small>
   return (
     <section className="direction-board" aria-label="复用项目参考">
       <div className="direction-row">
         <select aria-label="参考组来源" value={group ? id : ''} onChange={(e) => select(e.target.value)}>
-          <option value="">选择卡片配方、分镜或设定</option>
+          <option value="">选择卡片、分镜或设定</option>
           {sources.map((s) => (
             <option key={s.id} value={s.id}>
               {s.title}
@@ -331,7 +331,7 @@ export function FusionEditor(props: Props) {
             )
           })}
         </div>
-        <small>首图决定画幅。Klein 会收到全部参考图，图号与用途写入提示词，引导融合，不会锁定角色身份。保存配方后可跨分镜复用。</small>
+        <small>首图决定画幅。Klein 会收到全部参考图，图号与用途写入提示词，引导融合，不会锁定角色身份。保存参数后可跨分镜复用。</small>
       </section>
       {reuse && <Reuse {...props} limit={limit} />}
     </div>

@@ -11,7 +11,7 @@ import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { makePicture } from './assemble'
 import { AiTools } from './AiTools'
-import type { AiTool } from './aiTools'
+import type { AiTool } from './toolParts'
 import { useFilm } from './project'
 
 vi.hoisted(() => {

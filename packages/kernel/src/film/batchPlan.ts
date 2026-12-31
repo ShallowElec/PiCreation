@@ -180,7 +180,7 @@ export async function planBatch(
           const prior = outstanding.find((entry) => entry.shot === shot.id)?.request
           const quote = await batchEstimate(parts, session, ctx, episode, shot, spec.generator, prior)
           if (prior && prior.fingerprint !== quote.fingerprint)
-            plan.blockers.push(`${prefix}${what}还有不同配方的任务，请先在任务列表核对。`)
+            plan.blockers.push(`${prefix}${what}还有不同参数的任务，请先在任务列表核对。`)
           add(
             'generate',
             `${what} · ${prior ? '先核对原任务，不重复提交。' : ''}${quote.description}`,
@@ -200,7 +200,7 @@ export async function planBatch(
     if (unresolved.length)
       (spec.export || spec.generate ? plan.blockers : plan.warnings).push(`${prefix}${unresolved.length} 段缺少画面，不会导出空镜头。`)
     media ||= !!possible.size || playing.clips.some((c) => c.source) || !!playing.sounds.length || !!playing.overlays?.length
-    add('audit', '审查整版画面、声音、时间线与分镜，写入审片意见；缺失媒体只做结构检查。')
+    add('audit', '审查整版画面、声音、时间线与分镜，写入审片问题；缺失媒体只做结构检查。')
     if (spec.rounds) {
       const ids = repairIds(episode, cut).slice(0, 24)
       const existing = ids.length ? repairSchedule(episode, cut, { type: 'repairLoop', ids, rounds: spec.rounds }) : undefined

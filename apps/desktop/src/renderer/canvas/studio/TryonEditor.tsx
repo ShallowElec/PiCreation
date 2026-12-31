@@ -65,7 +65,7 @@ function Wardrobe({ store, close, pick }: Pick<Props, 'store'> & { close(): void
           cut: { category, photo },
         })
       }
-      add(card.recipe?.creation?.studio, '配方')
+      add(card.recipe?.creation?.studio, '参数')
       card.results.forEach(({ made }, i) => add(made?.recipe.creation?.studio, `结果 ${i + 1}`))
     }
     return items
@@ -121,7 +121,7 @@ function Wardrobe({ store, close, pick }: Pick<Props, 'store'> & { close(): void
         />
         {busy && <p role="status">正在读取服装照…</p>}
         {error && <p role="alert">{error}</p>}
-        {!shown.length && <p className="quiet">{filter ? '未找到匹配的服装' : '项目中还没有角色图、图片素材或试衣配方。'}</p>}
+        {!shown.length && <p className="quiet">{filter ? '未找到匹配的服装' : '项目中还没有角色图、图片素材或试衣参数。'}</p>}
         <div className="studio-sources">
           {shown.map((item, i) => (
             <button

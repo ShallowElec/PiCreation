@@ -52,7 +52,7 @@ export interface CreationJob {
 export function modelBlock(state: State) {
   if (!holds(state, 'edit')) return '当前账号没有编辑权限'
   if (!state.agent) return '正在读取小派账户…'
-  if (!finishModel(state)) return '请先在 Agent 设置中登录并选择模型。'
+  if (!finishModel(state)) return '请先在「设置 › Agent」中登录并选择模型。'
   if (state.agentSending || pageTurn(state)) return '请等待小派完成当前任务'
   return ''
 }
@@ -76,8 +76,8 @@ export function creationBlock(request: CreationJob['request'], now: CreateView) 
     !equal(now.selectedIds, view.selectedIds)
   )
     return stale
-  if (!('model' in request)) return holds(state, 'own') ? '' : '本地创作需要项目所有者或成员权限'
-  if (!equal(backend, state.backend) || !equal(request.model, finishModel(state))) return '模型、后端或费用设置已变更，请重新确认'
+  if (!('model' in request)) return holds(state, 'own') ? '' : '本地处理需要项目所有者或成员权限'
+  if (!equal(backend, state.backend) || !equal(request.model, finishModel(state))) return '模型、运行位置或费用设置已变更，请重新确认'
   if (request.type === 'ask') {
     if (!holds(state, 'run')) return '当前账号没有生成权限'
     if (now.frame !== view.frame || !equal(now.box, view.box)) return stale

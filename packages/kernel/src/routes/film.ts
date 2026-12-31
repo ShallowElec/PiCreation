@@ -328,7 +328,7 @@ export function filmRoutes(parts: FilmParts, processes: ProcessSupervisor) {
       check()
       return result
     }
-    const why = `${kind === 'compose' ? '分析剪辑' : '精修'}失败，请检查素材与本机 FFmpeg`
+    const why = `${kind === 'compose' ? '分析剪辑' : '处理剪辑'}失败，请检查素材与本机 FFmpeg`
     if (!gateway) return start(session, about, why, make).done
     const ms = (filmLength(playedCut(cut)) / cut.fps) * 1000
     return start(

@@ -290,7 +290,7 @@ export const AgentChanges = memo(function AgentChanges({
               aria-label="决定理由"
               rows={1}
               maxLength={1000}
-              placeholder="决定理由，记入审片记录（可选）"
+              placeholder="决定理由，记入改动记录（可选）"
               value={decision}
               onChange={(event) => explain(event.target.value)}
               disabled={saving}

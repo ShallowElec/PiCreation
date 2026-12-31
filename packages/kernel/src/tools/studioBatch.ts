@@ -15,7 +15,7 @@ const refresh = () => new KernelError('conflict', 'Call studio_batch_status to r
 
 function question(plan: BatchPlan, disclosures: BatchDisclosure[]): Confirm {
   if (plan.state !== 'planned' && plan.state !== 'paused') throw refresh()
-  if (plan.blockers.length) throw new KernelError('refused', 'Review the blocked steps on the production panel before starting.')
+  if (plan.blockers.length) throw new KernelError('refused', 'Review the blocked steps under 批量 in the AI 工具 panel before starting.')
   const terms = new Map(disclosures.map(({ step, text }) => [step, text]))
   if (plan.steps.some((step, i) => step.kind === 'generate' && step.state !== 'done' && !terms.get(i))) throw refresh()
   const resume = plan.state === 'paused'
@@ -104,7 +104,7 @@ export function registerBatchTools(registry: ToolRegistry, parts: KernelParts, b
       } catch (error) {
         if (!(error instanceof KernelError)) throw error
         // Keep the saved plan available for stop; a failed disclosure can never authorize a run.
-        return report([{ blocked: 'Cannot verify submission terms. Review the plan on the production panel.' }, ...summary(plan)])
+        return report([{ blocked: 'Cannot verify submission terms. Review the plan under 批量 in the AI 工具 panel.' }, ...summary(plan)])
       }
     }
     return report(summary(plan))

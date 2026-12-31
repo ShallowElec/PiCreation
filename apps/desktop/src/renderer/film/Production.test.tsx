@@ -221,7 +221,7 @@ it('keeps a repair, its review status and derived material in a single edit', as
   const source = { ...original.clips[0]!.source!, name: '修复图', asset: `${'2'.repeat(64)}.png` }
   produce.mockResolvedValue({ ...changed, cut: proposal, resolved: [current().reviews[0]!.id], materials: [source] })
   for (const button of ['修整', '审片', '全选待修复', '查看修复计划', '确认并执行修复']) await page.click(button)
-  expect(page.text()).toMatch(/审片意见.*候选素材.*一起应用/)
+  expect(page.text()).toMatch(/审片问题.*候选素材.*一起应用/)
   expect(page.tagged('input').some((input) => input['aria-label']?.startsWith('保留第'))).toBe(false)
   expect(current().reviews[0]!.status).toBe('open')
   expect(saves).not.toHaveBeenCalled()

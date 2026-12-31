@@ -78,7 +78,7 @@ const captionsChosen = new WeakMap<Store, Readonly<Record<string, CaptionExport>
 const underWay: Record<FilmJob['kind'], string> = {
   export: '正在导出',
   transcribe: '正在转写',
-  finish: '正在精修',
+  finish: '正在处理剪辑',
   compose: '正在分析剪辑',
   cache: '正在生成预览缓存',
   handoff: '正在打包交接文件',

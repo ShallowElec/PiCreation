@@ -220,7 +220,7 @@ export function ObjectSurface({ store, spec, media, set, index, fit, joint, sele
           )}
         </div>
         {texture && <small>贴图长边最多保留 2048 像素，忽略透明度。没有 UV 时按面投影，可能出现接缝。</small>}
-        {material.replaceSurface && <small>旧配方的贴图替换了整套材质。更换贴图或恢复原参数后，将保留模型的其他贴图。</small>}
+        {material.replaceSurface && <small>旧版参数的贴图替换了整套材质。更换贴图或恢复原参数后，将保留模型的其他贴图。</small>}
         <StudioColor label="材质染色" value={material.color} change={(color) => paint({ color })} />
         {finishes.map(([key, label, initial]) => {
           const value = material[key]

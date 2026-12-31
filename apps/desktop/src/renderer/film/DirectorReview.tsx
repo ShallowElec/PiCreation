@@ -581,7 +581,7 @@ function Changes({
   const next = records[ri + 1]
   return (
     <section className="studio-section" aria-label="小派的改动">
-      <select aria-label="审片记录" value={record.id} onChange={(event) => select({ record: event.currentTarget.value, index: 0 })}>
+      <select aria-label="改动记录" value={record.id} onChange={(event) => select({ record: event.currentTarget.value, index: 0 })}>
         {titles}
       </select>
       <h3>

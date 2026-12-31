@@ -59,8 +59,8 @@ const words = {
   track: '调整轨道',
   settings: '剪辑设置',
   rename: '修改版本名称',
-  review: '添加审阅意见',
-  status: '修改审阅状态',
+  review: '添加批注',
+  status: '修改批注状态',
   mix: '混音',
 }
 const statuses = { open: '待修改', changed: '待复核', approved: '已通过' }
@@ -146,13 +146,13 @@ const cutOperation = z.discriminatedUnion('op', [
   z.strictObject({ op: op('rename'), name: asked('版本名称', cutSchema.shape.name), language: asked('语言', z.string().optional()) }),
   z.strictObject({
     op: op('review'),
-    at: asked('审阅帧', frame),
+    at: asked('批注帧', frame),
     text: asked('意见', z.string().trim().min(1)),
     assignee: asked('指派给', z.string().optional()),
   }),
   z.strictObject({
     op: op('status'),
-    review: asked('审阅意见', handle('w')),
+    review: asked('批注', handle('w')),
     status: asked('状态', filmRecords.review.shape.status, { words: statuses }),
   }),
 ])
@@ -234,7 +234,7 @@ function applyCut(work: TimelineEdit, edit: CutOperation): Cut | Promise<Cut> {
     return cut
   }
   if (edit.op === 'status') {
-    if (!episode.reviews.some((review) => review.id === edit.review && review.cutId === cut.id)) throw new Error('请指定本版本的审阅意见')
+    if (!episode.reviews.some((review) => review.id === edit.review && review.cutId === cut.id)) throw new Error('请指定本版本的批注')
     work.episode = withReviewStatus(episode, edit.review, edit.status)
     return cut
   }
@@ -453,12 +453,12 @@ function batchMarks(operations: Operation[], copy: string | undefined, cut: Cut,
   for (const edit of operations) {
     if (edit.op === 'review') {
       const detail = `第 ${edit.at + 1} 帧：${edit.text}${edit.assignee ? `（指派给${edit.assignee}）` : ''}`
-      marks.push({ track: 'cut', item: `review:${edit.at}`, kind: 'add', name: '添加审阅意见', detail })
+      marks.push({ track: 'cut', item: `review:${edit.at}`, kind: 'add', name: '添加批注', detail })
     }
     if (edit.op === 'status') {
       const review = episode.reviews.find((item) => item.id === edit.review)!
       const detail = `${review.text}：${statuses[review.status]} → ${statuses[edit.status]}`
-      marks.push({ track: 'cut', item: edit.review, kind: 'change', name: '修改审阅状态', detail })
+      marks.push({ track: 'cut', item: edit.review, kind: 'change', name: '修改批注状态', detail })
     }
   }
   return marks

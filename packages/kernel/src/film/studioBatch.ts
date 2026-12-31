@@ -168,7 +168,7 @@ export async function runBatch(
         work.signal,
         async (request) => {
           if (plan.state !== 'running') throw staleBatch()
-          if (request.phase === 'queued') agent?.cardProgress?.(stage, request.node, '按已确认的配方生成独立候选，完成后再关联分镜')
+          if (request.phase === 'queued') agent?.cardProgress?.(stage, request.node, '按已确认的参数生成独立候选，完成后再关联分镜')
           const entry = { shot: shot.id, request }
           journal.outstanding = [...journal.outstanding.filter((entry) => entry.shot !== shot.id), entry]
           try {
@@ -248,7 +248,7 @@ export async function runBatch(
             return { film: next, result: `已保存 MP4 · ${record.frames} 帧，验片 ${record.warnings?.length ?? 0} 条提醒。` }
           }
           const ids = step.kind === 'repair' ? repairIds(episode, cut) : []
-          if (step.kind === 'repair' && !ids.length) return { film, result: '没有待处理的审片意见。' }
+          if (step.kind === 'repair' && !ids.length) return { film, result: '没有待处理的审片问题。' }
           const result =
             step.kind === 'audit'
               ? await auditProgram(input)

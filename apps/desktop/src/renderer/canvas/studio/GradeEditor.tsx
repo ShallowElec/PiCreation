@@ -154,7 +154,7 @@ export function GradeEditor(props: Props) {
       if (!card) continue
       card.results.forEach(({ studioData }, i) => add(studioData?.lut, `result:${i}:${node.id}`, `${card.name} · 结果 ${i + 1}`))
       const saved = card.recipe?.creation?.studio?.spec
-      if (saved?.kind === 'grade') add(saved.lut, `card:${node.id}`, `${card.name} · 已存配方`)
+      if (saved?.kind === 'grade') add(saved.lut, `card:${node.id}`, `${card.name} · 已存参数`)
     }
     add(result?.studioData?.lut, 'selected', '所选结果')
     return Array.from(choices, ([lut, choice]) => ({ lut, ...choice }))
@@ -193,7 +193,7 @@ export function GradeEditor(props: Props) {
               }}
             >
               <option value="" disabled>
-                {spec.lut ? '配方内调色表' : '选择卡片或历史结果'}
+                {spec.lut ? '已保存的调色表' : '选择卡片或历史结果'}
               </option>
               {looks.map(({ id, name }) => (
                 <option key={id} value={id}>

@@ -109,7 +109,7 @@ export function planStudio(base: Recipe, draft: Draft, choice: Choice | undefine
   if (draft.review)
     return {
       problem:
-        spec.kind === 'manga' ? '请先追加分镜或导出校对结果，还原识别结果后可保存配方' : '请先导出或使用校对后的台词，再还原时码以保存配方',
+        spec.kind === 'manga' ? '请先追加分镜或导出校对结果，还原识别结果后可保存参数' : '请先导出或使用校对后的台词，再还原时码以保存参数',
     }
   if (spec.kind === 'voice') {
     if (!prompt.trim()) return { problem: '请填写配音台词' }
@@ -141,7 +141,7 @@ export function planStudio(base: Recipe, draft: Draft, choice: Choice | undefine
     if (plan.problem) return { problem: plan.problem }
     return { recipe, plan }
   } catch (error) {
-    return { problem: wordsOf(error, '请检查创作配方').message }
+    return { problem: wordsOf(error, '请检查创作参数').message }
   }
 }
 
@@ -196,7 +196,7 @@ export async function saveStudio(start: StudioStart, save: Save, requestId: stri
   if (update) {
     const problem = updateProblem(state, update)
     if (problem) throw new Error(problem)
-    if (generate && stepsOf(source!).some((step) => step.on)) throw new Error('这张卡还有编辑步骤，请先更新配方，再从卡片确认运行')
+    if (generate && stepsOf(source!).some((step) => step.on)) throw new Error('这张卡还有编辑步骤，请先更新参数，再从卡片确认运行')
   }
   if (generate && !canRun(save.choice)) throw new Error('运行权限或本地模型已更改，请重新预检')
   const recipe = 'recipe' in save ? save.recipe : null
@@ -243,7 +243,7 @@ export async function saveStudio(start: StudioStart, save: Save, requestId: stri
           options,
         )
       : await add()
-    if (!outcome.ok) throw new Error(problem ?? (outcome.code === 'stale' ? '项目刚有变化，请确认配方后再保存' : '未保存配方，请检查连接'))
+    if (!outcome.ok) throw new Error(problem ?? (outcome.code === 'stale' ? '项目刚有变化，请确认参数后再保存' : '未保存参数，请检查连接'))
     target = update ? update.id : createdId(outcome)!
     if (!(await store.received(operation.documentId, outcome.rev)) || !visit.here() || !stillOpen()) return
   }

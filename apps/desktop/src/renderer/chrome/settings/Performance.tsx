@@ -68,8 +68,8 @@ export function TaskFacts({ work }: { work: EngineBenchmark | Workload }) {
           {height && <Stat label="高">{height}</Stat>}
         </>
       )}
-      {steps && <Stat label={requested ? '配方步数' : '步数'}>{steps}</Stat>}
-      {tier && <Stat label={requested ? '配方质量' : '质量'}>{tierName(tier)}</Stat>}
+      {steps && <Stat label={requested ? '设定步数' : '步数'}>{steps}</Stat>}
+      {tier && <Stat label={requested ? '设定质量' : '质量'}>{tierName(tier)}</Stat>}
       {frames && <Stat label={requested ? '目标帧数' : '帧数'}>{frames}</Stat>}
       {fps && <Stat label={requested ? '目标帧率' : '帧率'}>{fps} fps</Stat>}
       {inputs !== undefined && (

@@ -55,14 +55,14 @@ export function StudioReview(view: StudioTab) {
   // Review decisions edit the saved finding, never the proposed cut or a copy of the report.
   const decide = async (review: Review, status: Decision) => {
     if (disabled) return
-    tell({ message: '正在保存审片意见…', saving: true })
+    tell({ message: '正在保存审片问题…', saving: true })
     try {
       const { next, notices } = await finishJob({ action: { type: 'review', review, status } }, view, () => latest.current, rev)
-      if (!(await editor.flush())) throw new Error('审片意见尚未保存，请检查保存状态后重试')
+      if (!(await editor.flush())) throw new Error('审片问题尚未保存，请检查保存状态后重试')
       if (next && !editor.isCurrent(replaceEpisode(editor.film, next))) throw new Error(staleFinish)
       tell({ message: notices.join(' ') })
     } catch (error) {
-      tell({ ...wordsOf(error, '未能保存审片意见，请重试'), error: true })
+      tell({ ...wordsOf(error, '未能保存审片问题，请重试'), error: true })
     }
   }
 
@@ -295,7 +295,7 @@ function Repair({ view, ids, disabled }: { view: StudioTab; ids: string[]; disab
     const op = repairLoopSchema.safeParse({ type: 'repairLoop', ids, rounds, generate: true, cap: { amount: 0, currency: 'CNY' } })
     return op.success ? repairSchedule(view.episode, view.cut, op.data).generate.length : undefined
   }, [view.episode, view.cut, ids, rounds])
-  if (eligible === undefined) return <p role="alert">审片意见无效，请重新选择。</p>
+  if (eligible === undefined) return <p role="alert">审片问题无效，请重新选择。</p>
   const generating = generate && eligible > 0
   const cap = generating ? parseCap(amount, currency) : undefined
   const invalid = generating && !cap
@@ -332,7 +332,7 @@ function Repair({ view, ids, disabled }: { view: StudioTab; ids: string[]; disab
               setAmount('0')
             }}
           />
-          允许按原配方重新生成 · 最多 {eligible} 镜
+          允许按原参数重新生成 · 最多 {eligible} 镜
         </label>
       )}
       {generating && (

@@ -11,7 +11,7 @@ import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
-import type { AiTool } from '../film/aiTools'
+import type { AiTool } from '../film/toolParts'
 import { CANVAS, type Away, type Where } from '../places/places'
 import type { State, Store } from '../store'
 

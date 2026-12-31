@@ -424,7 +424,7 @@ export function registerCutProduction(
   registry.register({
     name: 'apply_cut_production',
     does: ['film.save'],
-    title: '应用制作预览',
+    title: '应用剪辑预览',
     source: 'builtin',
     audience: ['builtin'],
     effect: 'edit',
@@ -506,7 +506,7 @@ export function registerCutProduction(
       }
       const script = args.script ? directionScript(cut, episode, range).flatMap((row) => row.words) : []
       details.push({ type: 'text', text: script.length ? `随附文字：\n${script.join('\n')}` : '不附带剧本、对白或字幕文字。' })
-      if (args.apply) details.push({ type: 'text', text: '审片结果将写入本版的审片意见。' })
+      if (args.apply) details.push({ type: 'text', text: '审片结果将写入本版的审片问题。' })
       await confirm(parts, ctx, '允许本次导演审片发送这些内容？', details, '确认发送', 'paid')
       if (!equal(active(ctx, args).cut, cut)) throw expired()
       show(ctx, before, '导演审片', { frame: range.start, label: '导演审片' })

@@ -439,7 +439,7 @@ function Output({ spec, set }: Settings) {
       </section>
       <section>
         <strong>同时保存 GLB 模型</strong>
-        <small>模型保留对象、材质和骨骼动画。灯光、地面和镜头保存在配方中，复用配方可分别编辑各个对象。</small>
+        <small>模型保留对象、材质和骨骼动画。灯光、地面和镜头保存在参数中，复用参数可分别编辑各个对象。</small>
       </section>
     </>
   )

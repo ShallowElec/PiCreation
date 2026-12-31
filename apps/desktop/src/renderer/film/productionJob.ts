@@ -70,7 +70,7 @@ const stale = '剪辑、选区或项目已变更，请返回后重新确认'
 export function productionAccess(state: State, readOnly: boolean) {
   if (!state.online) return '未连接，请恢复连接后重试'
   if (readOnly || !holds(state, 'edit')) return '当前版本只读'
-  if (!holds(state, 'own')) return '制作需要项目所有者或成员权限'
+  if (!holds(state, 'own')) return '本地处理需要项目所有者或成员权限'
   return ''
 }
 
@@ -95,7 +95,7 @@ export function productionBlock(target: Target, now: FinishView) {
     !equal(now.selectedIds, view.selectedIds)
   )
     return stale
-  if (!equal(state.backend, backend)) return '模型或后端已变更，请重新确认'
+  if (!equal(state.backend, backend)) return '模型或运行位置已变更，请重新确认'
   return ''
 }
 

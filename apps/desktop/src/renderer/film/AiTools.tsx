@@ -6,7 +6,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { SidePanel } from '../chrome/SidePanel'
 import { useStore } from '../store'
-import { chooseTool, lastIn, partOf, parts, runs, type AiTool, type Part, type Runner, type ToolOf } from './aiTools'
+import { chooseTool, lastIn, partOf, parts, runs, type AiTool, type Part, type Runner, type ToolOf } from './toolParts'
 import { Creation } from './Creation'
 import { Finishing } from './Finishing'
 import { Production } from './Production'

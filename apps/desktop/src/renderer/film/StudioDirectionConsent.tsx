@@ -36,7 +36,7 @@ function prepare(view: StudioTab, range: FilmRange, refs: string[], maxCalls: nu
   const blocked = modelBlock(view.store.state)
   if (blocked) throw new Error(blocked)
   const model = finishModel(view.store.state)
-  if (!model) throw new Error('请先在 Agent 设置中登录并选择模型。')
+  if (!model) throw new Error('请先在「设置 › Agent」中登录并选择模型。')
   if (refs.length > 8) throw new Error('联网分析最多附带 8 份素材，请减少候选。')
   const played = playedCut(view.cut)
   if (range.start < 0 || range.start >= range.end || range.end > filmLength(played)) throw new Error('请重新标记入出点。')

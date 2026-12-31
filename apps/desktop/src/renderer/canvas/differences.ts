@@ -192,7 +192,7 @@ function creationDifferences(out: Difference[], r: Recipe, s: Recipe) {
     const was = before?.studio
     const now = after?.studio
     const changed = was && now && !equal(was.media, now.media)
-    add('studio', changed ? '创作素材与配方' : '创作配方', ({ creation }) => (creation?.studio ? studioSummary(creation.studio) : '无'))
+    add('studio', changed ? '创作素材与参数' : '创作参数', ({ creation }) => (creation?.studio ? studioSummary(creation.studio) : '无'))
   }
   if (!equal(before?.regions, after?.regions)) {
     const a = regionsOf(r)

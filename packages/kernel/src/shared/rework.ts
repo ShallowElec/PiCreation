@@ -355,7 +355,7 @@ function evidence(episode: Episode, cut: Cut, layout: Layout, spans: Item[], ids
       item: item ?? picture?.id,
       status: changed ? 'stale' : 'check',
       label: `${name} · ${display(review.text)}`,
-      detail: changed ? '所评版本已变化，保留原审阅结论' : '关联批注，请复核；未改变处理状态',
+      detail: changed ? '所评版本已变化，保留原批注' : '关联批注，请复核；未改变处理状态',
     })
   }
   for (const record of episode.exports) {

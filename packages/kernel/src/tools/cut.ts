@@ -249,7 +249,7 @@ export async function saveFilm(
     before: cut,
     after,
     rev,
-    ...(!independent && { atomic: policy?.coupled ?? '这次还同步修改了分镜、其他版本或审片状态，需整组处理。' }),
+    ...(!independent && { atomic: policy?.coupled ?? '这次还同步修改了分镜、其他版本或批注状态，需整组处理。' }),
     ...(independent && policy?.coupled && { coupled: policy.coupled }),
     ...(policy?.approved && { approved: true }),
     ...correction(author, options, episode.id, cut.id),

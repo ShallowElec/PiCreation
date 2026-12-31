@@ -82,7 +82,7 @@ const nameOf = (value: string) => (privateText.test(value) ? '未命名' : value
 function access(parts: KernelParts, session: Session, ctx: CallContext, tool?: ToolContext): string {
   for (const scope of ['own', 'edit', 'run'] as const) requireScope(ctx.principal, scope)
   if (ctx.principal?.kind === 'agent' || (parts.accountNeeded && !ctx.principal?.account))
-    throw new KernelError('forbidden', '请通过制作面板或内置小派确认计划')
+    throw new KernelError('forbidden', '请在「AI 工具」或内置小派中确认计划')
   const account = accountOf(ctx.principal)
   if (parts.current() !== session || (tool && (tool.session !== session || tool.account !== account || !tool.turn))) throw changed()
   return account
@@ -118,7 +118,7 @@ function variant(session: Session, account: string, node: string): Draft {
   const job = session.job(node, account)
   const card = readImage(session.bus.document.nodes[node])
   if (typeof job === 'string' || !card?.recipe || job.recipe.output === 'audio')
-    throw new KernelError('unavailable', '这张卡片没有可用的画面生成配方，请检查输入和模型')
+    throw new KernelError('unavailable', '这张卡片没有可用的画面生成参数，请检查输入和模型')
   return {
     name: nameOf(card.name),
     job: {
@@ -160,7 +160,7 @@ function boardDraft(parts: KernelParts, session: Session, account: string, episo
   if (original) return variant(session, account, original.id)
   const info = parts.backends.info(account)
   const chosen = generator && choices(info, generator)[0]
-  if (!chosen) throw new KernelError('unavailable', '此分镜没有画面配方，请选择可用的文生图或文生视频模型')
+  if (!chosen) throw new KernelError('unavailable', '此分镜没有生成参数，请选择可用的文生图或文生视频模型')
   return newShotDraft(doc, episode, shot, info, parts.settings(account), chosen)
 }
 
@@ -275,7 +275,7 @@ async function plan(parts: KernelParts, session: Session, account: string, draft
   const on = placeOf(info, recipe.model)
   const model = runnableModels(info).find((m) => m.backend === on && m.id === recipe.model)
   const backend = info.backends.find((b) => b.id === on)
-  if (!on || !model || !backend || backend.machineOffline) throw new KernelError('unavailable', '该配方的模型或运行位置不可用')
+  if (!on || !model || !backend || backend.machineOffline) throw new KernelError('unavailable', '所用的模型或运行位置不可用')
   if (backend.billed || model.prices?.some((p) => p.per === 'hour'))
     throw new KernelError('refused', '按时计费无法保证制作额度，请选择固定价格的模型')
   if (readsDepth(recipe) && inputs.some((i) => i.role === 'control'))

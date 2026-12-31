@@ -234,7 +234,7 @@ it('performance keeps measured runs, published stages and measurements from othe
     '旧版 2.7',
     '总用时13.01 秒',
     '采样峰值显存5.0 GB',
-    '配方步数20',
+    '设定步数20',
     '目标帧数48',
     '首帧',
     'INT8',

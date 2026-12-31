@@ -294,7 +294,7 @@ export function registerCutDelivery(
   registry.register({
     name: 'finish_cut',
     does: ['film.save'],
-    title: '精修与本地审片',
+    title: '全片调整与本地审片',
     source: 'builtin',
     effect: 'edit',
     audience: ['builtin'],
@@ -306,7 +306,7 @@ export function registerCutDelivery(
       authority(ctx, 'finishFilm')
       const { episode, cut } = active(ctx, args)
       const plan = repairPlan(episode, cut, args.operation.ids)
-      if (plan.length !== args.operation.ids.length) throw new KernelError('conflict', '审片意见已变化，请重新确认')
+      if (plan.length !== args.operation.ids.length) throw new KernelError('conflict', '审片问题已变化，请重新确认')
       return {
         title: `确认「${cut.name}」的修复计划？`,
         ...cutApproval(ctx),
