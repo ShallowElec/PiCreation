@@ -24,6 +24,7 @@ import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Declined, EditedSince, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import { readFrame } from '@picreation/kernel/shared/frame'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
@@ -692,13 +693,19 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
   if (outcome.ok) {
     const result = outcome.result as Undone
     const { state } = store
-    const { making = [], made = [] } = Object.groupBy(result.held ?? [], (id) => (isAwaited(state, id) ? 'making' : 'made'))
+    // A frame is kept for the cards somebody added to it since, so it is not offered for deletion.
+    const {
+      frames,
+      making = [],
+      made = [],
+    } = Object.groupBy(result.held ?? [], (id) => (readFrame(state.doc.nodes[id]) ? 'frames' : isAwaited(state, id) ? 'making' : 'made'))
     const pictures = made.flatMap((id) => state.doc.nodes[id] ?? [])
     const took = `已撤销${what ?? `「${result.label}」`}`
     const kept = [
       ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
       ...(making.length ? [`${making.length} 张卡片正在生成，已保留`] : []),
       ...(pictures.length ? [`保留了 ${howManyNew(pictures)}`] : []),
+      ...(frames ? ['画框里还有卡片，已保留'] : []),
     ]
     if (result.restored) {
       // What was kept is there no more to be kept: the task is as its agent left it.
