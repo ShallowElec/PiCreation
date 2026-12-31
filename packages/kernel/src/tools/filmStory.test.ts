@@ -8,7 +8,8 @@ import { othersPictures } from '../othersPictures'
 import type { Session } from '../session'
 import { filmId, readFilm } from '../shared/film'
 import { followCut } from '../shared/followCut'
-import { NOTHING_OFFERED, promptOf, readImage } from '../shared/image'
+import { FRAME, readFrame } from '../shared/frame'
+import { defaultRecipe, NOTHING_OFFERED, promptOf, readImage } from '../shared/image'
 import { cardsOf, shotShows } from '../shared/shots'
 
 const filmOf = (session: Session) => readFilm(session.bus.document.nodes).film
@@ -373,7 +374,7 @@ it('shows the current shot number alongside a card named before the storyboard w
   await call('edit_shots', { operations: [{ op: 'change', shot: 'h1', number: '04' }] })
   await call('edit_shots', { operations: [{ op: 'use', shot: 'h1', card: 'p1', asset: 'a2' }] }, { mode: 'review' })
   const line = session.questions!.pending()[0]!.lines[0]!
-  expect(line.gives).toContainEqual({ title: '卡片', value: '「镜头 04（卡片：镜头 01）」' })
+  expect(line.gives).toContainEqual({ title: '卡片', value: '「镜头 04（卡片：车门开了）」' })
 })
 
 it('uses a chosen result, wires it as the first frame and follows the generated clip into the cut', async () => {
@@ -580,7 +581,7 @@ it('rejects a raw batch omitting a card from another person that a preceding joi
   const steps = [{ join: { shot: left!.id } }, { delete: { shots: [left!.id] } }]
   const command = 'shot.edit'
   const args = { episode: episode(session).id, steps, cards: [], removing: [id] }
-  expect(othersPictures(before, { command, args }, 'a')).toEqual([{ name: '镜头 01', by: '西风' }])
+  expect(othersPictures(before, { command, args }, 'a')).toEqual([{ name: '车门开了', by: '西风' }])
   const reply = session.execute({ command, args: { ...args, removing: [] } }, undefined)
   expect(reply).toMatchObject({ ok: false, message: expect.stringContaining('重新查看') })
   expect(session.bus.document).toBe(before)
@@ -593,4 +594,83 @@ it('keeps the project source of a storyboard card and refuses a missing file jus
   const kept = await withKeptSources(request, session.bus.document, async () => source)
   expect(kept.args).toMatchObject({ cards: [{ recipe: { source } }] })
   expect(sourceRefusal(kept, session.bus.document, () => false)).toContain('重新拖入')
+})
+
+it('stands the cards of an agent in the frame of the storyboard, as those of a person, with the model used there last', async () => {
+  const { session, call } = await filmTools(computeCatalog())
+  await call('edit_shots', { operations: [add, { ...picture, model: 'cloud' }] })
+  await call('edit_shots', {
+    operations: [
+      { ...add, number: '02' },
+      { ...picture, shot: '02' },
+    ],
+  })
+  const { nodes } = session.bus.document
+  const cards = episode(session).story.shots.map(({ id }) => cardsOf(nodes, id)[0]!)
+  expect(cards.map(({ p }) => p.recipe?.model)).toEqual(['cloud', 'cloud'])
+  const frames = Object.values(nodes).filter(({ type }) => type === 'frame')
+  expect(frames).toHaveLength(1)
+  const { position, params } = frames[0]!
+  for (const { id } of cards) {
+    const { x, y } = nodes[id]!.position
+    expect(x > position.x && y > position.y && x < position.x + Number(params['w']) && y < position.y + Number(params['h'])).toBe(true)
+  }
+})
+
+/** A storyboard of `shots` shots that the agent has read, and what adds a card to one as the page of person `account` does. */
+async function shared(shots: number) {
+  const { session, call } = await filmTools()
+  const numbers = Array.from({ length: shots }, (_, i) => `0${i + 1}`)
+  await call('edit_shots', { operations: numbers.map((number) => ({ ...add, number })) })
+  await call('read_film')
+  const recipe = { ...defaultRecipe({ model: 'plain', tier: 'high', width: 320, height: 180, count: 1 }, NOTHING_OFFERED, ''), prompt: '' }
+  const put = (index: number, account = 'a') => {
+    const { id, story } = episode(session)
+    const args = { episode: id, steps: [], removing: [], cards: [{ shot: story.shots[index]!.id, recipe, missing: true }] }
+    const outcome = session.bus.execute({ command: 'shot.edit', args, actor: `user:${account}`, account })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { ids: string[] }).ids[0]!
+  }
+  const cards = (index: number) => cardsOf(session.bus.document.nodes, episode(session).story.shots[index]!.id).map(({ id }) => id)
+  const frames = () => Object.values(session.bus.document.nodes).filter(({ type }) => type === FRAME)
+  return { session, call, put, cards, frames }
+}
+
+it('lets an agent add a card where that makes the frame a person’s card brought larger', async () => {
+  const { session, call, put, cards, frames } = await shared(2)
+  put(0)
+  const [board] = frames()
+  // Room for the one card there is, as after the person has made it smaller.
+  const small = { ...board!.params, w: 452, h: 330 }
+  session.bus.execute({ command: 'node.setParams', args: { id: board!.id, params: small }, actor: 'user:a', account: 'a' })
+  await call('edit_shots', { operations: [{ ...picture, shot: '02' }] })
+  expect([cards(1).length, frames().length]).toEqual([1, 1])
+  expect(readFrame(frames()[0])!.h).toBeGreaterThan(330)
+})
+
+it('answers an agent with the card a person gave the shot since it looked, and adds a version when asked again', async () => {
+  const { call, put, cards } = await shared(1)
+  const theirs = put(0)
+  const reply = await call('edit_shots', { operations: [picture] })
+  expect(reply.text).toContain('added by someone else')
+  expect(cards(0)).toEqual([theirs])
+  await call('edit_shots', { operations: [picture] })
+  expect(cards(0)).toHaveLength(2)
+})
+
+it('draws one picture of a shot for an agent, however many a person’s new pictures draw', async () => {
+  const { session, call } = await filmTools(undefined, 4)
+  await call('edit_shots', { operations: [add, picture] })
+  const [card] = cardsOf(session.bus.document.nodes, first(session).id)
+  expect(card!.p.recipe?.count).toBe(1)
+})
+
+it('keeps the frame a person undoes while it holds the card of somebody else', async () => {
+  const { session, put, cards, frames } = await shared(2)
+  put(0)
+  const theirs = put(1, 'b')
+  session.bus.undoByAccount('a', { actor: 'user:a' })
+  expect([cards(0), cards(1), frames().length]).toEqual([[], [theirs], 1])
+  session.bus.redoByAccount('a', { actor: 'user:a' })
+  expect([cards(0).length, cards(1), frames().length]).toEqual([1, [theirs], 1])
 })

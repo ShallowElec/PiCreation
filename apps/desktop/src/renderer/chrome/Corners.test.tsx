@@ -1,7 +1,6 @@
 import type { ImportReport, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
-import { APP_COMMANDS, APP_KEYBINDINGS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
-import { IMAGE } from '@picreation/kernel/shared/image'
+import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, expect, it, vi } from 'vitest'
 import { importedReport } from '../actions'
@@ -9,8 +8,7 @@ import { Navigation } from '../canvas/navigation'
 import { View } from '../canvas/view'
 import { mount } from '../fakeDom'
 import { useClaimAsks } from '../ask/AskCard'
-import { useStay } from '../modal'
-import { CANVAS, placeAt } from '../places/places'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { Corners } from './Corners'
 import { ENGINE_LOGS } from './settings/Engine'
@@ -98,6 +96,25 @@ it('a part of the canvas that failed to draw opens the log at the page’s lines
 })
 
 it.each([
+  [
+    'a question’s card',
+    (store: Store) =>
+      store.set({
+        asks: [{ id: 'q', at: 0, title: '继续？', accept: '好', origin: { kind: 'app' }, expiresAt: 9e15 } as unknown as PendingAsk],
+      }),
+  ],
+  ['a panel of the rail', (_: Store, page: ReturnType<typeof mount>) => page.click('更多')],
+])('tells the page that %s is open', async (_, open) => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => (store = s))
+  const before = store!.state.cornerOpen
+  await page.settle()
+  await open(store!, page)
+  await page.settle()
+  expect([before, store!.state.cornerOpen]).toEqual([false, true])
+})
+
+it.each([
   ['on the canvas', 'canvas', true],
   ['not while the page of a picture is open', 'edit', false],
 ] as const)('the rail offers ＋ to add a node %s', (_, at, offered) => {
@@ -106,27 +123,6 @@ it.each([
       .said()
       .some((name) => name.startsWith('添加')),
   ).toBe(offered)
-})
-
-/** The canvas with picture 灯塔 and its run, which failed as `more` says. */
-const failing = (more: object) => {
-  const run = { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', ...more }
-  return rail('canvas', {
-    document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params: {} } }, edges: {} },
-    runs: [run],
-  })
-}
-
-it('with a failed run, the red ✦ says on its tip how many runs failed', () => {
-  const page = failing({})
-  const star = page.tagged('button').find((b) => b.class?.split(' ').includes('star'))
-  expect([star?.class?.split(' ').includes('bad'), star?.['data-tip']]).toEqual([true, '页面：1 个运行失败'])
-})
-
-it('a run the app was closed on leaves the ✦ unmarked, as it did not fail', () => {
-  const page = failing({ message: '已中断：应用关闭时还在生成', interrupted: true })
-  const star = page.tagged('button').find((b) => b.class?.split(' ').includes('star'))
-  expect([star?.class?.split(' ').includes('bad'), star?.['data-tip']]).toEqual([false, '页面'])
 })
 
 /** The page was loaded by importing the sample board, which lacks one model. */
@@ -167,155 +163,6 @@ it.each([
   expect(page.text().includes('已导入「示例项目」')).toBe(shown)
 })
 
-it('a member’s ✦ row opens 引擎与平台, for their own cloud keys, and the 模型库 of the server’s models, but not the machine’s 插件', () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const said = rail('canvas', {
-    contributions: {
-      entries: [
-        ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
-        ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
-      ],
-    },
-  }).said()
-  expect(['引擎与平台', '模型库', '插件'].map((place) => said.some((name) => name.startsWith(place)))).toEqual([true, true, false])
-})
-
-it('a server owner’s ✦ 成员 icon counts the downloads and workflows members asked for that wait for them', () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const said = rail('canvas', {
-    contributions: {
-      entries: [
-        ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
-        ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
-      ],
-    },
-    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
-    server: { name: '书房', role: 'owner' },
-    serverState: { online: true, view: { waiting: 2 } },
-  }).said()
-  expect(said).toContain('成员：2 个请求等待批准')
-})
-
-it('a server owner’s folded ✦ is marked while downloads members asked for wait, and says so on its tip', () => {
-  const page = rail('canvas', {
-    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
-    server: { name: '书房', role: 'owner' },
-    serverState: { online: true, view: { waiting: 2 } },
-  })
-  const star = page.tagged('button').find((b) => b.class?.split(' ').includes('star'))
-  expect([star?.class?.split(' ').includes('marked'), star?.['data-tip']]).toEqual([true, '页面：2 个请求等待批准'])
-})
-
-it('a page started after the 模型库 was left at 获取模型 opens it at 获取模型 again', async () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  let started: Store | undefined
-  const page = rail(
-    'canvas',
-    {
-      contributions: {
-        entries: [
-          ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
-          ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
-        ],
-      },
-      preferences: { keys: {}, remoteMachines: false, budget: null, modelsTab: 'sites' },
-      principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
-    },
-    (store) => {
-      started = store
-    },
-  )
-  await page.click('模型库')
-  expect(started?.state.place).toEqual({ place: 'models', section: 'sites' })
-})
-
-it.each<[string, (page: ReturnType<typeof mount>, store: Store) => Promise<void>]>([
-  [
-    'the page comes back to the canvas from 设置, opened from it',
-    async (page, store) => {
-      await page.click('设置')
-      await page.settle(() => store.set({ place: CANVAS }))
-    },
-  ],
-  ['the project page opens or closes', (page, store) => page.settle(() => store.set({ home: true }))],
-  ['the page of a picture opens', (page, store) => page.settle(() => store.set({ edited: { node: 'n1', step: null } }))],
-])('the unfolded ✦ row folds once %s', async (_, leave) => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const at: { store?: Store } = {}
-  const page = rail(
-    'canvas',
-    {
-      contributions: {
-        entries: [
-          ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
-          ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
-        ],
-      },
-    },
-    undefined,
-    (store, view) => {
-      at.store = store
-      return corners(store, view)
-    },
-  )
-  const unfolded = () => page.tagged('button').find((b) => b['aria-label'] === '页面')?.['aria-expanded']
-  await page.click('页面')
-  const before = unfolded()
-  await leave(page, at.store!)
-  expect({ before, after: unfolded() }).toEqual({ before: true, after: false })
-})
-
-it('a ✦ icon does not take the window from a page that keeps it, such as a token shown once, and the page says why', async () => {
-  const entry = (kind: string, id: string, data: object) => ({
-    plugin: APP,
-    version: '1.0.0',
-    enabled: true,
-    builtIn: true,
-    kind,
-    id,
-    data,
-  })
-  const session = {
-    document: { nodes: {}, edges: {} },
-    history: {},
-    saved: { state: 'saved' },
-    runs: [],
-    asks: [],
-    questions: [],
-    plugins: { plugins: [] },
-    unseenLogs: 0,
-    backend: { models: [], backends: [], runsOn: {} },
-    contributions: {
-      entries: [...APP_COMMANDS.map((c) => entry('commands', c.id, c)), ...APP_MENUS.map((m, i) => entry('menus', String(i), m))],
-    },
-    downloads: { downloads: [] },
-    preferences: { keys: {}, remoteMachines: false, budget: null },
-    project: { name: '海边灯塔', dir: '/projects/lighthouse' },
-    llmSpent: [],
-    spent: [],
-    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
-  }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const at = placeAt('external-agents')
-  store.set({ place: at })
-  const view = new View()
-  const refused = vi.fn()
-  // Held as the page of a token just made holds it (chrome/settings/ExternalAgents.tsx).
-  function Keeps() {
-    useStay(refused)
-    return null
-  }
-  const page = mount(
-    <>
-      <Corners store={store} view={view} navigation={new Navigation(view)} />
-      <Keeps />
-    </>,
-  )
-  await page.click('设置')
-  expect(store.state.place).toEqual(at)
-  expect(refused).toHaveBeenCalledOnce()
-})
-
 it.each([
   ['leaves a question a page claimed to that page, as the Agent page asks a login under its row', true, false],
   ['asks a question no page claimed', false, true],
@@ -343,52 +190,21 @@ it.each([
 it.each([
   ['the project page', { home: true }],
   ['剧本', { workspace: 'script' }],
-] as const)('on %s only the ✦ is left of what is around the canvas', async (_, at) => {
+] as const)('leaves nothing of the canvas’s tools on %s', async (_, at) => {
   let store: Store | undefined
   const page = rail('canvas', {}, (s) => (store = s))
   const adds = () => page.said().some((name) => name.startsWith('添加'))
   const before = adds()
   await page.settle(() => store!.set(at))
-  expect([before, adds(), page.said().includes('页面')]).toEqual([true, false, true])
+  expect([before, page.said()]).toEqual([true, []])
 })
 
-it.each(['script', 'board', 'edit'] as const)('opens the Agent line in %s without leaving that workspace', async (workspace) => {
+it('the rail has the tools, 搜索, 只看喜欢 and 更多; undo and 问小派 are the header’s', () => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const entries = [
-    ...APP_COMMANDS.map((data) => ({ ...app, kind: 'commands', id: data.id, data })),
-    ...APP_KEYBINDINGS.map((data) => ({ ...app, kind: 'keybindings', id: data.command, data })),
-  ]
-  let store!: Store
-  const page = rail('canvas', { contributions: { entries } }, (s) => {
-    store = s
-    store.set({ workspace })
-  })
-  const slash = (isComposing: boolean, keyCode = 191) =>
-    page.settle(() => void window.dispatchEvent(Object.assign(new Event('keydown'), { key: '/', altKey: false, isComposing, keyCode })))
-  const hasLine = () => [...page.tagged('input'), ...page.tagged('textarea')].some((field) => field['aria-label'] === '让 Agent 做')
-  await slash(true)
-  expect(hasLine()).toBe(false)
-  await slash(false, 229)
-  expect(hasLine()).toBe(false)
-  await slash(false)
-  expect([page.valueOf('让 Agent 做'), store.state.workspace]).toEqual(['', workspace])
-  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view'] } }))
-  await slash(false)
-  expect(hasLine()).toBe(false)
-})
-
-it('the ✦ on the project page opens the places', async () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  let store: Store | undefined
   const entries = [
     ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
     ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
   ]
-  const page = rail('canvas', { contributions: { entries } }, (s) => {
-    store = s
-    s.set({ home: true })
-  })
-  await page.click('页面')
-  await page.click('模型库')
-  expect(store?.state.place).toMatchObject({ place: 'models' })
+  const said = rail('canvas', { contributions: { entries } }).said()
+  expect(said.map((name) => name.trim())).toEqual(['添加', '选择', '平移', '搜索', '只看喜欢的图片', '更多'])
 })

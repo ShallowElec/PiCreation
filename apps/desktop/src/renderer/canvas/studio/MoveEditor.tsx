@@ -1,5 +1,5 @@
 import { equal } from '@picreation/core'
-import { readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { moveSize, projectTrack, type TimedPoint } from '@picreation/kernel/shared/studio'
 import { pinRuns, pinTrajectory } from '@picreation/kernel/shared/studioReuse'
 import type { StudioData } from '@picreation/plugin-api'
@@ -17,7 +17,7 @@ type Props = EditorProps<'move'>
 type Track = Props['spec']['tracks'][number]
 type Source = { label: string; track: Track; aspect?: number }
 type PinSource = { label: string; name: string; frames: NonNullable<StudioData['pinFrames']>; index: number; aspect: number }
-const PALETTE = ['var(--pia-sun)', '#65dfcb', '#ff92ac', '#96bfff', '#e5aaff', '#aaff87', '#ffad77', '#f1ee96']
+const PALETTE = ['var(--sr-star)', '#65dfcb', '#ff92ac', '#96bfff', '#e5aaff', '#aaff87', '#ffad77', '#f1ee96']
 const LIMIT = 256
 const MAX_TRACKS = 8
 const radius = 0.05
@@ -34,7 +34,7 @@ function usePaths(store: Props['store']) {
     for (const node of Object.values(nodes)) {
       const image = readImage(node)
       if (!image) continue
-      const name = image.name || '未命名'
+      const name = cardTitle({ nodes }, image) || '未命名'
       const from = (recipe: Recipe, label: string, current?: Recipe | null) => {
         const motion = recipe.creation?.motion
         if (motion && !equal(motion, current?.creation?.motion)) {

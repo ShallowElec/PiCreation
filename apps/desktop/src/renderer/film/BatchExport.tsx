@@ -1,6 +1,7 @@
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import type { Episode } from '@picreation/kernel/shared/film'
 import type { CaptionExport, ExportFormat, FilmPreflight } from '@picreation/kernel/shared/filmExport'
+import { followCut } from '@picreation/kernel/shared/followCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -13,6 +14,7 @@ import { Switch } from '../ui/inputs'
 import { Meter } from '../ui/meters'
 import type { BatchItem, useBatchQueue } from './batchQueue'
 import { captionOptions, Choice, dimensions, formats, qualities, resolutions, toggleChoice, type Quality } from './DeliveryChoices'
+import { useFilm, useSeen } from './project'
 
 const platforms = [
   { value: '', label: '跟随剪辑' },
@@ -32,14 +34,16 @@ interface Props extends Queue {
 
 interface Review {
   plan: BatchItem[]
-  rev: number
+  seen: number
   reports: FilmPreflight[]
   problem?: Worded
 }
 
 export function BatchExport({ store, episode, blocked, queue, batch, onInspect, onMedia }: Props) {
   const documentId = useStore(store, (s) => s.documentId)
-  const rev = useStore(store, (s) => s.rev)
+  const { doc } = useFilm(store)
+  const backend = useStore(store, (s) => s.backend)
+  const seen = useSeen(...episode.cuts.map((cut) => followCut(doc, episode, cut, backend)))
   const mark = useStore(store, (s) => s.preferences.aiMark)
   const [versions, setVersions] = useState([episode.activeCut])
   const [sizes, setSizes] = useState([''])
@@ -74,7 +78,7 @@ export function BatchExport({ store, episode, blocked, queue, batch, onInspect, 
     return items
   }, [batch, documentId, episode, versions, sizes, quality, format, captions])
 
-  const checked = review?.plan === plan && review.rev === rev ? review : undefined
+  const checked = review?.plan === plan && review.seen === seen ? review : undefined
   const next = checked && !checked.problem && plan[checked.reports.length]
   useEffect(() => {
     if (!checked || !next || blocked) return
@@ -201,7 +205,7 @@ export function BatchExport({ store, episode, blocked, queue, batch, onInspect, 
             type="button"
             className="pill primary"
             disabled={!plan.length || disabled}
-            onClick={() => setReview({ plan, rev, reports: [] })}
+            onClick={() => setReview({ plan, seen, reports: [] })}
           >
             批量预检
           </button>

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-ncnn",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "license": "Apache-2.0",
   "name": "NCNN 本地引擎",
   "description": "在本机生成或编辑图片、制作有声视频。安装后可单独下载 RIFE 补帧、Real-ESRGAN 照片超分和 Real-CUGAN 动漫超分。",
@@ -151,9 +151,9 @@
     "editSteps": [
       {
         "id": "super-resolution",
-        "name": "超分放大",
-        "description": "放大图片并恢复细节。照片选 Real-ESRGAN，动漫选 Real-CUGAN。",
-        "icon": "enlarge",
+        "name": "忠实放大",
+        "description": "放大图片，不改动画面内容。照片选 Real-ESRGAN，动漫选 Real-CUGAN。",
+        "icon": "icons/faithful.svg",
         "group": "improve",
         "order": 2,
         "hue": 62,

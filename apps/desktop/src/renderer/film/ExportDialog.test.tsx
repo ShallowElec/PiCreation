@@ -34,7 +34,7 @@ const keys = vi.hoisted(() => {
 })
 
 /** The desktop app's own window, while a test has one. */
-const app = vi.hoisted(() => ({ shell: undefined as object | undefined }))
+const app = vi.hoisted(() => ({ shell: undefined as object | undefined, folder: Promise.resolve('/home/me/成片') }))
 vi.mock(import('../shell'), async (original) => {
   const real = await original()
   return {
@@ -42,7 +42,7 @@ vi.mock(import('../shell'), async (original) => {
     get shell() {
       return app.shell as typeof real.shell
     },
-    pickPath: () => Promise.resolve('/home/me/成片'),
+    pickPath: () => app.folder,
   }
 })
 
@@ -96,6 +96,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   app.shell = undefined
+  app.folder = Promise.resolve('/home/me/成片')
   vi.restoreAllMocks()
 })
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
@@ -924,13 +925,13 @@ it('reopens the exact inspected record from a folded receipt even when a newer e
   expect(page.text()).toContain(warningSpan)
 })
 
-it.each(['owner', 'model', 'revision', 'record'])('does not send an export review after the %s changes', async (change) => {
+it.each(['owner', 'model', 'film', 'record'])('does not send an export review after the %s changes', async (change) => {
   const { page, prompt, story } = inspectHistory()
   await page.click('小派看画面')
   expect(page.said()).toContain('发送验片请求')
   await page.settle(() => {
     if (change === 'owner') store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } })
-    if (change === 'revision') store.set({ rev: 8 })
+    if (change === 'film') store.set({ rev: 8, doc: savedDocument({ ...story, name: '改名' }) })
     if (change === 'record') store.set({ doc: savedDocument({ ...story, exports: story.exports.slice(0, 1) }) })
     if (change === 'model') {
       const { preferences } = store.state
@@ -940,6 +941,14 @@ it.each(['owner', 'model', 'revision', 'record'])('does not send an export revie
   await page.click('发送验片请求')
   expect(prompt).not.toHaveBeenCalled()
   expect(page.text()).toContain('疑似持续黑边')
+})
+
+it('sends an export review that a picture finished on the canvas meanwhile has nothing to do with', async () => {
+  const { page, prompt } = inspectHistory()
+  await page.click('小派看画面')
+  await page.settle(() => store.set({ rev: 8 }))
+  await page.click('发送验片请求')
+  expect(prompt).toHaveBeenCalledOnce()
 })
 
 it('drops the consent when the inspection closes before saving finishes', async () => {
@@ -1062,7 +1071,7 @@ it('saves the chosen files and stems as a ZIP only for the checked cut and revis
   await page.type('交接内容 对白字幕 · SRT', '')
   await page.type('交接内容 参考成片 · MP4', '')
   await page.type('分轨音频 · WAV 配乐', '')
-  await page.settle(() => store.set({ rev: 8 }))
+  await page.settle(() => store.set({ rev: 8, doc: savedDocument({ ...story, name: '改名' }) }))
   await page.settle(() => first.resolve({ ...report, bytes: 0 }))
   expect(page.text()).toContain('2 MB')
   const request = {
@@ -1084,6 +1093,23 @@ it('saves the chosen files and stems as a ZIP only for the checked cut and revis
   expect(page.text()).toContain(path)
   await page.click('在文件夹中显示')
   expect(reveal).toHaveBeenCalledWith(path)
+})
+
+it('packs nothing where the cut came to differ from the one checked while the folder was chosen', async () => {
+  const folder = Promise.withResolvers<string>()
+  app.shell = {}
+  app.folder = folder.promise
+  const inspect = vi.spyOn(api, 'checkHandoff').mockResolvedValue(report)
+  const pack = vi.spyOn(api, 'handoffFilm')
+  const story = episode()
+  const { page } = await delivery(story)
+  await page.click('交接包')
+  await page.click('保存 ZIP')
+  await page.settle(() => store.set({ rev: 8, doc: savedDocument({ ...story, name: '改名' }) }))
+  await page.settle(() => folder.resolve('/home/me/成片'))
+  expect(pack).not.toHaveBeenCalled()
+  expect(page.text()).toContain('剪辑已变更，请核对后重新打包')
+  expect(inspect).toHaveBeenLastCalledWith(expect.objectContaining({ rev: 8 }))
 })
 
 it('downloads a prepared ZIP in the browser without sending a local path or claiming the file was saved', async () => {

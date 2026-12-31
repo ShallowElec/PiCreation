@@ -1,8 +1,4 @@
 .studio-scene {
-  --pia-sun: #fff0be;
-  --pia-edge: var(--pia-sun);
-  --pia-paper: #363638;
-  --sr-star: var(--pia-sun);
   --surface-height: clamp(228px, 94dvh - 372px, 516px);
   grid-template-columns: minmax(0, 1fr) clamp(306px, 34%, 360px);
 
@@ -15,21 +11,21 @@
   & .choice button {
     min-width: 0;
     padding-inline: 5px;
-    background: var(--ui-inset);
-    color: var(--ui-dim);
+    background: var(--sr-s1);
+    color: var(--sr-t2);
   }
 
   & .choice button:hover,
   & .scene-objects button:hover {
-    background: var(--ui-lift);
-    color: var(--ui-ink);
+    background: var(--sr-s3);
+    color: var(--sr-t1);
   }
 
   & .choice button[aria-checked='true'],
   & .btn[aria-pressed='true'],
   & .scene-objects button[aria-pressed='true'] {
-    background: var(--pia-paper);
-    color: var(--pia-sun);
+    background: var(--sr-s4);
+    color: var(--sr-star);
   }
 
   & .scene-panels {
@@ -37,7 +33,7 @@
     top: 0;
     z-index: 1;
     padding-block: 5px;
-    background: var(--ui-pane);
+    background: var(--sr-s2);
   }
 
   & .scene-panels .choice {
@@ -92,10 +88,10 @@
 
   & .scene-objects button {
     padding: 5px 8px;
-    border-radius: 7px;
-    background: var(--ui-inset);
-    color: var(--ui-dim);
-    font-size: 13px;
+    border-radius: var(--sr-r6);
+    background: var(--sr-s1);
+    color: var(--sr-t2);
+    font-size: var(--sr-f13);
     text-align: left;
   }
 
@@ -106,9 +102,9 @@
   & .scene-objects img {
     width: 32px;
     height: 32px;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     object-fit: contain;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
   }
 
   & .scene-objects span {

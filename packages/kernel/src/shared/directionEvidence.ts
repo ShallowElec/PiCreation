@@ -7,6 +7,7 @@ import type { Episode } from './film'
 import type { Finding } from './finish'
 import { frame, itemId, type FilmRange } from './productionFields'
 import { sourceAt } from './retime'
+import type { WorkedOn } from './takes'
 import { endOf, playedCut, type Cut, type PlayedClip } from './timeline'
 
 export const beatSchema = z.enum(['setup', 'conflict', 'climax', 'resolution'])
@@ -64,6 +65,7 @@ export interface DirectionResult {
   findings: Finding[]
   notices: string[]
   points: CreationPoint[]
+  workedOn?: WorkedOn
 }
 
 /** Moving or slipping a clip can invalidate an observation without changing its id or the underlying file. */

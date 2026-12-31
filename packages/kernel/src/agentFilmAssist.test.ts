@@ -410,6 +410,7 @@ it('reuses a confirmed director sheet only while its programme pictures still ma
   const revised = await kernel.agentDirection(changed)
   expect(sent).toHaveBeenCalledTimes(2)
   expect(revised.evidence[0]!.ref).toBe(refOf(cut.clips[0]!.source!.asset))
+  expect(revised.workedOn).toMatchObject({ rev: changed.rev, cut: { clips: cut.clips.map(({ id, source }) => ({ id, source })) } })
 })
 
 it('reconciles distant scenes, the sheet boundary and performance scores in one approved overview without script opt-in', async () => {
@@ -535,7 +536,7 @@ it('refuses missing or repeated evidence, outside targets, forged edit coordinat
   for (let i = 0; i < 8; i++)
     await expect(kernel.agentDirection(request)).rejects.toMatchObject({
       code: 'refused',
-      message: expect.stringMatching(/^小派没有返回有效的导演审片结果/),
+      message: expect.stringMatching(/^小派看画面后没有返回有效结果/),
       detail: undefined,
     })
   const state = await kernel.session()

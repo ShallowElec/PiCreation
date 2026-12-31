@@ -26,7 +26,7 @@
 }
 .film-director-review .review-note button:disabled {
   opacity: 1;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-director-review .review-note button:disabled time {
   color: inherit;
@@ -39,7 +39,7 @@
   font-variant-numeric: tabular-nums;
 }
 .film-director-review .review-reason {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   white-space: pre-wrap;
 }
 /* The confirmation keeps its actions outside the scrolling text, including on the short timeline split. */
@@ -49,11 +49,17 @@
   padding-bottom: 12px;
   mask: none;
 }
-.film-director-review:has(.review-send) {
-  grid-template-rows: auto minmax(0, 1fr);
+.film-director-review:has(> .review-send) {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
 }
+/* What is written next waits until these are sent or taken back. */
+.film-director-review:has(> .review-send) > :not(.studio-tabs, .review-send) {
+  display: none;
+}
 .review-send {
+  flex: 1;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
 }
@@ -79,15 +85,15 @@
   list-style: none;
   white-space: pre-wrap;
   line-height: 1.65;
-  border-radius: 6px;
-  background: var(--ui-inset);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
 }
 .review-words li,
 .review-words.studio-prompt {
   padding: 9px 10px;
 }
 .review-words li + li {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 .review-words li > div {
   display: flex;
@@ -95,11 +101,11 @@
   flex-wrap: wrap;
   gap: 2px 9px;
   margin-bottom: 3px;
-  font-size: 11px;
-  color: var(--ui-dim);
+  font-size: var(--sr-f12);
+  color: var(--sr-t2);
 }
 .film-director-review .review-words time {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 /* Keep the picture and transport reachable when the side sheet would cover the drawing surface. */
 @media (width < 900px) {
@@ -122,4 +128,28 @@
   .film-upper > .side-panel:has(.film-director-review) > header {
     height: 34px;
   }
+}
+
+/* Only the author sees it; how far a comment for everyone is stands in the same place. */
+.review-private,
+.review-meta > b {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--sr-r4);
+  background: var(--sr-s3);
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+  font-weight: 400;
+}
+.review-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.review-meta > b[data-status='open'] {
+  color: var(--sr-star);
+}
+.review-meta > small {
+  flex: 1;
 }

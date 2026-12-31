@@ -18,11 +18,11 @@
   }
 
   & .layout-assets button:focus-visible {
-    outline: 2px solid var(--pia-sun);
+    outline: 2px solid var(--sr-star);
   }
 
   & .layout-heading strong {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 
   & .layout-hint {
@@ -38,12 +38,12 @@
     flex-wrap: wrap;
     width: 100%;
     gap: 6px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 
   & .btn[aria-pressed='true'] {
-    color: var(--pia-sun);
-    background: color-mix(in srgb, var(--pia-sun) 12%, transparent);
+    color: var(--sr-star);
+    background: color-mix(in srgb, var(--sr-star) 12%, transparent);
   }
 
   & .control-filename {
@@ -60,12 +60,12 @@
   & input[type='range'] {
     min-width: 0;
     flex: 1;
-    accent-color: var(--pia-sun);
+    accent-color: var(--sr-star);
   }
 
   & input[type='checkbox'] {
     vertical-align: middle;
-    accent-color: var(--pia-sun);
+    accent-color: var(--sr-star);
     margin: 0 6px 0 0;
   }
 }
@@ -112,7 +112,7 @@
   width: 16px;
   aspect-ratio: 1;
   translate: -50% -50%;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   border: 1px solid white;
   box-shadow: 0 0 0 1px #0008;
   pointer-events: none;

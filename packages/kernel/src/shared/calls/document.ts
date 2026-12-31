@@ -120,7 +120,9 @@ export const documentCalls = {
    * budget. A picture with a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew`
    * orders another. `shown` is, by picture, where the page said its edit steps go, as `runSteps` takes it, and `prices`
    * what it said making the picture itself costs, with a `grant` too: a run stops before a picture whose price is another
-   * by then, or was not shown, and names it, once for all of these that would.
+   * by then, or was not shown, and names it, once for all of these that would. With `missing`, for shots of a film that
+   * have no picture yet, one whose shot has got one by the time its turn comes, or gets it of another card, is left out
+   * and costs nothing.
    */
   run: call(
     { scope: 'run', spending: '生成' },
@@ -130,6 +132,7 @@ export const documentCalls = {
         planned: z.array(planned).optional(),
         grant: z.string().optional(),
         anew: z.literal(true).optional(),
+        missing: z.literal(true).optional(),
         shown: z.record(z.string(), shownSchema).optional(),
         prices: z.record(z.string(), shownPriceSchema).optional(),
       })

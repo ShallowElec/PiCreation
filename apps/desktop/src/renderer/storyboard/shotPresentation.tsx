@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { readImage, shownResult, type CastMember } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult, type CastMember } from '@picreation/kernel/shared/image'
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { shotShows } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
@@ -93,12 +93,12 @@ export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNo
     const shown = picture && shownResult(picture)
     const still = shown && kindOf(shown) === 'image' ? stillOf(shown) : null
     if (picture && still) {
-      return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId ?? id, name: picture.name }
+      return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId ?? id, name: cardTitle(doc, picture) }
     }
   }
   const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
   if (linkedNodeId && linkedPicture) {
-    return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: linkedPicture.name }
+    return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: cardTitle(doc, linkedPicture) }
   }
   return { kind: 'none', url: null }
 }

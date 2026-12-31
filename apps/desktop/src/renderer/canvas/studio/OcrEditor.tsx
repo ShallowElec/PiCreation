@@ -68,7 +68,7 @@ export function OcrEditor({ spec, result, media, set, store, retype }: EditorPro
             ? lines.length
               ? '点选文字框查看识别内容与置信度。'
               : '没有识别到文字，请检查清晰度或换图。'
-            : '保存并运行后，在结果卡的「创作」中查看识别框。'}
+            : '保存并运行后，在结果卡的「创作工具箱」中查看识别框。'}
           {edit && rows.some((row) => row.line) && '双击文字框进入精准改字。'}
         </small>
         {lines && result?.made?.note && <small className="studio-warn">上次运行：{result.made.note}</small>}

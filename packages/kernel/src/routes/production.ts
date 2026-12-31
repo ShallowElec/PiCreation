@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { equal } from '@picreation/core'
+import type { ProjectDocument } from '@picreation/core'
 import { accountOf, namedAccount, requireScope } from '../auth'
 import { reviewEdits } from '../film/editReview'
 import type { EditReviewRequest } from '../shared/editReview'
@@ -18,18 +18,20 @@ import { applyProduction } from '../shared/applyProduction'
 import type { productionCalls } from '../shared/calls/production'
 import { cleanName } from '../shared/delivery'
 import { readFilm } from '../shared/film'
+import { followCut } from '../shared/followCut'
 import { money, pastBudget, sumCosts } from '../shared/image'
 import { productionNeedsRun, type ProductionPlan, type ProductionResult } from '../shared/production'
 import { because } from '../shared/reason'
+import { goOn, newTakes, shapeOf } from '../shared/takes'
 import { KernelError, type ArgsOut, type CallContext, type Handlers } from '../shared/rpc'
-import { filmLength, playedCut } from '../shared/timeline'
+import { filmLength, playedCut, type Cut } from '../shared/timeline'
 import type { ToolContext } from '../tools/registry'
 import type { PreparedDownloads } from './delivery'
-import { filmLabel, filmService, resolveAsset, savedCut } from './film'
+import { filmLabel, filmService, resolveAsset, workOn } from './film'
 import { filmZip } from './workprint'
 
 type Task = ArgsOut<typeof productionCalls.produceFilm>[0]
-const stale = () => new KernelError('conflict', '项目、剪辑或生成条件已更改，请重新确认制作计划')
+const stale = (paid?: boolean) => new KernelError('conflict', `项目、剪辑或生成条件已更改，${goOn(paid, '请重新确认制作计划')}`)
 
 export function productionRoutes(parts: KernelParts, processes: ProcessSupervisor, prepared: PreparedDownloads) {
   const { current, backends, gateway } = parts
@@ -42,36 +44,28 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     if (productionNeedsRun(request.operation)) requireScope(ctx.principal, 'run')
     const session = current()
     const account = accountOf(ctx.principal)
-    const latest = () => savedCut(session, request, backends.info(account))
-    const cut = latest()
-    const film = readFilm(session.bus.document.nodes).film
-    const episode = film.episodes.find((e) => e.id === request.episodeId)!
-    let rev = request.rev
-    function check() {
-      if (current() !== session || session.bus.rev !== rev || !equal(cut, latest())) throw stale()
+    const target = workOn(session, request, () => backends.info(account))
+    if (!target) throw stale()
+    const { cut, film, episode, media } = target
+    function check(clip?: string, paid?: boolean) {
+      try {
+        if (current() === session && target!.holds(clip)) return
+      } catch (error) {
+        // An edit of the cut itself has a reason of its own, which says to start over.
+        if (!paid) throw error
+      }
+      throw stale(paid)
     }
-    check()
-    // A repair may add independent recipe cards. Their writes do not authorize rebasing over another edit.
-    async function generated<T extends { node: string }>(work: () => Promise<T>) {
-      check()
+    // A repair may add independent recipe cards. Whatever else happened on the canvas while one was made, it is paid for.
+    async function generated<T extends { node: string }>(work: () => Promise<T>, paid: boolean) {
+      check(undefined, paid)
       const before = session.bus.document
       const answer = await work()
-      const after = session.bus.document
-      if (
-        !after.nodes[answer.node] ||
-        before.nodes[answer.node] ||
-        Object.keys(after.nodes).length !== Object.keys(before.nodes).length + 1 ||
-        Object.keys(before.nodes).some((id) => !equal(before.nodes[id], after.nodes[id])) ||
-        Object.keys(before.edges).some((id) => !equal(before.edges[id], after.edges[id])) ||
-        Object.values(after.edges).some((edge) => !before.edges[edge.id] && edge.to.node !== answer.node) ||
-        !equal(film, readFilm(after.nodes).film)
-      )
-        throw stale()
-      rev = session.bus.rev
-      check()
+      if (!session.bus.document.nodes[answer.node] || before.nodes[answer.node]) throw stale()
+      check(undefined, true)
       return answer
     }
-    return { session, account, cut, episode, check, generated, revision: () => rev }
+    return { session, account, cut, film, episode, media, check, generated }
   }
 
   async function inspect(request: Task, ctx: CallContext, { session, episode, cut, account, check }: ReturnType<typeof snapshot>) {
@@ -105,9 +99,9 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           ctx.client,
           ctx.remote,
           request.documentId,
-          request.rev,
           episode.id,
-          cut,
+          shapeOf(cut),
+          cut.clips.filter(({ id }) => runs.has(id)),
           op,
           steps,
           warnings,
@@ -134,7 +128,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
 
   function startProduction<T>(
     session: Session,
-    cut: ReturnType<typeof savedCut>,
+    cut: Cut,
     ctx: CallContext,
     id: string,
     make: (at: FilmWork, heard?: (p: FilmRuntime['process']) => FilmRuntime['process']) => Promise<T>,
@@ -156,10 +150,11 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     requireScope(ctx.principal, 'own')
     requireScope(ctx.principal, 'edit')
     const { documentId, rev, episodeId, cutId, job } = request
-    const film = readFilm(current().bus.document.nodes).film
-    const stored = film.episodes.find((e) => e.id === episodeId)?.cuts.find((c) => c.id === cutId)
+    const stored = readFilm(current().bus.document.nodes)
+      .film.episodes.find((e) => e.id === episodeId)
+      ?.cuts.find((c) => c.id === cutId)
     if (!stored) throw stale()
-    const { session, episode, cut, account, check } = snapshot(
+    const { session, film, episode, cut, account, check } = snapshot(
       { documentId, rev, episodeId, cut: stored, operation: { type: 'auditProgram' } },
       ctx,
     )
@@ -196,7 +191,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
 
   async function run(request: Task, id: string, ctx: CallContext, tool?: ToolContext): Promise<ProductionResult> {
     const target = snapshot(request, ctx)
-    const { session, account, episode, cut, check } = target
+    const { session, account, episode, cut, media, check } = target
     const { operation: op, approval } = request
     const exporting = op.type === 'frameFiles' && op.action === 'export'
     if (request.folder !== undefined && !exporting) throw new KernelError('invalid', '只有导出时可指定保存位置')
@@ -220,6 +215,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           return plan.runs
         }
         const runs = op.type === 'repairLoop' ? await authorize() : undefined
+        let made = false
         const folder = request.folder === undefined ? undefined : await jailed(ctx.principal, request.folder)
         let tools: Promise<FilmRuntime> | undefined
         const label = exporting
@@ -240,6 +236,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           },
           !ctx.remote && !gateway && !parts.accountNeeded,
           {
+            media,
             ...(label !== undefined && { label }),
             async deliver(name, mime, write) {
               if (!exporting || mime !== 'application/zip' || !name.endsWith('.zip')) throw new KernelError('invalid', '未知的交付格式')
@@ -248,6 +245,14 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
             },
           },
         )
+        // Of a file made of one it made before, what that was made from counts as well.
+        const derived = new Map<string, string[]>()
+        const { put } = input
+        input.put = async (file, origins) => {
+          const asset = await put(file, origins)
+          derived.set(asset, [...new Set(origins.flatMap((origin) => [origin, ...(derived.get(origin) ?? [])]))])
+          return asset
+        }
         if (runs?.size && op.type === 'repairLoop' && op.cap) {
           const ceiling = op.cap
           let remaining = ceiling.amount
@@ -256,22 +261,36 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
             if (!approved || cap.currency !== ceiling.currency || cap.amount < 0 || cap.amount > remaining + 1e-9)
               throw new KernelError('refused', '超出已确认的生成范围或预算')
             runs.delete(clip)
-            const result = await target.generated(() => regenerate(parts, session, ctx, cut, clip, cap, signal, approved, tool))
+            const result = await target.generated(
+              () => regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip, made), approved, tool),
+              made,
+            )
+            made = true
             remaining -= result.spent.reduce((amount, c) => amount + c.amount, 0)
             return result
           }
         }
         const result = await produce(input, op)
         signal.throwIfAborted()
-        check()
+        check(undefined, made)
+        // It read other versions too, whose shots may have come to last another time.
+        const plays = (doc: ProjectDocument, id: string, version: string) => {
+          const of = input.film.episodes.find((e) => e.id === id)
+          const stored = of?.cuts.find((c) => c.id === version)
+          if (!of || !stored) throw stale(made)
+          return followCut(doc, of, stored, input.offering)
+        }
+        const others = result.otherCuts?.map(({ episodeId, cut: { id } }) => ({ episodeId, cut: plays(input.doc, episodeId, id) }))
+        if (others?.some(({ episodeId, cut: was }) => !newTakes(was, plays(session.bus.document, episodeId, was.id)))) throw stale(made)
         try {
           applyProduction(input.film, episode, cut, result, input.doc, input.offering, input.newId, Date.now())
         } catch (error) {
           if (!(error instanceof Error)) throw error
           throw because('无法应用制作结果', error, 'invalid')
         }
-        if (target.revision() !== request.rev) result.basedOn = target.revision()
-        return result
+        if (made) result.basedOn = session.bus.rev
+        if (derived.size) result.derived = [...derived].map(([asset, from]) => ({ asset, from }))
+        return { ...result, workedOn: { rev: session.bus.rev, cut, ...(others && { others }) } }
       })
     return startProduction(session, cut, ctx, id, make)
   }

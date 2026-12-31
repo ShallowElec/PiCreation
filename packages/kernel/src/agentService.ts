@@ -94,7 +94,7 @@ const LABEL_LENGTH = 20
 const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
 const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
 const CHANGED_MODEL = 'Agent 的提供商或模型已变更，请重新确认后再试'
-type OneShot = '布局规划' | '画面检查' | '导演审片' | '剪辑辅助'
+type OneShot = '布局规划' | '画面检查' | '看画面' | '剪辑辅助'
 type Send = (
   message: Pick<Parameters<typeof BuiltInAgent.once>[2], 'systemPrompt' | 'text' | 'image'>,
   current?: () => void,
@@ -938,20 +938,20 @@ export class AgentService {
   continuity(request: ContinuityRequest, caller: CallContext = {}) {
     return this.#once('画面检查', request, caller, async (session, signal, send) => {
       if (!this.#o.continuityInput) throw new KernelError('unavailable', '当前项目无法检查画面')
-      const { sheets, check, notices } = await this.#o.continuityInput(request, session, signal, caller)
+      const { sheets, check, cut, notices } = await this.#o.continuityInput(request, session, signal, caller)
       const findings: Finding[] = []
       for await (const { message, panels } of sheets) findings.push(...parseContinuity(await send(message, check), panels))
       check()
-      return { findings, notices }
+      return { findings, notices, workedOn: { rev: session.bus.rev, cut } }
     })
   }
 
   direction(request: DirectionRequest, caller: CallContext = {}) {
     // The built-in tool calls this entry directly after approval, without going through the page RPC.
     requireScope(caller.principal, 'edit')
-    if (request.confirmed !== true) throw new KernelError('refused', '请先确认导演审片的发送范围和费用')
-    return this.#once('导演审片', request, caller, async (session, signal, send) => {
-      if (!this.#o.directionInput) throw new KernelError('unavailable', '当前项目无法使用导演审片')
+    if (request.confirmed !== true) throw new KernelError('refused', '请先确认「小派看画面」的发送范围和费用')
+    return this.#once('看画面', request, caller, async (session, signal, send) => {
+      if (!this.#o.directionInput) throw new KernelError('unavailable', '当前项目无法使用「小派看画面」')
       const review = this.#o.directionInput(request, session, signal, caller)
       return review(send)
     })
@@ -1051,7 +1051,7 @@ export class AgentService {
         check()
         if (error instanceof KernelError) throw error
         // Provider and parser errors can quote the request, including the picture.
-        throw new KernelError('unavailable', `${task}失败，请检查 Agent 设置后重试`)
+        throw new KernelError('unavailable', `${task}失败，请检查「设置 › Agent」后重试`)
       } finally {
         this.#oneShots.delete(key)
       }
@@ -1829,7 +1829,7 @@ export class AgentService {
       let choice
       try {
         const version = edits.hint?.version
-        const decision = edits.edit(draft, running.session.bus.rev, running.review)
+        const decision = edits.edit(draft, running.review)
         this.#changed()
         if (typeof decision === 'number') {
           if (edits.hint?.version !== version) {

@@ -29,6 +29,7 @@ import { holds, useStore, type Store } from '../store'
 import { Tabs } from '../ui/inputs'
 import { CANVAS, openPlace, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
 import { Slide } from './Slide'
+import './place.css'
 import { PlaceBackContext, PlaceScrollContext, PlaceToolsContext, type PlaceScroll } from './stepIn'
 
 /** How long, in ms, the slide to or from a place takes: a camera move across one window's width. */
@@ -174,16 +175,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const sections = useSections(store)
   const home = useStore(store, (s) => s.home)
   const documentId = useStore(store, (s) => s.documentId)
-  const workspace = useStore(store, (s) => s.workspace)
-  const backLabel = home
-    ? '回到项目'
-    : workspace === 'script'
-      ? '回到剧本'
-      : workspace === 'board'
-        ? '回到分镜'
-        : workspace === 'edit'
-          ? '回到剪辑'
-          : '回到画布'
+  const project = useStore(store, (s) => s.project.name)
   const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
   const [tools, setTools] = useState<HTMLElement | null>(null)
@@ -263,6 +255,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   )
   const groups = groupsOf(list).filter((g) => list.some((s) => s.group === g))
   const name = PLACE_NAMES[place]
+  const back = up || where.from ? '返回' : `回到「${project}」`
   // Another section of the place keeps its way back to where a link came from, as it is still that place.
   const within = where.from ? { from: where.from } : {}
   const nav = groups.map((g) => (
@@ -294,12 +287,22 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   // A section a place holds alone, or one under a tab, is named by the place's heading or the tab already.
   const titled = list.length > 1 && !tabbed
   return (
-    <section ref={root} className="place" data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
+    <section ref={root} className="place framed" data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
       <PlaceBackContext value={takeBack}>
         <PlaceScrollContext value={scroll}>
           <PlaceToolsContext value={tools}>
             <div className="place-column">
               <header className="place-head">
+                {/* As Escape: to where a link or a step in came from, else to the project, which the project page has none of. */}
+                {(up || where.from || !home) && (
+                  <div className="place-way">
+                    <button type="button" aria-label={back} onClick={up?.go ?? (() => store.set({ place: where.from ?? CANVAS }))}>
+                      <Back />
+                      <span>{back}</span>
+                      <kbd aria-hidden="true">Esc</kbd>
+                    </button>
+                  </div>
+                )}
                 <h1>{name}</h1>
                 {tabbed && (
                   <Tabs
@@ -313,15 +316,6 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                   />
                 )}
                 <div ref={setTools} className="place-tools" />
-                {up || where.from ? (
-                  <button className="place-back" aria-label="返回" onClick={up?.go ?? (() => store.set({ place: where.from ?? CANVAS }))}>
-                    <Back /> 返回 <kbd>Esc</kbd>
-                  </button>
-                ) : (
-                  <button className="place-back" aria-label={backLabel} onClick={() => store.set({ place: CANVAS })}>
-                    <kbd>Esc</kbd> {backLabel}
-                  </button>
-                )}
               </header>
               {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 and 活动 have none. */}
               {place === 'plugins' ? (

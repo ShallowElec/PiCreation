@@ -7,6 +7,7 @@ import { assistSchema, type Assistance } from '../filmCreation'
 import { deskActionSchema, type CutDesk, type CutPreview, type DeskResult } from '../cutDesk'
 import { directionRefs, maxDirectionCalls, type DirectionResult } from '../directionEvidence'
 import type { Finding } from '../finish'
+import type { WorkedOn } from '../takes'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { learningChangeSchema, type LearningState } from '../learning'
 import { PICTURE_ID } from '../mediaId'
@@ -99,7 +100,7 @@ export const agentCalls = {
   agentReviewHistory: call('edit', reviewTargetSchema).returns<ReviewHistory>({ plumbing: 'Private notes and decisions on this cut' }),
   agentReviewPreview: call('edit', reviewTargetSchema, id).returns<CutPreview>({ plumbing: 'A snapshot from the reviewer’s archive' }),
   agentReviewNote: call('edit', reviewNoteSchema).returns<ReviewHistory>({
-    title: '添加或删除私人审片批注',
+    title: '添加或删除仅自己可见的批注',
     at: 'film',
     risks: ['purge'],
     undo: 'none',
@@ -110,9 +111,13 @@ export const agentCalls = {
     at: 'film',
     risks: ['money', 'send'],
     undo: 'none',
-    note: '把选中的批注发送给确认的模型，可能计费；剪辑改动仍需审阅',
+    note: '把选中的批注发送给确认的模型，可能计费；剪辑改动仍需确认',
   }),
-  agentContinuity: call({ scope: 'edit', spending: '发送' }, continuity).returns<{ findings: Finding[]; notices: string[] }>({
+  agentContinuity: call({ scope: 'edit', spending: '发送' }, continuity).returns<{
+    findings: Finding[]
+    notices: string[]
+    workedOn?: WorkedOn
+  }>({
     title: '检查画面连续性',
     at: 'film',
     risks: ['money', 'send'],
@@ -121,13 +126,13 @@ export const agentCalls = {
   }),
   agentContinuityAbort: call('edit', consent.id).returns(cancelReview('画面检查')),
   agentDirection: call({ scope: 'edit', spending: '发送' }, direction).returns<DirectionResult>({
-    title: '导演审片',
+    title: '小派看画面',
     at: 'film',
     risks: ['money', 'send'],
     undo: 'none',
     note: '按确认的范围、素材和请求次数向指定模型发送审片证据，可能计费',
   }),
-  agentDirectionAbort: call('edit', consent.id).returns(cancelReview('导演审片')),
+  agentDirectionAbort: call('edit', consent.id).returns(cancelReview('看画面')),
   agentFilmAssist: call({ scope: 'edit', spending: '发送' }, filmAssist).returns<Assistance>({
     title: '剪辑辅助',
     at: 'film',

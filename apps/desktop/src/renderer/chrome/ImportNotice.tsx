@@ -1,5 +1,5 @@
 /**
- * What an imported project lacks on this machine, shown above the ✦ on the first page of that project: one line for
+ * What an imported project lacks on this machine, shown in the bottom-left corner on the first page of that project: one line for
  * each model its pictures still name that this machine does not have, and each plugin not installed. A model only remote
  * machines hold runs on one of them; one nothing offers has one way forward, the person's default model in its place,
  * for every picture that names it at once and undone in one step (ModelLine), as the 缺 N 项 menu of a card offers
@@ -26,7 +26,7 @@ import { overlapsAny } from './overlap'
 export const READ_MS = 12_000
 
 /**
- * What the notice must not hide where it opens, beside the ✦: the card selected or being drafted, which is what the
+ * What the notice must not hide where it opens: the card selected or being drafted, which is what the
  * person works on.
  */
 const UNDER_NOTICE = '.node.selected, .draft-card'

@@ -12,6 +12,7 @@ import { ORDERS_AGAIN } from '../../ui/labels'
 import { useAgainCosts, useFailure } from '../hooks/useCheck'
 import { useDrawn } from '../prices'
 import { againWords, WaitAgain } from '../RecipeBar'
+import { paramsOpen } from '../params'
 import { useResultPeek } from '../ResultPeek'
 import { RunStatus } from '../RunStatus'
 import { AudioStrip } from '../studio/AudioStrip'
@@ -190,7 +191,7 @@ export function Failed({
   // One that names the price its run stopped on sends that (`act.retryPicture`).
   useDrawn(store, run.retry ? null : cost?.said)
   // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
-  const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
+  const shown = useStore(store, (s) => inspected && paramsOpen(s, id) && !s.foldedSections.includes('状态'))
   const details = () => {
     actions.select(id)
     store.set({ inspectorFolded: false, foldedSections: store.state.foldedSections.filter((n) => n !== '状态') })

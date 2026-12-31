@@ -37,7 +37,7 @@ export function PagePanel({
   action?: ReactNode
   children: ReactNode
 }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const folded = useStore(store, (s) => s.pageFolded)
   const keys = useKeyOf(store)('inspector')
   return (
     <SidePanel

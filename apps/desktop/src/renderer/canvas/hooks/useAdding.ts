@@ -210,7 +210,7 @@ export function useAdding(a: Adding) {
       if (node && p) navigation.goTo(nodeRect(node, p), { pulse: action.node })
     } else if (action.do === 'connect') {
       if (from.from === 'input') void act.connect(store, action.node, from.node, from.role)
-    } else if (action.do === 'story') goTo(store, { workspace: 'script', storyAt: world })
+    } else if (action.do === 'story') goTo(store, { workspace: 'script', writeScript: true })
     else if (action.do === 'paste') pasteAt(world)
     else keys.handlers.selectAll(new KeyboardEvent('keydown'))
   }

@@ -48,6 +48,8 @@ export interface DropZones {
 interface Props {
   node: NodeRecord
   p: ImageParams
+  /** What it is called (`cardTitle`). */
+  title: string
   rect: Rect
   /** The run that makes what it shows. */
   run: RunningState | undefined
@@ -81,7 +83,7 @@ const thinned = (n: number): number => 0.25 + 0.55 * 0.75 ** (n - 1)
 const CLIP_STILL_BELOW = 360
 
 /** A length in seconds as a clock shows it, e.g. 0:04. */
-const clock = (seconds: number): string => {
+export const clock = (seconds: number): string => {
   const s = Math.max(0, Math.round(seconds))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
@@ -200,7 +202,7 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
   return same ? shown.url : first
 }
 
-function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed }: Props) {
+function ImageNodeView({ node, p, title, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed }: Props) {
   // Edited on its own, a picture is looked at closely and shows its full file.
   const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
@@ -319,7 +321,7 @@ function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, q
               // Another video, such as another step's, plays from its own start.
               key={clip.asset}
               result={clip}
-              name={p.name}
+              name={title}
               small={rect.w * zoom < CLIP_STILL_BELOW}
               playing={(hovered || selected) && !busy}
               hidden={busy && !stepping}
@@ -331,7 +333,7 @@ function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, q
                 ref={imgRef}
                 className={turn && (turn.rotate || turn.flip) ? 'turned' : undefined}
                 src={stillSrc}
-                alt={p.name}
+                alt={title}
                 draggable={false}
                 style={stillStyle}
               />

@@ -15,7 +15,7 @@ import { importedModel } from './embedded'
 import type { ImageFormats, ImporterVia } from './imageFormats'
 import { writeAtomic } from './project'
 import type { Account } from './shared/calls/worker'
-import { readImage, type Recipe } from './shared/image'
+import { cardTitle, readImage, type Recipe } from './shared/image'
 import { assetType } from './shared/mediaId'
 import { messageOf } from './shared/reason'
 
@@ -40,7 +40,7 @@ function sourcesIn(doc: ProjectDocument): { source: Source; name: string }[] {
     const source = p?.recipe?.source
     if (!p || !source) continue
     const key = `${source.plugin}\0${source.model}\0${source.asset}`
-    if (!found.has(key)) found.set(key, { source, name: p.name })
+    if (!found.has(key)) found.set(key, { source, name: cardTitle(doc, p) })
   }
   return [...found.values()]
 }

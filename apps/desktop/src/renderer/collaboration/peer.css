@@ -24,7 +24,7 @@
   flex: 1;
 }
 .peer-open span + span {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t2);
 }
 .peer-open span:last-child {
@@ -48,7 +48,7 @@
 
 .peer-media-confirm p {
   margin: 0 auto 0 0;
-  font-size: 12px;
+  font-size: var(--sr-f12);
   color: var(--sr-t2);
 }
 
@@ -67,9 +67,9 @@
   height: min(1080px, 94vh);
   padding: 0;
   border: 1px solid var(--line, #2f2c29);
-  border-radius: 12px;
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s0, #110e0b);
+  border-radius: var(--sr-r10);
+  color: var(--sr-t1);
+  background: var(--sr-s0);
 }
 .peer-cut[open] {
   display: grid;
@@ -90,13 +90,13 @@
 }
 .peer-cut > header time {
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .peer-cut > header button:last-child {
   margin-left: auto;
 }
 .peer-cut [role='alert'] {
-  color: var(--sr-warn, #e7b66c);
+  color: var(--sr-warn);
 }
 .peer-player {
   display: flex;
@@ -109,7 +109,7 @@
   display: flex;
   align-items: baseline;
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 .peer-missing strong {
   color: var(--warn, #eac389);

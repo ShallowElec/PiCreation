@@ -13,7 +13,7 @@
   font-weight: 500;
 }
 .film-change-jumps span {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-change-scrub {
   position: relative;
@@ -30,7 +30,7 @@
   bottom: 0;
   height: 2px;
   min-width: 1px;
-  background: var(--pia-sun);
+  background: var(--sr-star);
   pointer-events: none;
 }
 .film-change-tools,
@@ -47,10 +47,10 @@
   flex: 1;
 }
 .film-change-tools > div button:first-child {
-  border-radius: 6px 0 0 6px;
+  border-radius: var(--sr-r6) 0 0 var(--sr-r6);
 }
 .film-change-tools > div button:last-child {
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 var(--sr-r6) var(--sr-r6) 0;
   border-left: 0;
 }
 .film-change-player .studio-row button {
@@ -66,5 +66,5 @@
   height: 15px;
 }
 .film-change-tools [aria-pressed='true'] svg {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }

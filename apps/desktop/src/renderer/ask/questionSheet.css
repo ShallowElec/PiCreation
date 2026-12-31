@@ -2,7 +2,7 @@
 .page-sheet h4 {
   margin: 0;
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 
@@ -20,7 +20,7 @@
   display: grid;
   gap: 4px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s1);
 }
 
@@ -67,7 +67,7 @@
   gap: 4px 10px;
   align-items: start;
   padding: 10px 10px 10px 6px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s2);
 }
 
@@ -81,7 +81,7 @@
   place-items: center;
   width: 24px;
   height: 38px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
 }
 
 .question-tick > span {
@@ -91,7 +91,7 @@
   width: 18px;
   height: 18px;
   border: 1.5px solid var(--sr-t3);
-  border-radius: 5px;
+  border-radius: var(--sr-r4);
 }
 
 .question-tick[aria-checked='true'] > span {
@@ -110,7 +110,7 @@
   place-items: center;
   width: 60px;
   height: 38px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
   color: var(--sr-t3);
   object-fit: cover;
@@ -127,7 +127,7 @@
   gap: 3px;
   min-width: 0;
   color: var(--sr-t2);
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   overflow-wrap: anywhere;
 }
 
@@ -136,7 +136,7 @@
   flex-wrap: wrap;
   gap: 0 8px;
   color: var(--sr-t1);
-  font-size: 13.5px;
+  font-size: var(--sr-f13);
 }
 
 .question-head > * {
@@ -173,7 +173,7 @@
   gap: 4px;
   margin-top: 2px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s3);
 }
 
@@ -188,7 +188,7 @@
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -223,7 +223,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   color: var(--sr-t3);
 }
 
@@ -241,7 +241,7 @@
   flex-wrap: wrap;
   gap: 8px 28px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--sr-r10);
   background: var(--sr-s1);
 }
 
@@ -250,15 +250,15 @@
   width: 100%;
   padding: 8px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-field);
   color: var(--sr-t1);
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 /* With nothing ticked it agrees to nothing. */
 .page-sheet > .side-panel > footer .btn.primary[aria-disabled='true'] {
-  background: var(--sr-s2);
+  background: var(--sr-s3);
   color: var(--sr-t4);
 }
 
@@ -266,7 +266,7 @@
 .page-sheet > .side-panel > footer .btn.primary {
   min-width: 0;
   height: auto;
-  min-height: 34px;
+  min-height: 36px;
   padding-block: 7px;
   white-space: normal;
   overflow-wrap: anywhere;

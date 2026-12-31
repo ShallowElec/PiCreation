@@ -3,23 +3,23 @@
   padding-right: 10px;
 }
 .film-agent-marks .film-chapter-head span {
-  font-size: 11px;
+  font-size: var(--sr-f12);
   line-height: 16px;
 }
 .film-agent-marks .film-chapter-head span:first-of-type,
 .film-agent-marks .film-agent-before {
-  border-bottom: 1px dashed var(--ui-dim);
+  border-bottom: 1px dashed var(--sr-t2);
 }
 .film-agent-marks .film-chapter-head span:last-of-type,
 .film-agent-marks .film-agent-after {
-  border-bottom: 2px solid var(--pia-sun);
+  border-bottom: 2px solid var(--sr-star);
 }
 .film-agent-marks .film-chapter {
   bottom: 5px;
 }
 .film-agent-marks .film-chapter button {
-  color: var(--ui-ink);
-  font-size: 11px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f12);
   padding-inline: 5px;
 }
 .film-agent-marks i {
@@ -31,29 +31,29 @@
   bottom: 3px;
 }
 .film-agent-open svg {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-agent-changes .film-agent-group {
   gap: 5px;
 }
 .film-agent-group .studio-check {
   flex: 1 1 100px;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .film-agent-group .studio-row > span,
 .film-agent-decisions .studio-row > span {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-agent-mark {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 3px;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   margin-inline: -5px;
   padding: 4px 5px;
 }
 .film-agent-mark[data-pointed] {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 .film-agent-changes .film-agent-mark > button {
   display: flex;
@@ -62,11 +62,11 @@
   padding: 2px 6px;
   min-height: 24px;
   border: none;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-agent-changes .film-agent-mark > button:hover time,
 .film-agent-changes .film-agent-mark > button:focus-visible time {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-agent-mark .studio-row {
   gap: 14px;
@@ -89,7 +89,7 @@
   position: sticky;
   bottom: 0;
   padding-block: 2px;
-  background: var(--ui-pane);
+  background: var(--sr-s2);
 }
 .film-agent-decisions .studio-row > :last-child {
   margin-left: auto;

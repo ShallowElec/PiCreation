@@ -7,7 +7,7 @@ import type { ProjectDocument, Risk } from '@picreation/core'
 import type { CallRecord } from '../activity'
 import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
-import { money, readImage, sumCosts } from '../shared/image'
+import { cardTitle, money, readImage, sumCosts } from '../shared/image'
 import { stepsOf } from '../shared/steps'
 import { studioSummary } from '../shared/studio'
 import { KernelError } from '../shared/rpc'
@@ -142,7 +142,7 @@ function stepOptions(document: ProjectDocument, run: Extract<Request, { nodes: s
       const card = readImage(document.nodes[id])
       const studio = card?.recipe?.creation?.studio
       return card && studio
-        ? [{ title: nameIn(card.name), value: `${studioSummary(studio)} · 使用 ${studio.media.length} 份已保存的项目素材` }]
+        ? [{ title: nameIn(cardTitle(document, card)), value: `${studioSummary(studio)} · 使用 ${studio.media.length} 份已保存的项目素材` }]
         : []
     })
   if (run.kind !== 'steps') return []

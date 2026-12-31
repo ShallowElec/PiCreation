@@ -23,6 +23,7 @@ import { separateSchema } from './separate'
 import { soundSyncSchema } from './soundSync'
 import type { StoryDraft } from './story'
 import { templatesSchema } from './templates'
+import type { WorkedOn } from './takes'
 import type { Cut, FilmSource } from './timeline'
 import type { HandoffResult } from './workprint'
 
@@ -94,6 +95,10 @@ export interface ProductionPlan {
   warnings: string[]
   approval?: string
 }
+export interface Derived {
+  asset: string
+  from: string[]
+}
 export interface ProductionResult {
   notices: string[]
   points: CreationPoint[]
@@ -103,13 +108,18 @@ export interface ProductionResult {
   story?: StoryDraft
   otherCuts?: { episodeId: string; cut: Cut }[]
   findings?: Finding[]
+  /** The cut `findings` were made in, where a shot of it shows another picture by now. */
+  seen?: Cut
   resolved?: string[]
   scores?: { name: string; before: number; after: number; accepted: boolean; frame: number }[]
   comparisons?: { frame: number; before: FilmSource; after: FilmSource }[]
   delivery?: HandoffResult
   materials?: FilmSource[]
+  /** The files it made on this machine, each with those it was made from. What a generation ordered is none of them. */
+  derived?: Derived[]
   /** A generation can commit new canvas cards, but never an unreviewed change to the edit. */
   basedOn?: number
+  workedOn?: WorkedOn
 }
 
 /** Choosing only part of these proposals could desynchronise the mix, invalidate the verification or break a story constraint. */
@@ -117,7 +127,7 @@ export function productionAtomic(result: ProductionResult, operation?: Productio
   if (!result.cut) return
   if (operation?.type === 'separate' && operation.action === 'split') return '分离轨道和原声静音需一起应用，避免重复播放。'
   const linked = [
-    (operation?.type === 'repairLoop' || result.resolved?.length || result.findings?.length) && '审片意见',
+    (operation?.type === 'repairLoop' || result.resolved?.length || result.findings?.length) && '审片问题',
     result.story && '分镜',
     (result.versions?.length || result.otherCuts?.length) && '其他版本',
     (result.materials?.length || result.basedOn !== undefined) && '候选素材',

@@ -785,6 +785,42 @@ describe('SpendGate', () => {
     expect(queued).toEqual(['b'])
   })
 
+  it.each<[string, object]>([
+    ['shows a picture', { results: [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }] }],
+    ['is being made', {}],
+  ])('leaves out, with its price, a picture for a shot of which another card %s by the time it would start', async (what, other) => {
+    const { session, queued, edit } = project()
+    const card = (id: string, shotId: string, more = {}) => ({ ...picture(id), params: { ...picture(id).params, shotId, ...more } })
+    edit((nodes) => ({ ...nodes, a: card('a', 's1'), b: card('b', 's2') }))
+    const meanwhile = () => {
+      edit((nodes) => ({ ...nodes, other: card('other', 's1', other) }))
+      if (what === 'is being made') queued.push('other')
+    }
+    const answer = Promise.withResolvers<AskAnswer>()
+    const reached = Promise.withResolvers<void>()
+    const asked: AskRequest[] = []
+    const spend = new SpendGate({
+      session: () => session,
+      budget: () => yuan(1.5),
+      warn: (message) => expect.fail(message),
+      ask: (request) => {
+        asked.push(request)
+        reached.resolve()
+        return answer.promise
+      },
+    })
+    const press = spend.run(user(['a', 'b'], { missing: true }))
+    await reached.promise
+    meanwhile()
+    answer.resolve({ action: 'accept', values: {} })
+    await press
+    expect(queued.filter((id) => id !== 'other')).toEqual(['b'])
+    queued.splice(0, queued.length, ...queued.filter((id) => id === 'other'))
+    // Pressed once more there is only the other to weigh, which fits.
+    await spend.run(user(['a', 'b'], { missing: true }))
+    expect([queued.filter((id) => id !== 'other'), asked.length]).toEqual([['b'], 1])
+  })
+
   it.each([
     ['the same tariff', 'worker', 6, true],
     ['a higher tariff', 'worker', 7, false],

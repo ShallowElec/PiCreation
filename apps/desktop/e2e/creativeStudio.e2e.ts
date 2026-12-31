@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
-import { launch, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
+import { launch, newHome, node, test, TWO_RUNS, openSidebar } from './app'
 import { recording } from './fixtures/studio/local/recording'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/studio', import.meta.url)) }
@@ -257,7 +257,7 @@ test('tries a flat-lay garment on the selected person using the specified garmen
     await studio.getByRole('radio', { name: '下装', exact: true }).click()
     await save(page, true)
     await open(page, node(page, '虚拟试衣'))
-    await button(studio, '编辑当前配方').click()
+    await button(studio, '编辑当前参数').click()
     await expect(studio.getByRole('radio', { name: '下装', exact: true })).toBeChecked()
   } finally {
     await app.close()
@@ -350,9 +350,9 @@ test('offers CPU recognition separately from the CUDA rewrite environment in eng
   try {
     const page = await app.firstWindow()
     await page.locator('.canvas').waitFor()
-    await unfoldPlaces(page)
+    await openSidebar(page)
     await page
-      .locator('.unfold')
+      .locator('.sidebar')
       .getByRole('button', { name: /^引擎与平台/ })
       .click()
     const card = page.locator('[data-backend="pp-ocrv6"]')
@@ -487,7 +487,7 @@ test('moves reference roles with their images and retains the ordered set on the
     await field(page, '全局提示词').fill('甲板上的人')
     await save(page, true)
     await open(page, node(page, '甲板上的人'))
-    await button(studio, '编辑当前配方').click()
+    await button(studio, '编辑当前参数').click()
     await expect(field(page, '参考图 1 的用途')).toHaveValue('水手服')
   } finally {
     await app.close()
@@ -602,7 +602,7 @@ test('binds a coloured circle to a second image and prevents an arrow from becom
     await strict.click()
     await save(page, true)
     await open(page, node(page, '批注改图'))
-    await button(studio, '编辑当前配方').click()
+    await button(studio, '编辑当前参数').click()
     await expect(field(page, '批注 1 指令')).toHaveValue('按样图的颜色换窗帘')
     await expect(strict).toHaveAttribute('aria-pressed', 'true')
   } finally {

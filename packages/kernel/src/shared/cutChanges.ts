@@ -132,6 +132,21 @@ function itemName({ item, track, index }: Row) {
   return brief(item.name, `${track === 'overlay' ? '叠加画面' : '镜头'} ${index + 1}`)
 }
 
+/** What a person calls the items of `cut` among `ids`. */
+export function cutItemNames(cut: Cut, ids: ReadonlySet<string>): string[] {
+  const named = (track: Row['track'], items: readonly Item[] = []) =>
+    items.flatMap((item, index) => (ids.has(item.id) ? itemName({ item, track, index }) : []))
+  return [
+    ...named('picture', cut.clips),
+    ...named('overlay', cut.overlays),
+    ...named('sound', cut.sounds),
+    ...named(
+      'captions',
+      cut.captions.map(({ start: _, ...caption }) => caption),
+    ),
+  ]
+}
+
 function keys(keys?: Keyframe[]) {
   if (!keys?.length) return '无'
   const at = (key: Keyframe) => {

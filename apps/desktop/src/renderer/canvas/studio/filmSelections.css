@@ -4,7 +4,7 @@
 
     & button {
       padding-inline: 4px;
-      font-size: 13px;
+      font-size: var(--sr-f13);
     }
   }
 
@@ -13,8 +13,8 @@
     display: grid;
     place-items: center;
     min-height: 64px;
-    border: 1px solid var(--ui-hair);
-    border-radius: 6px;
+    border: 1px solid var(--sr-hair);
+    border-radius: var(--sr-r6);
     overflow: hidden;
 
     & img {
@@ -25,7 +25,7 @@
   }
 
   & input[type='checkbox'] {
-    accent-color: var(--pia-sun);
+    accent-color: var(--sr-star);
   }
 
   & .field .label {

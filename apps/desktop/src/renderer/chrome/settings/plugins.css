@@ -1,18 +1,18 @@
 .plugins-place > .ui-tabs {
   gap: 8px;
   padding-bottom: 15px;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
 }
 
 .plugins-place > .ui-tabs > button {
-  border-radius: 7px;
-  color: var(--ui-dim);
-  font-size: 15px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
 }
 
 .plugins-place > .ui-tabs > button[aria-selected='true'] {
-  background: var(--pia-paper);
-  color: var(--ui-ink);
+  background: var(--sr-s4);
+  color: var(--sr-t1);
   font-weight: 600;
 }
 
@@ -31,18 +31,18 @@
   max-width: none;
   height: 42px;
   padding-inline: 12px;
-  border-radius: 7px;
-  background: var(--ui-inset);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
-  color: var(--ui-dim);
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
+  color: var(--sr-t2);
 }
 
 .installed-plugins > .ui-search:focus-within {
-  box-shadow: inset 0 0 0 1px var(--pia-sun);
+  box-shadow: inset 0 0 0 1px var(--sr-star);
 }
 
 .installed-plugins input::placeholder {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 
 .plugin-nav {
@@ -66,21 +66,21 @@
   gap: 10px;
   min-height: 39px;
   padding: 8px 14px;
-  border-radius: 7px;
-  color: var(--ui-dim);
-  font-size: 14px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
   outline-offset: -2px;
 }
 
 .plugin-nav button span {
-  color: var(--ui-quiet);
-  font-size: 13px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f13);
   font-variant-numeric: tabular-nums;
 }
 
 .plugin-nav button:where(:enabled:hover) {
-  background: var(--ui-pane);
-  color: var(--ui-ink);
+  background: var(--sr-s2);
+  color: var(--sr-t1);
 }
 
 .plugin-nav button[aria-pressed='true'] span {
@@ -107,17 +107,17 @@
 
 .plugin-group > header {
   padding-block: 10px;
-  border-radius: 9px 9px 0 0;
-  background: var(--ui-lift);
-  color: var(--ui-dim);
-  font-size: 13px;
+  border-radius: var(--sr-r10) var(--sr-r10) 0 0;
+  background: var(--sr-s3);
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   line-height: 22px;
 }
 
 .plugin-group h2 {
   margin: 0;
-  color: var(--ui-ink);
-  font-size: 17px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -127,20 +127,20 @@
 }
 
 .plugin-group .plugin {
-  background: var(--ui-pane);
-  box-shadow: inset 0 1px var(--ui-hair);
+  background: var(--sr-s2);
+  box-shadow: inset 0 1px var(--sr-hair);
 }
 
 .plugin-group .plugin:last-child {
-  border-radius: 0 0 9px 9px;
+  border-radius: 0 0 var(--sr-r10) var(--sr-r10);
 }
 
 .plugin-group .plugin:is(:hover, :focus-within) {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 
 .plugin-group .ui-switch[aria-checked='false'] {
-  background: var(--pia-selection);
+  background: var(--sr-s6);
 }
 
 .plugin-open {
@@ -149,7 +149,7 @@
   justify-items: start;
   gap: 4px;
   min-width: 0;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -160,8 +160,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 3px 8px;
-  color: var(--ui-ink);
-  font-size: 16px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
   line-height: 22px;
   font-weight: 600;
 }
@@ -174,34 +174,34 @@
   top: 50%;
   width: 5px;
   height: 5px;
-  border: solid var(--ui-quiet);
+  border: solid var(--sr-t3);
   border-width: 1px 1px 0 0;
   transform: translateY(-50%) rotate(45deg);
 }
 
 .plugin-open .ui-chip {
   padding: 0 5px;
-  border-radius: 4px;
-  background: #ffffff0c;
-  color: var(--ui-quiet);
+  border-radius: var(--sr-r4);
+  background: var(--sr-s3);
+  color: var(--sr-t3);
   font-weight: 400;
 }
 
 .plugin.off .library-name {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .plugin-open:is(:hover, :focus-visible) .library-name {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .plugin-open:is(:hover, :focus-visible) .library-name::after {
-  border-color: var(--pia-sun);
+  border-color: var(--sr-star);
 }
 
 .plugin-open small {
-  color: var(--ui-dim);
-  font-size: 14px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
   line-height: 21px;
 }
 
@@ -229,8 +229,8 @@
   gap: 8px;
   padding: 0;
   background: none;
-  color: var(--ui-dim);
-  font-size: 13px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   line-height: 20px;
   text-wrap: balance;
 }
@@ -254,7 +254,7 @@
 }
 
 .installed-plugins :focus-visible {
-  outline-color: var(--pia-sun);
+  outline-color: var(--sr-star);
   scroll-margin-top: calc(var(--head) + 12px);
 }
 

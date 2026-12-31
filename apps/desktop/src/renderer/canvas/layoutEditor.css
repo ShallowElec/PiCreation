@@ -17,10 +17,10 @@
   & .chip {
     min-height: var(--tool-height);
     padding: 0 6px;
-    border-radius: 6px;
-    background: var(--ui-lift);
-    color: var(--ui-dim);
-    font-size: 12px;
+    border-radius: var(--sr-r6);
+    background: var(--sr-s3);
+    color: var(--sr-t2);
+    font-size: var(--sr-f12);
     white-space: nowrap;
 
     &.warn {
@@ -29,7 +29,7 @@
     }
 
     &:is(:hover, :focus-visible, [aria-expanded='true']) {
-      color: var(--pia-sun);
+      color: var(--sr-star);
     }
   }
 }
@@ -54,7 +54,7 @@
   & p {
     margin: 0;
     padding: 6px 10px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     line-height: 1.5;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -73,10 +73,10 @@
   min-height: var(--tool-height, 20px);
   white-space: nowrap;
   padding: 0 6px;
-  border-radius: 6px;
-  color: var(--ui-dim);
-  background: var(--ui-lift);
-  font-size: 12px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  background: var(--sr-s3);
+  font-size: var(--sr-f12);
 
   & svg {
     width: 14px;
@@ -85,7 +85,7 @@
 
   & span,
   &:is(:hover, :focus-visible) {
-    color: var(--pia-sun);
+    color: var(--sr-star);
   }
 }
 
@@ -102,10 +102,10 @@
   max-width: none;
   max-height: none;
   overflow: hidden;
-  color: var(--ui-ink);
-  background: var(--ui-pane);
-  border: 1px solid var(--ui-hair);
-  border-radius: 14px;
+  color: var(--sr-t1);
+  background: var(--sr-s2);
+  border: 1px solid var(--sr-hair);
+  border-radius: var(--sr-r16);
   box-shadow: 0 16px 64px #0007;
 
   &[open] {
@@ -114,7 +114,7 @@
   }
 
   & [data-kind='object'] {
-    --region: var(--pia-sun);
+    --region: var(--sr-star);
   }
 
   & [data-kind='character'] {
@@ -122,7 +122,7 @@
   }
 
   & [data-kind='text'] {
-    --region: var(--ui-video);
+    --region: var(--sr-video);
   }
 
   & > header,
@@ -136,13 +136,13 @@
   & > header {
     grid-column: 1 / -1;
     padding: 12px 18px;
-    border-bottom: 1px solid var(--ui-hair);
-    color: var(--ui-dim);
+    border-bottom: 1px solid var(--sr-hair);
+    color: var(--sr-t2);
   }
 
   & > header strong {
-    font-size: 16px;
-    color: var(--ui-ink);
+    font-size: var(--sr-f16);
+    color: var(--sr-t1);
   }
 
   & .layout-actions {
@@ -156,7 +156,7 @@
   & > aside {
     overflow-y: auto;
     overscroll-behavior: contain;
-    border-left: 1px solid var(--ui-hair);
+    border-left: 1px solid var(--sr-hair);
   }
 
   & > aside > section {
@@ -165,18 +165,18 @@
     align-items: flex-start;
     gap: 10px;
     padding: 16px;
-    border-bottom: 1px solid var(--ui-hair);
+    border-bottom: 1px solid var(--sr-hair);
   }
 
   & small {
-    font-size: 12px;
-    color: var(--ui-quiet);
+    font-size: var(--sr-f12);
+    color: var(--sr-t3);
   }
 
   & .layout-heading,
   & > aside > section > label {
     width: 100%;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 
   & .layout-heading strong {
@@ -188,21 +188,20 @@
   & .layout-add-color input,
   & > aside > section > label textarea {
     box-sizing: border-box;
-    background: var(--ui-inset);
-    border: 1px solid var(--ui-hair);
-    border-radius: 7px;
-    color: var(--ui-ink);
-    caret-color: var(--pia-sun);
+    background: var(--sr-s1);
+    border: 1px solid var(--sr-hair);
+    border-radius: var(--sr-r6);
+    color: var(--sr-t1);
+    caret-color: var(--sr-star);
 
     &:focus {
-      outline: 1px solid var(--pia-sun);
+      outline: 1px solid var(--sr-star);
       outline-offset: 0;
     }
   }
 
   & .layout-heading select {
     margin-left: auto;
-    padding: 5px 9px;
   }
 
   & > aside > section > label textarea {
@@ -213,11 +212,11 @@
     min-height: 58px;
     max-height: 36vh;
     resize: vertical;
-    font-size: 14px;
+    font-size: var(--sr-f14);
     line-height: 1.5;
 
     &::placeholder {
-      color: var(--ui-quiet);
+      color: var(--sr-t3);
     }
 
     &[aria-invalid='true'] {
@@ -236,10 +235,10 @@
 .layout-palette,
 .layout-style {
   width: 100%;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 
   & :is(textarea, input)::placeholder {
-    color: var(--ui-quiet);
+    color: var(--sr-t3);
   }
 }
 
@@ -252,8 +251,8 @@
   margin-left: auto;
 
   &[aria-pressed='true'] {
-    color: var(--pia-sun);
-    background: var(--pia-paper);
+    color: var(--sr-star);
+    background: var(--sr-s4);
   }
 }
 
@@ -273,12 +272,12 @@
     min-height: 28px;
     padding: 4px;
     gap: 2px;
-    background: var(--ui-lift);
-    color: var(--ui-quiet);
-    border-radius: 7px;
+    background: var(--sr-s3);
+    color: var(--sr-t3);
+    border-radius: var(--sr-r6);
 
     &:not(:disabled):is(:hover, :focus-visible) {
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       background: var(--sr-s3);
     }
   }
@@ -287,7 +286,7 @@
     width: 20px;
     height: 20px;
     box-shadow: inset 0 0 0 1px #ffffff30;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
   }
 }
 
@@ -307,8 +306,8 @@
     }
 
     &::-webkit-color-swatch {
-      border-radius: 4px;
-      border: 1px solid var(--ui-hair);
+      border-radius: var(--sr-r4);
+      border: 1px solid var(--sr-hair);
     }
   }
 
@@ -329,7 +328,7 @@
   }
 
   & summary:is(:hover, :focus-visible) {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
 
   &[open] summary small {
@@ -357,7 +356,7 @@
 .layout-workspace {
   display: grid;
   grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
-  background: var(--ui-ground);
+  background: var(--sr-s1);
 }
 
 .layout-tools,
@@ -375,8 +374,8 @@
 .layout-tools {
   flex-wrap: wrap;
   padding: 10px 14px;
-  background: var(--ui-inset);
-  border-bottom: 1px solid var(--ui-hair);
+  background: var(--sr-s1);
+  border-bottom: 1px solid var(--sr-hair);
 
   & button {
     padding-inline: 10px;
@@ -388,8 +387,8 @@
   }
 
   & [aria-pressed='true'] {
-    background: color-mix(in srgb, var(--region, var(--pia-sun)) 12%, transparent);
-    color: var(--region, var(--pia-sun));
+    background: color-mix(in srgb, var(--region, var(--sr-star)) 12%, transparent);
+    color: var(--region, var(--sr-star));
   }
 
   & button:last-child {
@@ -402,13 +401,13 @@
   min-height: 32px;
   min-width: 32px;
   justify-content: center;
-  border-radius: 6px;
-  color: var(--ui-dim);
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
 
   &:hover,
   &[aria-expanded='true'] {
-    color: var(--ui-ink);
-    background: var(--ui-lift);
+    color: var(--sr-t1);
+    background: var(--sr-s3);
   }
 }
 
@@ -423,7 +422,7 @@
 .layout-board {
   position: relative;
   isolation: isolate;
-  background: var(--ui-lift);
+  background: var(--sr-s3);
   box-shadow:
     0 0 0 1px #ffffff2e,
     0 4px 18px #0004;
@@ -443,8 +442,8 @@
   &::before {
     content: '';
     background:
-      linear-gradient(to right, transparent calc(100% - 1px), var(--ui-hair) 0),
-      linear-gradient(to bottom, transparent calc(100% - 1px), var(--ui-hair) 0);
+      linear-gradient(to right, transparent calc(100% - 1px), var(--sr-hair) 0),
+      linear-gradient(to bottom, transparent calc(100% - 1px), var(--sr-hair) 0);
     background-size: calc(100% / 3) calc(100% / 3);
   }
 
@@ -488,11 +487,11 @@
     max-width: 100%;
     max-height: 100%;
     overflow: hidden;
-    border-radius: 0 0 5px;
+    border-radius: 0 0 var(--sr-r4);
     background: var(--region);
     color: var(--sr-ink);
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--sr-f12);
     line-height: 22px;
     text-indent: 6px;
     padding-right: 6px;
@@ -527,7 +526,7 @@
     width: 9px;
     height: 9px;
     border: 1px solid #0008;
-    border-radius: 2px;
+    border-radius: 0;
     background: var(--region);
   }
 
@@ -553,13 +552,13 @@
   justify-content: center;
   min-height: 36px;
   padding: 0 10px 4px;
-  color: var(--ui-dim);
-  font-size: 12px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 
   & input {
     width: clamp(65px, 14vw, 165px);
-    accent-color: var(--pia-sun);
+    accent-color: var(--sr-star);
   }
 
   & button {
@@ -576,7 +575,7 @@
   gap: 12px;
   padding: 4px;
   overflow-y: auto;
-  background: var(--ui-ground);
+  background: var(--sr-s1);
 
   & small {
     grid-column: 1 / -1;
@@ -587,8 +586,8 @@
     width: 100%;
     aspect-ratio: 1;
     object-fit: contain;
-    background: var(--ui-pane);
-    border-radius: 6px;
+    background: var(--sr-s2);
+    border-radius: var(--sr-r6);
   }
 
   & span {
@@ -611,7 +610,7 @@
   & > div {
     width: 100%;
     gap: 2px;
-    border-radius: 6px;
+    border-radius: var(--sr-r6);
   }
 
   & .layout-heading {
@@ -633,7 +632,7 @@
   & b {
     flex: none;
     color: var(--region);
-    font-size: 12px;
+    font-size: var(--sr-f12);
     font-weight: 500;
   }
 
@@ -680,7 +679,7 @@
 
     & > aside {
       border-left: 0;
-      border-top: 1px solid var(--ui-hair);
+      border-top: 1px solid var(--sr-hair);
     }
 
     & > header {

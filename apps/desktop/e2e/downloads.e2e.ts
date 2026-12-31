@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { launch, test, unfoldPlaces } from './app'
+import { launch, test, openSidebar } from './app'
 
 const CONTENT = Buffer.alloc(64 * 1024, 7)
 
@@ -51,14 +51,14 @@ test('a download pauses and resumes, says why it failed, and finishes when retri
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '更多' }).click()
+    await window.getByRole('button', { name: '更多', exact: true }).click()
     await window.getByRole('button', { name: '下载测试模型', exact: true }).click()
     // The library's icon counts the download, and opens at the downloads while there is one.
-    await unfoldPlaces(window)
-    await window.locator('.unfold').getByRole('button', { name: '模型库：1 项下载中' }).click()
+    await openSidebar(window)
+    await window.locator('.sidebar').getByRole('button', { name: '模型库：1 项下载中' }).click()
     const row = window.locator('.download', { hasText: '测试模型' })
     // Measured once the place has slid in and the disk's figure has come.
-    await expect.poll(() => window.getByRole('region', { name: '模型库' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
+    await expect.poll(() => window.getByRole('region', { name: '模型库' }).boundingBox()).toMatchObject({ x: 88, y: 48 })
     await expect(window.locator('.downloads-disk')).toBeVisible()
     const pause = await row.getByRole('button', { name: '暂停' }).boundingBox()
     await row.getByRole('button', { name: '暂停' }).click()

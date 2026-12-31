@@ -79,6 +79,8 @@ export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
 export interface Stopped {
   why: string
   of: { node: string; left: number; unit: string; price: ShownPrice; told?: Cost | undefined }[]
+  /** The press left out shots with a picture (`KeptRun.missing`), as its 重试 is to. */
+  missing?: true | undefined
 }
 
 /** What a run's failure carries besides its message, by name, as most of it is text a wrong place would take as well. */
@@ -367,6 +369,12 @@ interface Running {
   replaced?: true
 }
 
+/**
+ * The most a run under way says it has done. An engine may count its steps alone and say all of it while the picture is
+ * still decoded, fetched and stored, which is shown once the run is over.
+ */
+const NEARLY = 0.99
+
 /** Whether a run stands aside for an answer, which only the person can give, so nothing waits for it in the meantime. */
 const asking = ({ aside }: Running): boolean => aside !== undefined && !aside.back
 
@@ -402,7 +410,7 @@ export class RunQueue {
         state: 'running',
         // A generation goes on to its picture's edit steps (`Session.generate`); pages show those as a run of steps.
         kind: progress.step ? 'steps' : job.kind,
-        progress: progress.fraction,
+        progress: Math.min(progress.fraction, NEARLY),
         ...(phase ? { phase } : {}),
         ...(asking(running) ? { asking: true } : {}),
         ...(running.abort.signal.aborted ? { stopping: true } : {}),

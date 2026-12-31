@@ -1299,9 +1299,17 @@ it.each([
     { ok: false as const, code: 'conflict' as const, message: '', rev: 1, label: '换成夜景', held: ['p'] },
     ['没有撤销「换成夜景」：卡片有生成的图片或正在生成，已保留'],
   ],
+  [
+    'does not offer to delete a frame it kept',
+    { ok: true as const, rev: 1, result: { label: '生成画面', kept: 0, nodes: [], held: ['f'] } },
+    ['已撤销「生成画面」，画框里还有卡片，已保留'],
+  ],
 ])('撤销 of an agent’s step %s', async (_, outcome, said) => {
   vi.spyOn(api, 'undoTask').mockResolvedValue(outcome)
-  await undoTask(withResults('a'), { task: 't1' })
+  const store = withResults('a')
+  const frame = { id: 'f', type: 'frame', position: { x: 0, y: 0 }, params: { name: '夜航', w: 900, h: 900, collapsed: false } }
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, f: frame } } })
+  await undoTask(store, { task: 't1' })
   expect(vi.mocked(toast).mock.lastCall).toEqual(said)
 })
 

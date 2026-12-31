@@ -17,7 +17,7 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // Two pictures side by side, with the inspector beside the second, need more room than the smallest window gives.
+    // Two pictures side by side, with the second's toolbar, need more room than the smallest window gives.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await makePicture(window, [0.45, 0.25], '雾中灯塔')
     await makePicture(window, [0.75, 0.25], '海边的小屋')
@@ -48,7 +48,6 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     await expect(full).toHaveText('海边的小屋，水彩')
     await prompt.fill('江上的渡轮')
     await expect(full).toHaveText('江上的渡轮，水彩')
-    await expect(window.locator('.inspector .prompt-full-preview')).toHaveText('江上的渡轮，水彩')
     await prompt.fill('海边的小屋')
     await cabin.getByRole('button', { name: '加在后面' }).click()
     await window.getByRole('menuitemradio', { name: '替换', exact: true }).click()
@@ -291,7 +290,7 @@ test('one text selected has the toolbar, whose ⋯ copies or deletes it', async 
     await window.locator('.canvas').waitFor()
     await addText(window)
     await expect(window.locator('.card2d.text.selected')).toHaveCount(1)
-    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await expect(window.getByText('复制', { exact: true })).toBeVisible()
     await window.getByText('删除', { exact: true }).click()
     await expect(window.locator('.card2d.text')).toHaveCount(0)

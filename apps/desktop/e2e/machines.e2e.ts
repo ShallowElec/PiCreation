@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, newHome, test, unfoldPlaces } from './app'
+import { draftAt, launch, newHome, test, openSidebar, openParams } from './app'
 
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 const TOKEN = 'machines-e2e-token'
@@ -81,11 +81,11 @@ function addMachine(window: Page, port: number, rate?: { amount: number; currenc
   )
 }
 
-/** Opens 引擎与平台 from the ✦ row, which stays unfolded after coming back from a place, and returns the place. */
+/** Opens 引擎与平台 from the sidebar, and returns the place. */
 async function engines(window: Page) {
-  if ((await window.getByRole('button', { name: '页面' }).getAttribute('aria-expanded')) !== 'true') await unfoldPlaces(window)
+  await openSidebar(window)
   await window
-    .locator('.unfold')
+    .locator('.sidebar')
     .getByRole('button', { name: /^引擎与平台/ })
     .click()
   return window.getByRole('region', { name: '引擎与平台' })
@@ -209,9 +209,9 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await window.keyboard.type('灯塔')
     await window.keyboard.press('Enter')
     // Progress only the worker gives: the job is on the machine, which is what this test is about.
-    await expect(window.locator('.run-status', { hasText: /\b[1-9]\d?%/ }).first()).toBeVisible({ timeout: 15_000 })
+    await expect(window.locator('.node.selected .card2d-state', { hasText: /\b[1-9]\d?%/ })).toBeVisible({ timeout: 15_000 })
     await stopWorker(worker)
-    const away = window.locator('.run-away').first()
+    const away = (await openParams(window)).locator('.run-away')
     await expect(away).toContainText('远程生成中（已断开）')
     await expect(away).toContainText('测试机')
     await expect(away).toContainText('已重试')
@@ -258,12 +258,10 @@ test('a machine paid for by the time shows a pill in the header with its cost an
     const card = place.locator('.machine-card', { hasText: '测试机' })
     await expect(card).toBeInViewport()
     await expect(card).toContainText('计费中')
-    // There the pill stands beside the star, which it is taller than, and the page still ends as far above the row as
-    // above the star alone, so the row covers none of it.
-    await expect.poll(async () => (await place.boundingBox())?.x).toBe(0)
-    const [row, page] = [(await window.locator('.corner').boundingBox())!, (await place.boundingBox())!]
-    expect(row.height).toBeGreaterThan(44)
-    expect(row.y - (page.y + page.height)).toBeGreaterThanOrEqual(20)
+    // The pill stays in the header, which the page is under.
+    await expect.poll(async () => (await place.boundingBox())?.x).toBe(88)
+    const [shown, page] = [(await pill.boundingBox())!, (await place.boundingBox())!]
+    expect(shown.y + shown.height).toBeLessThanOrEqual(page.y)
   } finally {
     await app.close()
     await stopWorker(worker)

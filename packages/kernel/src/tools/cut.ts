@@ -2,6 +2,9 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { actorOf, OWNER } from '../auth'
+import { filmSince, seenSince, showsSince } from '../filmWatch'
+import { goOn, madeFrom, newTakes, onNewTakes, replacesText, samePlot, shotNames, withCardsOf } from '../shared/takes'
+import type { Derived } from '../shared/production'
 import { applyCreation } from '../shared/applyCreation'
 import { preflightCut } from '../film/render'
 import { resolveAsset } from '../routes/film'
@@ -15,7 +18,7 @@ import { changedLock, editCut, finishEdit, lockText } from '../shared/editCut'
 import { activeCut, cutInEdit, filmId, readFilm, replaceEpisode, type Film, type FilmEdit, type Review } from '../shared/film'
 import { gradeSchema, preferenceSchema, protectedChange, variantSchema } from '../shared/finish'
 import { boardOf, followCut, framesOf, storedCut, takeShots } from '../shared/followCut'
-import { readImage, shownResult } from '../shared/image'
+import { cardTitle, readImage, shownResult } from '../shared/image'
 import { mediaOf } from '../shared/media'
 import { mediaKindOf } from '../shared/mediaId'
 import { balanceAudio, copyItems, groupItems, moveItems, placeClip, removeItems } from '../shared/montage'
@@ -97,27 +100,74 @@ export function activeCutFor(ctx: ToolContext, options: Reader) {
   const offering = options.catalog(account)
   const cut = followCut(document, episode, stored, offering)
   const selection = view?.cut?.episodeId === episode.id && view.cut.cutId === cut.id ? view.cut : undefined
-  return { documentId: ctx.session.documentId, rev, film, episode, cut, stored, offering, selection, document }
+  const { bus, documentId } = ctx.session
+  return { bus, documentId, rev, film, episode, cut, stored, offering, selection, document }
 }
 
 type Active = ReturnType<typeof activeCutFor>
 const targetOf = ({ documentId, rev, episode, cut }: Active): Target => ({ documentId, rev, episodeId: episode.id, cutId: cut.id })
 
+/** Whether `target`, read earlier, still is the open cut as it was then, but for the pictures its shots show (`seenSince`). */
+export const isCutTarget = (now: Active, target: Target): boolean => isCutOf(now, target) && seenSince(now.bus, target.rev, now.cut)
+
+/** The same whatever its shots last by now, for what is laid on that itself (`onNewTakes`). */
+export const isCutOf = (now: Active, target: Target): boolean =>
+  now.documentId === target.documentId &&
+  now.episode.id === target.episodeId &&
+  now.cut.id === target.cutId &&
+  filmSince(now.bus, target.rev)
+
 export function checkCutTarget(before: Active, target: Target): void {
-  if (
-    before.documentId !== target.documentId ||
-    before.rev !== target.rev ||
-    before.episode.id !== target.episodeId ||
-    before.cut.id !== target.cutId
-  )
-    stale()
+  if (!isCutTarget(before, target)) stale()
 }
 
-function stillActive(ctx: ToolContext, options: Reader, before: Active) {
+/** The shots among `shown`, with the picture each showed, that `next` puts a file over where `cut` played that. */
+function shotsCovered(cut: Cut, next: Cut, shown: ReadonlyMap<string, string>, over: boolean): string[] {
+  const now = new Map(next.clips.map((clip) => [clip.id, clip]))
+  return cut.clips.flatMap(({ id, shotId = '', source, frames }) => {
+    const clip = now.get(id)
+    const lost = clip ? clip.source?.asset !== source?.asset || (over && clip.frames !== frames) : over
+    return source && shown.get(shotId) === source.asset && lost ? shotId : []
+  })
+}
+
+function stillActive(ctx: ToolContext, options: Reader, before: Active, paid?: boolean) {
   const now = activeCutFor(ctx, options)
-  checkCutTarget(now, targetOf(before))
+  const { documentId, episode } = now
   // A newly available video model can also change the timing of a cut that follows its storyboard.
-  if (now.document !== before.document || !equal(now.cut, before.cut)) stale()
+  if (
+    documentId !== before.documentId ||
+    episode.id !== before.episode.id ||
+    !samePlot(before.film, now.film) ||
+    !newTakes(before.cut, now.cut)
+  ) {
+    if (paid) throw new KernelError('conflict', `剪辑已变更，${goOn(paid, '')}`)
+    stale()
+  }
+  return now
+}
+
+/** `next`, made of the film as it was `before`, with the open cut laid on the pictures it plays by `now`. */
+function onNow(before: Active, now: Active, made: Film, { derived, paid }: Policy = {}, selected?: Cut): Film {
+  const { cut, episode } = before
+  const next = withCardsOf(made, before.film, now.film)
+  const updated = next.episodes.find(({ id }) => id === episode.id)
+  const stored = updated?.cuts.find(({ id }) => id === cut.id)
+  if (!updated || !stored) return next
+  const after =
+    selected ??
+    followCut(before.document, { ...updated, shots: made.episodes.find(({ id }) => id === episode.id)!.shots }, stored, before.offering)
+  if (!selected && !newTakes(cut, now.cut)?.size) return next
+  let laid: Cut
+  try {
+    laid = onNewTakes(cut, now.cut, after, episode, undefined, madeFrom(cut, after, derived), paid)
+  } catch (error) {
+    throw error instanceof Error ? because('无法应用剪辑改动', error, 'conflict') : error
+  }
+  enforceLocks(now.cut, laid)
+  // Where nothing of the change is left on the cut, it stays as it is stored.
+  const base = selected ? now.episode : { ...updated, cuts: updated.cuts.map((item) => (item.id === cut.id ? now.stored : item)) }
+  return replaceEpisode(next, applyCreation(base, now.cut, laid))
 }
 
 function enforceLocks(before: Cut, next: Cut) {
@@ -172,7 +222,6 @@ type Author = Pick<ToolContext, 'session' | 'account' | 'actor' | 'turn' | 'turn
 /** One command per batch, grouped with the caller's other calls. filmChange keeps review anchors with their pictures. */
 function writeFilm(author: Author, args: FilmEdit, rev: number): number {
   const { session, account, actor, turn, turnLabel } = author
-  if (session.bus.rev !== rev) stale()
   if (!args.put.length && !args.remove.length) return rev
   const outcome = session.bus.execute({
     command: 'film.save',
@@ -212,6 +261,14 @@ function correction(author: Author, options: EditOptions, episodeId: string, cut
   }
 }
 
+interface Policy {
+  coupled?: string | undefined
+  approved?: boolean
+  derived?: Derived[] | undefined
+  /** Whether it holds something that a run was charged for. */
+  paid?: boolean
+}
+
 export async function saveFilm(
   ctx: ToolContext,
   options: EditOptions,
@@ -219,12 +276,14 @@ export async function saveFilm(
   next: Film,
   title?: string,
   reason?: string,
-  policy?: { coupled?: string | undefined; approved?: boolean },
+  policy?: Policy,
 ): Promise<number> {
-  const { film, rev, episode, cut, document, offering } = before
   if (!ctx.stands()) throw new KernelError('refused', '授权方式已更改，请重新确认剪辑操作')
-  stillActive(ctx, options, before)
+  const now = stillActive(ctx, options, before, policy?.paid)
+  const { film, episode, cut, document, offering, rev } = now
+  next = onNow(before, now, next, policy)
   const edit = filmChange(document, film, next, offering, options.now())
+  if (!edit.put.length && !edit.remove.length) return before.rev
   if (!ctx.cutEdit || !title) return writeFilm(ctx, edit, rev)
   const updated = next.episodes.find((item) => item.id === episode.id)
   const saved = cutInEdit(edit, episode.id, cut.id)
@@ -249,17 +308,24 @@ export async function saveFilm(
     before: cut,
     after,
     rev,
-    ...(!independent && { atomic: policy?.coupled ?? '这次还同步修改了分镜、其他版本或审片状态，需整组处理。' }),
+    ...(!independent && { atomic: policy?.coupled ?? '这次还同步修改了分镜、其他版本或批注状态，需整组处理。' }),
     ...(independent && policy?.coupled && { coupled: policy.coupled }),
     ...(policy?.approved && { approved: true }),
+    made: madeFrom(cut, after, policy?.derived),
+    ...(policy?.paid && { paid: true }),
+    replaces: (now, ids) =>
+      replacesText(
+        episode,
+        now.clips.filter(({ id }) => ids.has(id)),
+      ),
     ...correction(author, options, episode.id, cut.id),
     commit(selected) {
-      stillActive(ctx, options, before)
-      if (selected === after) return writeFilm(ctx, edit, rev)
-      if (selected.id !== cut.id || !independent || policy?.coupled) stale()
-      enforceLocks(cut, selected)
-      const partial = replaceEpisode(next, applyCreation(episode, cut, selected))
-      return writeFilm(ctx, filmChange(document, film, partial, offering, options.now()), rev)
+      const latest = stillActive(ctx, options, now, policy?.paid)
+      const whole = selected === after
+      if (whole && equal(latest.cut, cut)) return writeFilm(ctx, edit, latest.rev)
+      if (!whole && (selected.id !== cut.id || !independent || policy?.coupled)) stale()
+      const chosen = onNow(now, latest, next, policy, whole ? undefined : selected)
+      return writeFilm(ctx, filmChange(latest.document, latest.film, chosen, latest.offering, options.now()), latest.rev)
     },
   })
 }
@@ -343,7 +409,7 @@ export function reportPage({ text, target }: Pick<Report, 'text' | 'target'>, of
 async function readCut(ctx: ToolContext, options: Reader, input: Scope & Partial<Target> & { offset?: number }) {
   const before = activeCutFor(ctx, options)
   const { episode, cut, film, document, selection, offering } = before
-  const target = targetOf(before)
+  let target = targetOf(before)
   if (
     input.offset !== undefined ||
     input.documentId !== undefined ||
@@ -352,7 +418,9 @@ async function readCut(ctx: ToolContext, options: Reader, input: Scope & Partial
     input.cutId !== undefined
   ) {
     if (input.documentId === undefined || input.rev === undefined || input.episodeId === undefined || input.cutId === undefined) stale()
-    checkCutTarget(before, { documentId: input.documentId, rev: input.rev, episodeId: input.episodeId, cutId: input.cutId })
+    // Told a later revision, whoever was asked about this one would take the cut for another.
+    target = { documentId: input.documentId, rev: input.rev, episodeId: input.episodeId, cutId: input.cutId }
+    checkCutTarget(before, target)
   }
   const scope = { range: input.range, shotId: input.shotId, itemId: input.itemId }
   if (input.offset !== undefined) {
@@ -664,7 +732,7 @@ async function place(
   const index = op.result ?? card.current
   const result = index === card.current ? shownResult(card) : card.results[index]
   if (!result) invalid('No such result. Wait for generation or select a result from read_cut.')
-  const source = mediaOf(card.name, result, op.picture)
+  const source = mediaOf(cardTitle(before.document, card), result, op.picture)
   if (mediaKindOf(source.asset) !== source.kind) invalid('This result has inconsistent media metadata. Choose another version.')
   if (!(await resolveAsset(ctx.session)(source.asset)))
     invalid('The result file is unavailable. Choose another version or generate it again.')
@@ -1050,6 +1118,8 @@ async function editBatch(
   let focus: string | undefined
   let at = before.selection?.frame ?? 0
   const changes = new Set<string>()
+  const covered = new Set<string>()
+  const shown = new Map(cut.clips.flatMap((c) => (c.follows && c.shotId && c.source ? [[c.shotId, c.source.asset] as const] : [])))
   const reason = input.reason && !privateText.test(input.reason) ? input.reason : undefined
   for (const [index, op] of input.operations.entries()) {
     running(ctx)
@@ -1088,6 +1158,7 @@ async function editBatch(
       const next = await applyEdit(ctx, before, cut, op, create)
       enforceLocks(cut, next)
       changes.add(label)
+      for (const shot of shotsCovered(cut, next, shown, op.type === 'place' && op.mode === 'overwrite')) covered.add(shot)
       cut = next
       if (first && op.type !== 'group') focus = first
     } catch (error) {
@@ -1098,6 +1169,10 @@ async function editBatch(
       throw error
     }
   }
+  // The agent chose without having seen what came to those shots since it read the cut.
+  const unseen = before.cut.clips.filter(({ shotId = '' }) => covered.has(shotId) && !showsSince(before.bus, input.rev, shotId))
+  if (unseen.length)
+    throw new KernelError('conflict', `${shotNames(before.episode, unseen)} 的画面已更新。Call read_cut again, then send the edit again.`)
   const rev = await saveAgentCut(ctx, options, before, cut, [...changes].join('、'), reason)
   const changed = rev !== before.rev
   if (changed) reports.delete(ctx.handles)

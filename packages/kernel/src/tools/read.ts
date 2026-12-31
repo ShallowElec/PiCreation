@@ -16,6 +16,7 @@ import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
   canMakeFromText,
+  cardTitle,
   castOf,
   currentResult,
   feedsOf,
@@ -51,6 +52,7 @@ import { newScene } from '../shared/scene3d'
 import { sizeText } from '../shared/size'
 import { keyReason, notApproved } from '../shared/standing'
 import { runsOf } from '../shared/steps'
+import { shotLabel } from '../shared/storyboard'
 import { studioNativeSize, studioSummary, studioTitle, type Studio } from '../shared/studio'
 import { pinRuns } from '../shared/studioReuse'
 import { composePrompt, NOTE, OWN_PROMPT, replacesOwn, TEXT, type TextMode } from '../shared/text'
@@ -294,7 +296,7 @@ function brief(
   const shot = shots.get(p.shotId ?? '')
   const words = prompt ? excerpt(prompt, MAX_LINE) : prompt
   const full = [
-    `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
+    `${handles.of('p', s.id)} 「${excerpt(cardTitle(doc, p))}」`,
     ...(shot ? [shot] : []),
     p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
     state(doc, s.id, runs.get(s.id)),
@@ -379,7 +381,7 @@ function textLine(doc: ProjectDocument, s: SceneText, handles: Handles, seen: bo
  * The pictures `items` grouped by the cell of a grid of `cell`-sized squares from `origin` their middles fall in, the
  * biggest group first: where the rest of the canvas is, without a line for each picture.
  */
-function clusters(items: ScenePicture[], origin: { x: number; y: number }, cell: number): string[] {
+function clusters(doc: ProjectDocument, items: ScenePicture[], origin: { x: number; y: number }, cell: number): string[] {
   const groups = new Map<string, ScenePicture[]>()
   for (const s of items) {
     const key = `${Math.floor((s.rect.x + s.rect.w / 2 - origin.x) / cell)},${Math.floor((s.rect.y + s.rect.h / 2 - origin.y) / cell)}`
@@ -389,7 +391,7 @@ function clusters(items: ScenePicture[], origin: { x: number; y: number }, cell:
   const lines = sorted.slice(0, MAX_CLUSTERS).map((group) => {
     const names = group
       .slice(0, 3)
-      .map((s) => `「${excerpt(s.p.name, 30)}」`)
+      .map((s) => `「${excerpt(cardTitle(doc, s.p), 30)}」`)
       .join('')
     return `${plural(group.length, 'picture')} in ${boxText(group.map((s) => s.rect).reduce(union))}, such as ${names}`
   })
@@ -678,7 +680,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         // A distant note extends the canvas, but must not merge separate groups of pictures.
         let all: Box | undefined
         for (const { rect } of shown) all = all ? union(all, rect) : rect
-        if (all) rest.push('Where the pictures are:', ...clusters(shown, all, Math.max(all.w, all.h) / 3 || 1))
+        if (all) rest.push('Where the pictures are:', ...clusters(doc, shown, all, Math.max(all.w, all.h) / 3 || 1))
         for (const cards of [texts, notes]) {
           for (const { rect, hidden } of cards) if (hidden === undefined) all = all ? union(all, rect) : rect
         }
@@ -713,7 +715,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         head.push(spend)
         inView = shown.filter((s) => intersects(s.rect, v)).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
         const out = shown.filter((s) => !intersects(s.rect, v))
-        if (out.length) rest.push(`Out of view (${out.length}):`, ...clusters(out, v, Math.max(v.w, v.h) || 1))
+        if (out.length) rest.push(`Out of view (${out.length}):`, ...clusters(doc, out, v, Math.max(v.w, v.h) || 1))
       }
       rest.push(frames.length ? `Frames (${frames.length}):` : 'No frames.')
       for (const f of frames.slice(0, MAX_FRAMES)) {
@@ -817,7 +819,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const pictureHits = pictures.filter(({ id, p }) => {
         const made = p.results.flatMap((r) => (r.made ? [r.made] : []))
         return (
-          (words === undefined || `${p.name}\n${p.recipe ? runRecipe(doc, id, p.recipe).prompt : ''}`.toLowerCase().includes(words)) &&
+          (words === undefined ||
+            `${cardTitle(doc, p)}\n${(p.shotId && shotLabel(doc.nodes, p.shotId)) ?? ''}\n${p.recipe ? runRecipe(doc, id, p.recipe).prompt : ''}`
+              .toLowerCase()
+              .includes(words)) &&
           (model === undefined || !!p.recipe?.model.toLowerCase().includes(model.toLowerCase())) &&
           (seed === undefined || p.recipe?.seed === seed || made.some((m) => m.seed === seed)) &&
           (liked === undefined || p.results.some((r) => r.liked) === liked) &&
@@ -936,7 +941,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const own = handles.of('p', item)
       const { p } = s
       // Its prompt and settings are what its file says, which anyone may have written.
-      if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(p.name)}」的文件信息`)
+      if (p.results.some((r) => r.made && !ran(r))) await ctx.outside(`「${excerpt(cardTitle(doc, p))}」的文件信息`)
       const current = currentResult(p)
       const selected = nth === undefined ? current : p.results[nth - 1]
       if (nth !== undefined && !selected)
@@ -949,8 +954,9 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         if (!studio) throw new KernelError('invalid', 'No studio recipe here. Inspect the card and choose a saved result.')
         return { text: scenePage(JSON.stringify(studioView(studio)), rev, studioOffset).text }
       }
-      if (selected?.studioData?.lines?.length || selected?.studioData?.pages) await ctx.outside(`「${excerpt(p.name)}」的图中文字`)
-      if (selected?.studioData?.words) await ctx.outside(`「${excerpt(p.name)}」的对齐台词`)
+      if (selected?.studioData?.lines?.length || selected?.studioData?.pages)
+        await ctx.outside(`「${excerpt(cardTitle(doc, p))}」的图中文字`)
+      if (selected?.studioData?.words) await ctx.outside(`「${excerpt(cardTitle(doc, p))}」的对齐台词`)
       if (dataOffset !== undefined) {
         if (dataOffset > 0 && expected !== rev)
           throw new KernelError('conflict', 'Use rev from the last chunk or start again at dataOffset: 0.')
@@ -966,7 +972,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [
         [
-          `${own} 「${excerpt(p.name)}」`,
+          `${own} 「${excerpt(cardTitle(doc, p))}」`,
           ...(shot ? [shot] : []),
           `at ${boxText(s.rect)}`,
           state(doc, item, runs.get(item)),

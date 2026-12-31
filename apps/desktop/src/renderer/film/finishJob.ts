@@ -5,6 +5,7 @@ import { addFindings } from '@picreation/kernel/shared/filmReview'
 import { protectedChange, type Box, type FinishOp, type FinishResult } from '@picreation/kernel/shared/finish'
 import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import type { ReviewSubmission } from '@picreation/kernel/shared/reviewArchive'
+import { newTakes, onNewTakes, samePlot, updatedNote, withKnownClips, type WorkedOn } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { allSaved } from '../actions'
 import { pageTurn } from '../agent/follow'
@@ -47,7 +48,26 @@ export interface FinishJob {
   stop?: () => Promise<void>
 }
 
-export const staleFinish = '剪辑或检查范围已变更，请重新确认'
+export const staleFinish = '剪辑已变更，请重新确认'
+/** What was asked for came back, to a cut or a project that is not what it was made from. */
+export const lostResult = '剪辑或项目已改动，结果未应用'
+
+/** The cut a job works on as it plays by now; null once more of it changed than the pictures its shots show. */
+export function cutNow({ store, cut }: Pick<FinishView, 'store' | 'cut'>, { episode }: Pick<FinishView, 'episode'>): Cut | null {
+  const { doc, backend } = store.state
+  const now = followCut(doc, episode, activeCut(episode), backend)
+  return newTakes(cut, now) && now
+}
+
+/**
+ * The cut of `view` as the kernel worked on it, of which its answer is: a picture may have come between the click and that.
+ * Null where that differs in more.
+ */
+export function cutWorkedOn(view: FinishView, now: Cut, on: WorkedOn | undefined): Cut | null {
+  if (!on) return view.cut
+  if (!newTakes(view.cut, on.cut)) return null
+  return withKnownClips(on.cut, [...view.cut.clips, ...now.clips])
+}
 
 /** Only a changed cut can advance findings, and only the local steps in the confirmed plan. */
 function applied(episode: Episode, cut: Cut, action: FinishOp, result: FinishResult) {
@@ -134,16 +154,17 @@ export async function finishJob(
   job: FinishJob,
   view: FinishView,
   current: () => FinishView | undefined,
-  confirmedRev?: number,
 ): Promise<{ notices: string[]; next?: Episode }> {
   const { action } = job
   const { editor, store, episode, cut } = view
   const { documentId, principal } = store.state
   const remote = action.type === 'vision' || action.type === 'generate'
-  const scoped = (action.type === 'grade' || action.type === 'reframe') && !!action.ids
-  const check = (rev?: number) => {
+  let answered = false
+  // The selection, the range and the playhead may move meanwhile: `action` holds those it was started with.
+  const check = () => {
     const now = current()
     const state = store.state
+    const latest = now && cutNow(view, now)
     if (
       !now ||
       now.readOnly ||
@@ -152,31 +173,39 @@ export async function finishJob(
       state.principal.id !== principal.id ||
       state.documentId !== documentId ||
       (!remote && action.type !== 'review' && !holds(state, 'own')) ||
-      (rev !== undefined && state.rev !== rev) ||
       !editor.isCurrent(editor.film) ||
-      !equal(now.episode, episode) ||
-      !equal(now.cut, cut) ||
-      !equal(followCut(state.doc, episode, activeCut(episode), state.backend), cut) ||
-      (remote && !equal(finishModel(state), action.model)) ||
-      ((remote || action.type === 'audit' || action.type === 'repair' || scoped) && !equal(now.range, view.range)) ||
-      (scoped && !equal(now.selectedIds, view.selectedIds)) ||
-      (action.type === 'reframe' && action.box && (now.frame !== action.frame || !equal(now.box, action.box)))
+      !samePlot(editor.film, now.editor.film) ||
+      now.episode.id !== episode.id ||
+      !newTakes(cut, now.cut) ||
+      !latest ||
+      (remote && !equal(finishModel(state), action.model))
     )
-      throw new Error(staleFinish)
+      throw new Error(answered ? lostResult : staleFinish)
+    return { latest, now: now.episode }
   }
   if (!(await editor.flush())) throw new Error('改动尚未保存，请先保存后重试')
-  check(confirmedRev)
   if (action.type === 'generate') {
-    await sendPlan(store, action.text, 'generate', () => check(confirmedRev))
+    check()
+    await sendPlan(store, action.text, 'generate', check)
     return { notices: ['已交给小派制定生成计划；生成项仍待修复。'] }
   }
-  const rev = store.state.rev
+  /** `check` once `on`, what the kernel worked on, is here. */
+  const answer = async (on: WorkedOn | undefined) => {
+    answered = true
+    if (on) await store.received(documentId, on.rev)
+    const { latest, now } = check()
+    const basis = cutWorkedOn(view, latest, on)
+    if (!basis) throw new Error(lostResult)
+    return { latest, now, basis }
+  }
+  // What a finished picture may have changed in the episode since: only which card shows a shot.
+  let base = check().now
   let next: Episode
   let notices: string[]
   if (action.type === 'review') {
     const { review, status } = action
     const change = status === 'ignore' ? { finding: { ...review.finding!, ignored: !review.finding!.ignored } } : { status }
-    next = { ...episode, reviews: episode.reviews.map((item) => (item.id === review.id ? { ...item, ...change } : item)) }
+    next = { ...base, reviews: base.reviews.map((item) => (item.id === review.id ? { ...item, ...change } : item)) }
     notices = [
       status === 'approved'
         ? '复核通过'
@@ -185,7 +214,7 @@ export async function finishJob(
           : '已恢复到待修复。',
     ]
   } else {
-    const target = { documentId, rev, episodeId: episode.id, cut: activeCut(episode) }
+    const target = { documentId, rev: store.state.rev, episodeId: episode.id, cut: activeCut(episode) }
     const id = randomId()
     job.stop = async () => {
       await (action.type === 'vision' ? api.agentContinuityAbort(id) : api.cancelFilm(id))
@@ -195,22 +224,30 @@ export async function finishJob(
         action.type === 'vision'
           ? await api.agentContinuity({ ...target, id, provider: action.model.provider, model: action.model.model, range: action.range })
           : await api.finishFilm({ ...target, operation: action }, id)
-      check(rev)
-      next = addFindings(episode, cut, result.findings, randomId, Date.now())
-      const count = next.reviews.length - episode.reviews.length
-      notices = [...result.notices, count ? `新增 ${count} 个问题` : '没有新增问题']
+      const { latest, now, basis } = await answer(result.workedOn)
+      const note = updatedNote(basis, latest, now, action)
+      base = now
+      next = addFindings(base, basis, result.findings, randomId, Date.now())
+      const count = next.reviews.length - base.reviews.length
+      notices = [...(note && [`${note}，请核对`]), ...result.notices, count ? `新增 ${count} 个问题` : '没有新增问题']
     } else {
       const result = await api.finishFilm({ ...target, operation: action }, id)
-      check(rev)
-      next = applied(episode, cut, action, result)
-      const changed = next.reviews.filter((item, i) => item !== episode.reviews[i]).length
-      notices = [...result.notices, next === episode ? '未更改剪辑' : changed ? `${changed} 项已修改，待复核` : '已更新剪辑，可撤销']
+      const { latest, now, basis } = await answer(result.workedOn)
+      const note = updatedNote(basis, latest, now, action)
+      base = now
+      next = applied(base, latest, action, { ...result, cut: onNewTakes(basis, latest, result.cut, now, action) })
+      const changed = next.reviews.filter((item, i) => item !== now.reviews[i]).length
+      notices = [
+        ...(note && [`${note}，请核对`]),
+        ...result.notices,
+        next === now ? '未更改剪辑' : changed ? `${changed} 项已修改，待复核` : '已更新剪辑，可撤销',
+      ]
     }
     delete job.stop
   }
-  if (!equal(next, episode)) {
+  if (!equal(next, base)) {
     const accepted = await editor.change((film) => {
-      if (!equal(activeEpisode(film), episode)) throw new Error(staleFinish)
+      if (!equal(activeEpisode(film), base)) throw new Error(staleFinish)
       return replaceEpisode(film, next)
     })
     if (!accepted) throw new Error('未能应用，请检查编辑权限和剪辑状态')

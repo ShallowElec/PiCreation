@@ -1,9 +1,10 @@
 /**
- * The bar along the top of 画布, 剧本, 分镜 and 剪辑, the same one on each, so nothing in it moves as the page changes. At
- * its left the project: the way out to the project page, its name with what can be done with it, the episode once there
- * are two, and undo and redo, which the canvas has in its rail. Saving is silent; only a save that failed says so, and why.
- * In the window's middle the pages. At its right the people and the money, then the queue while it holds anything,
- * 设定与素材 and the external agents, or while any agent is at work, what it does.
+ * The bar along the top of 画布, 剧本, 分镜 and 剪辑, the same one on each and over the places beside them, so nothing in it
+ * moves as the page changes. At its left ☰, which opens the sidebar (Sidebar.tsx) where that does not stand, then the
+ * project: its name with what can be done with it, the episode once there are two, and undo and redo. Saving is silent;
+ * only a save that failed says so, and why. In the window's middle the pages. At its right the people and the money, then
+ * the queue while it holds anything, 问小派, 设定与素材 and the external agents, or while any agent is at work, what it
+ * does. Over a place opened from the project page there is no project in it.
  */
 import type { Presence } from '@picreation/kernel/shared/auth'
 import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
@@ -24,59 +25,65 @@ import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { isTyping } from '../keys'
 import { matchKey } from '../keymap'
-import { held } from '../modal'
-import { goTo } from '../pages'
+import { closesOnEscape, held } from '../modal'
+import { goTo, leave } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { useKeymap, useKeyOf, useWhenContext } from '../registry'
-import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
+import { holds, PAGES, useProjectSpent, useStore, type State, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AgentsSlot } from '../agent/AtWork'
+import { pageTurn } from '../agent/follow'
+import { turnText } from '../agent/receiptText'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
-import { LibraryPanel } from './LibraryPanel'
 import { PanelButton } from './PanelButton'
 import { QueuePill } from './QueuePill'
 import { Reveal } from './Reveal'
 import { ServerStatus } from './ServerStatus'
+import { SidebarButton } from './Sidebar'
 import { Item, RenameField } from './ViewMenu'
 import './header.css'
-
-const PAGES: readonly [Workspace, string][] = [
-  ['canvas', '画布'],
-  ['script', '剧本'],
-  ['board', '分镜'],
-  ['edit', '剪辑'],
-]
 
 export function Header({ store }: { store: Store }) {
   const editor = useFilm(store)
   const page = useStore(store, (s) => s.workspace)
   const editing = useStore(store, (s) => s.edited !== null)
+  const home = useStore(store, (s) => s.home)
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
   const people = useRef<HTMLDivElement>(null)
   const tight = useTight(people, MOST_TIGHT)
   const turnTo = (id: Workspace) => {
-    if (id !== page) goTo(store, { workspace: id })
+    if (away || id !== page) goTo(store, { workspace: id })
     // A picture's page is on 画布, which so leads back to the canvas from it.
     else if (editing) store.set({ leavePicture: true })
   }
   return (
-    <>
-      <header className="frame-header">
-        <h1 className="sr-only">{PAGES.find(([id]) => id === page)?.[1]}</h1>
-        <ProjectSide store={store} editor={editor} away={tight} />
+    <header className="frame-header">
+      {/* A place has its own heading. */}
+      {!away && <h1 className="sr-only">{PAGES.find(([id]) => id === page)?.[1]}</h1>}
+      {home ? (
+        <div className="header-left">
+          <span className="header-mark" />
+          <ServerChip store={store} />
+        </div>
+      ) : (
+        <ProjectSide store={store} editor={editor} tight={tight} />
+      )}
+      {home ? (
+        <span />
+      ) : (
         <nav className="header-pages" aria-label="视图">
           {PAGES.map(([id, label]) => (
-            <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => turnTo(id)}>
+            <button key={id} type="button" aria-current={!away && page === id ? 'page' : undefined} onClick={() => turnTo(id)}>
               {label}
             </button>
           ))}
         </nav>
-        <PeopleSide store={store} film={editor.film} half={people} tight={tight > 0} />
-      </header>
-      {page !== 'edit' && <LibraryPanel store={store} editor={editor} />}
-    </>
+      )}
+      <PeopleSide store={store} film={editor.film} half={people} tight={tight > 0} />
+    </header>
   )
 }
 
@@ -86,24 +93,37 @@ export const VIEW_ONLY = '不能清理这个项目的文件'
 /** The person's part on a server, as its 服务器 place names it. */
 export const SERVER_ROLE = { owner: '所有者', member: '成员' } as const
 
-/** `away` is how far the right half steps back (`useTight`): what is not shown there is in the project's menu. */
-function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor; away: number }) {
+/** Work, machines and money are the server's in a window on one, which looks as one at home would otherwise. */
+export function ServerChip({ store }: { store: Store }) {
+  const server = useStore(store, (s) => s.server)
+  if (!server) return null
+  return (
+    <span className="server-chip" data-tip={`这个窗口连着「${server.name}」，你是${SERVER_ROLE[server.role]}`}>
+      <Chip icon={<icon.Machine />}>
+        <span className="server-name">{server.name}</span>
+        <span className="quiet-inline">{SERVER_ROLE[server.role]}</span>
+      </Chip>
+    </span>
+  )
+}
+
+/** `tight` is how far the right half steps back (`useTight`): what is not shown there is in the project's menu. */
+function ProjectSide({ store, editor, tight }: { store: Store; editor: FilmEditor; tight: number }) {
   const project = useStore(store, (s) => s.project)
   // Renaming, exporting and cleaning a project are its owner's, as on the project page; on a server, renaming one
   // another person shared is theirs alone, and cleaning it up is for whoever may change it.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const server = useStore(store, (s) => s.server)
-  const onCanvas = useStore(store, (s) => s.workspace === 'canvas')
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
   const [renaming, setRenaming] = useState(false)
-  const keyOf = useKeyOf(store)
   const there = usePeople(store)
   const spent = useSpend(store)
-  const people = away >= PEOPLE_AWAY && there
-  const spend = away >= SPEND_AWAY && spent
+  const people = tight >= PEOPLE_AWAY && there
+  const spend = tight >= SPEND_AWAY && spent
   const half = useRef<HTMLDivElement>(null)
-  useTight(half, 4)
+  const steps = useTight(half, HISTORY_AWAY)
   const { episodes } = editor.film
+  const episodesAway = steps >= EPISODES_AWAY && episodes.length > 1
   const open = activeEpisode(editor.film)
   const listed = { dir: project.dir, name: project.name, open: true }
   const rename = (name: string) => {
@@ -115,32 +135,30 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
       count={episodes.length}
       make={(name) => {
         close()
-        void editor.open(randomId(), name)
+        leave(store, () => void editor.open(randomId(), name))
       }}
     />
   )
+  const episodeRows = (close: () => void) =>
+    episodes.map(({ id, name }) => (
+      <MenuItem
+        key={id}
+        picked={id === open.id}
+        onPick={() => {
+          close()
+          if (id !== open.id) leave(store, () => void editor.open(id))
+        }}
+      >
+        {name}
+      </MenuItem>
+    ))
   return (
     <div className="header-left" ref={half}>
-      {mayOwn && (
-        <>
-          <button
-            type="button"
-            className="home-nav-btn"
-            aria-label="项目"
-            data-tip={`项目 ${keyOf('library')}`}
-            onClick={() => goTo(store, { home: true })}
-          >
-            <icon.Back />
-            <span className="way-out">项目</span>
-          </button>
-          <span className="project-sep" aria-hidden="true">
-            /
-          </span>
-        </>
-      )}
+      {/* In a place the sidebar stands under it. */}
+      {away ? <span className="header-mark" /> : <SidebarButton store={store} />}
       {renaming ? (
         <RenameField name={project.name} label="项目名称" done={rename} />
-      ) : mayOwn || mayEdit || people || spend ? (
+      ) : mayOwn || mayEdit || people || spend || episodesAway ? (
         <MenuButton
           look="home-nav-btn header-project"
           label={project.name}
@@ -154,6 +172,8 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
                   {spend}
                 </div>
               )}
+              {mayEdit && steps === HISTORY_AWAY && <HistoryRows store={store} close={close} />}
+              {episodesAway && <div className="home-menu-rows">{episodeRows(close)}</div>}
               <ProjectMenu store={store} close={close} button={button} rename={() => setRenaming(true)}>
                 {mayEdit && newEpisode(close)}
               </ProjectMenu>
@@ -168,21 +188,6 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
           <span>{project.name}</span>
         </span>
       )}
-      {/* Work, machines and money are the server's in a window on one, which looks as one at home would otherwise. */}
-      {server && (
-        <span className="server-chip" data-tip={`这个窗口连着「${server.name}」，你是${SERVER_ROLE[server.role]}`}>
-          <Chip icon={<icon.Machine />}>
-            <span className="server-name">{server.name}</span>
-            <span className="quiet-inline">{SERVER_ROLE[server.role]}</span>
-          </Chip>
-        </span>
-      )}
-      {/* A page that may only look says so where the project is named, as nothing on the pages changes for it. */}
-      {!mayEdit && (
-        <span className="view-only" data-tip={blockedTip('viewer', '不能修改或生成')}>
-          <Chip icon={<icon.Eye />}>{BLOCKED.viewer}</Chip>
-        </span>
-      )}
       {episodes.length > 1 && (
         <MenuButton
           look="home-nav-btn header-episode"
@@ -190,18 +195,7 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
           align="left"
           menu={(close) => (
             <div className="home-menu-rows">
-              {episodes.map(({ id, name }) => (
-                <MenuItem
-                  key={id}
-                  picked={id === open.id}
-                  onPick={() => {
-                    close()
-                    if (id !== open.id) void editor.open(id)
-                  }}
-                >
-                  {name}
-                </MenuItem>
-              ))}
+              {episodeRows(close)}
               {mayEdit && newEpisode(close)}
             </div>
           )}
@@ -210,7 +204,14 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
           <icon.ChevronDown />
         </MenuButton>
       )}
-      {!onCanvas && <History store={store} />}
+      <History store={store} />
+      <ServerChip store={store} />
+      {/* A page that may only look says so where the project is named, as nothing on the pages changes for it. */}
+      {!mayEdit && (
+        <span className="view-only" data-tip={blockedTip('viewer', '不能修改或生成')}>
+          <Chip icon={<icon.Eye />}>{BLOCKED.viewer}</Chip>
+        </span>
+      )}
       <FailedSave store={store} editor={editor} />
     </div>
   )
@@ -297,17 +298,24 @@ function NewEpisode({ count, make }: { count: number; make(name: string): void }
   )
 }
 
-/** Undo and redo of what the project took last, for the pages without a rail, by their keys too. */
+/** What undo and redo would take, neither while a comparison or 浏览结果 covers the canvas, whose keys rest then too. */
+function useHistory(store: Store): State['history'] {
+  const history = useStore(store, (s) => s.history)
+  const covered = useStore(store, (s) => s.workspace === 'canvas' && (s.focus.comparing || s.focus.review))
+  return covered ? {} : history
+}
+
+/** Undo and redo of what the project took last, by their keys too but on the canvas, which has keys of its own. */
 function History({ store }: { store: Store }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const { undo, redo } = useStore(store, (s) => s.history)
+  const { undo, redo } = useHistory(store)
   const keyOf = useKeyOf(store)
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      const { place, exportDialog } = store.state
-      if (e.defaultPrevented || place.place !== 'canvas' || exportDialog || held() || isTyping(e.target)) return
+      const { place, workspace, exportDialog } = store.state
+      if (e.defaultPrevented || workspace === 'canvas' || place.place !== 'canvas' || exportDialog || held() || isTyping(e.target)) return
       const binding = matchKey(e, context, keymap)
       if (binding?.plugin !== APP) return
       if (binding.command === 'undo') void act.undo(store)
@@ -343,6 +351,20 @@ function History({ store }: { store: Store }) {
         <icon.Redo />
       </button>
     </span>
+  )
+}
+
+function HistoryRows({ store, close }: { store: Store; close(): void }) {
+  const { undo, redo } = useHistory(store)
+  const pick = (go: () => Promise<unknown>) => () => {
+    close()
+    void go()
+  }
+  return (
+    <div className="home-menu-rows">
+      {undo && <Item onClick={pick(() => act.undo(store))}>撤销「{undo}」</Item>}
+      {redo && <Item onClick={pick(() => act.redo(store))}>重做「{redo}」</Item>}
+    </div>
   )
 }
 
@@ -429,6 +451,10 @@ function useTight(half: RefObject<HTMLElement | null>, most: number): number {
   return tight
 }
 
+/** The last level of the left half, where undo and redo are in the project's menu: a phone's browser has no room for them. */
+const HISTORY_AWAY = 5
+/** Its first level that hides the episode's own menu, when a save failed; without one it goes on to the next, which always does. */
+const EPISODES_AWAY = 2
 /** The levels of the right half from which the people there, then the spend, are in the project's menu instead. */
 const PEOPLE_AWAY = 4
 const SPEND_AWAY = 5
@@ -457,10 +483,16 @@ function useSpend(store: Store): ReactNode {
   )
 }
 
-/** The film pages have no canvas rail. Open the same line, draft and running conversation from the header. */
+/** Opens 小派's line under it (AskPanel.tsx), and says what 小派 does while that is closed. */
 function AskAgent({ store }: { store: Store }) {
-  const available = useStore(store, (s) => s.workspace !== 'canvas' && holds(s, 'edit'))
+  const available = useStore(store, (s) => !s.home && holds(s, 'edit'))
   const open = useStore(store, (s) => s.agentLine)
+  const doing = useStore(store, (s) => {
+    const turn = pageTurn(s)
+    if (!turn || s.agentLine) return
+    const work = s.agents.find((a) => a.id === turn.turn)
+    if (!work?.stopped) return work?.waiting ? '等待你确认' : turnText(turn)
+  })
   const keyOf = useKeyOf(store)
   if (!available) return null
   return (
@@ -469,14 +501,23 @@ function AskAgent({ store }: { store: Store }) {
       className={`home-nav-btn ask-agent${open ? ' lit' : ''}`}
       aria-expanded={open}
       aria-label="问小派"
-      data-tip={open ? '收起小派' : `问小派 ${keyOf('agent')}`}
-      onClick={() => store.set(open ? { agentLine: false } : { openAgent: true })}
+      aria-description={doing && `小派正在做：${doing}`}
+      data-tip={open ? '收起小派' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
+      onClick={(e) => {
+        const { workspace, place } = store.state
+        // On the canvas Space moves the picture again, and would press the button; pressed by a key, it keeps the focus.
+        if (open && e.detail && workspace === 'canvas' && place.place === 'canvas') e.currentTarget.blur()
+        store.set(open ? { agentLine: false } : { openAgent: true })
+      }}
+      onKeyDown={open ? closesOnEscape(() => store.set({ agentLine: false })) : undefined}
     >
       <img className="agent-companion" src={companion} alt="" draggable={false} />
       <span className="wide-word">问小派</span>
+      {doing && <span className="menu-news busy" />}
     </button>
   )
 }
+
 function PeopleSide({
   store,
   film,
@@ -491,34 +532,46 @@ function PeopleSide({
 }) {
   const project = useStore(store, (s) => s.project)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
-  const library = usePanel(store, 'left')
+  const home = useStore(store, (s) => s.home)
+  const workspace = useStore(store, (s) => s.workspace)
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
+  const library = usePanel(store, 'left') && !away
+  const there = usePeople(store)
+  const spent = useSpend(store)
   const lacking = film.entities.filter(lacksPicture).length
   return (
     <div className="header-right" ref={half}>
-      <AskAgent store={store} />
-      {usePeople(store)}
+      {!home && there}
       {mayOwn && !project.owner && <CollaborationButton />}
-      {useSpend(store)}
+      {!home && spent}
       <BillingPills store={store} />
       <ServerStatus store={store} />
       <QueuePill store={store} film={film} />
-      <PanelButton
-        side="left"
-        open={library}
-        set={(open) => openPanel(store, 'left', open)}
-        className="home-nav-btn"
-        aria-label="设定与素材"
-        aria-description={lacking ? `${lacking} 项缺参考图` : undefined}
-        data-tip={[...(tight ? ['设定与素材'] : []), ...(lacking ? [`${lacking} 项缺参考图`] : [])].join('：') || undefined}
-      >
-        <icon.Book />
-        <span className="wide-word">设定与素材</span>
-        {lacking > 0 && (
-          <Chip icon={<icon.Alert />} tone="warn">
-            {lacking}
-          </Chip>
-        )}
-      </PanelButton>
+      <AskAgent store={store} />
+      {!home && (
+        <PanelButton
+          side="left"
+          open={library}
+          set={(open) => {
+            // It stands beside the page, so from a place it is that the window goes to.
+            if (away) goTo(store, { workspace })
+            if (store.state.place.place !== 'canvas') return
+            openPanel(store, 'left', open)
+          }}
+          className="home-nav-btn"
+          aria-label="设定与素材"
+          aria-description={lacking ? `${lacking} 项缺参考图` : undefined}
+          data-tip={[...(tight ? ['设定与素材'] : []), ...(lacking ? [`${lacking} 项缺参考图`] : [])].join('：') || undefined}
+        >
+          <icon.Book />
+          <span className="wide-word">设定与素材</span>
+          {lacking > 0 && (
+            <Chip icon={<icon.Alert />} tone="warn">
+              {lacking}
+            </Chip>
+          )}
+        </PanelButton>
+      )}
       <AgentsSlot tight={tight} />
     </div>
   )

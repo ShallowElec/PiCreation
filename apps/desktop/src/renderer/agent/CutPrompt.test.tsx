@@ -6,13 +6,14 @@ import type { Box } from '@picreation/kernel/shared/finish'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { createRef, useState } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api, client } from '../bridge'
 import { View } from '../canvas/view'
 import { useViewReport } from '../canvas/viewReport'
 import { mount } from '../fakeDom'
 import { makePicture } from '../film/assemble'
 import { useCutFollow } from '../film/useCutFollow'
+import { holdModal } from '../modal'
 import { Store, useStore } from '../store'
 import { register } from '../unsaved'
 import { useAgentFollow } from './follow'
@@ -517,7 +518,7 @@ it.each([
   store.set({ workspace: area === '.canvas' ? 'canvas' : 'edit', agent: { ...store.state.agent!, running: [turn] } })
   shown.show(<Watching store={store} />)
   await gesture('pointermove', area)
-  await gesture('wheel', '.agent-dock')
+  await gesture('wheel', '.ask-panel')
   expect(store.state.agentManual).toBeNull()
   await gesture(type, area)
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [titleEdit()] } }))
@@ -995,8 +996,8 @@ it('shares one desk request, ignores stale replies and another page, and keeps p
   await shown.settle(() => old.resolve({ ...desk, version: 2 }))
   expect(read).toHaveBeenCalledTimes(2)
   expect(store.state.workspace).toBe('canvas')
-  expect(shown.said()).toContain('审阅待确认改动')
-  await shown.click('审阅待确认改动')
+  expect(shown.said()).toContain('查看待确认改动')
+  await shown.click('查看待确认改动')
   expect(store.state).toMatchObject({
     workspace: 'edit',
     agentVisit: { turn: 't1', visit: 'last' },
@@ -1018,4 +1019,18 @@ it('opens a pending visit once after its revision arrives and never reopens on a
   await shown.settle(() => store.set({ agentVisit: null, agent: { ...store.state.agent!, running: [{ ...current, status: '等待确认' }] } }))
   expect(store.state.agentVisit).toBeNull()
   expect(decide).not.toHaveBeenCalled()
+})
+
+it('opens a cut to review once the question’s card over the page is answered, and still follows', async () => {
+  const { store, shown } = line()
+  vi.spyOn(api, 'agentCutDesk').mockResolvedValue({ ...desk, visits: [{ ...visit, state: 'pending', applied: [] }] })
+  const release = holdModal('ask', { above: true })
+  onTestFinished(release)
+  store.set({ cornerOpen: true })
+  const running = [{ ...turn, desk: { ...hint, pending: true } }]
+  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running } }))
+  const waiting = [store.state.agentVisit, store.state.agentManual]
+  release()
+  await shown.settle(() => store.set({ cornerOpen: false }))
+  expect([waiting, store.state.agentVisit]).toEqual([[null, null], { turn: turn.turn, visit: visit.id }])
 })

@@ -559,19 +559,18 @@ export function CollaborationProvider({ store, children }: { store: Store; child
 }
 
 /** Hidden until the owner enables an available local collaboration service. */
-export function CollaborationButton({ home = false }: { home?: boolean }) {
+export function CollaborationButton() {
   const collaboration = useCollaboration()
   if (!collaboration.enabled) return null
   return (
     <button
       type="button"
-      className={home ? 'home-nav-btn' : 'icon-button small'}
-      aria-label={home ? undefined : '协作'}
-      data-tip={home ? undefined : '协作'}
+      className="icon-button small"
+      aria-label="协作"
+      data-tip="协作"
       onClick={() => collaboration.open(collaboration.room ? 'room' : 'join')}
     >
       <icon.People />
-      {home && <span>协作</span>}
     </button>
   )
 }

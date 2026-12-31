@@ -13,6 +13,7 @@ import {
   stillCamera,
   test,
   TWO_RUNS,
+  openProjects,
 } from './app'
 
 test('a returning owner chooses a project before seeing the canvas and can return to the list', async () => {
@@ -25,7 +26,7 @@ test('a returning owner chooses a project before seeing the canvas and can retur
     await openCurrentProject(page)
     await expect(home).toHaveCount(0)
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(page.locator('.header-project')).toHaveText('未命名项目 2')
     await page.reload()
@@ -35,7 +36,7 @@ test('a returning owner chooses a project before seeing the canvas and can retur
     await expect(home.getByRole('button', { name: '打开「未命名项目 2」' })).toHaveCount(0)
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(page.locator('.header-project')).toHaveText('未命名项目 2')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 680))
     await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
     await expect(page.getByRole('button', { name: '删除', exact: true })).toBeInViewport({ ratio: 1 })
@@ -59,11 +60,11 @@ test('deleting a project by the keyboard moves the focus to the project beside i
       ['海边的小屋', '未命名项目 3'],
     ] as const) {
       await makePicture(page, [0.4, 0.3], prompt)
-      await page.getByRole('button', { name: '项目', exact: true }).click()
+      await openProjects(page)
       await home.getByRole('button', { name: '新建项目', exact: true }).click()
       await expect(page.locator('.header-project')).toHaveText(next)
     }
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).press('Enter')
     await page.getByRole('button', { name: '删除', exact: true }).press('Enter')
     await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toBeFocused()
@@ -81,7 +82,7 @@ test('deleting the project one has just left keeps the project page, and 撤销 
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
     await page.getByRole('button', { name: '删除', exact: true }).click()
     const undo = page.locator('.toasts').getByRole('button', { name: '撤销', exact: true })
@@ -104,11 +105,11 @@ test('deleting the project one has just left by the keyboard moves the focus to 
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(page.locator('.header-project')).toHaveText('未命名项目 2')
     await makePicture(page, [0.4, 0.3], '海边的小屋')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).press('Enter')
     const remove = page.getByRole('button', { name: '删除', exact: true })
     // Its picture is made by then.
@@ -127,7 +128,7 @@ test('a group named in a project’s menu is made by Enter, which puts the focus
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     const menu = home.getByRole('button', { name: '更多操作：未命名项目', exact: true })
     const type = async (name: string) => {
       await menu.press('Enter')
@@ -153,7 +154,7 @@ test('renaming a project by the keyboard alone ends on its card, which Enter doe
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).press('Enter')
     await page.getByRole('button', { name: '重命名', exact: true }).press('Enter')
     await expect(home.getByRole('textbox', { name: '项目名称', exact: true })).toBeFocused()
@@ -171,7 +172,7 @@ test('a long project name is cut short on its card and does not widen the projec
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
     await page.getByRole('button', { name: '重命名', exact: true }).click()
     const long = '海边灯塔的一天'.repeat(18)
@@ -216,7 +217,7 @@ test('the list of projects has rows of one height as wide as the head, with what
     await expect(home.getByRole('article')).toHaveCount(14)
     expect(await measured(home.getByRole('article'), 'height')).toEqual([68])
     expect(await measured(home.locator('.home-card-open'), 'left')).toEqual(await measured(home.locator('h1'), 'left'))
-    expect(await measured(home.locator('.home-card-tools'), 'right')).toEqual(await measured(home.locator('.btn.primary'), 'right'))
+    expect(await measured(home.locator('.home-card-tools'), 'right')).toEqual(await measured(home.locator('.home-head-end'), 'right'))
     for (const column of ['.pictures', 'time']) expect(await measured(home.locator(column), 'left')).toHaveLength(1)
   } finally {
     await app.close()
@@ -229,10 +230,10 @@ test('a click anywhere in a row of the list opens its project, but not one that 
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(page.locator('.header-project')).toHaveText('未命名项目 2')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '排序', exact: true }).click()
     await page.getByRole('menuitemradio', { name: '列表', exact: true }).click()
     // The one project listed; where its row says when it was changed, a click is on nothing but the row.
@@ -268,9 +269,10 @@ test('a click anywhere in a row of the list opens its project, but not one that 
     await expect(page.locator('.header-project')).toHaveText('海边')
 
     // The open one's canvas is there by the second click of a double-click, which starts no picture on it.
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await expect(home.getByRole('article').first()).toContainText('海边')
-    await page.mouse.dblclick(...beside)
+    const row = (await home.locator('.home-card.current time').boundingBox())!
+    await page.mouse.dblclick(row.x + row.width / 2, row.y + row.height / 2)
     await expect(page.locator('.canvas')).toBeVisible()
     await expect(page.locator('.draft-card')).toHaveCount(0)
   } finally {
@@ -333,12 +335,12 @@ test('a new picture still being written outlasts another project opened, and the
     const window = await app.firstWindow()
     await draftAt(window, [0.4, 0.3])
     await window.keyboard.type('雾中灯塔')
-    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(window)
     const home = window.getByRole('main', { name: '项目', exact: true })
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(window.locator('.header-project')).toHaveText('未命名项目 2')
 
-    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(window)
     await home.getByRole('button', { name: '打开「未命名项目」', exact: true }).click()
     // Kept as a press away keeps it: a picture not run.
     const cards = window.locator('.node')
@@ -371,7 +373,7 @@ test('exporting a project and dropping the file back makes a second project with
     await makePicture(page, [0.5, 0.5], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
 
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
     await page.getByRole('button', { name: '导出项目', exact: true }).click()
     await expect(page.locator('.toasts')).toContainText('已导出「未命名项目」')
@@ -382,7 +384,7 @@ test('exporting a project and dropping the file back makes a second project with
     await expect(page.locator('.import-notice')).toContainText('1 张图')
     await expect(node(page, '雾中灯塔')).toBeVisible()
     // A copy in a folder of its own, named as that folder, as the project's name was taken.
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toHaveCount(1)
     await expect(home.getByRole('button', { name: '打开「未命名项目 2」', exact: true })).toHaveCount(1)
   } finally {
@@ -396,10 +398,10 @@ test('deleting a project and undoing from the toast keeps it', async () => {
     const page = await app.firstWindow()
     const home = page.getByRole('main', { name: '项目', exact: true })
     await makePicture(page, [0.4, 0.3], '雾中灯塔')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(page.locator('.header-project')).toHaveText('未命名项目 2')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     const card = home.getByRole('button', { name: '打开「未命名项目」', exact: true })
     await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
     await page.getByRole('button', { name: '删除', exact: true }).click()
@@ -425,7 +427,7 @@ test('cleaning unused files and undoing restores them', async () => {
     await page.keyboard.press('Delete')
     await expect(node(page, '雾中灯塔')).toHaveCount(0)
 
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     const menu = home.getByRole('button', { name: '更多操作：未命名项目', exact: true })
     const clean = page.getByRole('button', { name: /^清理未使用的文件/ })
     await menu.click()

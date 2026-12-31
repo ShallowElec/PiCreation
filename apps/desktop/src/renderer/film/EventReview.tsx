@@ -2,6 +2,7 @@ import type { EditReview } from '@picreation/kernel/shared/editReview'
 import type { Episode } from '@picreation/kernel/shared/film'
 import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
 import { findingLabels } from '@picreation/kernel/shared/filmReview'
+import { plotOf, shapeOf, updatedNote } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { memo, useEffect, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
@@ -10,7 +11,7 @@ import { api, randomId } from '../bridge'
 import { holds, useStore, type Store } from '../store'
 import { Meter } from '../ui/meters'
 import { timecode } from './assemble'
-import { useFilm } from './project'
+import { useFilm, useSeen } from './project'
 
 interface Props {
   store: Store
@@ -116,10 +117,11 @@ function Results({ report, fps, onSeek }: { report: EditReview; fps: number; onS
 
 export const EventReview = memo(function EventReview(props: Props) {
   const { store, episode, cut } = props
-  const { status } = useFilm(store)
+  const { status, film } = useFilm(store)
+  const seen = useSeen(plotOf(film), shapeOf(cut))
   const key = useStore(store, (s) =>
     s.online && !s.paused && !s.signedOut && !s.closed && holds(s, 'own') && holds(s, 'edit')
-      ? JSON.stringify([s.principal.account, s.principal.id, s.documentId, episode.id, cut.id, s.rev, store.cuts])
+      ? JSON.stringify([s.principal.account, s.principal.id, s.documentId, episode.id, cut.id, seen, store.cuts])
       : undefined,
   )
   if (!key || status !== 'saved') return <p>请先保存剪辑，并确认账号有本地检查权限。</p>
@@ -128,8 +130,8 @@ export const EventReview = memo(function EventReview(props: Props) {
 
 /** Opening this section only reads coverage. Rendering starts with the explicit scan action. */
 function Inspection({ store, episode, cut, onSeek }: Props) {
-  const [target] = useState(() => ({ documentId: store.state.documentId, episodeId: episode.id, cutId: cut.id, rev: store.state.rev }))
-  const [request, load] = useState<{ job?: string }>({})
+  const [target] = useState(() => ({ documentId: store.state.documentId, episodeId: episode.id, cutId: cut.id }))
+  const [{ request, of }, load] = useState<{ request: { job?: string }; of: Cut }>({ request: {}, of: cut })
   const job = useStore(store, (s) => (s.filmJob?.id === request.job ? s.filmJob : undefined))
   const [result, show] = useState<{ report: EditReview; job?: string }>()
   const [problem, fail] = useState('')
@@ -137,7 +139,7 @@ function Inspection({ store, episode, cut, onSeek }: Props) {
   useEffect(() => {
     let here = true
     let running = true
-    void api.agentEditReview({ ...target, ...request }).then(
+    void api.agentEditReview({ ...target, rev: store.state.rev, ...request }).then(
       (reply) => {
         if (!here) return
         running = false
@@ -155,11 +157,12 @@ function Inspection({ store, episode, cut, onSeek }: Props) {
       here = false
       if (running && request.job) void api.cancelFilm(request.job).catch(failed)
     }
-  }, [request, target])
+  }, [request, store, target])
+  const updated = updatedNote(of, cut, episode)
   const run = (scan: boolean) => {
     fail('')
     setBusy(true)
-    load(scan ? { job: randomId() } : {})
+    load({ request: scan ? { job: randomId() } : {}, of: cut })
   }
   return (
     <section className="studio-section" aria-label="工程检查">
@@ -185,7 +188,7 @@ function Inspection({ store, episode, cut, onSeek }: Props) {
             )}
           </>
         ) : result ? (
-          <button type="button" className="studio-primary" disabled={!result.report.pending} onClick={() => run(true)}>
+          <button type="button" className="studio-primary" disabled={!result.report.pending && !updated} onClick={() => run(true)}>
             复查改动
           </button>
         ) : (
@@ -195,6 +198,7 @@ function Inspection({ store, episode, cut, onSeek }: Props) {
         )}
       </div>
       {!result?.report.notices.length && <p>只检查技术疑点，不判断表演和剪辑效果。</p>}
+      {updated && <p role="status">{updated}</p>}
       {problem && <p role="alert">{problem}</p>}
       {result && <Results key={result.job} report={result.report} fps={cut.fps} onSeek={onSeek} />}
     </section>

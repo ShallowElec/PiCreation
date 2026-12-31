@@ -24,6 +24,7 @@ import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Declined, EditedSince, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import { readFrame } from '@picreation/kernel/shared/frame'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
@@ -34,7 +35,7 @@ import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
 import { cardsSaved, changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany, howManyNew } from '../labels'
-import { goTo } from '../pages'
+import { goTo, keepsPage, leaveToUndo } from '../pages'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, writerName, type State, type Store } from '../store'
@@ -307,14 +308,14 @@ function stepNotice(store: Store, said: string, rev: number, way: Way = 'undo', 
   }
   const label = way === 'undo' ? '撤销' : '重做'
   // What is still being typed may be on a card that the step deletes. Once saved it is the newest step, so that is refused.
-  const take = async () => {
-    if ((await allSaved(label)) && current()) await takeStep(store, way, rev, isListed)
+  const take = async (agreed = false) => {
+    if ((await allSaved(label)) && current()) await takeStep(store, way, rev, isListed, agreed)
   }
   const id = toast(said, UNDO_MS, {
     label,
     run: () => {
       gone()
-      if (current()) void take()
+      if (current()) void (isListed ? take() : leaveToUndo(store, way, take))
     },
   })
   // The toasts do not say when the notice times out, so this watches on till the next step or notice; each notice ends
@@ -336,10 +337,10 @@ const UNDO_TRIES = 3
  * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
  * (`other_step`), as an older one is once this one has nothing left to take back. `isListed` is as for `undone`.
  */
-async function takeStep(store: Store, way: Way, rev: number, isListed = false): Promise<void> {
+async function takeStep(store: Store, way: Way, rev: number, isListed = false, agreed = false): Promise<void> {
   // The project may have been made view-only for the person since, which the kernel would refuse it for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
-  const operation = store.operation()
+  const operation = { ...store.operation(), agreed }
   if (store.state.rev < rev && !(await store.received(operation.documentId, rev))) return
   for (let tries = 1; operation.current(); tries++) {
     if (nextRev(store, way) !== rev) return void toast(way === 'undo' ? STEP_BY_STEP : NOT_REDONE)
@@ -659,7 +660,7 @@ async function showTidied(store: Store, target: TidyTarget, moves: readonly Move
  * it already. Who has moved on meanwhile, or is in a place such as 设置, is told and left there.
  */
 async function showChanged(operation: Operation, nodes: readonly string[], rev: number, tell?: () => void): Promise<void> {
-  const { store, here, documentId, doc: before } = operation
+  const { store, here, documentId, doc: before, agreed } = operation
   const isCovered = () => store.state.home || store.state.place.place !== 'canvas'
   // The canvas draws every card and line, so nothing has to arrive first to tell that they show.
   if (!isCovered() && store.state.workspace === 'canvas' && !(nodes.length && nodes.every(filmPlace))) return
@@ -668,13 +669,14 @@ async function showChanged(operation: Operation, nodes: readonly string[], rev: 
   const { spots, seen } = changedAt(state, before, nodes)
   if (seen && !isCovered()) return
   const { pages, episode, cut } = spots.find((s) => s.pages.includes(state.workspace)) ?? spots[0]!
-  if (here() && !isCovered()) {
-    if (episode !== undefined)
-      store.set({ opened: { episode, cuts: { ...state.opened.cuts, ...(cut !== undefined && { [episode]: cut }) } } })
-    if (!pages.includes(state.workspace)) {
-      const cards = Object.values(state.doc.nodes).filter(({ id, type }) => nodes.includes(id) && onCanvas(type))
-      goTo(store, { workspace: pages[0], sight: pages[0] === 'canvas' ? cards.map(({ id }) => id) : [] })
-    }
+  // It is done by now, too late to ask: what is at work on the page shown keeps that page, and the notice tells.
+  if (here() && !isCovered() && (agreed || !keepsPage())) {
+    const { cuts } = state.opened
+    const opened = episode !== undefined && { opened: { episode, cuts: { ...cuts, ...(cut !== undefined && { [episode]: cut }) } } }
+    const stays = pages.includes(state.workspace)
+    const cards = Object.values(state.doc.nodes).filter(({ id, type }) => nodes.includes(id) && onCanvas(type))
+    const sight = !stays && pages[0] === 'canvas' ? cards.map(({ id }) => id) : []
+    if (opened || !stays) goTo(store, { workspace: stays ? state.workspace : pages[0], sight, ...opened }, { agreed: true })
   }
   tell?.()
 }
@@ -692,13 +694,19 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
   if (outcome.ok) {
     const result = outcome.result as Undone
     const { state } = store
-    const { making = [], made = [] } = Object.groupBy(result.held ?? [], (id) => (isAwaited(state, id) ? 'making' : 'made'))
+    // A frame is kept for the cards somebody added to it since, so it is not offered for deletion.
+    const {
+      frames,
+      making = [],
+      made = [],
+    } = Object.groupBy(result.held ?? [], (id) => (readFrame(state.doc.nodes[id]) ? 'frames' : isAwaited(state, id) ? 'making' : 'made'))
     const pictures = made.flatMap((id) => state.doc.nodes[id] ?? [])
     const took = `已撤销${what ?? `「${result.label}」`}`
     const kept = [
       ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
       ...(making.length ? [`${making.length} 张卡片正在生成，已保留`] : []),
       ...(pictures.length ? [`保留了 ${howManyNew(pictures)}`] : []),
+      ...(frames ? ['画框里还有卡片，已保留'] : []),
     ]
     if (result.restored) {
       // What was kept is there no more to be kept: the task is as its agent left it.
@@ -791,16 +799,18 @@ async function landed(store: Store): Promise<boolean> {
   return !first
 }
 
-type Operation = ReturnType<Store['operation']>
+/** `agreed` when the person has said that the page may be left for what it changed. */
+type Operation = ReturnType<Store['operation']> & { agreed?: boolean }
 
 /** Undoes the newest step. */
-export async function undo(store: Store): Promise<void> {
-  const operation = store.operation()
-  const outcome = await onceSaved<UndoOutcome>(operation, '撤销', async () =>
-    (await landed(store)) && operation.current() ? api.undo() : undefined,
-  )
-  await undone(operation, outcome)
-}
+export const undo = (store: Store): Promise<void> =>
+  leaveToUndo(store, 'undo', async (agreed) => {
+    const operation = { ...store.operation(), agreed }
+    const outcome = await onceSaved<UndoOutcome>(operation, '撤销', async () =>
+      (await landed(store)) && operation.current() ? api.undo() : undefined,
+    )
+    await undone(operation, outcome)
+  })
 
 /** What someone has changed since in what an undo would take back, as it was at revision `rev`. */
 export type Since = Pick<EditedSince, 'edits' | 'rev'>
@@ -831,10 +841,11 @@ export async function undoTask(
 }
 
 /** Does again what the person took back last. */
-export async function redo(store: Store): Promise<void> {
-  const operation = store.operation()
-  await redone(operation, await onceSaved(operation, '重做', () => api.redo()))
-}
+export const redo = (store: Store): Promise<void> =>
+  leaveToUndo(store, 'redo', async (agreed) => {
+    const operation = { ...store.operation(), agreed }
+    await redone(operation, await onceSaved(operation, '重做', () => api.redo()))
+  })
 
 /** Shows what a redo changed, or tells why it did not happen. */
 async function redone(operation: Operation, outcome: UndoOutcome | void): Promise<void> {

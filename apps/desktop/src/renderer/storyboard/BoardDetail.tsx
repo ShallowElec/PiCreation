@@ -1,4 +1,4 @@
-import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
@@ -9,6 +9,7 @@ import { Chip, Status } from '../ui/labels'
 import { BoardReferences } from './BoardReferences'
 import type { BoardAccess, BoardRow, ShotActions } from './boardRows'
 import type { StoryShot } from './draft'
+import { ShotGeneration, type Choosing } from './ShotGeneration'
 import { ShotThumbImage, stillUrl } from './shotPresentation'
 import { ShotState } from './ShotState'
 import { ShotSteps } from './ShotSteps'
@@ -69,6 +70,8 @@ export function BoardDetail({
   row,
   steps,
   duration,
+  choosing,
+  choose,
   choices,
   validChoiceIds,
   actions: { onDetail, onSelectDetail, onUpdateShot, onSetLength, onUse, onLocateCanvas, onLocateScript, onRemoveShot },
@@ -78,6 +81,9 @@ export function BoardDetail({
   row: BoardRow | undefined
   steps: readonly StoryShot[]
   duration: Ref<HTMLInputElement>
+  /** The chooser of 生成 that is open. */
+  choosing: Choosing
+  choose(what: Choosing): void
   choices: readonly { id: string; name: string }[]
   validChoiceIds: ReadonlySet<string>
   actions: DetailActions
@@ -286,6 +292,18 @@ export function BoardDetail({
         )}
       </section>
 
+      <ShotGeneration
+        key={detailShot.id}
+        store={store}
+        doc={doc}
+        episode={activeEpisode(film)}
+        shot={detailShot}
+        card={linkedId}
+        mayEdit={mayEdit}
+        choosing={choosing}
+        choose={choose}
+      />
+
       {linkedId && (
         <section className="detail-section" aria-label="版本">
           <div className="detail-sec-head">
@@ -295,7 +313,7 @@ export function BoardDetail({
               className="story-btn xs quiet"
               onClick={() => onLocateCanvas(versions.find((version) => version.inUse)?.card ?? linkedId)}
             >
-              定位到画布
+              在画布中查看
             </button>
           </div>
           {versions.length > 0 ? (

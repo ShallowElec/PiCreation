@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest'
+import { shot } from '../fakeFilm'
 import { applyProduction } from '../shared/applyProduction'
 import { activeCut, emptyEpisode, type Film } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
 import { NOTHING_OFFERED } from '../shared/image'
 import { textStyle } from '../shared/motion'
+import { resultOnNewTakes } from '../shared/takes'
 import { templatesSchema, unlinkTemplates, type TemplatesOp } from '../shared/templates'
 import { emptyCut, playedCut, storedCutSchema, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import { templates } from './templates'
@@ -213,4 +215,20 @@ it('guards protected shots, wrong source, missing media, lane conflicts and inva
   await expect(sync({ ...source, id: 'other-master' }, cuts, update)).rejects.toThrow(/未链接/u)
   const { input, action } = project(source, [body()], intro)
   await expect(templates({ ...input, resolve: async () => undefined }, action)).rejects.toThrow(/缺少素材/u)
+})
+
+it('never carries a picture into another episode that its shot no longer shows', async () => {
+  const source = opening()
+  const { input, action } = project(source, [body()], intro)
+  const episode = { ...input.episode, story: { ...input.episode.story, shots: [shot('board')] } }
+  const result = await templates({ ...input, episode }, action)
+  expect(result.otherCuts![0]!.cut.clips[0]!.source?.asset).toBe(video.asset)
+  const { film, offering } = input
+  const then = { doc, film, episode, cut: source, offering }
+  const anew = {
+    ...source,
+    clips: source.clips.map((clip, i) => (i ? clip : { ...clip, source: { ...video, asset: `${'c'.repeat(64)}.mp4` } })),
+  }
+  expect(() => resultOnNewTakes(then, { ...then, cut: anew }, result, action)).toThrow('镜头 1 的画面已更新，请重新运行')
+  expect(resultOnNewTakes(then, then, result, action)).toEqual(result)
 })

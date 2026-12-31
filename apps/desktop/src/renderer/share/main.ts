@@ -176,7 +176,7 @@ function openLarge(start: number): void {
   const easing = 'cubic-bezier(.22,.8,.24,1)'
   show(start)
   requestAnimationFrame(() => {
-    image.animate([{ transform: fromGrid(start), borderRadius: '14px' }, { transform: 'none' }], { duration: ms, easing })
+    image.animate([{ transform: fromGrid(start), borderRadius: 'var(--sr-r16)' }, { transform: 'none' }], { duration: ms, easing })
     box.animate([{ backgroundColor: 'oklch(0.08 0.006 60 / 0)' }, {}], { duration: ms, easing })
   })
   const step = (by: number) => {
@@ -195,7 +195,7 @@ function openLarge(start: number): void {
     window.removeEventListener('keydown', key)
     // Back where the viewer is in the grid, at the picture last shown; not scrolled to, as the picture shrinks into it.
     document.querySelector<HTMLElement>(`.tile[data-index="${index}"] .open`)?.focus({ preventScroll: true })
-    const shrinking = image.animate([{ transform: 'none' }, { transform: fromGrid(index), borderRadius: '14px' }], {
+    const shrinking = image.animate([{ transform: 'none' }, { transform: fromGrid(index), borderRadius: 'var(--sr-r16)' }], {
       duration: ms,
       easing,
       fill: 'forwards',

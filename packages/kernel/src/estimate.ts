@@ -91,7 +91,7 @@ export async function dearer(
 }
 
 /** What the first of the pictures that stopped together (`Stopped`), which had `made` some before, says of them all, and what its 重试 runs. */
-export function stoppedWords({ why, of }: Stopped, made: number): { message: string; retry: Offer } {
+export function stoppedWords({ why, of, missing }: Stopped, made: number): { message: string; retry: Offer } {
   const costs = sumCosts(of.flatMap((o) => o.price.cost ?? []))
   const before = sumCosts(of.flatMap((o) => o.told ?? []))
   const because = (before.length && pastShown({ cost: costs }, { cost: before }, costs)?.why) || why
@@ -101,5 +101,5 @@ export function stoppedWords({ why, of }: Stopped, made: number): { message: str
     of.length > 1
       ? `${made ? `已生成 ${made} ${unit}：其余 ` : ''}${left}，${costs.length ? `共约 ${list(costs)}` : '按其价格计费'}。${because}`
       : `${made ? `已生成 ${made} ${unit}，第 ${made + 1} ${unit}未生成：` : ''}${dearerWords({ why: because }, costs)}`
-  return { message, retry: offerOfAll(Object.fromEntries(of.map((o) => [o.node, o.price]))) }
+  return { message, retry: offerOfAll(Object.fromEntries(of.map((o) => [o.node, o.price])), missing) }
 }

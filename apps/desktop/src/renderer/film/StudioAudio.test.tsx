@@ -10,7 +10,7 @@ import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { makePicture } from './assemble'
 import type { StudioTab } from './productionJob'
-import { StudioAudio } from './StudioAudio'
+import { StudioAudio, StudioEffects } from './StudioAudio'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
@@ -78,6 +78,13 @@ const backend: BackendInfo = {
   models: [{ id: 'fx', name: '拟音师', tiers: [], backend: 'engine', capabilities: ['video-to-audio'] }],
 }
 
+const Sounds = (view: Parameters<typeof StudioEffects>[0]) => (
+  <>
+    <StudioAudio {...view} />
+    <StudioEffects {...view} />
+  </>
+)
+
 function open(selectedIds = ['c', 'radio'], scopes = ['view', 'edit', 'own', 'run']) {
   const { store } = openProject([], undefined, {
     principal: { id: 'me', scopes },
@@ -104,7 +111,7 @@ function open(selectedIds = ['c', 'radio'], scopes = ['view', 'edit', 'own', 'ru
     propose: vi.fn<StudioTab['propose']>(),
     ask: vi.fn<StudioTab['ask']>(),
   }
-  const page = mount(<StudioAudio {...props} />)
+  const page = mount(<Sounds {...props} />)
   const choose = (label: string, value: string) => page.fire('change', label, {}, { value })
   const check = (label: string) => page.fire('click', label, {}, { type: 'checkbox', checked: true })
   return { props, page, choose, check }
@@ -123,7 +130,7 @@ it('keeps the guide fixed, distinguishes an edited take from its bin recording a
   await page.fire('error', '试听素材 独立录音')
   expect(page.text()).toContain('无法试听')
   await page.click('分析并预览同步')
-  page.show(<StudioAudio {...props} media={[room]} />)
+  page.show(<Sounds {...props} media={[room]} />)
   await page.click('分析并预览同步')
   expect(props.propose.mock.calls).toEqual([
     [{ type: 'soundSync', action: 'align', reference: 'c', recording: { id: 'radio' }, maxOffsetSeconds: 1.5 }],
@@ -135,7 +142,7 @@ it('uses the audible local clock, inserts keys in order and navigates them in pr
   const { page, props } = open(['radio'])
   await page.click('添加声像关键帧')
   await page.type('声像', '70')
-  page.show(<StudioAudio {...props} frame={48} />)
+  page.show(<Sounds {...props} frame={48} />)
   expect(page.valueOf('声像')).toBe('35')
   await page.type('距离', '25')
   await page.click('下一个声像关键帧')
@@ -162,10 +169,10 @@ it('keeps the manual draft while exploring follow mode but drops it on source ch
   await page.click('跟随画面')
   await page.click('手动声像')
   for (const guard of [{ readOnly: true }, { busy: true }, { blocked: '未连接' }]) {
-    page.show(<StudioAudio {...props} {...guard} />)
+    page.show(<Sounds {...props} {...guard} />)
     await page.click('预览声场')
   }
-  page.show(<StudioAudio {...props} />)
+  page.show(<Sounds {...props} />)
   await page.click('预览声场')
   await choose('时间线声源', 'id:c')
   await page.click('预览声场')
@@ -180,9 +187,9 @@ it('binds subject tracking to the monitor frame and refuses a box outside the ch
   expect(props.onBox).toHaveBeenCalledOnce()
   await page.type('基准距离', '40')
   await page.click('预览声像跟随')
-  page.show(<StudioAudio {...props} box={box} frame={40} />)
+  page.show(<Sounds {...props} box={box} frame={40} />)
   await page.click('预览声像跟随')
-  page.show(<StudioAudio {...props} box={box} />)
+  page.show(<Sounds {...props} box={box} />)
   await page.click('预览声像跟随')
   expect(props.propose.mock.calls).toEqual([
     [{ type: 'soundSync', action: 'follow', id: 'radio', picture: 'c', frame: 60, box, distance: 0.4 }],
@@ -191,12 +198,12 @@ it('binds subject tracking to the monitor frame and refuses a box outside the ch
 
 it('offers local inspection without run permission but never writes stems, ambience files or moves a grouped recording', async () => {
   const { page, props } = open(undefined, ['view', 'own', 'edit'])
-  page.show(<StudioAudio {...props} cut={{ ...cut, sounds: [{ ...radio, group: 'linked' }] }} />)
+  page.show(<Sounds {...props} cut={{ ...cut, sounds: [{ ...radio, group: 'linked' }] }} />)
   await page.click('分析并预览同步')
   await page.click('离线模型')
   await page.click('预览分轨')
   await page.click('预览环境声')
-  page.show(<StudioAudio {...props} cut={emptyCut('v')} />)
+  page.show(<Sounds {...props} cut={emptyCut('v')} />)
   await page.click('检查本地模型')
   expect(props.propose.mock.calls).toEqual([[{ type: 'separate', action: 'inspect' }]])
 })
@@ -213,7 +220,7 @@ it('requires a separate local model choice, a live source and three audible unlo
     { ...cut, sounds: [detached] },
     { ...cut, clips: [picture('a'), { ...picture('c'), protected: true }] },
   ] satisfies Cut[]) {
-    page.show(<StudioAudio {...props} cut={edited} />)
+    page.show(<Sounds {...props} cut={edited} />)
     await page.click('预览分轨')
   }
   expect(props.propose.mock.calls).toEqual([
@@ -229,12 +236,12 @@ it('bounds foley to the marked portion of the shot and permits spotting, not pla
   await check('指定播放头为动作点')
   await choose('音效来源', 'ref:room')
   await page.type('拟音音量', '50')
-  page.show(<StudioAudio {...props} frame={85} />)
+  page.show(<Sounds {...props} frame={85} />)
   await page.click('预览拟音')
-  page.show(<StudioAudio {...props} cut={{ ...cut, locked: ['effects'] }} />)
+  page.show(<Sounds {...props} cut={{ ...cut, locked: ['effects'] }} />)
   await page.click('分析动作点')
   await page.click('预览拟音')
-  page.show(<StudioAudio {...props} />)
+  page.show(<Sounds {...props} />)
   await page.click('预览拟音')
   const target = { type: 'foley', id: 'c', range: { start: 48, end: 85 }, cue: '关门', frame: 60, ref: 'room' }
   expect(props.propose.mock.calls).toEqual([[{ ...target, action: 'spot' }], [{ ...target, action: 'sync', volume: 0.5 }]])
@@ -251,7 +258,7 @@ it('keeps room tone sources mutually exclusive, rejects invalid fades and does n
   await page.click('预览环境声')
   await choose('环境声来源', 'ref:room')
   await page.click('预览环境声')
-  page.show(<StudioAudio {...props} media={[take]} />)
+  page.show(<Sounds {...props} media={[take]} />)
   await page.click('预览环境声')
   const fill = { type: 'foley', action: 'ambience', range, volume: 0.35, fade: 8 }
   expect(props.propose.mock.calls).toEqual([[fill], [{ ...fill, id: 'radio' }], [{ ...fill, ref: 'room' }]])

@@ -1,6 +1,6 @@
 import { equal, type ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, type Entity, type Episode } from '@picreation/kernel/shared/film'
-import { readImage, type Result } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Result } from '@picreation/kernel/shared/image'
 import { currentRevision, newSetting, revised } from '@picreation/kernel/shared/settingPictures'
 import { linesOf, wordsIn } from '@picreation/kernel/shared/shotLength'
 import { says } from '@picreation/kernel/shared/shotWords'
@@ -141,14 +141,15 @@ function voiceRecordings(nodes: ProjectDocument['nodes']) {
   for (const node of Object.values(nodes)) {
     const picture = readImage(node)
     if (!picture) continue
+    const name = cardTitle({ nodes }, picture)
     const current = picture.recipe?.creation?.studio?.spec
-    if (current?.kind === 'voice' && current.description) designs.push({ label: picture.name, spec: current })
+    if (current?.kind === 'voice' && current.description) designs.push({ label: name, spec: current })
     for (let index = picture.results.length - 1; index >= 0; index--) {
       const result = picture.results[index]!
       const recipe = result.made?.recipe
       const spec = recipe?.creation?.studio?.spec
       if (result.kind !== 'audio' || !recipe || spec?.kind !== 'voice') continue
-      const label = `${picture.name} · 第 ${index + 1} 版`
+      const label = `${name} · 第 ${index + 1} 版`
       takes.push({ key: `${node.id}:${index}`, id: node.id, index, label, result, spec, prompt: recipe.prompt })
     }
   }

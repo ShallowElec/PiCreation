@@ -10,6 +10,7 @@ import { api, client } from '../bridge'
 import { timecode } from '../film/assemble'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
+import { stayed } from '../modal'
 import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
@@ -36,7 +37,7 @@ export function PromptLine({
 }: {
   store: Store
   open: boolean
-  close(): void
+  close(byKey?: boolean): void
   /** The field, which / puts the keys back in while the line is open. */
   field: RefObject<HTMLTextAreaElement | null>
   /** A question, export or another panel has the space above the line. */
@@ -61,7 +62,9 @@ export function PromptLine({
   const { desk, refreshing, loading, error } = useCutDesk(store)
   const pending = desk?.visits.findLast((v) => v.state === 'pending')
   const recent = pending ?? desk?.visits.at(-1)
-  useProposal(store, desk, pending, manual, covered)
+  // A cut to review opens once the person has answered the question or left the panel open now.
+  const cornerOpen = useStore(store, (s) => s.cornerOpen)
+  useProposal(store, desk, pending, manual, covered || cornerOpen)
   const reviewing = useStore(
     store,
     (s) => s.workspace === 'edit' && !!s.agentVisit && s.agentVisit.turn === (desk ?? refreshing)?.turn && s.panels.edit?.right !== false,
@@ -220,7 +223,7 @@ export function PromptLine({
     )
   }
   return (
-    <Line closing={!open} onGone={gone} onEscape={close}>
+    <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field}>
       {proposal && (
         <div className="agent-proposal">
           <label>
@@ -262,6 +265,7 @@ export function PromptLine({
             <button
               className="link"
               onClick={() => {
+                if (stayed()) return
                 close()
                 jump(store, placeAt('agent'))
               }}
@@ -339,26 +343,25 @@ export function PromptLine({
           )}
         </button>
       )}
-      {running && !work?.stopped && !editing && (
-        <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
-          <icon.Stop />
-          停止
-        </button>
-      )}
-      {!signedOut && (
-        <icon.IconButton
-          label="发送"
-          disabled={!text.trim() || !canAsk || resumed || sending || running?.stopping || !!blocked}
-          onClick={() => void send()}
-        >
-          {correction ? <icon.Undo /> : <icon.Send />}
-        </icon.IconButton>
-      )}
-      {onFilm && (
-        <icon.IconButton label="收起小派" onClick={close}>
-          <icon.Close />
-        </icon.IconButton>
-      )}
+      <span className="agent-ends">
+        {running && !work?.stopped && !editing && (
+          <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
+            <icon.Stop />
+            停止
+          </button>
+        )}
+        {!signedOut && (
+          <button
+            type="button"
+            className="btn small primary"
+            disabled={!text.trim() || !canAsk || resumed || sending || running?.stopping || !!blocked}
+            onClick={() => void send()}
+          >
+            {correction && <icon.Undo />}
+            发送
+          </button>
+        )}
+      </span>
       {resumed && (
         <span className="agent-correction" role="status">
           这是续作记录，不能直接重发。{' '}
@@ -415,10 +418,22 @@ function Running({ turn, status }: { turn: AgentTurn; status: ReactNode }) {
 }
 
 /**
- * The line itself, which grows out of the star when it opens and goes back into it when it closes, then calls `onGone`;
+ * The line itself, which unrolls from under its button when it opens and goes back into it when it closes, then calls `onGone`;
  * opened again on the way, it grows back out from where it is.
  */
-function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGone(): void; onEscape(): void; children: ReactNode }) {
+function Line({
+  closing,
+  onGone,
+  onEscape,
+  field,
+  children,
+}: {
+  closing: boolean
+  onGone(): void
+  onEscape(): void
+  field: RefObject<HTMLTextAreaElement | null>
+  children: ReactNode
+}) {
   const line = useRef<HTMLDivElement>(null)
   const growing = useRef<Animation | null>(null)
   useLayoutEffect(() => {
@@ -428,13 +443,16 @@ function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGon
     if (ms)
       growing.current = el.animate(
         [
-          { clipPath: 'inset(0 100% 0 0 round 12px)', transform: 'translateX(-12px)' },
-          { clipPath: 'inset(0 0 0 0 round 12px)', transform: 'none' },
+          { clipPath: 'inset(0 0 100% 0 round 10px)', transform: 'translateY(-8px)' },
+          { clipPath: 'inset(0 0 0 0 round 10px)', transform: 'none' },
         ],
         { ...GROW, duration: ms, fill: 'both' },
       )
-    ;(el.querySelector<HTMLElement>('textarea') ?? el.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true })
-  }, [])
+    // The person goes on after the words left unsent, which the caret would stand before.
+    field.current?.setSelectionRange(field.current.textLength, field.current.textLength)
+    const first = el.querySelector<HTMLElement>('.agent-proposal textarea') ?? field.current ?? el.querySelector<HTMLElement>('button')
+    first?.focus({ preventScroll: true })
+  }, [field])
   useLayoutEffect(() => {
     const animation = growing.current
     // Before the first frame (or with motion off) there is nothing to play backwards.

@@ -3,7 +3,7 @@ import type { Limits } from '@picreation/plugin-api'
 import type { NodeRecord } from '@picreation/core'
 import { filmId, readFilm } from './film'
 import { defaultRecipe, IMAGE, type Offering, type Recipe } from './image'
-import { otherShape, shapedRecipe, shotRecipe } from './shotRecipe'
+import { boardRecipe, otherShape, pickedRecipe, shapedRecipe, shotRecipe, type BoardPicks } from './shotRecipe'
 
 const nothing = { capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] }
 const recipe = defaultRecipe({ model: 'clip', tier: 'high', width: 1024, height: 1024, count: 1 }, { ...nothing, models: [] })
@@ -74,4 +74,45 @@ it('lists the cards of a film in another shape than it, with the size each takes
     { card: 'not made', made: false, ...size },
     { card: 'to be made again', made: true, ...size },
   ])
+})
+
+it('starts the next picture of a storyboard with the model and 质量 its last card has, else with the usual', () => {
+  const made = (id: string, since: number, model: string): NodeRecord => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, shotId: 's1', shotSince: since, recipe: { ...recipe, model }, results: [], current: 0, size: 320 },
+  })
+  const chosen = (...cards: NodeRecord[]) => {
+    const doc = filmOf('', cards)
+    return boardRecipe(doc, readFilm(doc.nodes).film.episodes[0]!, recipe, offering()).model
+  }
+  expect(chosen()).toBe('clip')
+  expect(chosen(made('a', 2, 'square'), made('b', 1, 'clip'))).toBe('square')
+  expect(chosen(made('a', 2, 'removed'), made('b', 1, 'square'))).toBe('square')
+})
+
+it.each<[string, BoardPicks[string] | undefined, Partial<Recipe>]>([
+  [
+    'the choice for its episode, in the film’s shape',
+    { all: { model: 'square', tier: 'high' }, shots: {} },
+    { model: 'square', width: 1024 },
+  ],
+  [
+    'its own choice before that',
+    { all: { model: 'square', tier: 'high' }, shots: { s1: { model: 'flow', tier: 'high' } } },
+    { model: 'flow' },
+  ],
+  ['not the choice of another shot', { shots: { s2: { model: 'flow', tier: 'high' } } }, { model: 'clip' }],
+  ['the size picked', { all: { model: 'clip', tier: 'high', size: { width: 512, height: 512 } }, shots: {} }, { width: 512, height: 512 }],
+  [
+    'the usual where the model chosen is offered no more',
+    { all: { model: 'gone', tier: 'high' }, shots: {} },
+    { model: 'clip', width: 1344 },
+  ],
+])('starts the card of a shot with %s', (_, picks, expected) => {
+  const doc = filmOf()
+  const episode = readFilm(doc.nodes).film.episodes[0]!
+  const given = { usual: recipe, picks: picks ? { [episode.id]: picks } : {}, offering: offering() }
+  expect(pickedRecipe(doc, episode, 's1', given)).toMatchObject(expected)
 })

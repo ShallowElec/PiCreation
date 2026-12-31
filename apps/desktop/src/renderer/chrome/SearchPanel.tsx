@@ -1,5 +1,5 @@
 /**
- * The search in the ✦ row (canvas/search.ts). Its icon unfolds a field in the row, and what it finds lists above it,
+ * The search in the canvas's rail (canvas/search.ts). Its icon unfolds a field beside it, and what it finds lists under that,
  * each hit with its picture, or its kind's mark without one, its name and each way it was found as a chip; the filters
  * stay over the list as chips that add themselves to the query, and × empties it. ↑ ↓ choose a hit; Enter or a click
  * glides the camera there, then selects the hit and flashes it, as a row of the queue does, and the search stays open for
@@ -7,7 +7,7 @@
  * find step back on the canvas (NodesLayer).
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage } from '@picreation/kernel/shared/image'
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { readNote, readWords } from '@picreation/kernel/shared/text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
@@ -197,7 +197,7 @@ export function SearchPanel({
                       </span>
                     </span>
                   )}
-                  <b>{p?.name ?? text?.name}</b>
+                  <b>{p ? cardTitle(doc, p) : text?.name}</b>
                   <span className="hit-why">
                     {hit.match && <MatchLine match={hit.match} />}
                     {hit.why.map((why) => (

@@ -110,6 +110,7 @@ it('showing the 模型库’s 获取模型 keeps it as the tab to open at, saved
   const store = new Store(
     {
       runs: [],
+      project: { name: '海边灯塔', dir: '/projects/lighthouse' },
       document: { nodes: {}, edges: {} },
       backend: { models: [], backends: [] },
       models: { models: [], folders: [], found: [] },
@@ -143,6 +144,7 @@ it('a member on a server finds 外部 Agent in 设置’s list, which opens to t
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      project: { name: '海边灯塔', dir: '/projects/lighthouse' },
       principal: { scopes: [...ROLES.member] },
       server: { name: '机房', role: 'member' },
     } as unknown as Session,
@@ -170,6 +172,7 @@ it('a member’s 引擎与平台 says it shows the server’s engines and holds 
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      project: { name: '海边灯塔', dir: '/projects/lighthouse' },
       principal: { scopes: [...ROLES.member] },
       server: { name: '机房', role: 'member' },
     } as unknown as Session,
@@ -213,6 +216,7 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>]>([
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      project: { name: '海边灯塔', dir: '/projects/lighthouse' },
       components: [],
       principal: { scopes: [...ROLES.owner] },
     } as unknown as Session,
@@ -243,11 +247,11 @@ it.each([
       plugins: { plugins: [], problems: [] },
       contributions: { entries: [] },
       app: { version: '1.0.0', projects: '/srv/picreation/people/a/projects' },
-      project: { dir: '/srv/picreation/people/a/projects/未命名项目' },
       models: { models: [], folders: [], found: [] },
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      project: { name: '未命名项目', dir: '/srv/picreation/people/a/projects/未命名项目' },
       components: [],
       envs: [],
       gpu: { devices: [{ index: 0, name: 'RTX 4090', totalBytes: 2 ** 34 }], holders: [], others: [], pressure: 'ok' },
@@ -279,6 +283,7 @@ const ownPage = () =>
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      project: { name: '海边灯塔', dir: '/projects/lighthouse' },
       components: [],
       envs: [],
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
@@ -405,10 +410,10 @@ async function modelsTab(short: boolean) {
 it.each([
   ['a short window wide enough', true],
   ['a taller one', false],
-])('the 模型库’s toolbar sits on the place’s heading line, between its tabs and Esc, only in %s', async (_, short) => {
+])('the 模型库’s toolbar sits on the place’s heading line, after its tabs, only in %s', async (_, short) => {
   const { page } = await modelsTab(short)
-  const said = page.said()
-  expect(said.indexOf('网格') > said.indexOf('下载队列') && said.indexOf('网格') < said.indexOf('回到画布')).toBe(short)
+  const parts = page.tagged('div').map((div) => div.class)
+  expect(parts.indexOf('models-bar') < parts.indexOf('place-main single')).toBe(short)
 })
 
 it.each([
@@ -460,12 +465,12 @@ it('Ctrl+, in another place opens 设置, as it does on the canvas', async () =>
 })
 
 it.each([
-  ['script', '回到剧本'],
-  ['board', '回到分镜'],
-] as const)('labels the place back button %s -> %s when opened from a story workspace', async (workspace, label) => {
+  ['a place opened in a project', {}, true],
+  ['one opened from the project page', { home: true }, false],
+] as const)('of %s, the way back names the project it leads to', async (_, at, named) => {
   const store = ownPage()
-  store.set({ workspace, place: { place: 'settings', section: 'network' } })
+  store.set({ ...at, workspace: 'script', place: { place: 'settings', section: 'network' } })
   const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
-  expect(page.said()).toContain(label)
+  expect(page.said().filter((name) => name.startsWith('回到') || name.startsWith('返回'))).toEqual(named ? ['回到「海边灯塔」'] : [])
 })

@@ -114,7 +114,7 @@ export function creativePlan(
       plan.problem = `「${studioTitle[studio.spec.kind]}」需要支持此功能的本机模型，请在创作工具箱中重新选择`
       return plan
     }
-    if (inputs.length) plan.problem = '创作工具使用配方里的素材，请先断开额外的图片连线'
+    if (inputs.length) plan.problem = '创作工具使用已保存的素材，请先断开额外的图片连线'
     if (studio.spec.kind === 'voice' && (!recipe.prompt.trim() || recipe.prompt.length > 1500 || recipe.prompt.includes('\0')))
       plan.problem ??= '声音设计需要 1–1500 字符的台词'
     const problem = studioProblem(studio, tools.studio, recipe.output)

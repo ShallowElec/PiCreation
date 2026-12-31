@@ -1,9 +1,11 @@
 import { IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Session } from '@picreation/kernel/shared/api'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import * as act from '../../actions'
 import { mount } from '../../fakeDom'
+import { canDragOut, dragOut, prepareDragOut } from '../../shell'
 import { Store, useStore } from '../../store'
+import { storyOf } from '../../storyboard/fakeStory'
 import { toast } from '../../toast'
 import { View } from '../view'
 import { EDITOR_TYPE, MODEL_TYPE } from '../incoming'
@@ -17,10 +19,17 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
+// The desktop app connected to a server, which fetches a file by its name before the system can take it.
+vi.mock(import('../../shell'), async (original) => ({
+  ...(await original()),
+  canDragOut: vi.fn(() => false),
+  prepareDragOut: vi.fn(() => Promise.resolve()),
+  dragOut: vi.fn(() => Promise.resolve()),
+}))
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 /** A canvas page whose person holds `scopes`, with its bringing hook exposed as its events see it. */
-function bringing(scopes: string[], session: object = {}, elsewhere = false) {
+function bringing(scopes: string[], session: object = {}, elsewhere = false, solo: string | null = null) {
   const store = new Store({ runs: [], preferences: {}, principal: { scopes }, ...session } as unknown as Session, { state: 'idle' })
   const draft = vi.fn()
   const draftExact = vi.fn()
@@ -32,7 +41,7 @@ function bringing(scopes: string[], session: object = {}, elsewhere = false) {
       doc: useStore(store, (s) => s.doc) ?? { nodes: {}, edges: {} },
       items: [],
       byId: new Map(),
-      solo: null,
+      solo,
       rootRef: { current: null },
       editingRef: { current: null },
       comparingRef: { current: null },
@@ -198,4 +207,29 @@ it('a model stays under the pointer and is refused over another card', async () 
   )
   expect(draft).not.toHaveBeenCalled()
   expect(draftExact).toHaveBeenCalledWith({ x: 1000, y: 1000 }, expect.objectContaining({ refs: [{ kind: 'model', name: '拖入的模型' }] }))
+})
+
+it('Alt+drag hands the card of a shot to another application under what the shot shows, as its file was fetched', () => {
+  class Card {
+    draggable = false
+    closest = (selector: string) => (selector === '[data-node]' ? { getAttribute: () => 'p' } : this)
+    contains = () => true
+  }
+  vi.stubGlobal('HTMLElement', Card)
+  vi.stubGlobal('Node', Card)
+  onTestFinished(() => {
+    vi.stubGlobal('HTMLElement', undefined)
+    vi.stubGlobal('Node', undefined)
+  })
+  const asset = `${'a'.repeat(64)}.png`
+  const params = { name: '未命名', shotId: 's1', recipe: null, results: [{ asset, width: 4, height: 3 }], current: 0, size: 320 }
+  const nodes = { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }, ...storyOf('s1', '渡轮离岸') }
+  const project = { dir: '/projects/sea' }
+  const { bring } = bringing(['view', 'edit'], { project, document: { nodes, edges: {} } }, false, 'p')
+  expect(prepareDragOut).toHaveBeenCalledWith(asset, '渡轮离岸')
+  vi.mocked(canDragOut).mockImplementation((_, name) => name === '渡轮离岸')
+  const target = new Card()
+  expect(bring()?.armDragOut({ altKey: true, button: 0, target } as unknown as React.PointerEvent)).toBe(true)
+  bring()?.handlers.onDragStart({ target, preventDefault: () => undefined } as unknown as React.DragEvent)
+  expect(dragOut).toHaveBeenCalledWith('/projects/sea', asset, '渡轮离岸')
 })

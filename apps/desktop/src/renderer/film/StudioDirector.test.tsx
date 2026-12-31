@@ -322,7 +322,7 @@ it('shows only approved words and reuses semantic evidence only within the inspe
   expect(task).not.toHaveBeenCalled()
   await page.click('确认发送画面')
   await act(async () => {
-    await task.mock.calls[0]![0](new AbortController().signal)
+    await task.mock.calls[0]![0](new AbortController().signal, vi.fn())
   })
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     range,
@@ -342,6 +342,9 @@ it('shows only approved words and reuses semantic evidence only within the inspe
     [{ type: 'director', action: 'analyze', review: false, evidence: result.evidence }],
     [{ type: 'director', action: 'analyze', review: false }],
   ])
+  page.show(<Page />)
+  await page.click('分析叙事与情绪')
+  expect(propose).toHaveBeenLastCalledWith({ type: 'director', action: 'analyze', review: false, evidence: result.evidence })
   expect(send).toHaveBeenCalledTimes(1)
 })
 
@@ -371,7 +374,7 @@ it('rejects changed references or providers, even when the model changes while s
   await page.click('小派看画面 · 联网')
   await page.click('确认发送画面')
   await switchModel()
-  await expect(task.mock.calls[0]![0](new AbortController().signal)).rejects.toThrow('模型或费用设置已变更')
+  await expect(task.mock.calls[0]![0](new AbortController().signal, vi.fn())).rejects.toThrow('模型或费用设置已变更')
   expect(send).not.toHaveBeenCalled()
 })
 
@@ -390,7 +393,7 @@ it('keeps full local narrative analysis available above the vision limit and con
   expect(page.text()).toContain('仅发送上述范围内')
   await page.click('确认发送画面')
   await act(async () => {
-    await task.mock.calls[0]![0](new AbortController().signal)
+    await task.mock.calls[0]![0](new AbortController().signal, vi.fn())
   })
   expect(send.mock.calls[0]?.[0]).toMatchObject({ range: span, maxCalls: 32, refs: [], script: false })
 })
@@ -404,7 +407,7 @@ it('aborts the exact candidate request and discards evidence from a late reply',
   expect(page.text()).toContain('图片 · 堤岸')
   await page.click('确认发送画面')
   const controller = new AbortController()
-  const pending = task.mock.calls[0]![0](controller.signal)
+  const pending = task.mock.calls[0]![0](controller.signal, vi.fn())
   const request = send.mock.calls[0]![0]
   expect(request).toMatchObject({ range: { start: 0, end: 288 }, refs: [still.ref], script: false })
   controller.abort()

@@ -883,12 +883,23 @@ function Words({ view, captions, sources, canRun }: { view: StudioTab; captions:
   )
 }
 
-export function StudioVoice(view: StudioTab) {
+export function StudioRoles(view: StudioTab) {
   const { cut, episode, store } = view
   const backend = useStore(store, (s) => s.backend)
   const canRun = useStore(store, (s) => holds(s, 'run'))
   const models = useMemo(() => speechModels(backend), [backend])
   const lines = useMemo(() => voiceCues(cut, episode), [cut, episode])
+  return (
+    <>
+      <Roles {...{ view, lines, models, backend }} />
+      <Plan {...{ view, lines, models, backend, canRun }} />
+    </>
+  )
+}
+
+export function StudioDialogue(view: StudioTab) {
+  const { cut, store } = view
+  const canRun = useStore(store, (s) => holds(s, 'run'))
   const { videos, sounds, sources, captions } = useMemo(() => {
     const played = playedCut(cut)
     const videos = [...played.clips, ...(played.overlays ?? [])].filter((v) => v.source?.kind === 'video')
@@ -898,8 +909,6 @@ export function StudioVoice(view: StudioTab) {
   }, [cut])
   return (
     <>
-      <Roles {...{ view, lines, models, backend }} />
-      <Plan {...{ view, lines, models, backend, canRun }} />
       <Phrase {...{ view, sounds, canRun }} />
       <Lips {...{ view, videos, sources, canRun }} />
       <Words {...{ view, captions, sources, canRun }} />

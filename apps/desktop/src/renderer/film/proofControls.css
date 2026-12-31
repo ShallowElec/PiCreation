@@ -6,15 +6,15 @@
   flex: none;
   min-width: 0;
   white-space: nowrap;
-  background: var(--ui-ground);
-  color: var(--ui-ink);
+  background: var(--sr-s1);
+  color: var(--sr-t1);
 }
 .take-controls .film-transport {
   grid-template-columns: 1fr auto 1fr;
   min-height: clamp(46px, 6.1dvh, 62px);
   padding-inline: var(--take-edge);
   border-top: 0;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
 }
 .take-controls .film-transport button {
   height: var(--take-button);
@@ -22,11 +22,11 @@
 }
 .take-controls .film-tool:disabled {
   opacity: 1;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .take-controls .film-tool:enabled:hover,
 .take-controls .take-clip:hover {
-  background: #393939;
+  background: var(--sr-s4);
 }
 .take-controls .play {
   min-width: 42px;
@@ -41,16 +41,16 @@
 }
 .take-audition > span {
   padding-inline: clamp(5px, 1.6vw, 20px) 4px;
-  border-left: 1px solid #ffffff38;
+  border-left: 1px solid var(--sr-hair);
   line-height: 1.1;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .take-audition button {
   position: relative;
 }
 .take-controls [aria-pressed='true'] {
-  color: var(--ui-ink);
-  background: var(--pia-paper);
+  color: var(--sr-t1);
+  background: var(--sr-s4);
 }
 .take-audition button:enabled[aria-pressed='true']::before,
 .take-clip[aria-pressed='true'] .take-strip::before {
@@ -60,12 +60,12 @@
   left: calc(50% - 11px);
   width: 22px;
   height: 2px;
-  background: var(--pia-sun);
+  background: var(--sr-star);
 }
 .take-context,
 .take-duration {
-  border-radius: 7px;
-  box-shadow: inset 0 0 0 1px #ffffff28;
+  border-radius: var(--sr-r6);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
 }
 .take-controls .take-adjust {
   justify-self: end;
@@ -82,7 +82,7 @@
 }
 .take-controls .take-adjust .film-export-button {
   padding-inline: clamp(7px, 4vw - 25px, 16px);
-  font-size: clamp(13px, 1.4vw, 14px);
+  font-size: var(--sr-f14);
 }
 .take-reel {
   margin-inline: var(--take-edge);
@@ -100,11 +100,11 @@
 .take-ruler {
   position: relative;
   height: clamp(26px, 3.5dvh, 36px);
-  font-size: 11px;
-  color: var(--ui-quiet);
+  font-size: var(--sr-f12);
+  color: var(--sr-t3);
   background:
     linear-gradient(to right, currentColor 1px, transparent 1px) left bottom repeat-x,
-    linear-gradient(to right, #555 1px, transparent 1px) left bottom repeat-x;
+    linear-gradient(to right, var(--sr-s6) 1px, transparent 1px) left bottom repeat-x;
 }
 .take-ruler span {
   position: absolute;
@@ -132,25 +132,25 @@
   border: none;
 }
 .take-ruler:focus-within {
-  outline: 1px solid var(--pia-sun);
+  outline: 1px solid var(--sr-star);
   outline-offset: -1px;
 }
 .take-shots {
   position: relative;
   height: calc(var(--take-still) + var(--take-legend));
-  background: #070707;
+  background: var(--sr-s0);
 }
 .take-controls .take-clip {
   position: absolute;
   inset-block: 0;
   overflow: clip;
-  border-inline: 1px solid var(--ui-ground);
+  border-inline: 1px solid var(--sr-s1);
   outline-offset: -2px;
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 .take-clip[aria-pressed='false'] {
-  background: var(--ui-pane);
-  color: var(--ui-dim);
+  background: var(--sr-s2);
+  color: var(--sr-t2);
 }
 .take-strip {
   display: block;
@@ -175,9 +175,9 @@
   position: absolute;
   inset: 4px auto auto 3px;
   padding: 1px 2px;
-  border-radius: 3px;
-  background: #101010eb;
-  font-size: 11px;
+  border-radius: var(--sr-r4);
+  background: var(--sr-shade);
+  font-size: var(--sr-f12);
 }
 .take-legend {
   height: var(--take-legend);
@@ -193,12 +193,12 @@
 }
 .take-clip[aria-pressed='true'] b,
 .take-context[aria-pressed='true'] svg {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 @media (width <= 860px) {
   .take-controls .film-clock {
     flex-direction: column;
-    font-size: 14px;
+    font-size: var(--sr-f14);
   }
   .take-controls .film-transport .take-playback {
     gap: 4px;

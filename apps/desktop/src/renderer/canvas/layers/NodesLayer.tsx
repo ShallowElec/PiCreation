@@ -2,6 +2,7 @@ import { stacked, type NodeRecord, type ProjectDocument } from '@picreation/core
 import { assetUrl, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import {
+  cardTitle,
   connectBlocker,
   freshness,
   readImage,
@@ -70,11 +71,11 @@ export interface Dropping {
  * layer.
  */
 const BoundedImage = memo(function BoundedImage({ store, ...props }: ComponentProps<typeof ImageNode> & { store: Store }) {
-  const { node, p, rect, selected } = props
+  const { node, title, rect, selected } = props
   return (
     <NodeBoundary
       node={node}
-      fallback={() => <MissingNode id={node.id} rect={rect} selected={selected} view={{ kind: 'builtin', title: p.name }} store={store} />}
+      fallback={() => <MissingNode id={node.id} rect={rect} selected={selected} view={{ kind: 'builtin', title }} store={store} />}
     >
       <ImageNode {...props} />
     </NodeBoundary>
@@ -267,7 +268,7 @@ export function NodesLayer({
               tier={tier}
               titled={titled}
               selected={selected.has(id)}
-              view={{ kind: 'builtin', title: p.name }}
+              view={{ kind: 'builtin', title: cardTitle(doc, p) }}
             />
           )}
         >
@@ -304,6 +305,7 @@ export function NodesLayer({
         store={store}
         node={node}
         p={p}
+        title={cardTitle(doc, p)}
         rect={rect}
         run={run}
         state={state}

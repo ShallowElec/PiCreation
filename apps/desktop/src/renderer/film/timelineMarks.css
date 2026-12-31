@@ -3,7 +3,7 @@
   position: relative;
   flex: none;
   height: 24px;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
   font-variant-numeric: tabular-nums;
 }
 .film-chapter-head,
@@ -15,8 +15,8 @@
   box-sizing: border-box;
   width: var(--film-gutter);
   padding-left: 26px;
-  background: var(--ui-pane);
-  color: var(--ui-dim);
+  background: var(--sr-s2);
+  color: var(--sr-t2);
   font-weight: 500;
   line-height: 23px;
 }
@@ -31,11 +31,11 @@
 }
 .film-chapter-head button {
   width: 24px;
-  border-radius: 4px;
-  font: 17px/21px system-ui;
+  border-radius: var(--sr-r4);
+  font: var(--sr-f16)/21px system-ui;
 }
 .film-chapter-head button:disabled {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-chapter,
 .film-marker {
@@ -58,7 +58,7 @@
 .film-chapter button,
 .film-marker button {
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--sr-r4);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -66,8 +66,8 @@
   color: inherit;
 }
 .film-chapter button {
-  background: var(--ui-pane);
-  box-shadow: inset 2px 0 var(--ui-dim);
+  background: var(--sr-s3);
+  box-shadow: inset 2px 0 var(--sr-t2);
 }
 .film-marker button {
   padding: 0;
@@ -80,7 +80,7 @@
   height: 10px;
   margin-left: 2px;
   transform: rotate(45deg);
-  border-radius: 2px;
+  border-radius: 0;
   background: currentColor;
 }
 .film-marker > i {
@@ -92,7 +92,7 @@
 }
 .film-chapter[data-selected],
 .film-marker[data-selected] {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-chapter-strip button:enabled:is(:hover, :focus-visible, [aria-expanded='true']),
 .film-chapter-strip [data-selected] button {
@@ -100,7 +100,7 @@
   box-shadow: inset 2px 0 currentColor;
 }
 .film-chapter-strip button:focus-visible {
-  outline: 2px solid var(--pia-sun);
+  outline: 2px solid var(--sr-star);
   outline-offset: -2px;
 }
 .film-finding {
@@ -117,9 +117,9 @@
   width: 24px;
   height: 23px;
   padding: 0;
-  color: var(--pia-sun);
-  border-radius: 4px;
-  font-size: 11px;
+  color: var(--sr-star);
+  border-radius: var(--sr-r4);
+  font-size: var(--sr-f12);
 }
 .film-finding button::before {
   content: '';

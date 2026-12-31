@@ -1,12 +1,12 @@
 import { expect } from '@playwright/test'
-import { launchAtStart, test } from './app'
+import { launch, launchAtStart, test, openProjects } from './app'
 
 for (const output of ['图片', '视频']) {
   test(`the studio opens an editable ${output} draft without starting a run`, async () => {
     const app = await launchAtStart()
     try {
       const page = await app.firstWindow()
-      await page.getByRole('button', { name: `${output}生成`, exact: true }).click()
+      await page.getByRole('button', { name: `新建项目：${output}`, exact: true }).click()
       const draft = page.locator('.draft-card')
       await expect(draft.locator('.card2d-line textarea')).toBeFocused()
       await draft.locator('[data-tip="更多设置"]').click()
@@ -18,16 +18,16 @@ for (const output of ['图片', '视频']) {
   })
 }
 
-test('the external agent menu opens beside its studio button and leads to connection settings', async () => {
-  const app = await launchAtStart()
+test('the external agent menu opens under its button in the header and leads to connection settings', async () => {
+  const app = await launch()
   try {
     const page = await app.firstWindow()
-    const button = page.getByRole('navigation', { name: '画室导航' }).getByRole('button', { name: '外部 Agent', exact: true })
+    const button = page.locator('.frame-header').getByRole('button', { name: '外部 Agent', exact: true })
     await button.click()
     const manage = page.getByRole('button', { name: '接入与管理', exact: true })
     await expect(manage).toBeVisible()
     const [anchor, menu] = await Promise.all([button.boundingBox(), page.locator('.at-work-list').boundingBox()])
-    if (!anchor || !menu) throw new Error('The studio button or its menu disappeared')
+    if (!anchor || !menu) throw new Error('The button or its menu disappeared')
     expect(menu.x).toBeLessThan(anchor.x + anchor.width)
     await manage.click()
     await expect(page.getByRole('heading', { name: '外部 Agent', exact: true })).toBeVisible()
@@ -53,7 +53,7 @@ test('the assistant takes multiline text to the canvas and back without sending 
     await draft.press('Shift+Enter')
     await page.keyboard.insertText('亮起了灯')
     await draft.press('Escape')
-    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await openProjects(page)
     await expect(idea).toHaveValue('黄昏的海岸\n远处的灯塔\n亮起了灯')
     await page.getByRole('button', { name: '带到画布' }).click()
     await expect(draft).toHaveValue('黄昏的海岸\n远处的灯塔\n亮起了灯')
@@ -64,17 +64,19 @@ test('the assistant takes multiline text to the canvas and back without sending 
   }
 })
 
-test('the studio returns to the current manuscript and only appends shots on confirmation', async () => {
+test('the project page starts a script, returns to its pages and only appends shots on confirmation', async () => {
   const app = await launchAtStart()
   try {
     const page = await app.firstWindow()
     const open = (name: string) => page.getByRole('button', { name, exact: true }).click()
     const script = page.getByRole('textbox', { name: '剧本', exact: true })
-    await open('创作剧本')
+    await open('新建项目：剧本')
     await expect(script).toBeFocused()
     await script.fill('林夏走到海边。')
-    await open('项目')
-    await open('拆分分镜')
+    await openProjects(page)
+    // The project has words now, so this starts another.
+    await open('新建项目：分镜')
+    await expect(page.locator('.header-project')).toHaveText('未命名项目 2')
     const split = page.getByRole('textbox', { name: '拆分分镜', exact: true })
     await expect(split).toBeFocused()
     const shots = page.getByLabel('分镜列表').getByRole('article')
@@ -82,14 +84,15 @@ test('the studio returns to the current manuscript and only appends shots on con
     await expect(shots).toHaveCount(0)
     await open('追加到分镜')
     await expect(shots).toHaveCount(2)
-    await open('项目')
-    await open('做剪辑')
+    await openProjects(page)
+    await expect(page.getByText('停在分镜', { exact: true })).toBeVisible()
+    await open('剪辑')
     await expect(page.getByRole('main', { name: '剪辑', exact: true })).toBeVisible()
-    await open('项目')
-    await open('创作剧本')
-    await expect(script).toBeFocused()
-    await page.keyboard.insertText('天黑了。')
-    await expect(script).toHaveValue('林夏走到海边。天黑了。')
+    await openProjects(page)
+    await open('打开「未命名项目」')
+    await expect(page.locator('.header-project')).toHaveText('未命名项目')
+    // It opens on the page it was left on.
+    await expect(script).toHaveValue('林夏走到海边。')
   } finally {
     await app.close()
   }

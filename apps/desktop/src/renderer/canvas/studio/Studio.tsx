@@ -1,5 +1,5 @@
 import { equal } from '@picreation/core'
-import { readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { JobCheck } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
@@ -301,10 +301,10 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
         ? index === picture?.current
           ? '当前显示的素材'
           : `第 ${index + 1} 个结果`
-        : '已保存的创作配方'
+        : '已保存的创作参数'
     const text =
       picture && (result || picture.recipe?.creation?.studio)
-        ? `请用本机创作工具处理画布上「${picture.name}」的${which}，保留原卡片，另存为新卡。我的要求是：`
+        ? `请用本机创作工具处理画布上「${cardTitle(store.state.doc, picture)}」的${which}，保留原卡片，另存为新卡。我的要求是：`
         : '请用本机声音设计工具新建配音卡。我的台词和声音要求是：'
     close()
     store.set({ ...(id !== null && { showNode: id }), openAgent: true, agentDrafts: [{ name: title, text }, ...store.state.agentDrafts] })
@@ -426,7 +426,7 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
         )}
         <strong>{heading}</strong>
         <span className="studio-name">
-          {picture?.name}
+          {picture && cardTitle(store.state.doc, picture)}
           {result && picture && picture.results.length > 1 ? ` · 结果 ${index + 1}` : ''}
         </span>
         {choose && source?.asset === start.source?.asset && source?.mesh === start.source?.mesh && (
@@ -551,12 +551,12 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
                       <button
                         type="button"
                         className="btn"
-                        aria-label="编辑当前配方"
+                        aria-label="编辑当前参数"
                         disabled={is3d(picture.recipe.creation.studio.spec.kind) && !online}
                         onClick={() => change(savedEditor(start.base, options, true))}
                       >
                         <Pencil />
-                        编辑当前配方 · {studioTitle[picture.recipe.creation.studio.spec.kind]}
+                        编辑当前参数 · {studioTitle[picture.recipe.creation.studio.spec.kind]}
                       </button>
                     )}
                     {old?.creation?.studio && (
@@ -566,7 +566,7 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
                         disabled={is3d(old.creation.studio.spec.kind) && !online}
                         onClick={() => change(savedEditor(old, options, false))}
                       >
-                        复用结果配方
+                        复用结果参数
                       </button>
                     )}
                     {result?.layers && (
@@ -818,7 +818,7 @@ function ToolEditor({
     problem ||
     reason ||
     conflict ||
-    (adjusted ? '当前配方需要重新适配，请另存为新卡' : withSteps ? '此卡包含编辑步骤，请先更新配方，再从卡片运行' : undefined)
+    (adjusted ? '当前参数需要重新适配，请另存为新卡' : withSteps ? '此卡包含编辑步骤，请先更新参数，再从卡片运行' : undefined)
   const first = media[0]
   const prior = start.result?.made?.recipe.creation?.studio
   const matches = first
@@ -871,7 +871,7 @@ function ToolEditor({
             设为本机运行
           </button>
         )}
-        <span>{page.update ? '修改当前卡' : '新建配方卡'}</span>
+        <span>{page.update ? '修改当前卡' : '新建卡片'}</span>
         <button type="button" className="btn" disabled={!undo || busy} aria-label="撤销修改" data-tip="撤销" onClick={() => move(-1)}>
           <Undo />
         </button>
@@ -966,7 +966,7 @@ function ToolEditor({
                 (pending
                   ? '正在预检本地模型…'
                   : !mayRun
-                    ? '你可以保存配方，但没有运行权限'
+                    ? '你可以保存参数，但没有运行权限'
                     : `本机可运行${result?.seconds ? ' · ' + aboutSeconds(result.seconds) : ''}`)}
           </div>
           {reason && (
@@ -991,7 +991,7 @@ function ToolEditor({
           </button>
           {page.update && (
             <button type="button" className="btn" disabled={!canUpdate} onClick={() => apply(true, false)}>
-              更新配方
+              更新参数
             </button>
           )}
           <button type="button" className="btn primary" disabled={!canRun} onClick={() => apply(page.update, true)}>

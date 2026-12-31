@@ -135,7 +135,7 @@ export async function repairLoop(input: ProductionInput, op: RepairLoopOp): Prom
       finding.item !== task.item ||
       finding.reference !== task.reference
     )
-      throw new KernelError('conflict', '审片意见已变更，请重新确认修复计划')
+      throw new KernelError('conflict', '审片问题已变更，请重新确认修复计划')
   }
   const points: ProductionResult['points'] = []
   const scores: NonNullable<ProductionResult['scores']> = []

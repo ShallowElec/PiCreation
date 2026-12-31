@@ -96,11 +96,11 @@ const RULE = 7
 
 /**
  * What of `rail` stands over a page `height` px high, the last tools giving way first, and what its 更多 lists. The rail
- * keeps clear of the row of states below it, and of its own undo and redo.
+ * keeps clear of the row of states below it.
  */
 export function fitRail({ groups, rest }: Rail, height: number): { groups: StepDef[][]; more: StepDef[] } {
   const cell = height < 860 ? LOW_CELL : CELL
-  const room = height - PAGE_TOP - 60 - 82 - 12 - 41
+  const room = height - PAGE_TOP - 60 - 82 - 12
   const all = groups.flat()
   if (!rest.length && all.length * cell + (groups.length - 1) * RULE <= room) return { groups, more: [] }
   let left = room - cell

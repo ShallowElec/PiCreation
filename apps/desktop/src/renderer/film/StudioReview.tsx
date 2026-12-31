@@ -4,6 +4,7 @@ import { findingLabels } from '@picreation/kernel/shared/filmReview'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { repairLoopSchema, repairSchedule } from '@picreation/kernel/shared/repairLoop'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
+import { plotOf, shapeOf } from '@picreation/kernel/shared/takes'
 import { endOf, filmLength } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { Said } from '../said'
@@ -15,6 +16,7 @@ import { finishJob, staleFinish, type FinishAction } from './finishJob'
 import type { StudioTab } from './productionJob'
 import { BudgetFields, parseCap } from './StudioBatch'
 import { StudioDirectionConsent } from './StudioDirectionConsent'
+import { useSeen } from './project'
 
 const maxIssues = 24
 const statuses = { open: '待修复', changed: '待复核', approved: '已通过', ignored: '已忽略' }
@@ -31,7 +33,7 @@ const decisions = {
 type Decision = Extract<FinishAction, { type: 'review' }>['status']
 
 export function StudioReview(view: StudioTab) {
-  const { store, editor, episode, propose } = view
+  const { editor, episode, propose } = view
   const [notice, tell] = useState<Worded & { saving?: boolean; error?: boolean }>()
   const current = notice?.saving ? { ...view, busy: true } : view
   const disabled = current.busy || view.readOnly || !!view.blocked
@@ -43,7 +45,6 @@ export function StudioReview(view: StudioTab) {
   )
   const invalid = !!scope.range && (start < 0 || start >= end || end > length)
   const empty = !length && !episode.story.shots.length && !episode.story.script.trim()
-  const rev = useStore(store, (s) => s.rev)
   const latest = useRef<StudioTab | undefined>(view)
   useLayoutEffect(() => {
     latest.current = view
@@ -55,21 +56,21 @@ export function StudioReview(view: StudioTab) {
   // Review decisions edit the saved finding, never the proposed cut or a copy of the report.
   const decide = async (review: Review, status: Decision) => {
     if (disabled) return
-    tell({ message: '正在保存审片意见…', saving: true })
+    tell({ message: '正在保存审片问题…', saving: true })
     try {
-      const { next, notices } = await finishJob({ action: { type: 'review', review, status } }, view, () => latest.current, rev)
-      if (!(await editor.flush())) throw new Error('审片意见尚未保存，请检查保存状态后重试')
+      const { next, notices } = await finishJob({ action: { type: 'review', review, status } }, view, () => latest.current)
+      if (!(await editor.flush())) throw new Error('审片问题尚未保存，请检查保存状态后重试')
       if (next && !editor.isCurrent(replaceEpisode(editor.film, next))) throw new Error(staleFinish)
       tell({ message: notices.join(' ') })
     } catch (error) {
-      tell({ ...wordsOf(error, '未能保存审片意见，请重试'), error: true })
+      tell({ ...wordsOf(error, '未能保存审片问题，请重试'), error: true })
     }
   }
 
   return (
     <>
       <section className="studio-section">
-        <h4>成片质检</h4>
+        <h4>审片</h4>
         {length ? chooser : <p>{empty ? '请先添加剧本、分镜或时间线素材。' : '时间线为空，仅核对剧本和分镜。'}</p>}
         {invalid ? (
           <p className="studio-error" role="alert">
@@ -109,7 +110,6 @@ export function StudioReview(view: StudioTab) {
         <Report
           key={scope.range ? `${start}:${end}` : 'whole'}
           view={current}
-          rev={rev}
           length={length}
           range={scope.range}
           disabled={disabled || invalid}
@@ -122,14 +122,12 @@ export function StudioReview(view: StudioTab) {
 
 function Report({
   view,
-  rev,
   length,
   range,
   disabled,
   decide,
 }: {
   view: StudioTab
-  rev: number
   length: number
   range: StudioTab['range']
   disabled: boolean
@@ -139,8 +137,9 @@ function Report({
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const [filter, setFilter] = useState('all')
   const [page, setPage] = useState(0)
-  const [chosen, select] = useState<{ rev: number; ids: string[] }>()
-  const setChosen = (ids: string[]) => select({ rev, ids })
+  const [chosen, select] = useState<{ seen: number; ids: string[] }>()
+  const seen = useSeen(plotOf(view.editor.film), shapeOf(cut))
+  const setChosen = (ids: string[]) => select({ seen, ids })
   const issues = useMemo(() => {
     if (!episode.reviews.length) return []
     const items = new Set([cut.clips, cut.overlays ?? [], cut.sounds, cut.captions].flatMap((track) => track.map((item) => item.id)))
@@ -158,8 +157,8 @@ function Report({
   const visible = useMemo(() => (filter === 'all' ? issues : issues.filter((issue) => issue.status === filter)), [issues, filter])
   const pending = useMemo(() => visible.filter(({ status }) => status === 'open'), [visible])
   const ids = useMemo(
-    () => (chosen?.rev === rev ? pending.filter(({ review }) => chosen.ids.includes(review.id)).map(({ review }) => review.id) : []),
-    [pending, chosen, rev],
+    () => (chosen?.seen === seen ? pending.filter(({ review }) => chosen.ids.includes(review.id)).map(({ review }) => review.id) : []),
+    [pending, chosen, seen],
   )
   const selectable = !view.readOnly && mayRun
   const pages = Math.ceil(visible.length / maxIssues)
@@ -295,7 +294,7 @@ function Repair({ view, ids, disabled }: { view: StudioTab; ids: string[]; disab
     const op = repairLoopSchema.safeParse({ type: 'repairLoop', ids, rounds, generate: true, cap: { amount: 0, currency: 'CNY' } })
     return op.success ? repairSchedule(view.episode, view.cut, op.data).generate.length : undefined
   }, [view.episode, view.cut, ids, rounds])
-  if (eligible === undefined) return <p role="alert">审片意见无效，请重新选择。</p>
+  if (eligible === undefined) return <p role="alert">审片问题无效，请重新选择。</p>
   const generating = generate && eligible > 0
   const cap = generating ? parseCap(amount, currency) : undefined
   const invalid = generating && !cap
@@ -332,7 +331,7 @@ function Repair({ view, ids, disabled }: { view: StudioTab; ids: string[]; disab
               setAmount('0')
             }}
           />
-          允许按原配方重新生成 · 最多 {eligible} 镜
+          允许按原参数重新生成 · 最多 {eligible} 镜
         </label>
       )}
       {generating && (

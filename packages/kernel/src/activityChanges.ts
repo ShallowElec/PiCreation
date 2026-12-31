@@ -3,7 +3,7 @@ import { equal, type Change, type EdgeRecord, type NodeRecord, type ProjectDocum
 import type { z } from 'zod'
 import type { ActivityChange, ActivityEntry, ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
-import { readImage, RECIPE_TITLES, shownResult } from './shared/image'
+import { cardTitle, readImage, RECIPE_TITLES, shownResult } from './shared/image'
 import { stillOf } from './shared/media'
 import { cardSettings } from './shared/shotPlaces'
 import { deref } from './tools/handles'
@@ -73,7 +73,8 @@ const pictureOf = (node: NodeRecord | undefined): ActivityValue | undefined => {
 export function nameOf(document: ProjectDocument, id: string, was?: NodeRecord): string {
   const node = document.nodes[id] ?? was
   if (filmPlace(id)) return filmName(document.nodes[id] || !was ? document.nodes : { ...document.nodes, [id]: was }, id)
-  const name = node?.params['name']
+  const p = readImage(node)
+  const name = p ? cardTitle(document, p) : node?.params['name']
   return typeof name === 'string' ? name : ''
 }
 

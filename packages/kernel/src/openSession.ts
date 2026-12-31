@@ -17,7 +17,7 @@ import { keepAnswers, Questions } from './questions'
 import { laneAt } from './runs'
 import { Session } from './session'
 import type { GpuState, LostTasks } from './shared/api'
-import { readImage } from './shared/image'
+import { titleAt } from './shared/image'
 import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
 
@@ -225,7 +225,7 @@ function start(
         for (const r of runs) {
           // A run the app was closed on did not fail.
           if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
-          const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
+          const picture = titleAt(session.bus.document, r.node) || r.node
           // The panel shows it, in the words the card uses; what a plugin's call failed with, which has a code, is there
           // already, from its host.
           const said = r.detail && r.code === undefined ? `（${r.detail}）` : ''

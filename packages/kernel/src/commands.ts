@@ -4,8 +4,9 @@ import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { shotPlaces, withoutSetting } from './shared/shotPlaces'
 import { z } from 'zod'
 import { OWNER } from './shared/calls/worker'
+import { boardPlaces, type BoardCard } from './shared/board'
 import { filmPlace, filmTypeNames, readFilm, replaceEpisode, type FilmEdit } from './shared/film'
-import { readFrame } from './shared/frame'
+import { FRAME, readFrame } from './shared/frame'
 import { CAST_ROW, NODE_SIZE, placeAround } from './shared/layout'
 import { panelPixels } from './shared/mangaShots'
 import { PICTURE_ID } from './shared/mediaId'
@@ -17,6 +18,8 @@ import {
   cardRects,
   IMAGE,
   imageParamsSchema,
+  inputEdges,
+  nameFromPrompt,
   NOTHING_OFFERED,
   keptRecipe,
   recipeSchema,
@@ -24,6 +27,8 @@ import {
   PROMPT,
   readImage,
   replacedLine,
+  runRecipe,
+  shownResult,
   stepChain,
   storedTextMode,
   type Recipe,
@@ -31,8 +36,9 @@ import {
   type Role,
   type Socket,
 } from './shared/image'
-import { latestSince, takesOver } from './shared/shots'
-import { shotPicture } from './shared/storyboard'
+import { kindOf, mediaAssetSchema } from './shared/media'
+import { cardToMake, latestSince, takesOver } from './shared/shots'
+import { shotDisplayNumber, shotPicture } from './shared/storyboard'
 import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 import { editBoard, removedCards, shotCommands, shotEdit, storeFilm, takeOver } from './shotCommands'
@@ -616,27 +622,50 @@ export const importManga = (hasAsset?: (asset: string) => boolean) =>
     },
   })
 
+/** A card a shot gets: one to be made with `recipe`, or a copy of the picture or video that card `picture` shows. */
+const shotCard = z.union([
+  z.strictObject({
+    shot: z.string(),
+    recipe: recipeSchema,
+    /** The picture a video starts from. */
+    first: z.string().optional(),
+    /** Only while the shot has no card: once it has one, as someone else may have added it just now, that one is meant. */
+    missing: z.literal(true).optional(),
+  }),
+  z.strictObject({ shot: z.string(), picture: z.string() }),
+])
+
+/** The card of a shot that shows what card `id` does now: a copy, as the picture may stand for something else as well. */
+function pictureCopy(doc: ProjectDocument, id: string) {
+  const p = readImage(doc.nodes[id])
+  const shown = p && shownResult(p)
+  if (!shown || kindOf(shown) === 'audio') throw new CommandError('这张卡片没有可用的画面')
+  const made = p.results[p.current]
+  // What its edit steps made of it no recipe makes again.
+  if (made !== shown || !p.recipe) return { recipe: null, result: mediaAssetSchema.parse(shown), edges: [] }
+  const recipe = { ...p.recipe, prompt: runRecipe(doc, id, p.recipe, []).prompt }
+  return { recipe, result: made, edges: inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role })) }
+}
+
 /**
- * A storyboard edit, including its unrun cards, is one transaction. An explicit removal list lets the gate weigh other
- * people's pictures even when a join moves their cards onto a shot that a later operation deletes. No other card may go.
+ * A storyboard edit, including the cards its shots get, is one transaction. An explicit removal list lets the gate weigh
+ * other people's pictures even when a join moves their cards onto a shot that a later operation deletes. No other card may
+ * go. The cards go into the storyboard's frame (`boardPlaces`), whoever adds them: `ids` are those of the shots asked for,
+ * in that order, also of one that was there already. One sent with an id names the cards by it, as `canvas.paste` does.
  */
 export const editShots = defineCommand({
   id: 'shot.edit',
   title: '编辑分镜',
+  // What it is called where it only adds cards.
+  label: ({ steps, cards }) =>
+    steps.length || !cards.length ? '编辑分镜' : cards.every((card) => 'picture' in card) ? '选择画面' : '生成画面',
   effect: 'destructive',
   about: { at: 'film', risks: [], note: '按顺序编辑同一集的镜头，可同时添加画布卡片；删除镜头时需列出随之移除的卡片' },
   args: z.strictObject({
     episode: z.string(),
     steps: z.array(shotEdit),
     ...removedCards.shape,
-    cards: z.array(
-      z.strictObject({
-        shot: z.string(),
-        recipe: recipeSchema,
-        position,
-        first: z.string().optional(),
-      }),
-    ),
+    cards: z.array(shotCard),
   }),
   run(tx, { episode, steps, removing, cards }, sender) {
     const before = tx.document
@@ -649,24 +678,57 @@ export const editShots = defineCommand({
     }
     if (!cards.length) return { ids: [] }
     const doc = tx.document
-    const shots = readFilm(doc.nodes).film.episodes.find((item) => item.id === episode)?.story.shots ?? []
-    const added = cards.map(({ shot, recipe, position, first }, i) => {
-      const at = shots.findIndex(({ id }) => id === shot)
-      const row = shots[at]
+    const board = readFilm(doc.nodes).film.episodes.find((item) => item.id === episode)
+    const there = cards.map((card) => ('missing' in card && card.missing ? cardToMake(doc, card.shot, card.recipe.output) : undefined))
+    const added = cards.flatMap((card, i) => {
+      if (there[i] !== undefined) return []
+      const at = board?.story.shots.findIndex(({ id }) => id === card.shot) ?? -1
+      const row = board?.story.shots[at]
       if (!row) throw new CommandError('找不到这个镜头')
-      if (recipe.output === 'audio' || (first && recipe.output !== 'video')) throw new CommandError('请为镜头选择图片或视频')
       const key = `shot-${i}`
-      const { params, edges } = shotPicture(doc, row, at, recipe, key, first)
-      const use = first && readImage(doc.nodes[first])?.shotId === shot && takesOver(doc, recipe.output, [{ from: first, role: 'first' }])
-      return { node: { key, type: IMAGE, position, params }, edges, use }
+      if ('picture' in card) {
+        const { recipe, result, edges } = pictureCopy(doc, card.picture)
+        return {
+          key,
+          shape: result,
+          params: { name: nameFromPrompt(''), shotId: row.id, recipe, results: [result], current: 0, size: NODE_SIZE },
+          edges: edges.map(({ from, role }) => ({ from, to: key, port: role, fromPort: OUT })),
+          use: true,
+          shot: row.id,
+        }
+      }
+      const { recipe, first } = card
+      if (recipe.output === 'audio' || (first && recipe.output !== 'video')) throw new CommandError('请为镜头选择图片或视频')
+      if (!first && row.imageIds.some((id) => !doc.nodes[id]))
+        throw new CommandError(`镜头 ${shotDisplayNumber(row, at)} 的参考图已失效，请重新选择`)
+      const { params, edges } = shotPicture(doc, row, recipe, key, first)
+      const use =
+        !!first && readImage(doc.nodes[first])?.shotId === row.id && takesOver(doc, recipe.output, [{ from: first, role: 'first' }])
+      return { key, shape: recipe, params, edges, use, shot: row.id }
     })
+    if (!added.length) return { ids: there as string[] }
+    const placed: BoardCard[] = added.map(({ shot, shape }) => ({ shot, shape }))
+    const { positions, frames } = boardPlaces(doc, board!, placed)
     const args = paste.args.safeParse({
-      nodes: added.map(({ node }) => node),
+      nodes: added.map(({ key, params }, i) => ({ key, type: IMAGE, position: positions[i]!, params })),
       edges: added.flatMap(({ edges }) => edges),
-      use: added.flatMap(({ node, use }) => (use ? [node.key] : [])),
+      use: added.flatMap(({ key, use }) => (use ? [key] : [])),
     })
     if (!args.success) throw new CommandError('无法添加镜头，请检查生成参数')
-    return paste.run(tx, args.data, sender)
+    const { ids } = paste.run(tx, args.data, sender)
+    // Asked again of a kernel started since, it adds none, and its frame is there with them.
+    if (ids.some((id) => doc.nodes[id])) return { ids }
+    for (const { id, box } of frames) {
+      const { x, y, w, h } = box
+      // In a collapsed one they would be out of sight.
+      if (id !== undefined) tx.put('nodes', { ...tx.node(id), params: { ...tx.node(id).params, w, h, collapsed: false } })
+      else {
+        const name = board!.story.title.trim() || board!.name
+        tx.add('nodes', { id: tx.newId(), type: FRAME, position: { x, y }, params: { name, w, h, collapsed: false } })
+      }
+    }
+    const made = ids[Symbol.iterator]()
+    return { ids: there.map((id) => id ?? made.next().value!) }
   },
 })
 

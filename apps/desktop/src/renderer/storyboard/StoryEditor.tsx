@@ -1,7 +1,7 @@
 /**
  * Independent Script and Storyboard workspaces: replaces the old blocking dialog in place.
- * Saves only to the project through `useStory(store)` and creates ordinary unrun canvas cards only when the user
- * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
+ * Saves only to the project through `useStory(store)`. The script never goes on the canvas; a shot gets its card there when
+ * its picture is asked for on the storyboard, and stays editable afterwards.
  */
 import { CommandError, equal, type ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type Episode, type FilmEdit } from '@picreation/kernel/shared/film'
@@ -9,6 +9,7 @@ import { castOf, readImage } from '@picreation/kernel/shared/image'
 import { withJoined } from '@picreation/kernel/shared/editCut'
 import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
+import { boardsOf } from '@picreation/kernel/shared/board'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { withNextJoined, withShotLength, withShotMoved } from '@picreation/kernel/shared/shotEdits'
 import { readSeconds, shotLength, withLength } from '@picreation/kernel/shared/shotLength'
@@ -19,8 +20,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { wordsOf } from '../../shared/failure'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
-import { toWorld } from '../canvas/camera'
-import type { View } from '../canvas/view'
 import { alsoDeleted } from '../film/names'
 import { useFilm, type FilmEditor } from '../film/project'
 import { PanelButton } from '../chrome/PanelButton'
@@ -33,7 +32,6 @@ import { openPanel, usePanel, useUnsent } from '../panels'
 import { Said } from '../said'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { boardsOf } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { ConfirmBar, type Question } from './ConfirmBar'
 import { newShot, useStory, type StoryShot } from './draft'
@@ -78,12 +76,12 @@ const hasShotData = (shot: StoryShot): boolean =>
     shot.imageIds.length,
   )
 
-export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
+export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'board' }) {
   const backend = useStore(store, (s) => s.backend)
   const server = useStore(store, (s) => s.server)
   const mayBrowseAgents = useStore(store, (s) => holds(s, server ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
-  const { film, plan, change, closed, flush, apply, linked } = useStory(store)
+  const { film, plan, change, closed, flush, linked } = useStory(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit')) && !closed
   // The episode's versions, drafts and cuts, which are records of their own, and the project with what is not saved yet.
   const records = useFilm(store)
@@ -149,7 +147,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   }, [store, firstShot, change, plan.shots.length])
 
   // Both the canvas and the home shortcut can open the manuscript ready for writing.
-  const [writing, setWriting] = useState(() => mode === 'script' && (store.state.storyAt !== null || store.state.homeAction === 'script'))
+  const [writing, setWriting] = useState(() => mode === 'script' && (store.state.writeScript || store.state.homeAction === 'script'))
   useEffect(() => {
     if (store.state.homeAction === mode) store.set({ homeAction: null })
     setWriting(false)
@@ -180,26 +178,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const locateAllOnCanvas = () => {
     const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
-    if (cards.length) goTo(store, { cards, sight: boardsOf(doc, cards) })
-  }
-
-  const applyToCanvas = async () => {
-    if (!mayEdit || busy) return
-    setBusy(true)
-    setLocalError('')
-    setPendingConfirm(null)
-    const { here } = store.operation()
-    const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
-    try {
-      const { frame, pictures } = await apply(at)
-      // The header can have taken the person elsewhere meanwhile, where they stay. The frame, for its name, the script and
-      // the notes show with the pictures.
-      if (here() && store.state.workspace === 'board') goTo(store, { cards: pictures, sight: [frame] })
-    } catch (reason) {
-      if (here()) setProblem(wordsOf(reason, '添加到画布失败，请重试'))
-    } finally {
-      setBusy(false)
-    }
+    if (cards.length) goTo(store, { cards, sight: [...boardsOf(doc, episode).slice(0, 1), ...cards] })
   }
 
   const copyAgentRequest = () => {
@@ -680,7 +659,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
             onUse={(shot, version) => void chooseVersion(shot, version)}
-            onApply={() => void applyToCanvas()}
             onLocateCanvas={(card) => goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={(shot) => goTo(store, { workspace: 'script', shot })}

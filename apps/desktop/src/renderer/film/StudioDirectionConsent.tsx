@@ -11,7 +11,7 @@ import { activeCut } from '@picreation/kernel/shared/film'
 import { money } from '@picreation/kernel/shared/image'
 import { mediaKindOf, VISUAL_ID } from '@picreation/kernel/shared/mediaId'
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
-import { endOf, filmLength, playedCut } from '@picreation/kernel/shared/timeline'
+import { endOf, filmLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
 import { api, randomId } from '../bridge'
@@ -27,7 +27,8 @@ interface Props {
   range: FilmRange
   refs?: string[]
   label?: string
-  onEvidence?(evidence: DirectionEvidence): void
+  /** `range` and `refs` are those sent, whatever is marked or chosen since, and `cut` the one it saw, with the pictures of then. */
+  onEvidence?(evidence: DirectionEvidence, range: FilmRange, refs: string[], cut: Cut): void
 }
 
 const noRefs: string[] = []
@@ -36,7 +37,7 @@ function prepare(view: StudioTab, range: FilmRange, refs: string[], maxCalls: nu
   const blocked = modelBlock(view.store.state)
   if (blocked) throw new Error(blocked)
   const model = finishModel(view.store.state)
-  if (!model) throw new Error('请先在 Agent 设置中登录并选择模型。')
+  if (!model) throw new Error('请先在「设置 › Agent」中登录并选择模型。')
   if (refs.length > 8) throw new Error('联网分析最多附带 8 份素材，请减少候选。')
   const played = playedCut(view.cut)
   if (range.start < 0 || range.start >= range.end || range.end > filmLength(played)) throw new Error('请重新标记入出点。')
@@ -54,13 +55,12 @@ function prepare(view: StudioTab, range: FilmRange, refs: string[], maxCalls: nu
 
 type Plan = ReturnType<typeof prepare> & { lines?: ReturnType<typeof directionScript> }
 
-function invalid(plan: Plan, view: StudioTab, range: FilmRange, refs: string[]) {
+function invalid(plan: Plan, view: StudioTab) {
   const { state } = view.store
   return (
     productionBlock(plan.target, view) ||
     modelBlock(state) ||
     (!equal(plan.model, finishModel(state)) && '模型或费用设置已变更，请重新确认。') ||
-    ((!equal(range, plan.range) || !equal(refs, plan.refs)) && '发送范围已变更，请重新确认。') ||
     ''
   )
 }
@@ -71,7 +71,9 @@ export function StudioDirectionConsent({ view, range, refs = noRefs, label = '�
   const [problem, tell] = useState('')
   const launch = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const stale = useStore(view.store, () => (plan ? invalid(plan, view, range, refs) : ''))
+  // Until it is sent it is for what is marked and chosen now; once sent, for what it was sent with.
+  const moved = plan && (!equal(range, plan.range) || !equal(refs, plan.refs)) ? '发送范围已变更，请重新确认。' : ''
+  const stale = useStore(view.store, () => (plan ? invalid(plan, view) || moved : ''))
   const { start, end } = range
   const maxCalls = useMemo(() => directionCalls(view.cut, { start, end }, refs), [view.cut, start, end, refs])
   const limit = (maxDirectionCalls - 1) * directionBatch - refs.length
@@ -82,9 +84,9 @@ export function StudioDirectionConsent({ view, range, refs = noRefs, label = '�
       ? `本次联网最多看 ${limit} 镜${refs.length ? `（已留出 ${refs.length} 份参考素材）` : ''}。用 I / O 标记入出点后可分段发送，本地分析仍可处理整片。`
       : '')
   const disabled = view.busy || view.readOnly || !!blocked
-  const latest = useRef({ view, range, refs })
+  const latest = useRef(view)
   useLayoutEffect(() => {
-    latest.current = { view, range, refs }
+    latest.current = view
   })
   const opened = !!plan
   useLayoutEffect(() => {
@@ -122,39 +124,41 @@ export function StudioDirectionConsent({ view, range, refs = noRefs, label = '�
     const { target, model, maxCalls } = plan
     const { provider, cap, billing } = model
     back()
-    view.task(async (signal) => {
-      signal.throwIfAborted()
-      const now = latest.current
-      const reason = invalid(plan, now.view, now.range, now.refs)
-      if (reason) throw new Error(reason)
-      const id = randomId()
-      const abort = () => void api.agentDirectionAbort(id).catch(failed)
-      signal.addEventListener('abort', abort, { once: true })
-      try {
-        const result = await api.agentDirection({
-          documentId: target.documentId,
-          episodeId: view.episode.id,
-          cut: activeCut(view.episode),
-          rev: target.rev,
-          id,
-          provider,
-          model: model.model,
-          cap,
-          billing,
-          range: plan.range,
-          refs: plan.refs,
-          script: !!plan.lines?.length,
-          maxCalls,
-          confirmed: true,
-        })
+    view.task(
+      async (signal) => {
         signal.throwIfAborted()
-        const current = latest.current
-        if (!invalid(plan, current.view, current.range, current.refs)) onEvidence?.(result.evidence)
-        return result
-      } finally {
-        signal.removeEventListener('abort', abort)
-      }
-    })
+        const reason = invalid(plan, latest.current)
+        if (reason) throw new Error(reason)
+        const id = randomId()
+        const abort = () => void api.agentDirectionAbort(id).catch(failed)
+        signal.addEventListener('abort', abort, { once: true })
+        try {
+          const result = await api.agentDirection({
+            documentId: target.documentId,
+            episodeId: view.episode.id,
+            cut: activeCut(view.episode),
+            rev: view.store.state.rev,
+            id,
+            provider,
+            model: model.model,
+            cap,
+            billing,
+            range: plan.range,
+            refs: plan.refs,
+            script: !!plan.lines?.length,
+            maxCalls,
+            confirmed: true,
+          })
+          signal.throwIfAborted()
+          if (!invalid(plan, latest.current)) onEvidence?.(result.evidence, plan.range, plan.refs, result.workedOn?.cut ?? view.cut)
+          return result
+        } finally {
+          signal.removeEventListener('abort', abort)
+        }
+      },
+      undefined,
+      plan.range,
+    )
   }
   return (
     <>

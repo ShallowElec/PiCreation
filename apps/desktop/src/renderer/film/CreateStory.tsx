@@ -31,7 +31,7 @@ function trailerName({ cut, episode }: View) {
 
 type Section = { view: View; selection: ReturnType<typeof useCreateRange> }
 
-export function CreateStory(view: View) {
+export function CreateTrailer(view: View) {
   const selection = useCreateRange(view)
   if (!selection.end) return selection.chooser
   return (
@@ -41,7 +41,16 @@ export function CreateStory(view: View) {
         <h3>预告片 · 新建可编辑版本</h3>
         {selection.played.clips.length ? <Trailer view={view} selection={selection} /> : <p>请先在主轨添加画面。</p>}
       </section>
-      <Broll view={view} selection={selection} />
+    </>
+  )
+}
+
+export function CreateBroll(view: View) {
+  const selection = useCreateRange(view)
+  return (
+    <>
+      {selection.chooser}
+      {!!selection.end && <Broll view={view} selection={selection} />}
     </>
   )
 }

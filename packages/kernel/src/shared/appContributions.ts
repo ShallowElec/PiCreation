@@ -38,7 +38,7 @@ export const APP_COMMANDS = [
   { id: 'add', title: '添加', category: '画布', effect: 'edit', when: 'scope.edit' },
   { id: 'selectTool', title: '选择工具', category: '画布', effect: 'read' },
   { id: 'panTool', title: '平移工具', category: '画布', effect: 'read' },
-  { id: 'inspector', title: '展开或收起参数面板', category: '画布', effect: 'read' },
+  { id: 'inspector', title: '展开或收起更多参数', category: '画布', effect: 'read' },
   { id: 'editPicture', title: '编辑所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
@@ -287,7 +287,7 @@ export type KeyCommand = (typeof APP_KEYBINDINGS)[number]['command']
 type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 
 /**
- * The entries of menu `star.row`, which the page spreads over the tool rail, the top clusters and the ✦'s places (its
+ * The entries of menu `star.row`, which the page spreads over the tool rail, the header and the sidebar (its
  * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. Downloads are a section of 模型库, whose
  * icon counts them.
  */

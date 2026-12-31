@@ -7,7 +7,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
-import { inputSlot, modelInputs, readImage, roleName, shownResult } from '@picreation/kernel/shared/image'
+import { cardTitle, inputSlot, modelInputs, readImage, roleName, shownResult } from '@picreation/kernel/shared/image'
 import { stillOf, type MediaAsset } from '@picreation/kernel/shared/media'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
@@ -233,7 +233,7 @@ export const FocusScene = memo(function FocusScene({
       <Clip
         key={shown.asset}
         result={shown}
-        name={p.name}
+        name={cardTitle(doc, p)}
         small={false}
         playing={open && !chosen && !stopped}
         hidden={false}
@@ -338,7 +338,7 @@ export const FocusScene = memo(function FocusScene({
         tabIndex={-1}
         className={`focus-card main${chosen ? '' : ' chosen'}`}
         style={placeStyle({ ...box, z: 0 }, 0)}
-        aria-label={`当前：${p.name}`}
+        aria-label={`当前：${cardTitle(doc, p)}`}
         aria-pressed={!chosen}
         onClick={() => choose(null)}
       >

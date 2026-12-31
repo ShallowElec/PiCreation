@@ -16,6 +16,7 @@ import type { ModelEntry } from '@picreation/plugin-api'
 import { accountOf, actorOf } from './auth'
 import { appCommands } from './commands'
 import { stepsProblem } from './editSteps'
+import { shownAnew, watchFilm } from './filmWatch'
 import type { NodeTypes } from './nodeTypes'
 import { authorizer, type Grants } from './permissions'
 import { folderThere, type Project } from './project'
@@ -23,10 +24,14 @@ import type { RunOrigin } from './runs'
 import type { SessionBackends } from './session'
 import type { History, Request, SaveState } from './shared/api'
 import type { Principal } from './shared/auth'
+import { holdsOthersShots } from './shared/board'
 import { sameGeneration } from './shared/delivery'
 import { choicesNamed } from './shared/exported'
+import { filmId, filmPlace, readFilm, type Episode } from './shared/film'
+import { followCut } from './shared/followCut'
 import {
   IMAGE,
+  NOTHING_OFFERED,
   readImage,
   recipeSchema,
   type GridAxis,
@@ -42,6 +47,8 @@ import { readiness } from './shared/readiness'
 import { inWords, UNKNOWN } from './shared/reason'
 import { resolveRefs } from './shared/refs'
 import { mapCalls, type StepCallRecord } from './shared/steps'
+import { newTakes, otherLength } from './shared/takes'
+import type { StoredCut } from './shared/timeline'
 import { keepWordsOnUndo } from './shotCommands'
 import { currentBatch } from './tools/documentActions'
 import { keepProtectedCut, undoCutProblem, undoTarget, visitTurn } from './undo'
@@ -118,6 +125,40 @@ interface ProjectEditsOptions {
   error: (error: unknown) => void
 }
 
+/** The cuts that the film records `ids` are, or are comments on, by the ids of their own records. */
+const cutsOf = (ids: readonly string[], { nodes }: ProjectDocument): string[] => {
+  const cuts = ids.flatMap((id) => {
+    const place = filmPlace(id)
+    if (place?.type === 'cut') return [id]
+    const cut = place?.type === 'review' && nodes[id]?.params['cutId']
+    return typeof cut === 'string' ? [filmId('cut', place!.episode!, cut)] : []
+  })
+  return [...new Set(cuts)]
+}
+
+/**
+ * The cuts, by their records' ids, under which a step that wrote the nodes `ids` changes something: every one where it is
+ * of the rest of the film, which whatever works on a cut has read too, else those whose shots last another time in the document
+ * `after` it. Another picture alone takes nothing from work on a cut (`shared/takes.ts`).
+ */
+function cutsOver(ids: readonly string[], now: ProjectDocument, after: () => ProjectDocument): string[] {
+  const { nodes } = now
+  const { episodes } = readFilm(nodes).film
+  const those = (is: (episode: Episode, cut: StoredCut) => boolean) =>
+    episodes.flatMap((episode) => episode.cuts.flatMap((cut) => (is(episode, cut) ? [filmId('cut', episode.id, cut.id)] : [])))
+  const films = ids.filter((id) => filmPlace(id))
+  // Else only a card of a shot has any part in a cut, and one that is not here may have been such a card.
+  if (!films.length && !ids.some((id) => !nodes[id] || nodes[id].params['shotId'] !== undefined)) return []
+  const then = after()
+  if (films.some((id) => shownAnew(id, then, now) === undefined)) return those(() => true)
+  const plays = (doc: ProjectDocument, episode: Episode, cut: StoredCut) => followCut(doc, episode, cut, NOTHING_OFFERED)
+  return those((episode, cut) => {
+    const { clips } = plays(now, episode, cut)
+    const takes = newTakes(plays(now, episode, cut), plays(then, episode, cut))
+    return !takes || clips.some(({ id, source }) => takes.has(id) && otherLength(source, takes.get(id)!.source))
+  })
+}
+
 export class ProjectEdits {
   readonly bus: CommandBus
   readonly documentId = randomUUID()
@@ -161,9 +202,12 @@ export class ProjectEdits {
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
-      holds: (node, made, maker) =>
-        keepProtectedCut(node, made) || (/^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id))),
+      holds: (node, made, maker, beside) =>
+        keepProtectedCut(node, made) ||
+        holdsOthersShots(this.bus.document, node, beside) ||
+        (/^(?:agent|external):/.test(maker) && (hasMadeSince(node, made) || awaits(node.id))),
     })
+    watchFilm(this.bus)
     keepWordsOnUndo(this.bus)
 
     const saveState = (state: SaveState) => {
@@ -240,11 +284,20 @@ export class ProjectEdits {
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
   history(actor: Actor = 'user', account?: string): History {
     const target = undoTarget(actor, this.stepAccount(account).account)
+    const cuts = (way: 'undo' | 'redo') => {
+      const ids = this.bus.nodesOf(way, target)
+      return [cutsOf(ids, this.bus.document), cutsOver(ids, this.bus.document, () => this.bus.documentAfter(way, target))] as const
+    }
+    const [[undoCuts, undoOver], [redoCuts, redoOver]] = [cuts('undo'), cuts('redo')]
     return {
       undo: this.bus.undoLabelOf(target),
       undoRev: this.bus.undoRevOf(target),
+      ...(undoCuts.length && { undoCuts }),
+      ...(undoOver.length && { undoOver }),
       redo: this.bus.redoLabelOf(target),
       redoRev: this.bus.redoRevOf(target),
+      ...(redoCuts.length && { redoCuts }),
+      ...(redoOver.length && { redoOver }),
     }
   }
 

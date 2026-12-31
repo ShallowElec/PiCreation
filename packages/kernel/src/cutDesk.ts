@@ -1,9 +1,20 @@
 import { equal } from '@picreation/core'
 import { chooseCut, cutChanges, restoreCut } from './shared/cutChanges'
 import { privateText } from './shared/creationMedia'
-import type { CutDesk, CutDeskHint, CutGroup, CutMark, CutPreview, CutVisit, DeskAction, DeskResult } from './shared/cutDesk'
+import {
+  replacedBy,
+  type CutDesk,
+  type CutDeskHint,
+  type CutGroup,
+  type CutMark,
+  type CutPreview,
+  type CutVisit,
+  type DeskAction,
+  type DeskResult,
+} from './shared/cutDesk'
 import { because } from './shared/reason'
 import { KernelError } from './shared/rpc'
+import { goOn, newTakes } from './shared/takes'
 import type { Cut } from './shared/timeline'
 
 interface Draft extends CutPreview {
@@ -17,6 +28,11 @@ interface Draft extends CutPreview {
   coupled?: string
   /** An atomic operation whose exact diff the page already confirmed. */
   approved?: boolean
+  made?: string[]
+  /** Whether it holds something that a run was charged for. */
+  paid?: boolean
+  /** Says that it takes the place of the pictures that clips `ids` of `now` play. */
+  replaces?(now: Cut, ids: ReadonlySet<string>): string
   commit(cut: Cut): number
   current(): Cut
 }
@@ -42,11 +58,26 @@ interface Pending {
 }
 
 const VISITS = 32
-const stale = () => new KernelError('conflict', '这一步或项目已变更，请刷新后再试；过期的提议可以跳过')
+const stale = (paid?: boolean) => new KernelError('conflict', `这一步或项目已变更，${goOn(paid, '请刷新后再试；过期的提议可以跳过')}`)
 
-function check(draft: CutDraft, rev: number) {
-  if (draft.rev !== rev || draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !equal(draft.current(), draft.before))
-    throw stale()
+/** What else the change was worked out from is for `commit` to check, which lays it on pictures that came to the cut since. */
+function check(draft: CutDraft) {
+  if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !newTakes(draft.before, draft.current())) throw stale(draft.paid)
+}
+
+const pictureIn = (cut: Cut, id: string) => cut.clips.find((clip) => clip.id === id)?.source?.asset ?? ''
+
+/** Whoever accepts a file in the place of a picture knows which picture that is: one can come while they look, or are elsewhere. */
+function told({ before, current, made = [], replaces }: CutDraft, groups: CutGroup[], pictures: DeskAction['pictures'] = {}) {
+  const now = current()
+  const unknown = new Set<string>()
+  for (const item of replacedBy(groups)) {
+    if (made.includes(item)) continue
+    const picture = pictureIn(now, item)
+    if (picture !== pictureIn(before, item) && picture !== pictures[item]) unknown.add(item)
+  }
+  const note = replaces?.(now, unknown)
+  if (note) throw new KernelError('conflict', `${note}。请确认后再接受`)
 }
 
 /** The user keeps these items for this turn, even after their previews age out. A retried insertion gets a fresh id. */
@@ -105,10 +136,10 @@ export class CutEdits {
     return { visit: entry.visit, preview: entry.preview }
   }
 
-  edit(draft: CutDraft, rev: number, review: boolean): number | Pending['answer']['promise'] {
+  edit(draft: CutDraft, review: boolean): number | Pending['answer']['promise'] {
     if (this.#pending || !this.#kept) throw stale()
     if ('batch' in draft && !review) return draft.commit(draft.after)
-    check(draft, rev)
+    check(draft)
     const { before, after, episodeId, cutId, atomic } = draft
     const title = privateText.test(draft.title) ? '调整剪辑' : draft.title
     const reason = draft.reason && !privateText.test(draft.reason) ? draft.reason : title
@@ -120,7 +151,7 @@ export class CutEdits {
       if (!parts.length) throw new KernelError('refused', '无法预览这批修改，请用 read_cut 重新读取，再用 edit_timeline 提交可审阅的改动')
     }
     if (!parts.length) {
-      if (!atomic && equal(before, after)) return rev
+      if (!atomic && equal(before, after)) return draft.rev
       throw new KernelError('refused', '这次改动无法分组，请重新读取剪辑')
     }
     const coupled = !atomic && draft.coupled
@@ -131,6 +162,7 @@ export class CutEdits {
           if (this.#kept.has(target))
             throw new KernelError('refused', '用户已保留这一处的原版。请重新读取剪辑，不要再次改动它，继续处理其他部分。')
     }
+    const changed = new Set([...(draft.made ?? []), ...groups.flatMap(({ marks }) => marks.map(({ item }) => item))])
     const visit: CutVisit = {
       id: String(this.#version + 1),
       episodeId,
@@ -138,11 +170,16 @@ export class CutEdits {
       name: before.name,
       title,
       reason,
-      rev: review ? rev : draft.commit(after),
+      rev: review ? draft.rev : draft.commit(after),
       state: review ? 'pending' : 'applied',
       groups,
       applied: review ? [] : groups.map((g) => g.id),
       ...(atomic && { atomic }),
+      ...(review && draft.made?.length && { made: draft.made }),
+      ...(review && draft.paid && { paid: true }),
+      ...(review && {
+        pictures: Object.fromEntries(before.clips.filter(({ id }) => changed.has(id)).map(({ id, source }) => [id, source?.asset ?? ''])),
+      }),
     }
     const entry: Entry = {
       visit,
@@ -167,7 +204,8 @@ export class CutEdits {
 
   decide(action: DeskAction): DeskResult {
     const entry = this.#entry(action.visit, action.version)
-    const { visit, preview, correction } = entry
+    const { preview, correction } = entry
+    const { made: _made, paid: _paid, pictures: _pictures, ...visit } = entry.visit
     const selected = new Set(action.groups)
     const accepting = action.action === 'accept'
     const applied = accepting ? action.groups : visit.applied.filter((id) => !selected.has(id))
@@ -179,7 +217,12 @@ export class CutEdits {
       if (applied.length) {
         const all = applied.length === visit.groups.length
         if (visit.atomic && !all) throw new KernelError('refused', '这一步需要整组采用或跳过')
-        check(pending.draft, rev)
+        check(pending.draft)
+        told(
+          pending.draft,
+          visit.groups.filter((group) => selected.has(group.id)),
+          action.pictures,
+        )
         const cut = all ? preview.after : merge(() => chooseCut(preview.before, preview.after, applied))
         rev = pending.draft.commit(cut)
       }
@@ -209,7 +252,8 @@ export class CutEdits {
     const { entry, answer } = this.#pending
     this.#pending = undefined
     delete entry.correction
-    entry.visit = { ...entry.visit, state: 'skipped' }
+    const { made: _made, paid: _paid, pictures: _pictures, ...visit } = entry.visit
+    entry.visit = { ...visit, state: 'skipped' }
     this.#version++
     answer.reject(new KernelError('refused', '本轮已停止，未采用这一步'))
   }

@@ -267,7 +267,7 @@ function Draft({ view, journal, disabled, back, plan }: DraftProps) {
               })
             }
           >
-            查看批制计划
+            查看制作计划
           </button>
         </div>
       </section>
@@ -275,7 +275,7 @@ function Draft({ view, journal, disabled, back, plan }: DraftProps) {
   )
 }
 
-const tasks = { load: '正在读取批次', plan: '正在核对范围和费用', run: '正在启动批制', pause: '正在暂停', cancel: '正在取消' }
+const tasks = { load: '正在读取批次', plan: '正在核对范围和费用', run: '正在启动', pause: '正在暂停', cancel: '正在取消' }
 type Task = keyof typeof tasks
 const states = { planned: '待确认', running: '制作中', paused: '已暂停', cancelled: '已取消', done: '已完成' }
 const kinds = { board: '拆分镜', generate: '补画面', assemble: '组接', audit: '审片', repair: '修复', export: '导出' }
@@ -370,7 +370,7 @@ function Review({ documentId, batch, blocked, task, edit, act }: ReviewProps) {
     <>
       <section className="studio-section">
         <h4 ref={heading} role="status">
-          批制 · {task && (!running || stopping) ? tasks[task] : states[state]} · {spec.episodeIds.length} 集
+          逐集制作 · {task && (!running || stopping) ? tasks[task] : states[state]} · {spec.episodeIds.length} 集
         </h4>
         {state !== 'planned' && !!steps.length && (
           <Meter
@@ -420,7 +420,7 @@ function Review({ documentId, batch, blocked, task, edit, act }: ReviewProps) {
         <div className="studio-actions">
           {inFlight && (
             <button type="button" disabled={stopping} onClick={() => act('pause')}>
-              暂停批制
+              暂停制作
             </button>
           )}
           {!inFlight && !paused && !cancel && (
@@ -467,14 +467,14 @@ function Review({ documentId, batch, blocked, task, edit, act }: ReviewProps) {
               <label className="studio-check">
                 <input
                   type="checkbox"
-                  aria-label="同意批制计划"
+                  aria-label="同意制作计划"
                   checked={approved}
                   onChange={(e) => setApproved(e.currentTarget.checked)}
                 />
                 同意以上范围、修复轮数{disclose && '、发送内容与整批费用上限'}
               </label>
               <button type="button" className="studio-primary" disabled={!approved} onClick={() => act('run')}>
-                {paused ? '确认继续批制' : '确认开始批制'}
+                {paused ? '确认继续制作' : '确认开始制作'}
               </button>
             </>
           )}
@@ -506,9 +506,18 @@ function Queue(view: StudioTab) {
   const batch = journal?.batch
   const latest = useRef(view)
   const serial = useRef(0)
+  /** A plan or a stop is unanswered. A run is not: `watch` follows it. */
+  const asked = useRef(false)
   useLayoutEffect(() => {
     latest.current = view
   })
+  useLayoutEffect(() => {
+    // Out of sight an answer is let go: back in sight, the journal tells what came of it.
+    if (!asked.current) return
+    asked.current = false
+    setEditing(false)
+    setTask('load')
+  }, [])
   useLayoutEffect(
     () => () => {
       serial.current++
@@ -576,6 +585,7 @@ function Queue(view: StudioTab) {
     const ticket = ++serial.current
     setProblem(undefined)
     setTask(action)
+    asked.current = action !== 'run'
     try {
       let next: BatchPlan
       if (stop) next = await api.studioBatchStop(documentId, value.id, action === 'cancel')
@@ -595,12 +605,14 @@ function Queue(view: StudioTab) {
       }
       if (serial.current !== ticket) return
       serial.current++
+      asked.current = false
       setJournal({ ...journal, batch: next })
       setEditing(false)
       setTask(next.state === 'paused' ? 'load' : undefined)
     } catch (error) {
       if (serial.current !== ticket) return
       serial.current++
+      asked.current = false
       setProblem(wordsOf(error, '操作未获确认，请核对批次状态。'))
       // An unanswered run may have started. Read its checkpoint; never resubmit it.
       setTask(action === 'plan' ? undefined : 'load')

@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { readImage } from './shared/image'
+import { cardTitle, readImage } from './shared/image'
 import { cardsTakenOut } from './shotCommands'
 
 /**
@@ -17,6 +17,6 @@ export function othersPictures(
   if (!Array.isArray(ids)) return []
   return ids.flatMap((id) => {
     const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null
-    return p?.startedBy && p.startedBy.account !== account ? [{ name: p.name, by: p.startedBy.name }] : []
+    return p?.startedBy && p.startedBy.account !== account ? [{ name: cardTitle(doc, p), by: p.startedBy.name }] : []
   })
 }

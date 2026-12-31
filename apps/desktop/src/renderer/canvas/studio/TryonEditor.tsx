@@ -1,5 +1,5 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage } from '@picreation/kernel/shared/image'
 import { currentRevision } from '@picreation/kernel/shared/settingPictures'
 import { studioMedia, type Studio, type StudioMedia } from '@picreation/kernel/shared/studio'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
@@ -33,6 +33,7 @@ const photoOptions = Object.entries(photos).map(([value, label]) => ({ value, la
 
 function Wardrobe({ store, close, pick }: Pick<Props, 'store'> & { close(): void; pick(item: StudioMedia, cut?: Cut): void }) {
   const { film, doc } = useFilm(store)
+  const { nodes } = doc
   const clothes = useMemo(() => {
     const items: Garment[] = []
     for (const entity of film.entities) {
@@ -47,7 +48,7 @@ function Wardrobe({ store, close, pick }: Pick<Props, 'store'> & { close(): void
     for (const { source: image, collection, tags } of film.materials) {
       if (image.kind === 'image') items.push({ group: '素材库', name: image.name, image, search: `${collection} ${tags.join(' ')}` })
     }
-    for (const node of Object.values(doc.nodes)) {
+    for (const node of Object.values(nodes)) {
       const card = readImage(node)
       if (!card) continue
       const seen = new Set<string>()
@@ -60,16 +61,16 @@ function Wardrobe({ store, close, pick }: Pick<Props, 'store'> & { close(): void
         seen.add(key)
         items.push({
           group: `${categories[category]} · ${photos[photo]}`,
-          name: `${card.name} · ${label}`,
+          name: `${cardTitle({ nodes }, card)} · ${label}`,
           image,
           cut: { category, photo },
         })
       }
-      add(card.recipe?.creation?.studio, '配方')
+      add(card.recipe?.creation?.studio, '参数')
       card.results.forEach(({ made }, i) => add(made?.recipe.creation?.studio, `结果 ${i + 1}`))
     }
     return items
-  }, [film, doc.nodes])
+  }, [film, nodes])
   const [query, search] = useState('')
   const filter = query.trim().toLowerCase()
   const shown = clothes.filter((item) => !filter || `${item.group} ${item.name} ${item.search ?? ''}`.toLowerCase().includes(filter))
@@ -121,7 +122,7 @@ function Wardrobe({ store, close, pick }: Pick<Props, 'store'> & { close(): void
         />
         {busy && <p role="status">正在读取服装照…</p>}
         {error && <p role="alert">{error}</p>}
-        {!shown.length && <p className="quiet">{filter ? '未找到匹配的服装' : '项目中还没有角色图、图片素材或试衣配方。'}</p>}
+        {!shown.length && <p className="quiet">{filter ? '未找到匹配的服装' : '项目中还没有角色图、图片素材或试衣参数。'}</p>}
         <div className="studio-sources">
           {shown.map((item, i) => (
             <button

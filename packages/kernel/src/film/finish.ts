@@ -54,7 +54,7 @@ async function inspect(input: FinishInput, op: Extract<FinishOp, { type: 'audit'
 /** A repair is computed on a private snapshot. Nothing is committed if a later operation fails. */
 async function repair(input: FinishInput, ids: string[]): Promise<FinishResult> {
   const plan = repairPlan(input.episode, input.cut, ids)
-  if (plan.length !== ids.length) throw new KernelError('conflict', '审片意见已变化，请重新查看修复计划')
+  if (plan.length !== ids.length) throw new KernelError('conflict', '审片问题已变化，请重新查看修复计划')
   let { cut } = input
   const notices: string[] = []
   const repaired: string[] = []
@@ -125,9 +125,9 @@ export async function finishCut(input: FinishInput, operation: FinishOp): Promis
   const proposal = await result()
   input.signal.throwIfAborted()
   const { cut } = proposal
-  if (!cutSchema.safeParse(cut).success) throw new KernelError('invalid', '精修结果包含无效的剪辑参数')
+  if (!cutSchema.safeParse(cut).success) throw new KernelError('invalid', '调整结果包含无效的剪辑参数')
   const protectedName = protectedChange(input.cut, cut)
-  if (protectedName) throw new KernelError('refused', `精修会改动已保护的镜头「${protectedName}」`)
+  if (protectedName) throw new KernelError('refused', `这次调整会改动已保护的镜头「${protectedName}」`)
   const locked = changedLock(input.cut, cut)
   if (locked) throw new KernelError('refused', lockText(locked))
   return { findings: [], repaired: [], ...proposal }

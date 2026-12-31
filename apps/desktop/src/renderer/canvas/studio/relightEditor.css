@@ -1,6 +1,6 @@
 .studio-relight .ui-digits {
   margin-left: auto;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 
 .relight-ray {
@@ -23,7 +23,7 @@
   position: absolute;
   translate: -50% -50%;
   border: 2px solid white;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   width: 19px;
   height: 19px;
   background: currentColor;
@@ -40,7 +40,7 @@
     position: absolute;
     inset: -4px;
     border: 1px solid currentColor;
-    border-radius: 50%;
+    border-radius: var(--sr-round);
     box-shadow: 0 0 5px currentColor;
     pointer-events: none;
   }
@@ -48,7 +48,7 @@
 
 .relight-swatch {
   display: inline-block;
-  border-radius: 50%;
+  border-radius: var(--sr-round);
   width: 12px;
   height: 12px;
   box-shadow: inset 0 0 0 1px #0002;

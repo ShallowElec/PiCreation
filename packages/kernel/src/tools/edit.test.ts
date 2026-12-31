@@ -2176,9 +2176,9 @@ describe('edit tools', () => {
     const { call, seen } = await storyboarded(...project)
     const made = await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1' }] })
     const read = await call('inspect_item', { item: 'p3' })
-    expect(seen).toContain(`p1 「镜头 3」 · ${shot} · m1`)
-    expect(made.text).toContain(`p3 "镜头 3" for ${shot} (m1`)
-    expect(read.text).toContain(`p3 「镜头 3」 · ${shot} · at`)
+    expect(seen).toContain(`p1 「灯塔」 · ${shot} · m1`)
+    expect(made.text).toContain(`p3 "夜里的灯塔" for ${shot} (m1`)
+    expect(read.text).toContain(`p3 「夜里的灯塔」 · ${shot} · at`)
   })
 
   it('shows the shot words inside a template and lists its text alongside the reference picture', async () => {
@@ -2238,7 +2238,7 @@ describe('edit tools', () => {
     await call('inspect_item', { item: 'p1' })
     for (const item of ['p3', 'p4']) {
       const { text } = await call('create_pictures', { pictures: [{ ...clip, inputs: [{ from: 'p1', role: 'first' }] }] })
-      expect(text).toContain(`Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1344×768, 3 s, `)
+      expect(text).toContain(`Added ${item} "船靠岸" for shot 3, whose words it follows, which shows it from now on (clip, 1344×768, 3 s, `)
       const [episode] = readFilm(doc().nodes).film.episodes
       expect(episode!.shots).toEqual([{ id: 's3', references: [], card: pictureIds().at(-1) }])
       expect(episode!.story.shots[1]).toMatchObject({ duration: '' })
@@ -2288,8 +2288,14 @@ describe('edit tools', () => {
     expect(pictureIds()).toHaveLength(2)
   })
 
+  it('finds the picture of a shot by the number the shot has now, whatever the card is called', async () => {
+    const { call } = await storyboarded('s1')
+    expect((await call('find_items', { text: '镜头 1' })).text).toContain('p1 「灯塔」 · shot 1')
+    expect((await call('find_items', { text: '镜头 3' })).text).not.toContain('p1')
+  })
+
   it('names no shot for a picture whose shot was deleted', async () => {
-    expect((await storyboarded('gone')).seen).toContain('p1 「镜头 3」 · m1')
+    expect((await storyboarded('gone')).seen).toContain('p1 「灯塔」 · m1')
   })
 
   it('rewires a line to a new role and takes a line away', async () => {

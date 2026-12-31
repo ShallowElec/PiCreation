@@ -1,10 +1,3 @@
-.agent-dock,
-.agent-task-menu,
-.frame-header .ask-agent {
-  --pia-sun: #fff0be;
-  --agent-selected: #36383b;
-}
-
 .frame-header .ask-agent {
   padding-inline: 6px;
   gap: 4px;
@@ -17,50 +10,8 @@
 }
 
 .frame-header .ask-agent.lit {
-  color: var(--pia-sun);
-  background: var(--ui-lift);
-}
-
-/* The film pages have controls all the way to the bottom edge. Give the line its own room under the page tabs. */
-.agent-dock.on-film:has(> .agent-line, > .agent-glance) {
-  inset: 48px 0 auto;
-  transform: none;
-  background: var(--ui-pane);
-}
-
-#root:has(.agent-dock.on-film:not([hidden]) :is(.agent-line, .agent-glance)) :is(.film-workspace, .story-workspace, .library-side) {
-  top: calc(48px + var(--agent-height, 44px));
-}
-
-@media (width >= 900px) {
-  body:has(.agent-dock.on-film:not([hidden]) :is(.agent-line, .agent-glance)) .page-sheet {
-    top: calc(48px + var(--agent-height, 44px));
-  }
-
-  body:has(.film-commandbar):has(.agent-dock.on-film:not([hidden]) :is(.agent-line, .agent-glance)) .page-sheet {
-    top: calc(94px + var(--agent-height, 44px));
-  }
-}
-
-.agent-dock.on-film :is(.agent-line, .agent-glance) {
-  width: 100%;
-  max-width: none;
-  max-height: 42vh;
-  overflow-y: auto;
-  padding-inline: clamp(10px, 2vw, 36px);
-  border-radius: 0;
-  box-shadow: inset 0 -1px var(--ui-hair);
-  background: var(--ui-inset);
-}
-
-.on-film .agent-line:focus-within {
-  box-shadow: inset 0 -1px var(--sr-mute);
-}
-
-.on-film .agent-field {
-  flex: 1 1 16em;
-  max-height: min(20vh, 5lh);
-  resize: none;
+  color: var(--sr-star);
+  background: var(--sr-s3);
 }
 
 .agent-review,
@@ -72,10 +23,10 @@
   gap: 4px 7px;
   max-width: 100%;
   padding: 5px 8px;
-  border-radius: 6px;
-  color: var(--ui-dim);
-  box-shadow: inset 0 0 0 1px var(--ui-hair);
-  font-size: 12px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  box-shadow: inset 0 0 0 1px var(--sr-hair);
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -96,28 +47,28 @@
   place-items: center;
   height: 14px;
   width: 14px;
-  border-radius: 4px;
-  box-shadow: inset 0 0 0 1px var(--ui-quiet);
+  border-radius: var(--sr-r4);
+  box-shadow: inset 0 0 0 1px var(--sr-t3);
 }
 
 .agent-review[aria-pressed='true'] > span,
 .agent-changes-link[data-pending='true'] {
-  color: var(--ui-inset);
-  background: var(--pia-sun);
+  color: var(--sr-s1);
+  background: var(--sr-star);
   box-shadow: none;
 }
 
 .agent-review:hover,
 .agent-changes-link[data-pending='false']:hover,
 .agent-cut-scope:hover {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .agent-cut-scope[aria-pressed='true'],
 .agent-review[aria-pressed='true'] {
   background: var(--agent-selected);
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .agent-review svg,
@@ -128,36 +79,20 @@
 }
 
 .agent-cut-scope[aria-pressed='true'] svg {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
-.agent-dock :is(.agent-cut-scope, .agent-review, .agent-changes-link):disabled,
-.agent-review:disabled > span,
-.agent-dock .agent-line button:disabled svg {
-  color: var(--ui-quiet);
-  background: var(--ui-lift);
+.agent-review:disabled > span {
+  color: var(--sr-t3);
+  background: var(--sr-s3);
 }
 
 .agent-correction {
   flex: 1 0 100%;
-  font-size: 12.5px;
-  color: var(--pia-sun);
+  font-size: var(--sr-f12);
+  color: var(--sr-star);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-}
-
-.agent-dock .agent-desk-error {
-  color: var(--sr-err);
-}
-
-.agent-dock .agent-glance .icon-button {
-  pointer-events: auto;
-  margin-inline-start: auto;
-  transform: rotate(180deg);
-}
-
-.on-film .agent-glance .icon-button {
-  transform: none;
 }
 
 .menu.agent-task-menu {
@@ -170,7 +105,7 @@
   gap: 8px;
   line-height: 1.55;
   overflow-wrap: anywhere;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   user-select: text;
 }
 
@@ -187,7 +122,7 @@
 
 .agent-task strong,
 .agent-task summary {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .agent-task summary {
@@ -210,7 +145,7 @@
 }
 
 .agent-task .agent-task-next {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 .agent-task [role='alert'] {
@@ -218,7 +153,7 @@
 }
 
 .agent-task footer {
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   padding-top: 10px;
   justify-content: space-between;
 }
@@ -227,30 +162,10 @@
   margin-left: auto;
 }
 
-.agent-task footer .btn.primary:enabled {
-  color: var(--ui-inset);
-  background: var(--pia-sun);
-}
-
 .agent-task footer .btn:disabled {
-  background: var(--ui-lift);
-  color: var(--ui-quiet);
+  background: var(--sr-s3);
+  color: var(--sr-t3);
   opacity: 1;
-}
-
-.agent-dock:not(.on-film) .agent-line.folded:not(:has(.agent-activity)) {
-  width: fit-content;
-  padding: 4px;
-}
-
-.agent-dock.on-film .folded {
-  justify-content: flex-end;
-}
-
-.agent-dock .agent-line {
-  pointer-events: auto;
-  flex-wrap: wrap;
-  row-gap: 4px;
 }
 
 .agent-activity,
@@ -267,19 +182,11 @@
   padding-block: 2px;
 }
 
-.on-film .agent-activity {
-  flex-basis: 580px;
-}
-
-.on-film .agent-activity:has(.agent-changes-link) {
-  flex-basis: 760px;
-}
-
 .agent-activity-text {
   flex: 1 1 10em;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   line-height: 1.45;
 }
 
@@ -288,8 +195,8 @@
 }
 
 .agent-reason {
-  color: var(--ui-dim);
-  font-size: 12px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
 }
 
 .agent-last {
@@ -300,14 +207,15 @@
 .agent-actions {
   flex-wrap: wrap;
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
 .agent-activity .pill {
   gap: 4px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   font-size: inherit;
+  min-height: 28px;
 }
 
 .agent-visit {
@@ -315,7 +223,7 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   overflow-wrap: anywhere;
 }
 
@@ -340,23 +248,17 @@
   overflow: auto;
   white-space: pre-line;
   overflow-wrap: anywhere;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .agent-visit .receipt-next {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 
 @media (width < 640px) {
-  .agent-dock .agent-line,
   .agent-actions,
   .agent-activity {
     column-gap: 6px;
-  }
-
-  .on-film .agent-field {
-    flex-basis: 100%;
-    max-height: 3lh;
   }
 
   .agent-activity-text {

@@ -1,0 +1,153 @@
+/*
+ * The sidebar (Sidebar.tsx). `--side` is how wide it is where it stands, which narrow windows cut down as the project page
+ * does its first column (home/home.css). Nothing stands along the window's foot for the pages to keep clear of, so what
+ * they leave for it (`--corner-height`) is none.
+ */
+:root {
+  --side: 88px;
+  --corner-height: 0px;
+}
+
+@media (width <= 900px) {
+  :root {
+    --side: 74px;
+  }
+}
+
+@media (width <= 700px) {
+  :root {
+    --side: 63px;
+  }
+}
+
+/* Under the bar, and over all that a page of the project floats over itself. */
+.sidebar {
+  position: fixed;
+  inset: 48px auto 0 0;
+  z-index: 15;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 88px;
+  padding: 12px 8px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  background: var(--sr-s2);
+  box-shadow: inset -1px 0 var(--sr-hair);
+  transform: translateX(-100%);
+  visibility: hidden;
+  /* Out of reach only once it is out of sight. */
+  transition:
+    transform var(--sr-medium) var(--sr-drift),
+    visibility 0s var(--sr-medium);
+}
+
+.sidebar.shown {
+  transform: none;
+  visibility: visible;
+  transition: transform var(--sr-medium) var(--sr-drift);
+}
+
+:root[data-motion='off'] .sidebar {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar.shown {
+    transition: none;
+  }
+}
+
+.sidebar.on-home {
+  inset-block-start: 0;
+  padding-top: 24px;
+}
+
+/* Where it stands it takes the narrower column too; slid over a page it has its width. */
+.sidebar.stands {
+  width: var(--side);
+  padding-inline: clamp(4px, 1vw, 8px);
+}
+
+.sidebar .home-brand {
+  margin-bottom: 14px;
+}
+
+.sidebar .side-entry {
+  position: relative;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  height: auto;
+  padding: 9px 0 8px;
+  border-radius: var(--sr-r10);
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+  line-height: 1.5;
+}
+
+.sidebar .side-entry:hover {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
+.sidebar .side-entry:focus-visible {
+  outline-color: var(--sr-star);
+  outline-offset: -2px;
+}
+
+.sidebar .side-entry[aria-current] {
+  background: var(--sr-s4);
+  color: var(--sr-star);
+  font-weight: 600;
+}
+
+.sidebar .side-entry[aria-current]::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  margin-block: auto;
+  width: 3px;
+  height: 16px;
+  border-radius: var(--sr-round);
+  background: var(--sr-star);
+  pointer-events: none;
+}
+
+.sidebar .side-entry > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Over the icon's corner, not the wide row's. */
+.sidebar .side-entry .mark {
+  top: 3px;
+  right: auto;
+  left: calc(50% + 5px);
+  height: 16px;
+  border-radius: var(--sr-round);
+  font-size: var(--sr-f12);
+  line-height: 16px;
+}
+
+/* ---- what stands at the window's foot keeps right of it ---- */
+
+.corner.beside {
+  left: calc(var(--side) + 14px);
+}
+
+#root:has(.sidebar.stands) .flyout.ask:not(.inline) {
+  left: calc(var(--side) + 24px);
+  width: min(380px, calc(100vw - var(--side) - 48px));
+}
+
+@media (width < 640px) {
+  #root:has(.sidebar.stands) .flyout.ask:not(.inline) {
+    left: calc(var(--side) + 8px);
+    width: auto;
+  }
+}

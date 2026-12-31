@@ -19,8 +19,8 @@
 
   & .choice [aria-checked='true'],
   & :is(.btn, .cast-views button)[aria-pressed='true'] {
-    background: var(--ui-lift);
-    color: var(--pia-sun);
+    background: var(--sr-s3);
+    color: var(--sr-star);
   }
 
   & .direction-board select {
@@ -39,9 +39,9 @@
     width: 100%;
     height: clamp(158px, 40dvh, 440px);
     vertical-align: top;
-    border-radius: 9px;
+    border-radius: var(--sr-r10);
     object-fit: contain;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
   }
 
   & .art-timing {
@@ -52,13 +52,13 @@
   & .art-timing i {
     flex: 1;
     height: 20px;
-    border-radius: 3px;
-    background: var(--ui-lift);
-    box-shadow: inset 0 0 0 1px var(--ui-hair);
+    border-radius: var(--sr-r4);
+    background: var(--sr-s3);
+    box-shadow: inset 0 0 0 1px var(--sr-hair);
   }
 
   & .art-timing i:is(:first-child, :last-child) {
-    background: var(--pia-sun);
+    background: var(--sr-star);
   }
 }
 

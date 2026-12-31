@@ -313,18 +313,27 @@ async function canvasKeys(page: Page): Promise<void> {
 }
 
 /**
- * Goes from the project page into the open project as a returning owner does: by its card, or, not listed while it is
+ * Goes from the project page into the open project as a returning owner does: by its row, or, not listed while it is
  * empty and never named, by 新建项目. The canvas has the keys then, as most tests press its own.
  */
 export async function openCurrentProject(page: Page): Promise<void> {
   const home = page.getByRole('main', { name: '项目', exact: true })
-  await home.locator('.home-grid').waitFor()
+  // Not to be pressed before the projects are read.
+  await home.locator('.home-create:enabled').waitFor()
   const name = await page.evaluate(async () => {
     const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
     return ((await res.json()) as { project: { name: string } }).project.name
   })
   const card = home.getByRole('button', { name: `打开「${name}」`, exact: true })
   await ((await card.count()) > 0 ? card : home.getByRole('button', { name: '新建项目', exact: true })).click()
+  // It opens on the page it was left on.
+  await page
+    .locator('.canvas')
+    .or(page.getByRole('main', { name: /^(剧本|分镜|剪辑)$/ }))
+    .first()
+    .waitFor()
+  if (!(await page.locator('.canvas').count()))
+    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.canvas').waitFor()
   await startOf(page).or(page.locator('[data-node], .frame')).first().waitFor()
   if (await startOf(page).count()) await canvasKeys(page)
@@ -335,7 +344,7 @@ export async function openCurrentProject(page: Page): Promise<void> {
  * too, but only where nothing can make a picture.
  */
 export async function openSample(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await openProjects(page)
   await page.getByRole('main', { name: '项目', exact: true }).getByRole('button', { name: '打开示例', exact: true }).click()
 }
 
@@ -382,14 +391,15 @@ export function personToken(home: string, role: 'editor' | 'viewer'): string {
 
 /**
  * Double-clicks empty canvas at a share of the window, which opens a new picture's card there. A picture still selected
- * has its inspector resting over the right of a small window, so it is let go of first: the click lands on canvas. On
+ * has its toolbar, and 更多参数 if open, over the canvas, so it is let go of first: the click lands on canvas. On
  * an empty canvas a share that falls on what it starts with is taken just clear of that (`clearOfStart`).
  */
 export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
-  if (await window.locator('.inspector').count()) {
+  const selected = window.locator('.node.selected, .frame.selected')
+  if (await selected.count()) {
     await window.keyboard.press('Escape')
-    await expect(window.locator('.inspector')).toHaveCount(0)
+    await expect(selected).toHaveCount(0)
   }
   const size = await window.evaluate(() => [innerWidth, innerHeight])
   const point = await clearOfStart(window, { x: (size[0] ?? 0) * at[0], y: (size[1] ?? 0) * at[1] })
@@ -429,14 +439,27 @@ async function clearOfStart(window: Page, point: { x: number; y: number }): Prom
 
 /**
  * Double-clicks empty canvas at a share of the window and writes a description in the new picture's card, and returns once
- * the card has become a picture, selected with its inspector open: the next call's guard then sees that inspector.
+ * the card has become a picture, selected: the next call's guard then sees it.
  */
 export async function makePicture(window: Page, at: [number, number], prompt: string) {
   await draftAt(window, at)
   await window.keyboard.type(prompt)
   await window.keyboard.press('Enter')
   await expect(window.locator('.draft-card')).toHaveCount(0)
-  await expect(window.locator('.inspector')).toBeVisible()
+  await expect(window.locator('.node.selected')).toBeVisible()
+}
+
+/** Opens 更多参数 of what is selected, unless it is open already, by the one button for it on the card or its toolbar. */
+export async function openParams(window: Page) {
+  const panel = window.getByRole('complementary', { name: '更多参数' })
+  if (!(await panel.count())) {
+    await window
+      .locator('.node.selected, .toolbar2d')
+      .getByRole('button', { name: /^更多参数/ })
+      .click()
+  }
+  await expect(panel).toBeVisible()
+  return panel
 }
 
 /**
@@ -527,16 +550,22 @@ export async function stillCamera(window: Page) {
 }
 
 /**
- * Unfolds the ✦ row, by a click or a finger's tap on the star, and waits until its icons stop where they belong. They
- * come out one after another, each waiting its turn where it starts: Playwright takes an icon that waits as settled and
- * presses where it is, and by the time the press lets go the icon has moved on, so the press reaches the icon beside it
- * or none.
+ * Brings the sidebar in, by a click on ☰ or a finger's tap, and waits until it stands: a press on an entry that still
+ * slides may land beside it. On the project page and in a place it stands already.
  */
-export async function unfoldPlaces(page: Page, press: 'click' | 'tap' = 'click') {
-  await page.getByRole('button', { name: '页面' })[press]()
-  await page
-    .locator('.unfold')
-    .evaluate((row) => Promise.all(row.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => undefined))
+export async function openSidebar(page: Page, press: 'click' | 'tap' = 'click') {
+  const sidebar = page.locator('.sidebar')
+  const menu = page.getByRole('button', { name: '菜单', exact: true })
+  await menu.or(page.locator('.sidebar.stands')).first().waitFor()
+  if (!(await sidebar.evaluate((el) => el.classList.contains('shown')))) await menu[press]()
+  await expect(sidebar).toHaveClass(/\bshown\b/)
+  await sidebar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
+}
+
+/** Goes to the page of all projects, by 首页 in the sidebar. */
+export async function openProjects(page: Page) {
+  await openSidebar(page)
+  await page.locator('.sidebar').getByRole('button', { name: '首页', exact: true }).click()
 }
 
 /**

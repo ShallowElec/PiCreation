@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { readImage, shownResult, type Recipe, type Role } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { duration } from '../../motion'
@@ -301,7 +301,7 @@ export function useBringIn(b: Bring): BringIn {
    */
   const soloPicture = solo ? readImage(doc.nodes[solo]) : null
   const soloAsset = soloPicture && shownResult(soloPicture)?.asset
-  const soloName = soloPicture?.name
+  const soloName = soloPicture ? cardTitle(doc, soloPicture) : undefined
   useEffect(() => {
     if (soloAsset && soloName !== undefined) prepareDragOut(soloAsset, soloName).catch(act.failed)
   }, [soloAsset, soloName])
@@ -317,7 +317,7 @@ export function useBringIn(b: Bring): BringIn {
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     const shown = p && shownResult(p)
-    if (!(card instanceof HTMLElement && p && shown && canDragOut(shown.asset, p.name))) return false
+    if (!(card instanceof HTMLElement && p && shown && canDragOut(shown.asset, cardTitle(doc, p)))) return false
     card.draggable = true
     dragSource.current = card
     return true
@@ -331,7 +331,7 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     const p = id ? readImage(doc.nodes[id]) : null
     const shown = p && shownResult(p)
-    if (p && shown) dragOut(store.state.project.dir, shown.asset, p.name).catch(act.failed)
+    if (p && shown) dragOut(store.state.project.dir, shown.asset, cardTitle(doc, p)).catch(act.failed)
   }
 
   return {

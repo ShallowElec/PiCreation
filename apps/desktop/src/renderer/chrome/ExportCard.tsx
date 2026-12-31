@@ -25,7 +25,7 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, titleAt, type ImageParams } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -205,9 +205,9 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     if (!el) return
     const from = request.from ?? new DOMRect(innerWidth / 2, innerHeight - 40, 0, 0)
     const { width, height } = el.getBoundingClientRect()
-    // The inspector, open or folded to its tab, where it rests: its offsets in the canvas, which fills the window, leave
+    // The inspector, open, where it rests: its offsets in the canvas, which fills the window, leave
     // out its own slide in and the canvas's slide home, as when the settings search opens the card from another place.
-    const panel = document.querySelectorAll<HTMLElement>('.canvas > :is(.inspector, .inspector-tab)')[0]
+    const panel = document.querySelectorAll<HTMLElement>('.canvas > .inspector')[0]
     const placed = placeCard(
       { x: from.x, y: from.y, w: from.width, h: from.height },
       { w: width, h: height },
@@ -922,7 +922,7 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
   const owner = useStore(store, (s) => s.project.owner)
   // One picture's link is about that picture: it is titled by it, as several pictures' by their project.
   const [title, setTitle] = useState(
-    () => (picks.length === 1 && picks[0] && readImage(store.state.doc.nodes[picks[0].node])?.name) || store.state.project.name,
+    () => (picks.length === 1 && picks[0] && titleAt(store.state.doc, picks[0].node)) || store.state.project.name,
   )
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [busy, setBusy] = useState(false)

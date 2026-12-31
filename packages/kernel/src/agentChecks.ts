@@ -13,7 +13,7 @@ import { MACHINE_ID, SERVER_MACHINE } from './shared/calls/machines'
 import { PLACES } from './shared/catalogue'
 import type { ComputeTarget } from './shared/creation'
 import { needsProjectMedia, sameGeneration } from './shared/delivery'
-import { currentResult, nameFromPrompt, readImage, shownResult, type Result } from './shared/image'
+import { cardTitle, currentResult, nameFromPrompt, readImage, shownResult, type Result } from './shared/image'
 import { stillOf, type MediaAsset } from './shared/media'
 import { actions } from './tools/actionIndex'
 import type { ToolResult } from './tools/registry'
@@ -285,7 +285,7 @@ export class PictureReview {
         const p = readImage(session.bus.document.nodes[node])
         if (p?.recipe?.output !== 'image') continue
         // An untitled picture defaults to the start of its prompt. Don't echo it in the work bar.
-        const name = p.name === nameFromPrompt(p.recipe.prompt) ? undefined : display(p.name)
+        const name = p.name === nameFromPrompt(p.recipe.prompt) ? undefined : display(cardTitle(session.bus.document, p))
         order = { seq, count: p.recipe.count, made: 0, name: name ?? `第 ${this.#orders.size + 1} 张` }
         this.#orders.set(node, order)
         started = true

@@ -30,6 +30,15 @@ const write = (tx: Transaction, id: string, change: (steps: Step[]) => Step[]) =
   const node = tx.document.nodes[id]!
   tx.put('nodes', { ...node, params: { ...node.params, steps: change(readImage(node)!.steps) } })
 }
+export const setParams = defineCommand({
+  id: 'node.setParams',
+  title: '修改卡片',
+  effect: 'edit',
+  about: { plumbing: 'a test' },
+  args: anyArgs<{ id: string; params: object }>(),
+  run: (tx, { id, params }) => tx.put('nodes', { ...tx.document.nodes[id]!, params: { ...tx.document.nodes[id]!.params, ...params } }),
+})
+
 /** What sets the edit steps of a picture, for its owner alone. */
 export const stepCommands = [
   defineCommand({
@@ -75,8 +84,8 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
   start(document)
   /** Does what someone else asks for. */
   const others = (command: string, args: unknown, actor: Actor = 'user:other') => act(() => void bus.execute({ command, args, actor }))
-  /** Has whoever else is there undo what they did last. */
-  const undoTheirs = () => act(() => void bus.undoByActor('user:other', { actor: 'user:other' }))
+  /** Has whoever else is there, or `actor`, undo what they did last. */
+  const undoTheirs = (actor: Actor = 'user:other') => act(() => void bus.undoByActor(actor, { actor }))
   const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
   const disconnect = () => act(() => store.set({ online: false }))
   /** Connects the page again, by now to the project in the folder `dir`. */

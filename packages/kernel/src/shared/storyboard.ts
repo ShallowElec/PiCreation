@@ -1,8 +1,9 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Episode } from './film'
-import { OUT, readImage, shownResult, videoOf, type ImageParams, type Recipe } from './image'
+import { cardTitle, nameFromPrompt, OUT, readImage, shownResult, videoOf, type ImageParams, type Recipe } from './image'
 import { kindOf } from './media'
 import { NODE_SIZE } from './layout'
+import { shotAt } from './shotPlaces'
 import type { StoryDraft, StoryShot } from './story'
 
 /** One snapshot includes the shot list, so restoring the script also restores the original anchors. */
@@ -13,6 +14,12 @@ export function storyBackup(story: StoryDraft, id: string, created: number, name
 
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
+
+/** What people call shot `id` of the film `nodes` hold, by the number it has there now; undefined for one in no storyboard. */
+export function shotLabel(nodes: ProjectDocument['nodes'], id: string): string | undefined {
+  const at = shotAt(nodes, id)
+  return at && `镜头 ${shotDisplayNumber(at.shot, at.episode.story.shots.indexOf(at.shot))}`
+}
 
 /** Insert after the given position, or at the end. */
 export function withShotAdded(story: StoryDraft, shot: StoryShot, afterIndex?: number): StoryDraft {
@@ -67,18 +74,19 @@ export function referenceChoices(doc: ProjectDocument): { id: string; name: stri
   return Object.values(doc.nodes).flatMap((node) => {
     const picture = readImage(node)
     const result = picture && shownResult(picture)
-    return result && kindOf(result) === 'image' ? [{ id: node.id, name: picture.name }] : []
+    return result && kindOf(result) === 'image' ? [{ id: node.id, name: cardTitle(doc, picture) }] : []
   })
 }
 
 /** An ordinary, unrun card. Its empty prompt follows the shot; a video inherits the still's own setting choices. */
-export function shotPicture(doc: ProjectDocument, shot: StoryShot, index: number, recipe: Recipe, key: string, first?: string) {
+export function shotPicture(doc: ProjectDocument, shot: StoryShot, recipe: Recipe, key: string, first?: string) {
   const inputs = first
     ? [{ from: first, role: 'first' as const }]
     : [...new Set(shot.imageIds)].map((from) => ({ from, role: 'reference' as const }))
   const inherited = videoOf(doc, recipe.output, inputs)
   const params: ImageParams = {
-    name: `镜头 ${shotDisplayNumber(shot, index)}`,
+    // It has no name of its own, and so goes by what the shot shows, whatever that becomes (`cardTitle`).
+    name: nameFromPrompt(''),
     ...(inherited.shotId === shot.id && inherited),
     shotId: shot.id,
     recipe,

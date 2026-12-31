@@ -32,14 +32,14 @@
       outline-style: dashed;
     }
     &[data-kind='dialogue'] {
-      border-radius: 6px;
+      border-radius: var(--sr-r6);
     }
     &[data-linked='true'] {
       outline-width: 3px;
     }
 
     &:is(:hover, :focus-visible, [aria-pressed='true']) {
-      outline: 2px solid var(--pia-sun);
+      outline: 2px solid var(--sr-star);
       box-shadow: 0 0 0 3px #141518cc;
 
       &::before {
@@ -47,10 +47,10 @@
         position: absolute;
         inset: -2px auto auto -2px;
         padding: 1px 4px;
-        border-radius: 2px;
+        border-radius: var(--sr-r4);
         color: var(--sr-ink);
-        background: var(--pia-sun);
-        font-size: 11px;
+        background: var(--sr-star);
+        font-size: var(--sr-f12);
         line-height: 15px;
         pointer-events: none;
       }
@@ -66,10 +66,10 @@
       display: grid;
       gap: 2px;
       padding: 4px 4px 1px;
-      border-radius: 6px;
-      color: var(--ui-dim);
-      background: var(--ui-inset);
-      font-size: 12px;
+      border-radius: var(--sr-r6);
+      color: var(--sr-t2);
+      background: var(--sr-s1);
+      font-size: var(--sr-f12);
     }
 
     & img {
@@ -78,12 +78,12 @@
       object-fit: contain;
     }
     & button:hover {
-      background: var(--ui-lift);
+      background: var(--sr-s3);
     }
     & button[aria-pressed='true'] {
-      color: var(--pia-sun);
-      background: var(--ui-lift);
-      box-shadow: inset 0 0 0 1px var(--pia-sun);
+      color: var(--sr-star);
+      background: var(--sr-s3);
+      box-shadow: inset 0 0 0 1px var(--sr-star);
     }
   }
 
@@ -97,7 +97,7 @@
   & aside > div + section,
   & aside > section + fieldset {
     padding-top: 10px;
-    border-top: 1px solid var(--ui-hair);
+    border-top: 1px solid var(--sr-hair);
   }
 
   & textarea {
@@ -120,8 +120,8 @@
     }
 
     &[aria-pressed='true'] {
-      color: var(--ui-ink);
-      background: var(--ui-lift);
+      color: var(--sr-t1);
+      background: var(--sr-s3);
     }
     &[aria-pressed='true']::before {
       background: var(--box);
@@ -139,12 +139,12 @@
       text-align: left;
       line-height: 1.5;
       padding: 5px;
-      color: var(--ui-ink);
+      color: var(--sr-t1);
       overflow-wrap: anywhere;
-      border-radius: 5px;
-      font-size: 13px;
+      border-radius: var(--sr-r4);
+      font-size: var(--sr-f13);
       &:hover {
-        background: var(--ui-lift);
+        background: var(--sr-s3);
       }
     }
   }
@@ -158,8 +158,8 @@
       width: 64px;
       height: 70px;
       grid-row: 1 / 3;
-      border-radius: 6px;
-      background: var(--ui-ground);
+      border-radius: var(--sr-r6);
+      background: var(--sr-s1);
       object-fit: contain;
     }
   }

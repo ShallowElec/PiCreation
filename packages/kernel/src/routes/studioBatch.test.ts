@@ -177,7 +177,7 @@ it('isolates owners, allows local-only editing without run, and rejects stale pl
     code: 'forbidden',
   })
   const blocked = await p.plan({ generate: true, cap: { amount: 0, currency: 'CNY' } })
-  expect(blocked.blockers.join(' ')).toContain('配方')
+  expect(blocked.blockers.join(' ')).toContain('参数')
   await expect(p.run(blocked)).rejects.toMatchObject({ code: 'refused' })
   const plan = await p.plan()
   const changed = scripts()

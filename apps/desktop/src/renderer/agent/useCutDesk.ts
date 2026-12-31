@@ -76,11 +76,11 @@ export function openCutVisit(store: Store, turn: string, visit: CutVisit): void 
   const mark = (groups.find((group) => applied.includes(group.id)) ?? groups[0])?.marks[0]
   const frame = (visit.state === 'applied' ? mark?.after : mark?.before)?.start ?? mark?.after?.start ?? mark?.before?.start ?? 0
   const clip = mark && mark.track !== 'cut' ? mark.item : undefined
-  if (!showCutStep(store, { episodeId, cutId, rev, frame, ...(clip && { clip }) })) {
-    // A version deleted during review must still offer the way to skip that proposal.
-    if (visit.state !== 'pending') return
-    goTo(store, { workspace: 'edit' })
+  const review = () => {
+    store.set({ agentVisit: { turn, visit: visit.id } })
+    openPanel(store, 'right', true)
   }
-  store.set({ agentVisit: { turn, visit: visit.id } })
-  openPanel(store, 'right', true)
+  if (showCutStep(store, { episodeId, cutId, rev, frame, ...(clip && { clip }) }, review)) return
+  // A version deleted during review must still offer the way to skip that proposal.
+  if (visit.state === 'pending') goTo(store, { workspace: 'edit' }, { around: (move) => void (move() && review()) })
 }

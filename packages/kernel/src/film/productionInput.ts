@@ -42,7 +42,7 @@ export function productionInput(
   cut: Cut,
   job: FilmWork & Pick<FinishInput, 'dir' | 'runtime' | 'room'>,
   local: boolean,
-  delivery?: Pick<ProductionInput, 'deliver' | 'label'>,
+  delivery?: Pick<ProductionInput, 'deliver' | 'label' | 'media'>,
 ): ProductionInput {
   const doc = session.bus.document
   const { film } = readFilm(doc.nodes)

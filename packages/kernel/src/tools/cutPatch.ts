@@ -9,6 +9,7 @@ import { view } from '../film/visualAnalysis'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import type { ProcessSupervisor } from '../processes'
+import { showsSince } from '../filmWatch'
 import { resolveAsset } from '../routes/film'
 import { builtinAgent } from '../shared/agent'
 import { boxSchema, type Box } from '../shared/finish'
@@ -67,6 +68,8 @@ function selected(parts: KernelParts, ctx: ToolContext, args: Request) {
   const main = clipAt(played.clips, frame)
   const clip = main?.id === id ? main : played.overlays?.find((c) => c.id === id)
   if (!clip || frame < clip.start || frame >= endOf(clip)) throw changed()
+  // The box was drawn on the picture there was.
+  if ('shotId' in clip && clip.shotId !== undefined && !showsSince(active.bus, args.rev, clip.shotId)) throw changed()
   if (clip.protected || cut.locked.includes('picture')) throw new KernelError('forbidden', '不能修补已保护的镜头或已锁定的画面轨')
   const source = clip.source
   if (!source || source.kind === 'audio' || mediaKindOf(source.asset) !== source.kind)

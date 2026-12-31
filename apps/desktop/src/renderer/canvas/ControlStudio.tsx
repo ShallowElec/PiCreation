@@ -1,7 +1,7 @@
 import { equal } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { jointNames, MAX_POINTS, MAX_STROKES, type Drawing } from '@picreation/kernel/shared/drawing'
-import { readImage, readsDepth, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, readsDepth, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { ControlChoice } from '@picreation/plugin-api'
 import { useLayoutEffect, useRef, useState, type PointerEvent, type SyntheticEvent } from 'react'
@@ -124,7 +124,7 @@ function CanvasDrawings({
     const image = readImage(node)
     const result = image && shownResult(image)
     if (!image || !result || !('drawing' in result) || !result.drawing) return []
-    return [{ id: node.id, name: image.name, asset: result.asset, drawing: result.drawing }]
+    return [{ id: node.id, name: cardTitle({ nodes }, image), asset: result.asset, drawing: result.drawing }]
   })
   return (
     <div className="layout-assets" role="group" aria-label="可编辑控制图">

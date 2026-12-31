@@ -1,11 +1,11 @@
 /**
  * The selection toolbar: a pill above what is selected, or below it, in screen space, with what can be done to it. What
- * is set on it is the inspector's (Inspector.tsx), and so is the run button where its card has none. One picture gets
+ * is set on it is its card's and 更多参数's (Inspector.tsx), which `ParamsButton` opens where no card shows its ⚙. One picture gets
  * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); one text
  * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readImage, stepChain } from '@picreation/kernel/shared/image'
 import { staleSteps } from '@picreation/kernel/shared/steps'
@@ -20,6 +20,8 @@ import { IconMenu, MenuAction } from './controls'
 import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
 import { useActionsCheck } from './hooks/useCheck'
+import type { CardTiers } from './lod'
+import { paramsOpen, showParams } from './params'
 import type { View } from './view'
 
 /** Whether the toolbar around is in sight: what one out of sight says it costs, nobody was shown. */
@@ -55,6 +57,9 @@ export function SelectionToolbar({
       const b = box()
       const pill = ref.current?.firstElementChild
       if (!b || !ref.current || !(pill instanceof HTMLElement)) return
+      const within = room()
+      // The bars in it wrap rather than run out of the window.
+      pill.style.maxWidth = `${within.w}px`
       const cam = view.camera
       const corner = toScreen(cam, b)
       const shown = { ...corner, w: b.w * cam.z, h: b.h * cam.z }
@@ -64,7 +69,7 @@ export function SelectionToolbar({
       const reach = (2 * GAP + 3 * size.h) / cam.z
       const near = { x: b.x + b.w / 2 - size.w / 2 / cam.z, y: b.y - reach, w: size.w / cam.z, h: b.h + 2 * reach }
       const covered = others(near).map((o) => ({ ...toScreen(cam, o), w: o.w * cam.z, h: o.h * cam.z }))
-      const at = toolbarSpot(shown, size, room(), covered, GAP)
+      const at = toolbarSpot(shown, size, within, covered, GAP)
       // Hidden, not unmounted, while the selection is out of sight, so it is back as it comes back in.
       ref.current.style.visibility = at ? '' : 'hidden'
       setSeen(at !== null)
@@ -74,7 +79,11 @@ export function SelectionToolbar({
     // The control row can mount after the last camera frame when a compact card becomes full.
     const offView = view.subscribe(place)
     const offCards = view.tiers.subscribe(place)
+    // A run under way changes how wide its bar is, without the canvas drawing the toolbar again.
+    const sized = new ResizeObserver(place)
+    if (ref.current?.firstElementChild) sized.observe(ref.current.firstElementChild)
     return () => {
+      sized.disconnect()
       offView()
       offCards()
     }
@@ -120,6 +129,23 @@ export function MoreMenu({
         </>
       )}
     </IconMenu>
+  )
+}
+
+/**
+ * 更多参数, on the bar of what is selected: of several cards, or of picture `solo`, only while its card shows no ⚙, drawn
+ * too small for one or imported, with nothing to set but what its results are.
+ */
+export function ParamsButton({ store, tiers, solo }: { store: Store; tiers: CardTiers; solo: string | null }) {
+  const tier = useSyncExternalStore(tiers.subscribe, () => (solo === null ? undefined : tiers.of(solo)))
+  const made = useStore(store, (s) => solo !== null && !!readImage(s.doc.nodes[solo])?.recipe)
+  const open = useStore(store, (s) => paramsOpen(s, solo))
+  const key = useKeyOf(store)
+  if (made && tier === 'full') return null
+  return (
+    <icon.IconButton label={`更多参数 ${key('inspector')}`} pressed={open} onClick={() => showParams(store, !open)}>
+      <icon.Settings />
+    </icon.IconButton>
   )
 }
 
@@ -184,7 +210,7 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
  * The one card selected: a picture's actions (cardActions.tsx) on the toolbar, and in ⋯ the rest in their groups, then
  * plugins' `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
  */
-export function CardTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
+export function CardTools({ store, id, verbs, params }: { store: Store; id: string; verbs: PictureVerbs; params?: ReactNode }) {
   // The actions read the card, the page's token, where its model runs and the folder saved to last when listed; these
   // draw them again as any changes.
   const node = useStore(store, (s) => s.doc.nodes[id])
@@ -211,6 +237,7 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
         .map((a) => (
           <ActionButton key={a.id} action={a} compact={narrow && a.id !== 'imageToVideo' && !a.paid} />
         ))}
+      {params}
       <MoreMenu store={store} menu="node.bar">
         {(close, anchor) =>
           lined(

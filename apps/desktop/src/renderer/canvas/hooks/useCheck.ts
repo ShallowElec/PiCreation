@@ -79,13 +79,13 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
  * `recipe` as a check of it is asked again for: what it costs does not depend on its words, so its price stays while they
  * are typed, and as leaving their field or a press writes them. One that was refused is asked again for (`useAnswers`).
  */
-const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
+export const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
 
 /** The pictures `settings` can send along, for the key of a check. */
-const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
+export const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
 
 /** What feeds picture `id`, as its check reads it: each picture with what it shows, whether a text does, and its settings' pictures. */
-const fedBy = (doc: ProjectDocument, id: string, recipe: Recipe): unknown[] => [
+export const fedBy = (doc: ProjectDocument, id: string, recipe: Recipe): unknown[] => [
   inputEdges(doc, id).map((e) => [e.role, e.edge.from.node, shownAsset(doc, e.edge.from.node)]),
   promptSource(doc, id) !== null,
   picturesOf(settingsFor(doc, id, recipe)),
@@ -95,7 +95,7 @@ const fedBy = (doc: ProjectDocument, id: string, recipe: Recipe): unknown[] => [
  * What the check of picture `id` reads besides where a layout input is a photo (`readsDepth`): which photo, as its depth
  * map may be there already, and the engines that can read one now, as one just installed.
  */
-const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: Recipe): unknown[] =>
+export const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: Recipe): unknown[] =>
   readsDepth(recipe)
     ? [
         currentInputs(doc, id).find((i) => i.role === 'control')?.asset ?? null,
@@ -107,7 +107,7 @@ const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: R
     : []
 
 /** The first GPU reading can arrive after the backend catalog. Its continually changing free memory is not a change of device. */
-const useDeviceKey = (store: Store) =>
+export const useDeviceKey = (store: Store) =>
   useStore(store, ({ gpu }) => {
     const device = gpu?.devices.length === 1 && gpu.devices[0]
     return device ? `${device.name}:${device.totalBytes}` : ''
@@ -123,7 +123,7 @@ const CHECK_AGAIN_MAX_MS = 15_000
  * time, while one of them could not be had: a plugin that restarts or a lost connection comes back, and no change of the
  * picture would ask again. Returns what calls it off.
  */
-function untilAnswered<T>(ask: () => Promise<T>[], tell: (answers: PromiseSettledResult<T>[]) => void): () => void {
+export function untilAnswered<T>(ask: () => Promise<T>[], tell: (answers: PromiseSettledResult<T>[]) => void): () => void {
   let live = true
   let timer: ReturnType<typeof setTimeout>
   const askAfter = (ms: number) => {
@@ -160,7 +160,7 @@ function useAnswers(key: string, words: string, ask: () => Promise<JobCheck>[]):
   return answers
 }
 /** The words of `recipe`, for `useAnswers`. */
-const wordsIn = (recipe: Recipe): string => JSON.stringify([recipe.prompt, recipe.negative])
+export const wordsIn = (recipe: Recipe): string => JSON.stringify([recipe.prompt, recipe.negative])
 
 /**
  * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
@@ -443,7 +443,7 @@ export interface StepsEstimate extends StepsCount {
   stop?: { name: string; tip: string }
 }
 
-const NO_STEPS: StepsEstimate = { costs: [], unpriced: false, places: {} }
+export const NO_STEPS: StepsEstimate = { costs: [], unpriced: false, places: {} }
 
 /**
  * What picture `id`'s edit steps that are on would take and cost when its run button makes it again, which runs them
@@ -483,7 +483,7 @@ export function useStepsCost(store: Store, id: string): StepsEstimate | null {
  * What `stepsCost` of picture `id` is worked out from but its words (`butWords`), which changes as it does; null while no
  * step is on. Whether the run makes the picture it has again counts too (`remakesSame`).
  */
-function stepsCostKey(s: Store['state'], id: string): string | null {
+export function stepsCostKey(s: Store['state'], id: string): string | null {
   const p = readImage(s.doc.nodes[id])
   if (!p?.steps.some((step) => step.on)) return null
   return `${remakesSame(s.doc, id)}\n${stepChecksKey({ ...p, recipe: p.recipe && butWords(p.recipe) }, s)}`
@@ -494,7 +494,7 @@ function stepsCostKey(s: Store['state'], id: string): string | null {
  * checks: every step that is on, as the new picture puts each out of date, or, when the run makes the same picture again
  * (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it has run it on.
  */
-async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
+export async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
   const { doc } = store.state
   const p = readImage(doc.nodes[id])
   const same = remakesSame(doc, id)

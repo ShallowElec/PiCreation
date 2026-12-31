@@ -15,7 +15,7 @@ import { localizeCut, storyboardLines, voiceCues } from '../shared/creationVoice
 import { finishEdit } from '../shared/editCut'
 import { readFilm, type Episode } from '../shared/film'
 import { validFoleyName } from '../shared/foley'
-import { currentResult, placeOf, ran, readImage, speechModels, stepChain, type ImageParams, type Result } from '../shared/image'
+import { cardTitle, currentResult, placeOf, ran, readImage, speechModels, stepChain, type ImageParams, type Result } from '../shared/image'
 import { NODE_SIZE } from '../shared/layout'
 import { mediaOf } from '../shared/media'
 import { mediaKindOf } from '../shared/mediaId'
@@ -546,7 +546,7 @@ export function registerCutAudio(registry: ToolRegistry, parts: KernelParts, pro
             }
             if (dialogue) {
               if (result && ran(result) && result.kind === 'audio' && equal(result.made.recipe, card.recipe))
-                takes.push(mediaOf(card.name, result, id))
+                takes.push(mediaOf(cardTitle(document, card), result, id))
               else if (
                 result ||
                 card.steps.length ||
@@ -568,7 +568,8 @@ export function registerCutAudio(registry: ToolRegistry, parts: KernelParts, pro
                 continue
               }
               // The input card already has a video before generation. Only a fresh, separate output has the requested score.
-              if (link.fresh && link.used && link.used.asset !== result?.asset) takes.push(mediaOf(card.name, link.used, id))
+              if (link.fresh && link.used && link.used.asset !== result?.asset)
+                takes.push(mediaOf(cardTitle(document, card), link.used, id))
               else if (link.used || used !== model?.id) {
                 block(item, '音效步骤或模型已变化，请核对现有版本，不重复生成')
                 continue

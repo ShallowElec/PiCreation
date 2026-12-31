@@ -1,7 +1,7 @@
 import { equal } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { motionWords } from '@picreation/kernel/shared/creativePlan'
-import { readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { creationPatch, motionSchema, type Motion } from '@picreation/kernel/shared/regions'
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -117,16 +117,17 @@ function MotionSources({ store, card, onPick: onPick }: { store: Store; card: st
     for (const node of Object.values(nodes)) {
       const image = readImage(node)
       if (!image) continue
+      const title = cardTitle({ nodes }, image)
       const motion = image.recipe?.creation?.motion
-      if (node.id !== card && motion) items.set(node.id, { name: image.name, motion })
+      if (node.id !== card && motion) items.set(node.id, { name: title, motion })
       const add = (key: string, name: string, subject: string, points: Path) => {
         const fitted = points.length <= LIMIT ? points : simplify(points, LIMIT, (a, b) => Math.hypot(a.x - b.x, a.y - b.y) * 1024)
         items.set(node.id + ':' + key, { name, motion: { subject, points: fitted } })
       }
       const spec = image.recipe?.creation?.studio?.spec
-      if (spec?.kind === 'move') spec.tracks.forEach((track, i) => add('path' + i, image.name, track.name, track.points))
+      if (spec?.kind === 'move') spec.tracks.forEach((track, i) => add('path' + i, title, track.name, track.points))
       image.results.forEach(({ tracking }, i) => {
-        if (tracking) add('track' + i, image.name + ' · 追踪 ' + (i + 1), '追踪主体', tracking.points)
+        if (tracking) add('track' + i, title + ' · 追踪 ' + (i + 1), '追踪主体', tracking.points)
       })
     }
     return items

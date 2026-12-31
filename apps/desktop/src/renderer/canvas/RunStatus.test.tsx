@@ -69,7 +69,9 @@ function storeWith(scopes: string[]) {
     downloads: { downloads: [] },
     principal: { scopes },
   }
-  return new Store(session as unknown as Session, { state: 'idle' })
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ inspectorFolded: false })
+  return store
 }
 
 const none = () => undefined
@@ -118,7 +120,6 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       picks={{}}
       setPicks={none}
       sweep={none}
-      deselect={none}
     />
   ),
 }

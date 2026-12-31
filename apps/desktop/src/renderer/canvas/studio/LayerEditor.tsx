@@ -1,6 +1,6 @@
 import { equal } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { IMAGE, nodeRect, readImage, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import { cardTitle, IMAGE, nodeRect, readImage, type ImageParams, type Result } from '@picreation/kernel/shared/image'
 import type { Layer, StudioMedia } from '@picreation/kernel/shared/studio'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { wordsOf } from '../../../shared/failure'
@@ -256,7 +256,7 @@ export function LayerEditor({ store, id, resultIndex, source, layers: saved, onD
       const still = { asset: result.asset, width: result.width, height: result.height }
       if (action === 'split') return onSplit({ ...still, kind: 'image' })
       const image: Result = single ? still : result
-      const name = single ? current.name : `${card.name} · 合成`
+      const name = single ? current.name : `${cardTitle(store.state.doc, card)} · 合成`
       const params: ImageParams = { name, recipe: null, results: [image], current: 0, size: card.size, steps: [], outputs: {} }
       const position = besides(
         nodeRect(store.state.doc.nodes[id]!, card),

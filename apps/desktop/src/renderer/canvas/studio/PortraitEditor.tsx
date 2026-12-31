@@ -1,4 +1,4 @@
-import { readImage } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage } from '@picreation/kernel/shared/image'
 import type { StudioMedia } from '@picreation/kernel/shared/studio'
 import { useMemo, useState } from 'react'
 import { Trash } from '../../icons'
@@ -85,7 +85,7 @@ export function PortraitEditor({ store, spec, media, set }: Props) {
         const { smile, eyes, mouth, gazeX = 0, gazeY = 0, yaw, pitch, roll } = p
         const pose = { smile, eyes, mouth, gazeX, gazeY, yaw, pitch, roll }
         previous.push(pose)
-        poses.push({ name: (image.name || '未命名') + label, pose })
+        poses.push({ name: (cardTitle({ nodes }, image) || '未命名') + label, pose })
       }
       const current = image.recipe?.creation?.studio?.spec
       if (current?.kind === 'portrait') add(current, '')

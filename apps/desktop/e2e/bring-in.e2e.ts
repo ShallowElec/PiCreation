@@ -1,6 +1,6 @@
 import { crc32 } from 'node:zlib'
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
-import { launch, makePicture, media, node, test, unfoldPlaces } from './app'
+import { launch, makePicture, media, node, test, openSidebar, openParams } from './app'
 
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -191,7 +191,7 @@ test('a workflow file dropped onto the canvas becomes a card on its model, with 
   try {
     const window = await app.firstWindow()
     await dropWorkflow(window)
-    const panel = window.getByRole('complementary', { name: '参数面板' })
+    const panel = await openParams(window)
     const section = panel.locator('.inspector-section', { has: window.locator('.inspector-section-name', { hasText: '演示工作流' }) })
     await expect(section.getByRole('radio', { name: '油画' })).toHaveAttribute('aria-checked', 'true')
   } finally {
@@ -204,8 +204,7 @@ test('the card of a dropped workflow offers 在 演示引擎 中打开 in its to
   try {
     const window = await app.firstWindow()
     await dropWorkflow(window)
-    await expect(window.getByRole('complementary', { name: '参数面板' })).toBeVisible()
-    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await expect(window.getByRole('menuitem', { name: '在 演示引擎 中打开' })).toBeVisible()
   } finally {
     await app.close()
@@ -259,7 +258,7 @@ test('copying with text selected in the log copies that text, not the selected p
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await node(window, '雾中灯塔').click()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: /^引擎与平台/ }).click()
     const message = window.getByRole('log').locator('.log-message', { hasText: '雾中灯塔' }).first()
     await message.selectText()

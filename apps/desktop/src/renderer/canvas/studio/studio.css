@@ -1,5 +1,5 @@
 .studio-trigger {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 :is(.review-actions, .inspector-fields, .edit-panel) .studio-trigger {
   min-height: 32px;
@@ -18,12 +18,12 @@
   margin: auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--ui-hair);
-  border-radius: 14px;
-  background: var(--ui-pane);
-  color: var(--ui-ink);
+  border: 1px solid var(--sr-hair);
+  border-radius: var(--sr-r16);
+  background: var(--sr-s2);
+  color: var(--sr-t1);
   box-shadow: 0 16px 64px #0007;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.5;
   &[open] {
     display: grid;
@@ -47,26 +47,26 @@
     opacity: 0.52;
   }
   & :is(button, input, textarea, select, summary):focus-visible {
-    outline: 2px solid var(--pia-edge);
+    outline: 2px solid var(--sr-star);
     outline-offset: 2px;
   }
   & :where(select, textarea, input:not([type='range'], [type='checkbox'], [type='file'], [type='color'], [type='radio'])) {
     min-width: 0;
     box-sizing: border-box;
     max-width: 100%;
-    border: 1px solid var(--ui-hair);
-    border-radius: 7px;
-    background: var(--ui-inset);
-    color: var(--ui-ink);
+    border: 1px solid var(--sr-hair);
+    border-radius: var(--sr-r6);
+    background: var(--sr-s1);
+    color: var(--sr-t1);
     padding: 6px 9px;
-    caret-color: var(--pia-sun);
+    caret-color: var(--sr-star);
   }
   & :where(input[type='checkbox'], input[type='range']) {
-    accent-color: var(--pia-sun);
+    accent-color: var(--sr-star);
   }
   & .link {
-    color: var(--pia-sun);
-    font-size: 13px;
+    color: var(--sr-star);
+    font-size: var(--sr-f13);
   }
   & .link + .link {
     margin-inline-start: 14px;
@@ -90,14 +90,14 @@
 .studio-bar,
 .studio-footer {
   padding: 12px 18px;
-  border-bottom: 1px solid var(--ui-hair);
+  border-bottom: 1px solid var(--sr-hair);
   min-width: 0;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .studio-header {
   & strong {
-    font-size: 16px;
-    color: var(--ui-ink);
+    font-size: var(--sr-f16);
+    color: var(--sr-t1);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -107,7 +107,7 @@
     flex: none;
   }
   & .studio-agent {
-    color: var(--pia-sun);
+    color: var(--sr-star);
     padding-left: 6px;
   }
   & img {
@@ -155,9 +155,9 @@
   & audio {
     display: block;
     width: 100%;
-    border-radius: 9px;
+    border-radius: var(--sr-r10);
     object-fit: contain;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
   }
   & img,
   & video {
@@ -165,8 +165,8 @@
   }
   & figcaption {
     margin-top: 8px;
-    font-size: 12px;
-    color: var(--ui-dim);
+    font-size: var(--sr-f12);
+    color: var(--sr-t2);
     font-variant-numeric: tabular-nums;
   }
 }
@@ -178,11 +178,11 @@
     flex-wrap: wrap;
     gap: 10px;
     margin-bottom: 8px;
-    background: var(--ui-pane);
+    background: var(--sr-s2);
   }
   & h3 {
     margin: 0 auto 0 0;
-    font-size: 14px;
+    font-size: var(--sr-f14);
   }
   & [type='search'] {
     width: min(260px, 100%);
@@ -207,23 +207,23 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
     padding: 12px;
-    border-radius: 9px;
-    background: var(--ui-lift);
-    color: var(--ui-ink);
+    border-radius: var(--sr-r10);
+    background: var(--sr-s3);
+    color: var(--sr-t1);
     text-align: left;
     transition: background var(--sr-quick);
     &:is(:hover, :focus-visible):not(:disabled) {
-      background: var(--pia-paper);
-      box-shadow: inset 0 0 0 1px var(--pia-edge);
+      background: var(--sr-s4);
+      box-shadow: inset 0 0 0 1px var(--sr-star);
     }
   }
   & span {
-    font-size: 13px;
-    color: var(--ui-dim);
+    font-size: var(--sr-f13);
+    color: var(--sr-t2);
   }
   & small {
-    color: var(--ui-quiet);
-    font-size: 12px;
+    color: var(--sr-t3);
+    font-size: var(--sr-f12);
   }
   & :is(strong, span, small) {
     max-width: 100%;
@@ -234,7 +234,7 @@
 }
 .studio-tools-3d + .studio-tools:not(:empty) {
   padding-block-start: 10px;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   margin-block-start: 10px;
 }
 .studio-mesh:has(.scene-view-area .studio-preview) > aside .studio-preview {
@@ -253,8 +253,8 @@
 }
 .studio-install {
   margin-top: 15px;
-  font-size: 13px;
-  color: var(--ui-dim);
+  font-size: var(--sr-f13);
+  color: var(--sr-t2);
   & dl {
     display: grid;
     gap: 10px;
@@ -262,7 +262,7 @@
   }
   & dt {
     font-weight: 500;
-    color: var(--ui-ink);
+    color: var(--sr-t1);
   }
   & dd {
     margin: 2px 0 0;
@@ -291,14 +291,14 @@
   white-space: normal;
 }
 .studio-shortcuts [data-studio-results] {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .studio-outputs > div > p {
   margin: 0 0 6px;
   user-select: text;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .studio-result-actions:empty {
   display: none;
@@ -325,27 +325,27 @@
     align-items: center;
     min-width: 0;
     gap: 10px;
-    border-radius: 8px;
+    border-radius: var(--sr-r6);
     padding: 7px 9px;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
     text-align: left;
-    background: var(--ui-inset);
+    background: var(--sr-s1);
     &:is(:hover, :focus-visible),
     &[aria-pressed='true'] {
-      color: var(--ui-ink);
-      background: var(--ui-lift);
+      color: var(--sr-t1);
+      background: var(--sr-s3);
     }
     &[aria-pressed='true'] {
-      box-shadow: inset 3px 0 var(--pia-sun);
+      box-shadow: inset 3px 0 var(--sr-star);
     }
   }
   & img {
     width: 68px;
     height: 46px;
     flex-shrink: 0;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     object-fit: contain;
-    background: var(--ui-ground);
+    background: var(--sr-s1);
   }
   & small {
     margin-left: auto;
@@ -368,14 +368,14 @@
 }
 .studio-camera {
   margin-block-start: 6px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   & pre {
     overflow: auto;
     user-select: text;
     padding: 10px;
     margin: 0;
-    border-radius: 6px;
-    background: var(--ui-inset);
+    border-radius: var(--sr-r6);
+    background: var(--sr-s1);
   }
 }
 .studio-stems {
@@ -427,7 +427,7 @@
     width: min(360px, 38vw);
   }
   & > span {
-    font-size: 13px;
+    font-size: var(--sr-f13);
     margin-left: auto;
   }
 }
@@ -435,7 +435,7 @@
   display: grid;
   gap: 6px;
   margin-block: 16px 8px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   & textarea {
     width: 100%;
     resize: vertical;
@@ -444,9 +444,9 @@
   }
 }
 .studio-plan {
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   margin-top: 14px;
-  font-size: 13px;
+  font-size: var(--sr-f13);
   & summary {
     cursor: pointer;
   }
@@ -458,17 +458,17 @@
 }
 .studio-footer {
   justify-content: space-between;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
   border-bottom: 0;
   & .studio-feedback {
-    font-size: 13px;
+    font-size: var(--sr-f13);
     min-width: 0;
     overflow-wrap: anywhere;
     max-height: 20dvh;
     overflow: auto;
   }
   & strong {
-    color: var(--ui-ink);
+    color: var(--sr-t1);
     font-weight: 500;
   }
 }
@@ -554,10 +554,10 @@
     max-height: 35dvh;
   }
   .studio-camera {
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
   .studio-dialog .studio-name {
-    font-size: 12px;
+    font-size: var(--sr-f12);
   }
 }
 @media (height < 540px) {

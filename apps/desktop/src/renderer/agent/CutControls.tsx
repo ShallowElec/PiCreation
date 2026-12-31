@@ -51,7 +51,7 @@ export function ChangeLink({ store, desk, visit }: { store: Store; desk: CutDesk
     <button
       className="agent-changes-link"
       type="button"
-      aria-label={pending ? '审阅待确认改动' : '查看剪辑改动'}
+      aria-label={pending ? '查看待确认改动' : '查看剪辑改动'}
       data-pending={pending}
       data-tip={`${visit.name} · ${visit.title}`}
       onClick={() => {

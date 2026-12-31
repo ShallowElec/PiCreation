@@ -13,7 +13,7 @@ import { migrate, type RawProject } from '../formats'
 import { ASSETS, readProjectFile, writeAtomic, type Project } from '../project'
 import { projectKey } from '../projects'
 import type { ProjectSummary } from '../shared/api'
-import { ran, readImage, type GenerationRecord, type Recipe } from '../shared/image'
+import { cardTitle, ran, readImage, type GenerationRecord, type Recipe } from '../shared/image'
 import { kindOf, type MediaAsset } from '../shared/media'
 import type { ProjectCard } from '../shared/materials'
 import { messageOf } from '../shared/reason'
@@ -80,8 +80,9 @@ async function resultsOf({ key, dir }: ListedProject): Promise<Made[]> {
   for (const [n, [node, card]] of Object.entries(nodes).entries()) {
     // Checked card by card, as checking a very large project in one go takes half a second.
     if (n % BATCH === 0) await nextTurn()
-    const { name = '', results = [] } = readImage(card) ?? {}
-    for (const result of results)
+    const p = readImage(card)
+    const name = p ? cardTitle({ nodes }, p) : ''
+    for (const result of p?.results ?? [])
       if (ran(result) && assets.has(result.asset))
         found.push({
           media: result,

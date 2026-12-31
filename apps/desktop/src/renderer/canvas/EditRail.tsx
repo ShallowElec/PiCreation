@@ -1,15 +1,13 @@
 /**
  * What can be done with the picture whose page is open: a rail of tools at its left, each an icon with its name under it,
  * grouped and in the order their plugins say (editPage.ts). What does not fit in the window's height is in 更多 at its
- * end; undo and redo stand at its foot. A tool can always be taken in hand: its panel says what keeps it from running.
+ * end. A tool can always be taken in hand: its panel says what keeps it from running.
  */
 import { createElement, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { isStepIcon } from '@picreation/plugin-api'
 import { pluginIconUrl } from '@picreation/kernel/shared/api'
-import * as act from '../actions'
-import { IconButton, More, Plugin, PluginImage, Redo, STEP_ICON, Undo } from '../icons'
+import { More, Plugin, PluginImage, STEP_ICON } from '../icons'
 import { place, Popover } from '../popover'
-import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { MenuAction } from './controls'
 import { mediaOf, type StepKinds } from './EditLayer'
@@ -26,7 +24,7 @@ const resized = (listener: () => void) => {
 }
 
 export function EditRail({ store, page, kinds }: { store: Store; page: EditPage; kinds: StepKinds }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const folded = useStore(store, (s) => s.pageFolded)
   const height = useSyncExternalStore(resized, () => innerHeight - sheetHeight({ w: innerWidth, h: innerHeight }, !folded))
   const { groups, more } = fitRail(railOf(kinds, mediaOf(page.doc)), height)
   return (
@@ -46,7 +44,6 @@ export function EditRail({ store, page, kinds }: { store: Store; page: EditPage;
         </div>
       ))}
       {more.length > 0 && <MoreTools tools={more} page={page} />}
-      <UndoRedo store={store} />
     </nav>
   )
 }
@@ -97,31 +94,6 @@ function MoreTools({ tools, page }: { tools: StepDef[]; page: EditPage }) {
           ))}
         </Popover>
       )}
-    </div>
-  )
-}
-
-function UndoRedo({ store }: { store: Store }) {
-  const history = useStore(store, (s) => s.history)
-  const keyOf = useKeyOf(store)
-  return (
-    <div className="edit-rail-foot">
-      <IconButton
-        small
-        label={history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销'}
-        disabled={!history.undo}
-        onClick={() => void act.undo(store)}
-      >
-        <Undo />
-      </IconButton>
-      <IconButton
-        small
-        label={history.redo ? `重做「${history.redo}」 ${keyOf('redo')}` : '重做'}
-        disabled={!history.redo}
-        onClick={() => void act.redo(store)}
-      >
-        <Redo />
-      </IconButton>
     </div>
   )
 }

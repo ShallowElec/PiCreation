@@ -11,7 +11,7 @@ import { Fixes } from '../canvas/RunStatus'
 import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { goTo } from '../pages'
-import { CANVAS, jump } from '../places/places'
+import { jump } from '../places/places'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { Changed } from './Changed'
@@ -45,12 +45,9 @@ export function targetOf(
   return (store) => {
     const episode = film?.episode
     const cut = film?.type === 'cut' ? film.item : undefined
-    store.set({
-      place: CANVAS,
-      ...(episode && cut && { opened: { episode, cuts: { ...store.state.opened.cuts, [episode]: cut } } }),
-    })
+    const opened = episode && cut && { opened: { episode, cuts: { ...store.state.opened.cuts, [episode]: cut } } }
     if (film?.type === 'story' || film?.type === 'shot') showAgentNode(store, card)
-    else if (film) goTo(store, { workspace: film.type === 'cut' || film.type === 'export' ? 'edit' : 'script' })
+    else if (film) goTo(store, { workspace: film.type === 'cut' || film.type === 'export' ? 'edit' : 'script', ...opened })
     else goTo(store, { card, cards: [card] })
   }
 }

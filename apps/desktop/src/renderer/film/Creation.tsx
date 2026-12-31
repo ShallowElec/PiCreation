@@ -10,19 +10,20 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { filmLength, playedCut, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
-import { SidePanel } from '../chrome/SidePanel'
 import { closesOnEscape } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { holds, useStore } from '../store'
+import type { Runner, ToolOf } from './toolParts'
 import { timecode } from './assemble'
 import { CreateMedia } from './CreateMedia'
 import { CreateRhythm } from './CreateRhythm'
-import { CreateStory } from './CreateStory'
+import { CreateBroll, CreateTrailer } from './CreateStory'
 import { CreateTranscript } from './CreateTranscript'
 import { CreateVoice } from './CreateVoice'
 import {
   creationBlock,
+  proposalNow,
   creationJob,
   creationTarget,
   modelBlock,
@@ -36,19 +37,31 @@ import {
 import { finishModel } from './finishJob'
 import { Monitor } from './Monitor'
 import { versionDifferences } from './restoreVersion'
+import { PAID_STOP, tellStopped, ToolFoot, ToolForms, UNPAID_STOP, type ToolWork } from './ToolForms'
+import { JobScope } from './JobScope'
 import './creation.css'
 
 interface Props extends CreateView {
+  /** The tool in hand, unless another runner's is. */
+  tool: ToolOf<'create'> | undefined
+  foot: HTMLElement | null
+  onTool(tool: ToolOf<'create'>): void
+  onWork(runner: Runner, work: ToolWork | undefined): void
   analysis?: CreateOf<'trackMask' | 'matchCut'>
   onStarted?(): void
   playing: boolean
   onPause(): void
   onVersion(id: string, compare: boolean): void
-  onClose(): void
 }
 
-const tabs = ['文本', '素材', '节奏', '成片', '配音'] as const
-const forms = { 文本: CreateTranscript, 素材: CreateMedia, 节奏: CreateRhythm, 成片: CreateStory, 配音: CreateVoice }
+const forms = {
+  文本: CreateTranscript,
+  素材: CreateMedia,
+  节奏: CreateRhythm,
+  补画面: CreateBroll,
+  预告片: CreateTrailer,
+  配音: CreateVoice,
+}
 const working = { compose: '正在本地分析', assist: '正在请小派分析', ask: '正在发送配音计划', preview: '正在保存修改' }
 const titles = {
   trackMask: '遮罩跟踪',
@@ -224,11 +237,16 @@ export function Creation(props: Props) {
   return <Panel key={key} {...props} />
 }
 
+/** What to say once a job was stopped; nothing for one that cannot be. */
+const stopOf = (work: keyof typeof working | undefined) => (work === 'assist' ? PAID_STOP : work === 'compose' ? UNPAID_STOP : undefined)
+
 function Panel(view: Props) {
-  const { editor, store, cut, onClose } = view
-  const [tab, setTab] = useState<(typeof tabs)[number]>('文本')
-  const Tab = forms[tab]
-  const [step, show] = useState<Proposal | Consent>()
+  const { editor, store, tool, foot, onTool, onWork } = view
+  /** The tool the job, its answer or its question is of. */
+  const [at, hold] = useState(tool)
+  const here = !!tool && tool === at
+  const [asked, show] = useState<Proposal | Consent>()
+  const step = asked?.type === 'preview' ? proposalNow(asked, view) : asked
   const [work, setWork] = useState<keyof typeof working>()
   const [notice, tell] = useState<Worded & { version?: string; error?: boolean }>()
   const pending = useRef<CreationJob | undefined>(undefined)
@@ -237,11 +255,11 @@ function Panel(view: Props) {
   const heading = useRef<HTMLHeadingElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const backend = useStore(store, (s) => s.backend)
-  const usesMedia = tab !== '文本' && tab !== '节奏'
-  const media = useMemo(
-    () => (usesMedia ? creationMedia(editor.doc, editor.film, backend) : []),
-    [usesMedia, editor.doc, editor.film, backend],
-  )
+  const usesMedia = !!tool && tool !== '文本' && tool !== '节奏'
+  // Once a tool looks through the media it goes on having them, out of sight too.
+  const [looks, look] = useState(usesMedia)
+  if (usesMedia && !looks) look(true)
+  const media = useMemo(() => (looks ? creationMedia(editor.doc, editor.film, backend) : []), [looks, editor.doc, editor.film, backend])
   const own = useStore(store, (s) => holds(s, 'own'))
   const online = useStore(store, (s) => s.online)
   const otherJob = useStore(store, (s) => filmUnderWay(s.filmJob))
@@ -251,24 +269,36 @@ function Panel(view: Props) {
     : !online
       ? '未连接，请恢复连接后重试'
       : !own
-        ? '本地创作需要项目所有者或成员权限'
+        ? '本地处理需要项目所有者或成员权限'
         : otherJob && !work
           ? '请等待当前影片任务完成'
           : ''
-  const stale = useStore(store, () => step && creationBlock(step, view))
-  const invalid = stale || local || (step?.type === 'preview' ? '' : blocked)
+  const stale = useStore(store, () => asked && creationBlock(asked, view))
+  const invalid = stale || (step?.type === 'preview' && step.refused) || local || (step?.type === 'preview' ? '' : blocked)
   const busy = !!work || !!step
   const version = notice?.version && view.episode.cuts.find((item) => item.id === notice.version)
+  const [was, setWas] = useState(here)
+  if (was !== here) {
+    setWas(here)
+    if (!here && !work) tell(undefined)
+  }
   const abort = useCallback(() => {
     const job = pending.current
     pending.current = undefined
     if (job?.stop) void job.stop().catch(failed)
   }, [])
-  useLayoutEffect(() => abort, [abort])
+  useLayoutEffect(
+    () => () => {
+      tellStopped(stopOf(pending.current?.request.type))
+      abort()
+    },
+    [abort],
+  )
   useLayoutEffect(() => {
     latest.current = view
   })
   useLayoutEffect(() => {
+    if (!here) return
     if (!step) {
       trigger.current?.focus()
       trigger.current = null
@@ -276,21 +306,29 @@ function Panel(view: Props) {
     }
     heading.current?.focus({ preventScroll: true })
     heading.current?.scrollIntoView({ block: 'nearest' })
-  }, [step])
+  }, [step, here])
   useLayoutEffect(() => {
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [notice])
 
-  const cancel = () => {
+  const stopped = stopOf(work)
+  const stop = useCallback(() => {
     abort()
     setWork(undefined)
-    tell({ message: work === 'assist' ? '已停止，已发送的内容仍可能计费。' : '已取消' })
-  }
-  const problem = (error: unknown) => tell({ error: true, ...wordsOf(error, '未能完成创作，请重试') })
+    tell({ message: stopped ?? '' })
+  }, [abort, stopped])
+  const left = step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')
+  const making = !!work
+  useLayoutEffect(() => {
+    onWork('create', at && (making || left) ? { tool: at, left: making ? undefined : left, stopped, stop } : undefined)
+    return () => onWork('create', undefined)
+  }, [onWork, at, making, left, stopped, stop])
+  const problem = (error: unknown) => tell({ error: true, ...wordsOf(error, '未能完成，请重试') })
   const run = async (request: CreationJob['request']) => {
     if (pending.current) return
     const job = { request }
     pending.current = job
+    hold(tool)
     const current = () => (pending.current === job ? latest.current : undefined)
     setWork(request.type)
     show(undefined)
@@ -313,6 +351,7 @@ function Panel(view: Props) {
     if (busy || blocked || local) return
     const model = finishModel(store.state)
     if (!model) return
+    hold(tool)
     tell(undefined)
     try {
       const request = prepare()
@@ -344,6 +383,7 @@ function Panel(view: Props) {
     queueMicrotask(() => {
       if (!mounted) return
       onStarted?.()
+      hold(tool)
       if (local) tell({ error: true, message: local })
       else props.propose(analysis)
     })
@@ -363,37 +403,17 @@ function Panel(view: Props) {
             : '应用到当前剪辑'
           : ''
   return (
-    <SidePanel
-      label="创作"
-      name={`创作 · ${cut.name}`}
-      close={onClose}
-      foot={work && <span role="status">{working[work]}…</span>}
-      action={
-        (work === 'compose' || work === 'assist') && (
-          <button type="button" className="link" onClick={cancel}>
-            取消
-          </button>
-        )
-      }
-    >
+    <>
+      <ToolFoot
+        slot={foot}
+        away={!here && at}
+        work={work && <span role="status">{working[work]}…</span>}
+        left={left}
+        stop={stopped && stop}
+        onShow={() => at && onTool(at)}
+      />
       <div className="film-create">
-        <div className="create-tabs" role="group" aria-label="创作工具">
-          {tabs.map((name) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={name === tab}
-              disabled={busy}
-              onClick={() => {
-                setTab(name)
-                tell(undefined)
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        {notice && (
+        {here && notice && (
           <div className="create-note" role={notice.error ? 'alert' : 'status'} ref={message}>
             {notice.message}
             <Said text={notice.detail} />
@@ -409,24 +429,26 @@ function Panel(view: Props) {
             )}
           </div>
         )}
-        {step && (
+        {here && step && (
           <section
             role="dialog"
             className="create-group"
-            aria-label={step.type === 'preview' ? '创作预览' : '发送确认'}
+            aria-label={step.type === 'preview' ? '预览' : '发送确认'}
             onKeyDown={closesOnEscape(back)}
           >
             <h3 tabIndex={-1} ref={heading}>
               {step.type === 'preview' ? titles[step.operation.type] : '确认发送给小派'}
             </h3>
+            {step.type === 'preview' && <JobScope cut={step.target.view.cut} of={step.operation} />}
             {step.type === 'preview' ? <Preview view={view} proposal={step} blocked={!!invalid} /> : <ConsentDetails consent={step} />}
+            {step.type === 'preview' && step.updated && !invalid && <p role="status">{step.updated}</p>}
             {invalid && <p role="alert">{invalid}</p>}
             <div className="create-actions">
               <button type="button" onClick={back}>
                 返回
               </button>
               {action && (
-                <button type="button" className="primary" disabled={!!invalid} onClick={() => void run(step)}>
+                <button type="button" className="primary" disabled={!!invalid} onClick={() => asked && void run(asked)}>
                   {action}
                 </button>
               )}
@@ -435,14 +457,19 @@ function Panel(view: Props) {
         )}
         <fieldset
           className="create-fields"
-          hidden={!!step}
+          hidden={here && !!step}
           disabled={busy}
           onClickCapture={(event) => {
             trigger.current = (event.target as Element).closest('button')
           }}
         >
           {local && <p>{local}</p>}
-          <Tab {...props} />
+          <ToolForms tool={tool}>
+            {(name) => {
+              const Tool = forms[name]
+              return <Tool {...props} />
+            }}
+          </ToolForms>
           {usesMedia && own && !local && blocked && !finishModel(store.state) && (
             <button type="button" onClick={() => jump(store, placeAt('agent'))}>
               去设置小派模型
@@ -450,6 +477,6 @@ function Panel(view: Props) {
           )}
         </fieldset>
       </div>
-    </SidePanel>
+    </>
   )
 }

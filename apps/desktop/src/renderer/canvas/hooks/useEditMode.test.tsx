@@ -201,10 +201,16 @@ function canvas(
     store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [id]: other } } } as never)
     page.show(<Probe />)
   }
+  /** The picture is on the canvas no more. */
+  const drop = () => {
+    items = new Map()
+    page.show(<Probe />)
+  }
   return {
     store,
     view,
     modes,
+    drop,
     held,
     add,
     reshape,
@@ -264,6 +270,14 @@ it.each([
   act(() => void modes().openPicture({ node: 'p', from: 'board' }))
   await act(async () => modes().exitEdit(how))
   expect(store.state.workspace).toBe(workspace)
+})
+
+it('a picture removed by someone else while the person is in a place leaves them there', () => {
+  const { store, modes, drop, editing } = canvas()
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }))
+  act(() => store.set({ place: { place: 'settings' } }))
+  act(() => drop())
+  expect([store.state.place.place, editing()]).toEqual(['settings', null])
 })
 
 it('a picture’s page opened from the storyboard goes back there though something on it cannot be saved, which stays with the writer', async () => {
@@ -478,13 +492,12 @@ it('a selected card made taller, as a 9:16 picked for it makes it, brings the ca
 it('a selected card the inspector is unfolded over is brought out from under it, as a card newly selected is', () => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 1200, right: 1520, top: 300, bottom: 580 }) }] }
-  // The inspector as it rests at the window's right, 320 wide and 60 from its top; folded, only its tab.
+  // The inspector as it rests at the window's right, 320 wide and 60 from its top; closed, none.
   const inspector = { offsetLeft: 1264, offsetTop: 60, offsetWidth: 320, offsetHeight: 800 }
-  const tab = { offsetLeft: 1544, offsetTop: 60, offsetWidth: 40, offsetHeight: 40 }
   let folded = true
   const root = {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : folded ? tab : inspector),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : folded ? null : inspector),
   } as unknown as HTMLDivElement
   const { view, store } = canvas(new Map(), { root })
   act(() => store.set({ inspectorFolded: true }))
@@ -664,7 +677,7 @@ it.each([
   const dock = Object.assign(document.createElement('div'), {
     getBoundingClientRect: () => ({ left: 0, top, width: view.viewport.w, height: view.viewport.h - top }),
   })
-  vi.spyOn(document, 'querySelector').mockImplementation((selector) => (selector === '.agent-dock' ? dock : null))
+  vi.spyOn(document, 'querySelector').mockImplementation((selector) => (selector === '.ask-panel' ? dock : null))
   add('late')
   frames(paints)
   await act(async () => undefined)
@@ -773,7 +786,7 @@ it.each([
     [step],
   )
   reshape(item.rect.h)
-  act(() => store.set({ inspectorFolded: folded }))
+  act(() => store.set({ pageFolded: folded }))
   act(() => void modes().enterEdit('p', 's'))
   act(() => page()?.do.fix())
   frames(20)

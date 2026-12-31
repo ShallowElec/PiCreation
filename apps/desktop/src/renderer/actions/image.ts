@@ -38,6 +38,7 @@ import {
   storedTextMode,
   sumCosts,
   takes,
+  titleAt,
   videoOf,
   type CastMember,
   type ImageParams,
@@ -53,7 +54,7 @@ import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { cardSettings, goesByFilm, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
-import { takesOver } from '@picreation/kernel/shared/shots'
+import { hasPicture, takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { applyRefs } from '@picreation/kernel/shared/refs'
@@ -695,7 +696,7 @@ async function ready(
     if (leftFiles(masks).length) await saveAll(false, masks)
     const lost = lostMasks(masks)
     const held = lackingMask(store.state.doc, masks)
-    const names = ids.flatMap((id) => (held.has(id) ? [`「${readImage(store.state.doc.nodes[id])?.name}」`] : []))
+    const names = ids.flatMap((id) => (held.has(id) ? [`「${titleAt(store.state.doc, id)}」`] : []))
     if (lost) tell({ ...lost, message: `${names.join('、')}未${then}，${lost.message}` })
     const goes = ids.filter((id) => !held.has(id))
     if (ids.length && !goes.length) return null
@@ -763,13 +764,16 @@ async function started(ids: string[], { said = {}, lost, ...how }: Starting = {}
   }
 }
 
-/** Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. */
-export async function run(store: Store, ids: string[], said = saidNow(store, ids)): Promise<void> {
+/**
+ * Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. With `missing`,
+ * so are those whose shot has a picture by the time the kernel comes to them.
+ */
+export async function run(store: Store, ids: string[], said = saidNow(store, ids), how: Pick<Starting, 'missing'> = {}): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
   // Those that wait to start do so by themselves.
   const more = runnable.filter((id) => !store.state.starting.has(id))
   const goes = runnable.length ? await ready(store, more.length ? more : runnable) : null
-  if (goes) await started(goes, { said })
+  if (goes) await started(goes, { said, ...how })
 }
 
 /** What `makePicture` last asked for of each recipe, with the card it became once the kernel told, and its undo step. */
@@ -821,12 +825,15 @@ export async function runDraft(store: Store, id: string, draft: Draft, said: Sai
 /**
  * Makes the picture of failed run `run` again, at what the button pressed `said`. A 重试 that names the price the run
  * stopped on, which is that of the picture alone, pays that and no more: its edit steps then stop at theirs. One for
- * several that stopped together (`Offer.all`) makes them all, each at its own.
+ * several that stopped together (`Offer.all`) makes them all, each at its own. Of a press for the shots without a picture,
+ * those that have got one since are left out, as they would be paid for again.
  */
 export async function retryPicture(store: Store, { node, retry }: Extract<RunState, { state: 'failed' }>, said?: SaidCosts): Promise<void> {
   if (!retry) return run(store, [node], said)
-  const { cost, hourly, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
-  await run(store, Object.keys(all), Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])))
+  const { cost, hourly, missing, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
+  const ids = Object.keys(all)
+  if (missing && ids.every((id) => hasPicture(store.state.doc, id, new Set()))) return void toast('镜头已有画面，未重新生成')
+  await run(store, ids, Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])), missing && { missing })
 }
 
 /**

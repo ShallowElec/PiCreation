@@ -7,6 +7,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import type { CreativeSource } from '@picreation/kernel/shared/creativePlan'
 import {
+  cardTitle,
   modelInputs,
   nameFromPrompt,
   PROMPT,
@@ -16,6 +17,7 @@ import {
   stepChain,
   storedTextMode,
   takes,
+  titleAt,
   type Freshness,
   type ImageParams,
   type Offering,
@@ -69,6 +71,7 @@ import {
 import { placed, sameProps, SeenTag, SnippetPort, TitleRow, type CommonCardProps } from './cards/CardFrame'
 import { Badges } from './cards/PictureBadges'
 import { RunOverlay } from './cards/RunOverlay'
+import { ShotBadge } from './cards/ShotBadge'
 import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import { ModelTools, planForCard } from './ModelTools'
@@ -171,6 +174,7 @@ function JustMade({
   src(asset: string): string
   done(): void
 }) {
+  const title = useStore(store, (s) => titleAt(s.doc, id)) ?? p.name
   const pick = (index: number) => {
     if (mayEdit && index !== p.current) void act.setCurrent(store, id, index)
     done()
@@ -189,9 +193,9 @@ function JustMade({
             onClick={() => pick(index)}
           >
             {r?.kind === 'audio' ? (
-              <AudioStrip media={r} name={p.name} compact />
+              <AudioStrip media={r} name={title} compact />
             ) : (
-              still && <img src={src(still)} alt={index === p.current ? p.name : ''} draggable={false} />
+              still && <img src={src(still)} alt={index === p.current ? title : ''} draggable={false} />
             )}
           </button>
         )
@@ -230,6 +234,7 @@ function PictureCardView(props: CardProps) {
   const p = useMemo(() => readImage(node), [node])
   // Its own prompt or the words of the shot it follows, which change without the card.
   const words = useStore(store, (s) => (p ? promptOf(s.doc, id, p.recipe).text : ''))
+  const named = useStore(store, (s) => (p ? cardTitle(s.doc, p) : ''))
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
   const audio = result?.kind === 'audio' ? result : undefined
@@ -246,7 +251,18 @@ function PictureCardView(props: CardProps) {
   const [hovered, setHovered] = useState(false)
   const hover = useHover(setHovered)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
-  const choosing = useState(false)
+  const chosen = useStore(store, (s) => s.choosingPlace === id)
+  const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
+  const choosingModel = useStore(store, (s) => s.choosingModel === id)
+  // A chooser open in the row goes with the row, so it does not come up in 更多参数 as the person zooms out.
+  const rowed = useRef(false)
+  useEffect(() => {
+    if (rowed.current && tier !== 'full') {
+      if (chosen) store.set({ choosingPlace: null })
+      if (choosingModel) store.set({ choosingModel: null })
+    }
+    rowed.current = tier === 'full'
+  }, [tier, chosen, choosingModel, store])
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
   // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
   // menu here.
@@ -336,7 +352,7 @@ function PictureCardView(props: CardProps) {
   const singleStill =
     detailed && !!shown && shown !== failedSrc && !overview && !clip && !audio && (p?.recipe?.output ?? 'image') === 'image'
   const recommended = !!props.recommended && props.recommended === result?.asset
-  const active = selected || renaming || seenBy || marked || drop || dragTakes !== null || away || choosing[0] || needing[0]
+  const active = selected || renaming || seenBy || marked || drop || dragTakes !== null || away || chosen || choosingModel || needing[0]
   // A missing model or a changed recipe affects the next run, not the picture already made. Keep actual problems in view.
   const attention = run || starting || awaited || stopped || note || held || unfit || recommended || planned?.plan.problem
   const resting = singleStill && !active && !attention && !links?.some(({ step, fresh }) => step.on && !fresh)
@@ -382,7 +398,7 @@ function PictureCardView(props: CardProps) {
       <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
           <div className="card2d-media">
-            {audio ? <AudioStrip media={audio} name={p.name} compact /> : shown && <img src={shown} alt={p.name} draggable={false} />}
+            {audio ? <AudioStrip media={audio} name={named} compact /> : shown && <img src={shown} alt={named} draggable={false} />}
           </div>
           {wiredInputs.size > 0 &&
             Array.from(wiredInputs.keys(), (role) => {
@@ -397,14 +413,14 @@ function PictureCardView(props: CardProps) {
     )
 
   // Keep the automatic name in the document so a later prompt can still name the picture.
-  const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? p.name) : p.name
+  const title = p.recipe && !renaming && p.name === nameFromPrompt('') ? (creationTitle(p.recipe) ?? named) : named
   const older = !artwork && p.results.length > 1
   const body = !artwork && tier === 'full'
   const recipe = body ? p.recipe : null
   const studio = recipe?.creation?.studio
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
-  const controls = !!recipe && (solo || choosing[0] || needing[0] || (hovered && !selected))
+  const controls = !!recipe && (solo || chosen || choosingModel || needing[0] || (hovered && !selected))
   // Where it shows no control row to hold its run's stop, as an imported picture has none and no card selected with
   // others grows one, the stop gets a row of its own while the card is the one selected or under the pointer, as a
   // control row would show: it holds nothing else, so nothing takes the stop's place under the pointer as the run ends.
@@ -420,7 +436,7 @@ function PictureCardView(props: CardProps) {
   const own =
     controls && solo && recipe ? (
       <fieldset disabled={!mayEdit}>
-        <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
+        <PromptField store={store} id={id} recipe={recipe} line asked {...(mayRun ? { run: go } : {})} />
       </fieldset>
     ) : (
       <Prompt p={p} words={words.trim()} fed={!!fromText} />
@@ -457,6 +473,8 @@ function PictureCardView(props: CardProps) {
         titled={titled}
       >
         <SeenTag by={seenBy} />
+        {/* At `compact` the name and the warnings need the room. */}
+        {tier === 'full' && <ShotBadge store={store} shot={p.shotId} />}
         {!overview && !busy && recommended && (
           <span className="card2d-tag recommended" data-tip="Agent 推荐">
             推荐
@@ -497,19 +515,19 @@ function PictureCardView(props: CardProps) {
                 }}
               />
             ) : audio ? (
-              <AudioStrip key={audio.asset} media={audio} name={p.name} compact={tier !== 'full'} />
+              <AudioStrip key={audio.asset} media={audio} name={title} compact={tier !== 'full'} />
             ) : clip ? (
               <Clip
                 key={clip.asset}
                 result={clip}
-                name={p.name}
+                name={title}
                 small={tier !== 'full'}
                 playing={(hovered || selected) && !busy}
                 hidden={false}
                 src={src}
               />
             ) : shown ? (
-              <img src={shown} alt={p.name} draggable={false} onError={() => setFailedSrc(shown)} onLoad={() => setFailedSrc(undefined)} />
+              <img src={shown} alt={title} draggable={false} onError={() => setFailedSrc(shown)} onLoad={() => setFailedSrc(undefined)} />
             ) : (
               // A run's state takes the empty picture's place, and the prompt field below asks for a description; so does
               // the start it waits on, as it did on the new picture's card.
@@ -640,6 +658,7 @@ function PictureCardView(props: CardProps) {
                       edit={act.pictureEdit(store, id)}
                       recipe={recipe}
                       node={id}
+                      solo={solo}
                       w={rect.w}
                       choosing={choosing}
                       settings={panel}

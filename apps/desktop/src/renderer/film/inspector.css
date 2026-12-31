@@ -1,24 +1,24 @@
 /* What is selected in the cut, in the page's side panel, which spaces its sections. */
 .side-panel:has(.film-inspector) {
-  background: var(--ui-pane);
-  color: var(--ui-ink);
+  background: var(--sr-s2);
+  color: var(--sr-t1);
 }
 .side-panel:has(.film-inspector) > header h2 {
-  font-size: 16px;
+  font-size: var(--sr-f16);
 }
 .side-panel:has(.film-inspector-name) > header {
-  box-shadow: inset 0 -1px var(--ui-hair);
+  box-shadow: inset 0 -1px var(--sr-hair);
 }
 .side-panel:has(.film-inspector-name) > header h2 {
-  color: var(--ui-dim);
-  font-size: 15px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f16);
 }
 .side-body:has(.film-inspector) {
   gap: 13px;
 }
 .film-inspector {
   display: contents;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 
 .film-inspector-section {
@@ -27,7 +27,7 @@
 }
 .film-inspector-section > h3 {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   font-weight: 600;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
@@ -41,13 +41,13 @@
     content: '';
     flex: 1;
     height: 1px;
-    background: var(--ui-hair);
+    background: var(--sr-hair);
   }
 }
 .film-inspector-section > .film-inspector-name {
   margin: 10px 0 5px;
-  color: var(--pia-sun);
-  font-size: 16px;
+  color: var(--sr-star);
+  font-size: var(--sr-f16);
   line-height: 1.6;
   text-wrap: pretty;
   overflow-wrap: anywhere;
@@ -56,19 +56,19 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  color: var(--ui-quiet);
-  font-size: 12px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
   line-height: 20px;
 }
 .film-inspector-source > * {
   margin: 0;
   padding-inline-start: 10px;
-  border-inline-start: 1px solid var(--ui-hair);
-  font-size: 13px;
+  border-inline-start: 1px solid var(--sr-hair);
+  font-size: var(--sr-f13);
 }
 .film-inspector-source > .film-inspector-link:not(:hover, :focus-visible) {
-  color: var(--ui-ink);
-  text-decoration-color: var(--ui-quiet);
+  color: var(--sr-t1);
+  text-decoration-color: var(--sr-t3);
 }
 
 .film-inspector-note,
@@ -80,27 +80,27 @@
 }
 
 .film-inspector-note {
-  color: var(--ui-quiet);
-  font-size: 12px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
   line-height: 19px;
 }
 .film-inspector-timing {
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
   font-variant-numeric: tabular-nums;
 }
 .film-inspector-warning {
-  color: var(--sr-star, #e6bd67);
+  color: var(--sr-star);
 }
 .film-inspector-error {
   position: sticky;
   bottom: 0;
   padding: 8px 0;
-  color: #f0a18e;
-  background: var(--ui-pane);
+  color: var(--sr-err);
+  background: var(--sr-s2);
 }
 
 .film-inspector-link {
-  color: var(--pia-sun);
+  color: var(--sr-star);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -113,11 +113,11 @@
   grid-template-columns: 64px minmax(0, 1fr) max-content;
   align-items: center;
   min-height: 29px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .film-inspector-field:focus-within,
 .film-inspector-field:focus-within > small {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 /* Speed lines up with the source frames even though it has no suffix. */
 .film-inspector-section > .film-inspector-field:has(> input[type='number']) {
@@ -125,13 +125,13 @@
 }
 .film-inspector-field > small {
   padding-inline-start: 8px;
-  color: var(--ui-quiet);
-  font-size: 12px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }
 .film-inspector-field > input[type='range'] {
   min-width: 0;
-  accent-color: var(--pia-sun);
+  accent-color: var(--sr-star);
 }
 .film-inspector-field > input[type='number'],
 .film-inspector-field > input[type='text'],
@@ -139,17 +139,17 @@
 .film-inspector-section > textarea {
   box-sizing: border-box;
   min-width: 0;
-  border: 1px solid var(--ui-hair);
-  border-radius: 6px;
+  border: 1px solid var(--sr-hair);
+  border-radius: var(--sr-r6);
   padding: 4px 9px;
-  color: var(--ui-ink);
-  background: var(--ui-inset);
+  color: var(--sr-t1);
+  background: var(--sr-s1);
   font: inherit;
   font-variant-numeric: tabular-nums;
 }
 .film-inspector-field > input[type='number'] {
   padding-inline: 6px;
-  border-color: #ffffff24;
+  border-color: var(--sr-hair);
   font-family: ui-monospace, monospace;
   font-weight: 500;
   text-align: end;
@@ -165,14 +165,14 @@
 .film-inspector-field > input:focus,
 .film-inspector-field > select:focus,
 .film-inspector-section > textarea:focus {
-  outline: 1px solid var(--pia-sun);
-  border-color: var(--pia-sun);
+  outline: 1px solid var(--sr-star);
+  border-color: var(--sr-star);
 }
 
 .film-inspector-field > input[type='number']:is(:disabled, [aria-disabled='true']):not(:focus) {
-  background: color-mix(in srgb, var(--ui-ground) 45%, var(--ui-pane));
+  background: color-mix(in srgb, var(--sr-s1) 45%, var(--sr-s2));
   border-color: transparent;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-inspector-field > input[type='range']:disabled,
 .film-inspector-field > input[type='text']:disabled,
@@ -205,9 +205,10 @@
 }
 .film-motion-nav button:not(.icon-button, .film-inspector-link) {
   padding: 5px 8px;
-  border-radius: 5px;
-  color: var(--ui-ink);
-  background: var(--ui-lift);
+  border-radius: var(--sr-r6);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
+  min-height: 28px;
 }
 .film-motion-field > .film-inspector-field {
   grid-template-columns: 64px minmax(0, 1fr) 26px;
@@ -218,11 +219,11 @@
 }
 .film-motion-field .icon-button {
   flex: none;
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-motion-field[data-animated] .icon-button:not(:disabled),
 .film-motion-field .icon-button:hover:not(:disabled) {
-  color: var(--pia-sun);
+  color: var(--sr-star);
 }
 .film-motion-diamond {
   width: 9px;
@@ -232,7 +233,7 @@
   rotate: 45deg;
 }
 .film-motion-field .icon-button[aria-pressed='true'] {
-  background: var(--ui-lift);
+  background: var(--sr-s3);
 }
 .film-motion-field .icon-button[aria-pressed='true'] .film-motion-diamond {
   background: currentColor;
@@ -242,7 +243,6 @@
 }
 .film-inspector .film-inspector-actions:is(.film-motion-presets, .film-text-presets) button {
   flex: auto;
-  min-height: 27px;
 }
 .film-text-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
@@ -260,18 +260,18 @@
   min-width: 0;
   height: 24px;
   padding: 0;
-  border: 1px solid var(--ui-hair);
-  border-radius: 5px;
+  border: 1px solid var(--sr-hair);
+  border-radius: var(--sr-r4);
   overflow: hidden;
   cursor: pointer;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
 }
 .film-inspector-field > input[type='color']::-webkit-color-swatch-wrapper {
   padding: 2px;
 }
 .film-inspector-field > input[type='color']::-webkit-color-swatch {
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--sr-r4);
 }
 .film-inspector-field > input[type='color']:disabled {
   cursor: default;
@@ -286,27 +286,27 @@
 }
 
 .film-inspector-actions button {
-  min-height: 25px;
+  min-height: 28px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 6px;
-  color: var(--sr-t2, #bbb4aa);
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
   background: transparent;
   font: inherit;
 }
 .film-inspector-source ~ .film-inspector-actions button {
-  background: var(--ui-lift);
-  color: var(--ui-ink);
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 .film-inspector-actions button:hover:not(:disabled) {
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s3, #302925);
+  color: var(--sr-t1);
+  background: var(--sr-s4);
 }
 .film-inspector-actions button[aria-pressed='true'] {
-  color: var(--ui-ink);
-  background: var(--ui-lift);
-  border-color: var(--ui-quiet);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
+  border-color: var(--sr-t3);
 }
 .film-inspector-actions button[aria-pressed='true']::before {
   content: '';
@@ -314,8 +314,8 @@
   margin-inline-end: 5px;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--pia-sun);
+  border-radius: var(--sr-round);
+  background: var(--sr-star);
 }
 .film-inspector-actions button[aria-pressed='true']:disabled::before {
   background: currentColor;
@@ -327,7 +327,7 @@
   opacity: 0.4;
 }
 .film-inspector-actions .film-inspector-danger {
-  color: #eaa18c;
+  color: var(--sr-err);
 }
 
 .film-inspector-actions.film-fx-switch {
@@ -335,18 +335,17 @@
 }
 .film-fx-switch button,
 .film-retime button {
-  min-height: 29px;
   flex: auto;
 }
 .film-fx-switch small {
   margin-left: 5px;
-  color: var(--pia-sun);
+  color: var(--sr-star);
   font-variant-numeric: tabular-nums;
 }
 .film-inspector-actions button[aria-expanded='true'] {
-  color: var(--ui-ink);
-  border-color: var(--ui-quiet);
-  background: var(--ui-lift);
+  color: var(--sr-t1);
+  border-color: var(--sr-t3);
+  background: var(--sr-s3);
 }
 .film-fx-switch + .film-inspector-field {
   margin-top: 9px;
@@ -391,23 +390,23 @@
 .film-fx-entry {
   padding-top: 6px;
   margin-top: 7px;
-  border-top: 1px solid var(--ui-hair);
+  border-top: 1px solid var(--sr-hair);
 }
 .film-fx-name {
   display: flex;
   gap: 5px;
   align-items: center;
   min-height: 28px;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font: inherit;
   font-variant-numeric: tabular-nums;
   text-align: start;
 }
 .film-fx-name small {
-  color: var(--ui-quiet);
+  color: var(--sr-t3);
 }
 .film-fx-name:is([aria-expanded='true'], :hover) {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 .film-fx-name[aria-expanded='false'] svg {
   rotate: -90deg;
@@ -425,10 +424,10 @@
   position: relative;
   height: 76px;
   margin: 9px 11px;
-  border-radius: 3px;
-  color: var(--pia-sun);
-  background: var(--ui-inset);
-  box-shadow: 0 0 0 1px var(--ui-hair);
+  border-radius: 0;
+  color: var(--sr-star);
+  background: var(--sr-s1);
+  box-shadow: 0 0 0 1px var(--sr-hair);
 }
 .film-mask-shape {
   justify-self: center;
@@ -437,7 +436,7 @@
   min-height: 64px;
   max-height: 180px;
   background-image:
-    linear-gradient(to right, var(--ui-hair) 1px, transparent 1px), linear-gradient(to bottom, var(--ui-hair) 1px, transparent 1px);
+    linear-gradient(to right, var(--sr-hair) 1px, transparent 1px), linear-gradient(to bottom, var(--sr-hair) 1px, transparent 1px);
   background-size: 25% 25%;
 }
 :is(.film-mask-shape, .film-speed-curve) > svg {
@@ -451,11 +450,11 @@
   stroke-width: 1.5;
 }
 .film-mask-shape polygon {
-  fill: var(--ui-lift);
+  fill: var(--sr-s3);
   fill-opacity: 0.65;
 }
 .film-speed-curve line {
-  stroke: var(--ui-quiet);
+  stroke: var(--sr-t3);
   stroke-dasharray: 3 4;
   stroke-width: 1;
 }
@@ -478,15 +477,15 @@
   width: 7px;
   height: 7px;
   border: 1.5px solid currentColor;
-  border-radius: 50%;
-  background: var(--ui-inset);
+  border-radius: var(--sr-round);
+  background: var(--sr-s1);
 }
 :is(.film-mask-shape, .film-speed-curve) button:is([aria-pressed='true'], :hover, :focus-visible)::after {
   background: currentColor;
-  box-shadow: 0 0 0 2px var(--ui-ground);
+  box-shadow: 0 0 0 2px var(--sr-s1);
 }
 :is(.film-fx-line, .film-fx-editor, .film-inspector-actions) button:focus-visible {
-  outline: 1px solid var(--pia-sun);
+  outline: 1px solid var(--sr-star);
   outline-offset: 1px;
 }
 
@@ -494,14 +493,14 @@
   min-height: 25px;
   padding: 0 7px;
   border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
-  color: var(--sr-t2, #bbb4aa);
+  border-radius: var(--sr-r4);
+  color: var(--sr-t2);
   cursor: pointer;
   line-height: 25px;
 }
 .film-inspector-import:hover {
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s3, #302925);
+  color: var(--sr-t1);
+  background: var(--sr-s3);
 }
 .film-inspector-import:has(input:disabled) {
   cursor: default;
@@ -512,7 +511,7 @@
 }
 .film-inspector-import-result > p {
   margin: 8px 0 0;
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
 }
 .film-inspector-cues {
   max-height: 280px;
@@ -523,14 +522,14 @@
   display: grid;
   gap: 3px;
   margin-block: 7px;
-  color: var(--sr-t2, #bbb4aa);
-  font-size: 12px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
 }
 .film-inspector .film-inspector-cues textarea {
   min-height: 32px;
   height: 34px;
-  font-size: 14px;
+  font-size: var(--sr-f14);
 }
 
 .film-inspector-transcribe-language {
@@ -538,32 +537,24 @@
   align-items: center;
   gap: 4px;
   min-height: 25px;
-  color: var(--sr-t3, #827b73);
-}
-.film-inspector-transcribe-language select {
-  min-height: 25px;
-  border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 4px;
-  color: var(--sr-t2, #bbb4aa);
-  background: var(--sr-s2, #211b17);
-  font: inherit;
+  color: var(--sr-t3);
 }
 
 .film-inspector-check {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--sr-t2, #bbb4aa);
+  color: var(--sr-t2);
 }
 
 .film-preferences {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--sr-f13);
 }
 .film-preferences h4 {
   margin: 12px 0 0;
-  color: var(--ui-dim);
-  font-size: 12px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
   font-weight: 500;
 }
 .film-preference {
@@ -584,6 +575,6 @@
 .film-preference-editor small {
   margin-inline-start: auto;
   align-self: center;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-variant-numeric: tabular-nums;
 }

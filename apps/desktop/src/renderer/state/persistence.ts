@@ -1,12 +1,13 @@
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import { openedSchema } from '@picreation/kernel/shared/film'
 import { recipeSchema } from '@picreation/kernel/shared/image'
+import { boardPicksSchema } from '@picreation/kernel/shared/shotRecipe'
 import { pathsOf, renamedRecipe } from '@picreation/kernel/shared/models'
 import { readWords } from '@picreation/kernel/shared/text'
 import type { Added } from '../actions/added'
 import type { Draft } from '../actions/image'
 import type { State, Store } from '../store'
-import type { AwaitedStart, Panels, StartDraft } from './workspace'
+import { PAGES, type AwaitedStart, type Panels, type StartDraft, type Workspace } from './workspace'
 
 type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -14,7 +15,7 @@ type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
  * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
  * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
  */
-function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
+function keep<P extends 'foldedSections' | 'inspectorFolded' | 'opened' | 'panels' | 'boardPicks'>(
   store: Store,
   storage: DeviceStorage,
   key: string,
@@ -28,7 +29,7 @@ function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
   } catch (error) {
     console.error(`[store] ${key} kept on this device is damaged:`, error)
   }
-  if (kept) store.set({ [part]: kept })
+  if (kept !== undefined) store.set({ [part]: kept })
   let last = store.state[part]
   store.subscribe(() => {
     if (store.state[part] === last) return
@@ -42,6 +43,10 @@ export const keepFolds = (store: Store, storage: DeviceStorage): void =>
   keep(store, storage, 'picreation.foldedSections', 'foldedSections', (kept) =>
     Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
   )
+
+/** Keeps on this device whether 更多参数 is open beside the canvas, for every project. */
+export const keepInspector = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, 'picreation.inspectorFolded', 'inspectorFolded', (kept) => (typeof kept === 'boolean' ? kept : undefined))
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
@@ -61,6 +66,10 @@ export const projectKey = (what: string, { project: { dir, owner, name } }: Pick
 export const keepOpened = (store: Store, storage: DeviceStorage): void =>
   keep(store, storage, projectKey('opened', store.state), 'opened', (kept) => openedSchema.safeParse(kept).data)
 
+/** Keeps what the shots of each storyboard are made with on this device, for each project. */
+export const keepBoardPicks = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, projectKey('boardPicks', store.state), 'boardPicks', (kept) => boardPicksSchema.safeParse(kept).data)
+
 /** Keeps the shot selected for this visit to each project, as the page loads anew with every project it opens. */
 export function keepShot(store: Store, storage: DeviceStorage): void {
   const key = projectKey('shot', store.state)
@@ -74,6 +83,37 @@ export function keepShot(store: Store, storage: DeviceStorage): void {
     last = focusShot
     storage.setItem(key, focusShot ?? '')
   })
+}
+
+const pageKey = (state: Pick<State, 'project'>) => projectKey('page', state)
+
+/** The page of the open project that this device showed last; none before it showed any. */
+export function lastPage(state: Pick<State, 'project'>): Workspace | undefined {
+  try {
+    const kept = localStorage.getItem(pageKey(state))
+    return PAGES.find(([page]) => page === kept)?.[0]
+  } catch (error) {
+    console.error('[store] the page shown last could not be read on this device:', error)
+    return undefined
+  }
+}
+
+/** Keeps on this device which page of the project shows, for the project page, which has the canvas under it instead. */
+export function keepPage(store: Store): void {
+  let last: Workspace | undefined
+  const keep = () => {
+    const { home, workspace } = store.state
+    if (home || workspace === last) return
+    last = workspace
+    // With no room left, it costs only where the project is opened next.
+    try {
+      localStorage.setItem(pageKey(store.state), workspace)
+    } catch (error) {
+      console.error('[store] the page shown could not be kept on this device:', error)
+    }
+  }
+  keep()
+  store.subscribe(keep)
 }
 
 /** Where a window keeps how the person started the project in `dir` (`keepStart`). */
@@ -251,8 +291,10 @@ export const startWritten = (state: Pick<State, 'start' | 'drafts'>): boolean =>
 
 export function bindStorage(store: Store, device: DeviceStorage, visit: VisitStorage): void {
   keepFolds(store, device)
+  keepInspector(store, device)
   keepPanels(store, device)
   keepOpened(store, device)
+  keepBoardPicks(store, device)
   keepStart(store, visit)
   keepShot(store, visit)
   keepUnsent(store, device)

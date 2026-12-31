@@ -1,5 +1,5 @@
 /**
- * What a remote machine paid for by the time costs, as its card in 引擎与平台 and the billing pill beside ✦ show it:
+ * What a remote machine paid for by the time costs, as its card in 引擎与平台 and the billing pill in the header show it:
  * this session's cost against its cap, how long it has run, the idle countdown, and on the card how it is billed and
  * shut down, changed in place (`machineSettings`). The kernel tells a session as it was when it last changed; while the
  * machine is connected its time and cost go on, so the page counts them on from the clock.

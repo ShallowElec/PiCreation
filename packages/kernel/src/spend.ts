@@ -19,10 +19,11 @@ import type { RunKind, RunState, TaskPlace } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import type { ComputeTarget } from './shared/creation'
-import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
+import { cardTitle, money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
 import { spaced } from './shared/reason'
 import { KernelError } from './shared/rpc'
+import { hasPicture } from './shared/shots'
 import type { Hourly, Listed, StepsRun, Unpriced } from './shared/steps'
 
 /** What a run is expected to cost. */
@@ -137,6 +138,11 @@ export interface SpendRequest extends Spender, StepsRun {
    */
   anew?: true
   /**
+   * For a generation: leaves out the pictures whose shot has one by the time their turn comes, or gets it of another card
+   * (`hasPicture`), as somebody else may have made it since the person was shown that it had none.
+   */
+  missing?: true
+  /**
    * Where the page that asks said the edit steps of each of `nodes` go and what each costs, by node. What it does not say
    * of a run the person starts was not shown, so their steps go nowhere there that costs.
    */
@@ -223,6 +229,7 @@ export interface GenerationTerms {
   jobs: ReadonlyMap<string, Job | string>
   waiting: ReadonlySet<string>
   anew?: boolean
+  missing?: boolean
   shown?: Record<string, ShownPlaces>
   prices?: Record<string, ShownPrice | null>
   more?: WeighMore
@@ -293,7 +300,8 @@ export interface Spending {
    * (`job`), which are sent as they were. Those of `waiting` it weighed at nothing, as they wait for a job that was lost:
    * with that gone, nothing is ordered in its place. `anew` orders pictures whatever was lost. `shown`
    * is where the person was told the steps go, by node, and `prices` what they were told each picture costs, for those
-   * held to that. With `more`, each is weighed again as it is sent.
+   * held to that. With `more`, each is weighed again as it is sent, and with `missing` it is left out then when its shot
+   * has a picture.
    */
   generate(nodes: string[], origin: RunOrigin, terms: GenerationTerms): void
   /**
@@ -360,7 +368,7 @@ function deed(request: SpendRequest | OutsideSpend, session: Pick<Spending, 'bus
     return `${verb} ${recipes.reduce((sum, recipe) => sum + (recipe?.count ?? 1), 0)} ${recipes.some((r) => r?.output === 'video') ? '段' : '张图'}`
   }
   const [p] = cards.length ? pictures : planned.map(({ on }) => readImage(session.bus.document.nodes[on]))
-  return `${verb}${p?.name ? `「${p.name}」` : ''}`
+  return `${verb}${p?.name ? `「${cardTitle(session.bus.document, p)}」` : ''}`
 }
 
 /** 「Codex 想生成 3 张图」. */
@@ -692,6 +700,7 @@ export class SpendGate {
           jobs,
           waiting,
           anew: request.anew,
+          missing: request.missing,
           shown: told(shownOf),
           prices: told(priceOf),
           more,
@@ -800,7 +809,8 @@ export class SpendGate {
    * Weighs `request` and calls `start` the moment it may run. Requests are weighed one after another, each once the one
    * before has started or holds its cost while the person is asked: weighed side by side, two runs could each fit in
    * room left for one. The question is asked outside that order, so a person slow to answer holds up no other run.
-   * Pictures that were `made` while it waited are left out, as those under way are: they would be paid again.
+   * Pictures that were `made` while it waited are left out, as those under way are: they would be paid again. So are those
+   * `request.missing` leaves out.
    * Refuses with the reason; answers the grant for its planned pictures.
    */
   async #approve(
@@ -819,11 +829,14 @@ export class SpendGate {
       if (!session.checkCompute) throw computeRefusal(target)
       session.checkCompute(target, request, { weighed: each, jobs, waiting })
     }
+    const isDone = (node: string) => {
+      if (made.has(node) || request.kind !== 'generate' || !request.missing) return made.has(node)
+      const going = session.runs.states().filter((run) => run.state === 'running' || (run.state === 'queued' && !run.paused))
+      return hasPicture(session.bus.document, node, new Set(going.map((run) => run.node)))
+    }
     const approved = (adds: Cost[], priced: Priced, began?: () => void, given?: Allowance) => {
       // A run can start and finish while this decision is waiting, even after its price was checked.
-      if (request.kind === 'generate' && made.size) {
-        for (const node of priced.each.keys()) if (made.has(node)) priced.each.delete(node)
-      }
+      if (request.kind === 'generate') for (const node of priced.each.keys()) if (isDone(node)) priced.each.delete(node)
       check(priced)
       if (request.kind !== 'spend' && request.compute) runCompute.run(request.compute, start, adds, priced, began, given)
       else start(adds, priced, began, given)
@@ -839,7 +852,7 @@ export class SpendGate {
       return approved(weighed.hold.cost, { ...weighed, agreed: true }, before && (await before()), given)
     }
     const weighed = await this.#inTurn(async () => {
-      const left = request.kind === 'generate' ? { ...request, nodes: request.nodes.filter((node) => !made.has(node)) } : request
+      const left = request.kind === 'generate' ? { ...request, nodes: request.nodes.filter((node) => !isDone(node)) } : request
       if (left.kind === 'generate' && !left.nodes.length && !left.planned?.length)
         return approved([], notWeighed(), before && (await before()))
       const w = await this.#weigh(session, left, allowance, waits)

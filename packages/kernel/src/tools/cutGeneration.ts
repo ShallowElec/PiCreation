@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { KernelParts } from '../parts'
 import type { ProcessSupervisor } from '../processes'
 import { creationMedia } from '../shared/creationMedia'
-import { cardRects, IMAGE, readImage, shownResult, type ImageParams, type Result } from '../shared/image'
+import { cardRects, cardTitle, IMAGE, readImage, shownResult, type ImageParams, type Result } from '../shared/image'
 import { NODE_SIZE, placeAround } from '../shared/layout'
 import { mediaOf } from '../shared/media'
 import { mediaKindOf } from '../shared/mediaId'
@@ -66,7 +66,7 @@ function target(
     result ??= p.current
     const file = result === p.current ? shownResult(p) : p.results[result]
     if (!file) throw new KernelError('not-found', 'No such result. Inspect the card or wait_for_run first.')
-    candidate = mediaOf(p.name, file, picture)
+    candidate = mediaOf(cardTitle(ctx.session.bus.document, p), file, picture)
   }
   const source = visual(candidate)
   const inFrame = !clip ? 0 : clip.source?.asset === source.asset ? clip.inFrame : inPointIn(clip, source, cut.fps)
@@ -137,7 +137,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     let media: Map<string, FilmSource> | undefined
     if (args.frames.some((s) => s.ref)) media = new Map(creationMedia(document, film, offering).map(({ ref, source }) => [ref, source]))
     const requests = args.frames.map((s) => target(ctx, cut, s, media))
-    return { document, cut, requests, recipient: ctx.recipient }
+    return { cut, requests, recipient: ctx.recipient }
   }
 
   // Pin the exact takes and timing shown in this call's question, even if a followed cut changes without a new revision.
@@ -146,10 +146,10 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     const selected = ctx.callContext ? pending.get(ctx) : selection(ctx, args)
     pending.delete(ctx)
     if (!selected) throw new KernelError('refused', '未获准发送素材画面')
-    const { cut, requests, document, recipient } = selected
+    const { cut, requests, recipient } = selected
     const check = () => {
-      if (current(ctx, args, cut).document !== document || ctx.recipient !== recipient)
-        throw new KernelError('conflict', '素材或接收模型已更改，请重新核对')
+      current(ctx, args, cut)
+      if (ctx.recipient !== recipient) throw new KernelError('conflict', '素材或接收模型已更改，请重新核对')
     }
     if (ctx.callContext) check()
     const pictures = await cutMedia(parts, processes, ctx, async ({ still }) => {

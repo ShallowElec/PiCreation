@@ -1,6 +1,6 @@
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { readFilm } from '@picreation/kernel/shared/film'
-import { readImage, shownResult, type Result } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult, type Result } from '@picreation/kernel/shared/image'
 import { currentRevision } from '@picreation/kernel/shared/settingPictures'
 import { studioMedia, type StudioMedia } from '@picreation/kernel/shared/studio'
 import { studioFile } from '@picreation/kernel/shared/studioFiles'
@@ -178,25 +178,26 @@ function projectMedia(nodes: State['doc']['nodes'], meshOnly: boolean): Choice[]
   for (const node of Object.values(nodes)) {
     const picture = readImage(node)
     if (!picture) continue
+    const title = cardTitle({ nodes }, picture)
     if (meshOnly) {
       // The model belongs to the original take, never its edit steps, extras or recipe inputs.
       picture.results.forEach((result, index) => {
         if (!result.mesh || result.kind === 'audio') return
         const media = studioMedia(result)
-        const name = index === picture.current ? picture.name : `${picture.name} · 结果 ${index + 1}`
+        const name = index === picture.current ? title : `${title} · 结果 ${index + 1}`
         choices.push({ name, kind: media.kind, asset: media.asset, poster: media.poster, media, meshResult: { id: node.id, index } })
       })
       continue
     }
     const shown = shownResult(picture)
-    if (shown) add(picture.name, studioMedia(shown))
+    if (shown) add(title, studioMedia(shown))
     picture.results.forEach((result, i) => {
-      if (i !== picture.current) add(`${picture.name} · 结果 ${i + 1}`, studioMedia(result))
-      if (result.tracking) add(`${picture.name} · 蒙版 ${i + 1}`, result.tracking.mask, true)
-      const label = picture.results.length > 1 ? `${picture.name} · 结果 ${i + 1}` : picture.name
+      if (i !== picture.current) add(`${title} · 结果 ${i + 1}`, studioMedia(result))
+      if (result.tracking) add(`${title} · 蒙版 ${i + 1}`, result.tracking.mask, true)
+      const label = picture.results.length > 1 ? `${title} · 结果 ${i + 1}` : title
       result.extras?.forEach((extra, index) => add(`${label} · ${outputLabel(result, index + 1)}`, extra, true))
     })
-    picture.recipe?.creation?.studio?.media.forEach((m, i) => add(`${picture.name} · 输入 ${i + 1}`, m))
+    picture.recipe?.creation?.studio?.media.forEach((m, i) => add(`${title} · 输入 ${i + 1}`, m))
   }
   if (meshOnly) return choices
   const { film } = readFilm(nodes)

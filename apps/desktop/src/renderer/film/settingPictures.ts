@@ -1,4 +1,4 @@
-import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { mediaOf } from '@picreation/kernel/shared/media'
 import { readFilm, type Entity } from '@picreation/kernel/shared/film'
 import { lacksPicture, olderShots, withLatest, withPicture } from '@picreation/kernel/shared/settingPictures'
@@ -17,7 +17,7 @@ export function canvasMedia(store: Store): FilmSource[] {
     const image = readImage(node)
     if (!image) return []
     const shown = shownResult(image)
-    return shown ? mediaOf(image.name, shown, nodeId) : []
+    return shown ? mediaOf(cardTitle(store.state.doc, image), shown, nodeId) : []
   })
 }
 

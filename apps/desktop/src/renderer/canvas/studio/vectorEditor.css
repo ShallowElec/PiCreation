@@ -5,14 +5,14 @@
 
   & .choice [aria-checked='true'],
   & .btn[aria-pressed='true'] {
-    background: var(--ui-lift);
-    color: var(--pia-sun);
-    box-shadow: inset 0 -2px var(--pia-sun);
+    background: var(--sr-s3);
+    color: var(--sr-star);
+    box-shadow: inset 0 -2px var(--sr-star);
   }
 
   & aside {
     font-variant-numeric: tabular-nums;
-    font-size: 13px;
+    font-size: var(--sr-f13);
   }
 
   & fieldset {
@@ -23,7 +23,7 @@
     margin: 0;
     padding: 10px 0;
     border: 0;
-    border-block: 1px solid var(--ui-hair);
+    border-block: 1px solid var(--sr-hair);
   }
 
   & fieldset:disabled,
@@ -42,7 +42,7 @@
 
   & .vector-paint:has([aria-pressed='true']) .ui-mono {
     text-decoration: line-through;
-    color: var(--ui-dim);
+    color: var(--sr-t2);
   }
 }
 
@@ -50,7 +50,7 @@
   cursor: default;
 
   &:focus-visible {
-    outline: 2px solid var(--pia-edge);
+    outline: 2px solid var(--sr-star);
     outline-offset: 3px;
   }
 
@@ -67,7 +67,7 @@
   }
 
   & .vector-guides {
-    stroke: var(--pia-sun);
+    stroke: var(--sr-star);
     stroke-width: 1.5;
     filter: drop-shadow(0 0 1px #161615);
   }
@@ -94,19 +94,19 @@
     width: 8px;
     height: 8px;
     border: 1.5px solid #202023;
-    border-radius: 2px;
+    border-radius: 0;
     background: #fff;
     box-shadow: 0 0 0 1px #fff9;
   }
 
   &[data-kind='control']::before {
-    border-radius: 50%;
+    border-radius: var(--sr-round);
   }
 
   &:hover::before,
   &.active::before {
-    background: var(--pia-sun);
-    box-shadow: 0 0 0 2px var(--pia-sun);
+    background: var(--sr-star);
+    box-shadow: 0 0 0 2px var(--sr-star);
   }
 
   &:active {

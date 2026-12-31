@@ -1,7 +1,7 @@
 /**
  * Sending the camera somewhere on purpose, and back again: fitting everything or the selection, stepping through the
  * groups in reading order, and a history of where the camera has been that Back and Forward walk, as a browser's does.
- * Keys, the ✦ 视图 panel and its saved views, questions about a picture, searches and the queue's rows all go through
+ * Keys, the zoom pill's 视图 menu and its saved views, questions about a picture, searches and the queue's rows all go through
  * here, so every jump can be undone with Back.
  */
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'

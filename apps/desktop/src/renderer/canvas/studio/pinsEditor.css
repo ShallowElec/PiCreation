@@ -4,7 +4,7 @@
   }
 
   & .motion-row:has([aria-pressed='true']) {
-    background: var(--ui-lift);
+    background: var(--sr-s3);
   }
 }
 
@@ -26,7 +26,7 @@
   display: grid;
   gap: 8px;
   grid-template-columns: minmax(0, 1fr);
-  color: var(--ui-dim);
+  color: var(--sr-t2);
   font-variant-numeric: tabular-nums;
 
   & .pin-readonly {
@@ -41,27 +41,27 @@
     width: calc(100% - 32px);
     margin: 0 16px;
     height: 6px;
-    background: var(--ui-hair);
-    border-radius: 3px;
+    background: var(--sr-hair);
+    border-radius: var(--sr-round);
 
     & path {
-      stroke: var(--pia-sun);
+      stroke: var(--sr-star);
       fill: none;
     }
 
     & line {
-      stroke: var(--ui-ground);
+      stroke: var(--sr-s1);
       stroke-width: 2px;
     }
   }
 
   & .btn[aria-pressed='true'] {
-    background: var(--ui-lift);
-    color: var(--pia-sun);
+    background: var(--sr-s3);
+    color: var(--sr-star);
   }
 }
 
 :is(.pin-editor, .pin-review) .studio-surface-board:focus-visible {
-  outline: 2px solid var(--pia-edge);
+  outline: 2px solid var(--sr-star);
   outline-offset: 4px;
 }

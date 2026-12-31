@@ -10,6 +10,8 @@ import { mount } from '../fakeDom'
 import { ScriptPeople } from '../film/ScriptPeople'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
+import { LibraryPanel } from '../chrome/LibraryPanel'
+import { Sidebar } from '../chrome/Sidebar'
 import { makePicture } from '../film/assemble'
 import { goTo } from '../pages'
 import { Store, useStore } from '../store'
@@ -51,7 +53,6 @@ const makeShot = (fields: Partial<Shot> = {}): StoryShot => ({
 const draftHarness = vi.hoisted(() => ({
   initial: { title: '', script: '', shots: [] as StoryShot[] },
   flush: vi.fn(async () => true),
-  apply: vi.fn(async () => ({ frame: 'frame', pictures: ['img-1'] })),
   linked: vi.fn((_shotId: string): string | undefined => undefined),
   latest: null as StoryDraft | null,
 }))
@@ -72,7 +73,6 @@ vi.mock('./draft', () => ({
           return updated
         }),
       flush: () => draftHarness.flush(),
-      apply: () => draftHarness.apply(),
       linked: (shotId: string) => draftHarness.linked(shotId),
     }
   },
@@ -83,7 +83,6 @@ afterEach(() => {
   nextMockId = 1
   draftHarness.initial = { title: '', script: '', shots: [] }
   draftHarness.flush = vi.fn(async () => true)
-  draftHarness.apply = vi.fn(async () => ({ frame: 'frame', pictures: ['img-1'] }))
   draftHarness.linked = vi.fn(() => undefined)
   draftHarness.latest = null
   vi.stubGlobal('navigator', { platform: 'Linux' })
@@ -97,6 +96,8 @@ const pictureNode = (id: string, name: string, file: string, shotId?: string) =>
   params: { name, recipe: null, results: [{ asset: file, width: 512, height: 512 }], current: 0, size: 512, ...(shotId && { shotId }) },
 })
 
+const settings = { model: '', width: 1344, height: 768, tier: '', count: 1, samplerDefaults: {}, vramReserveBytes: 0 }
+
 function storyStore(over: object = {}) {
   const session = {
     documentId: 'opening',
@@ -108,6 +109,10 @@ function storyStore(over: object = {}) {
     downloads: { downloads: [] },
     asks: [],
     plugins: { plugins: [] },
+    models: { models: [], folders: [] },
+    envs: [],
+    openRequests: [],
+    settings,
     contributions: { entries: [] },
     backend: { models: [], backends: [], runsOn: {} },
     preferences: { keys: {}, remoteMachines: false, budget: null },
@@ -126,6 +131,8 @@ function storyStore(over: object = {}) {
 const headed = (store: Store, mode: 'script' | 'board') => (
   <>
     <Header store={store} />
+    <Sidebar store={store} />
+    <LibraryPanel store={store} />
     <StoryEditor store={store} mode={mode} />
   </>
 )
@@ -880,12 +887,12 @@ it.each(['undo', 'delete', 'another episode'] as const)('leaves the board empty 
   expect(current.story.shots[0]!.id).not.toBe(first.id)
 })
 
-it.each<[string, { x: number; y: number } | null, string | undefined]>([
-  ['begun from the canvas, as by 写剧本, has the keys', { x: 0, y: 0 }, '剧本'],
-  ['opened from the tabs leaves the keys where they are', null, undefined],
-])('a script %s', async (_, storyAt, focused) => {
+it.each<[string, boolean, string | undefined]>([
+  ['begun from the canvas, as by 写剧本, has the keys', true, '剧本'],
+  ['opened from the tabs leaves the keys where they are', false, undefined],
+])('a script %s', async (_, writeScript, focused) => {
   const store = storyStore()
-  store.set({ workspace: 'script', storyAt })
+  store.set({ workspace: 'script', writeScript })
   const shown = mount(<StoryEditor store={store} mode="script" />)
   await shown.settle()
   expect(shown.focused()).toBe(focused)
@@ -1093,7 +1100,7 @@ it('splits a shot at the text caret while preserving the existing canvas linkage
   expect(records).toEqual([shots[0], { ...shots[0], id: story.shots[1]!.id }])
 })
 
-it('shows real linked canvas thumbnails with error fallback and turns primary CTA into 定位到画布 once all shots are linked', async () => {
+it('shows real linked canvas thumbnails with error fallback, and the cards of all shots with their board on the canvas', async () => {
   const linkedFile = asset('b')
   draftHarness.initial = {
     title: '潮声',
@@ -1112,6 +1119,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
     params: { name: id, w, h: w, collapsed: false },
   })
   const nodes = {
+    ...storedFilm({ ...emptyFilm, episodes: [{ ...emptyFilm.episodes[0]!, story: draftHarness.initial }] }),
     ...{ all: frame('all', 2000), board: frame('board', 700) },
     'node-1': pictureNode('node-1', '镜头 1', linkedFile, 's1'),
     'node-2': { ...pictureNode('node-2', '镜头 2', linkedFile), position: { x: 5000, y: 0 } },
@@ -1122,27 +1130,24 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
   expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(linkedFile, 512)])
-  expect(shown.said()).toContain('添加其余 1 镜')
 
   // Broken linked thumbnail falls back cleanly instead of staying broken.
   await shown.fire('error', 'story-thumb-img')
   expect(shown.tagged('img')).toEqual([])
   expect(shown.text()).toContain('暂无画面')
 
-  // When every shot is linked to a canvas card, primary action switches to locating them on canvas.
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : 'node-2'))
   shown.show(<StoryEditor store={store} mode="board" />)
-  expect(shown.said()).toContain('定位到画布')
   store.set(leftAt)
-  await shown.click('定位到画布')
+  await shown.click('在画布中查看')
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
-  expect(store.state.bringIntoSight?.ids).toEqual(['board', 'node-2'])
+  expect(store.state.bringIntoSight?.ids).toEqual(['board', 'node-1', 'node-2'])
 })
 
 it.each([
   ['画布', { workspace: 'canvas' }],
   ['剪辑', { workspace: 'edit' }],
-  ['项目', { workspace: 'canvas', home: true }],
+  ['首页', { workspace: 'canvas', home: true }],
 ])('leaves for %s though the script cannot be saved', async (name, place) => {
   onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
   const store = storyStore()
@@ -1334,67 +1339,6 @@ it('says what a shot takes along by the settings it is bound to, not by names in
   expect(shotRefStatus(shot, new Set(), filmWith('s1')).withNames).toEqual(['林夏'])
 })
 
-it('keeps the new board and selection when a previous visit finishes adding cards', async () => {
-  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头' }), id: 's1' }] }
-  const adding = Promise.withResolvers<{ frame: string; pictures: string[] }>()
-  draftHarness.apply = vi.fn(() => adding.promise)
-  const store = storyStore()
-  store.set({ workspace: 'board' })
-  const shown = mount(<StoryEditor store={store} mode="board" />)
-  await shown.click('添加到画布')
-  expect(draftHarness.apply).toHaveBeenCalledOnce()
-  await shown.settle(() => {
-    store.set({ workspace: 'script' })
-    store.set({ workspace: 'board', focusShot: 's1' })
-    adding.resolve({ frame: 'board', pictures: ['old'] })
-  })
-  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1', bringIntoSight: null })
-})
-
-it('locks the workspace content with inert while cards are added and unlocks for retry on failure', async () => {
-  draftHarness.initial = {
-    title: '潮声',
-    script: '原文',
-    shots: [{ ...makeShot({ action: '第一镜' }), id: 's1' }],
-  }
-  let rejectApply!: (reason: Error) => void
-  draftHarness.apply = vi.fn(
-    () =>
-      new Promise<never>((_, reject) => {
-        rejectApply = reject
-      }),
-  )
-  // At a revision past those of the saves before, which the camera waits for.
-  const store = storyStore({ rev: 99 })
-  store.set({ workspace: 'board' })
-  const shown = mount(<StoryEditor store={store} mode="board" />)
-
-  // Start applying: content area becomes inert and rejects edits while pending.
-  await shown.click('添加到画布')
-  const lockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
-  expect(lockedDiv?.['aria-busy']).toBe(true)
-  expect('inert' in (lockedDiv ?? {})).toBe(true)
-
-  await shown.type('画面', '提交期间的误改')
-  expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
-
-  // Failure unlocks the content, preserves the draft, shows the error, and lets the user retry.
-  await shown.settle(() => rejectApply(new TypeError('Failed to fetch')))
-  expect(shown.text()).toContain('添加到画布失败，请重试')
-  expect(shown.text()).not.toContain('Failed to fetch')
-  const unlockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
-  expect(unlockedDiv?.['aria-busy']).toBeUndefined()
-  expect('inert' in (unlockedDiv ?? {})).toBe(false)
-
-  draftHarness.apply = vi.fn(async () => ({ frame: 'frame', pictures: ['node-1'] }))
-  store.set(leftAt)
-  await shown.click('添加到画布')
-  expect(draftHarness.apply).toHaveBeenCalledOnce()
-  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1']), focusShot: null })
-  // The whole board comes into sight, its title and notes too, not only the pictures.
-  expect(store.state.bringIntoSight?.ids).toEqual(['frame'])
-})
-
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {
   const refFile = asset('e')
   const genFile = asset('f')
@@ -1453,7 +1397,7 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   // Clicking the reference preview in board still locates the linked pending card on canvas.
   shown.show(<StoryEditor store={store} mode="board" />)
   store.set(leftAt)
-  await shown.click('定位镜头 1 到画布')
+  await shown.click('在画布中查看镜头 1')
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: 's1' })
 })
 
@@ -1484,7 +1428,7 @@ it('lists the versions of a shot, and uses the one clicked once what the page ch
   })
 })
 
-it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
+it.each(['剪辑', '画布', '首页'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
   draftHarness.initial = {
     title: '潮声',
     script: '',

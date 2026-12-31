@@ -15,7 +15,7 @@ export const repairLoopSchema = z
       .array(itemId)
       .min(1)
       .max(24)
-      .refine((ids) => new Set(ids).size === ids.length, '审片意见重复')
+      .refine((ids) => new Set(ids).size === ids.length, '审片问题重复')
       .describe('Open review IDs on this cut, not timeline item IDs. Ignored findings cannot be repaired.'),
     rounds: z.int().min(1).max(3).describe('Maximum repair and re-inspection passes. Stop when no further improvement is possible.'),
     generate: z.boolean().optional().describe('Allow at most one approved recipe run per eligible shot. Omit for local repairs only.'),
@@ -39,7 +39,7 @@ export interface RepairTask extends RepairStep {
 
 /** The opt-in control, priced confirmation and runner must agree on exactly which shots can be submitted. */
 export function repairSchedule(episode: Episode, cut: Cut, op: RepairLoopOp) {
-  if (!repairLoopSchema.safeParse(op).success) throw new KernelError('invalid', '请核对审片意见、修复轮数和生成预算')
+  if (!repairLoopSchema.safeParse(op).success) throw new KernelError('invalid', '请核对审片问题、修复轮数和生成预算')
   const reviews = new Map(episode.reviews.map((r) => [r.id, r]))
   const steps = repairPlan(episode, cut, op.ids)
   const warnings: string[] = []
@@ -109,7 +109,7 @@ export function repairSchedule(episode: Episode, cut: Cut, op: RepairLoopOp) {
       if (op.generate && grounded && !ownSound.has(item) && !generate.has(item) && (!attempts.length || op.rounds > 1)) {
         if (attempts.length) attempts.pop()
         generate.add(item)
-        label = `${attempts.length ? `${label}若无改善，最后一轮` : ''}用「${clip.name}」原配方生成一次，只试用同类、足长且不改原声的候选。`
+        label = `${attempts.length ? `${label}若无改善，最后一轮` : ''}用「${clip.name}」原参数生成一次，只试用同类、足长且不改原声的候选。`
         if (comparisonOnly) label += '本地无法确认语义，只提供画面对比，不替换或关闭意见。'
         attempts.push('generate')
       }

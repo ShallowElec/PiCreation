@@ -7,7 +7,7 @@ import { storyboardLines, voiceCues } from './creationVoice'
 import type { Episode } from './film'
 import { dialogueLayout, voicePicture } from './filmDependencies'
 import { followCut } from './followCut'
-import { readImage, shownResult, type Offering } from './image'
+import { cardTitle, readImage, shownResult, type Offering } from './image'
 import { kindOf } from './media'
 import { mediaKindOf } from './mediaId'
 import { itemId, rangeSchema, type FilmRange } from './productionFields'
@@ -211,7 +211,7 @@ function cardTargets(
       continue
     }
     const shot = card.shotId && selected.chosen.get(card.shotId)
-    const label = display(card.name) || '素材卡'
+    const label = display(cardTitle(doc, card)) || '素材卡'
     const shown = shownResult(card)
     const own = !!card.recipe?.prompt.trim()
     const target: ReworkTarget = {
@@ -355,7 +355,7 @@ function evidence(episode: Episode, cut: Cut, layout: Layout, spans: Item[], ids
       item: item ?? picture?.id,
       status: changed ? 'stale' : 'check',
       label: `${name} · ${display(review.text)}`,
-      detail: changed ? '所评版本已变化，保留原审阅结论' : '关联批注，请复核；未改变处理状态',
+      detail: changed ? '所评版本已变化，保留原批注' : '关联批注，请复核；未改变处理状态',
     })
   }
   for (const record of episode.exports) {

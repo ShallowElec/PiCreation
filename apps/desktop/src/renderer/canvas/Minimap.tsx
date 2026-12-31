@@ -40,7 +40,7 @@ import { useView, type View } from './view'
 const EDGE = { right: 16, bottom: 60 }
 /** The side of the disc the map unfolds from and folds back into, and the map's corner radius, as shell.css rounds it. */
 const BUTTON = 34
-const RADIUS = 14
+const RADIUS = 10
 /** As the cards that unfold out of their buttons. */
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 /** How far, in map px, the pointer may move and still click rather than drag; and how near a block a click hits it. */
@@ -313,10 +313,10 @@ function paint(model: MapModel, size: Viewport, still: HTMLCanvasElement, runnin
   })
   const [c, busy] = layers as [CanvasRenderingContext2D, CanvasRenderingContext2D]
   const style = getComputedStyle(document.documentElement)
-  const star = token(c, style, '--sr-star', 'rgb(251, 246, 236)')
+  const star = token(c, style, '--sr-star', 'rgb(255, 240, 190)')
   const err = token(c, style, '--sr-err', 'rgb(222, 168, 163)')
   const liked = token(c, style, '--liked', 'rgb(255, 144, 149)')
-  const font = `10px ${getComputedStyle(document.body).fontFamily}`
+  const font = `12px ${getComputedStyle(document.body).fontFamily}`
   const k = scaleOf(model, size)
 
   c.lineWidth = 1
@@ -330,7 +330,7 @@ function paint(model: MapModel, size: Viewport, still: HTMLCanvasElement, runnin
     c.strokeRect(Math.round(at.x) + 0.5, Math.round(at.y) + 0.5, Math.max(1, Math.round(w) - 1), Math.max(1, Math.round(h) - 1))
     if (h >= 16 && c.measureText(f.name).width <= w - 6) {
       c.globalAlpha = 0.6
-      c.fillText(f.name, at.x + 3, at.y + 11)
+      c.fillText(f.name, at.x + 3, at.y + 12)
     }
   }
 

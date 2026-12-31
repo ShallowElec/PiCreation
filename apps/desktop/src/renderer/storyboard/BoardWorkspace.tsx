@@ -4,7 +4,7 @@
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Flyout } from '../chrome/Flyout'
@@ -15,10 +15,14 @@ import * as icon from '../icons'
 import { useStore, type Store } from '../store'
 import { Card, Chip } from '../ui/labels'
 import { BoardDetail, type DetailActions } from './BoardDetail'
+import { BoardFoot } from './BoardFoot'
 import { BoardList, type BoardView, type ListActions } from './BoardList'
 import { BoardReferences } from './BoardReferences'
 import { boardRows, passes, type BoardSource } from './boardRows'
+import type { Choosing } from './ShotGeneration'
 import { ShotImport, ShotImportButton } from './ShotImport'
+import type { MakeWays } from './ShotMake'
+import { pickFor, useShotMakes } from './shotMakes'
 
 export type BoardLayout = BoardView['layout']
 export type BoardFilter = BoardSource['filter']
@@ -44,7 +48,6 @@ interface Props extends BoardSource, BoardView, DetailActions, ListActions {
   onEntry(next: 'table' | 'lines' | null): void
   onChangeEntry(value: string): void
   onSubmitEntry(): void
-  onApply(): void
   onLocateAllCanvas(): void
   onBackToScript(): void
 }
@@ -79,7 +82,6 @@ export function BoardWorkspace({
   onEntry,
   onChangeEntry,
   onSubmitEntry,
-  onApply,
   onLocateAllCanvas,
   onBackToScript,
   ...actions
@@ -91,6 +93,8 @@ export function BoardWorkspace({
   const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'board' ? s.agentEdit : null))
   const duration = useRef<HTMLInputElement>(null)
   const requestedTime = useRef<string | null>(null)
+  const requestedWords = useRef<string | null>(null)
+  const focusWords = () => selectedRef.current?.querySelector<HTMLTextAreaElement>('.shot-text-input')?.focus()
   const focusTime = () => {
     const field = duration.current
     field?.focus()
@@ -99,6 +103,8 @@ export function BoardWorkspace({
   useLayoutEffect(() => {
     if (detailOpen && detailShotId && requestedTime.current === detailShotId) focusTime()
     requestedTime.current = null
+    if (detailShotId && requestedWords.current === detailShotId) focusWords()
+    requestedWords.current = null
   }, [detailOpen, detailShotId])
   useEffect(() => {
     if (appending || store.state.agentEdit?.workspace === 'board') return
@@ -123,8 +129,23 @@ export function BoardWorkspace({
   const access = { store, doc, mayEdit, editable: mayEdit && !applying }
   const board = boardRows({ plan, filter, detailShotId, linked, refOf, lengthOf })
   const { rows, visible, detail, linkedCount, missingCount, total } = board
+  const episode = activeEpisode(film)
+  const makes = useShotMakes(store, doc, episode)
+  const [choosing, setChoosing] = useState<{ shot: string; what: Choosing } | null>(null)
+  const ways: MakeWays = {
+    choose: (shot, what) => {
+      showDetail(shot)
+      setChoosing({ shot, what })
+    },
+    details: (shot) => showDetail(shot),
+    words: (shot) => {
+      if (detailShotId === shot) return focusWords()
+      requestedWords.current = shot
+      onSelectDetail(shot)
+    },
+    swap: (shot, model) => pickFor(store, doc, episode, shot, { model }, !!store.state.boardPicks[episode.id]?.shots[shot]),
+  }
   const any = rows.length > 0
-  const unlinkedCount = rows.length - linkedCount
   const viewDirty = hideStills || hideNotes || filter !== 'all'
 
   /** Only as the filter is changed: a shot that no longer passes by what is set in its panel stays there. */
@@ -255,13 +276,9 @@ export function BoardWorkspace({
                 </button>
               )}
 
-              {!any ? null : unlinkedCount === 0 ? (
-                <button type="button" className="story-btn sm primary" onClick={onLocateAllCanvas}>
-                  定位到画布
-                </button>
-              ) : (
-                <button type="button" className="story-btn sm primary" disabled={!mayEdit || applying} onClick={onApply}>
-                  {applying ? '添加中…' : linkedCount > 0 ? `添加其余 ${unlinkedCount} 镜` : '添加到画布'}
+              {linkedCount > 0 && (
+                <button type="button" className="story-btn sm" onClick={onLocateAllCanvas}>
+                  在画布中查看
                 </button>
               )}
 
@@ -319,6 +336,10 @@ export function BoardWorkspace({
 
           <BoardList
             access={access}
+            episode={episode.id}
+            makes={makes}
+            ways={ways}
+            choices={choices}
             board={board}
             view={{ layout, hideStills, hideNotes, detailOpen, firstShotId }}
             canReorder={access.editable && filter === 'all'}
@@ -381,6 +402,7 @@ export function BoardWorkspace({
             </section>
           )}
         </section>
+        <BoardFoot store={store} episode={episode.id} makes={makes} ways={ways} primary={!entry || !entryText.trim()} />
       </div>
 
       {detailOpen && any && (
@@ -391,6 +413,8 @@ export function BoardWorkspace({
             row={detail}
             steps={filter === 'all' ? plan.shots : visible.map(({ shot }) => shot)}
             duration={duration}
+            choosing={choosing && choosing.shot === detail?.shot.id ? choosing.what : null}
+            choose={(what) => setChoosing(what && detail ? { shot: detail.shot.id, what } : null)}
             choices={choices}
             validChoiceIds={validChoiceIds}
             actions={actions}

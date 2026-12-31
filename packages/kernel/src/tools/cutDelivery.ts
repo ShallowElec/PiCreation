@@ -24,10 +24,11 @@ import { finishSchema } from '../shared/finish'
 import { because } from '../shared/reason'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { parseSubtitles, placeCues, placeSourceCues } from '../shared/subtitles'
+import { newTakes, updatedNote } from '../shared/takes'
 import { cutSources, detached, endOf, filmLength, laidOut, playedCut, type Caption, type Cut } from '../shared/timeline'
 import { exportCheck, inspectionIssue, type Inspection } from '../taskResult'
 import { cutMedia } from './cutMedia'
-import { activeCutFor, checkCutTarget, cutRange, cutScope, cutTarget, saveAgentCut, saveFilm } from './cut'
+import { activeCutFor, checkCutTarget, isCutOf, cutRange, cutScope, cutTarget, saveAgentCut, saveFilm } from './cut'
 import { MAX_TEXT } from './dispatcher'
 import { filmInstall, followExports, renderCaller } from './filmRender'
 import { downscale } from './picture'
@@ -294,7 +295,7 @@ export function registerCutDelivery(
   registry.register({
     name: 'finish_cut',
     does: ['film.save'],
-    title: '精修与本地审片',
+    title: '全片调整与本地审片',
     source: 'builtin',
     effect: 'edit',
     audience: ['builtin'],
@@ -306,7 +307,7 @@ export function registerCutDelivery(
       authority(ctx, 'finishFilm')
       const { episode, cut } = active(ctx, args)
       const plan = repairPlan(episode, cut, args.operation.ids)
-      if (plan.length !== args.operation.ids.length) throw new KernelError('conflict', '审片意见已变化，请重新确认')
+      if (plan.length !== args.operation.ids.length) throw new KernelError('conflict', '审片问题已变化，请重新确认')
       return {
         title: `确认「${cut.name}」的修复计划？`,
         ...cutApproval(ctx),
@@ -394,13 +395,16 @@ export function registerCutDelivery(
       show(ctx, label, before, frame)
       const job = randomUUID()
       const proposal = await withStop(ctx, by, job, routes.composeFilm({ ...saved(ctx, before), rev: before.rev, operation }, job, by))
-      const { cut, notices, points } = proposal
-      const now = active(ctx, args)
-      if (!equal(now.cut, before.cut)) throw new KernelError('conflict', '剪辑已更改，请重新分析')
+      const { cut, points } = proposal
+      ctx.signal.throwIfAborted()
+      const now = activeCutFor(ctx, options)
+      if (!isCutOf(now, args) || !newTakes(before.cut, now.cut)) throw new KernelError('conflict', '剪辑已更改，请重新分析')
+      const note = updatedNote(before.cut, now.cut, before.episode, operation)
+      const notices = note ? [`${note}，请核对`, ...proposal.notices] : proposal.notices
       let rev = before.rev
       if (args.apply && cut) {
         const episode = applyCreation(before.episode, before.cut, cut)
-        rev = await saveFilm(ctx, options, before, replaceEpisode(before.film, episode), label, notices[0])
+        rev = await saveFilm(ctx, options, before, replaceEpisode(before.film, episode), label, proposal.notices[0])
         if (rev !== before.rev) await ctx.session.written(rev)
       }
       const changed = rev !== before.rev

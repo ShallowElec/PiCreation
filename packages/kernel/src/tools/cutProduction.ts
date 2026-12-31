@@ -5,6 +5,7 @@ import type { AgentService } from '../agentService'
 import { accountOf, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { productionRoutes } from '../routes/production'
+import { showsSince } from '../filmWatch'
 import { checkCreation } from '../shared/applyCreation'
 import { applyProduction } from '../shared/applyProduction'
 import type { AskDetail } from '../shared/ask'
@@ -28,8 +29,9 @@ import { because } from '../shared/reason'
 import { repairLoopSchema } from '../shared/repairLoop'
 import { KernelError } from '../shared/rpc'
 import { linesOf } from '../shared/shotLength'
-import { filmLength, playedCut } from '../shared/timeline'
-import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, reportPage, saveFilm } from './cut'
+import { factsOnNewTakes, goOn, newTakes, replacesNote, resultOnNewTakes, updatedNote } from '../shared/takes'
+import { filmLength, playedCut, type Cut } from '../shared/timeline'
+import { activeCutFor, checkCutTarget, cutRange, cutTarget, editReason, isCutOf, isCutTarget, reportPage, saveFilm } from './cut'
 import { cutApproval, cutOwner, withStop } from './cutDelivery'
 import type { ToolContext, ToolRegistry } from './registry'
 
@@ -37,8 +39,8 @@ type Active = ReturnType<typeof activeCutFor>
 const identity = ({ episode, cut, rev, documentId }: Active) => ({ documentId, rev, episodeId: episode.id, cutId: cut.id })
 type Target = ReturnType<typeof identity>
 type Report = { target: Target; text: string }
-type Preview = { target: Target; cut: Active['cut']; operation: ProductionOp; result: ProductionResult; id: string; reason?: string }
-const expired = () => new KernelError('conflict', '预览或证据已失效，请重新查看当前剪辑')
+type Preview = { target: Target; before: Active; operation: ProductionOp; result: ProductionResult; id: string; reason?: string }
+const expired = (paid?: boolean) => new KernelError('conflict', `预览或证据已失效，${goOn(paid, '请重新查看当前剪辑')}`)
 
 /** The page approves the actual computed plan, not a summary supplied by the model. */
 async function confirm(parts: KernelParts, ctx: ToolContext, title: string, details: AskDetail[], accept: string, run?: 'local' | 'paid') {
@@ -71,10 +73,16 @@ export function registerCutProduction(
   const previews = new WeakMap<ToolContext['handles'], Preview>()
   const observations = new WeakMap<ToolContext['handles'], { target: Target; cut: Active['cut']; evidence: DirectionResult['evidence'] }>()
   function active(ctx: ToolContext, target: Target) {
+    const now = answered(ctx, target)
+    checkCutTarget(now, target)
+    return now
+  }
+  /** The cut that something made of `target` is laid on. */
+  function answered(ctx: ToolContext, target: Target, paid?: boolean) {
     cutOwner(ctx)
     if (parts.current() !== ctx.session) throw expired()
     const now = activeCutFor(ctx, options)
-    checkCutTarget(now, target)
+    if (!isCutOf(now, target)) throw expired(paid)
     return now
   }
   function page(ctx: ToolContext, report: Report, offset = 0) {
@@ -101,14 +109,32 @@ export function registerCutProduction(
       ...(reason && !privateText.test(reason) && { reason }),
     })
   }
+  const basisOf = ({ document: doc, film, episode, cut, offering }: Active) => ({ doc, film, episode, cut, offering })
+  /**
+   * What `operation` made of the cut as it was `before`, on the pictures it plays by `now`, and which of those it did not see.
+   * `replaces` says where it would put a file in the place of a new one, for the person to agree to.
+   */
+  function onNow(before: Active, now: Active, operation: object, result: ProductionResult, seen = before.cut) {
+    if (!newTakes(before.cut, now.cut)) throw expired(result.basedOn !== undefined)
+    const note = updatedNote(seen, now.cut, before.episode, operation)
+    try {
+      const laid = resultOnNewTakes(basisOf(before), basisOf(now), result, operation)
+      const replaces = laid.cut ? replacesNote(before.cut, now.cut, laid.cut, before.episode) : ''
+      const notes = [...(replaces && [replaces]), ...(note && [`${note}，请核对`])]
+      return { result: notes.length ? { ...laid, notices: [...new Set([...notes, ...laid.notices])] } : laid, replaces }
+    } catch (error) {
+      throw error instanceof Error ? because('无法应用结果', error, 'conflict') : error
+    }
+  }
   async function finish(
     ctx: ToolContext,
     before: Active,
     operation: ProductionOp,
-    result: ProductionResult,
+    made: ReturnType<typeof onNow>,
     apply: boolean,
     reason?: string,
-  ) {
+  ): Promise<{ text: string }> {
+    const { result } = made
     const by = cutOwner(ctx)
     const { cut, document, film, offering, episode } = before
     const { points, notices, findings, resolved, scores, comparisons, versions, materials, delivery, otherCuts } = result
@@ -129,7 +155,7 @@ export function registerCutProduction(
         (operation.type === 'chapters' && operation.action === 'trim') ||
         (operation.type === 'director' && ['remember', 'forget', 'inherit'].includes(operation.action)) ||
         (operation.type === 'rework' && operation.action === 'replace')
-      if (approve) {
+      if (approve || made.replaces) {
         const details: AskDetail[] =
           otherCuts?.map(({ episodeId, cut: item }) => ({
             type: 'fact',
@@ -145,15 +171,21 @@ export function registerCutProduction(
         for (const text of notices) details.push({ type: 'text', text })
         for (const point of points) details.push({ type: 'fact', label: `第 ${point.frame + 1} 帧`, value: point.label })
         await confirm(parts, ctx, `应用「${cut.name}」的${label}？`, details, '确认修改')
+        // Another picture that came during the question was not part of it.
+        const now = answered(ctx, target, result.basedOn !== undefined)
+        const late = onNow(before, now, operation, result)
+        if (late.replaces) return finish(ctx, now, operation, late, apply, reason)
       }
       target.rev = await saveFilm(ctx, options, before, next, label, reason ?? notices[0], {
         coupled: productionAtomic(result, operation),
         approved: approve,
+        derived: result.derived,
+        paid: result.basedOn !== undefined,
       })
     }
     if (delivery?.download) parts.emit('handoff', { account: accountOf(by.principal), name: delivery.name, download: delivery.download })
     const preview = changed && !apply ? randomUUID() : undefined
-    if (preview) previews.set(ctx.handles, { id: preview, target, cut, operation, result, ...(reason && { reason }) })
+    if (preview) previews.set(ctx.handles, { id: preview, target, before, operation, result, ...(reason && { reason }) })
     else previews.delete(ctx.handles)
     show(ctx, { ...before, rev: target.rev }, label, points[0], reason)
     const links = result.dependencies
@@ -186,7 +218,7 @@ export function registerCutProduction(
       ...(delivery && { readyForSave: true, expiresInMinutes: 10 }),
     })
   }
-  async function perform(ctx: ToolContext, before: Active, operation: ProductionOp, apply: boolean, reason?: string) {
+  async function perform(ctx: ToolContext, before: Active, operation: ProductionOp, apply: boolean, reason?: string, seen?: Cut) {
     const by = cutOwner(ctx)
     if (productionNeedsRun(operation)) requireScope(by.principal, 'run')
     const target = identity(before)
@@ -249,12 +281,14 @@ export function registerCutProduction(
         'local',
       )
     }
-    if (!equal(active(ctx, target).cut, before.cut)) throw expired()
+    const asked = answered(ctx, target)
+    const takes = newTakes(before.cut, asked.cut)
+    // Its lips were cleared to be moved; those in another picture were not.
+    if (!takes || (operation.type === 'lipSync' && takes.has(operation.id))) throw expired()
     const id = randomUUID()
     const result = await withStop(ctx, by, id, production.run({ ...request, ...(approval && { approval }) }, id, by, ctx))
-    const now = active(ctx, { ...target, rev: result.basedOn ?? target.rev })
-    if (!equal(before.cut, now.cut)) throw expired()
-    return finish(ctx, now, operation, result, apply, reason)
+    const now = answered(ctx, target, result.basedOn !== undefined)
+    return finish(ctx, now, operation, onNow(asked, now, operation, result, seen), apply, reason)
   }
 
   const spokenLine = z
@@ -379,7 +413,7 @@ export function registerCutProduction(
     async run(args, ctx) {
       const before = active(ctx, args)
       const previous = reports.get(ctx.handles)
-      if (!previous || !equal(previous.target, identity(before))) throw expired()
+      if (!previous || !isCutTarget(before, previous.target)) throw expired()
       return page(ctx, previous, args.offset)
     },
   })
@@ -407,35 +441,43 @@ export function registerCutProduction(
     }),
     async run(args, ctx) {
       const before = active(ctx, args)
-      if ('evidence' in args.operation) throw new KernelError('invalid', '请用已授权的导演审片结果，不要手写审片证据')
+      if ('evidence' in args.operation) throw new KernelError('invalid', '请用「小派看画面」已授权的结果，不要手写审片证据')
       let operation = args.operation
+      let seen: Cut | undefined
       if (args.useEvidence) {
         const facts = observations.get(ctx.handles)
-        if (!facts || !equal(facts.target, identity(before)) || !equal(facts.cut, before.cut)) throw expired()
-        operation = { ...operation, evidence: facts.evidence }
+        if (!facts || !isCutOf(before, facts.target) || !newTakes(facts.cut, before.cut)) throw expired()
+        operation = { ...operation, evidence: factsOnNewTakes(facts.cut, before.cut, facts.evidence) }
+        seen = facts.cut
       }
       const parsed = productionSchema.safeParse(operation)
       if (!parsed.success)
         throw new KernelError('invalid', `请按 production_options 提供参数：${z.prettifyError(parsed.error).slice(0, 1200)}`)
       if (parsed.data.type === 'repairLoop') throw new KernelError('invalid', '请使用 repair_cut 确认修复计划')
-      return perform(ctx, before, parsed.data, args.apply, args.reason)
+      if (parsed.data.type === 'rework' && parsed.data.action === 'replace') {
+        const picked = new Set(parsed.data.picks.map(({ id }) => id))
+        // Its versions were chosen before these pictures came.
+        if (before.cut.clips.some((c) => picked.has(c.id) && c.follows && c.shotId && !showsSince(before.bus, args.rev, c.shotId)))
+          throw expired()
+      }
+      return perform(ctx, before, parsed.data, args.apply, args.reason, seen)
     },
   })
   registry.register({
     name: 'apply_cut_production',
     does: ['film.save'],
-    title: '应用制作预览',
+    title: '应用剪辑预览',
     source: 'builtin',
     audience: ['builtin'],
     effect: 'edit',
     description: 'Apply the exact latest produce_cut preview once on its original target. No re-render or new model request.',
     input: z.strictObject({ ...cutTarget, preview: z.string().uuid() }),
     async run(args, ctx) {
-      const before = active(ctx, args)
+      const before = answered(ctx, args)
       const value = previews.get(ctx.handles)
-      if (!value || value.id !== args.preview || !equal(identity(before), value.target) || !equal(before.cut, value.cut)) throw expired()
+      if (!value || value.id !== args.preview || !isCutOf(before, value.target)) throw expired()
       if (productionNeedsRun(value.operation)) requireScope(cutOwner(ctx).principal, 'run')
-      return finish(ctx, before, value.operation, value.result, true, value.reason)
+      return finish(ctx, before, value.operation, onNow(value.before, before, value.operation, value.result), true, value.reason)
     },
   })
   registry.register({
@@ -455,7 +497,7 @@ export function registerCutProduction(
   registry.register({
     name: 'review_direction',
     does: [],
-    title: '导演审片',
+    title: '小派看画面',
     source: 'builtin',
     audience: ['builtin'],
     effect: 'run',
@@ -506,12 +548,12 @@ export function registerCutProduction(
       }
       const script = args.script ? directionScript(cut, episode, range).flatMap((row) => row.words) : []
       details.push({ type: 'text', text: script.length ? `随附文字：\n${script.join('\n')}` : '不附带剧本、对白或字幕文字。' })
-      if (args.apply) details.push({ type: 'text', text: '审片结果将写入本版的审片意见。' })
-      await confirm(parts, ctx, '允许本次导演审片发送这些内容？', details, '确认发送', 'paid')
+      if (args.apply) details.push({ type: 'text', text: '审片结果将写入本版的审片问题。' })
+      await confirm(parts, ctx, '允许小派看画面时发送这些内容？', details, '确认发送', 'paid')
       if (!equal(active(ctx, args).cut, cut)) throw expired()
-      show(ctx, before, '导演审片', { frame: range.start, label: '导演审片' })
+      show(ctx, before, '小派看画面', { frame: range.start, label: '小派看画面' })
       const id = randomBytes(16).toString('hex')
-      const stop = () => agent.abortOnce('导演审片', id, by)
+      const stop = () => agent.abortOnce('看画面', id, by)
       ctx.signal.throwIfAborted()
       ctx.signal.addEventListener('abort', stop, { once: true })
       try {
@@ -534,18 +576,19 @@ export function registerCutProduction(
           },
           by,
         )
-        if (!equal(active(ctx, args).cut, cut)) throw expired()
-        const target = identity(before)
+        const now = answered(ctx, args)
+        const { result: laid } = onNow(before, now, { range }, result)
+        const { notices, points, findings } = laid
+        const target = identity(now)
         if (args.apply)
           target.rev = await saveFilm(
             ctx,
             options,
-            before,
-            applyProduction(film, episode, cut, result, document, offering, randomUUID, Date.now()),
+            now,
+            applyProduction(now.film, now.episode, now.cut, laid, now.document, now.offering, randomUUID, Date.now()),
           )
         observations.set(ctx.handles, { target, cut, evidence: result.evidence })
-        const { notices, points, findings } = result
-        return report(ctx, target, { notices, points, findings, observations: result.evidence.length, changed: target.rev !== before.rev })
+        return report(ctx, target, { notices, points, findings, observations: result.evidence.length, changed: target.rev !== now.rev })
       } finally {
         ctx.signal.removeEventListener('abort', stop)
       }

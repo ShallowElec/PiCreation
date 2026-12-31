@@ -1,7 +1,10 @@
 import { chooseCut } from '@picreation/kernel/shared/cutChanges'
-import type { CutDesk, CutGroup, CutMark, CutPreview, CutVisit } from '@picreation/kernel/shared/cutDesk'
+import { replacedBy, type CutDesk, type CutGroup, type CutMark, type CutPreview, type CutVisit } from '@picreation/kernel/shared/cutDesk'
 import { lockText } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { equal } from '@picreation/core'
+import type { Episode } from '@picreation/kernel/shared/film'
+import { againNote, goOn, newTakes, onNewTakes, replacesText, updatedNote } from '@picreation/kernel/shared/takes'
 import { endOf, type Cut, type Track } from '@picreation/kernel/shared/timeline'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
@@ -64,6 +67,8 @@ function currentItems(cut: Cut | undefined) {
   return items
 }
 
+/** The cut a step waits on as it plays by now, and what of it is for the person to look at again. */
+type Waiting = { cut: Cut; episode: Episode }
 type View = { side: keyof CutPreview; group?: CutGroup; mark?: CutMark }
 
 function Preview({
@@ -71,9 +76,10 @@ function Preview({
   visit,
   view,
   selected,
+  waiting,
   playing,
   onPause,
-}: Pick<Props, 'desk' | 'visit' | 'playing' | 'onPause'> & { view: View; selected: string[] }) {
+}: Pick<Props, 'desk' | 'visit' | 'playing' | 'onPause'> & { view: View; selected: string[]; waiting: Waiting | undefined }) {
   const { documentId, turn, version } = desk
   const [pair, setPair] = useState<CutPreview>()
   const [failure, fail] = useState<Worded>()
@@ -94,10 +100,11 @@ function Preview({
   }, [documentId, turn, visit.id, version, attempt])
   const result = useMemo(() => {
     if (!pair) return
-    const { before, after } = pair
     const ids = view.group ? [view.group.id] : selected
     if (!ids.length) return
     try {
+      const before = waiting?.cut ?? pair.before
+      const after = waiting ? onNewTakes(pair.before, before, pair.after, waiting.episode, undefined, [], visit.paid) : pair.after
       const candidate = visit.atomic || ids.length === visit.groups.length ? after : chooseCut(before, after, ids)
       const included = new Set(ids)
       const group = view.group ?? {
@@ -109,7 +116,7 @@ function Preview({
     } catch (error) {
       return { error: wordsOf(error, '无法组合所选改动，请调整选择') }
     }
-  }, [pair, selected, view, visit])
+  }, [pair, selected, view, visit, waiting])
   const issue = failure ?? result?.error
   if (issue)
     return (
@@ -142,6 +149,15 @@ function Preview({
   )
 }
 
+/** `cut` with the `pictures` that some of its clips played when a step was made of it. */
+function playedThen(cut: Cut, pictures: CutVisit['pictures'] = {}): Cut {
+  const clips = cut.clips.map(({ source, ...clip }) => {
+    const asset = pictures[clip.id] ?? source?.asset
+    return { ...clip, ...(asset && { source: { kind: 'image' as const, name: clip.name, ...source, asset } }) }
+  })
+  return { ...cut, clips }
+}
+
 export const AgentChanges = memo(function AgentChanges({
   store,
   desk,
@@ -161,6 +177,25 @@ export const AgentChanges = memo(function AgentChanges({
   const turn = useStore(store, pageTurn)
   const running = turn?.turn === desk.turn
   const rev = useStore(store, (s) => s.rev)
+  // The step is of the cut as it was when the page had caught up with it. Its preview outlives pictures that finish elsewhere.
+  const [shown, show] = useState({ rev, cut })
+  if (shown.rev < visit.rev && shown.rev < rev) show({ rev, cut })
+  // Pictures can have come while the page was elsewhere, or before it was loaded again.
+  const then = useMemo(() => shown.cut && playedThen(shown.cut, visit.pictures), [shown.cut, visit.pictures])
+  const takes = pending && then && cut ? newTakes(then, cut) : undefined
+  const changed = pending && !equal(then, cut) && !takes
+  const episode = editor.film.episodes.find(({ id }) => id === visit.episodeId)
+  const waiting = useMemo(() => (takes?.size && cut && episode ? { cut, episode } : undefined), [takes?.size, cut, episode])
+  const touched = groups.flatMap(({ marks }) => marks.map(({ item }) => item))
+  const updated = waiting && then && updatedNote(then, waiting.cut, waiting.episode, { ids: touched })
+  const again = waiting && takes && againNote(takes, visit.made ?? [], waiting.episode)
+  const placed = replacedBy(groups)
+  const replaces =
+    waiting &&
+    replacesText(
+      waiting.episode,
+      placed.flatMap((item) => takes?.get(item) ?? []),
+    )
   const sending = useStore(store, (s) => !!s.agentSending)
   const [sent, setSent] = useState<number>()
   const saving = sending || sent === desk.version || !!turn?.stopping
@@ -199,9 +234,11 @@ export const AgentChanges = memo(function AgentChanges({
     ? '原剪辑已删除，请跳过这一步。'
     : readOnly
       ? '剪辑只读，不能修改。'
-      : pending && rev !== visit.rev
-        ? '项目已更新，请跳过这一步，让小派重新检查。'
-        : undefined
+      : changed
+        ? `项目已更新，${goOn(visit.paid, '请跳过这一步，让小派重新检查')}。`
+        : again
+          ? `${again}，${goOn(visit.paid, '请跳过这一步，让小派重新运行')}。`
+          : undefined
   const canRestore = !!visit.applied.length && !atomic
   const pendingVisit = desk.visits.find((one) => one.state === 'pending')
   const decide = async (ids: string[] | 'stop') => {
@@ -234,7 +271,7 @@ export const AgentChanges = memo(function AgentChanges({
         state.agentVisit?.turn !== desk.turn ||
         state.agentVisit.visit !== visit.id ||
         (running && pageTurn(state)?.turn !== desk.turn) ||
-        (ids.length && (!editor.isCurrent(editor.film) || (pending && state.rev !== visit.rev)))
+        (ids.length && (!editor.isCurrent(editor.film) || changed))
       )
         throw new Error('剪辑已更新，请核对后重试')
       const instruction = running && draft.instruction.trim()
@@ -246,6 +283,7 @@ export const AgentChanges = memo(function AgentChanges({
         rev: state.rev,
         action: pending ? 'accept' : 'restore',
         groups: ids,
+        ...(replaces && { pictures: Object.fromEntries(placed.map((item) => [item, takes?.get(item)?.source?.asset ?? ''])) }),
         ...(instruction && { instruction }),
         ...(decision.trim() && { decision: decision.trim() }),
       })
@@ -262,6 +300,8 @@ export const AgentChanges = memo(function AgentChanges({
   }
   const footer = (
     <div className="film-studio film-agent-decisions">
+      {replaces && !reason && <p role="status">{replaces}</p>}
+      {updated && !reason && <p role="status">{updated}</p>}
       {(failure || reason) && (
         <div role="alert">
           {failure?.message ?? reason}
@@ -290,7 +330,7 @@ export const AgentChanges = memo(function AgentChanges({
               aria-label="决定理由"
               rows={1}
               maxLength={1000}
-              placeholder="决定理由，记入审片记录（可选）"
+              placeholder="决定理由，记入改动记录（可选）"
               value={decision}
               onChange={(event) => explain(event.target.value)}
               disabled={saving}
@@ -403,7 +443,16 @@ export const AgentChanges = memo(function AgentChanges({
                     {atomic ? '对比整步' : '仅对比此组'} · {view.group.label}
                   </p>
                 )}
-                <Preview key={desk.version} desk={desk} visit={visit} view={view} selected={selected} playing={playing} onPause={onPause} />
+                <Preview
+                  key={desk.version}
+                  desk={desk}
+                  visit={visit}
+                  view={view}
+                  selected={selected}
+                  waiting={waiting}
+                  playing={playing}
+                  onPause={onPause}
+                />
               </>
             ))}
         </div>

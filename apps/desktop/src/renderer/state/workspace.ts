@@ -3,6 +3,7 @@ import type { CutTarget } from '@picreation/kernel/shared/agent'
 import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import type { BoardPicks } from '@picreation/kernel/shared/shotRecipe'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import type { Added } from '../actions/added'
 import type { Draft, RunsWith } from '../actions/image'
@@ -11,6 +12,7 @@ import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
+import type { AiTool } from '../film/toolParts'
 import { CANVAS, type Away, type Where } from '../places/places'
 import type { State, Store } from '../store'
 
@@ -57,6 +59,14 @@ export interface ToRemove {
 }
 
 export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
+
+/** The pages of a project by name, in the order every page shows them. */
+export const PAGES: readonly (readonly [Workspace, string])[] = [
+  ['canvas', '画布'],
+  ['script', '剧本'],
+  ['board', '分镜'],
+  ['edit', '剪辑'],
+]
 
 /** Of each page the panels the person opened or closed, and whether they show. */
 export type Panels = Partial<Record<Workspace, Partial<Record<'left' | 'right', boolean>>>>
@@ -112,7 +122,7 @@ interface PersonalWorkspace {
    */
   start: StartDraft
   /**
-   * What the search in the ✦ row looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
+   * What the search in the canvas's rail looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
    * search is closed. A view setting, not saved.
    */
   search: string
@@ -151,6 +161,8 @@ interface PersonalWorkspace {
   canvasHint: (CanvasTarget & { client: string }) | null
   /** A null id starts voice design on an empty canvas, without creating a card first. */
   studio: { id: string; result?: number; reuse?: true } | { id: null } | null
+  /** A question's card or a panel of the rail is open over the canvas or its page. */
+  cornerOpen: boolean
   /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
   askFirst: { id: string } | null
   /** Proposals the person opened for review on this page. Never part of their own prompt or its sent history. */
@@ -163,6 +175,8 @@ interface PersonalWorkspace {
   agentSending: symbol | null
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
+  /** In a project, the sidebar is open over the page. */
+  menu: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
   agentLine: boolean
   /** The turn the person chose to watch without it moving their view. */
@@ -251,12 +265,14 @@ export function personalWorkspace(): PersonalWorkspace {
     question: null,
     canvasHint: null,
     studio: null,
+    cornerOpen: false,
     askFirst: null,
     agentDrafts: [],
     agentPrompts: [],
     agentDraft: '',
     agentSending: null,
     openAgent: false,
+    menu: false,
     agentLine: false,
     agentManual: null,
     agentSeek: null,
@@ -309,12 +325,14 @@ export interface WorkspaceState extends PersonalWorkspace {
   focusClip?: string
   /** What the person opened or closed beside each page of a film (panels.ts); this device keeps it (`keepPanels`). */
   panels: Panels
+  /** The tools of 「AI 工具」 used in 剪辑, the last first, which is the one it opens at. */
+  aiTools: readonly AiTool[]
   /** The film plays in 剪辑. */
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport; reviewPoints?: Delivery['reviewPoints'] } | null
-  /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
-  storyAt: { x: number; y: number } | null
+  /** The script was opened from the canvas to be written, so its field takes the keys. */
+  writeScript: boolean
   /** The board was opened to begin with, which starts it with an empty shot to write, cleared once applied. */
   firstShot: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
@@ -352,14 +370,24 @@ export interface WorkspaceState extends PersonalWorkspace {
   /** What a left drag on the canvas does: select, or pan as Space held does. Not saved. */
   tool: 'select' | 'pan'
   /**
-   * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
-   * opened again. A view setting, not saved.
+   * 更多参数 beside the canvas is closed, for every selection until it is opened; this device keeps it (`keepInspector`).
    */
   inspectorFolded: boolean
+  /**
+   * The picture 更多参数 shows for while closed, as something asked for a setting its card is too small to hold; null
+   * once the selection changes. This device keeps nothing of it (`paramsOpen`).
+   */
+  inspectorLent: string | null
+  /** The panel of a picture's own page is folded: open on every new page, where it holds what the page is for. */
+  pageFolded: boolean
+  /** What the control row of the one picture selected, `id`, has no room for, which 更多参数 then holds. */
+  rowLeft: { id: string; shape: boolean; tier: boolean } | null
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
   /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
   opened: Opened
+  /** What the shots of each episode are made with on its storyboard; this device keeps it for each project (`keepBoardPicks`). */
+  boardPicks: BoardPicks
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
    * inspector's run button or from the one on the picture's page; null once closed.
@@ -402,9 +430,10 @@ export function workspaceState(): WorkspaceState {
     toRemove: null,
     workspace: 'canvas',
     panels: {},
+    aiTools: ['导演'],
     filmPlays: false,
     exportDialog: null,
-    storyAt: null,
+    writeScript: false,
     firstShot: false,
     place: CANVAS,
     lastSection: {},
@@ -420,9 +449,13 @@ export function workspaceState(): WorkspaceState {
     writeText: null,
     renameNode: null,
     tool: 'select',
-    inspectorFolded: false,
+    inspectorFolded: true,
+    inspectorLent: null,
+    pageFolded: false,
+    rowLeft: null,
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
+    boardPicks: {},
     choosingPlace: null,
     choosingModel: null,
     sweeping: null,

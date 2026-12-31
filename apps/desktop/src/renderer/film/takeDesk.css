@@ -1,6 +1,6 @@
 .film-workspace.take-desk {
-  background: var(--ui-ground);
-  color: var(--ui-ink);
+  background: var(--sr-s1);
+  color: var(--sr-t1);
   padding-bottom: calc(var(--corner-height, 44px) + 10px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -12,20 +12,20 @@
   flex: none;
   gap: 12px;
   padding: 5px clamp(12px, 2vw, 28px);
-  border-bottom: 1px solid var(--ui-hair);
-  background: var(--ui-pane);
-  color: var(--ui-dim);
+  border-bottom: 1px solid var(--sr-hair);
+  background: var(--sr-s2);
+  color: var(--sr-t2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .take-header > :is(button, strong) {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   flex: none;
 }
 
 .take-header strong {
-  border-left: 1px solid var(--ui-hair);
+  border-left: 1px solid var(--sr-hair);
   padding-left: 14px;
 }
 
@@ -46,18 +46,7 @@
 .take-header select {
   min-width: 128px;
   max-width: 36%;
-  padding-inline: 10px;
-  height: 32px;
-  font: inherit;
-  color: var(--ui-ink);
-  background: var(--ui-lift);
-  border-radius: 7px;
-  border: 1px solid var(--ui-hair);
   text-overflow: ellipsis;
-}
-
-.take-header select:hover {
-  border-color: var(--ui-quiet);
 }
 
 .take-desk > .take-stage {

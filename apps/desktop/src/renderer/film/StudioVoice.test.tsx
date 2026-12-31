@@ -7,7 +7,7 @@ import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import type { StudioTab } from './productionJob'
 import { useFilm } from './project'
-import { StudioVoice } from './StudioVoice'
+import { StudioDialogue, StudioRoles } from './StudioVoice'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
@@ -95,6 +95,13 @@ const cut: Cut = {
 }
 const box: StudioTab['box'] = [0.2, 0.4, 0.5, 0.6]
 type Options = Partial<Pick<StudioTab, 'selectedIds' | 'cut' | 'blocked' | 'box' | 'frame' | 'busy' | 'readOnly' | 'range'>>
+const StudioVoice = (view: Parameters<typeof StudioRoles>[0]) => (
+  <>
+    <StudioRoles {...view} />
+    <StudioDialogue {...view} />
+  </>
+)
+
 function open(initial: Options = {}) {
   const { store } = openProject([], undefined, {
     backend,

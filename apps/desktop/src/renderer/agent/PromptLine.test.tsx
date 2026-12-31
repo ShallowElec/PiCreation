@@ -169,6 +169,32 @@ it('a late reply after a handover neither enters the new history nor releases th
   expect(prompt.mock.calls).toEqual([['灯塔'], ['海岸']])
 })
 
+it.each([
+  ['goes on following as a press on its button folds the line', 'pointerdown', undefined, '.ask-agent', true],
+  ['goes on following as Enter there does', 'keydown', 'Enter', '.ask-agent', true],
+  ['goes on following as Space there does', 'keydown', ' ', '.ask-agent', true],
+  ['goes on following as Escape there does', 'keydown', 'Escape', '.ask-agent', true],
+  ['stops following at a press elsewhere', 'pointerdown', undefined, '.canvas', false],
+])('%s', async (_, type, key, on, follows) => {
+  class Key extends Event {
+    key = key
+  }
+  class Target {
+    matches = () => false
+    closest = (query: string) => (query === on ? this : null)
+  }
+  vi.stubGlobal('KeyboardEvent', Key)
+  vi.stubGlobal('Element', Target)
+  vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
+  const { store, shown } = line()
+  await shown.type(FIELD, '灯塔')
+  await shown.press(FIELD, 'Enter')
+  store.set({ agentLine: true })
+  const event = Object.defineProperty(key ? new Key(type) : new Event(type), 'target', { value: new Target() })
+  await shown.settle(() => void window.dispatchEvent(event))
+  expect(store.state.followPrompt?.turn).toBe(follows ? 't1' : undefined)
+})
+
 it('does not attach an old turn to a reopened document in the same window', async () => {
   const pending = Promise.withResolvers<{ turn: string }>()
   vi.spyOn(api, 'agentPrompt').mockReturnValueOnce(pending.promise)

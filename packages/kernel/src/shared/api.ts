@@ -455,7 +455,7 @@ export type Settings = Pick<Recipe, 'model' | 'tier' | 'width' | 'height' | 'cou
 
 /**
  * The animations that can be turned off on their own: the camera gliding to a place, the canvas coasting after a
- * pan, a detail card flying out of the stack, a picture developing out of star noise, cards unfolding from the star,
+ * pan, a detail card flying out of the stack, a picture developing out of star noise, cards unfolding from the corner of the window,
  * the canvas sliding aside for a place beside it (the model library, settings and the like), and the faint starlight
  * things shed as they move.
  */
@@ -877,9 +877,15 @@ export interface History {
   undo?: string
   /** The revision the step `undo` names last wrote at, which tells it from another step of the same name. */
   undoRev?: number
+  /** The cuts, by their records' ids, that the step `undo` names changed, or whose comments it did; absent for none. */
+  undoCuts?: string[]
+  /** The cuts under which taking it back changes something an answer about them would be lost by: how long a shot lasts, or the film around them. */
+  undoOver?: string[]
   redo?: string
   /** The revision at which the step `redo` names was last taken back, as `undoRev` tells it apart. */
   redoRev?: number
+  redoCuts?: string[]
+  redoOver?: string[]
 }
 
 /**

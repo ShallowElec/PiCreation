@@ -19,7 +19,7 @@ import { filmChange } from '@picreation/kernel/shared/reviews'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { joinsFollowed } from '@picreation/kernel/shared/shots'
 import { placeAfter, stepsOf, type Step } from '@picreation/kernel/shared/steps'
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { wordsOf } from '../../shared/failure'
 import { cardOf, commandFor, commandOf, partsOf, stepsIn, withParts } from '../actions/cards'
 import { explain, isOutdated } from '../actions/refusal'
@@ -222,8 +222,8 @@ class Writer {
     if ((opened.episode ?? id) !== id || (opened.cuts[id] ?? activeCut) !== activeCut) this.turnTo(id, activeCut)
   }
 
-  private turnTo(episode: string, cut: string) {
-    this.store.set({ opened: { episode, cuts: { ...this.store.state.opened.cuts, [episode]: cut } } })
+  private turnTo(episode: string, cut?: string) {
+    this.store.set({ opened: { episode, cuts: { ...this.store.state.opened.cuts, ...(cut !== undefined && { [episode]: cut }) } } })
   }
 
   /** Goes on with what the page's copy of the project holds by now. */
@@ -697,7 +697,7 @@ class Writer {
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
   open = async (id: string, name?: string): Promise<boolean> => {
     const made = name === undefined || (await this.change((film) => ({ ...film, episodes: [...film.episodes, emptyEpisode(id, name)] })))
-    if (made) this.store.set({ opened: { ...this.store.state.opened, episode: id } })
+    if (made) this.turnTo(id)
     return made
   }
 
@@ -837,3 +837,14 @@ export function useFilm(store: Store) {
   return { ...value, change, changeEpisode: writer.changeEpisode, open: writer.open, flush: writer.flush, answer: writer.answer, isCurrent }
 }
 export type FilmEditor = ReturnType<typeof useFilm>
+
+/**
+ * A number that moves on when `what`, such as the film and a cut, changes, for what was checked or worked out from that. The
+ * project's revision would not do: each picture that finishes on the canvas raises it, whether or not the cut plays it.
+ */
+export function useSeen(...what: unknown[]): number {
+  const [seen, see] = useState({ what, count: 0 })
+  if (equal(seen.what, what)) return seen.count
+  see({ what, count: seen.count + 1 })
+  return seen.count + 1
+}

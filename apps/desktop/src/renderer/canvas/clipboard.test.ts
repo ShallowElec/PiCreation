@@ -213,6 +213,16 @@ describe('a copied card that follows a shot of a film', () => {
     expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
   })
 
+  it.each<[string, ProjectDocument, string]>([
+    ['stays without a name of its own where the shot is', film, '未命名'],
+    ['has the name it showed as its own elsewhere', described(), '船靠岸'],
+  ])('named by its shot, %s', (_, into, name) => {
+    const unnamed = { ...film, nodes: { ...film.nodes, p: { ...p, params: { ...film.nodes['p']!.params, name: '未命名' } } } }
+    const [node] = settledIn(copy(unnamed, ['p'], () => undefined)!.nodes, into)
+    expect(node!.params['name']).toBe(name)
+    expect(node).not.toHaveProperty('title')
+  })
+
   it('without a recipe is of no shot elsewhere, and is as it was', () => {
     const plain = { ...film, nodes: { ...film.nodes, p: { ...p, params: { ...p.params, shotId: 's1', recipe: null } } } }
     const [node] = settledIn(copy(plain, ['p'], () => undefined)!.nodes, described())

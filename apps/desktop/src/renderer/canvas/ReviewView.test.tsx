@@ -48,6 +48,7 @@ const commands: ReviewCommands = {
 function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run'], of = pictures) {
   const store = new Store(
     {
+      document: { nodes: {}, edges: {} },
       runs: [],
       preferences: {},
       contributions: { entries: [] },

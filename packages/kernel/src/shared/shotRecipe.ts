@@ -1,8 +1,9 @@
 /** What a new card of a shot of a film starts with, and which of its cards have another shape than the film. */
 import type { ProjectDocument } from '@picreation/core'
+import { z } from 'zod'
 import type { Episode } from './film'
 import { clipsInCut } from './followCut'
-import { shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
+import { fitChange, shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
 import { newVideoSeconds } from './shotLength'
 import { shotAt, type ShotPlace } from './shotPlaces'
 import { askedSeconds, cardsOf, shotShows } from './shots'
@@ -73,6 +74,49 @@ export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recip
   const lengths = offering.models.find(({ id }) => id === recipe.model)?.limits?.durations?.toSorted((a, b) => a - b)
   const duration = lengths?.find((length) => length >= seconds) ?? lengths?.at(-1) ?? Math.min(LONGEST, Math.ceil(seconds))
   return { ...shaped, duration }
+}
+
+/**
+ * `usual`, what a person's new picture starts with, with the model and 质量 that the storyboard of `episode` used last: those
+ * of the card that came to a shot of it last, of a model offered here.
+ */
+export function boardRecipe(doc: ProjectDocument, episode: Pick<Episode, 'story'>, usual: Recipe, offering: Offering): Recipe {
+  const [last] = episode.story.shots
+    .flatMap(({ id }) => cardsOf(doc.nodes, id))
+    .filter(({ p: { recipe } }) => recipe?.output === 'image' && offering.models.some(({ id }) => id === recipe.model))
+    .toSorted((a, b) => (b.p.shotSince ?? 0) - (a.p.shotSince ?? 0))
+  const { model, tier } = last?.p.recipe ?? usual
+  return model === usual.model && tier === usual.tier ? usual : fitChange(usual, { model, tier }, offering)
+}
+
+/** What a person last chose to make shots with, on a storyboard; its size only where they picked one other than the film's. */
+const boardPick = z.object({
+  model: z.string(),
+  tier: z.string(),
+  size: z.object({ width: z.number().positive(), height: z.number().positive() }).optional(),
+})
+export type BoardPick = z.infer<typeof boardPick>
+
+/** The same by episode: for `all` its shots, and for each of the `shots` that is to differ from them. */
+export const boardPicksSchema = z.record(z.string(), z.object({ all: boardPick.optional(), shots: z.record(z.string(), boardPick) }))
+export type BoardPicks = z.infer<typeof boardPicksSchema>
+
+/**
+ * What a new card of shot `shot` starts with: the choice for that shot, else the one for all of `episode`, while its model
+ * is offered here, else what the storyboard used last (`boardRecipe`); in the size picked, or the film's (`shotRecipe`).
+ * It makes one picture, however many a person's others draw: a storyboard has many shots, and more come from the card.
+ */
+export function pickedRecipe(
+  doc: ProjectDocument,
+  episode: Pick<Episode, 'id' | 'story'>,
+  shot: string,
+  { usual, picks, offering }: { usual: Recipe; picks: BoardPicks; offering: Offering },
+): Recipe {
+  const { all, shots } = picks[episode.id] ?? {}
+  const pick = [shots?.[shot], all].find((one) => one && offering.models.some(({ id }) => id === one.model))
+  const one = { ...usual, count: 1 }
+  const start = pick ? fitChange(one, { model: pick.model, tier: pick.tier }, offering) : boardRecipe(doc, episode, one, offering)
+  return { ...shotRecipe(doc, shot, start, offering), ...pick?.size }
 }
 
 /** A card that would have another shape once made again in that of the film. */

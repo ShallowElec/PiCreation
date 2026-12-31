@@ -1,4 +1,4 @@
-import { readImage, type Result } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, type Result } from '@picreation/kernel/shared/image'
 import { editFrames, maskIssue, type StudioMedia } from '@picreation/kernel/shared/studio'
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { Play, Sound } from '../../icons'
@@ -399,7 +399,7 @@ export function MaskPicker({
     for (const node of Object.values(nodes)) {
       const picture = readImage(node)
       picture?.results.forEach((r, i) => {
-        if (r.tracking) add(r.tracking.mask, `${picture.name} · 结果 ${i + 1}`)
+        if (r.tracking) add(r.tracking.mask, `${cardTitle({ nodes }, picture)} · 结果 ${i + 1}`)
       })
     }
     return list

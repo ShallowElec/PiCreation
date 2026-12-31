@@ -36,7 +36,7 @@ import { clipAt, endOf, filmLength, playedCut, type PlayedCut } from './shared/t
 type Send = (message: FilmAssistInput['message'], check: () => void) => Promise<string>
 export type DirectionInput = (send: Send) => Promise<DirectionResult>
 type Panel = Pick<DirectionFact, 'ref' | 'item' | 'second' | 'frame'>
-const invalid = () => new KernelError('refused', '小派没有返回有效的导演审片结果，请缩小范围后重试')
+const invalid = () => new KernelError('refused', '小派看画面后没有返回有效结果，请缩小范围后重试')
 const ordinal = z.int().positive()
 const issue = z.strictObject({
   panel: ordinal,
@@ -332,7 +332,7 @@ export function directionInput(
       if (reused) reviewed.notices.push(`已复用 ${reused} 组未变的审片结论，本次向模型发送 ${calls - reused} 次。`)
       books.set(owner, next)
       prior.set(session, books)
-      return reviewed
+      return { ...reviewed, workedOn: { rev: session.bus.rev, cut } }
     } catch (error) {
       if (error instanceof KernelError) throw error
       throw new KernelError('unavailable', isFull(error) ? DISK_FULL : '无法读取审片画面，请检查素材和 FFmpeg')

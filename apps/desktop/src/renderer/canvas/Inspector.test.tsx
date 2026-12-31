@@ -14,13 +14,15 @@ import { commandsOf, mount } from '../fakeDom'
 import { leftOfCards } from '../film/project'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
-import { keepFolds, Store } from '../store'
+import { keepFolds, keepInspector, Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
-import { chooseModel, runAll } from './CardControls'
+import { chooseModel, choosePlace, RunAll, runAll } from './CardControls'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
+import { RunOne } from './cardControls/RunOne'
+import { FrameBar } from './FrameNode'
 import { CardTiers } from './lod'
-import { CardTools } from './SelectionToolbar'
+import { CardTools, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { createIndex } from './spatial'
 import { SweepFields } from './SweepFields'
 import { keyHandlers } from './useCanvasKeys'
@@ -68,8 +70,8 @@ const picture = (id: string, recipe = made()) => ({
   params: { name: '灯塔', recipe, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 })
 
-const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend, edges = {}) =>
-  new Store(
+const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend, edges = {}) => {
+  const store = new Store(
     {
       project: { name: '海', dir: '/projects/sea' },
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges },
@@ -90,12 +92,21 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
     } as unknown as Session,
     { state: 'idle' },
   )
+  store.set({ inspectorFolded: false })
+  return store
+}
 
 const none = () => undefined
 const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }
+/** What stands beside the card of a selection: 更多参数, and over a picture's card too small for its own, its run. */
 const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
-  <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
+  <>
+    {inspected.kind === 'picture' && <RunOne store={store} id={inspected.id} tiers={tiers} actions={actions} also={undefined} />}
+    <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} />
+  </>
 )
+/** The run button of several pictures, which the bar over them holds. */
+const runBar = (store: Store, ids: string[]) => <RunAll store={store} ids={ids} actions={actions} />
 
 it('shows the source recording length instead of the strip dimensions in a sound recipe', () => {
   const audio = { kind: 'audio' as const, asset: `${'b'.repeat(64)}.wav`, width: 1024, height: 256, duration: 2.25 }
@@ -298,8 +309,7 @@ it('does not present another machine’s run as a Colab run', async () => {
 })
 
 /** Picture `n1` selected: its card, and the inspector beside it. */
-function selectedCard(info = backend, writing: string | null = null) {
-  const node = picture('n1')
+function selectedCard(info = backend, writing: string | null = null, node = picture('n1')) {
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
@@ -344,16 +354,143 @@ function selectedCard(info = backend, writing: string | null = null) {
   return { page, store, view }
 }
 
+/** What the panel's labels name of `words`, with the picture's card drawn at `tier`. */
+async function labelled(tier: 'full' | 'compact', words: string[], recipe = made(), left = {}) {
+  const store = storeWith([picture('n1', recipe)], [], leveledHere)
+  store.set({ preferences: { ...store.state.preferences, advanced: true }, ...left })
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
+  await page.settle()
+  const shown = [page.text(), ...page.tagged('textarea').map((field) => field.placeholder)].join()
+  return words.filter((word) => shown.includes(word))
+}
+
+/** Model `m`, in two 质量, on an engine here that samples. */
+const leveledHere = {
+  models: [{ id: 'm', name: 'SDXL', tiers: ['fast', 'high'], capabilities: ['text-to-image'], backend: 'a' }],
+  backends: [{ id: 'a', name: '本机', ready: true, offers: { controls: [], loras: [], vaes: [], samplers: ['euler'], schedulers: [] } }],
+  runsOn: {},
+} as unknown as BackendInfo
+
+const ON_CARD = ['描述你想要的画面', '运行于', '质量', '比例', '数量']
+const BESIDE = ['反向提示词', '输入', '自定义尺寸', '步数', '种子']
+
+it.each<['full' | 'compact', string[]]>([
+  ['full', BESIDE],
+  // 自定义 is in 比例's own menu there.
+  ['compact', [...ON_CARD, ...BESIDE.filter((word) => word !== '自定义尺寸')]],
+])('更多参数 beside a card drawn %s holds what that card does not', async (tier, holds) => {
+  expect(await labelled(tier, [...ON_CARD, ...BESIDE], made({ tier: 'high' }))).toEqual(holds)
+})
+
+it('更多参数 holds 比例 and 质量 of a card too narrow for them', async () => {
+  const left = { rowLeft: { id: 'n1', shape: true, tier: true } }
+  expect(await labelled('full', ON_CARD, made({ tier: 'high' }), left)).toEqual(['质量', '比例'])
+})
+
+it('a narrow card selected leaves its 比例 to 更多参数', async () => {
+  const node = picture('n1', made({ tier: 'high' }))
+  const { page } = selectedCard(leveledHere, null, { ...node, params: { ...node.params, size: 240 } })
+  await page.settle()
+  expect(page.text()).toContain('比例')
+})
+
+it('更多参数 is closed until it is opened, then stays so for every selection and after a restart', async () => {
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  const load = () => {
+    const store = storeWith([picture('a'), picture('b')])
+    store.set({ inspectorFolded: new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' }).state.inspectorFolded })
+    keepInspector(store, storage)
+    return store
+  }
+  const store = load()
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  const open = () => page.tagged('aside').length
+  const seen = [open()]
+  await page.settle(() => store.set({ inspectorFolded: false }))
+  page.show(inspector(store, { kind: 'picture', id: 'b' }))
+  seen.push(open())
+  page.show(inspector(load(), { kind: 'picture', id: 'b' }))
+  seen.push(open())
+  await page.click(page.said().find((b) => b.startsWith('关闭更多参数')) ?? '')
+  page.show(inspector(load(), { kind: 'picture', id: 'b' }))
+  expect([...seen, open()]).toEqual([0, 1, 1, 0])
+})
+
 it.each([
-  ['on its card, drawn in full, the foot only saying what a run takes', 1, { runs: 1, onCard: true }],
-  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: false }],
+  ['on its card, 更多参数 staying closed', 1, 0],
+  ['in 更多参数, which opens, once its card is too small for controls', 0.5, 1],
+])('what a run asks for, where it runs or another model, opens %s', async (_, z, panels) => {
+  const { page, store, view } = selectedCard(twoPlaces())
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
+  await page.settle(() => vi.advanceTimersByTime(120))
+  await page.settle(() => store.set({ inspectorFolded: true }))
+  await page.settle(() => choosePlace(store, 'n1'))
+  const place = page.text().includes('第一次用这个模型时问一次')
+  const beside = page.tagged('aside').length
+  await page.settle(() => store.set({ choosingPlace: null, inspectorFolded: true }))
+  await page.settle(() => chooseModel(store, 'n1'))
+  const models = page.tagged('button').filter((b) => b.role === 'menuitemradio').length
+  const after = page.tagged('aside').length
+  expect({ place, beside, models, after }).toEqual({ place: true, beside: panels, models: 1, after: panels })
+  // Opened so, it stays once the choice is made, though the person keeps it closed.
+  await page.settle(() => store.set({ choosingModel: null }))
+  expect({ panels: page.tagged('aside').length, folded: store.state.inspectorFolded }).toEqual({ panels, folded: true })
+})
+
+it('a chooser open on a card goes with its controls as the person zooms out, opening no panel', async () => {
+  const { page, store, view } = selectedCard(twoPlaces())
+  await page.settle(() => store.set({ inspectorFolded: true }))
+  await page.settle(() => chooseModel(store, 'n1'))
+  const open = () => page.tagged('button').some((b) => b.role === 'menuitemradio')
+  const before = open()
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z: 0.5 }))
+  await page.settle(() => vi.advanceTimersByTime(120))
+  expect([before, open(), page.tagged('aside').length, store.state.choosingModel]).toEqual([true, false, 0, null])
+})
+
+it.each<['full' | 'compact', boolean]>([
+  ['full', false],
+  ['compact', true],
+])('更多参数 beside a card drawn %s has 创作 and the heading 提示词 only where the card has neither: %j', async (tier, shown) => {
+  const store = storeWith([picture('n1')], [], leveledHere)
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
+  await page.settle()
+  expect({
+    make: page.said().includes('创作工具箱'),
+    // The headings: with the prompt on the card, what must not appear is all the panel has of words.
+    prompt: page.said().includes('提示词'),
+    negative: page.said().includes('反向提示词'),
+  }).toEqual({ make: shown, prompt: shown, negative: !shown })
+})
+
+it.each<[string, 'full' | 'compact', object, boolean]>([
+  ['not of a card that shows ⚙', 'full', {}, false],
+  ['of a card drawn too small for it', 'compact', {}, true],
+  ['of an imported picture, which has no controls', 'full', { recipe: null }, true],
+])('the bar over a picture has 更多参数, %s', async (_, tier, params, shown) => {
+  const node = picture('n1')
+  const store = storeWith([{ ...node, params: { ...node.params, ...params } }])
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
+  const page = mount(<ParamsButton store={store} tiers={tiers} solo="n1" />)
+  expect(page.said().some((b) => b.startsWith('更多参数'))).toBe(shown)
+})
+
+it.each([
+  ['on its card, drawn in full', 1, { runs: 1, over: false }],
+  ['in the bar over it, once its card steps down to compact', 0.5, { runs: 1, over: true }],
 ])('the one picture selected has one run button: %s', async (_, z, where) => {
   const { page, view } = selectedCard()
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
     runs: page.said().filter((b) => b.startsWith('再生成')).length,
-    onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
+    over: page.tagged('div').some((a) => a.class === 'bar selection-run'),
   }).toEqual(where)
 })
 
@@ -466,7 +603,7 @@ function askingWhere() {
   return { store, page: mount(inspector(store, { kind: 'picture', id: 'n1' })) }
 }
 
-it('the inspector’s run button for a model not yet told where it runs says what fixes it, as the card’s does', async () => {
+it('the run button over a card too small for its own, for a model not yet told where it runs says what fixes it, as the card’s does', async () => {
   const { page } = askingWhere()
   await page.settle()
   const count = (word: string) => page.said().filter((b) => b.includes(word)).length
@@ -506,10 +643,10 @@ it('a 缺 1 项 menu left open as its need is met stays closed once an undo brin
   expect(page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')).toBe(false)
 })
 
-it('the run key on several pictures that each lack a model opens what they lack in the inspector, unfolded', async () => {
+it('the run key on several pictures that each lack a model opens what they lack at their run button', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = lacking()
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   await page.settle()
   const { handlers } = keyHandlers({
     store,
@@ -520,7 +657,7 @@ it('the run key on several pictures that each lack a model opens what they lack 
   } as unknown as Parameters<typeof keyHandlers>[0])
   await page.settle(() => handlers.run({ preventDefault: none } as unknown as KeyboardEvent))
   const menu = page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')
-  expect({ menu, folded: store.state.inspectorFolded }).toEqual({ menu: true, folded: false })
+  expect(menu).toBe(true)
 })
 
 it('运行于 of a model nothing here can run is greyed as 未安装, opens no chooser, and leads to the 引擎与平台', async () => {
@@ -620,16 +757,6 @@ it('a video with no inputs says to wire pictures into the video', async () => {
   expect(page.text()).toContain('从其他图片的输出点连线到这段视频。')
 })
 
-it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
-  // A model offered here, so no 缺 1 项 beside the run button takes the room of ⚙.
-  const { page } = selectedCard(offered)
-  await page.settle()
-  await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
-  const folded = { panel: page.tagged('aside').length, tab: page.said().some((b) => b.startsWith('展开参数面板')) }
-  await page.click(page.said().find((b) => b.startsWith('参数面板')) ?? '')
-  expect([folded, page.tagged('aside').length]).toEqual([{ panel: 0, tab: true }, 1])
-})
-
 it('a section folded for one picture stays folded for the next one selected', async () => {
   const store = storeWith([picture('a'), picture('b')])
   const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
@@ -718,22 +845,20 @@ const lacking = () => {
 /** Pictures `a`, making one, and `b`, making three, of model `m`, which runs here. */
 const runnable = () => storeWith([picture('a', made({ count: 1 })), picture('b', made({ count: 3 }))], [], offered)
 
-it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
+it.each<[string, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
   [
-    'the foot of several pictures says each one’s price times its count, added up',
-    { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' },
+    'the run bar of several pictures says each one’s price times its count, added up',
     { a: { seconds: 8, cost: { amount: 0.1, currency: 'USD' } }, b: { seconds: 5, cost: { amount: 0.2, currency: 'USD' } } },
     'US$0.70',
   ],
   [
-    'the foot of a frame whose pictures have no price says each one’s time times its count, added up',
-    { kind: 'frame', id: 'f', name: '海', members: ['a', 'b'] },
+    'the run bar of several whose pictures have no price says each one’s time times its count, added up',
     { a: { seconds: 8 }, b: { seconds: 5 } },
     '约 23 秒',
   ],
-])('%s', async (_, inspected, checks, estimate) => {
+])('%s', async (_, checks, estimate) => {
   vi.spyOn(api, 'check').mockImplementation((id: string) => Promise.resolve({ ok: true, ...checks[id] }))
-  const page = mount(inspector(runnable(), inspected))
+  const page = mount(runBar(runnable(), ['a', 'b']))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
@@ -746,13 +871,13 @@ it.each<[string, Partial<StepCheck>, string]>([
     { unpriced: [{ task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }] },
     '预计花费价格未知',
   ],
-])('the foot of several pictures %s', async (_, step, said) => {
+])('the run bar of several pictures %s', async (_, step, said) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
   vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], ...step }])
   const upscaled = picture('a', made({ count: 1 }))
   Object.assign(upscaled.params, { steps: [{ id: 's1', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }] })
   const store = storeWith([upscaled, picture('b', made({ count: 1 }))], [], offered)
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
   expect(page.text()).toContain(said)
@@ -768,7 +893,7 @@ it.each<[string, object, number | null, object, string]>([
     { cloud: true },
     '预计花费价格未知显卡费率¥2.00/显卡小时',
   ],
-])('the foot of several pictures, one %s', async (_, first, amount, second, said) => {
+])('the run bar of several pictures, one %s', async (_, first, amount, second, said) => {
   const cost = amount === null ? {} : { cost: { amount, currency: 'CNY' } }
   vi.spyOn(api, 'check').mockImplementation(async (id: string) => ({ ok: true, ...(id === 'a' && cost) }))
   const [model] = offered.models
@@ -783,7 +908,7 @@ it.each<[string, object, number | null, object, string]>([
   } as unknown as BackendInfo
   const store = storeWith([picture('a', made({ count: 1 })), picture('b', made({ count: 1, model: 'n' }))], [], info)
   store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } } })
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
   expect(/预计花费.*?(?=全部)/.exec(page.text())?.[0]).toBe(said)
@@ -1042,7 +1167,7 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b')])
   store.set({ preferences: { ...store.state.preferences, budget }, spent })
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   await page.settle()
   expect(/本项目预算还剩(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
 })
@@ -1078,14 +1203,7 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = made()
   const select = vi.fn()
-  const page = mount(
-    <Inspector
-      {...{ store, picks: {}, setPicks: none, sweep: none, deselect: none }}
-      inspected={{ kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }}
-      tiers={new CardTiers()}
-      actions={{ ...actions, select }}
-    />,
-  )
+  const page = mount(<RunAll store={store} ids={['a', 'b']} actions={{ ...actions, select }} />)
   await page.settle()
   await page.click(label)
   await page.settle()
@@ -1106,7 +1224,7 @@ it.each([
   const gone = made({ model: 'old', output: others, refs: [{ kind: 'model', name: 'SDXL' }] })
   const ids = ['v', 'a', 'b', 'c', 'd', 'e', 'f']
   const store = storeWith([picture('v', made({ output: 'video' })), ...ids.slice(1).map((id) => picture(id, gone))], [], offered)
-  const page = mount(inspector(store, { kind: 'pictures', ids, label: '已选 7 张' }))
+  const page = mount(runBar(store, ids))
   await page.settle()
   expect(page.said()).toContain(label)
 })
@@ -1121,7 +1239,7 @@ it.each([
   ],
 ])('the run button of several pictures reads %s', async (_, b, label) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const page = mount(inspector(storeWith([picture('a'), b], [], offered), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(storeWith([picture('a'), b], [], offered), ['a', 'b']))
   await page.settle()
   expect(page.said()).toContain(label)
 })
@@ -1138,7 +1256,7 @@ it.each<[string, string[], string, string | null, string[]]>([
   store.set({
     openRequests: lost.map((node) => ({ id: `r-${node}`, title: '生成', node, kind: 'generate', at: 1, status: 'lost', reconnects: true })),
   })
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect(/¥[\d.]+/.exec(page.text())?.[0] ?? null).toBe(price)
@@ -1159,7 +1277,7 @@ it('全部重新生成 of several pictures carries the price it says, though dea
   const steps = [{ id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }]
   const stepped = (id: string) => ({ ...picture(id), params: { ...picture(id).params, steps } })
   const store = storeWith([stepped('a'), stepped('b')], [], offered)
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   const later = () => page.settle(() => vi.advanceTimersByTime(400))
   await later()
   check.mockReturnValue(new Promise(() => undefined))
@@ -1177,10 +1295,7 @@ it('全部重新生成 of several pictures carries the price it says, though dea
   expect({ said, run: run.mock.calls }).toEqual({ said: true, run: [[['a', 'b'], carried]] })
 })
 
-it.each<[string, Inspected]>([
-  ['a grid’s frame', { kind: 'frame', id: 'f', name: '网格', members: ['a', 'b', 'c'] }],
-  ['several pictures selected', { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }],
-])('the foot of %s with two runs queued says 排队中 and cancels exactly those two in one click', async (_, inspected) => {
+it('the run bar of several with two runs queued says 排队中 and cancels exactly those two in one click', async () => {
   const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b'), picture('c')], [], offered)
@@ -1191,7 +1306,7 @@ it.each<[string, Inspected]>([
     ]),
   })
   const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
-  const page = mount(inspector(store, inspected))
+  const page = mount(runBar(store, ['a', 'b', 'c']))
   await page.settle()
   const queued = page.text().includes('排队中')
   await page.click('全部取消排队')
@@ -1215,7 +1330,7 @@ it('全部停止生成 takes the runs that wait out of the queue before it stops
   })
   const answered: (() => void)[] = []
   const cancel = vi.spyOn(api, 'cancel').mockImplementation(() => new Promise<void>((done) => answered.push(done)))
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }))
+  const page = mount(runBar(store, ['a', 'b', 'c']))
   await page.settle()
   await page.click('全部停止生成')
   const first = cancel.mock.calls.flat()
@@ -1229,7 +1344,7 @@ it('the stop of several pictures restarts the engine once all of them stop and i
   const store = storeWith([picture('a'), picture('b')], [], offered)
   const run = { node: 'a', state: 'running', kind: 'generate', progress: 0.5, stopping: true, unanswered: true } as const
   store.set({ runs: new Map([['a', run]]) })
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(store, ['a', 'b']))
   await page.settle()
   await page.click('重新启动引擎')
   expect(restarted).toHaveBeenCalledOnce()
@@ -1280,7 +1395,12 @@ it.each([
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith(nodes as ReturnType<typeof picture>[], [], offered)
   store.set({ runs: new Map([['a', { node: 'a', state: 'running', kind, progress: 0.4 }]]) })
-  const page = mount(inspector(store, { kind: 'pictures', ids: nodes.map((n) => n.id), label: '已选 3 张' }))
+  const page = mount(
+    runBar(
+      store,
+      nodes.map((n) => n.id),
+    ),
+  )
   await page.settle()
   expect({
     progress: page.text().includes(progress),
@@ -1289,22 +1409,78 @@ it.each([
   }).toEqual({ progress: true, runs: [], stop: true })
 })
 
-it('a queued picture whose card holds no run button has its place in the queue and a worded 取消排队 in the foot', async () => {
+it('the panel says of a run under way only that its GPU is nearly full, as how far it is and what it costs stand on its card', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const store = storeWith([picture('n0'), picture('n1')], [], offered)
-  store.set({
-    runs: new Map([
-      ['n0', { node: 'n0', state: 'running', kind: 'generate', progress: 0.5 }],
-      ['n1', { node: 'n1', state: 'queued', kind: 'generate' }],
-    ]),
-  })
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  const store = storeWith([picture('n1')], [], offered)
+  const run = { progress: 0.42, phase: '采样中', etaSeconds: 30, cost: { amount: 0.5, currency: 'CNY' } }
+  const vram = { usedBytes: 23.5 * 2 ** 30, totalBytes: 24 * 2 ** 30 }
+  store.set({ runs: new Map([['n1', { node: 'n1', state: 'running', kind: 'generate', ...run, vram }]]) })
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, 1, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
   await page.settle()
-  // Words, not an icon's label: the 状态 above says 位置 for the place, so 排队中 over it is the foot's.
-  expect({ place: page.text().includes('排队中第 2 位'), cancel: page.text().includes('取消排队') }).toEqual({ place: true, cancel: true })
+  const text = page.text()
+  expect(['42%', '约 30 秒', '采样中', '约 ¥0.50', '显存 23.5'].filter((word) => text.includes(word))).toEqual(['显存 23.5'])
 })
 
-it('a picture whose run was held after a restart has a worded 继续 in the foot, in its run button’s place, that lets it go', async () => {
+it('the bar over a card too small for its controls says how far its run is, what it costs and where else it may go, 更多参数 closed', async () => {
+  const store = storeWith([picture('n1')], [], offered)
+  const run = { node: 'n1', state: 'running', kind: 'generate', cost: { amount: 0.5, currency: 'CNY' } } as const
+  const under = { ...run, progress: 0.42, phase: '采样中', etaSeconds: 30 }
+  const instead = { to: 'fal', cost: { amount: 0.2, currency: 'CNY' }, places: {} }
+  const waits = {
+    ...run,
+    kind: 'steps',
+    progress: 0,
+    step: { id: 's', index: 0, count: 1 },
+    waits: { why: '正在启动引擎', instead },
+  } as const
+  store.set({ inspectorFolded: true, runs: new Map([['n1', under]]) })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const said = () =>
+    ['采样中', '42%', '约 30 秒', '约 ¥0.50', '停止生成', '正在启动引擎', '改用 fal'].filter((word) => page.text().includes(word))
+  const going = said()
+  await page.settle(() => store.set({ runs: new Map([['n1', waits]]) }))
+  expect({ going, waiting: said() }).toEqual({
+    going: ['采样中', '42%', '约 30 秒', '约 ¥0.50', '停止生成'],
+    waiting: ['约 ¥0.50', '停止生成', '正在启动引擎', '改用 fal'],
+  })
+})
+
+it('the bar over what is selected is no wider than the room beside the tools', () => {
+  const view = new View()
+  const page = mount(null)
+  const Element = document.createElement('div').constructor
+  vi.stubGlobal('HTMLElement', Element)
+  Object.defineProperty(Element.prototype, 'firstElementChild', {
+    configurable: true,
+    get(this: { childNodes: unknown[] }) {
+      return this.childNodes[0]
+    },
+  })
+  page.show(
+    <SelectionToolbar
+      view={view}
+      box={() => ({ x: 0, y: 200, w: 300, h: 300 })}
+      others={() => []}
+      room={() => ({ x: 64, y: 56, w: 318, h: 700 })}
+    >
+      <b />
+    </SelectionToolbar>,
+  )
+  Reflect.deleteProperty(Element.prototype, 'firstElementChild')
+  expect(page.styleOf('toolbar2d-pill')?.maxWidth).toBe('318px')
+})
+
+it('重命名 in a group’s bar asks for its name', async () => {
+  const store = storeWith([picture('a')])
+  const page = mount(<FrameBar store={store} id="f" f={{ name: '海边', w: 400, h: 300, collapsed: false }} members={['a']} more={null} />)
+  await page.click('重命名')
+  expect(store.state.renameNode).toBe('f')
+})
+
+it('a picture whose run was held after a restart has a worded 继续 in its run button’s place that lets it go', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
   const store = storeWith([picture('n1')], [], offered)
@@ -1331,41 +1507,6 @@ it('比例 of a size the model offers no preset of names its shape, its size in 
   }).toEqual({ shape: true, px: false, tip: true })
 })
 
-it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
-  [
-    '选择位置 opens the 运行于 chooser, unfolding 模型',
-    twoPlaces(),
-    '选择位置',
-    (s) => [s.state.choosingPlace, s.state.foldedSections],
-    ['n1', []],
-  ],
-  [
-    '需密钥, while another model can run, opens the platform’s settings',
-    {
-      models: [...offered.models, { id: 'n', name: 'Flux', tiers: [''], capabilities: ['text-to-image'], backend: 'b' }],
-      backends: [
-        { id: 'a', name: '云端', ready: true, missing: 'API 密钥', plugin: 'cloud' },
-        { id: 'b', name: '本机', ready: true },
-      ],
-      runsOn: {},
-    } as unknown as BackendInfo,
-    '需密钥',
-    (s) => s.state.place,
-    { place: 'engines', section: 'engine', plugin: 'cloud', from: CANVAS },
-  ],
-])('what keeps a run from starting is a button in the inspector’s foot: %s', async (_, info, label, after, outcome) => {
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const store = storeWith([picture('n1')], [], info)
-  store.set({ foldedSections: ['模型设置'] })
-  // Its card, drawn in full, holds the run button.
-  const tiers = new CardTiers()
-  tiers.draw('n1', 320, 1, true)
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
-  await page.settle()
-  await page.click(label)
-  expect(after(store)).toEqual(outcome)
-})
-
 it('a failed run’s 状态 sends the person to the 模型库 searched for the picture’s model', async () => {
   const store = storeWith([picture('n1')], [], offered)
   // Only a page that may change the machine has the 模型库 to go to.
@@ -1380,7 +1521,7 @@ it('a failed run’s 状态 sends the person to the 模型库 searched for the p
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const page = mount(runBar(lacking(), ['a', 'b']))
   await page.settle()
   await page.click('缺 1 项')
   const swaps = page.said().includes('换成默认模型')
@@ -1409,9 +1550,7 @@ it('全部重新生成 of pictures whose workflow its server’s owner declined 
     models: [...offered.models, { ...offered.models[0], id: 'flow', name: '雨夜', approval: 'declined' }],
   } as unknown as BackendInfo
   const flow = made({ model: 'flow' })
-  const page = mount(
-    inspector(storeWith([picture('a', flow), picture('b', flow)], [], declined), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }),
-  )
+  const page = mount(runBar(storeWith([picture('a', flow), picture('b', flow)], [], declined), ['a', 'b']))
   await page.settle()
   await page.click('全部重新生成')
   const clicked = execute.mock.calls.length
@@ -1427,9 +1566,7 @@ it('a model nothing here offers, which several pictures lack, is listed once, an
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const gone = made({ model: 'old', refs: [{ kind: 'model', name: '旧模型' }] })
-  const page = mount(
-    inspector(storeWith([picture('a', gone), picture('b', gone)], [], offered), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }),
-  )
+  const page = mount(runBar(storeWith([picture('a', gone), picture('b', gone)], [], offered), ['a', 'b']))
   await page.settle()
   await page.click('缺 1 项')
   await page.click('换成默认模型')
@@ -1459,7 +1596,6 @@ it('a selected picture’s inspector shows its states, each opening the picture 
       picks={{}}
       setPicks={none}
       sweep={none}
-      deselect={none}
       editStep={editStep}
     />,
   )
@@ -1472,10 +1608,10 @@ it('a selected picture’s inspector shows its states, each opening the picture 
 it.each([
   ['one that cannot run until it is set up says so', [{ id: 's', blocker: '尚未涂抹需要重绘的区域', costs: [] }], undefined, '待设置'],
   [
-    'the one a run is on says how far it has got',
+    'the one a run is on says so, and how far it has got only its card says',
     [],
     { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } } as const,
-    '40%',
+    '生成中',
   ],
 ])('a state in the inspector has the state its picture page card has: %s', async (_, checks, run, state) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
@@ -1490,12 +1626,15 @@ it.each([
   } as unknown as Contribution
   const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
   if (run) store.set({ runs: new Map([['n1', run]]) })
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, 1, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
   // The steps are checked a moment after the picture last changed.
   await page.settle(() => vi.advanceTimersByTime(200))
   // The card carries both the step name and its state. The state tag is drawn over its picture, before its name.
   expect(page.text()).toContain('局部重绘')
   expect(page.text()).toContain(state)
+  expect(page.text()).not.toContain('40%')
 })
 
 /**
@@ -2291,15 +2430,6 @@ it.each([
   expect(['采样器', '调度器', 'VAE', '步数', 'CFG'].filter((label) => text.includes(label))).toEqual(listed)
 })
 
-it('the inspector’s fold and close buttons, and the tab it folds to, say what they do on hover', async () => {
-  const page = mount(inspector(storeWith([picture('n1')]), { kind: 'picture', id: 'n1' }))
-  await page.settle()
-  const tips = () => page.tagged('button').flatMap((b) => (b['data-tip'] ? [b['data-tip']] : []))
-  const open = tips().filter((tip) => /^(收起参数面板|取消选择)/.test(tip)).length
-  await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
-  expect([open, tips().some((tip) => tip.startsWith('展开参数面板'))]).toEqual([2, true])
-})
-
 /** The app's 提交内容 section, as the contributions index lists it. */
 const flow = {
   plugin: APP,
@@ -2432,12 +2562,7 @@ it('the run button of a picture that lacks 2 of its 4 says what those and a whol
   const failed = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', partial: { made: 2, of: 4 } } as const
   store.set({ rev: 1, runs: new Map([['n1', failed]]) })
   const others = [{ model: 'n', tier: '' }]
-  const page = mount(
-    <Inspector
-      {...{ store, tiers: new CardTiers(), actions, picks: { n1: others }, setPicks: none, sweep: none, deselect: none }}
-      inspected={{ kind: 'picture', id: 'n1' }}
-    />,
-  )
+  const page = mount(<RunOne {...{ store, tiers: new CardTiers(), actions, id: 'n1', also: others }} />)
   await page.settle(() => vi.advanceTimersByTime(400))
   void runWithModels(store, 'n1', others)
   await page.settle()
@@ -2566,8 +2691,8 @@ it('a picture at a 质量 its model has none of shows the setting as 不支持, 
     inspector(storeWith([picture('n1', made({ model: 'half', tier: 'turbo' }))], [], leveled), { kind: 'picture', id: 'n1' }),
   )
   await page.settle()
-  const chip = page.tagged('button').find((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
-  expect([chip?.class, page.said().includes('极速不支持')]).toEqual(['chip warn', true])
+  const said = page.tagged('button').filter((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
+  expect([said.some((b) => b.class === 'chip warn'), page.said().includes('极速不支持')]).toEqual([true, true])
   await page.click('改为高质量')
   expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'high' } } }])
 })
@@ -2576,13 +2701,7 @@ it('全部生成 of pictures at a 质量 their model has none of offers the high
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const turbo = made({ model: 'half', tier: 'turbo' })
-  const page = mount(
-    inspector(storeWith([picture('a', turbo), picture('b', turbo)], [], leveled), {
-      kind: 'pictures',
-      ids: ['a', 'b'],
-      label: '已选 2 张',
-    }),
-  )
+  const page = mount(runBar(storeWith([picture('a', turbo), picture('b', turbo)], [], leveled), ['a', 'b']))
   await page.settle()
   await page.click('全部重新生成')
   await page.click('改为高质量')

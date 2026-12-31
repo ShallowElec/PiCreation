@@ -170,7 +170,7 @@ test('the name of the server in the header leaves the episode beside it its room
     await expect(page.getByRole('main', { name: '剧本', exact: true })).toBeVisible()
     const chip = (await page.locator('.server-chip .ui-chip').boundingBox())!
     const episode = (await page.locator('.header-episode').boundingBox())!
-    expect(chip.x + chip.width).toBeLessThanOrEqual(episode.x)
+    expect(episode.x + episode.width).toBeLessThanOrEqual(chip.x)
     await expect(page.locator('button.header-project > span')).toBeVisible()
     await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeVisible()
     await context.close()

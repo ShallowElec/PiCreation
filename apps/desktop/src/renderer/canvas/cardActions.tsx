@@ -11,6 +11,7 @@ import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { readFilm } from '@picreation/kernel/shared/film'
 import {
   canStartFromPicture,
+  cardTitle,
   freshness,
   olderMade,
   placeOf,
@@ -334,7 +335,7 @@ export function cardActions(
         id: 'studio',
         label: '创作工具箱',
         group: 'make',
-        about: '设计声音、处理素材或修改创作配方',
+        about: '设计声音、处理素材或修改创作参数',
         icon: <icon.Spark />,
         run: () => store.set({ studio: { id: first } }),
       },
@@ -386,7 +387,7 @@ export function cardActions(
             label: entity.name,
             hint: kindName[entity.kind],
             ...(has && { disabled: `已是「${entity.name}」的主图` }),
-            run: () => void givePicture(store, entity, mediaOf(p!.name, shown, first)).catch(act.failed),
+            run: () => void givePicture(store, entity, mediaOf(cardTitle(store.state.doc, p!), shown, first)).catch(act.failed),
           }
         }),
         run: () => undefined,
@@ -493,18 +494,19 @@ export function cardActions(
         label: '下载',
         group: 'export',
         icon: <icon.Download />,
-        run: () => act.download(assetUrl(shown.asset), `${one.p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`),
+        run: () =>
+          act.download(assetUrl(shown.asset), `${cardTitle(store.state.doc, one.p)}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`),
       },
     // Alt + drag on the card does it unseen; this row shows it is there, and its own drag does it too.
     one &&
       shown &&
-      canDragOut(shown.asset, one.p.name) && {
+      canDragOut(shown.asset, cardTitle(store.state.doc, one.p)) && {
         id: 'dragOut',
         label: '拖出到其他应用',
         group: 'export',
         icon: <icon.Hand />,
         hint: `${ALT} 拖动`,
-        drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
+        drag: () => void dragOut(project.dir, shown.asset, cardTitle(store.state.doc, one.p)).catch(act.failed),
         run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
       },
     // The name is also a field on a double-click, which nothing on the card shows.

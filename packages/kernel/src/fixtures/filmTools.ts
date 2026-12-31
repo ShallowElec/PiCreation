@@ -40,7 +40,8 @@ interface Options {
   turn?: string
 }
 
-export async function filmTools(catalog: Offering = offered) {
+/** The film tools over `catalog`, where a person's new picture draws `count`. */
+export async function filmTools(catalog: Offering = offered, count = 1) {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-film-tools-'))
   const { session, dispatcher, registry, live } = await dispatching(dir)
   onTestFinished(async () => {
@@ -67,7 +68,7 @@ export async function filmTools(catalog: Offering = offered) {
     now: Date.now,
     catalog: () => catalog,
     keptSource: async () => undefined,
-    newRecipe: (prompt) => defaultRecipe({ model: 'plain', tier: 'high', width: 320, height: 180, count: 1 }, catalog, prompt),
+    newRecipe: (prompt) => defaultRecipe({ model: 'plain', tier: 'high', width: 320, height: 180, count }, catalog, prompt),
   })
   const call = (name: string, args: unknown = {}, options: Options = {}) => {
     const {

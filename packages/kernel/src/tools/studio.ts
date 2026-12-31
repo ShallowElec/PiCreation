@@ -602,7 +602,7 @@ export const studioInput = z
       handle('p').optional().describe('Edit this existing studio card. Omit to create a new card without touching the sources.'),
     ),
     reuse: asked(
-      '复用配方',
+      '复用参数',
       handle('p')
         .optional()
         .describe('Copy a studio recipe and frozen inputs. Supply new media to reuse a pose, directions or layout on other subjects.'),

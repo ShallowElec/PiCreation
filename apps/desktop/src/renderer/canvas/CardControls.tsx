@@ -6,20 +6,23 @@
  */
 import type { RunState } from '@picreation/kernel/shared/api'
 import { inputEdges, readImage, type Freshness, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
+import { mayContinue } from '../chrome/queue'
 import { Minus, Plus, Settings } from '../icons'
-import { tierName } from '../labels'
+import { modelTitle, tierName } from '../labels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { BLOCKED } from '../ui/labels'
-import { choicesOf, editedShape, ModelChip, PlaceChip, ShapeChip, shapeWord, TierChip } from './cardControls/RecipeChips'
-import { RunButton } from './cardControls/RunButtons'
+import { choicesOf, editedShape, ModelChip, PlaceChip, placeWord, ShapeChip, shapeWord, TierChip } from './cardControls/RecipeChips'
+import { busy } from './cardControls/run'
+import { busyText, RunButton } from './cardControls/RunButtons'
 import { useRunGo, type RunText } from './cardControls/runCheck'
 import { LacksMenu } from './cardControls/RunMenus'
 import type { PicturePlan } from './engineTime'
-import { mayCharge, othersOf, runLabel } from './RecipeBar'
+import { paramsOpen, showParams } from './params'
+import { othersOf, runLabel } from './RecipeBar'
 
 export { CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
 export { FullWords, PromptField, PromptWith } from './cardControls/Prompt'
@@ -99,35 +102,41 @@ const ICON = 19
 /** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
 const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
 
-/** The world px run button `t` takes: with its estimate, unless not `priced`, and closer, as a `tight` row sets it. */
-function runWidth(t: RunText, tight = false, priced = true): number {
+/** The dot a `brief` row draws of the run button's badge (canvas2d.css). */
+const DOT = 8
+
+/**
+ * The world px run button `t` takes: with its estimate, unless not `priced`, its badge a dot if `brief`, and closer, as
+ * a `tight` row sets it.
+ */
+function runWidth(t: RunText, tight = false, priced = true, brief = false): number {
   const gap = tight ? GO.tightGap : GO.gap
   const estimate = priced && t.estimate ? gap + textWidth(t.estimate, 12) : 0
-  const badge = t.badge ? gap + 16 + textWidth(t.badge, 12) : 0
+  const badge = t.badge ? gap + (brief ? DOT : 16 + textWidth(t.badge, 12)) : 0
   return Math.max(GO.least, (tight ? GO.tightPad : GO.pad) + GO.icon + gap + textWidth(t.word, 13) + estimate + badge)
 }
 
 /**
  * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: first its gaps
- * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then ⚙, whose panel
- * the I key still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip
- * still say it, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run button's 缺 N 项
- * to the first row.
+ * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say, or, being a price,
+ * goes to another row (`ControlRow`); then, from BARE on, its
+ * badge is a dot, whose words its tip says, or, for 缺 N 项 of a row of two, goes to the first row; then 比例 or 时长 goes, then the word 不支持 of a 质量 the
+ * model has none of, whose colour and tip still say it, then 质量. What went, 更多参数 holds (`LeftOut`), so ⚙ never goes.
  */
 const GIVING = [
-  { tight: false, priced: true, gear: true, shape: true, off: true, tier: true },
-  { tight: true, priced: true, gear: true, shape: true, off: true, tier: true },
-  { tight: true, priced: false, gear: true, shape: true, off: true, tier: true },
-  { tight: true, priced: false, gear: false, shape: true, off: true, tier: true },
-  { tight: true, priced: false, gear: false, shape: false, off: true, tier: true },
-  { tight: true, priced: false, gear: false, shape: false, off: false, tier: true },
-  { tight: true, priced: false, gear: false, shape: false, off: false, tier: false },
+  { tight: false, priced: true, shape: true, off: true, tier: true },
+  { tight: true, priced: true, shape: true, off: true, tier: true },
+  { tight: true, priced: false, shape: true, off: true, tier: true },
+  { tight: true, priced: false, shape: true, off: true, tier: true },
+  { tight: true, priced: false, shape: false, off: true, tier: true },
+  { tight: true, priced: false, shape: false, off: false, tier: true },
+  { tight: true, priced: false, shape: false, off: false, tier: false },
 ]
 const BARE = 3
 
 /**
- * Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them; neither when
- * the model takes no such setting, as a workflow that keeps its own size.
+ * Which of 比例 (or a video's 时长) and 质量 a row left out, for 更多参数 or a new picture's ⚙ menu, the only other way to
+ * them; neither when the model takes no such setting, as a workflow that keeps its own size.
  */
 export interface LeftOut {
   shape: boolean
@@ -141,14 +150,14 @@ const MOST = 4
 const OFF = 5 + textWidth(BLOCKED.unsupported, 12)
 
 /**
- * ⚙ of picture `id`'s card: opens its settings in the inspector, selecting it alone first (`solo` says it is), and
- * folds them again, pressed while they show. A page that may not edit reads them there too, so it is never locked.
+ * ⚙ of picture `id`'s card: opens 更多参数, selecting it alone first (`solo` says it is), and closes it again, pressed
+ * while it shows. A page that may not edit reads them there too, so it is never locked.
  */
 export function PanelButton({ store, id, solo, select }: { store: Store; id: string; solo: boolean; select(id: string): void }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
+  const shown = useStore(store, (s) => paramsOpen(s, id))
   const key = useKeyOf(store)
-  const open = solo && !folded
-  const label = `参数面板 ${key('inspector')}`
+  const open = solo && shown
+  const label = `更多参数 ${key('inspector')}`
   return (
     <button
       className="card2d-icon"
@@ -157,7 +166,7 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
       data-tip={label}
       onClick={() => {
         if (!solo) select(id)
-        store.set({ inspectorFolded: open })
+        showParams(store, !open)
       }}
     >
       <Settings />
@@ -169,7 +178,8 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
  * The control row: 张数, 模型, 运行于, 质量 (for a model that has several, or not the recipe's), 比例 or, for a video, 时长 (for a model that
  * takes it, `takes`), `settings`, and `run` at the end, which says `runText`. On a card too narrow for all of them in
  * one row, each part measured by what it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives
- * up parts in the order GIVING says.
+ * up parts in the order GIVING says. A price is always in sight: on the run button; else beside the names, where they
+ * leave it room; else on the button again, in the room of 比例 and 质量; else in a row of its own.
  * `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens. `locked`, on a page
  * that may not edit, greys all but `settings`.
  */
@@ -186,6 +196,7 @@ export function ControlRow({
   locked = false,
   runText,
   node,
+  solo = false,
   draft,
   stop,
 }: {
@@ -214,16 +225,28 @@ export function ControlRow({
   locked?: boolean
   /** The picture whose row it is; none for one not made yet. */
   node?: string
+  /** It is the one picture selected, whose 更多参数 holds what this row leaves out. */
+  solo?: boolean
   draft?: PicturePlan
 }) {
   const backend = useStore(store, (s) => s.backend)
   const { model, placed, off, tiered, sized } = choicesOf(backend, recipe)
   const { set } = edit
+  // The model chooser, open while a port the model cannot take, or a recipe it cannot make, asks for another model.
+  const modelChosen = useStore(store, (s) => node !== undefined && s.choosingModel === node)
+  const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? (node ?? null) : null })] as const
   const tierWord = tierName(recipe.tier, model)
   const unit = recipe.output === 'video' ? '段' : '张'
   const shared = (
     <span className="card2d-shared">
-      <ModelChip store={store} edit={edit} recipe={recipe} node={node} draft={draft} />
+      <ModelChip
+        store={store}
+        edit={edit}
+        recipe={recipe}
+        node={node}
+        draft={draft}
+        {...(node !== undefined && { shown: choosingModel })}
+      />
       {placed && <PlaceChip store={store} recipe={recipe} node={node} draft={draft} choosing={choosing} />}
     </span>
   )
@@ -248,9 +271,15 @@ export function ControlRow({
       parts
     )
   // The rows count the longest word the run button says of the recipe, without an estimate, whether it shows or not,
-  // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not.
+  // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not; and its 缺 N 项, which
+  // two rows have more room for.
   const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
-  const shown = runText ?? longest
+  const going = useStore(store, (s) => (node === undefined ? undefined : s.runs.get(node)))
+  const held = useStore(store, (s) => going !== undefined && mayContinue(s, going))
+  const shown = stop && busy(going) ? busyText(going, held) : stop ? longest : (runText ?? longest)
+  // One held after a restart has a stop sign after its 继续.
+  const goWidth = (g: { tight: boolean; priced: boolean; brief: boolean }, t = shown) =>
+    runWidth(t, g.tight, g.priced, g.brief) + (stop && held ? PART.more : 0)
   const first = [PART.shared, placed && PART.shared]
   const tierWidth = tiered && chipWidth(tierWord)
   const offWidth = off ? OFF : 0
@@ -260,37 +289,63 @@ export function ControlRow({
   const shapeWidth = sized && chipWidth(edited ?? shapeWord(recipe))
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
+  // One row only where both names show whole: 运行于 takes up to half of what the two share (canvas2d.css).
+  const title = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
+  const [modelWidth, placeWidth] = [title, placeWord(backend, recipe)].map((n) => ICON + chipWidth(n)) as [number, number]
+  const names = placed ? [Math.max(modelWidth, placeWidth), placeWidth] : [modelWidth]
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
-  // Of two rows, the first gives where it is too narrow, so ⚙ stands there for a model that may charge, which leaves the
-  // price room beside the run button on a card as wide as a new one.
-  const aloft = !one && !apart && mayCharge(backend, recipe.model) && fits([...first, gearWidth], w)
+  const whole = apart && runText?.badge ? { ...longest, badge: runText.badge } : longest
+  const one = fits([...names, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(whole)], w)
+  // Of two rows, the first gives where it is too narrow, so ⚙ stands there, which leaves the second room for the price
+  // and the settings.
+  const aloft = !one && fits([...first, !!apart && !!runText?.badge && 18 + textWidth(runText.badge, 12), gearWidth], w)
+  // The room the names leave in the first row of two, which the time or price a run takes may stand in.
+  const spare = (text: string) => !one && fits([...names, aloft && gearWidth, textWidth(text, 12)], w)
   // Give a measured time priority in a single row. With two rows it can move beside the engine instead.
   const ways = GIVING.map((g, i) => ({
     ...g,
     priced: g.priced || (one && !!shown.timing),
-    gear: g.gear || menu || aloft,
     apart: !one && !!apart && i >= BARE,
+    brief: !apart && i >= BARE,
   }))
+  const holds = (g: (typeof ways)[number]) =>
+    fits(
+      [
+        ...(one ? names : []),
+        PART.count,
+        g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
+        g.shape && shapeWidth,
+        !aloft && gearWidth,
+        goWidth(g, g.apart ? { ...shown, badge: undefined } : shown),
+      ],
+      w,
+      g.tight ? TIGHT : GAP,
+    )
+  const least = ways[ways.length - 1]!
+  const price = shown.price && shown.estimate
   const room =
-    ways.find((g) =>
-      fits(
-        [
-          ...(one ? first : []),
-          PART.count,
-          g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
-          g.shape && shapeWidth,
-          g.gear && !aloft && gearWidth,
-          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced),
-        ],
-        w,
-        g.tight ? TIGHT : GAP,
-      ),
-    ) ?? ways[ways.length - 1]!
-  const gear = room.gear && (menu ? settings({ shape: sized && !room.shape, tier: tiered && !room.tier }) : settings)
+    (price
+      ? (ways.find((g) => g.priced && g.shape && holds(g)) ??
+        (spare(price) ? undefined : ways.map((g) => ({ ...g, priced: true })).find(holds)))
+      : undefined) ??
+    ways.find((g) => !(price && g.priced) && holds(g)) ??
+    least
+  const [shapeLeft, tierLeft] = [sized && !room.shape, tiered && !room.tier]
+  useEffect(() => {
+    if (!solo || node === undefined) return
+    const was = store.state.rowLeft
+    if (was?.id === node && was.shape === shapeLeft && was.tier === tierLeft) return
+    store.set({ rowLeft: { id: node, shape: shapeLeft, tier: tierLeft } })
+  }, [solo, node, shapeLeft, tierLeft, store])
+  const gear = menu ? settings({ shape: shapeLeft, tier: tierLeft }) : settings
   const row = (
     <div
-      className={['card2d-row', room.tight && 'tight', room.tight && room.priced && shown.estimate && !stop && 'priced']
+      className={[
+        'card2d-row',
+        room.tight && 'tight',
+        room.brief && !!shown.badge && !stop && 'brief',
+        room.tight && room.priced && shown.estimate && 'priced',
+      ]
         .filter(Boolean)
         .join(' ')}
     >
@@ -301,7 +356,7 @@ export function ControlRow({
           {model && tiered && room.tier && (
             <TierChip model={model} recipe={recipe} title={`质量：${tierWord}`} bare={!room.off} set={set} />
           )}
-          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} />}
+          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} custom={node === undefined} />}
         </>,
       )}
       {!aloft && gear}
@@ -316,8 +371,21 @@ export function ControlRow({
         {stop ?? lock(run)}
       </div>
     )
-  if (one) return row
-  const beside = !room.priced && !stop && shown.timing && shown.estimate
+  const loose = !room.priced && !stop && (price || shown.timing) && shown.estimate
+  const beside = loose && spare(loose)
+  const estimate = loose && (beside || price) && (
+    <span className="card2d-estimate" data-tip={shown.timing} aria-description={shown.timing}>
+      {loose}
+    </span>
+  )
+  const alone = !beside && estimate && <div className="card2d-row card2d-price">{estimate}</div>
+  if (one)
+    return (
+      <>
+        {alone}
+        {row}
+      </>
+    )
   return (
     <>
       <div className="card2d-row">
@@ -327,13 +395,10 @@ export function ControlRow({
             {room.apart && apart?.lacks}
           </>,
         )}
-        {beside && fits([...first, aloft && gearWidth, textWidth(beside, 12)], w) && (
-          <span className="card2d-estimate" data-tip={shown.timing} aria-description={shown.timing}>
-            {beside}
-          </span>
-        )}
+        {beside && estimate}
         {aloft && gear}
       </div>
+      {alone}
       {row}
     </>
   )
@@ -388,6 +453,7 @@ export function SoloControls({
       edit={act.pictureEdit(store, id)}
       recipe={recipe}
       node={id}
+      solo
       w={w}
       run={<RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />}
       apart={

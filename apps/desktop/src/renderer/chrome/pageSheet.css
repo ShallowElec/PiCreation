@@ -13,9 +13,11 @@
   width: min(420px, 100vw);
 }
 
-/* 导出 is at the right end of 剪辑's own bar. */
-body:has(.film-commandbar) .page-sheet {
-  top: 94px;
+/* 导出 is at the right end of 剪辑's own bar, which the sheet of a narrow window is below anyway. */
+@media (width >= 900px) {
+  body:has(.film-commandbar) .page-sheet {
+    top: 94px;
+  }
 }
 
 /* The canvas's map and zoom step beside it, as for the inspector. */
@@ -55,14 +57,14 @@ body:has(.page-sheet) .canvas :is(.minimap, .zoom-cluster) {
 
 .page-sheet-name time {
   color: var(--sr-t3);
-  font-size: 12.5px;
+  font-size: var(--sr-f12);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
 .page-sheet h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--sr-f20);
   font-weight: 650;
   overflow-wrap: anywhere;
 }

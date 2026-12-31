@@ -2,11 +2,11 @@
   position: relative;
   height: 72px;
   min-width: 0;
-  border-radius: 7px;
+  border-radius: var(--sr-r6);
   overflow: hidden;
-  background: var(--ui-inset);
-  color: var(--ui-dim);
-  font-size: 12px;
+  background: var(--sr-s1);
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
   font-variant-numeric: tabular-nums;
   user-select: none;
 
@@ -15,7 +15,7 @@
     touch-action: none;
   }
   &:focus-visible {
-    outline: 2px solid var(--pia-edge);
+    outline: 2px solid var(--sr-star);
     outline-offset: 2px;
   }
   & > * {
@@ -30,7 +30,7 @@
   & > svg {
     width: 100%;
     height: 100%;
-    stroke: var(--ui-dim);
+    stroke: var(--sr-t2);
     stroke-width: 0.75;
   }
   & i {
@@ -47,8 +47,8 @@
     background: color-mix(in srgb, var(--cue) 26%, transparent);
     border-block: 3px solid var(--cue);
     border-inline: 1px solid var(--cue);
-    color: var(--ui-ink);
-    text-shadow: 0 1px 3px var(--ui-ground);
+    color: var(--sr-t1);
+    text-shadow: 0 1px 3px var(--sr-s1);
     &.drawing {
       border-style: dashed;
     }
@@ -56,15 +56,15 @@
   & b {
     width: 2px;
     margin-left: -1px;
-    background: var(--pia-sun);
-    box-shadow: 0 0 2px var(--ui-ground);
+    background: var(--sr-star);
+    box-shadow: 0 0 2px var(--sr-s1);
   }
   & output {
     inset: auto 4px 4px auto;
-    border-radius: 4px;
+    border-radius: var(--sr-r4);
     padding: 2px 6px;
-    background: var(--ui-pane);
-    color: var(--ui-ink);
+    background: var(--sr-s2);
+    color: var(--sr-t1);
   }
 }
 
@@ -72,8 +72,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--ui-dim);
-  font-size: 12px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
 
   & label {
     min-width: 0;
@@ -86,7 +86,7 @@
     min-width: 0;
     width: 100%;
     padding: 5px;
-    font-size: 13px;
+    font-size: var(--sr-f13);
     font-variant-numeric: tabular-nums;
   }
 }

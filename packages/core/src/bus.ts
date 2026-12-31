@@ -274,9 +274,10 @@ export interface BusOptions {
   shown?: (node: NodeRecord, document: ProjectDocument) => NodeRecord | undefined
   /**
    * Whether `node`, which a step of `maker` made and left as `made`, is to stay when the step is undone, for what it has got
-   * since that no step holds, as the pictures of a run. The rest of the step goes back beside it.
+   * since that no step holds, as the pictures of a run. The rest of the step goes back beside it. `beside` are the ids of
+   * all the nodes the step made.
    */
-  holds?: (node: NodeRecord, made: NodeRecord | undefined, maker: Actor) => boolean
+  holds?: (node: NodeRecord, made: NodeRecord | undefined, maker: Actor, beside: ReadonlySet<string>) => boolean
 }
 
 /**
@@ -394,6 +395,23 @@ export class CommandBus {
   redoRevOf(target: UndoTarget | undefined): number | undefined {
     const next = this.#step('redo', target)
     return next && lastOf(next.entry)
+  }
+
+  /**
+   * The nodes that the step `undoLabelOf(target)` or `redoLabelOf(target)` names wrote, or drew or took a line to, for a page
+   * that shows only some of them.
+   */
+  nodesOf(way: 'undo' | 'redo', target: UndoTarget | undefined): string[] {
+    const changes = this.#step(way, target)?.changes ?? []
+    const written = ({ table, id, before, after }: Change) =>
+      table === 'nodes' ? [id] : [before, after].flatMap((line) => (line && 'to' in line ? [line.to.node] : []))
+    return [...new Set(changes.flatMap(written))]
+  }
+
+  /** The document as that step would leave it, taken back or done again now. */
+  documentAfter(way: 'undo' | 'redo', target: UndoTarget | undefined): ProjectDocument {
+    const next = this.#step(way, target)
+    return next ? this.#taking(directionOf(way, next), next).forced.doc : this.#doc
   }
 
   /**
@@ -691,9 +709,10 @@ export class CommandBus {
   #holding({ entry: { actor, nodes }, changes }: Next, kept: ReadonlySet<string> = new Set()): Rules {
     const { holds } = this.#options
     const made = new Map(changes.flatMap(({ table, id, before, after }) => (table === 'nodes' && !before && after ? [[id, after]] : [])))
+    const beside = new Set(made.keys())
     const stays = (node: NodeRecord | undefined) => {
       const first = node && made.get(node.id)
-      return !!first && (kept.has(node.id) || !!holds?.(node, first as NodeRecord, actor))
+      return !!first && (kept.has(node.id) || !!holds?.(node, first as NodeRecord, actor, beside))
     }
     const staysOn = ({ id, from, to }: EdgeRecord) =>
       kept.has(id) || stays(this.#doc.nodes[to.node]) || (!!nodes && !nodes.includes(to.node) && stays(this.#doc.nodes[from.node]))

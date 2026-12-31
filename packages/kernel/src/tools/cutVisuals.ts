@@ -15,6 +15,7 @@ import { boardOf, followCut, takeShots } from '../shared/followCut'
 import {
   canMake,
   cardRects,
+  cardTitle,
   IMAGE,
   inputIssue,
   isSettingNode,
@@ -310,11 +311,11 @@ async function inventory(parts: KernelParts, ctx: ToolContext, before: Active, a
         (args.output && existing.recipe.output !== args.output)
       ) {
         row.state = 'blocked'
-        row.issue = '已有不同或不可运行的卡片，请先 inspect_item 核对配方与结果，不覆盖原卡。'
+        row.issue = '已有不同或不可运行的卡片，请先 inspect_item 核对参数与结果，不覆盖原卡。'
         continue
       }
       job = existing
-      name = original.p.name
+      name = cardTitle(document, original.p)
     } else {
       try {
         const draft = newShotDraft(document, episode, shot, info, parts.settings(account), fallback!, seconds)
@@ -338,7 +339,7 @@ async function inventory(parts: KernelParts, ctx: ToolContext, before: Active, a
     }
     if (unresolved(ctx.session, account, job.node, recipe)) {
       row.state = 'pending'
-      row.issue = '有相同配方的任务尚未确认，不重复提交。'
+      row.issue = '有相同参数的任务尚未确认，不重复提交。'
       continue
     }
     const problem =

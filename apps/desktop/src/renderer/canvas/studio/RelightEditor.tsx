@@ -145,7 +145,7 @@ export function RelightEditor({ spec, media, set, store, tool, prompt }: EditorP
         <section>
           <strong>{background ? '合成背景' : '保留透明背景'}</strong>
           <small>
-            前景要有可见主体和透明区域。普通照片请先选中原图卡，打开「编辑」→「抠图」，背景选「透明」，用本机模型运行后再从「创作」进入「重新打光」。
+            前景要有可见主体和透明区域。普通照片请先选中原图卡，打开「编辑」→「抠图」，背景选「透明」，用本机模型运行后再从「创作工具箱」进入「重新打光」。
           </small>
           <div className="studio-picture-row">
             <MediaPicker store={store} kinds={['image']} label="更换前景图" onPick={(image) => set(spec, media.with(0, image))} />

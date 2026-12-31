@@ -9,8 +9,12 @@ import { createKernel, type Kernel } from './kernel'
 import { shownSaid } from './said'
 import type { ActivityEntry } from './shared/activity'
 import { filmEdit, readFilm, type Entity } from './shared/film'
+import { storedCut } from './shared/followCut'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { TEXT } from './shared/text'
+import { emptyShot } from './shared/shotTable'
+import { pictureClip } from './shared/assemble'
+import { emptyCut } from './shared/timeline'
 
 const entry = (id: string, more: Partial<ActivityEntry> = {}): ActivityEntry => ({
   id,
@@ -136,6 +140,7 @@ describe('what a person does', () => {
     vi.restoreAllMocks()
   })
   const ask = { limit: 200 }
+  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, { models: [], backends: [] }, '')
   const entries = async () => (await kernel.activity(ask)).entries
   const write = async (command: string, args: unknown, visit?: string) => {
     const outcome = await kernel.execute({ command, args, ...(visit ? { visit } : {}) })
@@ -168,7 +173,6 @@ describe('what a person does', () => {
     const { film } = readFilm(document.nodes)
     const entities = [entity('lin', '林夏', '2'), entity('su', '苏晴', '1')]
     await write('film.save', filmEdit(film, { ...film, entities }, document.nodes, 1))
-    const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, { models: [], backends: [] }, '')
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 300 }
     const { id } = await write('node.create', { type: IMAGE, position: { x: 0, y: 0 }, params })
     await write('image.setCast', { id, cast: ['lin', 'su'].map((entityId) => ({ entityId, revisionId: '1' })) })
@@ -191,6 +195,63 @@ describe('what a person does', () => {
     expect(step?.undone).toBe(true)
     await kernel.redo()
     expect((await entries()).at(-1)?.undone).toBe(false)
+  })
+
+  it('tells which cut the next undo and redo change, and none for what is of no cut', async () => {
+    const cuts = async () => {
+      const { undoCuts, redoCuts } = (await kernel.session()).history
+      return [undoCuts, redoCuts]
+    }
+    const { document } = await kernel.session()
+    const { film } = readFilm(document.nodes)
+    const [episode] = film.episodes
+    const episodes = [{ ...episode!, cuts: [...episode!.cuts, storedCut(emptyCut('fast', '快剪'))] }]
+    const fast = expect.arrayContaining([`cut/${episode!.id}/fast`]) as unknown
+    await write('film.save', filmEdit(film, { ...film, episodes }, document.nodes, 1))
+    expect(await cuts()).toEqual([fast, undefined])
+    await kernel.undo()
+    expect(await cuts()).toEqual([undefined, fast])
+    await addText()
+    expect(await cuts()).toEqual([undefined, undefined])
+  })
+
+  it('tells under which cuts the next undo changes the film or how long a shot of theirs lasts, and none for another picture', async () => {
+    const { document } = await kernel.session()
+    const { film } = readFilm(document.nodes)
+    const [episode] = film.episodes
+    const story = { ...episode!.story, shots: [{ ...emptyShot('1'), id: 'one', imageIds: [] }] }
+    const clip = { ...pictureClip('clip', 24), shotId: 'one', follows: true as const }
+    const cuts = [...episode!.cuts, storedCut({ ...emptyCut('fast', '快剪'), clips: [clip] })]
+    const first = `cut/${episode!.id}/${episode!.cuts[0]!.id}`
+    const next = { ...film, episodes: [{ ...episode!, story, cuts }] }
+    await write('film.save', filmEdit(film, next, document.nodes, 1))
+    const over = async (way: 'undoOver' | 'redoOver' = 'undoOver') => (await kernel.session()).history[way]
+    const both = [first, `cut/${episode!.id}/fast`]
+    expect(await over()).toEqual(both)
+    const results = [4, 4, 2].map((duration, i) => ({ kind: 'video', asset: `${`${i}`.repeat(64)}.mp4`, width: 16, height: 9, duration }))
+    const params = { name: '灯塔', recipe, results, current: 0, size: 256 }
+    const create = (more: object) => write('node.create', { type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, ...more } }, 'v')
+    const { id } = await create({ shotId: 'one' })
+    expect(await over()).toEqual(both)
+    await kernel.undo()
+    expect(await over('redoOver')).toEqual([first])
+    await kernel.redo()
+    await write('image.setCurrent', { id, index: 1 })
+    expect(await over()).toBeUndefined()
+    await write('image.setCurrent', { id, index: 2 })
+    expect(await over()).toEqual(both)
+    await write('node.setParams', { id, params: { size: 300 } })
+    expect(await over()).toBeUndefined()
+    const other = await create({ shotId: 'one' })
+    const choose = (card: string, at: number) => write('shot.use', { shot: 'one', card, asset: results[at]!.asset })
+    await choose(other.id, 2)
+    expect(await over()).toBeUndefined()
+    await choose(id, 2)
+    await write('film.save', filmEdit(next, { ...next, preferences: [{ id: 'calm', kind: 'look', text: '少用推镜' }] }, document.nodes, 1))
+    expect(await over()).toEqual(both)
+    const { id: apart } = await create({})
+    await write('image.setCurrent', { id: apart, index: 1 })
+    expect(await over()).toBeUndefined()
   })
 
   it('names the step an entry was made in by the revision undo takes back', async () => {

@@ -21,12 +21,12 @@
 .mode-control-note {
   margin: 0;
   color: var(--sr-t3);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .mode-left {
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -37,18 +37,18 @@
   gap: 6px;
   padding: 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sr-r6);
   background: none;
   cursor: pointer;
   color: var(--sr-t2);
-  font-size: 12px;
+  font-size: var(--sr-f12);
 }
 
 .header-right[data-tight~='1'] .mode-badge {
   flex-direction: column;
   gap: 0;
   padding-block: 0;
-  font-size: 11px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
 }
 
@@ -57,7 +57,7 @@
   justify-items: start;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--sr-r6);
   background: var(--sr-s2);
   outline: none;
 }

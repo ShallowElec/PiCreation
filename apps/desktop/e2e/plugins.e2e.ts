@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ZipWriter } from '@picreation/kernel/zip'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { catalogIn, launch as launchApp, launchAtStart, makePicture, newHome, node, openCurrentProject, test, unfoldPlaces } from './app'
+import { catalogIn, launch as launchApp, launchAtStart, makePicture, newHome, node, openCurrentProject, test, openSidebar } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders, in `home` or a new one, and collects what the main process logs. */
@@ -72,7 +72,7 @@ test('the plugins section shows which plugins run and why one failed or was stop
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '插件', exact: true }).click()
     const good = window.locator('.plugin', { hasText: 'test.good' })
     await expect(good).toContainText('运行中')
@@ -96,18 +96,18 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await expect.poll(() => lines).toContain('[kernel] activated plugin test.notes')
-    await window.getByRole('button', { name: '更多' }).click()
+    await window.getByRole('button', { name: '更多', exact: true }).click()
     await window.getByRole('button', { name: '添加便签', exact: true }).click()
     await expect(window.locator('[data-node]')).toHaveCount(1)
     await window.keyboard.press('Shift+J')
     await expect(window.locator('[data-node]')).toHaveCount(2)
-    await unfoldPlaces(window)
+    await openSidebar(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '快捷键', exact: true }).click()
     const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
     await expect(shortcut.locator('kbd')).toHaveText('Shift+J')
     // A plugin's section is on its page in 插件, with the rest of what the plugin brings.
-    await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
+    await window.locator('.sidebar').getByRole('button', { name: '插件', exact: true }).click()
     await window.getByRole('button', { name: '便签插件', exact: true }).click()
     const page = window.locator('.plugin-page')
     await expect(page.getByRole('heading', { level: 3, name: '便签', exact: true })).toBeVisible()
@@ -118,15 +118,15 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
 })
 
 /**
- * Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel once the place has slid in: Playwright tries a
+ * Opens 插件 from the sidebar, at its tab `tab`, and answers the tab's panel once the place has slid in: Playwright tries a
  * click on what still moves again, with that scrolled to the place's bottom edge, which moves a list scrolled before.
  */
 async function openPlugins(window: Page, tab: '已安装' | '插件目录' = '已安装') {
   await window.locator('.canvas').waitFor()
-  await unfoldPlaces(window)
-  await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
+  await openSidebar(window)
+  await window.locator('.sidebar').getByRole('button', { name: '插件', exact: true }).click()
   await window.getByRole('tab', { name: tab }).click()
-  await expect.poll(() => window.getByRole('region', { name: '插件' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
+  await expect.poll(() => window.getByRole('region', { name: '插件' }).boundingBox()).toMatchObject({ x: 88, y: 48 })
   return window.getByRole('tabpanel', { name: tab })
 }
 
@@ -152,18 +152,18 @@ test("Escape on a plugin's page goes back to the list, and only the next one lea
   }
 })
 
-test("on a plugin's page the place's head says 返回 and goes back to the list, then says 回到画布 again", async () => {
+test("on a plugin's page the place's head says 返回 and goes back to the list, then names the project again", async () => {
   const app = await launchApp()
   try {
     const window = await app.firstWindow()
     await openPlugin(window, 'Hugging Face')
     const head = window.getByRole('region', { name: '插件' }).locator('.place-head')
-    await expect(head.getByRole('button', { name: '回到画布' })).toHaveCount(0)
+    await expect(head.getByRole('button', { name: /^回到「/ })).toHaveCount(0)
     const back = head.getByRole('button', { name: '返回', exact: true })
     await expect(back).toHaveText(/返回\s*Esc/)
     await back.click()
     await expect(window.getByRole('tabpanel', { name: '已安装' })).toBeVisible()
-    await expect(head.getByRole('button', { name: '回到画布' })).toBeVisible()
+    await expect(head.getByRole('button', { name: /^回到「/ })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -265,8 +265,8 @@ test('a crashing plugin component is contained', async () => {
     await expect(page.getByRole('button', { name: '加一（0）' })).toHaveCount(0)
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
-    // Left, the place folds the star's row, which no longer takes the first click on the canvas.
-    await expect(window.getByRole('button', { name: '页面', expanded: false })).toBeVisible()
+    // Left, the place takes the sidebar with it, which no longer takes the first click on the canvas.
+    await expect(window.getByRole('button', { name: '菜单', exact: true, expanded: false })).toBeVisible()
     await makePicture(window, [0.5, 0.5], '雪山')
     await expect(node(window, '雪山')).toBeVisible()
   } finally {
@@ -314,7 +314,7 @@ async function editPicture(window: Page, name: string) {
 /** Takes an edit tool from its page rail. Fixture steps without a group are under 更多. */
 async function addStep(window: Page, name: string) {
   const rail = window.locator('.edit-page').getByRole('navigation', { name: '编辑工具' })
-  await rail.getByRole('button', { name: '更多' }).click()
+  await rail.getByRole('button', { name: '更多', exact: true }).click()
   await window.getByRole('menuitem', { name }).click()
 }
 
@@ -361,7 +361,7 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     await card.locator('.state-open').click()
     const panel = window.getByRole('complementary', { name: '编辑面板' })
     await expect(panel).toContainText('未安装：插件「test.steps」，安装后恢复')
-    await card.getByRole('button', { name: '更多' }).click()
+    await card.getByRole('button', { name: '更多', exact: true }).click()
     await window.getByRole('menuitem', { name: '移除' }).click()
     await expect(card).toHaveCount(0)
   } finally {

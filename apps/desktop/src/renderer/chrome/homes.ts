@@ -1,18 +1,18 @@
 /**
- * Where each entry of menu `star.row` goes in the clusters around the canvas: the tool rail's finding group and its
- * history group, the rail's ⋯ menu and the ✦'s places. Anything not listed, every plugin's entry with it, goes to ⋯, so
- * no entry is ever left without a place.
+ * Where each entry of menu `star.row` goes: the canvas's tool rail, its ⋯ menu, the sidebar's places (entries.tsx), or
+ * the header, whose own buttons undo, redo and 问小派 are. Anything not listed, every plugin's entry with it, goes to ⋯,
+ * so no entry is ever left without a place.
  */
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 
-export type Home = 'find' | 'history' | 'more' | 'places'
+export type Home = 'rail' | 'header' | 'more' | 'places'
 
-const HOMES: Partial<Record<AppCommand | 'update', Home>> = {
-  undo: 'history',
-  redo: 'history',
-  search: 'find',
-  agent: 'find',
-  onlyLiked: 'find',
+const HOMES: Partial<Record<AppCommand, Home>> = {
+  undo: 'header',
+  redo: 'header',
+  agent: 'header',
+  search: 'rail',
+  onlyLiked: 'rail',
   models: 'places',
   engines: 'places',
   plugins: 'places',
@@ -20,8 +20,7 @@ const HOMES: Partial<Record<AppCommand | 'update', Home>> = {
   settings: 'places',
   members: 'places',
   servers: 'places',
-  update: 'places',
 }
 
-/** The home of the row's entry `key`: an app command's bare id, `update`, or a plugin command's `<plugin>.<id>`. */
+/** The home of entry `key`: an app command's bare id, or a plugin command's `<plugin>.<id>`. */
 export const homeOf = (key: string): Home => (key.includes('.') ? 'more' : (HOMES[key as AppCommand] ?? 'more'))

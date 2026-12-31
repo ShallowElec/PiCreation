@@ -1,8 +1,8 @@
 .take-stage {
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
-  background: #070707;
-  color: var(--ui-ink);
+  background: var(--sr-black);
+  color: var(--sr-t1);
 }
 .proof-cinema {
   container-type: size;
@@ -15,7 +15,7 @@
   width: min(73cqw, max(450px, 220cqh));
   display: grid;
   grid-template: minmax(0, 1fr) clamp(42px, 5.7dvh, 58px) / minmax(0, 1fr);
-  background: #0c0c0c;
+  background: var(--sr-s0);
 }
 .proof-wing {
   display: flex;
@@ -27,7 +27,7 @@
   text-align: left;
   position: relative;
   isolation: isolate;
-  background: var(--ui-inset);
+  background: var(--sr-s1);
   & img,
   &::before {
     position: absolute;
@@ -43,7 +43,7 @@
   &::before {
     content: '';
     z-index: -1;
-    background: linear-gradient(#07070766 40%, #070707e8);
+    background: linear-gradient(oklch(from var(--sr-black) l c h / 0.4) 40%, oklch(from var(--sr-black) l c h / 0.9));
   }
   &:last-child {
     text-align: right;
@@ -66,14 +66,14 @@
   text-overflow: ellipsis;
 }
 :is(.proof-wing, .proof-name) b {
-  font-size: clamp(14px, 1.15vw, 18px);
+  font-size: var(--sr-f16);
   font-weight: 550;
   letter-spacing: 0.03em;
 }
 :is(.proof-wing small, .proof-name small, .proof-cue, .proof-cue small) {
-  font-size: 12px;
+  font-size: var(--sr-f12);
   white-space: nowrap;
-  color: var(--ui-dim);
+  color: var(--sr-t2);
 }
 .proof-images {
   container-type: size;
@@ -96,7 +96,7 @@
   overflow: hidden;
   text-align: center;
   overflow-wrap: anywhere;
-  background: #070707;
+  background: var(--sr-black);
   & :is(img, video) {
     position: absolute;
     inset: 0;
@@ -148,12 +148,12 @@
     height: 100%;
   }
   &:focus-visible + .proof-seam svg {
-    outline: 3px solid var(--pia-sun);
+    outline: 3px solid var(--sr-star);
     outline-offset: 3px;
   }
   &:is(:hover, :active, :focus-visible) + .proof-seam svg {
     background: white;
-    color: #171717;
+    color: var(--sr-star-ink);
   }
 }
 .proof-seam {
@@ -168,9 +168,9 @@
   & svg {
     padding: 6px;
     border: 1px solid white;
-    border-radius: 50%;
-    background: #171717cf;
-    box-shadow: 0 2px 12px #0006;
+    border-radius: var(--sr-round);
+    background: var(--sr-shade);
+    box-shadow: 0 2px 12px var(--sr-shadow);
   }
 }
 :where(.proof-readout, .proof-name, .proof-modes, .proof-cue, .proof-modes button, .proof-cue button) {
@@ -188,24 +188,24 @@
     justify-content: end;
   }
   & small {
-    border-right: 1px solid #fff4;
+    border-right: 1px solid var(--sr-s6);
     padding-right: 9px;
     line-height: 1.1;
   }
 }
 :is(.proof-modes, .proof-cue) button {
-  height: clamp(32px, 4dvh, 38px);
+  height: 28px;
   padding-inline: clamp(7px, 1vw, 12px);
-  border-radius: 6px;
-  color: var(--ui-dim);
-  font-size: 13px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
   &[aria-pressed='true'] {
-    color: var(--ui-ink);
-    background: linear-gradient(var(--pia-sun) 0 0) center bottom / 22px 2px no-repeat var(--pia-paper);
+    color: var(--sr-t1);
+    background: linear-gradient(var(--sr-star) 0 0) center bottom / 22px 2px no-repeat var(--sr-s4);
   }
   &:hover {
-    background-color: #393939;
-    color: var(--ui-ink);
+    background-color: var(--sr-s4);
+    color: var(--sr-t1);
   }
 }
 .proof-cue {
@@ -213,21 +213,21 @@
   box-sizing: border-box;
   padding: 4px clamp(12px, 2vw, 36px);
   gap: clamp(8px, 1.2vw, 18px);
-  background: var(--ui-pane);
-  border-block: 1px solid var(--ui-hair);
+  background: var(--sr-s2);
+  border-block: 1px solid var(--sr-hair);
   & button {
     flex: none;
-    border: 1px solid #ffffff29;
-    color: var(--ui-ink);
+    border: 1px solid var(--sr-hair);
+    color: var(--sr-t1);
   }
   & button svg {
     transform: rotate(90deg);
   }
 }
 .proof-text {
-  color: var(--ui-ink);
+  color: var(--sr-t1);
   font:
-    500 clamp(15px, 1.25vw, 21px) / 1.45 'Songti SC',
+    500 var(--sr-f16) / 1.45 'Songti SC',
     'Noto Serif CJK SC',
     serif;
   white-space: pre-wrap;
@@ -237,7 +237,7 @@
   scrollbar-width: thin;
 }
 .proof-sound {
-  border-left: 1px solid #fff3;
+  border-left: 1px solid var(--sr-hair);
   padding-left: 1.4vw;
   & svg {
     vertical-align: middle;
@@ -292,7 +292,7 @@
     }
     /* Across so low a picture the label is where the fade is still light. */
     &::before {
-      background: #070707c4;
+      background: var(--sr-shade);
     }
     & svg {
       margin: 0;

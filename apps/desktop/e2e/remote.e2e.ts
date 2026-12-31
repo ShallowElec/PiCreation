@@ -3,7 +3,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { isAbsolute } from 'node:path'
 import { expect, type Browser, type ElectronApplication, type Page } from '@playwright/test'
 import { LOCAL_PORT } from '../src/shared/shell'
-import { launch, test, unfoldPlaces } from './app'
+import { launch, test, openSidebar } from './app'
 
 // The second device is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts).
 test.use({ channel: 'chrome' })
@@ -35,7 +35,7 @@ const asked = (app: ElectronApplication) => app.evaluate(() => (globalThis as { 
 
 /** Opens settings › 通用, which holds 远程访问, in the app's window. */
 async function openRemote(window: Page) {
-  await unfoldPlaces(window)
+  await openSidebar(window)
   await window.getByRole('button', { name: '设置', exact: true }).click()
   const card = window.getByRole('region', { name: '设置' })
   await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -110,8 +110,8 @@ test('revoking a device signs its page out, which leads to pairing again', async
 
 /** Opens 设置 › 外部 Agent in the app's window. */
 async function openExternalAgents(window: Page) {
-  await unfoldPlaces(window)
-  await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
+  await openSidebar(window)
+  await window.locator('.sidebar').getByRole('button', { name: '设置', exact: true }).click()
   const card = window.getByRole('region', { name: '设置' })
   await card.locator('.place-nav').getByRole('button', { name: '外部 Agent', exact: true }).click()
   return card
@@ -198,7 +198,7 @@ test('an agent token made in 外部 Agent is shown once with configs that reach 
   }
 })
 
-test('Escape, the place’s 返回 and the ✦ row keep the page of a token just made on screen, which only 完成 leaves', async () => {
+test('Escape, the place’s 返回 and the sidebar keep the page of a token just made on screen, which only 完成 leaves', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -211,14 +211,14 @@ test('Escape, the place’s 返回 and the ✦ row keep the page of a token just
     await expect(token).toBeVisible()
     await window.keyboard.press('Escape')
     await expect(token).toBeVisible()
-    await card.locator('.place-back').click()
+    await card.locator('.place-way').getByRole('button').click()
     await expect(token).toBeVisible()
-    await window.locator('.unfold').getByRole('button', { name: '模型库', exact: true }).click()
+    await window.locator('.sidebar').getByRole('button', { name: '模型库', exact: true }).click()
     await expect(token).toBeVisible()
     await card.getByRole('button', { name: '完成' }).click()
     await expect(card.locator('.mcp-config')).toHaveCount(0)
     // Done with, the page gives the head back to the place's own way back, to the canvas.
-    await card.locator('.place-back').click()
+    await card.locator('.place-way').getByRole('button').click()
     await expect(card).toBeHidden()
   } finally {
     await app.close()

@@ -10,6 +10,8 @@ import * as icon from '../icons'
 import { Chip } from '../ui/labels'
 import type { BoardAccess, BoardRow, boardRows, ShotActions } from './boardRows'
 import type { StoryShot } from './draft'
+import { ShotCell, type MakeWays } from './ShotMake'
+import type { ShotMake } from './shotMakes'
 import { resolveShotMedia, ShotThumbImage } from './shotPresentation'
 import { ShotState } from './ShotState'
 
@@ -34,6 +36,10 @@ const NO_NEXT: MergeCheck = { ok: false, reason: '没有下一镜可合并' }
 
 export function BoardList({
   access: { store, doc, mayEdit, editable },
+  episode,
+  makes,
+  ways,
+  choices,
   board: { rows, visible, detail },
   view: { layout, hideStills, hideNotes, detailOpen, firstShotId },
   canReorder,
@@ -42,6 +48,11 @@ export function BoardList({
   actions,
 }: {
   access: BoardAccess
+  episode: string
+  makes: readonly ShotMake[]
+  ways: MakeWays
+  /** The stills of the project a shot can show. */
+  choices: readonly { id: string; name: string }[]
   board: ReturnType<typeof boardRows>
   view: BoardView
   canReorder: boolean
@@ -140,7 +151,7 @@ export function BoardList({
           {linkedId && (
             <button type="button" className="shot-link-action" onClick={() => onLocateCanvas(linkedId)}>
               <icon.Viewfinder />
-              <span>定位到画布</span>
+              <span>在画布中查看</span>
             </button>
           )}
         </div>
@@ -169,7 +180,7 @@ export function BoardList({
         {isMenuOpen && (
           <Flyout close={closeShotMenu}>
             <Item onClick={fromMenu(() => showDetail(shot.id))}>编辑详情</Item>
-            {linkedId && <Item onClick={fromMenu(() => onLocateCanvas(linkedId))}>定位到画布</Item>}
+            {linkedId && <Item onClick={fromMenu(() => onLocateCanvas(linkedId))}>在画布中查看</Item>}
             {(shot.source.trim() || shot.anchor) && <Item onClick={fromMenu(() => onLocateScript(shot.id))}>定位原文</Item>}
             {mayEdit && (
               <>
@@ -199,17 +210,18 @@ export function BoardList({
     const selected = detail === row
     const { seconds, clips } = length
     const media = hideStills ? null : resolveShotMedia(doc, shot, linkedId)
+    const make = makes.find((one) => one.shot === shot.id)
     const thumb = media && (
       <div className="board-still-col">
         <button
           type="button"
-          className={`still-box${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
-          aria-label={linkedId ? `定位镜头 ${num} 到画布` : `查看镜头 ${num} 详情`}
+          className={`still-box${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : ` empty${refStatus.needsAttention ? ' missing' : ''}`}`}
+          aria-label={linkedId ? `在画布中查看镜头 ${num}` : `查看镜头 ${num} 详情`}
           onClick={() => (linkedId ? onLocateCanvas(media.nodeId ?? linkedId) : showDetail(shot.id))}
         >
           {media.url ? (
             <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />
-          ) : media.kind === 'linked-pending' ? (
+          ) : make ? null : media.kind === 'linked-pending' ? (
             <ShotState store={store} shot={shot.id} className="story-thumb-empty" rest="暂无画面" />
           ) : refStatus.needsAttention ? (
             <span className="story-thumb-empty warn">
@@ -222,11 +234,12 @@ export function BoardList({
           {media.kind === 'ref' && <span className="still-top-tag">参考图</span>}
           {media.url && <ShotState store={store} shot={shot.id} className="still-corner-tag" />}
         </button>
+        <ShotCell store={store} episode={episode} shot={shot.id} make={make} ways={ways} choices={choices} />
       </div>
     )
     // Show the missing/stale reference hint once per shot: in the empty thumbnail when visible, or as an independent
     // button below the prose when stills are hidden or the thumbnail is occupied by an image/pending canvas card.
-    const showInlineGap = refStatus.needsAttention && (!media || Boolean(media.url) || media.kind === 'linked-pending')
+    const showInlineGap = refStatus.needsAttention && (!media || !!make || Boolean(media.url) || media.kind === 'linked-pending')
     const at = caretByShot[shot.id] ?? -1
     const splitDisabled = !editable || !shot.action.trim() || at <= 0 || at >= shot.action.length
     const next = mayEdit && rows[index + 1]?.shot

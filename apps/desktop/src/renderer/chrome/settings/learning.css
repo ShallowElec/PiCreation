@@ -2,21 +2,21 @@
 .learning-editor {
   overflow-wrap: anywhere;
   user-select: text;
-  font-size: 14px;
+  font-size: var(--sr-f14);
   line-height: 1.55;
-  color: var(--ui-ink);
+  color: var(--sr-t1);
 }
 
 .learning-entry summary {
   width: fit-content;
-  color: var(--pia-sun);
+  color: var(--sr-star);
   cursor: pointer;
 }
 
 .learning-entry code,
 .learning-editor small {
-  font-size: 13px;
-  color: var(--ui-dim);
+  font-size: var(--sr-f13);
+  color: var(--sr-t2);
 }
 
 .learning-body {
@@ -37,12 +37,12 @@
   padding: 8px 12px;
   font: inherit;
   color: inherit;
-  background: var(--ui-inset);
-  border: 1px solid var(--ui-hair);
-  border-radius: 7px;
+  background: var(--sr-s1);
+  border: 1px solid var(--sr-hair);
+  border-radius: var(--sr-r6);
   resize: vertical;
 }
 
 .learning-editor :is(input, textarea):focus {
-  border-color: var(--pia-sun);
+  border-color: var(--sr-star);
 }
