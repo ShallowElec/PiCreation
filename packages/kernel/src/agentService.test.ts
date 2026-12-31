@@ -325,6 +325,7 @@ async function setup(
     mode: () => ({ is: o.mode ?? 'auto' }),
     systemPrompt: 'You keep notes on a canvas.',
     emit: () => undefined,
+    tell: () => undefined,
     newId: () => `turn-${++turns}`,
     warn: (message) => expect.fail(message),
     error: o.error ?? ((message) => expect.fail(message)),
@@ -405,7 +406,7 @@ describe('private project learning', () => {
     expect(state.entries).toEqual(
       expect.arrayContaining([expect.objectContaining({ text: preference, source: 'agent' }), expect.objectContaining(skill)]),
     )
-    agent.reset()
+    await agent.reset()
     const result = await run('该怎么核对剪影？')
     expect(requests[2]).toContain(preference)
     expect(requests[2]).toContain('private:逆光')
@@ -953,7 +954,7 @@ describe('the calling page’s cut decisions', () => {
     expect(t.current().name).toBe('手改的片名')
     expect((await t.receipt(t.turn)).desk?.version).toBeGreaterThan(ended.desk!.version)
     expect(t.stream).toHaveBeenCalledTimes(3)
-    t.agent.reset(t.page)
+    await t.agent.reset(t.page)
     expect(() => t.desk()).toThrow('这个页面')
     expect((await t.receipt(t.turn)).desk).toBeUndefined()
   })
@@ -1047,7 +1048,7 @@ describe('the calling page’s cut decisions', () => {
     expect((await t.live())?.desk?.pending).toBe(true)
     if (stop === 'abort') t.agent.abort(t.page)
     else if (stop === 'disconnect') t.agent.disconnected(t.page.client)
-    else t.agent.reset(t.page)
+    else await t.agent.reset(t.page)
     const ended = await t.receipt(t.turn)
     expect(ended).toMatchObject({ outcome: 'aborted', wrote: false })
     expect(ended.step).toBeUndefined()
@@ -1086,7 +1087,6 @@ describe('AgentService', () => {
     await dispatch('agentPause', [turn, true], page)
     release()
     await expect.poll(live).toMatchObject({ pause: 'paused' })
-    await expect(dispatch('agentPause', [turn, false], { ...page, client: 'other' })).rejects.toThrow('这个页面')
     await expect(dispatch('agentPause', [turn, false], { ...page, principal: holder('other') })).rejects.toThrow('这个页面')
     expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
     session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '手写' } } }, undefined)
@@ -2007,9 +2007,9 @@ describe('AgentService', () => {
     })
     await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
     expect(session.questions!.pending()).toHaveLength(1)
-    const asker = askerOf({ actor: 'agent:builtin', client: 'tab' })
+    const asker = askerOf({ actor: 'agent:builtin' })
     await session.questions!.reads(asker, undefined, 'docs.example')
-    agent.reset({ client: 'tab' })
+    await agent.reset({ client: 'tab' })
     await expect.poll(() => session.questions!.pending()).toEqual([])
     await expect.poll(() => session.questions!.outside(asker, 'turn-2')).toEqual([])
   })
@@ -2041,7 +2041,7 @@ describe('AgentService', () => {
     const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
-    agent.reset({ client: 'tab' })
+    await agent.reset({ client: 'tab' })
     const after = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
     agent.abort({ client: 'tab' })
@@ -2054,7 +2054,7 @@ describe('AgentService', () => {
     const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
-    agent.reset({ client: 'tab' })
+    await agent.reset({ client: 'tab' })
     await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
     release()
@@ -2105,6 +2105,7 @@ describe('AgentService', () => {
       mode: unused,
       systemPrompt: '',
       emit: () => undefined,
+      tell: () => undefined,
       newId: unused,
       warn: (message) => warned.push(message),
       error: (message) => expect.fail(message),

@@ -12,6 +12,7 @@ import { accountOf, OWNER, refusal } from './auth'
 import type { ActivityNews, ActivityView } from './shared/activity'
 import type { AgentAtWork } from './shared/live'
 import type { AgentState, Receipt } from './shared/agent'
+import { talkFor } from './agentTalk'
 import type { Principal } from './shared/auth'
 import type { QuestionOver } from './shared/question'
 import {
@@ -45,6 +46,9 @@ export function isFor(channel: Channel, payload: unknown, principal: Principal |
     const hint = payload as Events['view']
     return hint.client === client && hint.account === accountOf(principal)
   }
+  // An agent has its own words, and a page acting for one is no person either.
+  if (channel === 'talk')
+    return (payload as Events['talk']).account === accountOf(principal) && principal?.kind !== 'agent' && !principal?.acting
   return channel === 'person' || channel === 'handoff'
     ? (payload as PersonNews | Events['handoff']).account === accountOf(principal)
     : channel === 'activity' && (payload as ActivityNews).own
@@ -173,7 +177,8 @@ export function personalViews(of: PersonViews) {
     server: (info, _hearer, account) => ownServer(info, account),
     // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
     materials: (state) => state,
-    // Only the person's own streams hear them (`isFor`).
+    // Only the person's own streams hear these (`isFor`).
+    talk: (news) => news,
     questionOver: (over) => over,
     person: (news) => news,
   }
@@ -185,6 +190,7 @@ export function personalViews(of: PersonViews) {
     const shown = own
       ? payload
       : (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
+    if (channel === 'talk') return talkFor(shown as Events['talk'], holderOf(hearer.principal)) as Events[C]
     if (channel === 'agent') return agentFor(shown as AgentState, hearer.principal) as Events[C]
     // A device paired with the desktop may act for the owner, but its page is not the desktop.
     if (channel === 'backend' && (hearer.remote || (hearer.principal && hearer.principal.kind !== 'owner'))) {

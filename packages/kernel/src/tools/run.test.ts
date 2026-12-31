@@ -440,6 +440,7 @@ function serviceFor(
     mode: () => ({ is: mode }),
     systemPrompt: 'Generate the selected picture.',
     emit,
+    tell: () => undefined,
     newId: () => `local-turn-${++turns}`,
     warn: unused,
     error: unused,
@@ -2679,7 +2680,7 @@ describe('a run the person said no to', () => {
 
   it('starts once the person has written again', async () => {
     const { nodes, call, queued } = await refused(['cloud'], { allowance: yuan(10) })
-    await session.questions!.heard(askerOf({ actor: 'agent:a', client: 'tab' }))
+    await session.questions!.heard(askerOf({ actor: 'agent:a' }))
     await call('generate', { items: ['p1'] })
     expect(queued()).toEqual([nodes[0]])
   })

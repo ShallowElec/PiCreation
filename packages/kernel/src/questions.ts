@@ -212,16 +212,13 @@ export interface Change {
 /** How a line of a plan names a card that the line of that place makes. */
 export const PLACE = /^\$([1-9]\d*)$/
 
-/** Who asks: an external agent by its token, the built-in one by the conversation it is in, which alone knows what it asked for. */
-export function askerOf(caller: {
-  actor: Actor
-  account?: string | undefined
-  client?: string | undefined
-  callContext?: CallContext
-}): string {
+/**
+ * Who asks: an external agent by its token, the built-in one by the person's device it works for. That has one
+ * conversation in a project, from whichever page.
+ */
+export function askerOf(caller: { actor: Actor; account?: string | undefined; callContext?: CallContext }): string {
   if (!caller.actor.startsWith('agent:')) return caller.actor
-  // A page id alone cannot identify the conversation to continue after approval on a shared account.
-  return `${agentKey(caller)}\n${JSON.stringify([holderOf(caller.callContext?.principal), caller.client])}`
+  return `${agentKey(caller)}\n${holderOf(caller.callContext?.principal)}`
 }
 
 /**

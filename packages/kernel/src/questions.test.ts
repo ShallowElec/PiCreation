@@ -178,7 +178,7 @@ it('gives the very same call the same no in its task, past a restart, and asks a
 
 it('a built-in agent keeps a no across automatic turns until the person writes again in that conversation', async () => {
   const questions = await open()
-  const who = askerOf({ actor: 'agent:builtin', account: 'ann', client: 'tab' })
+  const who = askerOf({ actor: 'agent:builtin', account: 'ann' })
   const plan = (turn: string) =>
     questions.propose({ who, turn, agent: 'Agent', account: 'ann', plan: { summary: '清理', made: {} } }, [{ ...wanted().line, nth: 1 }])
   await plan('first')
@@ -197,7 +197,7 @@ it('a built-in agent keeps a no across automatic turns until the person writes a
   const next = { who, turn: 'next' }
   questions.continued(who, 'continued', next.turn)
   expect(questions.refusedRun(next, runs)).toMatchObject({ same: true })
-  const other = askerOf({ actor: 'agent:builtin', account: 'ann', client: 'other' })
+  const other = askerOf({ actor: 'agent:builtin', account: 'ben' })
   expect(questions.refusedRun({ ...next, who: other }, runs)).toBeUndefined()
   await questions.heard(who)
   expect(questions.refusedRun(next, runs)).toBeUndefined()
@@ -515,11 +515,6 @@ it('knows a run of a card that is no picture by all but its name and size', () =
   const was = of({ name: '一', size: 1, text: '灯塔' })
   const now = [of({ name: '二', size: 2, text: '灯塔' }), of({ name: '一', size: 1, text: '海' })]
   expect(now.map((one) => isDeepStrictEqual(one, was))).toEqual([true, false])
-})
-
-it('tells the conversations of one person’s built-in agent apart', () => {
-  const of = (client: string) => askerOf({ actor: 'agent:ann', account: 'ann', client })
-  expect(of('tab')).not.toBe(of('other'))
 })
 
 /** Has the person say yes to a change of the text and to a deletion of the same card, which `q` feeds. */

@@ -648,6 +648,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     catalog,
     views,
     emit: (state) => emit('agent', state),
+    tell: (news) => emit('talk', news),
     newId: randomUUID,
     warn: (message) => logs.add('kernel', 'warn', message),
     error: (message) => logs.add('kernel', 'error', message),

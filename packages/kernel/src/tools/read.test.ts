@@ -559,7 +559,7 @@ describe('inspect_item', () => {
     const call = tools(VIEW)
     await call('canvas_view')
     await call('inspect_item', { item: 'p1' })
-    expect(session.questions!.outside(askerOf({ actor: 'agent:a' as Actor, client: 'tab' }), 't1')).toEqual(sources)
+    expect(session.questions!.outside(askerOf({ actor: 'agent:a' as Actor }), 't1')).toEqual(sources)
   })
 
   it.each([

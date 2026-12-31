@@ -123,7 +123,7 @@ describe('BuiltInAgent', () => {
       ],
       aborted: false,
     })
-    expect(events.map((e) => e.type)).toEqual(['started', 'tool_start', 'tool_end', 'tool_start', 'tool_end', 'text', 'done'])
+    expect(events.map((e) => e.type)).toEqual(['started', 'tool_start', 'tool_end', 'tool_start', 'tool_end', 'saying', 'text', 'done'])
     expect(events[2]).toMatchObject({ type: 'tool_end', label: '查找图片', summary: 'find ok' })
   })
 
@@ -244,7 +244,7 @@ describe('BuiltInAgent', () => {
     expect(requests[1]?.at(-1)).toMatchObject({ role: 'user', content: '不要再生成了' })
     expect(calls.map((call) => call.args)).toEqual([{ once: 'first' }])
     expect(summary.text).toBe('已停止生成。')
-    expect(events.map((event) => event.type)).toEqual(['started', 'tool_start', 'tool_end', 'retrying', 'text', 'done'])
+    expect(events.map((event) => event.type)).toEqual(['started', 'tool_start', 'tool_end', 'saying', 'retrying', 'saying', 'text', 'done'])
     expect(usage).toEqual(Array(3).fill({ cost: { amount: 0.01, currency: 'USD' }, billing: 'metered' }))
   })
 
@@ -258,7 +258,7 @@ describe('BuiltInAgent', () => {
     ])
 
     expect(await agent.prompt('找出夜景', turn(1))).toMatchObject({ error: interrupted, text: '', aborted: false })
-    expect(events.map((event) => event.type)).toEqual(['started', 'retrying', 'tool_start', 'tool_end', 'error'])
+    expect(events.map((event) => event.type)).toEqual(['started', 'saying', 'retrying', 'tool_start', 'tool_end', 'saying', 'error'])
     await agent.prompt('还有吗', turn(2))
     expect(requests[0]?.filter((m) => m.role === 'assistant').map((m) => m.stopReason)).toEqual(['toolUse'])
   })
@@ -272,7 +272,7 @@ describe('BuiltInAgent', () => {
     expect(await agent.prompt('生成一张图', turn(1))).toMatchObject({ aborted: true, text: '' })
     expect(usage).toEqual([{ cost: { amount: 1, currency: 'USD' }, billing: 'metered' }])
     expect(faux.state.callCount).toBe(1)
-    expect(events.map((event) => event.type)).toEqual(['started', 'aborted'])
+    expect(events.map((event) => event.type)).toEqual(['started', 'saying', 'aborted'])
   })
 
   it.each(['stop', 'aborted', 'error'] as const)(
