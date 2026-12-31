@@ -27,8 +27,7 @@ interface Props {
   range: FilmRange
   refs?: string[]
   label?: string
-  /** `range` and `refs` are those sent, whatever is marked or chosen since. */
-  /** `cut` is the one it saw, with the pictures that played then. */
+  /** `range` and `refs` are those sent, whatever is marked or chosen since, and `cut` the one it saw, with the pictures of then. */
   onEvidence?(evidence: DirectionEvidence, range: FilmRange, refs: string[], cut: Cut): void
 }
 

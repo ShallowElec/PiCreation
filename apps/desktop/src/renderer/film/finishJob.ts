@@ -5,7 +5,7 @@ import { addFindings } from '@picreation/kernel/shared/filmReview'
 import { protectedChange, type Box, type FinishOp, type FinishResult } from '@picreation/kernel/shared/finish'
 import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import type { ReviewSubmission } from '@picreation/kernel/shared/reviewArchive'
-import { newTakes, onNewTakes, samePlot, updatedNote, type WorkedOn } from '@picreation/kernel/shared/takes'
+import { newTakes, onNewTakes, samePlot, updatedNote, withKnownClips, type WorkedOn } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { allSaved } from '../actions'
 import { pageTurn } from '../agent/follow'
@@ -61,13 +61,12 @@ export function cutNow({ store, cut }: Pick<FinishView, 'store' | 'cut'>, { epis
 
 /**
  * The cut of `view` as the kernel worked on it, of which its answer is: a picture may have come between the click and that.
- * Null where that differs in more. An answer brings clips of its own; those the page has keep what is stored of them.
+ * Null where that differs in more.
  */
 export function cutWorkedOn(view: FinishView, now: Cut, on: WorkedOn | undefined): Cut | null {
   if (!on) return view.cut
   if (!newTakes(view.cut, on.cut)) return null
-  const known = [...view.cut.clips, ...now.clips]
-  return { ...on.cut, clips: on.cut.clips.map((clip) => known.find((had) => equal(had, clip)) ?? clip) }
+  return withKnownClips(on.cut, [...view.cut.clips, ...now.clips])
 }
 
 /** Only a changed cut can advance findings, and only the local steps in the confirmed plan. */

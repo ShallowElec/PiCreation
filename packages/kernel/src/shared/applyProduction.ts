@@ -6,6 +6,7 @@ import { followCut } from './followCut'
 import type { Offering } from './image'
 import type { ProductionResult } from './production'
 import { storySchema } from './story'
+import { withKnownClips } from './takes'
 import { type Cut } from './timeline'
 
 /** One accepted plan is one film edit, even if it updates several episodes or creates several versions. */
@@ -65,7 +66,9 @@ export function applyProduction<F extends Film>(
       const stored = target?.cuts.find((c) => c.id === replacement.id)
       if (seen.has(key) || !target || !stored) throw stale()
       seen.add(key)
-      const original = followCut(doc, target, stored, offering)
+      const played = followCut(doc, target, stored, offering)
+      const read = result.workedOn?.others?.find((other) => other.episodeId === episodeId && other.cut.id === stored.id)
+      const original = read ? withKnownClips(read.cut, played.clips) : played
       edited = replaceEpisode(edited, applyCreation(target, original, replacement))
     }
   }

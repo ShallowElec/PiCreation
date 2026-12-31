@@ -20,7 +20,7 @@ import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject, setParams } from '../fakeProject'
 import { goTo } from '../pages'
-import { drafterOf } from '../store'
+import { drafterOf, type State } from '../store'
 import { toast } from '../toast'
 import { makePicture } from './assemble'
 import { changeFilm, finishPicture, saveFilm } from './fakeFilm'
@@ -469,6 +469,44 @@ it.each([
   await page.click('更新 1 个目标剪辑')
   expect(saves).toHaveBeenCalledTimes(does === 'takes' ? 1 : 0)
   expect(there().clips[0]!.source?.asset).toBe(videoOf('d').asset)
+})
+
+it.each([
+  ['a picture came to it before the kernel read it', true],
+  ['one of its shots was joined to another', false],
+])('changes the captions of another episode over its locked pictures, where %s', async (_, lands) => {
+  const { page, others, nodes, produce, store } = await open()
+  const { film } = readFilm(nodes())
+  const clips = following.clips.slice(1).flatMap((clip) => ['shot-9', 'shot-8'].map((shotId) => ({ ...clip, id: `of-${shotId}`, shotId })))
+  const next = {
+    ...emptyEpisode('two', '第二集'),
+    cuts: [storedCut({ ...following, id: 'next', clips, captions: [], locked: ['picture'] })],
+    activeCut: 'next',
+    shots: [{ id: 'shot-9', references: [], joined: [{ shot: 'shot-8', card: 'card-shot-8' }] }],
+  }
+  next.story.shots = [{ ...emptyShot('1'), id: 'shot-9', action: '灯塔', imageIds: [] }]
+  others('film.save', filmEdit(film, { ...film, episodes: [...film.episodes, next] }, nodes(), 1))
+  others('picture.finish', { ...videoOf('c'), shotId: 'shot-8' })
+  await page.settle()
+  const there = () => readFilm(store.state.doc.nodes).film.episodes[1]!
+  const stored = there().cuts[0]!.clips
+  produce.mockImplementation(async () => {
+    if (lands) others('picture.finish', { ...videoOf('d'), shotId: 'shot-9' })
+    const { doc, rev } = store.state
+    const [open, read] = readFilm(doc.nodes).film.episodes.map((episode) =>
+      structuredClone(followCut(doc, episode, episode.cuts[0]!, backend)),
+    )
+    const cut = { ...structuredClone(read!), captions: original.captions }
+    const workedOn = { rev, cut: open!, others: [{ episodeId: 'two', cut: read! }] }
+    return { points: [], notices: [], otherCuts: [{ episodeId: 'two', cut }], workedOn }
+  })
+  await page.click('预览导演剪辑')
+  await page.settle()
+  expect(page.text()).not.toContain('已锁定')
+  await page.click('更新 1 个目标剪辑')
+  await page.settle()
+  expect(there().cuts[0]!.captions).toHaveLength(1)
+  expect(there().cuts[0]!.clips).toEqual(stored)
 })
 
 const proposal: Cut = {
@@ -1028,6 +1066,25 @@ it('takes what a consented generation made once the page has its card, and never
   await page.click('应用到当前剪辑')
   expect(page.text()).toContain('项目已变更')
   expect(saves).not.toHaveBeenCalled()
+})
+
+const offline: [Partial<State>, string] = [{ online: false }, '未连接']
+const offered: [Partial<State>, string] = [{ backend: { ...backend, models: [] } }, '模型或运行位置已变更']
+it.each([
+  ['the page goes offline waiting for its card', false, ...offline],
+  ['the page goes offline with its preview open', true, ...offline],
+  ['another model is offered as the page waits for its card', false, ...offered],
+  ['another model is offered with its preview open', true, ...offered],
+])('says where a paid candidate is when %s', async (_, landed, change, why) => {
+  const { page, others, produce, store } = await open()
+  if (landed) others('picture.finish', { asset: elsewhere })
+  produce.mockResolvedValue({ ...changed, basedOn: 1 })
+  await page.click('预览导演剪辑')
+  expect(page.text().includes('调整了字幕高度')).toBe(landed)
+  await page.settle(() => store.set(change))
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png` })
+  await page.settle()
+  expect(page.text()).toContain(`${why}，修复未应用。已生成的候选保留在画布上，可直接选用`)
 })
 
 it('sends only the displayed voice proposal, refusing a changed provider and leaving the agent draft intact', async () => {
