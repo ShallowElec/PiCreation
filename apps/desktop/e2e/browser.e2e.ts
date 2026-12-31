@@ -656,6 +656,7 @@ test.describe('on a phone', () => {
       const screen = page.viewportSize()!
       const sheet = await openParams(page)
       // The sheet slides up from the bottom edge; its box is measured once it is in place.
+      await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
       await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(screen.height * 0.55, 0)
       const bar = (await sheet.boundingBox())!
       expect(bar.x).toBeLessThanOrEqual(8)
