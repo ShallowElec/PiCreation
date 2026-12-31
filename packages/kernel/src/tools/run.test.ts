@@ -769,7 +769,7 @@ function candidateTools(registry: ToolRegistry, catalog: BackendInfo, model: str
   registerReadTools(registry, {
     views,
     backends: () => catalog,
-    library: { list: unused, hashing: unused },
+    library: { list: unused, hashing: unused, state: () => ({ models: [] }) },
     budget: () => null,
     spend: { spent: () => [] },
     thumbnailAt: unused,

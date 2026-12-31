@@ -43,6 +43,7 @@ import {
 } from '../shared/image'
 import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
+import { entryOf, type LibraryEntry } from '../shared/models'
 import { letteringOf } from '../shared/regions'
 import { withoutSecrets } from '../said'
 import { OWNER } from '../auth'
@@ -60,6 +61,7 @@ import type { ThumbWidth } from '../shared/thumbs'
 import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
+import { modelFacts } from './modelFacts'
 import { localIndexIssue, matchingModels, modelName, remoteModelIssue, usable, type ModelIndex } from './compute'
 import { planOf } from './creation'
 import { MAX_TEXT } from './dispatcher'
@@ -75,7 +77,8 @@ export interface ReadToolsOptions {
   materialResult?(project: ToolContext['session']['project'], node: string, asset: string): string | undefined
   /** The backends and models as the person `account` sees them: their own keys, key checks and choices of where models run. */
   backends(account: string): BackendInfo
-  library: ModelIndex
+  /** Its `state` lists the models only remote machines hold too, which `list` leaves out. */
+  library: ModelIndex & { state(): { models: LibraryEntry[] } }
   /** The budget of the person `account`. */
   budget(account: string): Cost | null
   spend: Pick<SpendGate, 'spent'>
@@ -1159,7 +1162,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
       'what it needs, where it runs when several backends offer it, base model, tiers, capabilities, creative modes, palette limits, ' +
-      'drawing kinds, adjustable sampling settings and defaults, video durations and price. Narrow with text for longer sampler lists. ' +
+      'drawing kinds, adjustable sampling settings and defaults, sizes, how many pictures it takes, description, trigger words, licence, ' +
+      'video durations and price. A fact left out is unknown. Narrow with text for longer sampler lists. ' +
       'Motion is prompt guidance; move uses native paths. Use edit_studio with the listed studio kind. ' +
       'Pass the model id and runsOn directly to create_pictures, edit_recipes or edit_studio unless the backend is already selected.',
     effect: 'read',
@@ -1282,6 +1286,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         head.push(
           'Pass runsOn directly in create_pictures or edit_recipes unless already selected. Use runOn only for actions without runsOn.',
         )
+      const library = options.library.state().models
       const models = found.map((m) => {
         const b = backends.get(m.backend)
         const places = placesOf(info, m.id)
@@ -1320,6 +1325,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           }),
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
           ...(m.creative?.studio ? studioGuide(m, b, why) : []),
+          ...modelFacts(
+            m,
+            entryOf(m, library),
+            b?.library?.items.find((i) => i.kind === 'model' && i.id === (m.offer ?? m.id)),
+          ),
           ...(m.limits?.durations?.length && (!m.takes || m.takes.includes('duration'))
             ? [
                 `${m.capabilities.includes('text-to-audio') ? 'audio' : 'video'} durations: ${excerpt(m.limits.durations.join(' s, ') + ' s', 120)}`,

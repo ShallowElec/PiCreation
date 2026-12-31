@@ -117,7 +117,7 @@ async function setup() {
   registerReadTools(registry, {
     views,
     backends: () => catalog,
-    library: { list: unused, hashing: unused },
+    library: { list: unused, hashing: unused, state: () => ({ models: [] }) },
     budget: () => null,
     spend: { spent: () => [] },
     thumbnailAt: unused,

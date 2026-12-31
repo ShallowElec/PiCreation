@@ -1,0 +1,57 @@
+/** What is known of a model beyond what it can do, for one picking among many: only what its backend or its card says. */
+import type { LibraryItem } from '@picreation/plugin-api'
+import { withoutSecrets } from '../said'
+import type { BackendModel } from '../shared/api'
+import type { LibraryEntry } from '../shared/models'
+import { excerpt } from './read'
+
+const megapixels = (pixels: number) => `${Math.round(pixels / 1e4) / 100} MP`
+const said = (text: string, max: number) => excerpt(withoutSecrets(text), max)
+
+/** The sizes `m` draws; none for one that takes no size, such as a workflow that sets its own. */
+function sizeFacts({ limits, takes }: BackendModel): string[] {
+  if (!limits || takes?.includes('size') === false) return []
+  const { sizes, pixels, side, grid } = limits
+  const masked = pixels?.inpaint === undefined ? '' : `, ${megapixels(pixels.inpaint)} with a mask`
+  return [
+    ...(sizes?.length ? [`sizes ${excerpt(sizes.map((s) => `${s.width}×${s.height}`).join(', '), 160)}`] : []),
+    ...(pixels ? [`best at ${megapixels(pixels.native)}, at most ${megapixels(pixels.max)}${masked}`] : []),
+    ...(side === undefined ? [] : [`longest side ${side}`]),
+    ...(grid === undefined ? [] : [`width and height in multiples of ${grid}`]),
+  ]
+}
+
+/** How many pictures `m` takes. */
+function pictureFacts({ imageInputs }: BackendModel): string[] {
+  if (!imageInputs) return []
+  const { mode, references, maxReferences, maxImages, required } = imageInputs
+  const most = maxReferences ?? (mode === 'references' ? maxImages : undefined)
+  return [
+    ...(mode === 'source'
+      ? ['takes one source picture, no references']
+      : references !== undefined
+        ? [`needs ${references} reference pictures`]
+        : most === undefined
+          ? []
+          : [`up to ${most} reference pictures`]),
+    ...(maxImages !== undefined && mode === undefined ? [`up to ${maxImages} pictures in all`] : []),
+    ...(required?.length ? [`needs a picture as ${required.join(', ')}`] : []),
+  ]
+}
+
+/** `entry` is the library's file of `m`, `item` what its backend offers to download it as; a fact nobody states is left out. */
+export function modelFacts(m: BackendModel, entry?: LibraryEntry, item?: LibraryItem): string[] {
+  const card = entry?.card
+  const terms = m.licence ?? item?.licence
+  const licence = terms ? `${terms.name}${terms.commercial ? '' : ' (restricted commercial use)'}` : card?.licence
+  return [
+    ...sizeFacts(m),
+    ...pictureFacts(m),
+    // While parts are missing, the note tells how to get them, which the reason it is not ready says already.
+    ...(m.note && !m.lacking?.length ? [`about: ${said(m.note, 120)}`] : []),
+    ...(card?.notes ? [`notes: ${said(card.notes, 120)}`] : []),
+    ...(card?.triggerWords?.length ? [`trigger words: ${said(card.triggerWords.join(', '), 120)}`] : []),
+    // An editing tool's own guide states its terms.
+    ...(licence && !(m.creative?.studio && terms) ? [`licence ${said(licence, 80)}`] : []),
+  ]
+}
