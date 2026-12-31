@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import { engineService, localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessService, RunSpec } from '@picreation/plugin-api'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { activate, deactivate } from './index.ts'
@@ -33,7 +33,13 @@ async function start(opts: {
   const settings = { enginePath: opts.engine, modelRoots: opts.roots, vram: '3072' }
   let backend: Backend
   let update: () => void
+  const downloads = { list: () => [], onProgress: () => () => {}, enqueue: vi.fn(), finished: vi.fn(), cancel: vi.fn() }
   await activate({
+    dataDir: opts.dir,
+    downloads,
+    engines: engineService({ dataDir: opts.dir, downloads, process: opts.service }),
+    log: vi.fn(),
+    net: { fetch: () => Promise.reject(new Error('offline')) },
     backends: { register: (b: Backend) => (backend = b) },
     settings: {
       get: (key: keyof typeof settings) => settings[key],

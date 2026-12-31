@@ -1,8 +1,10 @@
 import { randomInt } from 'node:crypto'
 import { open } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Backend, BackendCatalog, CheckResult, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
+import { createLibrary } from './library.ts'
+import { Sidecar } from './sidecar.ts'
 import { problem, setups, type Setup } from './models.ts'
 import { probe, run } from './run.ts'
 
@@ -24,13 +26,14 @@ const png = Buffer.from('89504e470d0a1a0a', 'hex')
 
 interface Config {
   command: string
+  server: boolean
   roots: string[]
   vram: string
 }
 
-function config(host: PluginContext): Config | string {
-  const command = host.settings.get('enginePath')
-  if (typeof command !== 'string' || !command.trim()) return '请在「引擎与平台」中选择 Pi3D 可执行文件'
+function config(host: PluginContext, managed?: string): Config | string {
+  const command = managed ?? host.settings.get('enginePath')
+  if (typeof command !== 'string' || !command.trim()) return '请在「引擎与平台」中安装 Pi3D 或选择本机程序'
   if (process.platform !== 'linux') return 'Pi3D 需要 Linux 和支持 CUDA 的 NVIDIA 显卡'
   if (!isAbsolute(command)) return '请为 Pi3D 选择可执行文件的绝对路径'
   const roots = host.settings.get('modelRoots') ?? []
@@ -38,7 +41,7 @@ function config(host: PluginContext): Config | string {
     return '请为 Pi3D 选择模型文件夹的绝对路径'
   const vram = host.settings.get('vram') ?? 'auto'
   if (typeof vram !== 'string' || !['auto', '3072', '4096', '6144', '8192'].includes(vram)) return '请重新选择 Pi3D 的显存上限'
-  return { command, roots, vram }
+  return { command, server: !!managed || basename(command) === 'pi3d-server', roots, vram }
 }
 
 async function inputProblem(path: string): Promise<string | undefined> {
@@ -66,17 +69,60 @@ class Pi3D implements Backend {
   #config?: Config
   #discovery?: AbortController
   #scan?: Promise<Setup[] | undefined>
-  #running = 0
+  #running = false
+  #disposed = false
+  #server?: Sidecar
+  readonly #managed: ReturnType<typeof createLibrary>
 
   constructor(host: PluginContext) {
     this.#host = host
-    this.#off = [host.settings.onChange(() => void this.configure()), host.models.onChange(() => void this.#rescan())]
+    this.#managed = createLibrary(host, {
+      busy: () => this.#running,
+      changed: () => this.configure(true),
+    })
+    this.#off = [
+      host.settings.onChange(() => {
+        if (!this.#running) void this.configure()
+      }),
+      host.models.onChange(() => void this.#rescan()),
+      host.gpu.onReclaim(() => this.#stop()),
+    ]
   }
 
-  dispose(): void {
+  get library() {
+    return this.#managed.library
+  }
+
+  async dispose(): Promise<void> {
+    this.#disposed = true
     this.#config = undefined
     this.#discovery?.abort()
     for (const off of this.#off) off()
+    this.library.dispose()
+    await this.#stop()
+  }
+
+  async #stop() {
+    const server = this.#server
+    this.#server = undefined
+    if (server) await server.stop()
+    this.#host.gpu.holding(0)
+  }
+
+  async #start(settings: Config, signal: JobContext['signal']): Promise<Sidecar> {
+    const server = await Sidecar.start(this.#host, settings.command, signal)
+    if (signal.aborted || this.#disposed) {
+      await server.stop()
+      throw signal.reason ?? new Error(changed)
+    }
+    this.#server = server
+    server.onExit = () => {
+      if (this.#server === server) {
+        this.#server = undefined
+        this.#host.gpu.holding(0)
+      }
+    }
+    return server
   }
 
   catalog(): BackendCatalog {
@@ -94,19 +140,28 @@ class Pi3D implements Backend {
     for (const listener of this.#listeners) listener()
   }
 
-  async configure(): Promise<void> {
+  async configure(selecting = false): Promise<void> {
+    if (this.#disposed) return
     this.#config = undefined
     this.#discovery?.abort()
-    const settings = config(this.#host)
-    if (typeof settings === 'string') return this.#publish({ ...empty, problem: settings })
+    const managed = this.#managed.command()
+    const settings = config(this.#host, managed)
     this.#discovery = new AbortController()
     const { signal } = this.#discovery
     this.#publish({ ...empty, busy })
     try {
-      await probe(this.#host, settings.command, signal)
+      if (this.#server) await this.#stop()
+      if (signal.aborted) return
+      if (typeof settings === 'string') {
+        if (managed && selecting) throw new Error(settings)
+        return this.#publish({ ...empty, problem: settings })
+      }
+      if (settings.server) await this.#start(settings, signal)
+      else await probe(this.#host, settings.command, signal)
     } catch (error) {
       if (!signal.aborted)
         this.#publish({ ...empty, problem: error instanceof Error ? error.message : 'Pi3D 探测失败，请检查程序和显卡驱动' })
+      if (selecting && managed) throw error
       return
     }
     if (signal.aborted) return
@@ -157,10 +212,14 @@ class Pi3D implements Backend {
     if (signal.aborted) throw signal.reason
     const host = this.#host
     const lease = await host.gpu.acquire({ label: 'Pi3D · 图片建模', signal })
-    this.#running++
+    if (this.#running) {
+      lease.release()
+      throw new Error('Pi3D 正在建模，请等当前任务结束')
+    }
+    this.#running = true
     try {
       if (signal.aborted) throw signal.reason
-      if (!settings || settings !== this.#config || !isDeepStrictEqual(settings, config(host)))
+      if (!settings || settings !== this.#config || !isDeepStrictEqual(settings, config(host, this.#managed.command())))
         throw new Error(this.#catalog.problem ?? changed)
       // Both the program and the selected files can be replaced while the job waits for its GPU turn.
       const found = await this.#rescan()
@@ -168,9 +227,14 @@ class Pi3D implements Backend {
       if (!found || settings !== this.#config) throw new Error(this.#catalog.problem ?? changed)
       const setup = found.find((s) => s.model.id === r.model)
       if (!setup || setup.problem) throw new Error(setup?.problem ?? changed)
+      const seed = r.seed ?? randomInt(0, 2 ** 32)
+      if (settings.server) {
+        const server = this.#server?.alive ? this.#server : await this.#start(settings, signal)
+        if (settings !== this.#config) throw new Error(changed)
+        return await server.generate(setup, r, job, seed, settings.vram)
+      }
       await probe(host, settings.command, signal)
       if (settings !== this.#config) throw new Error(changed)
-      const seed = r.seed ?? randomInt(0, 2 ** 32)
       const file = join(r.dir, 'render.png')
       const mesh = join(r.dir, 'scene.glb')
       const args = [
@@ -196,8 +260,11 @@ class Pi3D implements Backend {
       await run(host, settings.command, args, signal, job)
       return { outputs: [{ kind: 'image', file, mime: 'image/png', width: r.width, height: r.height }], mesh, seed }
     } finally {
+      this.#running = false
       lease.release()
-      if (--this.#running === 0) host.gpu.holding(0)
+      if (!this.#server?.alive) host.gpu.holding(0)
+      if (!this.#disposed && settings === this.#config && !isDeepStrictEqual(settings, config(host, this.#managed.command())))
+        await this.configure()
     }
   }
 }
@@ -205,12 +272,14 @@ class Pi3D implements Backend {
 let current: Pi3D | undefined
 
 export async function activate(context: PluginContext): Promise<void> {
-  current = new Pi3D(context)
-  context.backends.register(current)
-  await current.configure()
+  const backend = (current = new Pi3D(context))
+  context.backends.register(backend)
+  await backend.library.start()
+  await backend.configure()
 }
 
-export function deactivate(): void {
-  current?.dispose()
+export async function deactivate(): Promise<void> {
+  const backend = current
   current = undefined
+  await backend?.dispose()
 }
