@@ -210,6 +210,39 @@ it('keeps what 小派 was paid to see of a shot that shows another picture since
   expect(produce.mock.lastCall![0].operation).toMatchObject({ evidence: [{ ...fact, ref: refOf(elsewhere) }] })
 })
 
+it('says of nothing that 小派 saw to be new where the picture came before the kernel read the project', async () => {
+  const { page, others, store, current } = await open([], following)
+  vi.spyOn(api, 'agentDirection').mockImplementation(async () => {
+    others('picture.finish', { asset: elsewhere, shotId: 'shot-1' })
+    const cut = structuredClone(followCut(store.state.doc, current(), current().cuts[0]!, backend))
+    const [words, scores] = [
+      { emotion: '平静', lens: '平视', framing: '居中', reason: '海面平静' },
+      { energy: 20, acting: 60, continuity: 60, plot: 60 },
+    ]
+    const fact = {
+      ...words,
+      ...scores,
+      item: 'clip-1',
+      frame: 24,
+      ref: refOf(elsewhere),
+      beat: 'setup',
+      role: 'action',
+      size: 'wide',
+    } as const
+    return { evidence: [fact], notices: ['画面连贯'], findings: [issue], points: [], workedOn: { rev: store.state.rev, cut } }
+  })
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png`, shotId: 'shot-1' })
+  await page.settle()
+  await page.click('小派看画面 · 联网')
+  await page.click('确认发送画面')
+  await page.settle()
+  expect(page.text()).toContain('画面连贯')
+  expect(page.text()).not.toContain('的画面已更新')
+  await page.click('返回')
+  expect(page.text()).toContain('将参考 1 条画面观测')
+  expect(page.text()).not.toContain('的画面已更新')
+})
+
 it('refuses a trim once the shot shows a video that lasts another time, and says so', async () => {
   const { page, others, produce, saves } = await open([], following)
   const take = (digit: string, duration: number) =>
@@ -273,6 +306,84 @@ it('gives up what it made of a picture once the shot shows another, not of one t
   expect(page.text()).toContain('镜头 2 的画面已更新，请重新运行')
   await page.click('应用到当前剪辑')
   expect(saves).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['takes', 'while other edits are being saved', 'save', ''],
+  ['gives up, once there is yet another,', 'while other edits are being saved', 'save', 'f'],
+  ['takes', 'before the kernel reads the project', 'read', ''],
+  ['gives up, once there is yet another,', 'before the kernel reads the project', 'read', 'f'],
+])('%s what the kernel made of a picture that came %s', async (_, _when, window, later) => {
+  const { page, others, produce, current, store, saves } = await open([], following)
+  const land = (digit: string) => others('picture.finish', { ...videoOf(digit), shotId: 'shot-1' })
+  land('c')
+  others('picture.finish', { asset: elsewhere })
+  await page.settle()
+  produce.mockImplementation(async () => {
+    if (window === 'read') land('d')
+    const read = structuredClone(followCut(store.state.doc, current(), current().cuts[0]!, backend))
+    const { follows: _, ...own } = read.clips[1]!
+    const made = { ...own, source: { ...videoOf('e'), kind: 'video' as const, name: '稳定' } }
+    return {
+      ...changed,
+      cut: { ...read, clips: [read.clips[0]!, made] },
+      derived: [{ asset: videoOf('e').asset, from: [videoOf('d').asset] }],
+      workedOn: { rev: store.state.rev, cut: read },
+    }
+  })
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const save = saves.getMockImplementation()!
+  saves.mockImplementationOnce((request) => promise.then(() => save(request)))
+  await page.settle(() => rename(store, `card-${elsewhere}`, '封面'))
+  await page.click('预览导演剪辑')
+  if (window === 'save') land('d')
+  await page.settle(resolve)
+  await page.settle()
+  expect(page.text()).toContain('应用到当前剪辑')
+  expect(page.text()).not.toMatch(/的画面已更新|应用后会替换新画面/)
+  if (later) land(later)
+  await page.settle()
+  expect(page.text().includes('镜头 2 的画面已更新，请重新运行')).toBe(!!later)
+  await page.click('应用到当前剪辑')
+  expect(current().cuts[0]!.clips[1]!.source?.asset).toBe(later ? undefined : videoOf('e').asset)
+})
+
+it('leaves a clip whose shot was joined to another as it is stored, for the shot to be parted again', async () => {
+  const { page, others, nodes, produce, current, store } = await open([], following)
+  others('picture.finish', { ...videoOf('c'), shotId: 'shot-1' })
+  const { film } = readFilm(nodes())
+  const [episode] = film.episodes
+  const joined = {
+    ...episode!,
+    story: { ...episode!.story, shots: episode!.story.shots.slice(0, 1) },
+    shots: [{ id: 'shot-0', references: [], joined: [{ shot: 'shot-1', card: 'card-shot-1' }] }],
+  }
+  others('film.save', filmEdit(film, { ...film, episodes: [joined] }, nodes(), 1))
+  await page.settle()
+  const { clips } = current().cuts[0]!
+  const read = structuredClone(followCut(store.state.doc, current(), current().cuts[0]!, backend))
+  expect(read.clips.map(({ shotId }) => shotId)).toEqual(['shot-0', 'shot-0'])
+  produce.mockResolvedValue({
+    ...changed,
+    cut: { ...structuredClone(read), captions: changed.cut!.captions },
+    workedOn: { rev: store.state.rev, cut: read },
+  })
+  await page.click('预览导演剪辑')
+  await page.click('应用到当前剪辑')
+  expect(current().cuts[0]!.captions).toMatchObject([{ style: { y: 70 } }])
+  expect(current().cuts[0]!.clips).toEqual(clips)
+})
+
+it.each([
+  ['', {}, '剪辑或项目已改动，结果未应用'],
+  [' and that somebody paid for', { basedOn: 1 }, '已生成的候选保留在画布上，可直接选用'],
+])('gives up what was made of a cut that differs in more than its pictures%s', async (_, paid, said) => {
+  const { page, produce, store } = await open()
+  const read = { ...original, clips: original.clips.slice(1) }
+  produce.mockResolvedValue({ ...changed, ...paid, workedOn: { rev: store.state.rev, cut: read } })
+  await page.click('预览导演剪辑')
+  expect(page.text()).toContain(said)
+  expect(page.text()).not.toContain('应用到当前剪辑')
 })
 
 it('keeps a candidate that was paid for, and says first that it takes the place of a picture that came since', async () => {

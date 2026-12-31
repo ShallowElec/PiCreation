@@ -23,7 +23,7 @@ import { textStyle } from './shared/motion'
 import { DISK_FULL, isFull } from './shared/reason'
 import { KernelError, type CallContext } from './shared/rpc'
 import { positionAt, textAt, textKeys } from './shared/textAnimation'
-import { clipAt, endOf, filmLength, playedCut, type PlayedCaption, type PlayedCut } from './shared/timeline'
+import { clipAt, endOf, filmLength, playedCut, type Cut, type PlayedCaption, type PlayedCut } from './shared/timeline'
 
 const PER_SHEET = 12
 const systemPrompt = `Inspect a chronological contact sheet, numbered from 1, left to right then top to bottom. Ignore blank cells.
@@ -50,6 +50,7 @@ interface Sheet {
 export interface ContinuityInput {
   sheets: AsyncIterable<Sheet> | Sheet[]
   notices: string[]
+  cut: Cut
   check(): void
 }
 
@@ -143,7 +144,7 @@ export async function continuityInput(
   cut.sounds = []
   cut.captions = cut.muted.includes('captions') ? [] : cut.captions.filter((cue) => cue.text.trim())
   const selected = samples(cut, editEvents(cut, episode), request.range)
-  if (!selected.length) return { check, sheets: [], notices: ['所选范围没有可比较的相邻镜头或带字幕的画面，未发送图片'] }
+  if (!selected.length) return { check, cut: original, sheets: [], notices: ['所选范围没有可比较的相邻镜头或带字幕的画面，未发送图片'] }
 
   const frames = await programmeFrames(parts, processes, session, signal, caller, cut)
 
@@ -184,7 +185,7 @@ export async function continuityInput(
       await frames.close()
     }
   }
-  return { check, sheets: sheets(), notices: [] }
+  return { check, cut: original, sheets: sheets(), notices: [] }
 }
 
 /** Render just the sampled programme pixels, including transforms, masks and overlapping layers. Uses a private played cut. */

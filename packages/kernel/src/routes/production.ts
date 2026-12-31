@@ -280,12 +280,8 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           if (!of || !stored) throw stale(made)
           return followCut(doc, of, stored, input.offering)
         }
-        if (
-          result.otherCuts?.some(
-            ({ episodeId, cut: { id } }) => !newTakes(plays(input.doc, episodeId, id), plays(session.bus.document, episodeId, id)),
-          )
-        )
-          throw stale(made)
+        const others = result.otherCuts?.map(({ episodeId, cut: { id } }) => ({ episodeId, cut: plays(input.doc, episodeId, id) }))
+        if (others?.some(({ episodeId, cut: was }) => !newTakes(was, plays(session.bus.document, episodeId, was.id)))) throw stale(made)
         try {
           applyProduction(input.film, episode, cut, result, input.doc, input.offering, input.newId, Date.now())
         } catch (error) {
@@ -294,7 +290,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
         }
         if (made) result.basedOn = session.bus.rev
         if (derived.size) result.derived = [...derived].map(([asset, from]) => ({ asset, from }))
-        return result
+        return { ...result, workedOn: { rev: session.bus.rev, cut, ...(others && { others }) } }
       })
     return startProduction(session, cut, ctx, id, make)
   }

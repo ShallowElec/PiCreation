@@ -9,7 +9,7 @@ import { wordsOf } from '../../shared/failure'
 import { pageTurn } from '../agent/follow'
 import { api, randomId } from '../bridge'
 import { holds, type State } from '../store'
-import { cutNow, finishJob, finishModel, lostResult, type FinishView } from './finishJob'
+import { cutNow, cutWorkedOn, finishJob, finishModel, lostResult, type FinishView } from './finishJob'
 
 export interface CreateView extends FinishView {
   onSeek(frame: number): void
@@ -182,8 +182,10 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
   }
   const result = await api.composeFilm({ ...target, operation }, id)
   answered = true
-  check()
-  const proposal: Proposal = { type: 'preview', target: request.target, operation, result }
+  if (result.workedOn) await store.received(documentId, result.workedOn.rev)
+  const basis = cutWorkedOn(view, cutNow(view, check()) ?? cut, result.workedOn)
+  if (!basis) throw new Error(lostResult)
+  const proposal: Proposal = { type: 'preview', target: { ...request.target, view: { ...view, cut: basis } }, operation, result }
   if (result.cut) {
     if ((operation.type === 'trailer') !== (result.cut.id !== cut.id)) throw new Error('创作结果与目标版本不符，请重新预览')
     withEdit(proposal)

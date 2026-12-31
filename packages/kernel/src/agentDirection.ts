@@ -332,7 +332,7 @@ export function directionInput(
       if (reused) reviewed.notices.push(`已复用 ${reused} 组未变的审片结论，本次向模型发送 ${calls - reused} 次。`)
       books.set(owner, next)
       prior.set(session, books)
-      return reviewed
+      return { ...reviewed, workedOn: { rev: session.bus.rev, cut } }
     } catch (error) {
       if (error instanceof KernelError) throw error
       throw new KernelError('unavailable', isFull(error) ? DISK_FULL : '无法读取审片画面，请检查素材和 FFmpeg')

@@ -316,7 +316,7 @@ export async function renderFilmRecord(
 export function filmRoutes(parts: FilmParts, processes: ProcessSupervisor) {
   const { current, backends, components, ffmpeg, library, dataDir, temp, diskFloor, gateway, live, preferences } = parts
   const { runtime, room, inFolder, explained, start, studioMediaInfo } = filmService(parts, processes)
-  const propose = async <T>(
+  const propose = async <T extends object>(
     kind: 'finish' | 'compose',
     request: Omit<ArgsOut<typeof filmCalls.finishFilm>[0], 'operation'>,
     job: string,
@@ -354,7 +354,7 @@ export function filmRoutes(parts: FilmParts, processes: ProcessSupervisor) {
       )
       signal.throwIfAborted()
       check()
-      return result
+      return { ...result, workedOn: { rev: session.bus.rev, cut } }
     }
     const why = `${kind === 'compose' ? '分析剪辑' : '处理剪辑'}失败，请检查素材与本机 FFmpeg`
     if (!gateway) return start(session, about, why, make).done

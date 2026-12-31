@@ -252,6 +252,16 @@ export function onNewTakes(
   }
 }
 
+/**
+ * What the kernel made an answer of, sent with it: whoever asked may have seen older pictures, which it takes in its stride.
+ * `cut` is the one asked about as it played then, `others` those of `otherCuts`. By `rev` all that is part of the project.
+ */
+export interface WorkedOn {
+  rev: number
+  cut: Cut
+  others?: { episodeId: string; cut: Cut }[]
+}
+
 /** What an answer is of, or is laid on: a film, and one of its cuts as it plays in `doc`. */
 export interface Basis {
   doc: ProjectDocument
@@ -281,7 +291,7 @@ export function updatedNote(then: Cut, now: Cut, episode: Episode, op?: object):
 
 /** `result`, which `op` made of `then`, as made of `now` (`onNewTakes`). What it found stays on the pictures it was found in. */
 export function resultOnNewTakes(then: Basis, now: Basis, result: ProductionResult, op?: object): ProductionResult {
-  const { cut, versions, otherCuts, findings, ...rest } = result
+  const { cut, versions, otherCuts, findings, workedOn, ...rest } = result
   const { episode } = then
   const { derived } = result
   const takes = newTakes(then.cut, now.cut)
@@ -297,7 +307,8 @@ export function resultOnNewTakes(then: Basis, now: Basis, result: ProductionResu
         const of = then.film.episodes.find(({ id }) => id === other.episodeId)
         const stored = of?.cuts.find(({ id }) => id === other.cut.id)
         if (!of || !stored) return other
-        const [was, is] = [then, now].map(({ doc, offering }) => followCut(doc, of, stored, offering))
+        const [seen, is] = [then, now].map(({ doc, offering }) => followCut(doc, of, stored, offering))
+        const was = workedOn?.others?.find(({ episodeId, cut }) => episodeId === of.id && cut.id === stored.id)?.cut ?? seen
         // A template carries clips of the open cut into others, where they follow no shot.
         const copied = templatesOf(other.cut, episode.id)
         const again = named(

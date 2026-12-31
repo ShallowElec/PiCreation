@@ -3,6 +3,7 @@ import { refOf } from './creationMedia'
 import { matchingFact } from './directionEvidence'
 import { editCut } from './editCut'
 import { emptyEpisode, type Episode } from './film'
+import { followCut, storedCut } from './followCut'
 import { NOTHING_OFFERED } from './image'
 import { emptyShot } from './shotTable'
 import { factsOnNewTakes, newTakes, onNewTakes, replacesNote, resultOnNewTakes, updatedNote } from './takes'
@@ -123,6 +124,20 @@ it('keeps a generated candidate that was worked on, and does not have it paid fo
     })
   expect(lay(0).cut!.clips[0]!.source).toEqual(video('d'))
   expect(() => lay(1)).toThrow('镜头 2 的画面已更新，修复未应用。已生成的候选保留在画布上，可直接选用')
+})
+
+it('lays a change of another version on what that plays by now from what the kernel read of it, not from what the page saw', () => {
+  const doc = { nodes: {}, edges: {} }
+  const { source: _, follows: _follows, ...bare } = clip(0, video('a'))
+  const stored = { ...storedCut(cut()), id: 'other', clips: [bare] }
+  const there = { ...episode, id: 'there', cuts: [stored] }
+  const at = { doc, film: { episodes: [episode, there], entities: [], materials: [] }, episode, cut: three, offering: NOTHING_OFFERED }
+  const played = followCut(doc, there, stored, NOTHING_OFFERED)
+  const read = edit(played, 0, { source: { kind: 'image', asset: `${'b'.repeat(64)}.png`, name: 'b' } })
+  const otherCuts = [{ episodeId: 'there', cut: edit(read, 0, { frames: 12 }) }]
+  const workedOn = { rev: 1, cut: three, others: [{ episodeId: 'there', cut: read }] }
+  const laid = resultOnNewTakes(at, at, { points: [], notices: [], otherCuts, workedOn })
+  expect(laid.otherCuts![0]!.cut.clips[0]).toEqual({ ...played.clips[0], frames: 12 })
 })
 
 const trims = { [video('a').asset]: 12 }

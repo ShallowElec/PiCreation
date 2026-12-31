@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { WorkedOn } from './takes'
 import type { Cut, FilmSource } from './timeline'
 
 const id = z.string().trim().min(1).max(256)
@@ -103,6 +104,7 @@ export interface Creation {
   cut?: Cut
   notices: string[]
   points: CreationPoint[]
+  workedOn?: WorkedOn
 }
 
 /** Scope is explicit even when the person asks to look at just one shot. */

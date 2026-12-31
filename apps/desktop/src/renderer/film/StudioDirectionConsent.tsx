@@ -11,7 +11,7 @@ import { activeCut } from '@picreation/kernel/shared/film'
 import { money } from '@picreation/kernel/shared/image'
 import { mediaKindOf, VISUAL_ID } from '@picreation/kernel/shared/mediaId'
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
-import { endOf, filmLength, playedCut } from '@picreation/kernel/shared/timeline'
+import { endOf, filmLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
 import { api, randomId } from '../bridge'
@@ -28,7 +28,8 @@ interface Props {
   refs?: string[]
   label?: string
   /** `range` and `refs` are those sent, whatever is marked or chosen since. */
-  onEvidence?(evidence: DirectionEvidence, range: FilmRange, refs: string[]): void
+  /** `cut` is the one it saw, with the pictures that played then. */
+  onEvidence?(evidence: DirectionEvidence, range: FilmRange, refs: string[], cut: Cut): void
 }
 
 const noRefs: string[] = []
@@ -150,7 +151,7 @@ export function StudioDirectionConsent({ view, range, refs = noRefs, label = 'å°
             confirmed: true,
           })
           signal.throwIfAborted()
-          if (!invalid(plan, latest.current)) onEvidence?.(result.evidence, plan.range, plan.refs)
+          if (!invalid(plan, latest.current)) onEvidence?.(result.evidence, plan.range, plan.refs, result.workedOn?.cut ?? view.cut)
           return result
         } finally {
           signal.removeEventListener('abort', abort)
