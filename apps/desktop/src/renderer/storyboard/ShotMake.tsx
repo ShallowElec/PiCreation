@@ -1,7 +1,8 @@
 /** Making the picture of a shot where the shot is: the button that does it, what keeps it from going, and its run. */
 import { onColab } from '@picreation/kernel/shared/calls/colab'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { money, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { mediaOf } from '@picreation/kernel/shared/media'
+import type { Cost } from '@picreation/plugin-api'
 import { useRef, useState, type RefObject } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -9,10 +10,10 @@ import { DeclinedMenu, LacksMenu, TierMenu } from '../canvas/cardControls/RunMen
 import { busy, lacksOf, openPlaceFix, startsFrom, type CardActions } from '../canvas/cardControls/run'
 import { BusyRun } from '../canvas/cardControls/RunButtons'
 import { estimateTip, inputShortLabel } from '../canvas/cardControls/runCheck'
-import { Failed } from '../canvas/cardControls/Results'
+import { Failed, OVER_STYLE } from '../canvas/cardControls/Results'
 import { RunMenu } from '../canvas/controls'
 import { useRunStep } from '../canvas/hooks/useCheck'
-import { aboutSeconds, amounts, statusOf, useQueuePlace, waitLabel, waitTip, type Estimated } from '../canvas/RecipeBar'
+import { aboutSeconds, amounts, statusOf, useQueuePlace, useServerRate, waitLabel, waitTip, type Estimated } from '../canvas/RecipeBar'
 import { RunStatus } from '../canvas/RunStatus'
 import { StartMenu } from '../firstRun/start'
 import * as icon from '../icons'
@@ -37,15 +38,18 @@ export interface MakeWays {
   swap(shot: string, model: string): void
 }
 
-/** The time, and the price where there is one: a run that is free says its time alone. */
-function makeWords(e: Estimated | null): string {
+/** The time, the price where there is one, and the `rate` of a server's GPU: a run that is free says its time alone. */
+function makeWords(e: Estimated | null, rate: Cost | null): string {
   if (!e) return ''
   const price = amounts(
     e.costs.filter(({ amount }) => amount !== 0),
     !!e.unpriced,
   )
-  return [e.seconds !== undefined && aboutSeconds(e.seconds), price].filter(Boolean).join('，')
+  return [e.seconds !== undefined && aboutSeconds(e.seconds), price, rate && hourly(rate)].filter(Boolean).join('，')
 }
+
+/** What an hour of a server's GPU costs, as a run there is charged. */
+export const hourly = (rate: Cost): string => `${money(rate)}/显卡小时`
 
 /** What the button says while `stop` holds, and why. */
 function stopWords(store: Store, { card }: ShotMake, stop: MakeStop): { label: string; tip: string } {
@@ -69,7 +73,7 @@ export function MakeButton({
   look = 'story-btn sm',
   press,
   starting,
-  words = makeWords(make.cost),
+  words,
   children = '生成画面',
 }: {
   store: Store
@@ -91,6 +95,8 @@ export function MakeButton({
   const lost = useStore(store, (s) => (make.card === undefined ? undefined : lostJob(s, make.card)))
   const backend = useStore(store, (s) => s.backend)
   const { shot, card, recipe, stop } = make
+  const rate = useServerRate(store, [recipe.model])
+  const says = words ?? makeWords(make.cost, rate)
   if (!mayMake)
     return (
       <Unavailable look={look} reason="viewer" why="不能生成画面">
@@ -116,7 +122,7 @@ export function MakeButton({
       })
   }
   const waits = !press && lost ? waitLabel(lost) : null
-  const tip = told?.tip ?? (waits && lost ? waitTip(lost) : `${children}${estimateTip(make.cost, !!make.cost?.unpriced, null)}`)
+  const tip = told?.tip ?? (waits && lost ? waitTip(lost) : `${children}${estimateTip(make.cost, !!make.cost?.unpriced, rate)}`)
   return (
     <span className="shot-make-go" ref={at}>
       <button
@@ -130,7 +136,7 @@ export function MakeButton({
         <icon.Generate />
         {place?.fix !== 'choose' && <span>{isMaking ? '生成中' : (waits ?? children)}</span>}
         {told && <span className={place?.fix === 'choose' ? '' : 'shot-make-stop'}>{told.label}</span>}
-        {!told && !waits && !isMaking && words && <span className="shot-make-price">{words}</span>}
+        {!told && !waits && !isMaking && says && <span className="shot-make-price">{says}</span>}
       </button>
       {stop === 'lacking' && card !== undefined && <LacksMenu store={store} id={card} recipe={recipe} made={undefined} shown={menu} />}
       {place?.fix === 'swap' && (
@@ -277,14 +283,15 @@ export function ShotCell({
   const run = useStore(store, (s) => runOf(s, shot))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const failed = run?.state === 'failed' && !run.interrupted
-  const offered = failed && run.node === make?.card ? undefined : make
-  if (!offered && !failed && !busy(run)) return null
+  // A card whose run failed is made again by the ways of its failure, but another picture will do as well.
+  const again = failed && run.node === make?.card
+  if (!make && !failed && !busy(run)) return null
   return (
-    <div className="shot-cell">
+    <div className="shot-cell" style={OVER_STYLE}>
       <ShotRun store={store} shot={shot} />
-      {offered && (
+      {make && (!again || mayEdit) && (
         <div className="shot-ways">
-          <MakeButton store={store} episode={episode} make={offered} ways={ways} />
+          {!again && <MakeButton store={store} episode={episode} make={make} ways={ways} />}
           {mayEdit && <PictureChoice store={store} episode={episode} shot={shot} choices={choices} />}
         </div>
       )}

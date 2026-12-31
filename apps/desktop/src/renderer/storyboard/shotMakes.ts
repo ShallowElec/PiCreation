@@ -281,6 +281,8 @@ export function sumMakes(makes: readonly ShotMake[]) {
     /** The price and the time of every one of those are in. */
     known: paid.length > 0 && costs.length === paid.length,
     ...(timed.length && { seconds: timed.reduce((a, b) => a + b, 0) }),
+    /** The time of one of them is not known, so they take longer than `seconds`. */
+    longer: timed.length < costs.length,
     costs: sumCosts(costs.flatMap((cost) => cost.costs)),
     unpriced: costs.some(({ unpriced }) => unpriced),
   }
@@ -289,7 +291,8 @@ export function sumMakes(makes: readonly ShotMake[]) {
 /**
  * Makes the pictures of `makes`, at what the button pressed said of each: cards for the shots that have none, in the
  * storyboard's frame as one step to undo, then all of them started together, which asks once about what they cost. A
- * shot whose making is still on its way is left out; one that somebody else gave a card meanwhile gets no second.
+ * shot whose making is still on its way is left out; one that somebody else gave a card meanwhile gets no second, and one
+ * that has a picture by its turn is not paid for again.
  */
 export async function makeShots(store: Store, episode: string, makes: readonly ShotMake[]): Promise<void> {
   const goes = makes.filter(({ shot, stop }) => !stop && !store.state.starting.has(makingOf(shot)))
@@ -318,13 +321,13 @@ export async function makeShots(store: Store, episode: string, makes: readonly S
     for (const { id } of lost) void api.reconnect(id).catch(act.failed)
     const said: SaidCosts = Object.fromEntries(goes.flatMap(({ shot, cost }) => (cost ? [[cards.get(shot)!, cost.said]] : [])))
     const starts = [...cards.values()].filter((card) => !lost.some(({ node }) => node === card) && !busy(store.state.runs.get(card)))
-    if (starts.length) await act.run(store, starts, said)
+    if (starts.length) await act.run(store, starts, said, { missing: true })
   } finally {
     store.set({ starting: new Map([...store.state.starting].filter(([key]) => !keys.has(key))) })
   }
 }
 
-/** Has shot `shot` shown by the picture card `picture` shows: by that card where it is the shot's own, else by a new one like it. */
+/** Has shot `shot` shown by what card `picture` shows, on a new card of its own: the picture may stand for something else as well. */
 export async function takePicture(store: Store, episode: string, shot: string, picture: string): Promise<void> {
   await once(store, makingOf(shot), undefined, async () => {
     if (!(await allSaved('生成', []))) return

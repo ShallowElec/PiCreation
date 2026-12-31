@@ -102,14 +102,7 @@
   min-width: 0;
 }
 
-/* Why a run failed, which a card says over its media: here in the sizes it has there, in as many lines as it takes. */
-.shot-cell > .card2d-error {
-  --over-band-gap: 6px;
-  --over-band-pad: 8px;
-  --over-band-line: 20px;
-  --over-chip: 24px;
-}
-
+/* Why a run failed, which a card says in one line over its media: here nothing is under it, so it takes the lines it needs. */
 .shot-cell .card2d-reason {
   white-space: normal;
 }

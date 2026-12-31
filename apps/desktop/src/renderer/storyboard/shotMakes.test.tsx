@@ -6,6 +6,7 @@ import { FRAME } from '@picreation/kernel/shared/frame'
 import { IMAGE, readImage } from '@picreation/kernel/shared/image'
 import type { ModelsPage } from '@picreation/kernel/shared/models'
 import type { JobCheck } from '@picreation/kernel/shared/places'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { appCommands, keepWordsOnUndo } from '@picreation/kernel/testing'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -13,7 +14,7 @@ import { undo } from '../actions/commands'
 import { api } from '../bridge'
 import { ShotBadge } from '../canvas/cards/ShotBadge'
 import { mount } from '../fakeDom'
-import { Store } from '../store'
+import { Store, type State } from '../store'
 import { storyOf } from './fakeStory'
 import { StoryEditor } from './StoryEditor'
 
@@ -57,11 +58,14 @@ const still: NodeRecord = {
 
 /** The storyboard of two shots, 码头 and 灯塔, in a project of `nodes`, whose platform answers each check with `answer`. */
 async function board(
-  { nodes = {}, answer = priced(0.23), info = backend(model('sketch')), scopes = ['view', 'edit', 'run'] } = {} as {
+  { nodes = {}, answer = priced(0.23), info = backend(model('sketch')), scopes = ['view', 'edit', 'run'], count = 1, state = {} } = {} as {
     nodes?: Record<string, NodeRecord>
     answer?: JobCheck
     info?: BackendInfo
     scopes?: string[]
+    /** How many a new picture of the person's draws. */
+    count?: number
+    state?: Partial<State>
   },
 ) {
   const story = Object.values(storyOf('s1', '码头'))[0]!
@@ -92,7 +96,7 @@ async function board(
     contributions: { entries: [] },
     gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     backend: info,
-    settings: { model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 },
+    settings: { model: 'sketch', tier: 'high', width: 1024, height: 1024, count },
     preferences: { keys: {}, remoteMachines: false, budget: null },
     llmSpent: [],
     spent: [],
@@ -100,7 +104,7 @@ async function board(
     principal: { id: 'owner', name: '小林', kind: 'person', scopes },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  store.set({ workspace: 'board' })
+  store.set({ workspace: 'board', ...state })
   bus.subscribe((broadcast) => {
     const history = { undo: bus.undoLabel, undoRev: bus.undoRevOf(undefined), redo: bus.redoLabel } as History
     store.update({ broadcast, history })
@@ -148,6 +152,42 @@ it('says of a platform that names no price that it is not known, at the shot and
   expect(page.text()).toMatch(/费用价格未知/)
 })
 
+it('tells a member of a server what an hour of its GPU costs, at the shot and beside the other prices of the sum', async () => {
+  const info = backend(model('sketch', { backend: 'gpu', prices: undefined }), model('flow'))
+  const gpu = { ...place('gpu', '服务器'), cloud: false, machine: SERVER_MACHINE }
+  const state = { server: { role: 'member' }, serverState: { rate: { amount: 6, currency: 'CNY' } } } as unknown as Partial<State>
+  const { page, press, checkNew, settle } = await board({
+    answer: { ok: true, seconds: 20 },
+    info: { ...info, backends: [...info.backends, gpu] } as BackendInfo,
+    state,
+  })
+  expect(page.said()).toContain('生成画面约 20 秒，¥6.00/显卡小时')
+  expect(page.text()).toMatch(/显卡费率¥6\.00\/显卡小时/)
+  checkNew.mockResolvedValue(priced(0.23))
+  await page.type('仅此镜', '')
+  await press('sketch')
+  await press('flow')
+  await settle()
+  expect(page.text()).toMatch(/费用US\$0\.23.*显卡费率¥6\.00\/显卡小时/)
+})
+
+it('makes one picture of a shot, and says what one costs, however many a new picture draws', async () => {
+  const { page, press, cards } = await board({ count: 4 })
+  expect(page.said()).toContain('生成画面约 20 秒，US$0.23')
+  await press('生成缺少的画面')
+  expect(cards().map(({ p }) => p.recipe?.count)).toEqual([1, 1])
+})
+
+it('says at least how long the missing pictures take while the time of one is not known', async () => {
+  const { page, press, checkNew, settle } = await board({ info: backend(model('sketch'), model('flow')) })
+  checkNew.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.type('仅此镜', '')
+  await press('sketch')
+  await press('flow')
+  await settle()
+  expect(page.text()).toMatch(/时间至少 20 秒.*US\$0\.46/)
+})
+
 it('makes all missing pictures as cards in one frame, asks about their cost once, and one undo takes them all back', async () => {
   const { store, bus, run, cards, frames, press, execute } = await board()
   const before = bus.document
@@ -156,7 +196,7 @@ it('makes all missing pictures as cards in one frame, asks about their cost once
   const ids = cards().map(({ id }) => id)
   const cost = { amount: 0.23, currency: 'USD' }
   expect(run.mock.calls).toEqual([
-    [ids, expect.objectContaining({ prices: Object.fromEntries(ids.map((id) => [id, expect.objectContaining({ cost })])) })],
+    [ids, expect.objectContaining({ missing: true, prices: Object.fromEntries(ids.map((id) => [id, expect.objectContaining({ cost })])) })],
   ])
   await act(async () => void (await undo(store)))
   expect(bus.document).toEqual(before)
@@ -233,6 +273,19 @@ it('says in its cell why a picture failed, with a way to try again', async () =>
   expect(page.text()).toContain('显存不足')
   await press('重试')
   expect(run.mock.calls.map(([ids]) => ids)).toEqual([[id], [id]])
+})
+
+it('offers another picture for a shot whose own failed', async () => {
+  const { page, cards, press, runs } = await board({ nodes: { still } })
+  await press('生成画面')
+  await runs({ node: cards()[0]!.id, state: 'failed', kind: 'generate', message: '显存不足' })
+  expect(page.said().filter((name) => name.startsWith('生成画面'))).toHaveLength(1)
+  await press('选择已有图片')
+  await press('灯塔')
+  expect(cards().map(({ shot, p }) => [shot, p.results.length])).toEqual([
+    ['s1', 0],
+    ['s1', 1],
+  ])
 })
 
 it('asks where a model runs before its first picture, and makes none until then', async () => {

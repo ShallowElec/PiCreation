@@ -763,13 +763,16 @@ async function started(ids: string[], { said = {}, lost, ...how }: Starting = {}
   }
 }
 
-/** Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. */
-export async function run(store: Store, ids: string[], said = saidNow(store, ids)): Promise<void> {
+/**
+ * Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. With `missing`,
+ * so are those whose shot has a picture by the time the kernel comes to them.
+ */
+export async function run(store: Store, ids: string[], said = saidNow(store, ids), how: Pick<Starting, 'missing'> = {}): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
   // Those that wait to start do so by themselves.
   const more = runnable.filter((id) => !store.state.starting.has(id))
   const goes = runnable.length ? await ready(store, more.length ? more : runnable) : null
-  if (goes) await started(goes, { said })
+  if (goes) await started(goes, { said, ...how })
 }
 
 /** What `makePicture` last asked for of each recipe, with the card it became once the kernel told, and its undo step. */
