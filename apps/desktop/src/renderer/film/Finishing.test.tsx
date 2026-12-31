@@ -11,7 +11,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { saveFilm } from './fakeFilm'
-import { Finishing } from './Finishing'
+import { AiTools } from './AiTools'
 import { useFilm } from './project'
 
 vi.hoisted(() => {
@@ -90,6 +90,7 @@ function open(findings: Finding[] = [], value = original) {
   replace(initial)
   store.set({
     workspace: 'edit',
+    aiTools: ['质检'],
     opened: { episode: 'tide', cuts: { tide: 'v' } },
     agent: { providers: [provider], running: [], receipts: [] },
   })
@@ -104,7 +105,7 @@ function open(findings: Finding[] = [], value = original) {
     const episode = activeEpisode(editor.film)
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
-      <Finishing
+      <AiTools
         store={store}
         editor={editor}
         episode={episode}
@@ -115,7 +116,14 @@ function open(findings: Finding[] = [], value = original) {
         selectedIds={[selection]}
         readOnly={false}
         onSeek={onSeek}
+        onPause={() => undefined}
+        onVersion={() => undefined}
+        onInspect={() => undefined}
+        onRange={() => undefined}
+        onZoom={() => undefined}
+        onHandoff={() => undefined}
         onClose={() => undefined}
+        playing={false}
       />
     )
   }
@@ -237,7 +245,7 @@ it('invalidates frame consent when the model changes and discards an answer that
 
 it('keeps a selected shot and reference distinct and stops a boxed reframe when the panel closes', async () => {
   const { page, finish, cancel, saves } = open()
-  await page.click('画面与声音')
+  await page.click('全片调整')
   await page.fire('change', '画面范围', {}, { value: 'selected' })
   await page.fire('change', '调色参考', {}, { value: 'a' })
   await page.click('统一调色')

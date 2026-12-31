@@ -15,13 +15,13 @@ import { wordsOf } from '../../shared/failure'
 import { download } from '../actions'
 import { randomId } from '../bridge'
 import { Reveal } from '../chrome/Reveal'
-import { SidePanel } from '../chrome/SidePanel'
 import { closesOnEscape } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { saveHere, serverSaves } from '../shell'
 import { personOf, useStore, type Store } from '../store'
 import { Meter } from '../ui/meters'
+import type { AiTool, ToolOf } from './aiTools'
 import { timecode } from './assemble'
 import { creationTarget, modelBlock } from './creationJob'
 import { finishModel, type FinishView } from './finishJob'
@@ -37,37 +37,40 @@ import {
   type StudioRequest,
   type StudioTab,
 } from './productionJob'
-import { StudioAudio } from './StudioAudio'
+import { StudioAudio, StudioEffects } from './StudioAudio'
 import { StudioBatch } from './StudioBatch'
 import { StudioChapters } from './StudioChapters'
 import { StudioDirector } from './StudioDirector'
 import { StudioFiles } from './StudioFiles'
 import { StudioReview } from './StudioReview'
 import { StudioVideo } from './StudioVideo'
-import { StudioVoice } from './StudioVoice'
+import { StudioDialogue, StudioRoles } from './StudioVoice'
+import { ToolFoot, ToolForms } from './ToolForms'
 import './production.css'
 
 const forms = {
   导演: StudioDirector,
+  角色配音: StudioRoles,
+  音效: StudioEffects,
   画面: StudioVideo,
-  表演: StudioVoice,
   声音: StudioAudio,
+  对白: StudioDialogue,
   审片: StudioReview,
+  逐集制作: StudioBatch,
   章节: StudioChapters,
-  文件: StudioFiles,
-  批制: StudioBatch,
+  导入导出: StudioFiles,
 }
-export type StudioSection = keyof typeof forms
-const tabs = Object.keys(forms) as StudioSection[]
+const looking: readonly AiTool[] = ['导演', '画面', '声音', '音效', '导入导出']
 interface Props extends FinishView, Pick<StudioTab, 'onSeek' | 'onRange' | 'onZoom' | 'onBox' | 'onHandoff' | 'onInspect'> {
-  tab: StudioSection
-  onTab(tab: StudioSection): void
+  /** The tool in hand, unless another runner's is. */
+  tool: ToolOf<'studio'> | undefined
+  foot: HTMLElement | null
+  onTool(tool: ToolOf<'studio'>): void
   playing: boolean
   onPause(): void
   onVersion(id: string, compare: boolean): void
-  onClose(): void
 }
-const headings = { preview: '制作预览', repair: '修复计划', ask: '确认发送给小派' }
+const headings = { preview: '预览', repair: '修复计划', ask: '确认发送给小派' }
 
 function Progress({ store, work }: { store: Store; work: ProductionJob }) {
   const { request } = work
@@ -76,7 +79,7 @@ function Progress({ store, work }: { store: Store; work: ProductionJob }) {
     request.type === 'produce'
       ? request.operation.type === 'repairLoop'
         ? '正在核对修复计划'
-        : `正在制作 · ${productionLabel[request.operation.type]}`
+        : `正在处理 · ${productionLabel[request.operation.type]}`
       : { preview: '正在保存修改', repair: '正在修复与复检', ask: '正在发送给小派', task: '正在分析', present: '正在核对结果' }[
           request.type
         ]
@@ -127,7 +130,7 @@ function Approval({ step }: { step: Exclude<ProductionStep, Preview> }) {
       </ol>
       <p className="studio-note">
         {operation.generate && operation.cap
-          ? `按以下配方重新生成，每个镜头最多一次。总费用上限 ${operation.cap.amount} ${operation.cap.currency}。可能向所列服务发送提示词和引用素材。取消或回退不会退还已发生的费用。`
+          ? `按以下参数重新生成，每个镜头最多一次。总费用上限 ${operation.cap.amount} ${operation.cap.currency}。可能向所列服务发送提示词和引用素材。取消或回退不会退还已发生的费用。`
           : '仅本地修复，不生成新镜头。'}
       </p>
       <ol className="studio-plan">
@@ -653,28 +656,33 @@ export function Production(props: Props) {
 }
 
 function Panel(view: Props) {
-  const { tab, store, editor } = view
-  const Tab = forms[tab]
+  const { store, editor, tool, foot, onTool } = view
+  /** The tool the job, its answer or its question is of. */
+  const [at, hold] = useState(tool)
+  const here = !!tool && tool === at
   const [step, show] = useState<ProductionStep>()
   const [work, setWork] = useState<ProductionJob>()
   const [notice, tell] = useState<Worded & { versions?: string[]; error?: boolean; settings?: boolean }>()
   const pending = useRef<ProductionJob | undefined>(undefined)
   const latest = useRef<Props | undefined>(view)
-  const panel = useRef<HTMLDivElement>(null)
   const message = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const backend = useStore(store, (s) => s.backend)
-  const usesMedia = tab === '导演' || tab === '画面' || tab === '声音' || tab === '文件'
-  const media = useMemo(
-    () => (usesMedia ? creationMedia(editor.doc, editor.film, backend) : []),
-    [usesMedia, editor.doc, editor.film, backend],
-  )
+  // Once a tool looks through the media it goes on having them, out of sight too.
+  const [looks, look] = useState(false)
+  if (tool && !looks && looking.includes(tool)) look(true)
+  const media = useMemo(() => (looks ? creationMedia(editor.doc, editor.film, backend) : []), [looks, editor.doc, editor.film, backend])
   const blocked = useStore(store, (state) => productionAccess(state, view.readOnly))
   const invalid = useStore(store, () => step && stepBlock(step, view))
   const other = useStore(store, (state) => filmUnderWay(state.filmJob))
   const busy = !!work || !!step
   const reviewing = !!step
+  const [was, setWas] = useState(here)
+  if (was !== here) {
+    setWas(here)
+    if (!here && !work) tell(undefined)
+  }
   const abort = useCallback(() => {
     const job = pending.current
     pending.current = undefined
@@ -691,9 +699,7 @@ function Panel(view: Props) {
     latest.current = view
   })
   useLayoutEffect(() => {
-    panel.current?.scrollIntoView({ block: 'start' })
-  }, [tab])
-  useLayoutEffect(() => {
+    if (!here) return
     if (reviewing) {
       heading.current?.focus({ preventScroll: true })
       heading.current?.scrollIntoView({ block: 'nearest' })
@@ -701,7 +707,7 @@ function Panel(view: Props) {
       trigger.current?.focus({ preventScroll: !!notice })
       trigger.current = null
     }
-  }, [reviewing, work, notice])
+  }, [reviewing, here, work, notice])
   useLayoutEffect(() => {
     message.current?.scrollIntoView({ block: 'nearest' })
   }, [notice])
@@ -722,6 +728,7 @@ function Panel(view: Props) {
     if (pending.current || !latest.current) return
     const job = { request, id: randomId(), controller: new AbortController() }
     pending.current = job
+    hold(tool)
     const current = () => (pending.current === job ? latest.current : undefined)
     view.onPause()
     setWork(job)
@@ -733,7 +740,7 @@ function Panel(view: Props) {
       if (response.type === 'done') tell(response)
       else show(response)
     } catch (error) {
-      if (current()) tell({ error: true, ...wordsOf(error, '未能完成制作，请重试') })
+      if (current()) tell({ error: true, ...wordsOf(error, '未能完成，请重试') })
     } finally {
       if (current()) {
         pending.current = undefined
@@ -758,10 +765,11 @@ function Panel(view: Props) {
     present: (result) => start({ type: 'present', target, result }),
     ask: (text) => {
       if (busy || blocked) return
+      hold(tool)
       const model = finishModel(store.state)
       const reason = modelBlock(store.state)
       if (!model || reason) return tell({ message: reason, error: true, settings: !model })
-      if (!text.trim() || text.length > 4000) return tell({ message: '请检查制作计划，每次最多发送 4000 字。', error: true })
+      if (!text.trim() || text.length > 4000) return tell({ message: '请检查要发送的内容，每次最多发送 4000 字。', error: true })
       view.onPause()
       tell(undefined)
       show({ type: 'ask', target, model, text })
@@ -780,39 +788,17 @@ function Panel(view: Props) {
   const action = step && actionName(step)
   const cancellable = work && ['produce', 'repair', 'task'].includes(work.request.type)
   return (
-    <SidePanel
-      label="制作"
-      name={`制作 · ${view.cut.name}`}
-      close={view.onClose}
-      foot={work && <Progress store={store} work={work} />}
-      action={
-        cancellable && (
-          <button type="button" className="link" onClick={cancel}>
-            取消
-          </button>
-        )
-      }
-    >
-      <div className="film-studio" ref={panel}>
-        {!step && (
-          <div role="group" className="studio-tabs" aria-label="制作工具">
-            {tabs.map((name) => (
-              <button
-                type="button"
-                key={name}
-                aria-pressed={name === tab}
-                disabled={busy}
-                onClick={() => {
-                  view.onTab(name)
-                  tell(undefined)
-                }}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        )}
-        {notice && (
+    <>
+      <ToolFoot
+        slot={foot}
+        away={!here && at}
+        work={work && <Progress store={store} work={work} />}
+        left={step ? '待确认' : notice && (notice.error ? '未完成' : '已完成')}
+        cancel={cancellable ? cancel : undefined}
+        onShow={() => at && onTool(at)}
+      />
+      <div className="film-studio">
+        {here && notice && (
           <div ref={message} className="studio-note" role={notice.error ? 'alert' : 'status'}>
             {notice.message}
             <Said text={notice.detail} />
@@ -839,7 +825,7 @@ function Panel(view: Props) {
             })}
           </div>
         )}
-        {step && (
+        {here && step && (
           <section className="studio-section" role="dialog" aria-label={headings[step.type]} onKeyDown={closesOnEscape(back)}>
             <h3 tabIndex={-1} ref={heading}>
               {headings[step.type]}
@@ -860,17 +846,22 @@ function Panel(view: Props) {
         )}
         <fieldset
           className="studio-fields"
-          hidden={!!step}
+          hidden={here && !!step}
           disabled={busy}
           onClickCapture={(event) => {
             trigger.current = (event.target as Element).closest('button')
           }}
         >
           {blocked && <p className="studio-note">{blocked}</p>}
-          {other && !busy && tab !== '批制' && <p className="studio-note">影片任务进行中，请等待完成后再启动制作。</p>}
-          <Tab {...props} />
+          {other && !busy && tool !== '逐集制作' && <p className="studio-note">影片任务进行中，请等待完成</p>}
+          <ToolForms tool={tool}>
+            {(name) => {
+              const Tool = forms[name]
+              return <Tool {...props} />
+            }}
+          </ToolForms>
         </fieldset>
       </div>
-    </SidePanel>
+    </>
   )
 }

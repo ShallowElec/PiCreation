@@ -94,25 +94,6 @@
   background: var(--sr-s3);
   white-space: normal;
 }
-.create-tabs {
-  position: sticky;
-  z-index: 2;
-  top: 0;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--sr-r6);
-  background: var(--sr-s1);
-  box-shadow: 0 0 0 4px var(--sr-s0);
-}
-.create-tabs button {
-  border-radius: var(--sr-r4);
-  padding-inline: 2px;
-  color: var(--sr-t2);
-  border: 0;
-  background: none;
-}
 .film-create button[aria-pressed='true'],
 .film-create button:enabled:hover {
   color: var(--sr-t1);

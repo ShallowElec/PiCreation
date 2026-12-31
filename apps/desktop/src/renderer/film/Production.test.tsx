@@ -103,7 +103,7 @@ async function open(findings: Finding[] = [], cut = original) {
     .spyOn(api, 'productionPlan')
     .mockResolvedValue({ steps: ['检查安全区', '移动字幕'], warnings: ['复查冲突'], approval: 'approval' })
   const page = mount(<FilmWorkspace store={store} />)
-  await page.click('制作')
+  await page.click('AI 工具')
   const current = () => readFilm(store.state.doc.nodes).film.episodes[0]!
   const playhead = () => page.tagged('div').find((d) => d['aria-label'] === '播放头')?.['aria-valuenow']
   return { store, saves, plan, produce, cancel, page, current, playhead }
@@ -220,7 +220,7 @@ it('keeps a repair, its review status and derived material in a single edit', as
   const { page, current, produce, store, saves } = await open([issue])
   const source = { ...original.clips[0]!.source!, name: '修复图', asset: `${'2'.repeat(64)}.png` }
   produce.mockResolvedValue({ ...changed, cut: proposal, resolved: [current().reviews[0]!.id], materials: [source] })
-  for (const button of ['审片', '全选待修复', '查看修复计划', '确认并执行修复']) await page.click(button)
+  for (const button of ['修整', '审片', '全选待修复', '查看修复计划', '确认并执行修复']) await page.click(button)
   expect(page.text()).toMatch(/审片意见.*候选素材.*一起应用/)
   expect(page.tagged('input').some((input) => input['aria-label']?.startsWith('保留第'))).toBe(false)
   expect(current().reviews[0]!.status).toBe('open')
@@ -249,10 +249,47 @@ it('cancels only the displayed job and ignores its late result while a different
   await page.click('预览导演剪辑')
   await page.settle(() => a.resolve(changed))
   expect(page.text()).not.toContain('调整了字幕高度')
-  await page.click('关闭制作')
+  await page.click('关闭AI 工具')
   expect(cancel).toHaveBeenLastCalledWith(produce.mock.calls[1]![1])
   await page.settle(() => b.resolve(changed))
   expect(saves).not.toHaveBeenCalled()
+})
+
+it('goes on with a tool’s work and keeps its words while another is used, and says there when its preview waits', async () => {
+  const { page, produce, cancel, saves } = await open()
+  const pending = Promise.withResolvers<ProductionResult>()
+  produce.mockReturnValueOnce(pending.promise)
+  await page.type('记忆名称', '潮汐')
+  await page.click('预览导演剪辑')
+  await page.click('修整')
+  await page.click('全片调整')
+  expect(page.said()).toContain('取消')
+  await page.settle(() => pending.resolve(changed))
+  expect(cancel).not.toHaveBeenCalled()
+  expect(page.text()).toContain('「导演」待确认')
+  expect(page.said()).not.toContain('应用到当前剪辑')
+  await page.click('查看')
+  expect(page.said()).toContain('应用到当前剪辑')
+  await page.click('返回')
+  expect(page.valueOf('记忆名称')).toBe('潮汐')
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('opens again at the tool used last, each part at its own, and at 章节 from the timeline', async () => {
+  const { page } = await open()
+  const part = () => page.tagged('div').find((d) => d.class === 'ai-list')?.['aria-label']
+  await page.click('修整')
+  await page.click('对白')
+  await page.click('批量')
+  await page.click('修整')
+  expect(page.text()).toContain('对白口型同步')
+  await page.click('关闭AI 工具')
+  await page.click('AI 工具')
+  expect(part()).toBe('修整')
+  expect(page.text()).toContain('对白口型同步')
+  await page.click('管理章节和标记')
+  expect(part()).toBe('批量')
+  expect(page.text()).toContain('跨集联动')
 })
 
 it('rejects a modified range during analysis and a changed selection during preview', async () => {
@@ -294,6 +331,7 @@ it('persists findings only after acceptance and binds repair execution to the ex
     scores: [{ frame: 4, name: '字幕', before: 80, after: 60, accepted: false }],
     comparisons: [{ frame: 4, before: original.clips[0]!.source!, after: original.clips[1]!.source! }],
   })
+  await page.click('修整')
   await page.click('审片')
   await page.click('本地审片')
   expect(current().reviews).toEqual([])
@@ -316,7 +354,7 @@ it('persists findings only after acceptance and binds repair execution to the ex
 
 it('invalidates the scoped repair confirmation on a new revision before generation', async () => {
   const { page, store, produce } = await open([issue])
-  for (const button of ['审片', '全选待修复', '查看修复计划']) await page.click(button)
+  for (const button of ['修整', '审片', '全选待修复', '查看修复计划']) await page.click(button)
   await page.settle(() => store.set({ rev: 1 }))
   await page.click('确认并执行修复')
   expect(page.text()).toContain('项目已变更')
@@ -329,6 +367,7 @@ it('accepts only the acknowledged canvas revision for a consented generation and
   ])
   const pending = Promise.withResolvers<ProductionResult>()
   produce.mockReturnValueOnce(pending.promise)
+  await page.click('修整')
   await page.click('审片')
   await page.click('全选待修复')
   await page.fire('click', '允许重新生成', {}, { type: 'checkbox', checked: true })
@@ -348,7 +387,7 @@ it('accepts only the acknowledged canvas revision for a consented generation and
 it('sends only the displayed voice proposal, refusing a changed provider and leaving the agent draft intact', async () => {
   const { page, store } = await open()
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'turn' })
-  await page.click('表演')
+  await page.click('角色配音')
   await page.click('核对配音计划')
   expect(page.text()).toContain('海风 · a')
   await page.settle(() => store.set({ agent: { providers: [{ ...provider, latest: 'b' }], running: [], receipts: [] } }))
@@ -385,7 +424,8 @@ it('offers an explicit download without changing the film and does not reuse the
   const { page, store, produce, saves } = await open()
   const file = { download: '/downloads/cut', name: '镜头.zip' }
   produce.mockResolvedValue({ points: [], notices: [], delivery: file })
-  await page.click('文件')
+  await page.click('批量')
+  await page.click('导入导出')
   await page.click('生成 ZIP')
   expect(download).not.toHaveBeenCalled()
   await page.click('下载 · 镜头.zip')

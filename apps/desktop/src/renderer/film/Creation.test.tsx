@@ -10,7 +10,8 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { makePicture } from './assemble'
-import { Creation } from './Creation'
+import { AiTools } from './AiTools'
+import type { AiTool } from './aiTools'
 import { useFilm } from './project'
 
 vi.hoisted(() => {
@@ -58,7 +59,7 @@ const original: Cut = {
 }
 const change: Result = { cut: { ...original, captions: [] }, points: [], notices: ['删去停顿'] }
 
-function open() {
+function open(tool: AiTool = '文本') {
   const episode = { ...emptyEpisode('ep', '第 1 集'), cuts: [storedCut(original)], activeCut: 'v' }
   const { film } = readFilm({})
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
@@ -74,7 +75,7 @@ function open() {
     },
   )
   const agent = { providers: [provider], running: [], receipts: [] }
-  store.set({ workspace: 'edit', agent, agentDraft: '个人草稿' })
+  store.set({ workspace: 'edit', agent, agentDraft: '个人草稿', aiTools: [tool] })
   const compose = vi.spyOn(api, 'composeFilm').mockResolvedValue(change)
   const cancel = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
   const assist = vi.spyOn(api, 'agentFilmAssist').mockResolvedValue({ type: 'translate', lines: [{ cue: 'a', text: 'The wind stopped.' }] })
@@ -85,7 +86,7 @@ function open() {
     const episode = activeEpisode(editor.film)
     const cut = followCut(editor.doc, episode, activeCut(episode), store.state.backend)
     return (
-      <Creation
+      <AiTools
         store={store}
         editor={editor}
         cut={cut}
@@ -97,6 +98,10 @@ function open() {
         onPause={vi.fn()}
         onVersion={vi.fn()}
         onSeek={vi.fn()}
+        onInspect={vi.fn()}
+        onRange={vi.fn()}
+        onZoom={vi.fn()}
+        onHandoff={vi.fn()}
         onClose={vi.fn()}
       />
     )
@@ -153,6 +158,7 @@ it('recovers from a local error and stops a subsequent analysis when the panel c
 
 it('binds one-shot consent to the exact timed lines and provider, returning translations to the same editable form', async () => {
   const { page, store, agent, assist, prompt, saves } = open()
+  await page.click('生成')
   await page.click('配音')
   await page.type('目标语言', '英语')
   await page.click('翻译空白句')
@@ -183,6 +189,7 @@ it('shows only the chosen visual sample names and discards a result after the ma
   const { page, assist, abort } = open()
   const delayed = Promise.withResolvers<Assistance>()
   assist.mockReturnValue(delayed.promise)
+  await page.click('生成')
   await page.click('素材')
   await page.type('搜索项目素材', '灯塔')
   await page.fire('click', '画面样本 灯塔', {}, { type: 'checkbox', checked: true })
@@ -200,8 +207,7 @@ it('shows only the chosen visual sample names and discards a result after the ma
 })
 
 it('previews the actual dialogue in the spoiler-safe story range and requires new consent on a new revision', async () => {
-  const { page, store, assist } = open()
-  await page.click('成片')
+  const { page, store, assist } = open('预告片')
   await page.click('请小派选镜')
   expect(page.text()).toContain('风停了。')
   expect(page.text()).not.toContain('门开了。')
@@ -213,6 +219,7 @@ it('previews the actual dialogue in the spoiler-safe story range and requires ne
 
 it('rejects a changed speech backend and sends only the reviewed plan, never the conversation draft', async () => {
   const { page, store, prompt, assist } = open()
+  await page.click('生成')
   await page.click('配音')
   await page.click('生成配音')
   await page.fire('change', '配音模型', {}, { value: 'reader' })

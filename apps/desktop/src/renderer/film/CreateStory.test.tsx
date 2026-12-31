@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { makePicture } from './assemble'
 import type { CreateTab } from './creationJob'
-import { CreateStory } from './CreateStory'
+import { CreateBroll, CreateTrailer } from './CreateStory'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -22,6 +22,12 @@ const cut: Cut = {
   captions: [{ id: 'line', start: 36, frames: 24, text: '风雨来了。' }],
 }
 const range = { start: 24, end: 192 }
+const CreateStory = (view: Parameters<typeof CreateTrailer>[0]) => (
+  <>
+    <CreateTrailer {...view} />
+    <CreateBroll {...view} />
+  </>
+)
 function open() {
   const props = {
     cut,

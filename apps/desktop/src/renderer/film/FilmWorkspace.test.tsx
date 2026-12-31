@@ -476,7 +476,7 @@ it('keeps the words typed and the work running in the panels while comparing tak
   vi.spyOn(api, 'composeFilm').mockReturnValue(composed.promise)
   const editor = () => shown.tagged('main').find((main) => main['aria-label'] === '剪辑')
   await shown.click('灯塔，48 帧')
-  await shown.click('创作')
+  await shown.click('AI 工具')
   await shown.click('配音')
   await shown.type('目标语言', '英语')
   await shown.click('对比画面')
@@ -484,6 +484,7 @@ it('keeps the words typed and the work running in the panels while comparing tak
   await shown.click('返回剪辑')
   expect(editor()).not.toHaveProperty('inert')
   expect(shown.valueOf('目标语言')).toBe('英语')
+  await shown.click('修整')
   await shown.click('节奏')
   await shown.click('预览节奏优化')
   await shown.click('对比画面')
@@ -683,7 +684,7 @@ it('seeks an open finding at its current picture and opens that review in the on
   const { shown, playhead, store } = editing(edited)
   await shown.click('定位问题 00:02:06 逆光')
   expect([playhead(), store.state.focusClip]).toEqual([54, 'ferry'])
-  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['精修'])
+  expect(shown.tagged('aside').map((panel) => panel['aria-label'])).toEqual(['AI 工具'])
   expect(shown.said()).toContain('定位 逆光')
 })
 
@@ -691,7 +692,8 @@ it('keeps the creation panel while choosing a clip and opens an explicit transcr
   const edited = film()
   edited.episodes[0]!.cuts[0]!.captions = [{ id: 'cue', text: '潮水来了', start: 18, frames: 16 }]
   const { shown, playhead, store } = editing(edited)
-  await shown.click('创作')
+  await shown.click('AI 工具')
+  await shown.click('修整')
   await shown.click('渡轮，48 帧')
   await shown.click('定位字幕 00:00:00:18 潮水来了')
   expect([playhead(), store.state.focusClip]).toEqual([18, 'ferry'])
@@ -709,7 +711,8 @@ it('auditions the proposed cut separately, seeks its evidence in the original an
     notices: ['收紧停顿'],
     points: [{ frame: 48, label: '转场' }],
   })
-  await shown.click('创作')
+  await shown.click('AI 工具')
+  await shown.click('修整')
   await shown.click('节奏')
   await shown.click('预览节奏优化')
   await shown.type('方案播放头', '9')
@@ -728,8 +731,8 @@ it('adds a trailer as a separate editable version, leaving the original open for
   const before = cut()
   const trailer = { ...emptyCut('preview', '潮汐预告'), clips: [{ ...makePicture(24, picture), frames: 24 }] }
   vi.spyOn(api, 'composeFilm').mockResolvedValue({ cut: trailer, notices: [], points: [] })
-  await shown.click('创作')
-  await shown.click('成片')
+  await shown.click('AI 工具')
+  await shown.click('预告片')
   await shown.type('新版本名称', trailer.name)
   await shown.click('预览预告片')
   const versions = () => readFilm(store.state.doc.nodes).film.episodes[0]!.cuts

@@ -11,7 +11,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
 import { makePicture } from './assemble'
-import { Production } from './Production'
+import { AiTools } from './AiTools'
 import { useFilm } from './project'
 
 vi.hoisted(() => {
@@ -103,7 +103,7 @@ async function open({ selected = 'sail', readOnly = false, stale = false, duplic
     const editor = useFilm(store)
     const active = activeEpisode(editor.film)
     return (
-      <Production
+      <AiTools
         store={store}
         editor={editor}
         episode={active}
@@ -111,7 +111,6 @@ async function open({ selected = 'sail', readOnly = false, stale = false, duplic
         frame={0}
         selectedIds={[selected]}
         readOnly={readOnly}
-        tab="导演"
         playing={false}
         onSeek={seek}
         onInspect={inspect}
@@ -121,7 +120,6 @@ async function open({ selected = 'sail', readOnly = false, stale = false, duplic
         onRange={vi.fn()}
         onZoom={vi.fn()}
         onHandoff={vi.fn()}
-        onTab={vi.fn()}
       />
     )
   }

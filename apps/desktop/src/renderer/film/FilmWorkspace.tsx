@@ -57,21 +57,20 @@ import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
 import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
+import { AiTools } from './AiTools'
+import { chooseTool, runs, type AiTool } from './aiTools'
 import { AgentChanges } from './AgentChanges'
 import { timecode } from './assemble'
 import { CompareMonitor } from './CompareMonitor'
-import { Creation } from './Creation'
 import { DirectorReview } from './DirectorReview'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
-import { Finishing } from './Finishing'
 import { AllCaptions, Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { PreviewCache } from './PreviewCache'
 import { alsoDeleted } from './names'
-import { Production, type StudioSection } from './Production'
 import { useFilm, type FilmEditor } from './project'
 import { nextLane, placeSource, type Destination, type Marks } from './source'
 import { SourceMonitor } from './SourceMonitor'
@@ -82,7 +81,7 @@ import { usePlayhead } from './usePlayhead'
 import { Versions, type Comparison } from './Versions'
 import './workspace.css'
 
-type Panel = 'inspector' | 'versions' | 'settings' | 'creation' | 'finishing' | 'production' | 'review'
+type Panel = 'inspector' | 'versions' | 'settings' | 'tools' | 'review'
 const audioUrl = (s: FilmSource) => assetUrl(s.asset)
 const pictureChannels = ['x', 'y', 'scale', 'rotation', 'opacity'] as const
 const message = (e: unknown) => act.tell(act.wordsOf(e, '无法编辑片段，请重试'))
@@ -174,7 +173,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
   const [asked, setAsked] = useState<Panel>('inspector')
-  const [studio, setStudio] = useState<StudioSection>('导演')
+  const tool = useStore(store, (s) => s.aiTools[0]!)
   const [handoff, setHandoff] = useState(false)
   const [analysis, setAnalysis] = useState<CreateOf<'trackMask' | 'matchCut'>>()
   const [comparison, setComparison] = useState<Comparison>()
@@ -285,7 +284,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     [reviewing, principal.account, principal.id, store, episode.id, cut.id],
   )
   if (asked === 'review' && !mayEdit) setAsked('inspector')
-  if (finding && (panel !== 'finishing' || finding.cutId !== cut.id)) setFinding(undefined)
+  if (finding && (panel !== 'tools' || tool !== '质检' || finding.cutId !== cut.id)) setFinding(undefined)
   const right = useMemo(() => {
     if (panel !== 'versions' || comparison?.left !== cut.id || comparison.right === cut.id) return
     const other = episode.cuts.find((version) => version.id === comparison.right)
@@ -311,7 +310,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const box = region?.box
   const inspectSelection = () => {
     if (panel === 'changes') store.set({ agentVisit: null })
-    if (!reviewing && panel !== 'finishing' && panel !== 'creation' && panel !== 'production') setAsked('inspector')
+    if (!reviewing && panel !== 'tools') setAsked('inspector')
   }
   const select = (id: string | undefined, shot?: string) => {
     setMulti(undefined)
@@ -393,7 +392,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       return
     }
     // A studio tool may be following a different lane, such as a sound attached to a moving subject.
-    if (panel === 'production') return
+    if (panel === 'tools' && runs('studio', tool)) return
     // Scrubbing doesn't change the timeline selection. Keep a selected visible layer or group, not a shot on another frame.
     if (!selectedIds.includes(boxTarget.id) && !played.overlays?.some((clip) => onFrame(clip) && selectedIds.includes(clip.id)))
       select(boxTarget.id)
@@ -538,10 +537,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     show('inspector')
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seek only once per edit, as soon as the item exists in the open cut
   }, [edited, available, store])
+  const openTool = (tool: AiTool) => {
+    chooseTool(store, tool)
+    show('tools')
+  }
   const analyze = (operation: CreateOf<'trackMask' | 'matchCut'>) => {
     pause()
     setAnalysis(operation)
-    show('creation')
+    openTool('节奏')
   }
   const openReview = (review: Review, target: Cut) => {
     const at = reviewFrame(review, target, episode)
@@ -556,7 +559,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       setMulti(undefined)
       chooseShot(store, item?.kind === 'clip' ? (item.raw.shotId ?? null) : null, item?.item.id)
       setFinding({ cutId: target.id, id: review.id })
-      show('finishing')
+      openTool('质检')
     }
   }
   const closeSide = useCallback(() => {
@@ -966,14 +969,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>
             {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
           </PanelButton>
-          <PanelButton className="film-tool" {...opens('creation')}>
-            创作
-          </PanelButton>
-          <PanelButton className="film-tool" {...opens('finishing')}>
-            精修
-          </PanelButton>
-          <PanelButton className="film-tool" {...opens('production')}>
-            制作
+          <PanelButton className="film-tool" {...opens('tools')}>
+            AI 工具
           </PanelButton>
           <PanelButton className="film-tool" {...opens('versions')}>
             版本与审阅{openReviews.length > 0 && <b>{openReviews.length}</b>}
@@ -1139,11 +1136,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         ? '取消框选'
                         : !boxTarget
                           ? '请先定位到有画面的帧'
-                          : panel === 'production'
-                            ? '框选制作区域'
+                          : panel === 'tools' && runs('studio', tool)
+                            ? '框选处理区域'
                             : reviewing
                               ? '框选批注区域'
-                              : '框选画面，交给小派或精修'
+                              : '框选画面，交给小派或智能重构'
                     }
                     disabled={!boxTarget}
                     onClick={toggleBox}
@@ -1221,28 +1218,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               />
             </SidePart>
           )}
-          {panel === 'creation' && (
-            <SidePart id="panel creation" label="创作" at={cut.id} close={closeSide}>
-              <Creation
+          {panel === 'tools' && (
+            <SidePart id="panel tools" label="AI 工具" at={cut.id} close={closeSide}>
+              <AiTools
                 {...editView}
                 {...previewTools}
                 {...(analysis && { analysis, onStarted: () => setAnalysis(undefined) })}
+                {...(finding && { finding })}
                 onImportCaptions={() => show('settings')}
-              />
-            </SidePart>
-          )}
-          {panel === 'finishing' && (
-            <SidePart id="panel finishing" label="精修" at={cut.id} close={closeSide}>
-              <Finishing {...editView} {...(finding && { finding })} />
-            </SidePart>
-          )}
-          {panel === 'production' && (
-            <SidePart id="panel production" label="制作" at={cut.id} close={closeSide}>
-              <Production
-                {...editView}
-                {...previewTools}
-                tab={studio}
-                onTab={setStudio}
                 onRange={setMarkers}
                 onZoom={(range) => setZoom({ ...range })}
                 {...(!readOnly && boxTarget && { onBox: toggleBox })}
@@ -1501,10 +1484,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             {...(marked && { range: marked })}
             {...(zoom && { zoom })}
             onRange={setMarkers}
-            onChapters={() => {
-              setStudio('章节')
-              show('production')
-            }}
+            onChapters={() => openTool('章节')}
             onFinding={(id) => {
               const review = openReviews.find((r) => r.id === id)
               if (review) openReview(review, cut)
