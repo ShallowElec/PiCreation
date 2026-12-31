@@ -8,6 +8,7 @@ import type { DirectorCue, DirectorStyle } from '@picreation/kernel/shared/direc
 import { stillOf } from '@picreation/kernel/shared/media'
 import type { FilmRange } from '@picreation/kernel/shared/productionFields'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
+import { factsOnNewTakes, updatedNote } from '@picreation/kernel/shared/takes'
 import { clipAt, endOf, type PlayedClip } from '@picreation/kernel/shared/timeline'
 import { holds, useStore } from '../store'
 import { timecode } from './assemble'
@@ -41,9 +42,12 @@ function useReading(view: StudioTab, range: FilmRange, label: string, refs?: str
   if (stale) set(undefined)
   // Paid for: kept while other frames or files are chosen, for when these are again.
   const evidence = !stale && reading && equal(reading.range, range) && equal(reading.refs, refs ?? []) ? reading.evidence : undefined
+  const updated = evidence && reading && updatedNote(reading.target.view.cut, view.cut, view.episode, { range })
+  const facts = evidence && reading && factsOnNewTakes(reading.target.view.cut, view.cut, evidence)
   const consent = evidence?.length ? (
     <div className="studio-row">
       <span>将参考 {evidence.length} 条画面观测，不再联网。</span>
+      {updated && <span role="status">{updated}</span>}
       <button type="button" disabled={view.busy} onClick={() => set(undefined)}>
         仅用本地分析
       </button>
@@ -57,7 +61,7 @@ function useReading(view: StudioTab, range: FilmRange, label: string, refs?: str
       onEvidence={(evidence, range, refs) => set({ target: creationTarget(view), range, refs, evidence })}
     />
   )
-  return { consent, facts: evidence?.length ? { evidence } : {} }
+  return { consent, facts: facts?.length ? { evidence: facts } : {} }
 }
 
 function MediaChoice({

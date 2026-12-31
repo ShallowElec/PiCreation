@@ -15,6 +15,7 @@ import { Said } from '../said'
 import { holds, useStore } from '../store'
 import { timecode } from './assemble'
 import { NO_NOTE, Notes, noteDraft, type NoteDraft, type NotesView, type NoteTab } from './DirectorReview'
+import { EventReview } from './EventReview'
 
 interface Props extends NotesView {
   /** Whose private notes these are; unset for someone who may only read the cut. */
@@ -279,6 +280,8 @@ export function Comments({ seen, author, onChange, onReview, onAudience, onClose
         )}
         {tab !== '批注' && blocked ? (
           <p role="status">{blocked}</p>
+        ) : tab === '工程检查' ? (
+          <EventReview store={store} episode={episode} cut={cut} onSeek={view.onSeek} />
         ) : (
           <Notes
             key={`${rev}:${own}:${store.cuts}:${!!blocked}`}

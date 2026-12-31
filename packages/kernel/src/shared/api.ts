@@ -879,10 +879,13 @@ export interface History {
   undoRev?: number
   /** The cuts, by their records' ids, that the step `undo` names changed, or whose comments it did; absent for none. */
   undoCuts?: string[]
+  /** The cuts under which taking it back changes something an answer about them would be lost by: how long a shot lasts, or the film around them. */
+  undoOver?: string[]
   redo?: string
   /** The revision at which the step `redo` names was last taken back, as `undoRev` tells it apart. */
   redoRev?: number
   redoCuts?: string[]
+  redoOver?: string[]
 }
 
 /**

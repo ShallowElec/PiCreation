@@ -23,7 +23,6 @@ import { timecode } from './assemble'
 import { ChangePlayer } from './ChangePlayer'
 import { modelBlock } from './creationJob'
 import { toggleChoice } from './DeliveryChoices'
-import { EventReview } from './EventReview'
 import { finishModel, sendReview, type FinishView } from './finishJob'
 import './directorReview.css'
 
@@ -154,7 +153,6 @@ export function Notes({ view, tab, own, rev, reviewer, waits, composing, shared,
     }
   })
   if ((tab !== '批注' || boxing) && preview) confirm(false)
-  if (tab === '工程检查') return <EventReview store={store} episode={episode} cut={cut} onSeek={onSeek} />
   const loadingNote = waits ? (
     <p role="status">{waits}</p>
   ) : error ? (

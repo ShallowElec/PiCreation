@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { accountOf, originOf, requireScope } from '../auth'
 import { designKey, type Job } from '../backend'
@@ -267,7 +267,8 @@ export function unresolved(session: Session, account: string, node: string, reci
   )
 }
 
-async function plan(parts: KernelParts, session: Session, account: string, draft: Draft, prior?: GenerationCheckpoint): Promise<Plan> {
+async function plan(parts: KernelParts, session: Session, account: string, read: () => Draft, prior?: GenerationCheckpoint): Promise<Plan> {
+  const draft = read()
   const { job, name } = draft
   const { node, recipe, inputs } = job
   const doc = session.bus.document
@@ -305,7 +306,8 @@ async function plan(parts: KernelParts, session: Session, account: string, draft
     throw new KernelError('refused', '生成描述或参数中含私密信息、网址或路径，请先移除')
   const at = route(backend)
   const check = await parts.backends.check({ ...job, account, bound: at }, (asset) => session.project.assetPath(asset))
-  if (parts.current() !== session || session.bus.document !== doc) throw changed()
+  // What a picture elsewhere on the canvas has become meanwhile does not matter, only what this one is made from.
+  if (parts.current() !== session || (session.bus.document !== doc && !equal(read(), draft))) throw changed()
   if (!check.ok) throw new KernelError('unavailable', check.reason ?? '当前参数无法生成，请检查模型和输入')
   const priced = backend.cloud || !!model.prices?.length
   if (
@@ -342,7 +344,7 @@ async function plan(parts: KernelParts, session: Session, account: string, draft
 
 export async function regenerationEstimate(parts: KernelParts, session: Session, ctx: CallContext, cut: Cut, id: string): Promise<Quote> {
   const account = access(parts, session, ctx)
-  return (await plan(parts, session, account, repairDraft(session, account, cut, id))).quote
+  return (await plan(parts, session, account, () => repairDraft(session, account, cut, id))).quote
 }
 
 export async function batchEstimate(
@@ -355,7 +357,7 @@ export async function batchEstimate(
   prior?: GenerationCheckpoint,
 ): Promise<Quote> {
   const account = access(parts, session, ctx)
-  return (await plan(parts, session, account, boardDraft(parts, session, account, episode, shot, generator), prior)).quote
+  return (await plan(parts, session, account, () => boardDraft(parts, session, account, episode, shot, generator), prior)).quote
 }
 
 /** Only a persisted queue hold proves that an earlier press did not send a request. */
@@ -392,9 +394,12 @@ export async function batchDisclosure(
     const previous = pending(session, account, prior)
     if (previous.kind !== 'held')
       return `「${nameOf(cardTitle(session.bus.document, previous.card))}」只取回原任务结果，不重新提交；原报价 ${prior.cost.map(money).join(' + ') || '免费'}。`
-    const job = session.job(prior.node, account)
-    if (typeof job === 'string') throw changed()
-    const held = await plan(parts, session, account, { job, name: nameOf(cardTitle(session.bus.document, previous.card)) }, prior)
+    const read = () => {
+      const job = session.job(prior.node, account)
+      if (typeof job === 'string') throw changed()
+      return { job, name: nameOf(cardTitle(session.bus.document, previous.card)) }
+    }
+    const held = await plan(parts, session, account, read, prior)
     if (held.quote.fingerprint !== approvedFingerprint) throw changed()
     return held.quote.disclosure
   }
@@ -525,7 +530,7 @@ async function createCard(
   const state: GenerationCheckpoint = { node, run: tool?.turn ?? run, fingerprint: quote.fingerprint, cost: quote.cost, phase: 'prepared' }
   await checkpoint?.(state)
   signal.throwIfAborted()
-  if (parts.current() !== session || session.bus.document !== doc || doc.nodes[node]) throw changed()
+  if (parts.current() !== session || session.bus.document.nodes[node]) throw changed()
   const written = session.bus.execute({
     actor,
     id: run,
@@ -538,7 +543,6 @@ async function createCard(
   })
   if (!written.ok || !session.bus.document.nodes[node]) throw new KernelError('conflict', '未能创建独立的生成卡片')
   await session.written(written.rev)
-  if (session.bus.rev !== written.rev) throw changed()
   return state
 }
 
@@ -549,6 +553,7 @@ async function submit(
   bound: Bound,
   prior: GenerationCheckpoint,
   signal: AbortSignal,
+  still: () => void,
   checkpoint?: Checkpoint,
   tool?: ToolContext,
 ) {
@@ -574,11 +579,12 @@ async function submit(
   if (!held && seq !== undefined && !withdrawn(session, account, prior, seq)) throw uncertain()
   const check = () => {
     signal.throwIfAborted()
+    still()
     const info = parts.backends.info(account)
     const at = info.backends.find((b) => b.id === bound.on)
     if (
       parts.current() !== session ||
-      bus.document !== doc ||
+      (bus.document !== doc && !equal(session.job(node, account), job)) ||
       parts.backends.listed({ ...job, account })?.on !== bound.on ||
       !at ||
       at.billed ||
@@ -616,6 +622,7 @@ async function submit(
   return result(parts, session, account, state, signal)
 }
 
+/** `still` throws once what the candidate is for has changed. It is asked again as the order goes out, however long the approval took. */
 export async function regenerate(
   parts: KernelParts,
   session: Session,
@@ -624,16 +631,18 @@ export async function regenerate(
   id: string,
   cap: Cost,
   signal: AbortSignal,
+  still: () => void,
   approvedFingerprint?: string,
   tool?: ToolContext,
 ): Promise<Take> {
   signal.throwIfAborted()
   const account = access(parts, session, ctx, tool)
-  const approved = await plan(parts, session, account, repairDraft(session, account, cut, id))
+  const approved = await plan(parts, session, account, () => repairDraft(session, account, cut, id))
+  still()
   if (approved.quote.fingerprint !== approvedFingerprint) throw changed()
   within(approved.quote.cost, cap)
   const state = await createCard(parts, session, ctx, approved, signal, undefined, tool)
-  return submit(parts, session, ctx, approved.bound, state, signal, undefined, tool)
+  return submit(parts, session, ctx, approved.bound, state, signal, still, undefined, tool)
 }
 
 export async function generateShot(
@@ -645,6 +654,7 @@ export async function generateShot(
   generator: string | undefined,
   cap: Cost | undefined,
   signal: AbortSignal,
+  still: () => void,
   checkpoint: Checkpoint,
   prior?: GenerationCheckpoint,
   approvedFingerprint?: string,
@@ -675,12 +685,12 @@ export async function generateShot(
       ...(job.recipe.creation && { design: designKey(creativePlan(info, job.recipe, job.inputs, on)) }),
       ...(prior.cost[0] && { cost: prior.cost[0] }),
     }
-    return submit(parts, session, ctx, bound, prior, signal, checkpoint, tool)
+    return submit(parts, session, ctx, bound, prior, signal, still, checkpoint, tool)
   }
-  const approved = await plan(parts, session, account, boardDraft(parts, session, account, episode, shot, generator))
+  const approved = await plan(parts, session, account, () => boardDraft(parts, session, account, episode, shot, generator))
   if (approved.quote.fingerprint !== approvedFingerprint) throw changed()
   within(approved.quote.cost, cap)
   const state =
     prior && session.bus.document.nodes[prior.node] ? prior : await createCard(parts, session, ctx, approved, signal, checkpoint, tool)
-  return submit(parts, session, ctx, approved.bound, state, signal, checkpoint, tool)
+  return submit(parts, session, ctx, approved.bound, state, signal, still, checkpoint, tool)
 }

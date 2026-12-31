@@ -31,6 +31,12 @@ export interface CutVisit {
   groups: CutGroup[]
   applied: string[]
   atomic?: string
+  /** While it waits: the clips whose picture was worked into a file, which does for no other. */
+  made?: string[]
+  /** While it waits: whether it holds something that a run was charged for. */
+  paid?: boolean
+  /** While it waits: the picture that each main clip it changes played when it was made, by the file; empty for none. */
+  pictures?: Record<string, string>
 }
 
 /** Only a hint travels in agent status. Footage and choices belong to the initiating page. */
@@ -60,6 +66,8 @@ export const deskActionSchema = z.strictObject({
     .array(id)
     .max(10000)
     .refine((ids) => new Set(ids).size === ids.length, '选择的改动重复'),
+  /** The files, by clip, that the person was told an accepted step takes the place of. */
+  pictures: z.record(id, z.string().max(512)).optional(),
   instruction: z.string().trim().min(1).max(4000).optional(),
   /** A private explanation of a decision, not a steer to the model. */
   decision: z.string().trim().min(1).max(1000).optional(),

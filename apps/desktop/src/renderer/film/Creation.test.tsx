@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
-import { saveFilm } from './fakeFilm'
+import { changeFilm, finishPicture, saveFilm } from './fakeFilm'
 import { makePicture } from './assemble'
 import { AiTools } from './AiTools'
 import type { AiTool } from './toolParts'
@@ -60,13 +60,13 @@ const original: Cut = {
 }
 const change: Result = { cut: { ...original, captions: [] }, points: [], notices: ['删去停顿'] }
 
-function open(tool: AiTool = '文本') {
-  const episode = { ...emptyEpisode('ep', '第 1 集'), cuts: [storedCut(original)], activeCut: 'v' }
+function open(tool: AiTool = '文本', cut = original) {
+  const episode = { ...emptyEpisode('ep', '第 1 集'), cuts: [storedCut(cut)], activeCut: 'v' }
   const { film } = readFilm({})
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
-  const { store, saves } = openProject(
-    [saveFilm],
+  const project = openProject(
+    [saveFilm, finishPicture],
     { nodes, edges: {} },
     {
       project: { dir: '/projects/coast', name: '海边' },
@@ -75,6 +75,7 @@ function open(tool: AiTool = '文本') {
       preferences: defaultPreferences('1'),
     },
   )
+  const { store } = project
   const agent = { providers: [provider], running: [], receipts: [] }
   store.set({ workspace: 'edit', agent, agentDraft: '个人草稿', aiTools: [tool] })
   const compose = vi.spyOn(api, 'composeFilm').mockResolvedValue(change)
@@ -109,7 +110,7 @@ function open(tool: AiTool = '文本') {
       />
     )
   }
-  return { page: mount(<Page />), Page, store, agent, saves, compose, cancel, assist, abort, prompt }
+  return { ...project, page: mount(<Page />), Page, agent, compose, cancel, assist, abort, prompt }
 }
 
 it('never offers a write for an analysis or unchanged result', async () => {
@@ -122,6 +123,44 @@ it('never offers a write for an analysis or unchanged result', async () => {
     expect(page.said()).not.toContain('应用到当前剪辑')
     await page.click('返回')
   }
+  expect(saves).not.toHaveBeenCalled()
+})
+
+const elsewhere = `${'e'.repeat(64)}.png`
+/** The second clip plays whatever its shot shows. */
+const following: Cut = {
+  ...original,
+  clips: original.clips.map(({ source, ...clip }, i) => (i ? { ...clip, shotId: 'pier', follows: true } : { ...clip, source: source! })),
+}
+
+it.each([
+  ['the cut does not play', original, {}],
+  ['the cut plays', following, { shotId: 'pier' }],
+])('keeps a result while a picture that %s finishes, and applies it to that', async (_, cut, of) => {
+  const { page, compose, others, store } = open('文本', cut)
+  const pending = Promise.withResolvers<Result>()
+  compose.mockReturnValue(pending.promise)
+  await page.fire('click', '选择字幕 00:00:00:08 风停了。', {}, { type: 'checkbox', checked: true })
+  await page.click('预览删除')
+  others('picture.finish', { asset: elsewhere, ...of })
+  await page.settle(() => pending.resolve({ ...change, cut: { ...cut, captions: [] } }))
+  await page.click('应用到当前剪辑')
+  const episode = readFilm(store.state.doc.nodes).film.episodes[0]!
+  const now = followCut(store.state.doc, episode, activeCut(episode), backend)
+  expect(now.captions).toEqual([])
+  expect(now.clips[1]!.source?.asset).toBe('shotId' in of ? elsewhere : original.clips[1]!.source!.asset)
+})
+
+it('says why a previewed trim does not hold for a video that lasts another time', async () => {
+  const { page, compose, others, saves } = open('文本', following)
+  others('picture.finish', { asset: `${'c'.repeat(64)}.mp4`, shotId: 'pier', duration: 5 })
+  compose.mockResolvedValue({ ...change, cut: { ...following, clips: following.clips.map((clip) => ({ ...clip, frames: 24 })) } })
+  await page.fire('click', '选择字幕 00:00:00:08 风停了。', {}, { type: 'checkbox', checked: true })
+  await page.click('预览删除')
+  others('picture.finish', { asset: `${'d'.repeat(64)}.mp4`, shotId: 'pier', duration: 9 })
+  await page.settle()
+  expect(page.text()).toContain('的新画面时长不同')
+  await page.click('应用到当前剪辑')
   expect(saves).not.toHaveBeenCalled()
 })
 
@@ -219,12 +258,13 @@ it('shows only the chosen visual sample names and discards a result after the ma
   expect(page.said()).not.toContain('画面匹配')
 })
 
-it('previews the actual dialogue in the spoiler-safe story range and requires new consent on a new revision', async () => {
-  const { page, store, assist } = open('预告片')
+it('previews the actual dialogue in the spoiler-safe story range and requires new consent on a change of the film', async () => {
+  const at = open('预告片')
+  const { page, assist } = at
   await page.click('请小派选镜')
   expect(page.text()).toContain('风停了。')
   expect(page.text()).not.toContain('门开了。')
-  await page.settle(() => store.set({ rev: 1 }))
+  changeFilm(at)
   await page.click('确认发送剧情')
   expect(page.text()).toContain('项目已变更')
   expect(assist).not.toHaveBeenCalled()

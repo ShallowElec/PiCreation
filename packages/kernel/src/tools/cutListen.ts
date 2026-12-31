@@ -346,7 +346,7 @@ export function registerCutListen(
       const by = cutOwner(ctx)
       const check = () => {
         const now = current(args, ctx)
-        if (now.document !== before.document || !equal(now.cut, before.cut) || recipient !== ctx.textRecipient)
+        if (!equal(now.cut, before.cut) || recipient !== ctx.textRecipient)
           throw new KernelError('conflict', '剪辑或接收模型已更改，请重新核对')
       }
       if (args.transcribe) check()
@@ -375,7 +375,7 @@ export function registerCutListen(
             process: {
               run(spec) {
                 if (!present(by)) throw new KernelError('forbidden', '请从当前账号的项目页检查声音')
-                if (parts.current() !== session || session.bus.rev !== rev) throw new KernelError('conflict', '项目已更改，请重新读取剪辑')
+                check()
                 const args =
                   spec.command === tools.ffprobe
                     ? [...local, ...spec.args]

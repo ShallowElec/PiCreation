@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { openProject } from '../fakeProject'
-import { saveFilm } from './fakeFilm'
+import { finishPicture, saveFilm } from './fakeFilm'
 import { AiTools } from './AiTools'
 import { useFilm } from './project'
 
@@ -68,7 +68,7 @@ const marked = { start: 24, end: 36 }
 const box: Box = [0.1, 0.2, 0.3, 0.6]
 
 function open(findings: Finding[] = [], value = original) {
-  const { store, others, saves, nodes } = openProject([saveFilm], undefined, {
+  const { store, others, saves, nodes } = openProject([saveFilm, finishPicture], undefined, {
     project: { dir: '/projects/film', name: '海' },
     principal: { id: 'alice', scopes: ['view', 'edit', 'own', 'run'] },
     backend: NOTHING_OFFERED,
@@ -130,7 +130,7 @@ function open(findings: Finding[] = [], value = original) {
     )
   }
   const page = mount(<Page />)
-  return { page, Page, store, onSeek, saves, finish, vision, prompt, cancel, abort, stored, replace }
+  return { page, Page, store, others, onSeek, saves, finish, vision, prompt, cancel, abort, stored, replace }
 }
 
 it('checks the stored active version locally, locates the result, and keeps ignored evidence through another scan', async () => {
@@ -156,6 +156,30 @@ it('checks the stored active version locally, locates the result, and keeps igno
   await page.fire('change', '问题状态', {}, { value: 'ignored' })
   await page.click('恢复 衣服变了')
   expect(stored().reviews[0]?.finding?.ignored).toBe(false)
+})
+
+const elsewhere = `${'e'.repeat(64)}.png`
+/** The second clip plays whatever its shot shows. */
+const following: Cut = {
+  ...original,
+  clips: original.clips.map(({ source, ...clip }, i) => (i ? { ...clip, follows: true } : { ...clip, source: source! })),
+}
+
+it.each([
+  ['nothing of a picture that the cut does not play', original, {}, ''],
+  ['which shot shows another picture by now', following, { shotId: 'b' }, '镜头 2 的画面已更新，请核对'],
+])('records what a check found, and says %s', async (_, cut, of, note) => {
+  const { page, finish, others, stored } = open([], cut)
+  const pending = Promise.withResolvers<FinishResult>()
+  finish.mockReturnValue(pending.promise)
+  await page.click('本地质检')
+  others('picture.finish', { asset: elsewhere, ...of })
+  await page.settle(() => pending.resolve({ cut, notices: [], repaired: [], findings: [wardrobe] }))
+  expect(page.text()).toContain(note)
+  expect(page.text().includes('的画面已更新')).toBe(!!note)
+  // It was found in the picture there was.
+  expect(stored().reviews).toMatchObject([{ finding: { code: 'wardrobe', ...(!note && { itemFile: original.clips[1]!.source!.asset }) } }])
+  expect(JSON.stringify(stored().reviews)).not.toContain(elsewhere)
 })
 
 it('shows every in-range step first, commits local work once and hands only the remaining IDs to a separately confirmed agent turn', async () => {

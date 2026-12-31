@@ -36,17 +36,18 @@ function setup(scopes = ['own', 'edit']) {
     sounds: [{ id: 'voice', start: 0, frames: 60, track: 'dialogue', source: video, volume: 1, fadeIn: 0, fadeOut: 0 }],
     captions: [{ id: 'cue', start: 0, frames: 60, text: '上船' }],
   }
-  const episode = { ...emptyEpisode('episode', '渡轮'), activeCut: cut.id, cuts: [storedCut(cut)] }
+  const episodeOf = (cut: Cut) => ({ ...emptyEpisode('episode', '渡轮'), activeCut: cut.id, cuts: [storedCut(cut)] })
+  const episode = episodeOf(cut)
   const played = playedCut(cut)
   const [onSeek, onPause] = [vi.fn(), vi.fn()]
-  const view = (frame: number, playing: boolean, passive = false) => (
-    <PreviewCache store={store} episode={episode} cut={cut} range={range}>
+  const view = (frame: number, playing: boolean, passive = false, shown = cut) => (
+    <PreviewCache store={store} episode={shown === cut ? episode : episodeOf(shown)} cut={shown} range={range}>
       <Monitor cut={played} frame={frame} playing={playing} passive={passive} onSeek={onSeek} onPause={onPause} />
     </PreviewCache>
   )
   const page = mount(view(range.start, false))
   const showing = (tag = 'video') => page.tagged(tag).map((node) => node.src)
-  return { store, page, view, showing, onPause, episode }
+  return { store, page, view, showing, onPause, episode, cut }
 }
 
 it('plays a marked render on its own clock without duplicating its mix or titles, then restores editable proxies at the exclusive end', async () => {
@@ -125,12 +126,14 @@ it('drops stale hits before a late status arrives and picks up the agent’s new
     .mockReturnValueOnce(delayed.promise)
     .mockResolvedValueOnce(empty)
     .mockResolvedValue(hits)
-  const { page, store, showing } = setup()
+  const { page, store, view, showing, cut } = setup()
   await page.settle()
-  expect(showing()).toEqual([proxy.url])
+  // A picture that finishes elsewhere leaves the hits as they are.
   await page.settle(() => store.set({ rev: 1 }))
+  expect(showing()).toEqual([proxy.url])
+  page.show(view(range.start, false, false, { ...cut, name: '改名' }))
   expect(showing()).toEqual([original])
-  await page.settle(() => store.set({ rev: 2 }))
+  page.show(view(range.start, false, false, { ...cut, name: '再改名' }))
   await page.settle(() => delayed.resolve(hits))
   expect(showing()).toEqual([original])
   const job: FilmJob = { id: 'task', kind: 'cache', cut: '渡轮', state: 'running', by: { id: 'owner', name: '小林' }, progress: 20 }

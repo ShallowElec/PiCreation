@@ -1,7 +1,6 @@
 /** Each one-shot numbers its own selection. Project ids, file identities and edit instructions never cross the model boundary. */
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { accountOf } from './auth'
 import { belowFloor } from './diskFloor'
@@ -12,14 +11,14 @@ import { jailed, jailedTo } from './jail'
 import { loadSharp } from './loadSharp'
 import type { KernelParts } from './parts'
 import type { ProcessSupervisor } from './processes'
-import { rendering, resolveAsset, savedCut } from './routes/film'
+import { rendering, resolveAsset, workOn } from './routes/film'
 import type { Session } from './session'
 import { assistStory } from './shared/assistStory'
 import type { FilmAssistRequest } from './shared/calls/agent'
 import type { Assistance, AssistTask, MediaEntry, MediaMatch } from './shared/filmCreation'
-import { creationMedia, privateText } from './shared/creationMedia'
+import { privateText } from './shared/creationMedia'
 import { voiceCues } from './shared/creationVoice'
-import { readFilm, type Episode } from './shared/film'
+import type { Episode } from './shared/film'
 import { mediaKindOf, VISUAL_ID } from './shared/mediaId'
 import { because, DISK_FULL, isFull } from './shared/reason'
 import { KernelError, type CallContext } from './shared/rpc'
@@ -313,21 +312,17 @@ export function assistanceScope(
   signal: AbortSignal,
   caller: CallContext,
 ) {
-  const { document } = session.bus
   const account = accountOf(caller.principal)
   const changed = () => new KernelError('conflict', '项目已更改，请重新确认剪辑和所选内容')
-  const current = () => {
-    signal.throwIfAborted()
-    if (session.bus.rev !== request.rev || session.bus.document !== document) throw changed()
-    return savedCut(session, request, parts.backends.info(account))
-  }
-  const cut = current()
+  signal.throwIfAborted()
+  const target = workOn(session, request, () => parts.backends.info(account))
+  if (!target) throw changed()
   const check = () => {
-    if (!equal(current(), cut)) throw changed()
+    signal.throwIfAborted()
+    if (!target.holds()) throw changed()
   }
-  const { film } = readFilm(document.nodes)
-  const episode = film.episodes.find((episode) => episode.id === request.episodeId)!
-  return { cut, episode, check, media: () => creationMedia(document, film, parts.backends.info(account)) }
+  const { cut, episode, media } = target
+  return { cut, episode, check, media }
 }
 
 export async function filmAssistInput(

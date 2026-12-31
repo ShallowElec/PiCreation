@@ -137,7 +137,7 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     let media: Map<string, FilmSource> | undefined
     if (args.frames.some((s) => s.ref)) media = new Map(creationMedia(document, film, offering).map(({ ref, source }) => [ref, source]))
     const requests = args.frames.map((s) => target(ctx, cut, s, media))
-    return { document, cut, requests, recipient: ctx.recipient }
+    return { cut, requests, recipient: ctx.recipient }
   }
 
   // Pin the exact takes and timing shown in this call's question, even if a followed cut changes without a new revision.
@@ -146,10 +146,10 @@ export function registerCutGeneration(registry: ToolRegistry, parts: KernelParts
     const selected = ctx.callContext ? pending.get(ctx) : selection(ctx, args)
     pending.delete(ctx)
     if (!selected) throw new KernelError('refused', '未获准发送素材画面')
-    const { cut, requests, document, recipient } = selected
+    const { cut, requests, recipient } = selected
     const check = () => {
-      if (current(ctx, args, cut).document !== document || ctx.recipient !== recipient)
-        throw new KernelError('conflict', '素材或接收模型已更改，请重新核对')
+      current(ctx, args, cut)
+      if (ctx.recipient !== recipient) throw new KernelError('conflict', '素材或接收模型已更改，请重新核对')
     }
     if (ctx.callContext) check()
     const pictures = await cutMedia(parts, processes, ctx, async ({ still }) => {

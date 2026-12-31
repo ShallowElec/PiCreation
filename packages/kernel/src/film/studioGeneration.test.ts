@@ -30,6 +30,7 @@ const board = shot('wave', { number: '1', action: '浪尖的白沫', duration: '
 const episode = emptyEpisode('one', '春潮')
 episode.story.shots = [board]
 const fresh = () => new AbortController().signal
+const unchanged = () => undefined
 
 /** A real session, queue, spend gate, plugin process and ledger. Only the repository's demo plugin is installed. */
 async function project() {
@@ -67,7 +68,7 @@ async function project() {
       saved.push(state)
     }
     const run = (fingerprint: string, prior?: GenerationCheckpoint, signal = fresh()) =>
-      generateShot(parts, session, {}, episode, board, video, yuan(0.5), signal, checkpoint, prior, fingerprint)
+      generateShot(parts, session, {}, episode, board, video, yuan(0.5), signal, unchanged, checkpoint, prior, fingerprint)
     return { parts, session, kernel, video, image, run, quote, saved, checkpoint, start }
   }
   return start()
@@ -115,6 +116,7 @@ it('refuses stale scope, unknown prices, another currency and an insufficient re
       video,
       { currency, amount },
       fresh(),
+      unchanged,
       checkpoint,
       undefined,
       fingerprint,
@@ -166,7 +168,7 @@ it('checks a supposedly free engine again when the real order could cost money',
   const approved = await batchEstimate(parts, session, {}, episode, board, generator)
   expect(approved.cost).toEqual([])
   await expect(
-    generateShot(parts, session, {}, episode, board, generator, yuan(0), fresh(), checkpoint, undefined, approved.fingerprint),
+    generateShot(parts, session, {}, episode, board, generator, yuan(0), fresh(), unchanged, checkpoint, undefined, approved.fingerprint),
   ).rejects.toThrow('额度')
   expect(generated).not.toHaveBeenCalled()
   expect(session.ledger.total()).toEqual([])
@@ -182,7 +184,7 @@ it('does not spend the original quote again when only a discount fit the project
   }
   // Only the spend gate sees a discount. The demo plugin still asks for 0.50 at dispatch.
   await expect(
-    generateShot(parts, session, {}, episode, board, video, yuan(0.5), fresh(), discounted, undefined, fingerprint),
+    generateShot(parts, session, {}, episode, board, video, yuan(0.5), fresh(), unchanged, discounted, undefined, fingerprint),
   ).rejects.toThrow('额度')
   expect(session.ledger.total()).toEqual([])
 })
@@ -200,6 +202,7 @@ it.each([false, true])(
       image,
       yuan(0),
       fresh(),
+      unchanged,
       checkpoint,
       undefined,
       (await quote(image)).fingerprint,
@@ -248,7 +251,7 @@ it.each([false, true])(
     expect(checks[0]?.references).toEqual(['input.png'])
     expect(JSON.stringify(checks)).not.toContain(still.source.asset)
     const submit = (prior?: GenerationCheckpoint) =>
-      generateShot(parts, session, {}, episode, target, generator, yuan(0.5), fresh(), checkpoint, prior, approved.fingerprint)
+      generateShot(parts, session, {}, episode, target, generator, yuan(0.5), fresh(), unchanged, checkpoint, prior, approved.fingerprint)
     await expect(submit()).rejects.toThrow('额度')
     expect(sent).toEqual([])
     finalQuote = 0.4
@@ -375,7 +378,7 @@ it('discloses only active designs to the person and requires new approval if the
   expect(approved.description).not.toContain('海风')
   parts.backends.catalog(backend.id, { ...catalog, models: [model] })
   await expect(
-    generateShot(parts, session, {}, episode, board, undefined, yuan(0.5), fresh(), checkpoint, undefined, approved.fingerprint),
+    generateShot(parts, session, {}, episode, board, undefined, yuan(0.5), fresh(), unchanged, checkpoint, undefined, approved.fingerprint),
   ).rejects.toThrow('重新确认')
 
   // A capability can also change during the journal write, before the budget gate prices the new card.
@@ -385,7 +388,7 @@ it('discloses only active designs to the person and requires new approval if the
     if (state.phase === 'queued') parts.backends.catalog(backend.id, catalog)
   }
   await expect(
-    generateShot(parts, session, {}, episode, board, undefined, yuan(0.5), fresh(), enableLayout, undefined, plain.fingerprint),
+    generateShot(parts, session, {}, episode, board, undefined, yuan(0.5), fresh(), unchanged, enableLayout, undefined, plain.fingerprint),
   ).rejects.toThrow('重新确认')
   expect(checked.every((request) => !request.creation)).toBe(true)
   expect(session.ledger.total()).toEqual([])
@@ -398,9 +401,9 @@ it('does not mistake a missing queue record after the last checkpoint for permis
     await checkpoint(state)
     if (state.phase === 'queued') throw new Error('interrupted')
   }
-  await expect(generateShot(parts, session, {}, episode, board, video, yuan(0.5), fresh(), crash, undefined, fingerprint)).rejects.toThrow(
-    'interrupted',
-  )
+  await expect(
+    generateShot(parts, session, {}, episode, board, video, yuan(0.5), fresh(), unchanged, crash, undefined, fingerprint),
+  ).rejects.toThrow('interrupted')
   const rev = session.bus.rev
   await expect(run(fingerprint, saved.at(-1))).rejects.toThrow('不能重复提交')
   expect(session.bus.rev).toBe(rev)
@@ -471,20 +474,27 @@ it('reuses the same unsent card after a queue cancellation but never replays a q
   expect(session.ledger.total()).toEqual([yuan(0.5)])
 })
 
-it('persists an unsent batch pause across two restarts and allows a newly confirmed plan for the same shot', async () => {
-  const first = await project()
-  const { kernel, session, video } = first
+/** The saved episode, planned as a batch that makes its one video. */
+async function planned({ kernel, session, video, parts }: Awaited<ReturnType<typeof project>>) {
   const { nodes } = session.bus.document
   const { film } = readFilm(nodes)
   const saved = await kernel.execute({ command: 'film.save', args: filmEdit(film, { ...film, episodes: [episode] }, nodes, 1) })
   if (!saved.ok) throw new Error(saved.message)
   const spec = { episodeIds: [episode.id], assemble: true, generate: true, generator: video, cap: yuan(0.5), rounds: 0, export: false }
-  const { documentId, runs } = session
+  const { documentId } = session
   // Only the planning probe is needed: pause before either dispatch or rendering.
-  vi.spyOn(first.parts, 'ffmpeg').mockResolvedValue({ path: 'ffmpeg', encoders: ['libx264'] })
+  vi.spyOn(parts, 'ffmpeg').mockResolvedValue({ path: 'ffmpeg', encoders: ['libx264'] })
   const plan = await kernel.studioBatchPlan(documentId, session.bus.rev, spec)
   expect(plan.blockers).toEqual([])
   await kernel.studioBatchDisclosure(documentId, plan.id, plan.confirmation)
+  return { documentId, plan, spec }
+}
+
+it('persists an unsent batch pause across two restarts and allows a newly confirmed plan for the same shot', async () => {
+  const first = await project()
+  const { kernel, session } = first
+  const { runs } = session
+  const { documentId, plan, spec } = await planned(first)
   runs.hold(true)
   const off = runs.listen((states) => {
     if (!states.some((r) => r.state === 'queued')) return
@@ -505,54 +515,91 @@ it('persists an unsent batch pause across two restarts and allows a newly confir
   expect(next.session.ledger.total()).toEqual([])
 })
 
-it.each(['approve', 'decline', 'cancel'])('keeps a paid repair on the original candidate in automatic mode: %s', async (action) => {
-  const { parts, session, kernel, run, quote } = await project()
-  const original = await run((await quote()).fingerprint)
-  const cut: Cut = {
-    ...emptyCut('primary'),
-    clips: [{ ...boardClips([{ id: board.id, frames: 24 }])[0]!, name: '浪', inFrame: 0, source: original.source }],
-  }
-  const plan = await regenerationEstimate(parts, session, {}, cut, board.id)
-  const stop = new AbortController()
-  const turn = 'repair'
-  parts.tools.register({
-    name: 'test_repair',
-    title: '修复镜头',
-    description: 'Generate one approved candidate.',
-    source: 'builtin',
-    does: [],
-    effect: 'run',
-    input: z.object({}),
-    async run(_, tool) {
-      const candidate = await regenerate(parts, session, {}, cut, board.id, yuan(0.5), stop.signal, plan.fingerprint, tool)
-      return { text: candidate.node }
-    },
+it('sends no picture of a batch whose project changed while the gate was asking', async () => {
+  const at = await project()
+  const { kernel, session } = at
+  const { documentId, plan } = await planned(at)
+  const order = at.parts.spend.run.bind(at.parts.spend)
+  vi.spyOn(at.parts.spend, 'run').mockImplementationOnce(async (...args) => {
+    const { nodes } = session.bus.document
+    const { film } = readFilm(nodes)
+    const edit = filmEdit(film, { ...film, episodes: [{ ...film.episodes[0]!, name: '夏潮' }] }, nodes, 1)
+    expect((await kernel.execute({ command: 'film.save', args: edit })).ok).toBe(true)
+    return order(...args)
   })
-  const repair = parts.dispatcher.call(
-    'test_repair',
-    {},
-    { actor: 'agent:builtin', turn, account: 'owner', signal: fresh(), progress: () => undefined },
-    { audience: 'builtin', tier: 'run', mode: 'auto' },
-  )
-  await vi.waitFor(() => expect(session.questions!.pending()).toHaveLength(1))
-  const { id, node, lines } = session.questions!.pending()[0]!
-  expect(node).toBeDefined()
-  expect(session.ledger.turn(turn).total).toEqual([])
-  if (action === 'cancel') stop.abort()
-  else await kernel.answerQuestion(id, replying(lines, action === 'approve'))
-  const result = await repair
-  expect(result).toMatchObject(action === 'approve' ? { text: node } : { isError: true })
-  expect(session.questions!.pending()).toEqual([])
-  const candidates = Object.values(session.bus.document.nodes).filter((n) => readImage(n)?.from === original.node)
-  expect(candidates.map((n) => n.id)).toEqual([node])
-  expect(readImage(candidates[0])?.results).toHaveLength(action === 'approve' ? 1 : 0)
-  expect(session.ledger.turn(turn).total).toEqual(action === 'approve' ? [yuan(0.5)] : [])
+  expect(await kernel.studioBatchRun(documentId, plan.id, plan.confirmation)).toMatchObject({ state: 'paused', spent: [] })
+  expect(session.ledger.total()).toEqual([])
 })
+
+it.each(['approve', 'decline', 'cancel', 'change'])(
+  'keeps a paid repair on the original candidate in automatic mode: %s',
+  async (action) => {
+    const { parts, session, kernel, run, quote } = await project()
+    const original = await run((await quote()).fingerprint)
+    const cut: Cut = {
+      ...emptyCut('primary'),
+      clips: [{ ...boardClips([{ id: board.id, frames: 24 }])[0]!, name: '浪', inFrame: 0, source: original.source }],
+    }
+    const plan = await regenerationEstimate(parts, session, {}, cut, board.id)
+    const stop = new AbortController()
+    const still = vi.fn()
+    const turn = 'repair'
+    parts.tools.register({
+      name: 'test_repair',
+      title: '修复镜头',
+      description: 'Generate one approved candidate.',
+      source: 'builtin',
+      does: [],
+      effect: 'run',
+      input: z.object({}),
+      async run(_, tool) {
+        const candidate = await regenerate(parts, session, {}, cut, board.id, yuan(0.5), stop.signal, still, plan.fingerprint, tool)
+        return { text: candidate.node }
+      },
+    })
+    const repair = parts.dispatcher.call(
+      'test_repair',
+      {},
+      { actor: 'agent:builtin', turn, account: 'owner', signal: fresh(), progress: () => undefined },
+      { audience: 'builtin', tier: 'run', mode: 'auto' },
+    )
+    await vi.waitFor(() => expect(session.questions!.pending()).toHaveLength(1))
+    const { id, node, lines } = session.questions!.pending()[0]!
+    expect(node).toBeDefined()
+    expect(session.ledger.turn(turn).total).toEqual([])
+    if (action === 'change')
+      still.mockImplementation(() => {
+        throw new Error('剪辑已变更')
+      })
+    if (action === 'cancel') stop.abort()
+    else await kernel.answerQuestion(id, replying(lines, action !== 'decline'))
+    const result = await repair
+    expect(result).toMatchObject(action === 'approve' ? { text: node } : { isError: true })
+    expect(session.questions!.pending()).toEqual([])
+    const candidates = Object.values(session.bus.document.nodes).filter((n) => readImage(n)?.from === original.node)
+    expect(candidates.map((n) => n.id)).toEqual([node])
+    expect(readImage(candidates[0])?.results).toHaveLength(action === 'approve' ? 1 : 0)
+    expect(session.ledger.turn(turn).total).toEqual(action === 'approve' ? [yuan(0.5)] : [])
+  },
+)
 
 it('regenerates a single fresh take without changing its live card, reference image or following shot', async () => {
   const { kernel, parts, session, quote, image, checkpoint } = await project()
   const { fingerprint } = await quote(image)
-  const still = await generateShot(parts, session, {}, episode, board, image, yuan(0), fresh(), checkpoint, undefined, fingerprint)
+  const still = await generateShot(
+    parts,
+    session,
+    {},
+    episode,
+    board,
+    image,
+    yuan(0),
+    fresh(),
+    unchanged,
+    checkpoint,
+    undefined,
+    fingerprint,
+  )
   expect(still.spent).toEqual([])
   const card = readImage(session.bus.document.nodes[still.node])!
   const video = shot('second', { ...board, id: 'second', imageIds: [still.node] })
@@ -567,6 +614,7 @@ it('regenerates a single fresh take without changing its live card, reference im
     generator,
     yuan(0.5),
     fresh(),
+    unchanged,
     checkpoint,
     undefined,
     approved.fingerprint,
@@ -599,7 +647,7 @@ it('regenerates a single fresh take without changing its live card, reference im
   }
   const plan = await regenerationEstimate(parts, session, {}, cut, 'wave')
   expect(plan.cost).toEqual([yuan(0.5)])
-  const candidate = await regenerate(parts, session, {}, cut, 'wave', yuan(0.5), fresh(), plan.fingerprint)
+  const candidate = await regenerate(parts, session, {}, cut, 'wave', yuan(0.5), fresh(), unchanged, plan.fingerprint)
   expect(candidate.spent).toEqual(plan.cost)
   const after = session.bus.document
   expect(readImage(after.nodes[candidate.node])).toMatchObject({ from: original.node, recipe: { seed: null, count: 1 } })

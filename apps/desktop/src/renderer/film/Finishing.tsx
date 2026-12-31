@@ -104,7 +104,7 @@ function Panel(view: Props) {
     onWork('finish', at && (busy || left) ? { tool: at, left: busy ? undefined : left, stopped, stop } : undefined)
     return () => onWork('finish', undefined)
   }, [onWork, at, busy, left, stopped, stop])
-  const run = async (action: FinishAction, confirmedRev?: number): Promise<{ next?: Episode } | undefined> => {
+  const run = async (action: FinishAction): Promise<{ next?: Episode } | undefined> => {
     if (pending.current || readOnly || !online) return
     const job: FinishJob = { action }
     pending.current = job
@@ -115,7 +115,7 @@ function Panel(view: Props) {
     setNotices([])
     setDone(undefined)
     try {
-      const result = await finishJob(job, view, current, confirmedRev)
+      const result = await finishJob(job, view, current)
       if (!current()) return
       // The film writer normally debounces string changes, including a review's status. A new plan needs the saved revision.
       if (result.next && result.next !== view.episode) {

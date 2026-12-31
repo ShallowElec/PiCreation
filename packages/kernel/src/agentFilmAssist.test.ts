@@ -535,7 +535,7 @@ it('refuses missing or repeated evidence, outside targets, forged edit coordinat
   for (let i = 0; i < 8; i++)
     await expect(kernel.agentDirection(request)).rejects.toMatchObject({
       code: 'refused',
-      message: expect.stringMatching(/^小派没有返回有效的导演审片结果/),
+      message: expect.stringMatching(/^小派看画面后没有返回有效结果/),
       detail: undefined,
     })
   const state = await kernel.session()

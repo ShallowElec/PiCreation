@@ -30,6 +30,7 @@ import {
   chooseProduction,
   productionAccess,
   productionJob,
+  previewNow,
   stepBlock,
   type Preview,
   type ProductionJob,
@@ -674,7 +675,8 @@ function Panel(view: Props) {
   /** The tool the job, its answer or its question is of. */
   const [at, hold] = useState(tool)
   const here = !!tool && tool === at
-  const [step, show] = useState<ProductionStep>()
+  const [asked, show] = useState<ProductionStep>()
+  const step = asked?.type === 'preview' ? previewNow(asked, view) : asked
   const [work, setWork] = useState<ProductionJob>()
   const [notice, tell] = useState<Worded & { versions?: string[]; error?: boolean; settings?: boolean }>()
   const pending = useRef<ProductionJob | undefined>(undefined)
@@ -688,7 +690,7 @@ function Panel(view: Props) {
   if (tool && !looks && looking.includes(tool)) look(true)
   const media = useMemo(() => (looks ? creationMedia(editor.doc, editor.film, backend) : []), [looks, editor.doc, editor.film, backend])
   const blocked = useStore(store, (state) => productionAccess(state, view.readOnly))
-  const invalid = useStore(store, () => step && stepBlock(step, view))
+  const invalid = useStore(store, () => asked && stepBlock(asked, view))
   const other = useStore(store, (state) => filmUnderWay(state.filmJob))
   const busy = !!work || !!step
   const reviewing = !!step
@@ -794,9 +796,9 @@ function Panel(view: Props) {
     },
   }
   const choose = (keep: ReadonlySet<string>) => {
-    if (step?.type !== 'preview' || invalid) return
+    if (asked?.type !== 'preview' || invalid) return
     try {
-      show(chooseProduction(step, keep))
+      show(chooseProduction(asked, keep))
       tell(undefined)
     } catch (error) {
       tell({ error: true, ...wordsOf(error, '不能组合这些改动，请重新选择') })
@@ -849,13 +851,15 @@ function Panel(view: Props) {
             </h3>
             {step.type === 'preview' && <JobScope cut={step.target.view.cut} of={step.of} />}
             {step.type === 'preview' ? !invalid && <Report preview={step} view={view} choose={choose} /> : <Approval step={step} />}
+            {step.type === 'preview' && step.replaces && !invalid && <p role="status">{step.replaces}</p>}
+            {step.type === 'preview' && step.updated && !invalid && <p role="status">{step.updated}</p>}
             {invalid && <p role="alert">{invalid}</p>}
             <div className={step.type === 'preview' ? 'studio-actions studio-apply' : 'studio-actions'}>
               <button type="button" onClick={back}>
                 返回
               </button>
               {action && (
-                <button type="button" className="studio-primary" disabled={!!invalid} onClick={() => void run(step)}>
+                <button type="button" className="studio-primary" disabled={!!invalid} onClick={() => asked && void run(asked)}>
                   {action}
                 </button>
               )}

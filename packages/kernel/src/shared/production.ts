@@ -94,6 +94,10 @@ export interface ProductionPlan {
   warnings: string[]
   approval?: string
 }
+export interface Derived {
+  asset: string
+  from: string[]
+}
 export interface ProductionResult {
   notices: string[]
   points: CreationPoint[]
@@ -103,11 +107,15 @@ export interface ProductionResult {
   story?: StoryDraft
   otherCuts?: { episodeId: string; cut: Cut }[]
   findings?: Finding[]
+  /** The cut `findings` were made in, where a shot of it shows another picture by now. */
+  seen?: Cut
   resolved?: string[]
   scores?: { name: string; before: number; after: number; accepted: boolean; frame: number }[]
   comparisons?: { frame: number; before: FilmSource; after: FilmSource }[]
   delivery?: HandoffResult
   materials?: FilmSource[]
+  /** The files it made on this machine, each with those it was made from. What a generation ordered is none of them. */
+  derived?: Derived[]
   /** A generation can commit new canvas cards, but never an unreviewed change to the edit. */
   basedOn?: number
 }

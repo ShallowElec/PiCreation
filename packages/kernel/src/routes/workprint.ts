@@ -12,6 +12,7 @@ import type { FilmWork } from '../film/jobs'
 import { previewCache } from '../film/previewCache'
 import type { FilmRuntime } from '../film/render'
 import { watched } from '../film/watched'
+import { seenSince } from '../filmWatch'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { ProcessSupervisor } from '../processes'
@@ -40,13 +41,14 @@ export function workprintRoutes(
     requireScope(ctx.principal, 'edit')
     const session = current()
     const by = namedAccount(ctx.principal)
+    const changed = () => new KernelError('conflict', '剪辑已更改，请重新检查')
     const latest = () => savedCut(session, request, backends.info(accountOf(ctx.principal)))
     const cut = latest()
+    // Only the cut is packed or cached, so nothing else in the project stops either.
     const check = () => {
-      if (current() !== session || request.rev !== session.bus.rev || !equal(latest(), cut))
-        throw new KernelError('conflict', '剪辑已更改，请重新检查')
+      if (current() !== session || !equal(latest(), cut)) throw changed()
     }
-    if (request.rev !== session.bus.rev) throw new KernelError('conflict', '剪辑已更改，请重新检查')
+    if (!seenSince(session.bus, request.rev, cut)) throw changed()
     const resolve = resolveAsset(session)
     function schedule<T>(kind: 'cache' | 'handoff', id: string, heavy: boolean, work: (input: JobInput) => Promise<T>) {
       const make = ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {

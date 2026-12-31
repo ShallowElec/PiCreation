@@ -1,7 +1,7 @@
 import { equal } from '@picreation/core'
 import { refOf } from '@picreation/kernel/shared/creationMedia'
 import { exchangeInfo, OTIO_LIMIT } from '@picreation/kernel/shared/exchange'
-import { newMaterials, type Material } from '@picreation/kernel/shared/film'
+import { newMaterials, readFilm, type Material } from '@picreation/kernel/shared/film'
 import { frameSections, type FrameFilesOp } from '@picreation/kernel/shared/frameFiles'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { sizeText } from '@picreation/kernel/shared/size'
@@ -114,10 +114,12 @@ function LocalMedia({
   }
   const run = async (signal: AbortSignal, saving: () => void) => {
     const items: Material[] = []
-    const { rev } = store.state
+    const stored = () => readFilm(store.state.doc.nodes).film
+    const { documentId } = store.state
+    const film = stored()
     const check = () => {
       signal.throwIfAborted()
-      if (store.state.rev !== rev) throw new Error('项目已变更，请重新确认导入。')
+      if (store.state.documentId !== documentId || !equal(stored(), film)) throw new Error('项目已变更，请重新确认导入。')
     }
     try {
       for (const file of files) {
