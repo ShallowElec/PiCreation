@@ -149,6 +149,15 @@ function Preview({
   )
 }
 
+/** `cut` with the `pictures` that some of its clips played when a step was made of it. */
+function playedThen(cut: Cut, pictures: CutVisit['pictures'] = {}): Cut {
+  const clips = cut.clips.map(({ source, ...clip }) => {
+    const asset = pictures[clip.id] ?? source?.asset
+    return { ...clip, ...(asset && { source: { kind: 'image' as const, name: clip.name, ...source, asset } }) }
+  })
+  return { ...cut, clips }
+}
+
 export const AgentChanges = memo(function AgentChanges({
   store,
   desk,
@@ -171,12 +180,14 @@ export const AgentChanges = memo(function AgentChanges({
   // The step is of the cut as it was when the page had caught up with it. Its preview outlives pictures that finish elsewhere.
   const [shown, show] = useState({ rev, cut })
   if (shown.rev < visit.rev && shown.rev < rev) show({ rev, cut })
-  const takes = pending && shown.cut && cut ? newTakes(shown.cut, cut) : undefined
-  const changed = pending && !equal(shown.cut, cut) && !takes
+  // Pictures can have come while the page was elsewhere, or before it was loaded again.
+  const then = useMemo(() => shown.cut && playedThen(shown.cut, visit.pictures), [shown.cut, visit.pictures])
+  const takes = pending && then && cut ? newTakes(then, cut) : undefined
+  const changed = pending && !equal(then, cut) && !takes
   const episode = editor.film.episodes.find(({ id }) => id === visit.episodeId)
   const waiting = useMemo(() => (takes?.size && cut && episode ? { cut, episode } : undefined), [takes?.size, cut, episode])
   const touched = groups.flatMap(({ marks }) => marks.map(({ item }) => item))
-  const updated = waiting && shown.cut && updatedNote(shown.cut, waiting.cut, waiting.episode, { ids: touched })
+  const updated = waiting && then && updatedNote(then, waiting.cut, waiting.episode, { ids: touched })
   const again = waiting && takes && againNote(takes, visit.made ?? [], waiting.episode)
   const placed = groups.flatMap(({ marks }) =>
     marks.flatMap(({ item, track, kind }) => (track === 'picture' && kind === 'replace' ? item : [])),
@@ -187,10 +198,6 @@ export const AgentChanges = memo(function AgentChanges({
       waiting.episode,
       placed.flatMap((item) => takes?.get(item) ?? []),
     )
-  const told = useRef(replaces)
-  useLayoutEffect(() => {
-    told.current = replaces
-  }, [replaces])
   const sending = useStore(store, (s) => !!s.agentSending)
   const [sent, setSent] = useState<number>()
   const saving = sending || sent === desk.version || !!turn?.stopping
@@ -266,8 +273,7 @@ export const AgentChanges = memo(function AgentChanges({
         state.agentVisit?.turn !== desk.turn ||
         state.agentVisit.visit !== visit.id ||
         (running && pageTurn(state)?.turn !== desk.turn) ||
-        // A picture that came while other edits were being saved: nobody agreed to have it replaced.
-        (ids.length && (!editor.isCurrent(editor.film) || changed || told.current !== replaces))
+        (ids.length && (!editor.isCurrent(editor.film) || changed))
       )
         throw new Error('剪辑已更新，请核对后重试')
       const instruction = running && draft.instruction.trim()
@@ -279,6 +285,7 @@ export const AgentChanges = memo(function AgentChanges({
         rev: state.rev,
         action: pending ? 'accept' : 'restore',
         groups: ids,
+        ...(replaces && { pictures: Object.fromEntries(placed.map((item) => [item, takes?.get(item)?.source?.asset ?? ''])) }),
         ...(instruction && { instruction }),
         ...(decision.trim() && { decision: decision.trim() }),
       })

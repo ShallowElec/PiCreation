@@ -2,7 +2,7 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { actorOf, OWNER } from '../auth'
-import { filmSince, seenSince } from '../filmWatch'
+import { filmSince, seenSince, showsSince } from '../filmWatch'
 import { madeFrom, newTakes, onNewTakes, samePlot, withCardsOf } from '../shared/takes'
 import type { Derived } from '../shared/production'
 import { applyCreation } from '../shared/applyCreation'
@@ -119,6 +119,16 @@ export const isCutOf = (now: Active, target: Target): boolean =>
 
 export function checkCutTarget(before: Active, target: Target): void {
   if (!isCutTarget(before, target)) stale()
+}
+
+/** The shots that lose the picture they show between `cut` and `next`: a clip of theirs plays a file of its own, or something lies over it. */
+function shotsCovered(cut: Cut, next: Cut, over: boolean): string[] {
+  const now = new Map(next.clips.map((clip) => [clip.id, clip]))
+  return cut.clips.flatMap(({ id, shotId, follows, frames }) => {
+    const clip = now.get(id)
+    const lost = clip ? !clip.follows || (over && clip.frames !== frames) : over
+    return follows && shotId !== undefined && lost ? shotId : []
+  })
 }
 
 function stillActive(ctx: ToolContext, options: Reader, before: Active) {
@@ -1092,6 +1102,7 @@ async function editBatch(
   let focus: string | undefined
   let at = before.selection?.frame ?? 0
   const changes = new Set<string>()
+  const covered = new Set<string>()
   const reason = input.reason && !privateText.test(input.reason) ? input.reason : undefined
   for (const [index, op] of input.operations.entries()) {
     running(ctx)
@@ -1130,6 +1141,7 @@ async function editBatch(
       const next = await applyEdit(ctx, before, cut, op, create)
       enforceLocks(cut, next)
       changes.add(label)
+      for (const shot of shotsCovered(cut, next, op.type === 'place' && op.mode === 'overwrite')) covered.add(shot)
       cut = next
       if (first && op.type !== 'group') focus = first
     } catch (error) {
@@ -1140,6 +1152,8 @@ async function editBatch(
       throw error
     }
   }
+  // The agent chose without having seen what came to those shots since it read the cut.
+  if ([...covered].some((shot) => !showsSince(before.bus, input.rev, shot))) stale()
   const rev = await saveAgentCut(ctx, options, before, cut, [...changes].join('、'), reason)
   const changed = rev !== before.rev
   if (changed) reports.delete(ctx.handles)

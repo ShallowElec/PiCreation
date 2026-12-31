@@ -192,7 +192,7 @@ export function onNewTakes(then: Cut, now: Cut, next: Cut, episode: Episode, op?
     // Stored now, it would follow what comes by its own in-point. One that was chosen for the old picture moves with the clip's.
     const own = clip.inFrame === inPointIn(clip, was.source, next.fps)
     const inFrame = own ? inPointIn(clip, take.source, next.fps) : clip.inFrame + take.inFrame - was.inFrame
-    if (inFrame < 0) refuse(was)
+    if (inFrame < 0) throw new Error(`${named(episode, [was])} 的新画面没有这一段，请重新处理`)
     const laid: FilmClip = {
       ...rest,
       ...(take.source && { source: take.source }),

@@ -294,6 +294,25 @@ it.skipIf(!bin).each([
   expect(candidates.map(({ results }) => results.length)).toEqual([what === 'other' ? 1 : 0])
 })
 
+type Pick = { clip: string; picture: string; result: number }
+it.each<[string, boolean, (pick: Pick) => object]>([
+  ['a version of the shot', false, (pick) => ({ type: 'candidate', ...pick })],
+  ['a picture in its place', false, (pick) => ({ type: 'place', mode: 'replace', ...pick })],
+  ['a picture over it', false, ({ picture, result }) => ({ type: 'place', mode: 'overwrite', at: 0, picture, result })],
+  ['the version there is', false, ({ clip }) => ({ type: 'lockVersion', clip })],
+  ['a trim', true, ({ clip }) => ({ type: 'trim', clip, edge: 'end', frames: 6 })],
+])('sets %s on a shot whose picture changed since the cut was read: %s', async (_, taken, operation) => {
+  const { kernel, original, ask, read } = await repairing()
+  const at = await read()
+  const { picture } = at.shots[0]!.versions[0]!
+  const operations = [operation({ clip: 'blue', picture, result: 1 })]
+  expect((await kernel.execute({ command: 'node.setParams', args: { id: original, params: { current: 0 } } })).ok).toBe(true)
+  const { error, text } = await ask('edit_timeline', { ...target(at), operations })
+  expect([error, text.includes('Call read_cut again')]).toEqual([!taken, !taken])
+  const again = await ask('edit_timeline', { ...target(await read()), operations })
+  expect(again.error, again.text).toBe(false)
+})
+
 it('regenerates an independent candidate from the shot recipe, never replacing the storyboard version', async () => {
   const { read, call, ask, generate, edit, filmNow, results, original } = await project(true)
   const card = (await read()).shots[0]!.versions[0]!.picture

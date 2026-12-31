@@ -67,7 +67,7 @@ it('splits a trimmed clip where the picture of now goes on without a jump', () =
 it('refuses an in-point chosen in the old picture that the one of now has nothing at', () => {
   const trims = { [video('a').asset]: 12 }
   const [trimmed, anew] = [edit(cut(video('a')), 0, { trims, inFrame: 12 }), edit(cut(video('b')), 0, { trims })]
-  expect(() => onNewTakes(trimmed, anew, edit(trimmed, 0, { inFrame: 4 }), episode)).toThrow('镜头 1 的新画面时长不同')
+  expect(() => onNewTakes(trimmed, anew, edit(trimmed, 0, { inFrame: 4 }), episode)).toThrow('镜头 1 的新画面没有这一段')
 })
 
 const three = cut(video('a'), video('b'), video('c'))

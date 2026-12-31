@@ -51,6 +51,18 @@ function check(draft: CutDraft) {
   if (draft.before.id !== draft.cutId || draft.after.id !== draft.cutId || !newTakes(draft.before, draft.current())) throw stale()
 }
 
+const pictureIn = (cut: Cut, id: string) => cut.clips.find((clip) => clip.id === id)?.source?.asset ?? ''
+
+/** Whoever accepts a file in the place of a picture knows which picture that is: one can come while they look, or are elsewhere. */
+function told({ before, current, made = [] }: CutDraft, groups: CutGroup[], pictures: DeskAction['pictures'] = {}) {
+  const now = current()
+  for (const { item, track, kind } of groups.flatMap(({ marks }) => marks)) {
+    if (track !== 'picture' || kind !== 'replace' || made.includes(item)) continue
+    const picture = pictureIn(now, item)
+    if (picture !== pictureIn(before, item) && picture !== pictures[item]) throw new KernelError('conflict', '镜头画面已更新，请核对后重试')
+  }
+}
+
 /** The user keeps these items for this turn, even after their previews age out. A retried insertion gets a fresh id. */
 function* targets({ episodeId, cutId }: Pick<CutDraft, 'episodeId' | 'cutId'>, group: CutGroup) {
   for (const mark of group.marks) {
@@ -133,6 +145,7 @@ export class CutEdits {
           if (this.#kept.has(target))
             throw new KernelError('refused', '用户已保留这一处的原版。请重新读取剪辑，不要再次改动它，继续处理其他部分。')
     }
+    const changed = new Set([...(draft.made ?? []), ...groups.flatMap(({ marks }) => marks.map(({ item }) => item))])
     const visit: CutVisit = {
       id: String(this.#version + 1),
       episodeId,
@@ -146,6 +159,9 @@ export class CutEdits {
       applied: review ? [] : groups.map((g) => g.id),
       ...(atomic && { atomic }),
       ...(review && draft.made?.length && { made: draft.made }),
+      ...(review && {
+        pictures: Object.fromEntries(before.clips.filter(({ id }) => changed.has(id)).map(({ id, source }) => [id, source?.asset ?? ''])),
+      }),
     }
     const entry: Entry = {
       visit,
@@ -171,7 +187,7 @@ export class CutEdits {
   decide(action: DeskAction): DeskResult {
     const entry = this.#entry(action.visit, action.version)
     const { preview, correction } = entry
-    const { made: _made, ...visit } = entry.visit
+    const { made: _made, pictures: _pictures, ...visit } = entry.visit
     const selected = new Set(action.groups)
     const accepting = action.action === 'accept'
     const applied = accepting ? action.groups : visit.applied.filter((id) => !selected.has(id))
@@ -184,6 +200,11 @@ export class CutEdits {
         const all = applied.length === visit.groups.length
         if (visit.atomic && !all) throw new KernelError('refused', '这一步需要整组采用或跳过')
         check(pending.draft)
+        told(
+          pending.draft,
+          visit.groups.filter((group) => selected.has(group.id)),
+          action.pictures,
+        )
         const cut = all ? preview.after : merge(() => chooseCut(preview.before, preview.after, applied))
         rev = pending.draft.commit(cut)
       }
@@ -213,7 +234,7 @@ export class CutEdits {
     const { entry, answer } = this.#pending
     this.#pending = undefined
     delete entry.correction
-    const { made: _made, ...visit } = entry.visit
+    const { made: _made, pictures: _pictures, ...visit } = entry.visit
     entry.visit = { ...visit, state: 'skipped' }
     this.#version++
     answer.reject(new KernelError('refused', '本轮已停止，未采用这一步'))

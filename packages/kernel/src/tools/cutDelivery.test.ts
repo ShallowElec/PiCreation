@@ -11,6 +11,7 @@ import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import type { Principal } from '../shared/auth'
 import type { CutDesk } from '../shared/cutDesk'
+import { refOf } from '../shared/creationMedia'
 import { exportIntentKey } from '../shared/exportIntent'
 import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
@@ -231,13 +232,26 @@ async function waits(name: string, args: ToolArgs) {
   const { documentId, rev } = await kernel.session()
   request = { name, args: { documentId, rev, episodeId: 'episode-1', cutId: 'cut-1', ...args } }
   const { turn } = (await kernel.dispatch('agentPrompt', ['剪短开头', null, true], page)) as { turn: string }
-  await expect.poll(async () => (await kernel.agentState()).running.find((r) => r.turn === turn)?.desk?.pending).toBe(true)
+  const pending = async () => (await kernel.agentState()).running.find((r) => r.turn === turn)?.desk?.pending
+  // As long as `call` gives a turn.
+  await expect.poll(pending, { timeout: 8000 }).toBe(true)
   const { version, visits } = (await kernel.dispatch('agentCutDesk', [documentId, turn], page)) as CutDesk
   const [visit] = visits
-  const accept = async (groups = visit!.groups.map((group) => group.id)) =>
+  const accept = async (groups = visit!.groups.map((group) => group.id), pictures?: Record<string, string>) =>
     kernel.dispatch(
       'agentCutDecide',
-      [{ documentId, turn, version, visit: visit!.id, rev: (await kernel.session()).rev, action: 'accept', groups }],
+      [
+        {
+          documentId,
+          turn,
+          version,
+          visit: visit!.id,
+          rev: (await kernel.session()).rev,
+          action: 'accept',
+          groups,
+          ...(pictures && { pictures }),
+        },
+      ],
       page,
     )
   return { accept, visit: visit! }
@@ -569,6 +583,40 @@ it('applies at once nothing that would replace a picture that came at work, unle
   expect(asked.details).toContainEqual({ type: 'text', text: '按镜头 1 之前的画面制作，应用后会替换新画面' })
   await applying.catch(() => undefined)
   expect((await played())[0]!.source?.asset).toBe(file('3'))
+})
+
+it('puts a waiting candidate only over the picture that the person was told of', async () => {
+  await board()
+  await finished('one', file('1'))
+  const [first] = await played()
+  const { id } = first!
+  puts(file('9'))
+  const { accept, visit } = await waits('produce_cut', { operation: { ...picks, id }, apply: true })
+  expect(visit.pictures).toEqual({ [id]: file('1') })
+  const land = async (digit: string) => {
+    await finished('one', file(digit))
+    await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file(digit) } })
+  }
+  await land('2')
+  await expect(accept()).rejects.toThrow('镜头画面已更新，请核对后重试')
+  await land('3')
+  await expect(accept(undefined, { [id]: file('2') })).rejects.toThrow('镜头画面已更新，请核对后重试')
+  expect((await played())[0]!.source?.asset).toBe(file('3'))
+  await accept(undefined, { [id]: file('3') })
+  expect((await played())[0]!.source?.asset).toBe(file('9'))
+})
+
+it('takes no version that was picked for a shot before another picture came to it', async () => {
+  await board()
+  await finished('one', file('1'))
+  const [first] = await played()
+  const { rev } = await kernel.session()
+  await finished('one', file('2'))
+  await kernel.execute({ command: 'shot.use', args: { shot: 'one', card: await newest('one'), asset: file('2') } })
+  const operation = { type: 'rework', action: 'replace', root: { shot: 'one' }, picks: [{ id: first!.id, ref: refOf(file('1')) }] }
+  expect((await call('produce_cut', { operation, rev })).text).toContain('请重新查看当前剪辑')
+  puts(file('1'))
+  expect((await call('produce_cut', { operation })).isError).toBe(false)
 })
 
 it('tells the page which clips a waiting step worked into a file, and gives that up once one shows another picture', async () => {

@@ -234,14 +234,16 @@ it('previews a waiting proposal on the picture its shot came to show, and names 
   expect(decide).toHaveBeenCalledOnce()
 })
 
+const later = `${'e'.repeat(64)}.png`
 /** A waiting step that puts a file in the place of the first shot's picture: made of that where `own`. */
-async function replacing(own: boolean) {
+async function replacing(own: boolean, meanwhile?: (others: Awaited<ReturnType<typeof editing>>['others']) => void) {
   const [first, second] = before.clips.map(({ source: _, ...clip }, i) => ({ ...clip, shotId: `shot-${i}`, follows: true as const }))
   const empty: Cut = { ...before, clips: [first!, second!] }
   const { follows: _follows, ...placed } = first!
   const next: Cut = { ...empty, clips: [{ ...placed, source: { asset: `${'9'.repeat(64)}.png`, kind: 'image', name: '候选' } }, second!] }
-  const step = { ...visit, groups: cutChanges(empty, next), ...(own && { made: [first!.id] }) }
+  const step = { ...visit, groups: cutChanges(empty, next), pictures: { [first!.id]: '' }, ...(own && { made: [first!.id] }) }
   const opened = await editing(step, empty)
+  meanwhile?.(opened.others)
   await opened.page.settle(() => opened.store.set({ agentVisit: { turn: turn.turn, visit: visit.id } }))
   return opened
 }
@@ -259,7 +261,14 @@ it.each([
   expect(decide).toHaveBeenCalledTimes(own ? 0 : 1)
 })
 
-it('asks again where a picture that a waiting step would replace comes while other edits are being saved', async () => {
+it('says that a waiting step replaces a picture which came before the page showed that step', async () => {
+  const { page, decide } = await replacing(false, (others) => others('picture.finish', { asset: later, shotId: 'shot-0' }))
+  expect(page.text()).toContain('按镜头 1 之前的画面制作，应用后会替换新画面')
+  await page.click('接受所选并继续')
+  expect(decide.mock.lastCall![0].pictures).toEqual({ [before.clips[0]!.id]: later })
+})
+
+it('sends with a decision only the pictures that were told of, not one that comes while other edits are being saved', async () => {
   const { page, store, others, decide, saves } = await replacing(false)
   others('picture.finish', { asset: 'other.png' })
   const { promise, resolve } = Promise.withResolvers<void>()
@@ -269,10 +278,7 @@ it('asks again where a picture that a waiting step would replace comes while oth
   await page.click('接受所选并继续')
   others('picture.finish', { asset: `${'e'.repeat(64)}.png`, shotId: 'shot-0' })
   await page.settle(resolve)
-  expect(decide).not.toHaveBeenCalled()
-  expect(page.text()).toContain('按镜头 1 之前的画面制作，应用后会替换新画面')
-  await page.click('接受所选并继续')
-  expect(decide).toHaveBeenCalledOnce()
+  expect(decide.mock.lastCall![0].pictures).toBeUndefined()
 })
 
 it('says why a waiting trim does not hold for a video that lasts another time', async () => {
