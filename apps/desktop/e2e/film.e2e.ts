@@ -369,7 +369,7 @@ test('keeps translations editable after consent and applies both languages to th
     page.on('request', (request) => {
       if (request.url().endsWith('/rpc/agentFilmAssist')) sent.push(request.postDataJSON()[0].task)
     })
-    await button('配音').click()
+    await chooseTool(editor, '生成', '配音')
     await editor.getByRole('checkbox', { name: '选择第 1 句' }).check()
     await editor.getByRole('checkbox', { name: '选择第 2 句' }).uncheck()
     await editor.getByRole('textbox', { name: '目标语言' }).fill('英语')
@@ -387,7 +387,7 @@ test('keeps translations editable after consent and applies both languages to th
     await translated.fill('The boat is here.')
     await button('预览字幕').click()
     await button('应用到当前剪辑').click()
-    await button('文本').click()
+    await chooseTool(editor, '修整', '文本')
     await expect(editor.getByRole('checkbox', { name: /船来了.*The boat is here/ })).toBeVisible()
   } finally {
     await app.close()
