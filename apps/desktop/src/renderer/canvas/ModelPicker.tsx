@@ -81,7 +81,7 @@ export interface PlaceBlocker {
   machine?: string
 }
 
-const CHOOSE = '选择位置'
+const CHOOSE = '选择运行位置'
 
 const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = {
   disconnected: 'engine',

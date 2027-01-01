@@ -1002,6 +1002,16 @@ it('inserts below the original shot when only the second and fourth shots pass t
   expect(draftHarness.latest?.shots.map((shot) => shot.action)).toEqual(['海', '船', '', '港', '岸'])
 })
 
+it('the menu of a shot says why it cannot be split or joined', async () => {
+  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '船' }), id: 's1' }] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('镜头 1 更多操作')
+  const whys = shown.tagged('button').flatMap((b) => (b.role === 'menuitem' && b['aria-disabled'] ? [b['data-tip']] : []))
+  expect(whys).toEqual(['先把光标放到要拆分的位置', '没有下一镜可合并'])
+})
+
 it.each(['缺参考', '已上画布'])('keeps the %s filter across tabs but reveals a shot added with 添加并查看', async (filter) => {
   const script = '灯塔亮起'
   const old = makeShot({ people: '阿遥' })

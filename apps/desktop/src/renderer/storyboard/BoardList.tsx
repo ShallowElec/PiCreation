@@ -1,11 +1,10 @@
 import { canMergeShots, type MergeCheck } from '@picreation/kernel/shared/joinShots'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
-import { useCallback, useState, type DragEvent, type Ref } from 'react'
+import { useState, type DragEvent, type Ref } from 'react'
 import { AgentMark } from '../agent/AgentMark'
 import { filmPiece } from '../agent/marks'
-import { Flyout } from '../chrome/Flyout'
+import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
-import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Chip } from '../ui/labels'
 import type { BoardAccess, BoardRow, boardRows, ShotActions } from './boardRows'
@@ -31,6 +30,9 @@ export interface ListActions extends ShotActions {
   onSplitShot(id: string, at: number): void
   onMergeShot(id: string): void
 }
+
+/** Why nothing can be picked while an import takes the place of the shots. */
+const UPDATING = '正在更新分镜'
 
 const NO_NEXT: MergeCheck = { ok: false, reason: '没有下一镜可合并' }
 
@@ -60,11 +62,9 @@ export function BoardList({
   showDetail(shotId: string, focus?: 'duration'): void
   actions: ListActions
 }) {
-  const [menuShotId, setMenuShotId] = useState<string | null>(null)
   const [caretByShot, setCaretByShot] = useState<Record<string, number>>({})
   const [draggedShotId, setDraggedShotId] = useState<string | null>(null)
   const [dropShotId, setDropShotId] = useState<string | null>(null)
-  const closeShotMenu = useCallback(() => setMenuShotId(null), [])
   if (!visible.length) return null
 
   const { onSelectDetail, onDetail, onLocateCanvas, onLocateScript, onUpdateShot, onRemoveShot, onAddShot } = actions
@@ -159,51 +159,36 @@ export function BoardList({
     )
   }
 
-  const fromMenu = (run: () => void) => () => {
-    closeShotMenu()
-    run()
-  }
-  const renderMenu = ({ shot, index, linkedId, num }: BoardRow, at: number, splitDisabled: boolean, merge: MergeCheck) => {
-    const isMenuOpen = menuShotId === shot.id
-    return (
-      // What is picked in the menu says what is selected then, not the row it stands in.
-      <div className="shot-menu-wrap" onClick={(event) => event.stopPropagation()}>
-        <button
-          type="button"
-          className="icon-button small"
-          aria-label={`镜头 ${num} 更多操作`}
-          aria-expanded={isMenuOpen}
-          onClick={() => setMenuShotId(isMenuOpen ? null : shot.id)}
-        >
-          <icon.More />
-        </button>
-        {isMenuOpen && (
-          <Flyout close={closeShotMenu}>
-            <Item onClick={fromMenu(() => showDetail(shot.id))}>编辑详情</Item>
-            {linkedId && <Item onClick={fromMenu(() => onLocateCanvas(linkedId))}>在画布中查看</Item>}
-            {(shot.source.trim() || shot.anchor) && <Item onClick={fromMenu(() => onLocateScript(shot.id))}>定位原文</Item>}
-            {mayEdit && (
-              <>
-                <Item disabled={splitDisabled} onClick={fromMenu(() => onSplitShot(shot.id, at))}>
-                  按光标拆分
-                </Item>
-                <Item
-                  disabled={!editable || !merge.ok}
-                  tip={merge.ok ? undefined : merge.reason}
-                  onClick={fromMenu(() => onMergeShot(shot.id))}
-                >
-                  合并下一镜
-                </Item>
-                <Item onClick={fromMenu(() => onAddShot(index))}>在下方插入镜头</Item>
-                <hr />
-                <Item onClick={fromMenu(() => onRemoveShot(shot, index))}>删除镜头</Item>
-              </>
-            )}
-          </Flyout>
-        )}
-      </div>
-    )
-  }
+  const renderMenu = ({ shot, index, linkedId, num }: BoardRow, at: number, unsplit: string | undefined, merge: MergeCheck) => (
+    // What is picked in the menu says what is selected then, not the row it stands in.
+    <div onClick={(event) => event.stopPropagation()}>
+      <IconMenu label={`镜头 ${num} 更多操作`} icon={<icon.More />} small>
+        {(close) => {
+          const pick = (run: () => void) => () => {
+            close()
+            run()
+          }
+          const unmerged = merge.ok ? (editable ? undefined : UPDATING) : merge.reason
+          return (
+            <>
+              <MenuAction label="编辑详情" onPick={pick(() => showDetail(shot.id))} />
+              {linkedId && <MenuAction label="在画布中查看" onPick={pick(() => onLocateCanvas(linkedId))} />}
+              {(shot.source.trim() || shot.anchor) && <MenuAction label="定位原文" onPick={pick(() => onLocateScript(shot.id))} />}
+              {mayEdit && (
+                <>
+                  <MenuAction label="按光标拆分" {...(unsplit && { disabled: unsplit })} onPick={pick(() => onSplitShot(shot.id, at))} />
+                  <MenuAction label="合并下一镜" {...(unmerged && { disabled: unmerged })} onPick={pick(() => onMergeShot(shot.id))} />
+                  <MenuAction label="在下方插入镜头" onPick={pick(() => onAddShot(index))} />
+                  <hr />
+                  <MenuAction label="删除镜头" onPick={pick(() => onRemoveShot(shot, index))} />
+                </>
+              )}
+            </>
+          )
+        }}
+      </IconMenu>
+    </div>
+  )
 
   const renderShot = (row: BoardRow) => {
     const { shot, index, linkedId, refStatus, num, length } = row
@@ -241,7 +226,8 @@ export function BoardList({
     // button below the prose when stills are hidden or the thumbnail is occupied by an image/pending canvas card.
     const showInlineGap = refStatus.needsAttention && (!media || !!make || Boolean(media.url) || media.kind === 'linked-pending')
     const at = caretByShot[shot.id] ?? -1
-    const splitDisabled = !editable || !shot.action.trim() || at <= 0 || at >= shot.action.length
+    const atEnd = at <= 0 || at >= shot.action.length
+    const unsplit = !editable ? UPDATING : !shot.action.trim() ? '还没有画面描述' : atEnd ? '先把光标放到要拆分的位置' : undefined
     const next = mayEdit && rows[index + 1]?.shot
     const merge = next ? canMergeShots(shot, next) : NO_NEXT
     const words = (
@@ -269,7 +255,7 @@ export function BoardList({
             <button
               type="button"
               className="story-btn xs quiet"
-              disabled={splitDisabled}
+              disabled={unsplit !== undefined}
               aria-label="拆分"
               data-tip="在光标处拆分（Ctrl/⌘+Shift+Enter）"
               onClick={() => onSplitShot(shot.id, at)}
@@ -301,7 +287,7 @@ export function BoardList({
         详情
       </PanelButton>
     )
-    const menu = renderMenu(row, at, splitDisabled, merge)
+    const menu = renderMenu(row, at, unsplit, merge)
     const selectedClass = selected ? (reading ? ' selected' : ' expanded') : ''
     const dragClass = `${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`
     const label = `${editable && clips <= 1 ? '编辑' : '查看'}镜头 ${num} 时长`

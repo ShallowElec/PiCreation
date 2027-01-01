@@ -253,7 +253,7 @@ export function DraftCard({
           )}
           {taken.seed && (
             <MenuGroup name="种子">
-              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} />
+              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} sameSeed={draft.sameSeed} />
             </MenuGroup>
           )}
           {pictures.length > 0 && (

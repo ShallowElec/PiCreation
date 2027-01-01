@@ -172,6 +172,8 @@ export interface Draft {
    * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
    */
   textMode?: TextMode | null
+  /** The seed of the picture it is made the same as (做同款), which its 种子 offers; its own starts random all the same. */
+  sameSeed?: number
   /** It began with the words written on the empty canvas (`State.start`), which go once it is made, whatever its own are by then. */
   fromStart?: boolean
   /** What the kernel was asked for it, unless it was written otherwise or refused since. */

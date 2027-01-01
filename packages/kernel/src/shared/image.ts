@@ -21,7 +21,7 @@ import { studioDataSchema } from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { QUALITY_LEVEL_IDS, qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
-import type { BackendInfo, BackendSummary, Offers } from './api'
+import type { BackendInfo, BackendModel, BackendSummary, Offers } from './api'
 import { creativePlan, drawingAdapter, type CreativeSource } from './creativePlan'
 import { drawingSchema } from './drawing'
 import { creationSchema } from './regions'
@@ -40,6 +40,7 @@ import {
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { kindOf, mediaAssetSchema, mediaKinds } from './media'
+import { costsNothing } from './models'
 import { isPictureAsset, mediaKindOf, MESH_ID, SOURCE_ID } from './mediaId'
 import { filmId, filmPlace } from './film'
 import { onCanvas } from './nodeTypes'
@@ -1402,15 +1403,17 @@ export const videoModel = (info: BackendInfo): string | undefined => runnableMod
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
  * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it,
  * not counting one `useless` to the person while another offers it too, a platform without their key or a machine the
- * model does not fit (`ModelChoice.unfit`), unless that one is `billed` by the time, which only the person sends runs to.
- * Undefined when the person picks first: several offer it and none was chosen, or only a billed one does; or when none
- * does.
+ * model does not fit (`ModelChoice.unfit`), unless that one is `billed` by the time, which only the person sends runs to;
+ * else the only one of them that can run it now, where that is for nothing on this computer (`runsAt`), so there is
+ * nothing to weigh. Undefined when the person picks first: several may run it and none was chosen, or only a billed one
+ * does; or when none does.
  */
 export function resolvePlace(
   places: readonly string[],
   chosen: string | undefined,
   billed: (backend: string) => boolean,
   useless: (backend: string) => boolean,
+  runs: (backend: string) => 'here' | 'elsewhere' | 'nowhere',
 ): string | undefined {
   if (chosen !== undefined) return chosen
   // A platform without the person's key is no choice to them: a model several platforms offer, such as one of an
@@ -1418,7 +1421,21 @@ export function resolvePlace(
   const useful = places.filter((p) => !useless(p))
   const offering = useful.length ? useful : places
   const [only] = offering
-  return offering.length === 1 && only !== undefined && !billed(only) ? only : undefined
+  if (offering.length === 1 && only !== undefined) return billed(only) ? undefined : only
+  const able = offering.filter((p) => runs(p) !== 'nowhere')
+  return able.length === 1 && able[0] !== undefined && runs(able[0]) === 'here' ? able[0] : undefined
+}
+
+/**
+ * How backend `b` can run its model `m` now: `here`, on this computer for nothing; `elsewhere`, where it costs or the
+ * picture leaves the computer, or once what the backend is busy with is done; or `nowhere`, before somebody sees to it.
+ */
+export function runsAt(
+  b: Pick<BackendSummary, 'ready' | 'busy' | 'local' | 'cloud' | 'billed'>,
+  m: Omit<Offer, 'backend' | 'capabilities'> & Pick<BackendModel, 'prices'>,
+): 'here' | 'elsewhere' | 'nowhere' {
+  if (m.unfit !== undefined || m.lacking?.length || m.approval || !(b.ready || b.busy)) return 'nowhere'
+  return b.ready && b.local && costsNothing(b, m) ? 'here' : 'elsewhere'
 }
 
 /** The backends that offer `model`, each once, in the order `info` lists them. */
@@ -1429,11 +1446,16 @@ export const placesOf = (info: Pick<BackendInfo, 'models'>, model: string): stri
 /** Where `model` runs, as `info` tells it; see resolvePlace. */
 export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, model: string): string | undefined => {
   const backend = (id: string) => info.backends.find((b) => b.id === id)
+  const offered = (id: string) => info.models.find((m) => m.id === model && m.backend === id)
   return resolvePlace(
     placesOf(info, model),
     info.runsOn[model],
     (id) => !!backend(id)?.billed,
-    (id) => !!backend(id)?.missing || info.models.some((m) => m.id === model && m.backend === id && m.unfit !== undefined),
+    (id) => !!backend(id)?.missing || offered(id)?.unfit !== undefined,
+    (id) => {
+      const [b, m] = [backend(id), offered(id)]
+      return b && m ? runsAt(b, m) : 'nowhere'
+    },
   )
 }
 

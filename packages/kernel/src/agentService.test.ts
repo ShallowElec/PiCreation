@@ -66,6 +66,7 @@ const backends: SessionBackends = {
   unpriced: () => undefined,
   priceable: async () => undefined,
   blocked: () => null,
+  keepPlace: () => undefined,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },

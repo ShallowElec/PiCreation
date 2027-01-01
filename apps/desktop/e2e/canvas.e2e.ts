@@ -2321,6 +2321,15 @@ test('a toast about a selected card at the bottom shows at the top, clear of the
     await makePicture(window, [0.45, 0.85], '海边的小屋')
     await expect(node(window, '海边的小屋')).toBeVisible(TWO_RUNS)
     await stillCamera(window)
+    // The camera brought the whole card in above where toasts show: panned down by a drag with the right button, it
+    // reaches there. Motion is reduced meanwhile, as letting go of the drag would throw the canvas on.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await window.mouse.move(800, 200)
+    await window.mouse.down({ button: 'right' })
+    await window.mouse.move(800, 260, { steps: 4 })
+    await window.mouse.up({ button: 'right' })
+    await window.emulateMedia({ reducedMotion: 'no-preference' })
+    await stillCamera(window)
     await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await window.getByText('拖出到其他应用', { exact: true }).click()
     const toast = window.locator('.toasts p', { hasText: '拖到桌面或其他应用' })
@@ -2916,8 +2925,8 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     const card = window.locator('.draft-card')
     // The 运行于 chip, beside 模型.
     const where = card.locator('.card2d-shared .chip').last()
-    await expect(where).toHaveText('选择位置')
-    await expect(card.locator('.card2d-warn')).toHaveText('选择位置')
+    await expect(where).toHaveText('未选运行位置')
+    await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
     await card.locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await expect(window.getByText('选择「MOSS-Image SFT」的运行位置')).toBeVisible()
@@ -2938,7 +2947,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await expect(alternative.getByRole('button', { name: '去获取模型' })).toBeVisible()
     // The second file is not a third choice and opening it did not silently switch where the model runs.
     await expect(choices.getByRole('menuitemradio')).toHaveCount(2)
-    await expect(where).toHaveText('选择位置')
+    await expect(where).toHaveText('未选运行位置')
     await twin.click()
     await expect(where).toHaveText('第二个演示后端')
     await card.locator('.card2d-field').click()

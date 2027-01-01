@@ -714,7 +714,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     thumbnailAt,
   })
   const filmTools = { newId: randomUUID, now: Date.now, views, catalog }
-  registerStoryTools(tools, filmTools)
+  registerStoryTools(tools, { ...filmTools, newRecipe })
   registerCutTools(tools, filmTools)
   registerRunTools(tools, { spend })
   const unfinished = new Unfinished(join(dataDir, 'unfinished'), (message) => logs.add('kernel', 'warn', message))

@@ -22,7 +22,7 @@ import { Card, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } fro
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
 import { MachineChip, useMachines } from './Machines'
 import { KINDS, OFFERED } from './Models'
-import { amount, bytes, Foot, timeLeft } from './primitives'
+import { amount, bytes, Foot, Pace } from './primitives'
 
 /** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
 const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
@@ -148,16 +148,7 @@ export function DownloadRow({ g, machine, asker }: { g: DownloadGroup; machine?:
               </Stat>
             )
           )}
-          {coming && (
-            <Stat label="剩余" mono>
-              {moving(g) && g.etaSeconds !== undefined ? `约 ${timeLeft(g.etaSeconds)}` : '—'}
-            </Stat>
-          )}
-          {coming && (
-            <Stat label="速度" mono>
-              {moving(g) && g.bytesPerSecond !== undefined ? `${bytes(g.bytesPerSecond)}/s` : '—'}
-            </Stat>
-          )}
+          {coming && <Pace {...(moving(g) ? g : {})} />}
           {g.source && (
             <Stat label="来源">
               <Chip icon={<Globe />}>{g.source}</Chip>
@@ -332,16 +323,7 @@ function ServerDownloadRow({ d, account }: { d: ServerDownload; account: string 
               {bytes(d.received)}
             </Stat>
           )}
-          {mine && !ended && (
-            <Stat label="剩余" mono>
-              {under && mine.etaSeconds !== undefined ? `约 ${timeLeft(mine.etaSeconds)}` : '—'}
-            </Stat>
-          )}
-          {mine && !ended && (
-            <Stat label="速度" mono>
-              {under && mine.bytesPerSecond !== undefined ? `${bytes(mine.bytesPerSecond)}/s` : '—'}
-            </Stat>
-          )}
+          {mine && !ended && <Pace {...(under ? mine : {})} />}
           {mine?.source !== undefined && (
             <Stat label="来源">
               <Chip icon={<Globe />}>{mine.source}</Chip>

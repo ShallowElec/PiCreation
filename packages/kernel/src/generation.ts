@@ -29,6 +29,7 @@ import { inputEdges, isSettingNode, madeFrom, readImage, sendable, shownAsset, s
 import { dearerWords, offerOfAll, priceOf, type JobCheck, type RunPlaces, type ShownPlaces, type ShownPrice } from './shared/places'
 import { because, worded } from './shared/reason'
 import { hasPicture } from './shared/shots'
+import type { Step } from './shared/steps'
 import { agreedCost, beyond, NOTHING, together, unpaid, type Estimate, type GenerationTerms, type WeighMore } from './spend'
 import { NOWHERE, type StepRuns } from './stepRuns'
 
@@ -104,12 +105,12 @@ function executeGeneration(
 
 interface GenerationRunsOptions {
   edits: Pick<ProjectEdits, 'bus' | 'closed' | 'accountNeeded' | 'startedBy' | 'renameModels'>
-  backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'laneOf' | 'platforms' | 'newRecipe'>
+  backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'keepPlace' | 'laneOf' | 'platforms' | 'newRecipe'>
   runner: Runner
   kept: Pick<KeptRuns, 'list' | 'set'>
   runs: Pick<RunQueue, 'madeFrom' | 'spent' | 'where' | 'latest' | 'cancel' | 'states'>
   costs: Pick<RunCosts, 'paid' | 'charge' | 'charged' | 'restore' | 'weigh' | 'ends'>
-  steps: Pick<StepRuns, 'lane' | 'namedFor' | 'chainToRun' | 'runChain' | 'runFree' | 'buy'>
+  steps: Pick<StepRuns, 'keepPlaces' | 'lane' | 'namedFor' | 'chainToRun' | 'runChain' | 'runFree' | 'buy'>
   jobs: Pick<PictureJobs, 'job' | 'prepare'>
   estimates: Pick<RunEstimates, 'price' | 'pricing' | 'makingCost'>
   results: Pick<GenerationResults, 'storePaid' | 'finishGeneration' | 'finish' | 'placeFor'>
@@ -135,8 +136,12 @@ export class GenerationRuns {
    */
   lane(node: string, model: string, origin: RunOrigin | undefined, shown?: ShownPlaces): Lane {
     const lane = this.#use.backends.laneOf(model, origin?.account)
-    const steps = readImage(this.#use.edits.bus.document.nodes[node])?.steps.filter((s) => s.on) ?? []
+    const steps = this.#stepsOn(node)
     return steps.length === 0 || this.#use.steps.lane(steps, origin?.account, shown).id === lane.id ? lane : LOCAL_LANE
+  }
+
+  #stepsOn(node: string): Step[] {
+    return readImage(this.#use.edits.bus.document.nodes[node])?.steps.filter((s) => s.on) ?? []
   }
 
   plan(node: string, origin: RunOrigin | undefined, terms: Partial<GenerationTerms>, press: string | undefined): ExecutionPlan | string {
@@ -144,6 +149,8 @@ export class GenerationRuns {
     if (typeof job === 'string') return job
     const blocked = this.#use.backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
+    this.#use.backends.keepPlace(job.recipe.model, origin?.account)
+    this.#use.steps.keepPlaces(this.#stepsOn(node), origin?.account)
     const { more } = terms
     const weighed = terms.weighed?.get(node) ?? NOTHING
     const shown = terms.shown?.[node]

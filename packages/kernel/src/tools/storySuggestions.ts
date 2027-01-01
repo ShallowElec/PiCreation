@@ -3,6 +3,7 @@ import type { Outcome } from '@picreation/core'
 import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { OWNER } from '../auth'
+import { selectedOffering } from '../computeTarget'
 import { privateText } from '../shared/creationMedia'
 import {
   activeCut,
@@ -15,9 +16,11 @@ import {
   type Film,
   type FilmEdit,
 } from '../shared/film'
-import { castOf, readImage, shownResult, type CastMember, type Offering } from '../shared/image'
+import { castAmong, castOf, readImage, shownResult, type CastMember, type Offering, type Recipe } from '../shared/image'
 import { kindOf } from '../shared/media'
 import { shotRuns } from '../shared/followCut'
+import { cardSettings } from '../shared/shotPlaces'
+import { boardRecipe } from '../shared/shotRecipe'
 import { cardOfShot } from '../shared/shots'
 import { proposedShots, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
@@ -25,6 +28,8 @@ import { KernelError } from '../shared/rpc'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
 import { asked } from './asked'
+import type { FilmToolsOptions } from './filmContext'
+import { newCardModel } from './filmShots'
 import { excerpt, nodeHandle } from './read'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
@@ -112,23 +117,50 @@ async function hasFile(ctx: ToolContext, asset: string): Promise<boolean> {
   }
 }
 
-const sentOf = (one: CastMember | undefined) =>
-  one ? { picturesSent: one.sent.length, ...(one.lacks && { notSent: one.lacks }) } : ('taken off' as const)
+const sentWith = ({ sent, lacks }: CastMember) => ({ picturesSent: sent.length, ...(lacks && { notSent: lacks }) })
+const sentOf = (one: CastMember | undefined) => (one ? sentWith(one) : ('taken off' as const))
 
 /** Pinned settings are separate from reusable canvas nodes. Never substitute an unapproved, newer version. */
-async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory, shots: StoryDraft['shots'], offering: Offering) {
+async function pinnedSettings(
+  ctx: ToolContext,
+  { film, episode }: LocatedStory,
+  shots: StoryDraft['shots'],
+  references: readonly Reference[],
+  offering: Offering,
+  usual: Recipe,
+) {
   const doc = ctx.session.bus.document
-  const ids = new Set(shots.map((shot) => shot.id))
+  // What a shot without a card starts with, as `prepareCards` chooses it, once a model is there to tell by.
+  const startsWith = ({ id, imageIds }: StoryDraft['shots'][number]) => {
+    // Of its pictures those the agent is told of: one gone from the canvas brings nothing to a card.
+    const lines = references.filter((one) => imageIds.includes(one.id)).map(({ asset }) => ({ role: 'reference' as const, asset }))
+    try {
+      const offered = ctx.compute ? selectedOffering(offering, ctx.compute) : offering
+      const { model: preferred } = boardRecipe(doc, episode, usual, offered)
+      const roles = lines.map(({ role }) => role)
+      const model = newCardModel(offered, ctx.compute, { output: 'image' }, preferred, roles)
+      if (!model) return
+      return { model, cast: castAmong(cardSettings(doc.nodes, { shotId: id }), lines, { model, output: 'image' }, offered) }
+    } catch (error) {
+      // No model within the turn's compute limit keeps a card from being made, not the script from being read.
+      if (!(error instanceof KernelError)) throw error
+      return
+    }
+  }
+  const rows = new Map(shots.map((shot) => [shot.id, shot]))
   const settings = []
   for (const shot of episode.shots) {
-    if (!ids.has(shot.id)) continue
+    const row = rows.get(shot.id)
+    if (!row) continue
     const card = cardOfShot(doc, shot.id)
     const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
     const cast = card !== undefined && recipe ? castOf(doc, card, recipe, offering) : undefined
+    const first = card === undefined ? startsWith(row) : undefined
     for (const ref of shot.references) {
       const entity = film.entities.find((e) => e.id === ref.entityId)
       const version = entity?.revisions.find((v) => v.id === ref.revisionId)
       if (!entity || !version || entity.kind === 'voice') continue
+      const member = first?.cast.find((one) => one.entityId === entity.id)
       const pictures = []
       for (const source of version.references) {
         if (source.kind === 'image' && (await hasFile(ctx, source.asset))) pictures.push(source.asset)
@@ -144,6 +176,7 @@ async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory,
         pictures,
         // Of the card that shows the shot, what goes along when it is made, as people read there.
         ...(cast && { onCard: sentOf(cast.find((one) => one.entityId === entity.id)) }),
+        ...(first && member && { onNewCard: { model: first.model, ...sentWith(member) } }),
       })
     }
   }
@@ -328,7 +361,7 @@ function save(ctx: ToolContext, edit: FilmEdit, baseRev: number): void {
 }
 
 /** Registers the two tools as normal project read/edit operations; MCP scopes and the dispatcher enforce authorization. */
-export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOptions): void {
+export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOptions & Pick<FilmToolsOptions, 'newRecipe'>): void {
   const readStory: ToolDef<z.infer<typeof readInput>> = {
     name: 'read_story',
     title: '查看剧本片段',
@@ -369,7 +402,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       const references = await scopedReferences(ctx, shots)
       const allowed = new Set(references.map((reference) => reference.id))
       const offering = options.catalog(ctx.account ?? OWNER)
-      const settings = await pinnedSettings(ctx, located, shots, offering)
+      const settings = await pinnedSettings(ctx, located, shots, references, offering, options.newRecipe('', ctx.account ?? OWNER))
       if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
       const { text } = scenePage(
         JSON.stringify({

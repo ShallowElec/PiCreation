@@ -425,6 +425,10 @@ function startParts({ backend, engine, model }: LocalStart): Part[] {
   }))
 }
 
+/** Has the engine of the recommended start `own` fetch what is not there yet of it. */
+export const fetchStart = (own: LocalStart): Promise<unknown> =>
+  Promise.all(startParts(own).map(({ key }) => api.libraryCall('download', [key], own.backend.id)))
+
 /** The bytes of every part, undefined while one is being asked, or null while the size of one is not known. */
 function totalOf(parts: Part[]): number | null | undefined {
   if (parts.some((p) => p.bytes === undefined)) return undefined
@@ -521,7 +525,7 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
           coming: items.some((i) => i.state === 'downloading'),
           failed: failed && (failed === engine ? engineFailed(backend.plugin) : MODEL_FAILED),
           start: () => ({
-            call: Promise.all(parts.map((p) => api.libraryCall('download', [p.key], backend.id))),
+            call: fetchStart(own),
             backend: backend.id,
           }),
         },

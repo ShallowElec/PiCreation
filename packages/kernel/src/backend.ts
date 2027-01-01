@@ -53,6 +53,7 @@ import {
   inputIssue,
   levelOf,
   resolvePlace,
+  runsAt,
   runnableModels,
   samplingControls,
   shownFor,
@@ -1173,7 +1174,8 @@ export class Backends {
 
   /**
    * Keeps where each model runs now that has only one place, as each person chose it: a machine added next may offer it
-   * too, and the model would then wait for them to pick one.
+   * too, and the model would then wait for them to pick one. One that several offer is left, though only one of them can
+   * run it now: nobody has run it there yet.
    */
   async pinPlaces(): Promise<void> {
     const models = new Set(this.#listed().flatMap((id) => this.#catalogs.get(id)?.models.map((m) => m.id) ?? []))
@@ -1182,7 +1184,7 @@ export class Backends {
     const saves = [...this.#people].map(([account, person]) => {
       const pinned = { ...person.choices }
       for (const model of models) {
-        const place = this.#placeOf(model, account)
+        const place = this.#placeOf(model, account, false)
         if (place !== undefined) pinned[model] = place
       }
       person.choices = pinned
@@ -1270,6 +1272,21 @@ export class Backends {
     person.choices = { ...person.choices, [model]: backend }
     this.#emit()
     await this.#runsOn.save(account, person.choices)
+  }
+
+  /**
+   * Keeps where `model` runs for `account`, a run of it being queued, when that was taken as the only place that can run
+   * it now of several that offer it: another becoming ready must neither move nor stop the run, nor ask about the next.
+   */
+  keepPlace(model: string, account: string | undefined): void {
+    const [who, now] = [account ?? this.#unnamed, this.#now('model', model)]
+    const person = this.#person(account)
+    const place = this.#placeOf(model, account)
+    if (who === undefined || place === undefined || Object.hasOwn(person.choices, now)) return
+    if (this.#offering(now).length === 1 || this.#runsAt(place, now) !== 'here') return
+    person.choices = { ...person.choices, [now]: place }
+    this.#emit()
+    this.#keep(who, person)
   }
 
   /** A backend's catalog changed; `null` when it is gone. `edits`: the backend has `edit`. */
@@ -1640,11 +1657,29 @@ export class Backends {
     return this.#catalogs.get(backend)?.models.find((m) => m.id === model)?.unfit !== undefined
   }
 
+  /** How `backend` can run `model`, by its id now, as a page reads it too; see runsAt. */
+  #runsAt(backend: string, model: string): ReturnType<typeof runsAt> {
+    const [d, c] = [this.#declared.find((d) => d.id === backend), this.#catalogs.get(backend)]
+    const m = c?.models.find((m) => m.id === model)
+    if (!d || !c || !m) return 'nowhere'
+    return runsAt(
+      {
+        ready: c.ready,
+        ...(!c.problem && c.busy ? { busy: c.busy } : {}),
+        ...(this.#local(d, c) ? { local: true as const } : {}),
+        cloud: !!c.cloud,
+        ...(d.billed ? { billed: true as const } : {}),
+      },
+      m,
+    )
+  }
+
   /**
    * The backend `model` runs on for `account`, under any id a recipe may name it by; see resolvePlace. Not settled on one
    * that cannot run it while another it may go to by itself has not said yet which models it runs: that one may run it.
+   * Without `byNow`, which of several can run it at the moment tells nothing.
    */
-  #placeOf(model: string, account: string | undefined): string | undefined {
+  #placeOf(model: string, account: string | undefined, byNow = true): string | undefined {
     const now = this.#now('model', model)
     const { choices } = this.#person(account)
     const chosen = Object.hasOwn(choices, now) ? choices[now] : undefined
@@ -1657,6 +1692,7 @@ export class Backends {
           this.#declared.find((d) => d.id === id),
           account,
         ).missing || this.#unfitAt(id, now),
+      (id) => (byNow ? this.#runsAt(id, now) : 'elsewhere'),
     )
     const early = chosen === undefined && place !== undefined && this.#unfitAt(place, now) && this.#silent().some((d) => !d.billed)
     return early ? undefined : place
@@ -1690,10 +1726,14 @@ export class Backends {
   }
 
   /** A service without a price or a worker's local runtime is not necessarily running on this computer. */
+  #local(d: DeclaredBackend, c: BackendCatalog | undefined): boolean {
+    return d.machine === undefined && !d.billed && !c?.cloud && !!c?.local
+  }
+
   #performance(d: DeclaredBackend, c: BackendCatalog | undefined): Pick<BackendSummary, 'local' | 'build' | 'history' | 'variants'> {
     if (d.machine !== undefined || d.billed || c?.cloud) return {}
     const variants = d.variants ? { variants: d.variants } : {}
-    if (!c?.local) return variants
+    if (!c || !this.#local(d, c)) return variants
     const active = this.#libraries.get(d.id)?.items.find((i) => i.kind === 'engine' && i.active)
     const build = [d.version, c.engine?.version, active?.id, c.profile].filter(Boolean).join(' · ')
     const history = this.#history?.list(d.id)

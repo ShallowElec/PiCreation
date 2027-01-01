@@ -3,7 +3,7 @@ import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
-import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { DownloadGroup, LibraryEntry } from '@picreation/kernel/shared/models'
 import type { JobCheck, ShownPrice } from '@picreation/kernel/shared/places'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
@@ -93,6 +93,7 @@ function drafting(
     inputs = [],
     moves,
     also,
+    sameSeed,
     create = () => undefined,
     cancel = () => undefined,
     leave = () => undefined,
@@ -102,6 +103,7 @@ function drafting(
     inputs?: act.Draft['inputs']
     moves?: string
     also?: act.ModelPick[]
+    sameSeed?: number
     create?: () => void
     cancel?: () => void
     leave?: () => void
@@ -116,6 +118,7 @@ function drafting(
       inputs,
       ...(also && { also }),
       ...(moves && { moves }),
+      ...(sameSeed !== undefined && { sameSeed }),
     }))
     seen.draft = draft
     seen.change = setDraft
@@ -211,6 +214,15 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.
   await page.click('生成')
   expect(create).toHaveBeenCalledOnce()
   expect(seen.draft?.recipe).toMatchObject(made)
+})
+
+it('a new picture made the same as another takes its seed in one press of its ⚙ menu', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const { page, seen } = drafting(store, { sameSeed: 1942 })
+  await page.click(SETTINGS)
+  await page.click('用原图的种子')
+  expect(seen.draft?.recipe.seed).toBe(1942)
 })
 
 it('a new picture’s input is disconnected from its ⚙ menu', async () => {
@@ -368,7 +380,7 @@ it.each<[string, () => StartAsk, Partial<State>, string]>([
     '下载失败 once the kernel refused it with nothing queued',
     () => ({ call: Promise.reject(new Error('读不到模型网站')) }),
     {},
-    '下载失败',
+    '下载失败读不到模型网站',
   ],
 ])('a new picture waiting on a start says %s', async (_, ask, state, said) => {
   const store = firstRun()
@@ -397,7 +409,7 @@ const noFavourites = () =>
 
 it.each([
   ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
-  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '选择位置'],
+  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '未选运行位置'],
   ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
   noFavourites()
@@ -714,6 +726,7 @@ async function startCard(store: Store, start: Omit<State['awaitingStart'] & obje
   await page.settle()
   const spans = page.tagged('span')
   return {
+    page,
     text: page.text(),
     tones: spans.flatMap((a) => /^ui-dot ui-(\w+)$/.exec(a.class ?? '')?.slice(1) ?? []),
     tips: spans.flatMap((a) => (a.class?.includes('ui-status') && a['data-tip']) || []),
@@ -726,6 +739,53 @@ it('a start whose download was cancelled in 下载 says 已取消 in the neutral
   store.set({ backend: reported(false), downloads: { ...store.state.downloads, downloads: [cancelled] } as State['downloads'] })
   const { text, tones } = await startCard(store, { call: 'taken', plan: 'diffusers/sdxl-turbo' })
   expect({ said: text.includes('已取消'), tones }).toEqual({ said: true, tones: ['neutral'] })
+})
+
+/** `store` with the download of the plan `p/sdxl` as `d` has it. */
+const fetching = (d: Partial<DownloadGroup>) => {
+  const store = firstRun()
+  const group = { id: 'd', name: 'SDXL Turbo', parts: [], bytes: 0, starter: 'p/sdxl', ...d }
+  store.set({ backend: reported(false), components: [], downloads: { ...store.state.downloads, downloads: [group] } as State['downloads'] })
+  return store
+}
+
+it('a start whose download runs says how long it still takes and how fast it comes', async () => {
+  const store = fetching({ state: 'running', bytes: 2 ** 30, size: 4 * 2 ** 30, bytesPerSecond: 8 * 2 ** 20, etaSeconds: 384 })
+  const { text } = await startCard(store, { call: 'taken', plan: 'p/sdxl' })
+  expect(text).toMatch(/25%.*剩余约 6 分 24 秒.*速度8\S* MB\/s/)
+})
+
+it('a start whose download failed says why, and 重试 on its card asks for it again for the same picture', async () => {
+  const startStarter = vi.spyOn(api, 'startStarter').mockReturnValue(new Promise(() => undefined))
+  const store = fetching({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试' })
+  const { page, text } = await startCard(store, { call: 'taken', plan: 'p/sdxl', backend: 'local' })
+  expect(text).toContain('下载失败无法连接下载源：检查网络或代理后重试')
+  await page.click('重试')
+  expect(startStarter).toHaveBeenCalledExactlyOnceWith('p/sdxl')
+  expect(page.text()).toContain('下载中')
+  expect(store.state.awaitingStart).toMatchObject({ call: 'asking', plan: 'p/sdxl', backend: 'local', picture: 'n' })
+})
+
+it('a start that failed has no 重试 once the engine that offered it is gone', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(false), components: [] })
+  const { page, text } = await startCard(store, { call: 'failed', refused: { message: '读不到模型网站' } })
+  expect(text).toContain('下载失败读不到模型网站')
+  expect(page.said()).not.toContain('重试')
+})
+
+it('重试 on the card of a recommended start fetches again what of it is not there', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const info = installed({})
+  const [engine, model] = info.backends[0]!.library!.items
+  model!.state = 'failed'
+  model!.problem = '磁盘空间不足'
+  const store = firstRun()
+  store.set({ backend: info, components: [] })
+  const { page, text } = await startCard(store, { call: 'taken', backend: 'local' })
+  expect(text).toContain('下载失败磁盘空间不足')
+  await page.click('重试')
+  expect({ calls: call.mock.calls, engine: engine!.state }).toEqual({ calls: [['download', ['model'], 'local']], engine: 'installed' })
 })
 
 /** `local` with its recommended engine and model installed and no model it runs, telling what `told` says of why. */

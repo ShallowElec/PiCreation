@@ -539,6 +539,29 @@ button.card2d-tag:hover {
   align-self: stretch;
 }
 
+.draft-start-pace {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-self: stretch;
+  gap: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.draft-start-why {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  text-align: center;
+}
+
+/* A card shown smaller has room for the word alone. */
+.card2d:not([data-tier='full']) :is(.draft-start-pace, .draft-start-why) {
+  display: none;
+}
+
 /* What the run is doing, on the media's top-left corner; it shows at every tier that has text. */
 .card2d-state {
   position: absolute;

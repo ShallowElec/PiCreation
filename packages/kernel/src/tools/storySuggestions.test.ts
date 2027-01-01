@@ -31,6 +31,7 @@ const backends: SessionBackends = {
   unpriced: () => undefined,
   priceable: async () => undefined,
   blocked: () => null,
+  keepPlace: () => undefined,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
@@ -55,9 +56,12 @@ let views: Views
 let registry: ToolRegistry
 let dispatcher: Dispatcher
 
-/** What one model draws, from words alone. */
+/** One model draws from words alone, another from pictures too. */
 const catalog: Offering = {
-  models: [{ id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] }],
+  models: [
+    { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+    { id: 'referring', name: 'Referring', tiers: ['high'], capabilities: ['text-to-image', 'references'] },
+  ],
   capabilities: [],
   loras: [],
   vaes: [],
@@ -65,6 +69,7 @@ const catalog: Offering = {
   schedulers: [],
   controls: [],
 }
+const plain = defaultRecipe({ model: 'plain', tier: 'high', width: 64, height: 64, count: 1 }, catalog)
 const script = 'The lantern is lit.\nA gust puts it out.\nMina listens.'
 const start = script.indexOf('A gust')
 const source = 'A gust puts it out.'
@@ -130,7 +135,13 @@ beforeEach(async () => {
   })
   open({ cuts: {} })
   registry = new ToolRegistry()
-  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => catalog })
+  registerStoryTools(registry, {
+    newId: (() => 'suggestion-1') as never,
+    now: () => 10,
+    views,
+    catalog: () => catalog,
+    newRecipe: () => plain,
+  })
   dispatcher = new Dispatcher({
     missing: async () => null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),
@@ -515,12 +526,30 @@ describe('story MCP tools', () => {
     })
     const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
     expect(JSON.parse(text)).toMatchObject({
-      settings: [{ shotId: 'shot-1', name: 'Lamp', version: 'old', notes: 'Glass', pictures: [lamp.asset] }],
+      settings: [
+        {
+          ...{ shotId: 'shot-1', name: 'Lamp', version: 'old', notes: 'Glass', pictures: [lamp.asset] },
+          // The shot has no card yet, and the model one would start with takes no reference.
+          onNewCard: { model: 'plain', picturesSent: 0, notSent: 'unsupported' },
+        },
+      ],
       references: [],
     })
     expect(text).not.toContain('Unreleased redesign')
     expect(text).not.toContain('Private scene')
     expect(text).not.toContain('onCard')
+  })
+
+  it('tells of a shot with pictures of its own by the model that its card would start with, which takes them', async () => {
+    const [lamp, mood] = [await reference('lamp'), await reference('mood')]
+    const references = [{ asset: lamp.asset, kind: 'image' as const, name: 'Lamp' }]
+    const revision = { id: 'v1', created: 1, notes: '', avoid: '', variant: '', references }
+    save((film) => ({ ...film, entities: [{ id: 'prop', name: 'Lamp', kind: 'prop', current: 'v1', revisions: [revision] }] }))
+    saveFirst({ shots: [{ id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'v1' }] }] })
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, imageIds: [mood.id] }] })
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
+    expect(JSON.parse(text).settings).toMatchObject([{ onNewCard: { model: 'referring', picturesSent: 1 } }])
+    expect(text).not.toContain('notSent')
   })
 
   it.each([
@@ -532,8 +561,7 @@ describe('story MCP tools', () => {
     const revision = { id: 'v1', created: 1, notes: '', avoid: '', variant: '', references }
     save((film) => ({ ...film, entities: [{ id: 'prop', name: 'Lamp', kind: 'prop', current: 'v1', revisions: [revision] }] }))
     saveFirst({ shots: [{ id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'v1' }] }] })
-    const recipe = defaultRecipe({ model: 'plain', tier: 'high', width: 64, height: 64, count: 1 }, catalog)
-    const params = { name: 'Card', shotId: 'shot-1', recipe, results: [], current: 0, size: 256, steps: [], outputs: {}, ...own }
+    const params = { name: 'Card', shotId: 'shot-1', recipe: plain, results: [], current: 0, size: 256, steps: [], outputs: {}, ...own }
     const node = { key: 'card', type: IMAGE, position: { x: 0, y: 0 }, params }
     const pasted = session.execute({ command: 'canvas.paste', args: { nodes: [node], edges: [] } }, undefined)
     if (!pasted.ok) throw new Error(pasted.message)

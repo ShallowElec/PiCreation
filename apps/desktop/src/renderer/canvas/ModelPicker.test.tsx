@@ -86,7 +86,7 @@ it.each([
   [
     'leads to 运行于, when another place runs it',
     'gpu',
-    { label: '选择位置', reason: '该模型需要 8 GB 显存：在「运行于」中换一个', fix: 'choose' },
+    { label: '选择运行位置', reason: '该模型需要 8 GB 显存：在「运行于」中换一个', fix: 'choose' },
   ],
 ])('a model that does not fit where it was chosen to run %s', (_, other, blocked) => {
   const info = offeredBy({})

@@ -55,7 +55,7 @@ import { agreedCost, beyond, NOTHING, together, unpaid, type Estimate, type Step
 interface StepRunsOptions {
   edits: Pick<ProjectEdits, 'bus' | 'accountNeeded' | 'closed' | 'renameModels' | 'renamedSettings' | 'system' | 'onDisk' | 'startedBy'>
   project: Pick<Project, 'putFile' | 'assetPath'>
-  backends: Pick<SessionBackends, 'current' | 'laneOf' | 'named' | 'newRecipe' | 'quoted' | 'shown' | 'steps'>
+  backends: Pick<SessionBackends, 'current' | 'keepPlace' | 'laneOf' | 'named' | 'newRecipe' | 'quoted' | 'shown' | 'steps'>
   costs: Pick<RunCosts, 'paid' | 'charge' | 'ends' | 'weighed' | 'weigh' | 'onOrder'>
   runs: Pick<RunQueue, 'start' | 'has'>
   labelOf(assets: Iterable<string>): Promise<string | undefined>
@@ -410,6 +410,17 @@ export class StepRuns {
     return link?.step.id === id && link.input === input && equal(named(callOf(link.step)), named(call)) ? link : undefined
   }
 
+  /** The models the settings of `step` name, one for each field that takes one; '' where it is left to the app. */
+  #modelsOf({ kind, settings }: Step): string[] {
+    const fields = Object.entries(this.#o.backends.steps.contribution(kind)?.settings ?? {})
+    return fields.flatMap(([key, field]) => (field.type === 'model' ? [String(settings[key] ?? '')] : []))
+  }
+
+  /** Has the models that `steps` name stay where they go as a run of them for `account` is queued (`Backends.keepPlace`). */
+  keepPlaces(steps: Step[], account: string | undefined): void {
+    for (const model of steps.flatMap((step) => this.#modelsOf(step))) if (model) this.#o.backends.keepPlace(model, account)
+  }
+
   /**
    * The lane a run of edit steps `steps` waits in, with `account`'s keys: where the models their settings name run,
    * when each step names its models, or the page that started the run `shown` where it goes, and all of them run in one
@@ -419,9 +430,8 @@ export class StepRuns {
   lane(steps: Step[], account: string | undefined, shown: ShownPlaces = {}): Lane {
     const { backends } = this.#o
     const lanes = steps.map((step) => {
-      const fields = Object.entries(backends.steps.contribution(step.kind)?.settings ?? {})
-      const models = fields.flatMap(([key, field]) => (field.type === 'model' ? [step.settings[key]] : []))
-      const named = models.filter((m): m is string => typeof m === 'string' && m !== '')
+      const models = this.#modelsOf(step)
+      const named = models.filter((m) => m !== '')
       if (models.length && named.length === models.length) return named.map((m) => backends.laneOf(m, account))
       // By the backend named, not its model: that may run elsewhere too, where this step does not go.
       const told = Object.values(shown[step.id]?.places ?? {})
@@ -551,6 +561,7 @@ export class StepRuns {
     const chain = this.chainToRun(node, asked)
     if (typeof chain === 'string') return chain
     this.#toMake.set(node, new Map(chain.steps.map((s) => [s.id, undefined])))
+    this.keepPlaces(chain.steps, origin?.account)
     const quoted = this.namedFor(node, origin, shown)?.quoted
     this.#o.costs.weigh(node, weighed)
     const how = { weighed, ordered, more, ...(asked.free ? { free: true } : {}), ...(collects ? { collects } : {}) }

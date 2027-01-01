@@ -903,17 +903,17 @@
   background: var(--sr-s4);
 }
 
-.board-view-wrap,
-.shot-menu-wrap {
+.board-view-wrap {
   position: relative;
 }
 
-.board-view-wrap > .flyout,
-.shot-menu-wrap > .flyout {
+/* Over the shots after them on the page, whose pictures are positioned too, and over the page's foot. */
+.board-view-wrap > .flyout {
   right: 0;
   left: auto;
   top: calc(100% + 6px);
   bottom: auto;
+  z-index: 3;
 }
 
 .board-view-pop {

@@ -1488,6 +1488,29 @@ describe('Backends', () => {
       expect(await sent).toBe(where)
     })
 
+    it('keeps a model on the one place that could run it, free on this computer, once a run went there', () => {
+      const { backends } = places({ a: [], b: ['m'], bReady: false })
+      const local = { ...catalogOf(['m']), local: true as const }
+      backends.catalog('a', local)
+      const { recipe } = job([], { model: 'm' })
+      const place = () => placeOf(backends.info(OWNER), 'm')
+      expect([backends.blocked(recipe, OWNER), place(), backends.listed({ ...job([]), recipe, account: OWNER })?.on]).toEqual([
+        null,
+        'a',
+        'a',
+      ])
+      backends.keepPlace('m', OWNER)
+      backends.catalog('b', local)
+      expect([backends.blocked(recipe, OWNER), place()]).toEqual([null, 'a'])
+    })
+
+    it('a machine added first leaves a model that several offer unpinned, though only one of them can run it now', async () => {
+      const { backends } = places({ a: ['n'], b: ['m'], bReady: false })
+      backends.catalog('a', { ...catalogOf(['m', 'n']), local: true as const })
+      await backends.pinPlaces()
+      expect(backends.info(OWNER).runsOn).toEqual({ n: 'a' })
+    })
+
     const sha256 = 'ab'.repeat(32)
     it.each<[string, Recipe['refs'], string]>([
       ['by the name its recipe brought along for the file', [{ kind: 'model', name: 'SDXL base', sha256 }], 'SDXL base'],

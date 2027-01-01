@@ -34,6 +34,7 @@ const backends: SessionBackends = {
   unpriced: unused,
   priceable: unused,
   blocked: unused,
+  keepPlace: () => undefined,
   offering: () => NOTHING_OFFERED,
   laneOf: unused,
   platforms: { platformOf: () => null, holds: unused, query: unused },

@@ -88,6 +88,7 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
   /** Presses on what has class `at`, outside all that is open. */
   const pressOn = async (at: string) => {
     await page.settle(() => onWindow.filter((l) => l.type === 'pointerdown').forEach((l) => l.listener({ target: document.body })))
+    await page.tell('pointerdown', { target: document.body })
     await page.fire('click', at)
   }
   /** What is open over or beside the page, by what it is read out as. */
