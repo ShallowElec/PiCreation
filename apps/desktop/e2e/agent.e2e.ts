@@ -8,6 +8,21 @@ const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 const endOf = (window: Page) => window.getByRole('button', { name: /^明细：/ }).last()
 /** What the conversation says of a turn that was stopped or failed, and of no other. */
 const WRONG = '.ask-panel .talk-ended'
+/**
+ * Whether the card `el` is in the window whole, right of the rail and under the header, and clear of the conversation and
+ * the zoom bar. A short conversation ends above the foot of a card that stands beside it.
+ */
+function inSight(el: Element): boolean {
+  const card = el.getBoundingClientRect()
+  const over = [...document.querySelectorAll('.ask-panel, .zoom-cluster')].map((it) => it.getBoundingClientRect())
+  return (
+    card.left >= 56 &&
+    card.top >= 48 &&
+    card.right <= innerWidth &&
+    card.bottom <= innerHeight &&
+    over.every((it) => !it.height || card.right < it.left || card.left > it.right || card.bottom < it.top || card.top > it.bottom)
+  )
+}
 /** Stops the turn in the open conversation, which says so. */
 async function stop(window: Page) {
   await window.locator('.ask-panel').getByRole('button', { name: '停止', exact: true }).click()
@@ -110,12 +125,7 @@ test('the first running picture stays clear of the conversation with 小派, ope
     const first = window.locator('.node', { hasText: '临海 · 1' })
     const clear = async () => {
       await stillCamera(window)
-      return first.locator('.card2d-stack').evaluate((el) => {
-        const card = el.getBoundingClientRect()
-        const line = document.querySelector('.ask-panel')?.getBoundingClientRect()
-        const inside = card.left >= 56 && card.top >= 48 && card.right <= innerWidth && card.bottom <= innerHeight
-        return !!line && inside && (card.top > line.bottom || card.right < line.left)
-      })
+      return first.locator('.card2d-stack').evaluate(inSight)
     }
     const prompt = window.locator('[data-agent-progress="prompt"]')
     await expect(prompt).toContainText('已完成 0/3 · 剩余 3 张')
@@ -174,10 +184,8 @@ for (const pick of [1, 2, 3]) {
         await expect(talk.getByRole('button', { name: `查看「${title}」` })).toBeVisible()
       const besideTalk = async () => {
         await stillCamera(window)
-        const card = await chosen.boundingBox()
-        const pane = await talk.boundingBox()
-        if (!card || !pane) throw new Error('missing recommendation or conversation')
-        return card.x >= 56 && card.y >= 48 && card.x + card.width < pane.x && card.y + card.height < pane.y + pane.height
+        await expect(talk).toBeVisible()
+        return chosen.evaluate(inSight)
       }
       await expect.poll(besideTalk).toBe(true)
       await expect(redundant).toHaveCount(0)

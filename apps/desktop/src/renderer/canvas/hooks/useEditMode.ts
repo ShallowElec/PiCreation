@@ -40,6 +40,7 @@ import { fit, fitInto, sameSight, toScreen, type Camera, type Rect } from '../ca
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
+import { readable } from '../navigation'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { startOn } from '../objectPlace'
@@ -600,18 +601,22 @@ export function useEditMode(m: EditMode) {
     }
     const cam = view.camera
     if (watched && sightAsked === watched) {
-      // Measure after the dock has rendered the new status, including when it wraps in a narrower window.
-      const dock = document.querySelector('.ask-panel')?.getBoundingClientRect()
-      let area = beside
+      const fitted = (area: Rect): Camera => {
+        const framed = fit(box, area, Math.min(24, area.w / 8, area.h / 8), 1.25)
+        return { ...framed, x: framed.x + area.x, y: framed.y + area.y }
+      }
+      let target = fitted(beside)
+      // Measure after the dock has rendered the new status, including when it wraps in a narrower window. A conversation
+      // on its way out covers nothing by the time the camera is there.
+      const closing = document.querySelector('.ask-panel > .agent-line[inert]')
+      const dock = closing ? undefined : document.querySelector('.ask-panel')?.getBoundingClientRect()
       if (dock?.height) {
         const at = root.getBoundingClientRect()
         const g = INSPECTOR_GAP
         const line = { x: dock.left - at.left - g, y: dock.top - at.top - g, w: dock.width + 2 * g, h: dock.height + 2 * g }
         const free = freeOf(beside, [line])
-        if (free.w > 0 && free.h > 0) area = free
+        if (free.w > 0 && free.h > 0) target = readable(fitted(free), target)
       }
-      const framed = fit(box, area, Math.min(24, area.w / 8, area.h / 8), 1.25)
-      const target = { ...framed, x: framed.x + area.x, y: framed.y + area.y }
       let cancelled = false
       const arrive = (landed: boolean) => {
         if (cancelled || store.state.agentEdit !== watched) return

@@ -42,6 +42,8 @@ const PAD = 120
  * screen there, which still draws its title row.
  */
 const READABLE = 0.5
+/** What covers only part of the window is better overlapped, as `under` does, than what is shown shrunk out of reading `beside` it. */
+export const readable = (beside: Camera, under: Camera): Camera => (beside.z >= Math.min(READABLE, under.z / 2) ? beside : under)
 /** No margin of its own beside the inspector: a fit's padding already keeps what it shows off the panel. */
 const FLUSH = { left: 0, top: 0, right: 0, bottom: 0, gap: 0 }
 /**
@@ -201,8 +203,6 @@ export class Navigation {
         b.z > a.z ? b : a,
       )
     }
-    // What covers only part of the window is better overlapped than what is shown shrunk out of reading.
-    const readable = (beside: Camera, under: Camera) => (beside.z >= Math.min(READABLE, under.z / 2) ? beside : under)
     const fitBeside = (area: Rect): Camera => {
       const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - area.x, area.w))
       return readable(fitIn({ ...area, x: area.x + left, w: area.w - left }), fitIn(area))
