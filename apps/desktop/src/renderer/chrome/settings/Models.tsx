@@ -17,7 +17,7 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { BackendInfo, BackendModel, BackendSummary, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendModel, BackendSummary, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { gb } from '@picreation/kernel/shared/gpu'
@@ -33,7 +33,6 @@ import {
 import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   againFrom,
-  LIBRARY_FAMILIES,
   MODEL_FORMATS,
   type Facet,
   type LibraryModel,
@@ -66,7 +65,7 @@ import { incompatible, workOf, type PicturePlan } from '../../canvas/engineTime'
 import { EDITOR_TYPE, MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
-import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
+import { capabilityName, familyNames, OWN_MACHINE, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
 import { useShortWide } from '../../narrow'
 import { CANVAS, jump, placeAt, type Where } from '../../places/places'
@@ -724,13 +723,6 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
 }
 
 type Result = { page: ModelsPage; offset: number } | { error: Worded } | null
-
-/** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
-export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
-  new Map([
-    ...Object.entries(LIBRARY_FAMILIES),
-    ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
-  ])
 
 /**
  * The names of the backends and of the families, the remote machines while they are on, the backends and the envs, and

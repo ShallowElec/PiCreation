@@ -49,7 +49,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { heldBy, OFFERED } from '../chrome/settings/Models'
 import { Again, ChevronDown, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
-import { capabilityTags, FAMILIES, modelTitle, OWN_MACHINE, priceText } from '../labels'
+import { capabilityTags, familyNames, modelTitle, OWN_MACHINE, priceText } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
 import { jump, placeAt, type Where } from '../places/places'
 import { useCheck } from './hooks/useCheck'
@@ -298,9 +298,9 @@ export function taskRows(info: BackendInfo, task: string): Row[] {
  * The group a model is listed under: 视频 for one that makes videos, else its base-model family, else 云端 for a
  * platform's, as a platform names none. What a plugin's own model goes by, as LaMa does, is a name of no family.
  */
-function groupOf(info: BackendInfo, m: BackendModel): string {
+function groupOf(info: BackendInfo, families: ReadonlyMap<string, string>, m: BackendModel): string {
   if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return '视频'
-  const family = FAMILIES[m.family ?? '']
+  const family = families.get(m.family ?? '')
   if (family) return family
   return placeName(info, m.backend).cloud ? '云端' : '其他'
 }
@@ -334,6 +334,7 @@ const RECENT = 4
 function ModelPicker({
   doc,
   info,
+  families,
   envs,
   listed,
   picked,
@@ -344,6 +345,7 @@ function ModelPicker({
 }: {
   doc: ProjectDocument
   info: BackendInfo
+  families: ReadonlyMap<string, string>
   envs: readonly EnvInfo[]
   listed: Row[]
   picked: string
@@ -378,9 +380,9 @@ function ModelPicker({
       : [
           ['最近', recent] as [string, Row[]],
           ['收藏', favoured] as [string, Row[]],
-          ...[...new Set(rest.map((r) => groupOf(info, r.model)))].map((g): [string, Row[]] => [
+          ...[...new Set(rest.map((r) => groupOf(info, families, r.model)))].map((g): [string, Row[]] => [
             g,
-            rest.filter((r) => groupOf(info, r.model) === g),
+            rest.filter((r) => groupOf(info, families, r.model) === g),
           ]),
         ]
   ).filter(([, list]) => list.length > 0)
@@ -933,6 +935,7 @@ export function ModelMenu({
 }) {
   const [asking, setAsking] = useState<string | null>(null)
   const envs = useStore(store, (s) => s.envs)
+  const families = familyNames(useStore(store, (s) => s.contributions).entries)
   if (asking) {
     return (
       <PlaceChooser
@@ -955,6 +958,7 @@ export function ModelMenu({
     <ModelPicker
       doc={doc}
       info={info}
+      families={families}
       envs={envs}
       listed={listed}
       picked={picked}

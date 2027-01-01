@@ -1,4 +1,4 @@
-import { fitChange, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { fitChange, initialSampling, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { useEffect } from 'react'
 import * as act from '../../actions'
@@ -41,7 +41,14 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
       const { backend, doc } = store.state
       if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
         const { model, tier } = act.newRecipe(store)
-        const fitted = fitChange(p.recipe, { model, tier }, backend)
+        const { model: old, steps, cfg } = p.recipe
+        const next = fitChange(p.recipe, { model, tier }, backend)
+        // Steps or CFG other than those it was given are somebody's, held to what the new model takes; the rest are that
+        // model's to give. What an old model that is gone gave cannot be told from what somebody set, so none is kept.
+        const given = initialSampling(p.recipe, backend)
+        const known = old === '' || backend.models.some((m) => m.id === old)
+        const set = { ...(known && steps !== given.steps && { steps: next.steps }), ...(known && cfg !== given.cfg && { cfg: next.cfg }) }
+        const fitted = initialSampling(next, backend, set)
         // As its draft would: its own old length is not that of its shot.
         const { [waiting]: _own, ...nodes } = doc.nodes
         const recipe = act.startedAgain(p.recipe, fitted, (r) => shotRecipe({ ...doc, nodes }, p.shotId, r, backend))

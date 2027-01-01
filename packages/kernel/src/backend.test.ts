@@ -480,6 +480,29 @@ describe('Backends', () => {
       ])
     })
 
+    it('start a file alike on every backend: from its card, else what is said of the model, else its family', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const file = (id: string, own?: ModelChoice['samplingDefaults']): ModelChoice => ({
+        ...{ id, name: id, tiers: [], file: `/m/${id}`, family: 'sdxl' },
+        ...(own && { samplingDefaults: own }),
+      })
+      const models = [file('card', { steps: 9, cfg: 1 }), file('model', { steps: 9 }), file('family'), { ...file('other'), family: 'flux' }]
+      for (const id of ['local', 'cloud']) backends.catalog(id, { ...offering('m'), samplers: ['euler'], models })
+      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: { steps: 40, cfg: 5 } }, { id: 'flux' }])
+      backends.libraryModels([
+        {
+          ...{ id: 'path:/m/card', path: '/m/card', copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0 },
+          ...{ downloaded: false, source: {}, card: { name: 'card', settings: { steps: 4, cfg: 'low' } } },
+        },
+      ])
+      const start = { 'path:/m/card': { steps: 4, cfg: 1 }, model: { steps: 9, cfg: 5 }, family: { steps: 40, cfg: 5 }, other: undefined }
+      for (const backend of ['local', 'cloud'])
+        expect(
+          Object.fromEntries(backends.info(OWNER).models.flatMap((m) => (m.backend === backend ? [[m.id, m.samplingDefaults]] : []))),
+        ).toEqual(start)
+    })
+
     it('are listed as each backend reports, none waiting for another, and leave with a backend that drops out', () => {
       const backends = make()
       backends.attach(declared, {} as BackendCalls)

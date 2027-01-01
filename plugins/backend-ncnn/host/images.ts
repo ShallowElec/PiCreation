@@ -29,14 +29,28 @@ const qwen = {
   creative: { transparent: true as const },
 }
 const pictures: (ModelChoice & { id: Pack })[] = [
-  { ...z, id: 'z-image-turbo', name: 'Z-Image Turbo', takes: [...basic, 'steps'], note: '建议 9 步，局部重绘幅度固定为 100%' },
-  { ...z, id: 'z-image', name: 'Z-Image', takes: [...basic, 'steps', 'negative'], note: '建议 50 步，局部重绘幅度固定为 100%' },
+  {
+    ...z,
+    id: 'z-image-turbo',
+    name: 'Z-Image Turbo',
+    takes: [...basic, 'steps'],
+    samplingDefaults: { steps: 9 },
+    note: '建议 9 步，局部重绘幅度固定为 100%',
+  },
+  {
+    ...z,
+    id: 'z-image',
+    name: 'Z-Image',
+    takes: [...basic, 'steps', 'negative'],
+    note: '建议 28–50 步，局部重绘幅度固定为 100%',
+  },
   {
     ...qwen,
     id: 'qwenimage21',
     name: 'Qwen-Image 2.1',
     takes: [...basic, 'steps', 'negative', 'cfg'],
     limits: { ...qwen.limits, steps: { min: 1, max: 200 } },
+    samplingDefaults: { steps: 40 },
     note: '可生成透明背景，反向提示词需配合大于 1 的 CFG',
   },
   { ...qwen, id: 'qwenimage21-turbo', name: 'Qwen-Image 2.1 Turbo', takes: [...basic], note: '固定 8 步，可生成透明背景' },

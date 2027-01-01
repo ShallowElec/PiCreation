@@ -1,7 +1,7 @@
 /** How the backend's words are shown. */
 import type { NodeRecord } from '@picreation/core'
 import type { Capability, Choice, CreativeTools, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
-import type { BackendInfo, Offers } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, Offers } from '@picreation/kernel/shared/api'
 import {
   isVideo,
   levelOf,
@@ -16,7 +16,15 @@ import {
 } from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import { studioTitle } from '@picreation/kernel/shared/studio'
-import { autoV2, creativeTags, modelTitle as titleOf, refHash, type CreativeTag, type LibraryEntry } from '@picreation/kernel/shared/models'
+import {
+  autoV2,
+  creativeTags,
+  LIBRARY_FAMILIES,
+  modelTitle as titleOf,
+  refHash,
+  type CreativeTag,
+  type LibraryEntry,
+} from '@picreation/kernel/shared/models'
 import type { Names } from '@picreation/kernel/shared/sweep'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
@@ -197,24 +205,12 @@ export function capabilityTags(capabilities: readonly Capability[], creative?: C
   return tags
 }
 
-/** Model families by the library's names for them. */
-export const FAMILIES: Readonly<Record<string, string>> = {
-  sd1: 'SD 1.5',
-  sd2: 'SD 2',
-  sdxl: 'SDXL',
-  sd3: 'SD 3',
-  flux: 'Flux',
-  flux2: 'Flux.2',
-  'qwen-image': 'Qwen-Image',
-  'qwen-image-edit': 'Qwen-Image-Edit',
-  'moss-image': 'MOSS-Image',
-  wan: 'Wan',
-  'hunyuan-video': 'HunyuanVideo',
-  ltx: 'LTX-Video',
-  clip: 'CLIP',
-  t5: 'T5',
-}
-export const familyName = (family: string): string => FAMILIES[family] ?? family
+/** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
+export const familyNames = (entries: readonly Contribution[]): ReadonlyMap<string, string> =>
+  new Map([
+    ...Object.entries(LIBRARY_FAMILIES),
+    ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
+  ])
 
 /**
  * The choices a picker lists for a model of base-model `family`: those that go with it first, then, with `all`, those

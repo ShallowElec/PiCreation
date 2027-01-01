@@ -128,6 +128,8 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
   const contributions = new Contributions(APP_MANIFEST, (state) => {
     emit('contributions', state)
     library.declarationsChanged()
+    const families = contributions.list('modelFamilies', { enabled: true })
+    backends.modelFamilies(families.map(({ id, data }) => ({ id, ...data })))
     mirrorRules.read(contributions)
     network.rulesChanged()
     sites.read(contributions)

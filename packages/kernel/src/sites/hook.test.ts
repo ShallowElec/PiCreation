@@ -66,7 +66,7 @@ async function hosted(source: string): Promise<{ host: PluginHost; said: string[
     status: () => {},
     log: (from, _, line) => from === 'test.hub' && said.push(line),
     ownFolders: () => [],
-    shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
+    shared: () => ({ models: { dir, models: [] }, families: {}, downloads: [], proxy: '' }),
     api: async () => undefined,
     emit: () => {},
     exited: () => {},

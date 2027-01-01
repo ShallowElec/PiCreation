@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-diffusers",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "license": "Apache-2.0",
   "name": "Diffusers 本地引擎",
   "description": "在本机的 NVIDIA 显卡上运行 SD、SDXL、FLUX 等模型，也可用 Qwen-Image-Layered 拆层、IC-Light 重新打光。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusers",
   "engines": {
-    "@picreation/plugin-api": "^0.7.8"
+    "@picreation/plugin-api": "^0.7.15"
   },
   "host": "host/index.ts",
   "contributes": {
@@ -43,6 +43,7 @@
         "id": "qwen-image-edit",
         "name": "Qwen-Image-Edit",
         "kind": "image",
+        "samplingDefaults": { "cfg": 4 },
         "diffusersClass": "QwenImageEdit",
         "before": "qwen-image"
       },

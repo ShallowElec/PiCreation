@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { Limits } from '@picreation/plugin-api'
 import type { NodeRecord } from '@picreation/core'
 import { filmId, readFilm } from './film'
-import { defaultRecipe, IMAGE, type Offering, type Recipe } from './image'
+import { defaultRecipe, IMAGE, initialSampling, type Offering, type Recipe } from './image'
 import { boardRecipe, otherShape, pickedRecipe, shapedRecipe, shotRecipe, type BoardPicks } from './shotRecipe'
 
 const nothing = { capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] }
@@ -115,4 +115,25 @@ it.each<[string, BoardPicks[string] | undefined, Partial<Recipe>]>([
   const episode = readFilm(doc.nodes).film.episodes[0]!
   const given = { usual: recipe, picks: picks ? { [episode.id]: picks } : {}, offering: offering() }
   expect(pickedRecipe(doc, episode, 's1', given)).toMatchObject(expected)
+})
+
+it.each<[string, string, string, { steps: number; cfg: number }]>([
+  ['Turbo picked where SDXL is the usual', 'sdxl', 'turbo', { steps: 4, cfg: 1 }],
+  ['SDXL picked where Turbo is the usual', 'turbo', 'sdxl', { steps: 30, cfg: 5 }],
+  ['a model that states nothing picked where Turbo is the usual', 'turbo', 'plain', { steps: 30, cfg: 3 }],
+])('starts a shot with the steps and CFG of the model it is made with: %s', (_, usual, model, sampling) => {
+  const models = [
+    { id: 'sdxl', name: 'SDXL', tiers: ['high'], samplingDefaults: { cfg: 5 } },
+    { id: 'turbo', name: 'Turbo', tiers: ['high'], samplingDefaults: { steps: 4, cfg: 1 } },
+    { id: 'plain', name: 'Plain', tiers: ['high'] },
+  ]
+  const info = { ...nothing, models }
+  const own = initialSampling({ ...recipe, model: usual }, info)
+  const params = { name: 'a', shotId: 's1', recipe: { ...own, model, steps: 12, cfg: 9 }, results: [], current: 0, size: 320 }
+  const doc = filmOf()
+  const episode = readFilm(doc.nodes).film.episodes[0]!
+  const picks = { [episode.id]: { all: { model, tier: 'high' }, shots: {} } }
+  expect(pickedRecipe(doc, episode, 's1', { usual: own, picks, offering: info })).toMatchObject({ model, ...sampling })
+  const last = filmOf('', [{ id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }])
+  expect(boardRecipe(last, episode, own, info)).toMatchObject({ model, ...sampling })
 })

@@ -49,7 +49,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     status: () => {},
     log: () => {},
     ownFolders: () => [dir],
-    shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
+    shared: () => ({ models: { dir, models: [] }, families: {}, downloads: [], proxy: '' }),
     api: async () => undefined,
     emit: () => {},
     exited: () => {},
@@ -302,6 +302,19 @@ export async function deactivate() { await writeFile(${JSON.stringify(said)}, 'b
     await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
     await host.stop()
     expect(await readFile(said, 'utf8')).toBe('bye')
+  })
+
+  it('tells a plugin what the families are called, and again when that changes', async () => {
+    const said: string[] = []
+    const source = `export function activate({ models, log }) {
+  const tell = () => log('named ' + models.familyName('mochi'))
+  models.onChange(tell)
+  tell()
+}`
+    const host = await start(source, events({ log: (_, __, line) => void (line.startsWith('named') && said.push(line)) }))
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    host.event('families', { mochi: 'Mochi 1' })
+    await expect.poll(() => said, { timeout: 10_000 }).toEqual(['named undefined', 'named Mochi 1'])
   })
 
   it('sends no event to a process it asked to exit', { timeout: 20_000 }, async () => {

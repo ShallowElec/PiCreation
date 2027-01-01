@@ -35,6 +35,8 @@ export interface VideoRow {
    * recipe's wins.
    */
   shift: 'none' | 'own' | { sd: number; hd: number }
+  /** What this very folder starts from, as its configs tell it apart from the others of its family. */
+  samplingDefaults?: { steps?: number; cfg?: number }
   /** What its note says of video memory, when loading in groups of layers does not make it fit a small card. */
   needs?: string
 }
@@ -120,12 +122,15 @@ const HUNYUAN: Omit<VideoRow, 'cls' | 'capabilities'> = {
  * hunyuan_video15: HunyuanVideo-1.5 draws up to 121 frames, 4k+1, at 24 fps, on a grid of 16 (16x VAE, patch 1);
  * text-to-video and image-to-video are separate folders. Each checkpoint was trained at one resolution, which only its
  * transformer's `target_size` tells: 640 in the 480p folders (hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v),
- * 960 in the 720p ones. A folder without it is offered both. Its transformer attends with a mask over all its tokens,
- * whose memory grows with the square of size × length and stays on the GPU however the weights are placed: 848×480 at
- * 121 frames needs about 23 GB in groups of layers (python/placement.py).
+ * 960 in the 720p ones. Its guider states its guidance, 1 in a distilled folder; one distilled for few steps
+ * (`use_meanflow`) is made for 12, which no config states. A folder without `target_size` is offered both.
+ * Its transformer attends with a mask over all its tokens, whose memory grows with the square of size × length and stays
+ * on the GPU however the weights are placed: 848×480 at 121 frames needs about 23 GB in groups of layers
+ * (python/placement.py).
  */
 function hunyuan15(cls: string, c: FolderConfig): VideoRow {
   const target = c.transformer?.['target_size']
+  const cfg = c.guider?.['guidance_scale']
   return {
     name: 'HunyuanVideo 1.5',
     cls,
@@ -138,6 +143,7 @@ function hunyuan15(cls: string, c: FolderConfig): VideoRow {
     frames: { mult: 4, plus: 1, min: 5, max: 121 },
     grid: 16,
     shift: 'own',
+    samplingDefaults: { ...(c.transformer?.['use_meanflow'] === true ? { steps: 12 } : {}), ...(typeof cfg === 'number' ? { cfg } : {}) },
     needs: '所需显存随尺寸和时长迅速增加，分批加载也无法让小显存显卡运行',
   }
 }
@@ -195,6 +201,7 @@ export interface FolderConfig {
   index: Config
   vae?: Config
   transformer?: Config
+  guider?: Config
 }
 
 /** The row of a folder, or null when its pipeline is not a video one the server runs. */
@@ -218,11 +225,13 @@ async function json(file: string): Promise<Config | undefined> {
 
 /** The configs of the diffusers folder at `dir`, or null when it has no model_index.json. */
 export async function readFolder(dir: string): Promise<FolderConfig | null> {
-  const [index, vae, transformer] = await Promise.all(
-    ['model_index.json', join('vae', 'config.json'), join('transformer', 'config.json')].map((f) => json(join(dir, f))),
+  const [index, vae, transformer, guider] = await Promise.all(
+    ['model_index.json', join('vae', 'config.json'), join('transformer', 'config.json'), join('guider', 'guider_config.json')].map((f) =>
+      json(join(dir, f)),
+    ),
   )
   if (!index) return null
-  return { index, ...(vae ? { vae } : {}), ...(transformer ? { transformer } : {}) }
+  return { index, ...(vae ? { vae } : {}), ...(transformer ? { transformer } : {}), ...(guider ? { guider } : {}) }
 }
 
 /** What the server is asked to make of a video request on a row's model. */

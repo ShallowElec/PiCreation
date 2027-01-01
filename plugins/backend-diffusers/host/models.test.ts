@@ -101,13 +101,13 @@ describe('the models the server can load', () => {
   })
 
   it('names a model by its card and says its family and size', () => {
-    const [model] = choicesFrom([entry({ architecture: 'sdxl', card: { name: 'SDXL Turbo' } })]).models
+    const [model] = choicesFrom([entry({ architecture: 'sdxl', card: { name: 'SDXL Turbo' } })], undefined, () => 'SDXL').models
     expect(model).toMatchObject({ id: '/m', name: 'SDXL Turbo', note: 'SDXL · 2.0 GB' })
   })
 
   it('says what memory Qwen-Image-Edit needs, which is more than a graphics card holds', () => {
     const [model] = choicesFrom([entry({ architecture: 'qwen-image-edit', format: 'folder', size: 54 * 2 ** 30 })]).models
-    expect(model!.note).toBe('Qwen-Image-Edit · 54.0 GB · 需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢')
+    expect(model!.note).toBe('qwen-image-edit · 54.0 GB · 需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢')
   })
 
   describe('video folders', () => {
@@ -139,6 +139,20 @@ describe('the models the server can load', () => {
       const hunyuan = videoRow({ index: { _class_name: 'HunyuanVideo15Pipeline' }, transformer: { target_size: 640 } })
       const [model] = choicesFrom([folder({ architecture: 'hunyuan_video15' })], new Map([['/m', hunyuan]])).models
       expect(model!.note).toBe('HunyuanVideo 1.5 · 2.0 GB · 所需显存随尺寸和时长迅速增加，分批加载也无法让小显存显卡运行')
+    })
+
+    it.each([
+      ['starts a HunyuanVideo 1.5 folder at the guidance its guider states', { guider: { guidance_scale: 1 } }, { cfg: 1 }],
+      [
+        'starts one distilled for few steps at the 12 it is made for',
+        { transformer: { use_meanflow: true }, guider: { guidance_scale: 1 } },
+        { steps: 12, cfg: 1 },
+      ],
+      ['leaves one that states nothing to its family', { transformer: { use_meanflow: false } }, {}],
+    ])('%s', (_, config, samplingDefaults) => {
+      const row = videoRow({ index: { _class_name: 'HunyuanVideo15Pipeline' }, ...config })
+      const [model] = choicesFrom([folder({ architecture: 'hunyuan_video15' })], new Map([['/m', row]])).models
+      expect(model!.samplingDefaults).toEqual(samplingDefaults)
     })
 
     it.each<[string, ModelEntry, ReturnType<typeof videoRow> | undefined]>([

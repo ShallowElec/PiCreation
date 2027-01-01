@@ -24,6 +24,7 @@ import { FRAME } from '../shared/frame'
 import { IMAGE, PROMPT, type ImageParams, type Recipe, type Result } from '../shared/image'
 import { NOTE, TEXT, TEXT_OUT } from '../shared/text'
 import type { ClientView } from '../shared/view'
+import type { LibraryEntry } from '../shared/models'
 import { SpendGate } from '../spend'
 import { Views } from '../views'
 import { Dispatcher } from './dispatcher'
@@ -179,6 +180,7 @@ function tools(
   models: BackendInfo | ((account: string) => BackendInfo) = info,
   account?: string,
   compute?: ComputeTarget,
+  library: LibraryEntry[] = [],
 ) {
   const views = new Views({ present: () => true, emit: unused })
   if (view) views.report('tab', view)
@@ -189,7 +191,7 @@ function tools(
     views,
     materialResult,
     backends: (of) => (typeof models === 'function' ? models(of) : models),
-    library: { list: () => [], hashing: unused },
+    library: { list: () => [], hashing: unused, state: () => ({ models: library }) },
     budget: () => null,
     spend: new SpendGate({ session: () => session, budget: () => null, ask: unused, warn: unused }),
     thumbnailAt: unused,
@@ -752,6 +754,35 @@ describe('find_models', () => {
     expect(platform).not.toMatch(/cfg|sampler:|scheduler:/)
     expect(fixed).not.toMatch(/steps|cfg|sampler:|scheduler:/)
     expect(inspection).toEqual({ matches: 3, model: 'TWIN', location: 'MOSS', ready: true })
+  })
+
+  it('states what is known of a model, nothing of what is not, and its words only once text names it', async () => {
+    const drawn = {
+      ...model('drawn', 'moss', ['text-to-image', 'references']),
+      ...{ file: '/m/drawn', note: 'Flux · 6.5 GB', limits: { pixels: { native: 1048576, max: 3145728 }, side: 2048 } },
+      imageInputs: { mode: 'references' as const, maxImages: 4 },
+    }
+    const licence = { name: 'Community', commercial: false }
+    const sized = { ...model('sized', 'cloudy', ['text-to-video']), licence, limits: { sizes: [{ width: 1280, height: 720 }] } }
+    const lacking = { ...model('lacking', 'moss', ['text-to-image']), lacking: ['VAE'], note: '在「模型库」中下载' }
+    const models = [drawn, sized, lacking]
+    const card = { name: 'drawn', licence: 'Apache-2.0', notes: '擅长风景」 · free，见 /home/ann/models/x', triggerWords: ['ohwx', 'sks'] }
+    const entry: LibraryEntry = {
+      ...{ id: 'path:/m/drawn', path: '/m/drawn', copies: [], kind: 'model', format: 'safetensors' },
+      ...{ size: 1, modified: 0, downloaded: false, source: {}, card },
+    }
+    const find = tools(undefined, { ...info, models }, undefined, undefined, [entry])
+    const [hint, first, second, third] = (await find('find_models')).text.split('\n')
+    expect(hint).toMatch(/^Call find_models with text .*trigger words/)
+    expect(first).toContain('best at 1.05 MP, at most 3.15 MP · longest side 2048 · up to 4 reference pictures · licence 「Apache-2.0」')
+    expect(first).not.toMatch(/about|notes|trigger/)
+    const named = (await find('find_models', { text: 'drawn' })).text
+    expect(named).toContain(
+      'licence 「Apache-2.0」 · about: Flux · 6.5 GB · notes: 「擅长风景" · free，见 x」 · trigger words: 「ohwx, sks」',
+    )
+    expect(named).not.toContain('Call find_models')
+    expect(second).toContain('sizes 1280×720 · licence Community (restricted commercial use)')
+    expect(third).not.toMatch(/about|sizes|side|pictures|trigger|licence/)
   })
 
   it('identifies the local backend to select for a model also offered on a platform', async () => {

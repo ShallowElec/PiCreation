@@ -407,7 +407,10 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
   ])('of ControlNet models %s', async (_, model, held, base) => {
     const { url } = await webui({ ...LISTS, 'GET /controlnet/control_types': () => controlTypes('none') })
     const library = held.map((m, i) => ({ kind: 'model', path: `/models/${i}/${model}.safetensors`, copies: [], ...m }) as ModelEntry)
-    const backend = new WebUiBackend(credentials({ url }), { library: () => library })
+    const backend = new WebUiBackend(credentials({ url }), {
+      library: () => library,
+      familyName: (id) => ({ sd1: 'SD 1.5', sdxl: 'SDXL' })[id],
+    })
     await backend.refresh()
     const request = await requestFor({
       model,

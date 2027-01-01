@@ -247,7 +247,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
   registerReadTools(registry, {
     views,
     backends: () => info,
-    library: { list: unused, hashing: unused },
+    library: { list: unused, hashing: unused, state: () => ({ models: [] }) },
     budget: () => null,
     spend: { spent: () => [] },
     thumbnailAt: unused,

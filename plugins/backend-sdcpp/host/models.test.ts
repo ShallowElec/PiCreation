@@ -233,9 +233,9 @@ describe('the models sd-server runs', () => {
   })
 
   it.each<[string, Partial<ModelEntry>, Record<string, string>, string]>([
-    ['nothing says which klein it is', {}, {}, 'Flux.2 · 1.0 GB · 按 klein 4B 运行 · '],
-    ['its header says so', {}, { 'general.name': 'FLUX.2 klein 4B' }, 'Flux.2 · 1.0 GB · '],
-    ['it came from its page', { source: { page: 'https://huggingface.co/x/FLUX.2-klein-4B-GGUF' } }, {}, 'Flux.2 · 1.0 GB · '],
+    ['nothing says which klein it is', {}, {}, 'flux2 · 1.0 GB · 按 klein 4B 运行 · '],
+    ['its header says so', {}, { 'general.name': 'FLUX.2 klein 4B' }, 'flux2 · 1.0 GB · '],
+    ['it came from its page', { source: { page: 'https://huggingface.co/x/FLUX.2-klein-4B-GGUF' } }, {}, 'flux2 · 1.0 GB · '],
   ])('notes on a model of the shapes klein 4B and Base share what it is run as, where %s', (_, rest, metadata, note) => {
     const headers = new Map(ALL).set(KLEIN.path, flux2(7680, undefined, metadata))
     const library = [{ ...KLEIN, ...rest }, ...LIBRARY.slice(1).map(([m]) => m)]
@@ -347,13 +347,13 @@ describe('the models sd-server runs', () => {
       'SD 3.5 without its text encoders',
       entry('/m/x.safetensors', { architecture: 'sd3' }),
       tensors({ 'joint_blocks.0.x': [1] }),
-      'SD 3 的单独扩散模型',
+      'sd3 的单独扩散模型',
     ],
     [
       "ComfyUI-GGUF's SDXL, the diffusion model alone",
       entry('/m/x.gguf', { format: 'gguf' }),
       tensors({ 'input_blocks.0.0.weight': [320] }, 'sdxl'),
-      'SDXL 的单独扩散模型',
+      'sdxl 的单独扩散模型',
     ],
     ['Flux Kontext, by its name', entry('/m/flux1-kontext-dev.safetensors', ofFlux), undefined, 'Flux Kontext'],
     ['Chroma, by its guidance layer', flux, tensors({ 'distilled_guidance_layer.in_proj.weight': [1] }), 'Chroma'],

@@ -85,7 +85,7 @@ async function setup(
   registerReadTools(registry, {
     views: { of: unused, active: unused },
     backends: parts.backends.info,
-    library: parts.library,
+    library: { ...parts.library, state: () => ({ models: options.entries ?? [] }) },
     budget: unused,
     spend: { spent: unused },
     thumbnailAt: unused,

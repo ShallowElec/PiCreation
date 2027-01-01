@@ -1208,16 +1208,22 @@ export function connectBlocker(
 
 const BASE_SAMPLING = { steps: 30, cfg: 3 }
 
-/** Use the final offer, not the model that supplied the starting recipe. Imports and variants keep their own values. */
-export function initialSampling(recipe: Recipe, info: Offering, patch?: Partial<Recipe>): Recipe {
-  if (recipe.output !== 'image') return recipe
-  const defaults = info.models.find((m) => m.id === recipe.model)?.samplingDefaults
-  if (!defaults) return recipe
-  return { ...recipe, steps: patch?.steps ?? defaults.steps ?? recipe.steps, cfg: patch?.cfg ?? defaults.cfg ?? recipe.cfg }
-}
-
 const fittedSteps = (steps: number, range?: { min: number; max: number }) =>
   range ? Math.min(range.max, Math.max(range.min, steps)) : steps
+
+/**
+ * A new recipe with the steps and CFG its model starts from: every new recipe takes them here, once its model is final, so
+ * that none keeps those of a model it was first drafted with. `set` holds what somebody asked for, which stays. Imports,
+ * variants and pictures that are there keep their own values.
+ */
+export function initialSampling(recipe: Recipe, info: Offering, set?: Partial<Pick<Recipe, 'steps' | 'cfg'>>): Recipe {
+  const { samplingDefaults, limits } = info.models.find((m) => m.id === recipe.model) ?? {}
+  return {
+    ...recipe,
+    steps: set?.steps ?? samplingDefaults?.steps ?? fittedSteps(BASE_SAMPLING.steps, limits?.steps),
+    cfg: set?.cfg ?? samplingDefaults?.cfg ?? BASE_SAMPLING.cfg,
+  }
+}
 
 /** A draft that changes model keeps hand-set values. Never reapply defaults on an existing card or an imported recipe. */
 export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept?: { steps?: boolean; cfg?: boolean }): Recipe {
@@ -1225,8 +1231,8 @@ export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept
     return next
   const old = info.models.find((m) => m.id === before.model)
   const model = info.models.find((m) => m.id === next.model)
-  const was = before.output === 'image' ? old?.samplingDefaults : undefined
-  const now = next.output === 'image' ? model?.samplingDefaults : undefined
+  const was = old?.samplingDefaults
+  const now = model?.samplingDefaults
   if (!was && !now) return next
   const range = model?.limits?.steps
   const steps = !kept?.steps && (was?.steps !== undefined || now?.steps !== undefined)
@@ -1294,7 +1300,7 @@ export function studioRecipe(base: Recipe, model: string, draft: Studio, prompt:
   const size = studioSize(studio)
   const same = base.creation?.studio?.spec.kind === spec.kind && base.model === model
   const tier = selected.tiers.includes(base.tier) ? base.tier : (selected.tiers[0] ?? '')
-  const fresh = same ? base : defaultRecipe({ model, tier, ...size, count: 1 }, info)
+  const fresh = same ? base : initialSampling({ ...defaultRecipe({ model, tier, ...size, count: 1 }, info), model }, info)
   const steps = 'steps' in spec ? spec.steps : same ? base.steps : spec.kind === 'layered' ? 50 : spec.kind === 'relight' ? 25 : fresh.steps
   const recipe = { ...fresh, ...size, output, model, tier, prompt, steps, creation: { ...fresh.creation, studio } }
   const plan = creativePlan(info, recipe, [], selected.backend)

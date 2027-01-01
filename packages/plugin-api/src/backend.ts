@@ -210,7 +210,11 @@ export interface ModelChoice extends Choice {
    * VAE or LoRA. Left out, it takes all its backend offers.
    */
   takes?: ModelSetting[]
-  /** Initial sampling values for a new picture, from this engine or workflow. Never overrides an explicit or saved value. */
+  /**
+   * What a new picture or video starts from with this very model or workflow, never an engine's general defaults, except
+   * for a file whose family is not known: a model file must start alike on every engine. The card in the model library comes before these, the model's family
+   * (`modelFamilies`) after. Never overrides an explicit or saved value.
+   */
   samplingDefaults?: { steps?: number; cfg?: number }
   /** What such a model runs with that no setting changes, by the names its files and options have: shown, not set. */
   fixed?: { model?: string; sampler?: string; scheduler?: string }

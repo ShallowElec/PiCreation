@@ -50,7 +50,7 @@ const storeOf = (backend: BackendInfo, nodes: object = {}, envs: EnvInfo[] = [])
       backend,
       settings: { model: '', tier: '', width: 512, height: 512, count: 1 },
       principal: { scopes: ['view', 'edit', 'run'] },
-      contributions: { entries: [] },
+      contributions: { entries: [{ kind: 'modelFamilies', id: 'sdxl', enabled: true, data: { name: 'SDXL' } }] },
       models: { models: [] },
       plugins: { plugins: [], problems: [] },
       preferences: {},

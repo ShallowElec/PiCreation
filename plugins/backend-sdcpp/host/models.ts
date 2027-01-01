@@ -276,7 +276,6 @@ const qwenEditVariant = (_: ModelEntry, header: ModelHeader | undefined) =>
   has(header?.tensors, '__index_timestep_zero__') ? undefined : 'Qwen-Image-Edit 2511 以外的版本'
 
 interface Family {
-  name: string
   kind: 'image' | 'video'
   /** How its own file loads: as a whole checkpoint, or as the diffusion model beside its parts. */
   option: '--model' | '--diffusion-model'
@@ -327,11 +326,10 @@ const MEGAPIXEL = 1024 * 1024
 
 /** The library's families of the models this backend runs, by the ids ComfyUI-GGUF's headers use too. */
 const FAMILIES: Record<string, Family> = {
-  sd1: { name: 'SD 1.5', kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'cond_stage_model.' },
-  sdxl: { name: 'SDXL', kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'conditioner.' },
-  sd3: { name: 'SD 3', kind: 'image', option: '--model', parts: [], grid: 16, encoder: 'text_encoders.' },
+  sd1: { kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'cond_stage_model.' },
+  sdxl: { kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'conditioner.' },
+  sd3: { kind: 'image', option: '--model', parts: [], grid: 16, encoder: 'text_encoders.' },
   flux: {
-    name: 'Flux',
     kind: 'image',
     option: '--diffusion-model',
     parts: [CLIP_L, T5XXL, FLUX_VAE],
@@ -340,7 +338,6 @@ const FAMILIES: Record<string, Family> = {
     variant: fluxVariant,
   },
   flux2: {
-    name: 'Flux.2',
     kind: 'image',
     option: '--diffusion-model',
     parts: [QWEN3_4B, FLUX2_VAE],
@@ -378,7 +375,6 @@ const FAMILIES: Record<string, Family> = {
     taken: asKlein4B,
   },
   'qwen-image-edit': {
-    name: 'Qwen-Image-Edit',
     kind: 'image',
     option: '--diffusion-model',
     parts: [QWEN25_VL, QWEN25_VL_VISION, QWEN_IMAGE_VAE, LIGHTNING, ANGLES],
@@ -397,7 +393,6 @@ const FAMILIES: Record<string, Family> = {
     variant: qwenEditVariant,
   },
   wan: {
-    name: 'Wan',
     kind: 'video',
     option: '--diffusion-model',
     parts: [UMT5, WAN_VAE],
@@ -408,7 +403,7 @@ const FAMILIES: Record<string, Family> = {
   },
 }
 
-const UNKNOWN_GGUF: Family = { name: 'GGUF', kind: 'image', option: '--model', parts: [], grid: 8 }
+const UNKNOWN_GGUF: Family = { kind: 'image', option: '--model', parts: [], grid: 8 }
 
 /** The families a tensor of a GGUF file's gives away. */
 const TENSORS: [string, string][] = [
@@ -525,6 +520,7 @@ export function choicesFrom(
   headers: ReadonlyMap<string, ModelHeader> = new Map(),
   devices?: GpuDevice[],
   all = devices,
+  nameOf: (family: string) => string = (id) => id,
 ): Found {
   const parts = new Map(Object.values(FAMILIES).flatMap((f) => f.parts.map((p) => [p, partOf(p, entries, headers)])))
   const found: Found = { models: [], runs: new Map(), has: new Set([...parts].flatMap(([p, file]) => (file ? [p.name] : []))) }
@@ -533,9 +529,9 @@ export function choicesFrom(
     const of = familyOf(m, header)
     if (!of) continue
     const { id, family } = of
+    const name = id ? nameOf(id) : 'GGUF'
     const tensors = header?.tensors
-    const unsupported =
-      family.encoder && tensors && !has(tensors, family.encoder) ? `${family.name} 的单独扩散模型` : family.variant?.(m, header)
+    const unsupported = family.encoder && tensors && !has(tensors, family.encoder) ? `${name} 的单独扩散模型` : family.variant?.(m, header)
     const args = [family.option, m.path, ...(unsupported ? [] : (family.options ?? []))]
     const loras: Lora[] = []
     const missing: string[] = []
@@ -564,7 +560,7 @@ export function choicesFrom(
       id: m.path,
       name: m.card.name,
       tiers: ['standard'],
-      note: lacking ? lacks(missing) : [family.name, gib(m.size), ...(taken ? [taken] : []), ...reads].join(' · '),
+      note: lacking ? lacks(missing) : [name, gib(m.size), ...(taken ? [taken] : []), ...reads].join(' · '),
       ...(lacking ? { lacking: missing } : {}),
       file: m.path,
       ...(id ? { family: id } : {}),

@@ -1,7 +1,7 @@
 import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
-  draftSampling,
+  initialSampling,
   fitChange,
   inputEdges,
   isSettingNode,
@@ -365,7 +365,7 @@ export function useEditMode(m: EditMode) {
       )?.id
       if (!model) return false
       const base = act.newRecipe(store)
-      const fitted = draftSampling(base, fitChange(base, { model, output }, backend), backend)
+      const fitted = initialSampling(fitChange(base, { model, output }, backend), backend)
       const recipe = output === 'video' ? shotRecipe(doc, item.p.shotId, fitted, backend) : fitted
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
