@@ -36,6 +36,20 @@ const definition = {
       price: [{ amount: 0.2, when: { sizes: ['2048x2048'] } }, { amount: 0.1 }],
       uses: { 'text-to-image': { operation: 'image' } },
     },
+    {
+      id: 'charged',
+      name: 'Charged',
+      price: [{ amount: 0.1, when: { maxPixels: 1024 * 1024 } }, { amount: 0.3 }],
+      inputPrice: 0.02,
+      uses: {
+        'text-to-image': { operation: 'image' },
+        'image-to-image': { operation: 'image' },
+        inpaint: { operation: 'image' },
+        references: { operation: 'image' },
+        'remove-background': { operation: 'image' },
+        erase: { operation: 'image' },
+      },
+    },
   ],
   operations: {
     image: {
@@ -107,6 +121,29 @@ describe('a provider definition', () => {
       { kind: 'image', file: expect.stringMatching(/output-1\.png$/) as unknown, mime: 'image/png', width: 8, height: 4 },
     ])
     expect(made.cost).toEqual({ amount: 0.05, currency: 'USD' })
+  })
+
+  it.each([
+    ['no picture', {}, 0.1],
+    ['a base picture and two references', { init: { path: 'a.png', strength: 1 }, references: ['b.png', 'c.png'] }, 0.16],
+    ['a base picture and its mask', { init: { path: 'a.png', strength: 1 }, mask: 'm.png' }, 0.14],
+    ['an edit checked before its picture is there', { task: 'remove-background' }, 0.12],
+    ['a masked edit checked before its pictures are there', { task: 'erase' }, 0.14],
+    ['one pixel over the first price', { init: { path: 'a.png', strength: 1 }, width: 1025 }, 0.32],
+  ])('estimates a run with %s from its output and each input picture', async (_, request, amount) => {
+    const backend = await provider({})
+    expect(await backend.check!({ ...base, model: 'charged', ...request }, {})).toMatchObject({ cost: { amount, currency: 'USD' } })
+  })
+
+  it('weighs and records the input pictures of a run as its check did', async () => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    const weighed: unknown[] = []
+    const request = await requestFor({ model: 'charged', references: [await inputPicture(), await inputPicture()] })
+    const { made } = await runOn(backend, request, { sending: async (cost) => void weighed.push(cost) })
+    expect([...weighed, made.cost]).toEqual([
+      { amount: 0.14, currency: 'USD' },
+      { amount: 0.14, currency: 'USD' },
+    ])
   })
 
   it('sends a request to the base URL of the region the credentials name', async () => {
@@ -838,6 +875,11 @@ describe('a provider definition', () => {
       ['pic', ['text-to-image', 'references'], [{ tier: 'standard', amount: 0.03, currency: 'USD', per: 'megapixel' }]],
       ['clip', ['text-to-video'], [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'second' }]],
       ['big', ['text-to-image'], [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'run' }]],
+      [
+        'charged',
+        ['text-to-image', 'image-to-image', 'inpaint', 'references', 'remove-background', 'erase'],
+        [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'run' }],
+      ],
     ])
   })
 

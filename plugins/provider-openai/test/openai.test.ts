@@ -54,10 +54,16 @@ describe('OpenAI', () => {
     expect(made.cost).toEqual({ amount: 0.00841, currency: 'USD' })
   })
 
-  it('estimates a run from the price of its quality and size', async () => {
+  it.each([
+    ['low', 1024, 0, 0.02472],
+    ['medium', 1536, 0, 0.03396],
+    // An edit leaves the size to OpenAI, so it counts as the dearest one offered.
+    ['medium', 1536, 2, 0.06807],
+  ])('estimates a %s run %i wide with %i input pictures as $%f', async (tier, width, count, amount) => {
     const backend = await openai({})
-    const check = await backend.check!(await requestFor({ model, tier: 'medium', width: 1536, height: 1024 }), {})
-    expect(check).toMatchObject({ ok: true, cost: { amount: 0.041, currency: 'USD' } })
+    const references = Array<string>(count).fill('a.png')
+    const request = await requestFor({ model, tier, width, height: 1024, ...(count ? { references } : {}) })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'USD' } })
   })
 
   it('redraws within a mask, sent as a PNG that is transparent where the picture changes', async () => {

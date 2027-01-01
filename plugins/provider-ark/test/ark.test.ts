@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
-import { fakeProvider, inputPicture, mp4, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import { fakeProvider, inputPicture, mp4, requestFor, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
 import definition from '../provider.json' with { type: 'json' }
 import { hooks } from '../host/index.ts'
 import image from './fixtures/image.json' with { type: 'json' }
@@ -55,6 +55,20 @@ describe('Volcengine Ark', () => {
       watermark: false,
     })
     expect(made).toMatchObject({ outputs: [{ kind: 'image' }], cost: { amount: 0.12, currency: 'CNY' } })
+  })
+
+  it.each([
+    [1024, 1024, 0, 0.13],
+    [1920, 1080, 2, 0.23],
+    [2048, 2048, 10, 0.73],
+    // A redraw takes the size of its picture, which no list names.
+    [1920, 1440, 1, 0.28],
+    [3072, 2048, 1, 0.57],
+  ])('estimates Seedream 5.5 at %i×%i with %i input pictures as ¥%f', async (width, height, count, amount) => {
+    const backend = await ark({})
+    const inputs = count ? { init: { path: 'a.png', strength: 1 }, references: Array<string>(count - 1).fill('b.png') } : {}
+    const request = await requestFor({ model: 'doubao-seedream-5-5-261028', width, height, ...inputs })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'CNY' } })
   })
 
   it('explains an item error when Ark returns no picture', async () => {

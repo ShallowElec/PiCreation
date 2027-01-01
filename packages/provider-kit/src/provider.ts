@@ -70,12 +70,27 @@ const RATIOS = ['21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3',
 const aspect = (width: number, height: number) =>
   RATIOS.reduce((a, b) => (Math.abs(Math.log(b.value * (height / width))) < Math.abs(Math.log(a.value * (height / width))) ? b : a)).name
 
-/** The first of a model's price rules that holds for this tier, size (`1024x1024`) and capability. */
-const priceRule = (model: ProviderModel, tier: string, size: string, capability: Capability) =>
+/** The first of a model's price rules that holds for this tier, size and capability. */
+const priceRule = (model: ProviderModel, tier: string, { width, height }: { width: number; height: number }, capability: Capability) =>
   model.price?.find(
     ({ when: w }) =>
-      (!w?.tier || w.tier === tier) && (!w?.sizes || w.sizes.includes(size)) && (!w?.capability || w.capability === capability),
+      (!w?.tier || w.tier === tier) &&
+      (!w?.sizes || w.sizes.includes(`${width}x${height}`)) &&
+      (!w?.maxPixels || width * height <= w.maxPixels) &&
+      (!w?.capability || w.capability === capability),
   )
+
+/**
+ * How many input pictures a request is charged for. An edit step is checked before its pictures are there, so anything
+ * but making from words counts at least one, and its mask where it needs one.
+ */
+function inputCount(r: GenerateRequest): number {
+  const single = [r.init, r.mask, r.firstFrame, r.lastFrame].filter((p) => p !== undefined).length
+  const count = single + (r.references?.length ?? 0) + (r.media?.length ?? 0)
+  const capability = needs(r)
+  const least = capability === 'inpaint' || capability === 'erase' ? 2 : capability.startsWith('text-to-') ? 0 : 1
+  return Math.max(least, count)
+}
 
 const among = (list: Json[], value: unknown) => value !== undefined && list.some((v) => v === value)
 
@@ -293,7 +308,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
             // The price of a run as the model is first offered: its first size and the first thing it does.
             prices: m.tiers.flatMap((tier) => {
               const size = m.limits?.sizes?.[0] ?? { width: 1024, height: 1024 }
-              const rule = priceRule(m, tier, `${size.width}x${size.height}`, Object.keys(m.uses)[0] as Capability)
+              const rule = priceRule(m, tier, size, Object.keys(m.uses)[0] as Capability)
               return rule ? [{ tier, amount: rule.first ?? rule.amount, currency: def.currency, per: rule.per }] : []
             }),
           }
@@ -331,10 +346,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   }
 
   function estimate(model: ProviderModel, r: GenerateRequest): Cost | undefined {
-    const rule = priceRule(model, r.tier, `${r.width}x${r.height}`, needs(r))
+    const rule = priceRule(model, r.tier, r, needs(r))
     if (!rule) return undefined
     const mp = megapixels(r)
-    const amount =
+    const output =
       rule.per === 'run'
         ? rule.amount
         : rule.per === 'second'
@@ -342,6 +357,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           : rule.first === undefined
             ? rule.amount * mp
             : rule.first + Math.max(0, Math.ceil(mp) - 1) * rule.amount
+    const amount = output + (model.inputPrice ?? 0) * inputCount(r)
     return { amount: Math.round(amount * 1e6) / 1e6, currency: def.currency }
   }
 
