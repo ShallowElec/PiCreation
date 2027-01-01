@@ -142,7 +142,13 @@ export function CloseCard({ close }: { close(): void }) {
 
 export function SnippetPort() {
   return (
-    <button type="button" className="card2d-snippet-add" data-port-in={PROMPT} aria-label="引入提示词片段" data-tip="引入提示词片段">
+    <button
+      type="button"
+      className="card2d-icon card2d-snippet-add"
+      data-port-in={PROMPT}
+      aria-label="引入提示词片段"
+      data-tip="引入提示词片段"
+    >
       <TextGlyph />
     </button>
   )

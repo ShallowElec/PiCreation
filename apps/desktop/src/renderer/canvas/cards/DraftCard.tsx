@@ -372,18 +372,6 @@ export function DraftCard({
             className={writes ? 'card2d-body in-place' : 'card2d-body'}
             style={writes ? ({ '--media-h': `${rect.h}px` } as CSSProperties) : undefined}
           >
-            <CardInputs
-              store={store}
-              model={recipe.model}
-              takesNegative={taken.negative}
-              output={recipe.output}
-              linked={linkedInputs}
-              cast={cast}
-              takeOff={(entityId) => change((d) => ({ ...d, ...withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
-              hasPromptLink={!!fromText}
-              expanded
-              mayEdit
-            />
             <div className="card2d-line">
               {fromText ? (
                 <PromptWith
@@ -399,24 +387,7 @@ export function DraftCard({
                   unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
                 />
               ) : (
-                takesPrompt && (
-                  <>
-                    {field}
-                    <SnippetPort />
-                  </>
-                )
-              )}
-              {!making && mayEdit && (
-                <ModelTools
-                  store={store}
-                  recipe={recipe}
-                  edit={edit}
-                  words={words}
-                  from={fromText}
-                  mode={act.draftTextMode(draft)}
-                  target={{ draft, rect, change }}
-                  planned={planned}
-                />
+                takesPrompt && field
               )}
             </div>
             {takesPrompt && ownWordsShown(store, draft) && (
@@ -426,6 +397,18 @@ export function DraftCard({
                 setPrompt={setPrompt}
               />
             )}
+            <CardInputs
+              store={store}
+              model={recipe.model}
+              takesNegative={taken.negative}
+              output={recipe.output}
+              linked={linkedInputs}
+              cast={cast}
+              takeOff={(entityId) => change((d) => ({ ...d, ...withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
+              hasPromptLink={!!fromText}
+              expanded
+              mayEdit
+            />
             <div className="card2d-controls">
               <ControlRow
                 store={store}
@@ -446,6 +429,23 @@ export function DraftCard({
                 }
                 draft={plan}
                 choosing={choosing}
+                tools={
+                  <>
+                    {takesPrompt && !fromText && <SnippetPort />}
+                    {!making && mayEdit && (
+                      <ModelTools
+                        store={store}
+                        recipe={recipe}
+                        edit={edit}
+                        words={words}
+                        from={fromText}
+                        mode={act.draftTextMode(draft)}
+                        target={{ draft, rect, change }}
+                        planned={planned}
+                      />
+                    )}
+                  </>
+                }
                 settings={settings}
                 count
               />

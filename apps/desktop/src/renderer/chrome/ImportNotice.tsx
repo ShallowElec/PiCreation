@@ -29,7 +29,7 @@ export const READ_MS = 12_000
  * What the notice must not hide where it opens: the card selected or being drafted, which is what the
  * person works on.
  */
-const UNDER_NOTICE = '.node.selected, .draft-card'
+const UNDER_NOTICE = '.node.selected, .draft-card, .card2d-body[data-prompt]'
 
 export function ImportNotice({ store, view, report, close }: { store: Store; view: View; report: ImportReport; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
@@ -130,7 +130,7 @@ function useYielding(notice: RefObject<HTMLElement | null>, view: View): boolean
     }
     later()
     const changes = new MutationObserver(later)
-    changes.observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] })
+    changes.observe(document.body, { subtree: true, childList: true, attributeFilter: ['class', 'data-prompt'] })
     const moves = view.subscribe(later)
     window.addEventListener('resize', later)
     return () => {

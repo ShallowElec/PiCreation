@@ -1,11 +1,11 @@
 /**
  * The selection toolbar: a pill above what is selected, or below it, in screen space, with what can be done to it. What
- * is set on it is its card's and 更多参数's (Inspector.tsx), which `ParamsButton` opens where no card shows its ⚙. One picture gets
- * 编辑, 变体, 生成视频 and 喜欢, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); one text
- * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
+ * is set on it is its card's and 更多参数's (Inspector.tsx), which `ParamsButton` opens. One picture gets 编辑, 变体, 生成视频
+ * and 喜欢, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); one text only ⋯; several cards
+ * get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
-import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readImage, stepChain } from '@picreation/kernel/shared/image'
 import { staleSteps } from '@picreation/kernel/shared/steps'
@@ -20,7 +20,6 @@ import { IconMenu, MenuAction } from './controls'
 import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
 import { useActionsCheck } from './hooks/useCheck'
-import type { CardTiers } from './lod'
 import { paramsOpen, showParams } from './params'
 import type { View } from './view'
 
@@ -133,15 +132,11 @@ export function MoreMenu({
 }
 
 /**
- * 更多参数, on the bar of what is selected: of several cards, or of picture `solo`, only while its card shows no ⚙, drawn
- * too small for one or imported, with nothing to set but what its results are.
+ * 更多参数, on the bar of what is selected: of several cards, or of picture `solo`.
  */
-export function ParamsButton({ store, tiers, solo }: { store: Store; tiers: CardTiers; solo: string | null }) {
-  const tier = useSyncExternalStore(tiers.subscribe, () => (solo === null ? undefined : tiers.of(solo)))
-  const made = useStore(store, (s) => solo !== null && !!readImage(s.doc.nodes[solo])?.recipe)
+export function ParamsButton({ store, solo }: { store: Store; solo: string | null }) {
   const open = useStore(store, (s) => paramsOpen(s, solo))
   const key = useKeyOf(store)
-  if (made && tier === 'full') return null
   return (
     <icon.IconButton label={`更多参数 ${key('inspector')}`} pressed={open} onClick={() => showParams(store, !open)}>
       <icon.Settings />

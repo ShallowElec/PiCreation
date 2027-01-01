@@ -413,6 +413,8 @@ export interface WorkspaceState extends PersonalWorkspace {
    * or selects something else. This page's alone: neither saved nor undone.
    */
   openCard: string | null
+  /** The pictures this page last asked the kernel to run: a run of one of them is the person's own, not someone else's. */
+  ordered: readonly string[]
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
   /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
@@ -484,6 +486,7 @@ export function workspaceState(): WorkspaceState {
     inspectorLent: null,
     pageFolded: false,
     openCard: null,
+    ordered: [],
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
     boardPicks: {},

@@ -2,7 +2,7 @@
  * 更多参数: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
  * It holds what is set on the picture selected that its card does not show, in sections that fold, and only while the
  * card is drawn too small for controls what the card holds too. For several pictures it holds the
- * fields they share. It is closed until ⚙ on the card or I opens it, and then stays open for every selection until
+ * fields they share. It is closed until ⚙ on the toolbar or I opens it, and then stays open for every selection until
  * closed, as this device keeps it. How far a run is, the card says, or the bar over it.
  */
 import { Children, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -85,7 +85,7 @@ import {
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
-import { cardOpen, paramsOpen, showParams } from './params'
+import { begun, cardOpen, paramsOpen, showParams } from './params'
 import { StateRow } from './StateRow'
 import { useCast } from './hooks/useCast'
 import { useFailure } from './hooks/useCheck'
@@ -280,7 +280,7 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   const own = useDetailBodies(store, id)
   const sections = useDetailSections(store)
   const opened = useStore(store, (s) => cardOpen(s, id))
-  const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
+  const has = useStore(store, (s) => begun(s, id))
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
@@ -292,7 +292,7 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   if (!p) return null
   const { recipe } = p
   // What the card shows itself is not repeated here: while it is open, or has nothing in its picture's place yet.
-  const free = !p.results.length && !run && !awaited
+  const free = !p.results.length && !has
   const card = tier === 'full' && (opened || free || !!recipe?.creation?.studio)
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'

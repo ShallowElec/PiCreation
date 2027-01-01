@@ -242,7 +242,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
   const escapeDraft = () => void edit.backFromDraft(leaveDraft)
   const dropDraft = () => void edit.backFromDraft(cancelDraft)
-  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
+  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its 详情 selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
   const targets = { run: runPicture, review: reviewing.commands.open, select: setSelection, edit: enterEdit, askPrompt }
@@ -742,7 +742,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const toolbar =
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
-        <CardTools store={store} id={one} verbs={verbsOf(one)} params={solo && <ParamsButton store={store} tiers={tiers} solo={solo} />} />
+        <CardTools store={store} id={one} verbs={verbsOf(one)} params={solo && <ParamsButton store={store} solo={solo} />} />
         {solo && <RunOne key={solo} store={store} id={solo} tiers={tiers} actions={cardActions} also={picks[solo]} />}
       </SelectionToolbar>
     ) : chosen.length >= 2 ? (
@@ -765,7 +765,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           toolbar={{
             more: (
               <>
-                {inspected && <ParamsButton store={store} tiers={tiers} solo={null} />}
+                {inspected && <ParamsButton store={store} solo={null} />}
                 <MoreMenu store={store} menu="selection.bar" />
               </>
             ),

@@ -309,7 +309,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       prompt: (e) => {
         if (!solo) return
         e.preventDefault()
-        openCard(store, solo)
+        openCard(store, solo, view.tiers.of(solo) === 'full')
       },
       openDepth: () => solo && t.openDepth(solo),
       compare: () => t.compare(),

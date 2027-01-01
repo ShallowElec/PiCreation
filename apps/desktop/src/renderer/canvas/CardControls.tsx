@@ -9,14 +9,13 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { inputEdges, readImage, startingTier, type Freshness, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
 import type { ReactNode } from 'react'
 import type { ModelPick, RecipeEdit } from '../actions'
-import { ChevronUp, Settings } from '../icons'
+import { ChevronUp } from '../icons'
 import { lacksTier, tierName } from '../labels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { choicesOf, editedShape, ModelChip, PlaceChip, ShapeChip } from './cardControls/RecipeChips'
 import { RunGo } from './cardControls/RunButtons'
 import type { PicturePlan } from './engineTime'
-import { paramsOpen, showParams } from './params'
 import { othersOf } from './RecipeBar'
 
 export { CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
@@ -66,31 +65,6 @@ export { askNeeds, LacksMenu, useNeeding } from './cardControls/RunMenus'
 export { BudgetLeft, RunAll, RunSummary, unitOf } from './cardControls/RunSummary'
 
 /**
- * ⚙ of picture `id`'s card: opens 更多参数, selecting it alone first (`solo` says it is), and closes it again, pressed
- * while it shows. A page that may not edit reads them there too, so it is never locked.
- */
-export function PanelButton({ store, id, solo, select }: { store: Store; id: string; solo: boolean; select(id: string): void }) {
-  const shown = useStore(store, (s) => paramsOpen(s, id))
-  const key = useKeyOf(store)
-  const open = solo && shown
-  const label = `更多参数 ${key('inspector')}`
-  return (
-    <button
-      className="card2d-icon"
-      aria-label={label}
-      aria-pressed={open}
-      data-tip={label}
-      onClick={() => {
-        if (!solo) select(id)
-        showParams(store, !open)
-      }}
-    >
-      <Settings />
-    </button>
-  )
-}
-
-/**
  * What a run is set to that is not where a new picture starts, as tags: 质量, and with `count` 数量, for where the run
  * button's word does not say it. Both change what a run takes and costs, and are set in 更多参数 alone. That the model has
  * no such 质量 is for the run button to say, or the title.
@@ -118,10 +92,10 @@ export function SettingTags({ store, recipe, count }: { store: Store; recipe: Re
 
 /**
  * What a run is most often set to: 模型, 运行于, and 比例 or, for a video, 时长 (for a model that takes it, `takes`), then
- * `settings`, ⚙ with the rest; and under them the run's foot, `run` at its end, where the closed card has it too. Parts
- * that do not fit their line go to the next one: nothing is left out. `choosing` opens and closes the 运行于 chooser,
- * which a run that must first be told where opens. `locked`, on a page that may not edit, greys all but `settings` and
- * the way to `close` it.
+ * the `tools` the model has for its words and its picture, and `settings`, ⚙ with the rest; and under them the run's
+ * foot, `run` at its end, where the closed card has it too. Parts that do not fit their line go to the next one: nothing
+ * is left out. `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens.
+ * `locked`, on a page that may not edit, greys all but the way to `close` it.
  */
 export function ControlRow({
   store,
@@ -129,6 +103,7 @@ export function ControlRow({
   recipe,
   run,
   choosing,
+  tools,
   settings,
   locked = false,
   node,
@@ -142,8 +117,9 @@ export function ControlRow({
   recipe: Recipe
   run?: ReactNode
   choosing?: readonly [boolean, (open: boolean) => void]
-  /** ⚙: a made picture's opens 更多参数 (PanelButton); that of a new picture not made yet, which has none, is a menu. */
-  settings: ReactNode
+  tools?: ReactNode
+  /** ⚙ of a new picture not made yet, a menu: 更多参数 of one that is opens from its toolbar. */
+  settings?: ReactNode
   locked?: boolean
   /** The picture whose row it is; none for one not made yet. */
   node?: string
@@ -179,6 +155,7 @@ export function ControlRow({
     return (
       <div className="card2d-row">
         <span className="card2d-prompt">{model?.name ?? '本地模型未安装'}</span>
+        {tools}
         {settings}
         {stop ?? lock(run)}
       </div>
@@ -187,7 +164,7 @@ export function ControlRow({
     <>
       <div className="card2d-row card2d-chips">
         {lock(
-          <span className="card2d-shared">
+          <>
             <ModelChip
               store={store}
               edit={edit}
@@ -197,12 +174,11 @@ export function ControlRow({
               {...(node !== undefined && { shown: choosingModel })}
             />
             {placed && <PlaceChip store={store} recipe={recipe} node={node} draft={draft} choosing={choosing} />}
-          </span>,
+            {sized && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} custom={node === undefined} />}
+          </>,
         )}
-        <span className="card2d-rest">
-          {sized && lock(<ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} custom={node === undefined} />)}
-          {settings}
-        </span>
+        {tools}
+        {settings}
       </div>
       <div className="card2d-row card2d-foot">
         {close && (

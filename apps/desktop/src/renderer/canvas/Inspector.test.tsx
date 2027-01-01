@@ -462,17 +462,17 @@ it.each<['full' | 'compact', string | null, boolean]>([
   },
 )
 
-it.each<[string, 'full' | 'compact', object, boolean]>([
-  ['not of a card that shows ⚙', 'full', {}, false],
-  ['of a card drawn too small for it', 'compact', {}, true],
-  ['of an imported picture, which has no controls', 'full', { recipe: null }, true],
-])('the bar over a picture has 更多参数, %s', async (_, tier, params, shown) => {
-  const node = picture('n1')
-  const store = storeWith([{ ...node, params: { ...node.params, ...params } }])
-  const tiers = new CardTiers()
-  tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
-  const page = mount(<ParamsButton store={store} tiers={tiers} solo="n1" />)
-  expect(page.said().some((b) => b.startsWith('更多参数'))).toBe(shown)
+it('⚙ on the bar over a picture opens 更多参数, and closes it again', async () => {
+  const store = storeWith([picture('n1')])
+  store.set({ inspectorFolded: true })
+  const page = mount(<ParamsButton store={store} solo="n1" />)
+  const button = () => page.said().find((b) => b.startsWith('更多参数')) ?? ''
+  const open: boolean[] = []
+  for (let press = 0; press < 2; press++) {
+    await page.click(button())
+    open.push(!store.state.inspectorFolded)
+  }
+  expect(open).toEqual([true, false])
 })
 
 it.each([

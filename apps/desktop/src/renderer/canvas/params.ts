@@ -14,12 +14,20 @@ export const showParams = (store: Store, open: boolean): void => store.set({ ins
  */
 export const cardOpen = (s: State, id: string): boolean => [s.openCard, s.writePrompt, s.choosingModel, s.choosingPlace].includes(id)
 
-/** Opens the card of picture `id`, the one selected, as a click on its line and `P` do: the keys go to its prompt. */
-export function openCard(store: Store, id: string): void {
-  const recipe = readImage(store.state.doc.nodes[id])?.recipe
+/** Whether a run of picture `id` is listed, or asked for. One with neither and no result yet is written in its picture's place. */
+export const begun = (s: State, id: string): boolean => s.runs.has(id) || s.starting.has(id) || s.awaitingStart?.picture === id
+
+/**
+ * Opens the card of picture `id`, the one selected, as a click on its line and `P` do: the keys go to its prompt. Drawn
+ * in `full` or not, as `P` may be pressed of one too small for its controls.
+ */
+export function openCard(store: Store, id: string, full = true): void {
+  const p = readImage(store.state.doc.nodes[id])
+  const recipe = p?.recipe
   if (!recipe) return
   if (recipe.creation?.studio) store.set({ studio: { id } })
-  // A workflow that takes no words has none to ask for.
   else if (modelInputs(store.state.backend, recipe.model, recipe.output).prompt) store.set({ writePrompt: id })
-  else store.set({ openCard: id })
+  // A workflow that takes no words has none to ask for; its settings show on its card already while that has no picture.
+  else if (!full) showParams(store, true)
+  else if (p.results.length || begun(store.state, id)) store.set({ openCard: id })
 }

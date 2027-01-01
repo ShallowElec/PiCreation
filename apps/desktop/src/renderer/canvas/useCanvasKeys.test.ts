@@ -100,7 +100,8 @@ it('P writes in the one picture selected, keeping its letter, and Escape closes 
   const store = new Store({ runs: [], preferences: {}, document, backend } as unknown as Session, { state: 'idle' })
   const setSelection = vi.fn()
   const scene = { selected: new Set(['n1']), solo: 'n1' }
-  const targets = { store, scene, setSelection, setEdgeSelected: vi.fn() }
+  const view = { tiers: { of: () => 'full' } }
+  const targets = { store, scene, view, setSelection, setEdgeSelected: vi.fn() }
   const { handlers, deselect } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
   const preventDefault = vi.fn()
   handlers.prompt({ preventDefault } as unknown as KeyboardEvent)
@@ -114,6 +115,24 @@ it('P writes in the one picture selected, keeping its letter, and Escape closes 
     once: { open: null, letGo: 0 },
     twice: 1,
   })
+})
+
+it.each([
+  ['too small for its controls opens 更多参数', 'compact', false],
+  ['not made yet leaves its card, whose controls show already, as it is', 'full', true],
+])('P on a picture whose workflow takes no words, %s', (_, tier, folded) => {
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, NOTHING_OFFERED, '')
+  const n1 = { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '', recipe, results: [], current: 0, size: 320 } }
+  const backend = { models: [{ id: 'm', backend: 'b', takes: ['size'] }], backends: [{ id: 'b', ready: true }], runsOn: {} }
+  const store = new Store({ runs: [], preferences: {}, document: { nodes: { n1 }, edges: {} }, backend } as unknown as Session, {
+    state: 'idle',
+  })
+  store.set({ inspectorFolded: true })
+  const targets = { store, scene: { selected: new Set(['n1']), solo: 'n1' }, view: { tiers: { of: () => tier } } }
+  const { handlers } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.prompt({ preventDefault: () => undefined } as unknown as KeyboardEvent)
+  const { inspectorFolded, openCard, writePrompt } = store.state
+  expect({ inspectorFolded, openCard, writePrompt }).toEqual({ inspectorFolded: folded, openCard: null, writePrompt: null })
 })
 
 it('I opens 更多参数, and closes it again', () => {

@@ -1,26 +1,76 @@
 import { expect, it } from 'vitest'
+import type { Rect } from '../camera'
 import { dock } from './usePromptEditing'
 
-const box = (left: number, top: number, width: number, height: number) =>
-  ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect
-const ROOM = { x: 64, y: 56, w: 1200, h: 730 }
-const OPEN = { w: 320, h: 260 }
-/** Where an open part at `present` goes beside a picture 320 by 240 with its corner at `x`, `y`. */
-const beside = (x: number, y: number, present?: Parameters<typeof dock>[3], size = OPEN) => {
-  const { side, whole } = dock(
-    ROOM,
-    { media: box(x, y, 320, 240), title: box(x, y - 28, 320, 24), toolbar: undefined, strip: undefined },
-    size,
-    present,
-  )
-  return { side, whole }
-}
+const box = (x: number, y: number, w: number, h: number): Rect => ({ x, y, w, h })
+const ROOM = box(64, 56, 1200, 730)
+const OPEN = { w: 320, need: 260, full: 260 }
+type Around = Partial<Parameters<typeof dock>[1]>
+/** Where the open part of a card whose picture is 320 by 240 with its corner at `x`, `y` stands. */
+const at = (x: number, y: number, around: Around = {}, present?: Parameters<typeof dock>[3], size = OPEN) =>
+  dock(ROOM, { media: box(x, y, 320, 240), blocks: [], soft: [], others: [], ...around }, size, present)
 
-it.each([
-  ['its own, where that holds it, though others have room too', 600, 500, 'left', OPEN, { side: 'left', whole: true }],
-  ['another that holds it, where its own does not', 100, 500, 'left', OPEN, { side: 'above', whole: true }],
-  ['its own, where none holds it and another has little more room', 500, 290, 'left', { w: 420, h: 740 }, { side: 'left', whole: false }],
-  ['another, where none holds it and its own has far less room', 300, 290, 'left', { w: 420, h: 740 }, { side: 'right', whole: false }],
-] as const)('an open part of a card with no room under its picture takes the side that is %s', (_, x, y, present, size, expected) => {
-  expect(beside(x, y, present, size)).toEqual(expected)
+it.each<[string, number, number, Around, { side: string; x?: number; y?: number; whole?: boolean }]>([
+  ['under its picture where that has room', 500, 100, {}, { side: 'under', x: 500, y: 346 }],
+  [
+    'beside it where the room under it is another card’s',
+    500,
+    100,
+    { others: [box(500, 380, 320, 280)] },
+    { side: 'right', x: 836, y: 100 },
+  ],
+  [
+    'on the left where the cards on the right are in its way too',
+    500,
+    100,
+    { others: [box(500, 380, 320, 280), box(860, 100, 320, 280)] },
+    { side: 'left', x: 164, y: 100 },
+  ],
+  [
+    'under it all the same where it covers least of the cards all round',
+    500,
+    100,
+    { others: [box(500, 560, 320, 280), box(860, 100, 320, 280), box(140, 100, 320, 280)] },
+    { side: 'under' },
+  ],
+  ['beside a picture low in the window, up where it shows whole', 500, 600, {}, { side: 'right', y: 526 }],
+  ['clear of what stands at the window’s foot', 500, 500, { blocks: [box(820, 700, 400, 80)] }, { side: 'right', y: 440 }],
+  ['clear of a notice, where another side has room', 500, 100, { soft: [box(480, 400, 300, 300)] }, { side: 'right' }],
+  ['over a notice, where nothing else has room', 500, 100, { soft: [box(0, 0, 1400, 900)] }, { side: 'under' }],
+  [
+    'over its picture, last',
+    500,
+    100,
+    { blocks: [box(64, 400, 1200, 400), box(830, 56, 400, 400), box(64, 56, 420, 400)] },
+    { side: 'over' },
+  ],
+  ['in its empty picture’s place, as what is written there', 500, 100, { inPlace: true }, { side: 'place', x: 500, y: 100 }],
+])('a card’s open part goes %s', (_, x, y, around, expected) => {
+  expect(at(x, y, around)).toMatchObject({ whole: true, ...expected })
+})
+
+it.each<[string, number, number, Around, { side: 'left' | 'right'; x: number; y: number }, { side: string; x: number; y: number }]>([
+  [
+    'stays just there while that holds it, though others are better',
+    500,
+    100,
+    {},
+    { side: 'left', x: 164, y: 160 },
+    { side: 'left', x: 164, y: 160 },
+  ],
+  [
+    'goes level with its picture again at its side, once its place no longer holds it',
+    500,
+    500,
+    {},
+    { side: 'left', x: 164, y: 560 },
+    { side: 'left', x: 164, y: 500 },
+  ],
+  ['takes another side once its own has no room', 100, 100, {}, { side: 'left', x: -236, y: 100 }, { side: 'under', x: 100, y: 346 }],
+])('an open part that has a place %s', (_, x, y, around, present, expected) => {
+  expect(at(x, y, around, present)).toMatchObject(expected)
+})
+
+it('the open part of a card with more words than the room under it shows them all at a side instead', () => {
+  expect([at(500, 230).side, at(500, 230, {}, undefined, { ...OPEN, full: 400 }).side]).toEqual(['under', 'right'])
 })
