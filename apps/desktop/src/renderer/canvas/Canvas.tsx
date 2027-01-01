@@ -49,7 +49,7 @@ import { SelectionBar } from './SelectionBar'
 import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
 import { RunOne } from './cardControls/RunOne'
-import { paramsOpen, showParams } from './params'
+import { cardOpen, paramsOpen, showParams } from './params'
 import { CardTools, MoreMenu, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
@@ -214,7 +214,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     focus: focus?.frame ?? null,
   })
-  const writing = usePromptEditing(view, rootRef)
+  const openedCard = useStore(store, (s) => (solo !== null && cardOpen(s, solo) ? solo : null))
+  const writing = usePromptEditing(view, rootRef, openedCard)
 
   const edit = useEditMode({
     store,
@@ -723,6 +724,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     const { inspectorLent } = store.state
     if (inspectorLent !== null && inspectorLent !== lentTo) store.set({ inspectorLent: null })
   }, [lentTo, store])
+  // A card is open for as long as it is the one selected.
+  useEffect(() => {
+    const { openCard } = store.state
+    if (openCard !== null && openCard !== solo) store.set({ openCard: null })
+  }, [solo, store])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
   const runBar = (ids: string[]) =>

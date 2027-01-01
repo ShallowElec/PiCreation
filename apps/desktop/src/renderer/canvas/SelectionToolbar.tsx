@@ -1,7 +1,7 @@
 /**
  * The selection toolbar: a pill above what is selected, or below it, in screen space, with what can be done to it. What
  * is set on it is its card's and 更多参数's (Inspector.tsx), which `ParamsButton` opens where no card shows its ⚙. One picture gets
- * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); one text
+ * 编辑, 变体, 生成视频 and 喜欢, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); one text
  * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
@@ -150,7 +150,7 @@ export function ParamsButton({ store, tiers, solo }: { store: Store; tiers: Card
 }
 
 /** Task actions have visible names. Compact tools keep their names in tooltips. */
-const NAMED = new Set(['edit', 'variant', 'compare', 'imageToVideo', 'reference', 'same'])
+const NAMED = new Set(['edit', 'variant', 'compare', 'imageToVideo'])
 
 /** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key, or why it cannot be used now. */
 export function ActionButton({ action: a, compact = false }: { action: CardAction; compact?: boolean }) {
@@ -228,12 +228,10 @@ export function CardTools({ store, id, verbs, params }: { store: Store; id: stri
   const check = useActionsCheck(store, id, useContext(Seen))
   if (!node) return null
   const actions = cardActions(store, [id], verbs, key, null, check)
-  // On a phone, 图生视频 wins the last free spot over 做同款; where no model makes a video of a picture, 做同款 remains visible.
-  const demoteSame = narrow && actions.some((a) => a.id === 'imageToVideo')
   return (
     <div className="bar">
       {actions
-        .filter((a) => a.bar && !(demoteSame && a.id === 'same'))
+        .filter((a) => a.bar)
         .map((a) => (
           <ActionButton key={a.id} action={a} compact={narrow && a.id !== 'imageToVideo' && !a.paid} />
         ))}
@@ -241,7 +239,7 @@ export function CardTools({ store, id, verbs, params }: { store: Store; id: stri
       <MoreMenu store={store} menu="node.bar">
         {(close, anchor) =>
           lined(
-            actions.filter((a) => !a.bar || (demoteSame && a.id === 'same')),
+            actions.filter((a) => !a.bar),
             (a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />,
           ).map((row, i) => (row === 'line' ? <hr key={i} /> : row))
         }

@@ -1,4 +1,6 @@
-import { useLayoutEffect, useState, type RefObject } from 'react'
+import { CARD_CHROME } from '@picreation/kernel/shared/layout'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { duration } from '../../motion'
 import type { Rect } from '../camera'
 import { clearOfPanel, TOOLBAR_EDGE } from '../geometry'
 import type { View } from '../view'
@@ -39,26 +41,73 @@ function dock(
   return best
 }
 
-/** Move the footer, never the focused textarea: moving it between parents would submit its draft and break composition. */
-function follow(canvas: HTMLElement, view: View, field: HTMLTextAreaElement, body: HTMLElement, leave: () => void) {
+/** How a card opens and closes: as the app's other panels unfold. */
+const SLIDE = { ms: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+type Box = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
+
+/** Moves `body` from where it was on screen, `from`, to where it is laid out now, in one movement and at once without motion. */
+function slide(body: HTMLElement, from: Box): Animation | undefined {
+  const ms = duration('unfold', SLIDE.ms)
+  const to = body.getBoundingClientRect()
+  if (!ms || !to.width) return
+  const scale = to.width / body.offsetWidth
+  const zoom = body.parentElement!.getBoundingClientRect().width / body.parentElement!.offsetWidth
+  const size = (box: Box) => ({
+    width: `${box.width / scale}px`,
+    height: `${box.height / scale}px`,
+    boxSizing: 'border-box' as const,
+    overflow: 'hidden',
+  })
+  return body.animate(
+    [
+      { ...size(from), translate: `${(from.left - to.left) / zoom}px ${(from.top - to.top) / zoom}px` },
+      { ...size(to), translate: '0px 0px' },
+    ],
+    { duration: ms, easing: SLIDE.easing },
+  )
+}
+
+/**
+ * Keeps what is written on a card, `body`, in the window: under its picture where that has room, else clear of it. Moves
+ * the footer, never the focused textarea: moving it between parents would submit its draft and break composition.
+ */
+function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () => void, opens: boolean) {
   const card = body.closest<HTMLElement>('.card2d')!
   const media = card.querySelector<HTMLElement>('.card2d-media')!
-  const line = field.closest<HTMLElement>('.card2d-line')!
+  const line = body.querySelector<HTMLElement>('.card2d-line')!
+  // A workflow that takes no words has no field.
+  const field = line.querySelector<HTMLTextAreaElement>('.card2d-field') ?? line
   const controls = line.nextElementSibling
+  // What is written in the picture's place stays there while it is in the window.
+  const inPlace = body.classList.contains('in-place')
   const style = getComputedStyle(field)
-  const leading = parseFloat(style.lineHeight)
+  const words = field !== line
+  const leading = words ? parseFloat(style.lineHeight) : 1
   const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-  const expanded = 7 * leading + padding
-  // Measure the resting rows once. Different recipes have different inputs and one or two rows of controls.
-  const base = body.getBoundingClientRect()
-  const scale = base.width / body.offsetWidth
-  const text = field.getBoundingClientRect()
-  const head = Math.round((text.top - base.top) / scale)
-  const after = Math.round((base.bottom - text.bottom) / scale)
-  const summary = Math.round((line.getBoundingClientRect().bottom - text.bottom) / scale)
+  const expanded = words ? 7 * leading + padding : line.offsetHeight
+  let [head, after, summary, rest] = [0, 0, 0, 0]
+  let sliding: Animation | undefined
+  let last: Box = body.getBoundingClientRect()
+  // The rows around the field as they rest under the picture: recipes have different inputs and controls, which change
+  // while the card is open.
+  const measure = () => {
+    if (sliding?.playState === 'running' || ['beside', 'docked'].includes(body.dataset.prompt ?? '')) return
+    const base = body.getBoundingClientRect()
+    const scale = base.width / body.offsetWidth
+    const text = field.getBoundingClientRect()
+    head = Math.round((text.top - base.top) / scale)
+    after = Math.round((base.bottom - text.bottom) / scale)
+    summary = Math.round((line.getBoundingClientRect().bottom - text.bottom) / scale)
+    rest = base.height / scale
+  }
   const set = (key: string, n: number) => body.style.setProperty(`--prompt-${key}`, `${n}px`)
+  const clear = () => {
+    delete body.dataset.prompt
+    for (const key of ['room', 'left', 'right', 'tray', 'x', 'y', 'width', 'height', 'scale']) body.style.removeProperty(`--prompt-${key}`)
+  }
   const place = () => {
     if (!field.isConnected || !media.offsetWidth) return leave()
+    measure()
     const box = media.getBoundingClientRect()
     const zoom = box.width / media.offsetWidth
     const viewport = canvas.getBoundingClientRect()
@@ -86,10 +135,18 @@ function follow(canvas: HTMLElement, view: View, field: HTMLTextAreaElement, bod
     }
     const available = (x1: number, x2: number) => (floor(x1, x2) - box.bottom) / zoom - head
     const fits = zoom >= 0.65 && box.left >= room.x && box.right <= right && box.bottom >= room.y
-    let height = fits ? available(box.left, box.right) - after : 0
+    if (inPlace && fits && box.top >= room.y && box.top + rest * zoom <= floor(box.left, box.right)) return clear()
+    let height = fits && !inPlace ? available(box.left, box.right) - after : 0
     let layout = 'below'
     // A short footer can keep the buttons beside the field if that space is not already another card's.
-    if (fits && height < expanded && controls?.matches('.card2d-controls') && height + after - summary - 5 >= expanded) {
+    if (
+      fits &&
+      words &&
+      !inPlace &&
+      height < expanded &&
+      controls?.matches('.card2d-controls') &&
+      height + after - summary - 5 >= expanded
+    ) {
       let start = room.x
       let end = right
       for (const other of canvas.querySelectorAll('.card2d-box')) {
@@ -133,6 +190,7 @@ function follow(canvas: HTMLElement, view: View, field: HTMLTextAreaElement, bod
     }
     set('room', Math.max(7, Math.floor((height - padding) / leading)) * leading + padding)
     body.dataset.prompt = layout
+    last = body.getBoundingClientRect()
   }
   let frame = 0
   const resize = new ResizeObserver(() => {
@@ -141,48 +199,77 @@ function follow(canvas: HTMLElement, view: View, field: HTMLTextAreaElement, bod
   })
   for (const el of [canvas, media, body, field, controls]) if (el) resize.observe(el)
   // The world transform changes without resizing the card. Read it after all camera listeners have applied it.
-  const unsubscribe = view.subscribe(() => queueMicrotask(() => body.dataset.prompt && place()))
+  let live = true
+  const unsubscribe = view.subscribe(() => queueMicrotask(() => live && place()))
   place()
-  return () => {
+  if (opens && !inPlace) {
+    const { left, bottom, width } = media.getBoundingClientRect()
+    sliding = slide(body, { left, top: bottom, width, height: (CARD_CHROME.bottom * width) / media.offsetWidth })
+  }
+  return (closes: boolean) => {
+    live = false
     unsubscribe()
     resize.disconnect()
     cancelAnimationFrame(frame)
-    delete body.dataset.prompt
-    for (const key of ['room', 'left', 'right', 'tray', 'x', 'y', 'width', 'height', 'scale']) body.style.removeProperty(`--prompt-${key}`)
+    // Before the boxes are read again: from where it is now, if it was still on its way.
+    sliding?.cancel()
+    clear()
+    if (closes && !inPlace && body.isConnected) slide(body, last)
   }
 }
 
-/** Only the active card follows the camera. Its editor must survive a zoom through the compact tier. */
-export function usePromptEditing(view: View, rootRef: RefObject<HTMLElement | null>): string | null {
+/**
+ * Only the active card follows the camera: the one written in, whose editor must survive a zoom through the compact
+ * tier and which is returned, and the one open, `open`, with or without the keys.
+ */
+export function usePromptEditing(view: View, rootRef: RefObject<HTMLElement | null>, open: string | null): string | null {
   const [writing, setWriting] = useState<string | null>(null)
+  const active = useRef<{ body: HTMLElement; stop(closes: boolean): void }>(undefined)
+  const opened = useRef(open)
+  opened.current = open
+  const leave = useCallback((closes = false) => {
+    active.current?.stop(closes)
+    active.current = undefined
+    setWriting(null)
+  }, [])
+  const start = useCallback(
+    (body: HTMLElement, opens: boolean) => {
+      if (!rootRef.current || active.current?.body === body) return
+      active.current?.stop(false)
+      active.current = { body, stop: follow(rootRef.current, view, body, leave, opens) }
+    },
+    [view, rootRef, leave],
+  )
   useLayoutEffect(() => {
     const canvas = rootRef.current
     if (!canvas) return
-    let active: { body: HTMLElement; stop(): void } | undefined
-    const leave = () => {
-      active?.stop()
-      active = undefined
-      setWriting(null)
-    }
     const enter = ({ target }: FocusEvent) => {
       if (!(target instanceof HTMLTextAreaElement) || !target.matches('.card2d-line .card2d-field')) return
       const body = target.closest<HTMLElement>('.card2d-body')!
-      if (active?.body === body) return
-      active?.stop()
       setWriting(body.closest<HTMLElement>('[data-node]')?.dataset.node ?? null)
-      active = { body, stop: follow(canvas, view, target, body, leave) }
+      start(body, false)
     }
     const blur = ({ relatedTarget }: FocusEvent) => {
       // A chip or Restore must not move between pointerdown and click.
-      if (active && !(relatedTarget instanceof Node && active.body.contains(relatedTarget))) leave()
+      if (!active.current || (relatedTarget instanceof Node && active.current.body.contains(relatedTarget))) return
+      if (opened.current === null) leave()
+      else setWriting(null)
     }
     canvas.addEventListener('focusin', enter)
     canvas.addEventListener('focusout', blur)
     return () => {
-      active?.stop()
+      leave()
       canvas.removeEventListener('focusin', enter)
       canvas.removeEventListener('focusout', blur)
     }
-  }, [view, rootRef])
+  }, [rootRef, start, leave])
+  useLayoutEffect(() => {
+    const body = open && rootRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(open)}"] .card2d-body.open`)
+    if (!body) return
+    start(body, true)
+    return () => {
+      if (active.current?.body === body) leave(true)
+    }
+  }, [open, rootRef, start, leave])
   return writing
 }

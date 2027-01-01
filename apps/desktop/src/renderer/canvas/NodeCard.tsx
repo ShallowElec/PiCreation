@@ -21,6 +21,7 @@ import {
   type Freshness,
   type ImageParams,
   type Offering,
+  type Recipe,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -28,6 +29,7 @@ import { stillOf } from '@picreation/kernel/shared/media'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { studioSummary } from '@picreation/kernel/shared/studio'
+import { composePrompt, readText, type TextMode } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import * as act from '../actions'
@@ -38,13 +40,15 @@ import { updateOnCard } from '../film/settingPictures'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
 import { Film, Generate, Headphones, Picture } from '../icons'
-import { creationTitle } from '../labels'
+import { creationTitle, modelTitle } from '../labels'
+import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
 import {
   BusyRun,
   cardInputIssue,
   CardInputs,
+  CardRun,
   castLack,
   chooseModel,
   ControlRow,
@@ -57,9 +61,9 @@ import {
   PromptWith,
   placeStop,
   ResultsStrip,
+  SettingTags,
   stripFits,
   runOrFix,
-  SoloControls,
   Stopped,
   unsupported,
   useLacks,
@@ -76,6 +80,7 @@ import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import { ModelTools, planForCard } from './ModelTools'
 import { runBlocker } from './ModelPicker'
+import { cardOpen, openCard } from './params'
 import { InputPorts } from './Ports'
 import { staleWhy } from './RecipeBar'
 import { runLook } from './runLook'
@@ -94,7 +99,7 @@ export { TextCard } from './cards/TextCard'
 interface CardProps extends CommonCardProps {
   /** The width of thumbnail the media loads, or null for its full file. */
   thumb: ThumbWidth | null
-  /** It is the one thing selected: its prompt is a field, and its control row, results and run button show. */
+  /** It is the one thing selected: its run button shows, and it may be open. */
   solo: boolean
   /** The reviewed asset, not necessarily the result this card still shows. */
   recommended?: string | undefined
@@ -343,6 +348,7 @@ function PictureCardView(props: CardProps) {
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
   const starting = useStore(store, (s) => s.starting.has(id))
   const stopped = useStopped(store, id)
+  const key = useKeyOf(store)
   // AgentMark follows the words and fade itself. Only gaining or losing the mark changes the card.
   const marks = marksOf(store)
   const marked = useSyncExternalStore(
@@ -355,16 +361,28 @@ function PictureCardView(props: CardProps) {
   const active = selected || renaming || seenBy || marked || drop || dragTakes !== null || away || chosen || choosingModel || needing[0]
   // A missing model or a changed recipe affects the next run, not the picture already made. Keep actual problems in view.
   const attention = run || starting || awaited || stopped || note || held || unfit || recommended || planned?.plan.problem
-  const resting = singleStill && !active && !attention && !links?.some(({ step, fresh }) => step.on && !fresh)
-  const artwork = useMemo(() => {
-    if (!resting || !p?.recipe) return resting
+  // What a linked picture or someone who comes along lacks, or what the model cannot do with them, is said on the card.
+  const troubled = useMemo(() => {
+    if (!p?.recipe) return false
     // Use the same inputs as CardInputs, without reading every edge in the document for each card.
-    if (linkedInputs.some((i) => i.empty) || cast.some((one) => castLack(one, undefined)?.tone)) return false
+    if (linkedInputs.some((i) => i.empty) || cast.some((one) => castLack(one, undefined)?.tone)) return true
     const roles: Socket[] = linkedInputs.map((i) => i.role)
     if (from) roles.push(PROMPT)
     for (const one of cast) for (const _asset of one.adds) roles.push('reference')
-    return !cardInputIssue(backend, p.recipe, roles)
-  }, [resting, p, linkedInputs, cast, from, backend])
+    return !!cardInputIssue(backend, p.recipe, roles)
+  }, [p, linkedInputs, cast, from, backend])
+  const artwork = singleStill && !troubled && !active && !attention && !links?.some(({ step, fresh }) => step.on && !fresh)
+  // Nothing stands in the picture's place: what it is made from is written there.
+  const free = !result && !run && !awaited && !starting
+  const asked = useStore(store, (s) => cardOpen(s, id))
+  const kept = useStore(store, (s) => s.openCard === id)
+  // What asked for a setting lets go of it once it is made; the card stays open until the person closes it. Drawn too
+  // small for its controls, it closes.
+  useEffect(() => {
+    if (tier !== 'full') {
+      if (kept) store.set({ openCard: null })
+    } else if (solo && asked && !kept && !free) store.set({ openCard: id })
+  }, [store, id, tier, solo, asked, kept, free])
   const lacked = useLacks(store, artwork ? null : (p?.recipe ?? null), made)?.needs.length ?? 0
   const lacks = held?.engine ? 0 : lacked
   if (!p) return null
@@ -418,23 +436,20 @@ function PictureCardView(props: CardProps) {
   const body = !artwork && tier === 'full'
   const recipe = body ? p.recipe : null
   const studio = recipe?.creation?.studio
-  // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
-  // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
-  const controls = !!recipe && (solo || chosen || choosingModel || needing[0] || (hovered && !selected))
-  // Where it shows no control row to hold its run's stop, as an imported picture has none and no card selected with
-  // others grows one, the stop gets a row of its own while the card is the one selected or under the pointer, as a
-  // control row would show: it holds nothing else, so nothing takes the stop's place under the pointer as the run ends.
-  const lone = controls || !(solo || hovered) ? null : (stop ?? (stopped !== null ? <Stopped said={stopped} /> : null))
-  // Its row says what it lacks where it shows: by the one selected's run button, or else by a chip in that button's
-  // place, but for the one selected on a page that may not run, which keeps its greyed button.
-  const lacksInRow = controls && (solo ? mayRun : lacks > 0)
-  // 不支持 is said in the row only by the one selected's run button, when nothing before it in `recipeStop`'s order is.
-  const unfitInRow = controls && solo && mayRun && !lacks && !runBlocker(backend, p.recipe?.model ?? '')
-  // Held back is said by the one selected's run button, which comes first in `recipeStop`'s order.
-  const heldInRow = controls && solo && mayRun
+  // A picture that has a prompt is written in its place while that is free, so the card is as large before as after.
+  const writes = !!recipe && free && !studio && prompted(backend, p)
+  const open = !!recipe && (asked || (solo && (free || !!studio)))
+  // A card with nothing in its picture's place shows its controls under the pointer too, which makes it no larger.
+  const controls = open || (!!recipe && (free || !!studio) && hovered && !selected)
+  const ended = stopped === null ? undefined : <Stopped said={stopped} />
+  const runs = solo && mayRun && !!recipe
+  // The one selected's run button says what it lacks, and for the others the chip in that button's place. 不支持 it says
+  // only when nothing before it in `recipeStop`'s order is; held back comes first there.
+  const lacksSaid = runs || (lacks > 0 && (controls || needing[0]))
+  const unfitSaid = runs && !lacks && !runBlocker(backend, p.recipe?.model ?? '')
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
   const own =
-    controls && solo && recipe ? (
+    open && solo && recipe ? (
       <fieldset disabled={!mayEdit}>
         <PromptField store={store} id={id} recipe={recipe} line asked {...(mayRun ? { run: go } : {})} />
       </fieldset>
@@ -445,24 +460,86 @@ function PictureCardView(props: CardProps) {
   // others that stopped with it. A failure of the edit steps is retried by running the steps alone, never by making the
   // picture again, which the run button does; an imported picture has no recipe to make it again from, and a task on
   // Google Colab was not of the recipe.
-  const ran = solo && mayRun && !!recipe
   const retry =
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
         ? (shown?: ShownPlaces) => void act.retrySteps(store, run, shown)
-        : p.recipe && (!ran || run.retry?.all)
+        : p.recipe && (!runs || run.retry?.all)
           ? run.retry
             ? () => void act.retryPicture(store, run)
             : go
           : undefined
-  const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
   const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined
-  const strip = controls && solo && older && !overview && stripFits(rect.h, !!clip || !!audio, !!failed)
+  const strip = open && solo && older && !overview && stripFits(rect.h, !!clip || !!audio, !!failed)
   const over = strip || !!failed
   // The strip's 全部 says the count; a failure's band carries it.
-  const count = older && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
+  const count =
+    older &&
+    !strip &&
+    !overview &&
+    (tier === 'full' ? (
+      <button
+        className="card2d-count"
+        aria-label={`浏览全部 ${p.results.length} 个结果`}
+        data-tip={`浏览结果 ${key('review')}`}
+        onClick={() => actions.review(id)}
+      >
+        {p.results.length}
+      </button>
+    ) : (
+      <span className="card2d-count">{p.results.length}</span>
+    ))
+  // At the end of the closed card's line, where the run button stands on an open one too: what it takes to go on, and the
+  // stop of a run in that place, worded, so a click as the run ends lands on that button again. The one selected on a
+  // page that may not run keeps it greyed, so the page says why rather than seeming to lack one.
+  const controlled = { store, id, run, freshness, made, also, go, needing }
+  const greyed = (
+    <span className="card2d-go blocked">
+      <Unavailable look="card2d-run" reason="viewer" label="生成">
+        <Generate />
+        <span className="card2d-value">生成</span>
+      </Unavailable>
+    </span>
+  )
+  const halt = stop ?? ended
+  const runSlot = (apart: 'all' | 'price') =>
+    !recipe ? null : runs ? (
+      (stop ?? <CardRun {...controlled} recipe={recipe} apart={apart} />)
+    ) : (solo || hovered) && halt ? (
+      halt
+    ) : lacks > 0 && !solo && (controls || needing[0]) ? (
+      <LacksMenu store={store} id={id} recipe={recipe} made={made} shown={needing} />
+    ) : (
+      solo && greyed
+    )
+  const line = studio ? (
+    <span className="card2d-prompt">{studioSummary(studio)}</span>
+  ) : solo && recipe && !open ? (
+    <ClosedLine store={store} id={id} recipe={recipe} words={words} from={fromText} mode={storedTextMode(node)} />
+  ) : from && fromText && recipe ? (
+    <PromptWith
+      store={store}
+      target={open && solo ? id : undefined}
+      onMode={mayEdit ? (mode) => act.joinText(store, id, mode) : undefined}
+      from={fromText}
+      mode={storedTextMode(node)}
+      prompt={words}
+      settings={cast}
+      own={own}
+      invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
+      {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
+    />
+  ) : !prompted(backend, p) ? (
+    // The line keeps its room, which the card's size counts (CARD_CHROME).
+    <span />
+  ) : (
+    <>
+      {own}
+      {open && solo && mayEdit && recipe && <SnippetPort />}
+    </>
+  )
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
       <TitleRow
@@ -488,9 +565,9 @@ function PictureCardView(props: CardProps) {
             stale={busy ? null : staleWhy(freshness)}
             busy={busy}
             liked={liked}
-            lacks={lacksInRow ? 0 : lacks}
-            unfit={unfitInRow ? null : unfit}
-            held={heldInRow ? null : held}
+            lacks={lacksSaid ? 0 : lacks}
+            unfit={unfitSaid ? null : unfit}
+            held={runs ? null : held}
             compact={tier === 'compact'}
           />
         )}
@@ -501,7 +578,7 @@ function PictureCardView(props: CardProps) {
         <div className="card2d-box">
           {mark}
           <div className="card2d-media" style={media}>
-            {overview ? (
+            {writes ? null : overview ? (
               <JustMade
                 store={store}
                 id={id}
@@ -568,7 +645,10 @@ function PictureCardView(props: CardProps) {
             )}
           </div>
           {body && (
-            <div className="card2d-body">
+            <div
+              className={`card2d-body${writes ? ' in-place' : open && !free ? ' open' : ''}`}
+              style={writes ? ({ '--media-h': `${rect.h}px` } as CSSProperties) : undefined}
+            >
               {/* What the result did not follow, one line whatever its length: it takes 24 px of the room below the card,
                   which the control row leaves it while it does not show, and the gap to the next card while it does. */}
               {note && (
@@ -576,7 +656,7 @@ function PictureCardView(props: CardProps) {
                   {note}
                 </p>
               )}
-              {recipe && !studio && (
+              {recipe && !studio && (open || free || troubled) && (
                 <CardInputs
                   store={store}
                   model={recipe.model}
@@ -587,38 +667,15 @@ function PictureCardView(props: CardProps) {
                   takeOff={(entityId) => void act.takeSettingOff(store, id, entityId)}
                   update={(entityId) => updateOnCard(store, id, entityId)}
                   hasPromptLink={!!fromText}
-                  expanded={solo}
+                  expanded={open && solo}
                   mayEdit={mayEdit}
                   onFixModel={() => chooseModel(store, id)}
                 />
               )}
               <div className="card2d-line">
-                {studio ? (
-                  <span className="card2d-prompt">{studioSummary(studio)}</span>
-                ) : from && fromText && recipe ? (
-                  <PromptWith
-                    store={store}
-                    target={solo ? id : undefined}
-                    onMode={mayEdit ? (mode) => act.joinText(store, id, mode) : undefined}
-                    from={fromText}
-                    mode={storedTextMode(node)}
-                    prompt={words}
-                    settings={cast}
-                    own={own}
-                    invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
-                    {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
-                  />
-                ) : !prompted(backend, p) ? (
-                  // The line keeps its room, which the card's size counts (CARD_CHROME).
-                  <span />
-                ) : (
-                  <>
-                    {own}
-                    {solo && mayEdit && recipe && <SnippetPort />}
-                  </>
-                )}
+                {line}
                 {mayEdit && !recipe && result && <StudioButton store={store} id={id} />}
-                {planned && recipe && (
+                {planned && recipe && controls && (
                   <ModelTools
                     key={id}
                     target={id}
@@ -632,61 +689,30 @@ function PictureCardView(props: CardProps) {
                     mode={storedTextMode(node)}
                   />
                 )}
+                {!controls && solo && recipe && <SettingTags store={store} recipe={recipe} count={freshness !== 'fresh'} />}
+                {!controls && runSlot('price')}
               </div>
               {controls && recipe && (
                 <div className="card2d-controls">
-                  {solo && mayRun ? (
-                    <SoloControls
-                      store={store}
-                      id={id}
-                      recipe={recipe}
-                      w={rect.w}
-                      made={made}
-                      run={run}
-                      freshness={freshness}
-                      also={also}
-                      go={go}
-                      choosing={choosing}
-                      needing={needing}
-                      select={actions.select}
-                      locked={!mayEdit}
-                      stop={stop}
-                    />
-                  ) : (
-                    <ControlRow
-                      store={store}
-                      edit={act.pictureEdit(store, id)}
-                      recipe={recipe}
-                      node={id}
-                      solo={solo}
-                      w={rect.w}
-                      choosing={choosing}
-                      settings={panel}
-                      locked={!mayEdit}
-                      stop={stop ?? (stopped && <Stopped said={stopped} />)}
-                      run={
-                        lacks && !solo ? (
-                          <LacksMenu store={store} id={id} recipe={recipe} made={made} shown={needing} />
-                        ) : (
-                          // The one selected on a page that may not run keeps its run button where it is, greyed, so
-                          // the page says why rather than seeming to lack one.
-                          solo && (
-                            <span className="card2d-go blocked">
-                              <Unavailable look="card2d-run" reason="viewer" label="生成">
-                                <Generate />
-                                <span className="card2d-value">生成</span>
-                              </Unavailable>
-                            </span>
-                          )
-                        )
-                      }
-                    />
-                  )}
+                  <ControlRow
+                    store={store}
+                    edit={act.pictureEdit(store, id)}
+                    recipe={recipe}
+                    node={id}
+                    choosing={choosing}
+                    settings={<PanelButton store={store} id={id} solo={solo} select={actions.select} />}
+                    locked={!mayEdit}
+                    count={freshness !== 'fresh'}
+                    stop={runs ? stop : halt}
+                    run={runSlot('all')}
+                    close={free || studio ? undefined : () => store.set({ openCard: null })}
+                  />
                 </div>
               )}
-              {lone && (
+              {/* An imported picture has no run button for the stop of its steps to stand in place of. */}
+              {!recipe && (solo || hovered) && halt && (
                 <div className="card2d-controls">
-                  <div className="card2d-row">{lone}</div>
+                  <div className="card2d-row">{halt}</div>
                 </div>
               )}
             </div>
@@ -724,6 +750,45 @@ function PictureCardView(props: CardProps) {
  * actually take.
  */
 const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || modelInputs(backend, p.recipe.model, p.recipe.output).prompt
+
+/**
+ * The line of a closed card that is the one selected: what its picture is made from, as it goes out with the text linked
+ * to it, or its model where that takes no words. A click opens the card, with the keys in its prompt, as `P` does.
+ */
+function ClosedLine({
+  store,
+  id,
+  recipe,
+  words,
+  from,
+  mode,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  words: string
+  from: string | undefined
+  mode: TextMode | undefined
+}) {
+  const key = useKeyOf(store)
+  const text = useStore(store, (s) => (from ? readText(s.doc.nodes[from])?.text : undefined))
+  const title = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
+  const takesWords = useStore(store, (s) => modelInputs(s.backend, recipe.model, recipe.output).prompt)
+  const said = takesWords ? (text === undefined ? words : composePrompt(words, text, mode)).trim() : title
+  const tip = `编辑提示词和参数 ${key('prompt')}`
+  return (
+    <button
+      type="button"
+      className={`card2d-prompt${said ? '' : ' none'}`}
+      aria-expanded={false}
+      aria-description={tip}
+      data-tip={tip}
+      onClick={() => openCard(store, id)}
+    >
+      {said || '无提示词'}
+    </button>
+  )
+}
 
 /**
  * The prompt `words`, one line; an imported picture, which has none, says its size instead. One a text feeds says

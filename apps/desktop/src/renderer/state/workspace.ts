@@ -408,8 +408,11 @@ export interface WorkspaceState extends PersonalWorkspace {
   inspectorLent: string | null
   /** The panel of a picture's own page is folded: open on every new page, where it holds what the page is for. */
   pageFolded: boolean
-  /** What the control row of the one picture selected, `id`, has no room for, which 更多参数 then holds. */
-  rowLeft: { id: string; shape: boolean; tier: boolean } | null
+  /**
+   * The picture whose card shows its prompt and settings under its picture (`cardOpen`); null once the person closes it
+   * or selects something else. This page's alone: neither saved nor undone.
+   */
+  openCard: string | null
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
   /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
@@ -480,7 +483,7 @@ export function workspaceState(): WorkspaceState {
     inspectorFolded: true,
     inspectorLent: null,
     pageFolded: false,
-    rowLeft: null,
+    openCard: null,
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
     boardPicks: {},

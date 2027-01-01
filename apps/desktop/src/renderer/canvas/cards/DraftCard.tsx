@@ -30,7 +30,8 @@ import { creationTitle, modelTitle, tierName } from '../../labels'
 import { holds, useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
 import type { Rect } from '../camera'
-import { CardInputs, ControlRow, DraftGo, draftText, PromptWith, type LeftOut, type LinkedInput } from '../CardControls'
+import { CardInputs, ControlRow, DraftGo, PromptWith, type LinkedInput } from '../CardControls'
+import { choicesOf } from '../cardControls/RecipeChips'
 import { Chip, Text } from '../controls'
 import { DRAFT, ownWordsShown, type NotMade } from '../hooks/useDraft'
 import { useNewPicture } from '../hooks/useNewPicture'
@@ -41,7 +42,7 @@ import { InputPorts } from '../Ports'
 import type { SaidCost } from '../prices'
 import {
   CompareMenu,
-  DurationItems,
+  CountItems,
   FpsItems,
   othersOf,
   OutputItems,
@@ -175,7 +176,7 @@ export function DraftCard({
     if (!blocked && !issue) create(true, others)
   })
   const video = recipe.output === 'video'
-  const model = backend.models.find((m) => m.id === recipe.model)
+  const { model, tiered } = choicesOf(backend, recipe)
   // It has the keys as it opens; not made, it takes them back unless another field has them by then.
   const [takesKeys, setTakesKeys] = useState(!making)
   useEffect(() => setTakesKeys(!making && !isTyping(document.activeElement)), [making])
@@ -192,13 +193,15 @@ export function DraftCard({
       onEscape={leave}
     />
   )
+  // Written in its picture's place, unless something else is said there.
+  const writes = takesPrompt && !notMade && !(awaited && starts)
   const comparing = others.length > 0 ? `对比 ${others.length}` : undefined
   // A run refused for a model picked in 对比 flashes ⚙, which holds 对比, and its menu marks the model.
   const refused = useRefusedPick(store, DRAFT, others)
   // Only the settings its model takes, as the inspector shows them: a workflow keeps the rest as it has them.
   const taken = takes(backend, recipe)
-  // A draft has no inspector, so what its row leaves out (`left`) is set in this menu.
-  const settings = (left: LeftOut) => (
+  // A draft has no inspector, so what its row does not hold is set in this menu.
+  const settings = (
     <Chip
       label={
         <>
@@ -218,18 +221,16 @@ export function DraftCard({
               <OutputItems outputs={outputs} recipe={recipe} set={(patch) => edit.set(fitChange(recipe, patch, backend))} close={close} />
             </MenuGroup>
           )}
-          {left.tier && (
+          {tiered && (
             <MenuGroup name="质量">
               <TierItems model={model} recipe={recipe} set={edit.set} close={close} />
             </MenuGroup>
           )}
-          {video && left.shape && (
-            <MenuGroup name="时长">
-              <DurationItems model={model} recipe={recipe} set={edit.set} close={close} />
-            </MenuGroup>
-          )}
-          {/* On the card a video's length takes its shape's place, as a narrow row leaves it out, so it is set here. */}
-          {(video ? taken.size : left.shape) && (
+          <MenuGroup name="数量">
+            <CountItems recipe={recipe} set={edit.set} close={close} />
+          </MenuGroup>
+          {/* On the card a video's length takes its shape's place, so its shape is set here. */}
+          {video && taken.size && (
             <MenuGroup name="比例">
               <SizeItems model={model} recipe={recipe} set={edit.set} close={close} />
             </MenuGroup>
@@ -360,10 +361,17 @@ export function DraftCard({
       <div className="card2d-stack">
         <div className="card2d-box" inert={making}>
           <div className="card2d-media" style={{ height: rect.h }}>
-            {awaited && starts ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>}
+            {awaited && starts ? (
+              <StartProgress store={store} />
+            ) : (
+              !writes && <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>
+            )}
             {notMade && <NotMadeBand notMade={notMade} />}
           </div>
-          <div className="card2d-body">
+          <div
+            className={writes ? 'card2d-body in-place' : 'card2d-body'}
+            style={writes ? ({ '--media-h': `${rect.h}px` } as CSSProperties) : undefined}
+          >
             <CardInputs
               store={store}
               model={recipe.model}
@@ -423,7 +431,6 @@ export function DraftCard({
                 store={store}
                 edit={edit}
                 recipe={recipe}
-                w={rect.w}
                 run={
                   <DraftGo
                     store={store}
@@ -433,14 +440,14 @@ export function DraftCard({
                     issue={issue}
                     go={go}
                     menu={menu}
+                    apart
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
                 draft={plan}
-                runText={draftText(cost, blocked, issue)}
                 choosing={choosing}
                 settings={settings}
-                settingsText={comparing}
+                count
               />
             </div>
           </div>

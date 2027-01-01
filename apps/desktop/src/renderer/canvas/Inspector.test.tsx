@@ -373,27 +373,16 @@ const leveledHere = {
   runsOn: {},
 } as unknown as BackendInfo
 
-const ON_CARD = ['描述你想要的画面', '运行于', '质量', '比例', '数量']
-const BESIDE = ['反向提示词', '输入', '自定义尺寸', '步数', '种子']
+const ON_CARD = ['描述你想要的画面', '运行于', '比例']
+const BESIDE = ['反向提示词', '质量', '输入', '数量', '自定义尺寸', '步数', '种子']
 
-it.each<['full' | 'compact', string[]]>([
-  ['full', BESIDE],
+it.each<['full' | 'compact', string, string | null, string[]]>([
+  ['full', 'open', 'n1', BESIDE],
   // 自定义 is in 比例's own menu there.
-  ['compact', [...ON_CARD, ...BESIDE.filter((word) => word !== '自定义尺寸')]],
-])('更多参数 beside a card drawn %s holds what that card does not', async (tier, holds) => {
-  expect(await labelled(tier, [...ON_CARD, ...BESIDE], made({ tier: 'high' }))).toEqual(holds)
-})
-
-it('更多参数 holds 比例 and 质量 of a card too narrow for them', async () => {
-  const left = { rowLeft: { id: 'n1', shape: true, tier: true } }
-  expect(await labelled('full', ON_CARD, made({ tier: 'high' }), left)).toEqual(['质量', '比例'])
-})
-
-it('a narrow card selected leaves its 比例 to 更多参数', async () => {
-  const node = picture('n1', made({ tier: 'high' }))
-  const { page } = selectedCard(leveledHere, null, { ...node, params: { ...node.params, size: 240 } })
-  await page.settle()
-  expect(page.text()).toContain('比例')
+  ['full', 'closed', null, [...ON_CARD, ...BESIDE.filter((word) => word !== '自定义尺寸')]],
+  ['compact', 'closed', null, [...ON_CARD, ...BESIDE.filter((word) => word !== '自定义尺寸')]],
+])('更多参数 beside a card drawn %s and %s holds what that card does not', async (tier, _, openCard, holds) => {
+  expect(await labelled(tier, [...ON_CARD, ...BESIDE], made({ tier: 'high' }), { openCard })).toEqual(holds)
 })
 
 it('更多参数 is closed until it is opened, then stays so for every selection and after a restart', async () => {
@@ -451,22 +440,27 @@ it('a chooser open on a card goes with its controls as the person zooms out, ope
   expect([before, open(), page.tagged('aside').length, store.state.choosingModel]).toEqual([true, false, 0, null])
 })
 
-it.each<['full' | 'compact', boolean]>([
-  ['full', false],
-  ['compact', true],
-])('更多参数 beside a card drawn %s has 创作 and the heading 提示词 only where the card has neither: %j', async (tier, shown) => {
-  const store = storeWith([picture('n1')], [], leveledHere)
-  const tiers = new CardTiers()
-  tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
-  await page.settle()
-  expect({
-    make: page.said().includes('创作工具箱'),
-    // The headings: with the prompt on the card, what must not appear is all the panel has of words.
-    prompt: page.said().includes('提示词'),
-    negative: page.said().includes('反向提示词'),
-  }).toEqual({ make: shown, prompt: shown, negative: !shown })
-})
+it.each<['full' | 'compact', string | null, boolean]>([
+  ['full', 'n1', false],
+  ['full', null, true],
+  ['compact', null, true],
+])(
+  '更多参数 beside a card drawn %s, open %s, has 创作 and the heading 提示词 only where the card has neither: %j',
+  async (tier, openCard, shown) => {
+    const store = storeWith([picture('n1')], [], leveledHere)
+    store.set({ openCard })
+    const tiers = new CardTiers()
+    tiers.draw('n1', 320, tier === 'full' ? 1 : 0.5, true)
+    const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
+    await page.settle()
+    expect({
+      make: page.said().includes('创作工具箱'),
+      // The headings: with the prompt on the card, what must not appear is all the panel has of words.
+      prompt: page.said().includes('提示词'),
+      negative: page.said().includes('反向提示词'),
+    }).toEqual({ make: shown, prompt: shown, negative: !shown })
+  },
+)
 
 it.each<[string, 'full' | 'compact', object, boolean]>([
   ['not of a card that shows ⚙', 'full', {}, false],
@@ -489,7 +483,7 @@ it.each([
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
-    runs: page.said().filter((b) => b.startsWith('再生成')).length,
+    runs: page.said().filter((b) => b.startsWith('再来')).length,
     over: page.tagged('div').some((a) => a.class === 'bar selection-run'),
   }).toEqual(where)
 })
@@ -501,7 +495,7 @@ it('keeps the active card draft and a single run action when zooming out to comp
   await page.type(field, '雾中灯塔\n海面很安静')
   await page.settle(() => view.setCamera({ x: 30, y: 20, z: 0.4 }))
   expect(page.valueOf(field)).toBe('雾中灯塔\n海面很安静')
-  expect(page.said().filter((b) => b.startsWith('再生成'))).toHaveLength(1)
+  expect(page.said().filter((b) => b.startsWith('再来'))).toHaveLength(1)
   expect(execute).not.toHaveBeenCalled()
   await page.type(field, '海边的灯塔')
 })
@@ -2148,7 +2142,7 @@ it('a model field’s value out of its range says so in the field’s words and 
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const { page } = flowed({ model: 'flow', plugins: { 'acme.flow': { duration: 20 } } })
   await page.settle()
-  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('再生成 1 张不支持')]).toEqual([true, true])
+  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('再来一张不支持')]).toEqual([true, true])
 })
 
 it('a value set for another model’s field of the same id is unset for this model, so neither checked nor blocking', async () => {
@@ -2159,7 +2153,7 @@ it('a value set for another model’s field of the same id is unset for this mod
     modelFields: { 'acme.flow': { duration: { model: 'm', title: '时长' } } },
   })
   await page.settle()
-  expect([page.text().includes('不能大于'), page.said().includes('再生成 1 张不支持')]).toEqual([false, false])
+  expect([page.text().includes('不能大于'), page.said().includes('再来一张不支持')]).toEqual([false, false])
 })
 
 it('高级 shows the recipe’s sampler and scheduler for a model no backend here offers, as one not installed', async () => {

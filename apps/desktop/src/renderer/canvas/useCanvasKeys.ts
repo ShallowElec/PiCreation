@@ -18,7 +18,7 @@ import { toast } from '../toast'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
-import { paramsOpen, showParams } from './params'
+import { openCard, paramsOpen, showParams } from './params'
 import { copy, transfer } from './clipboard'
 import { pickOf } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
@@ -305,6 +305,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
             prompt: (id) => t.askPrompt(id),
           })
       },
+      // Kept from the prompt it opens, which would otherwise get the letter.
+      prompt: (e) => {
+        if (!solo) return
+        e.preventDefault()
+        openCard(store, solo)
+      },
       openDepth: () => solo && t.openDepth(solo),
       compare: () => t.compare(),
       review: () => t.review.open(scene.comparable),
@@ -404,6 +410,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       return true
     },
     deselect: () => {
+      if (store.state.openCard !== null) return store.set({ openCard: null })
       setSelection(NOTHING)
       setEdgeSelected(null)
     },

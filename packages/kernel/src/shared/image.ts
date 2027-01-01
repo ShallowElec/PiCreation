@@ -1246,6 +1246,13 @@ export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept
 }
 
 /**
+ * The tier of `tiers` a new picture starts at: the user's default, `wanted`, where the model has it, else high, which is
+ * fast and close to exact on every GPU MOSS-Image runs on; the exact tier is a choice, not the default.
+ */
+export const startingTier = (tiers: readonly string[], wanted: string): string =>
+  tiers.includes(wanted) ? wanted : tiers.includes('high') ? 'high' : (tiers[0] ?? wanted)
+
+/**
  * The recipe a new picture starts from: the user's defaults where the backend still offers them, else its first
  * choices; the sampling values are MOSS-Image's own (euler with its schedule, CFG 3, shift 5).
  */
@@ -1256,9 +1263,7 @@ export function defaultRecipe(
 ): Recipe {
   const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
   const model = pictures.find((m) => m.id === settings.model) ?? pictures[0]
-  // High is fast and close to exact on every GPU MOSS-Image runs on; the exact tier is a choice, not the default.
-  const tiers = model?.tiers ?? []
-  const tier = tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? settings.tier)
+  const tier = startingTier(model?.tiers ?? [], settings.tier)
   const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
   const offers = 'backends' in backend ? offersFor(backend, model?.id ?? '') : backend
   const adapter = controlFor(backend, model?.id ?? '', offers.controls)

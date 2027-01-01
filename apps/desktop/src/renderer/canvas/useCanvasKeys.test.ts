@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -89,6 +90,30 @@ it('Shift+P goes to the project page', async () => {
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.library({} as KeyboardEvent)
   await vi.waitFor(() => expect(store.state.home).toBe(true))
+})
+
+it('P writes in the one picture selected, keeping its letter, and Escape closes its card before it lets go of it', () => {
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, NOTHING_OFFERED, '灯塔')
+  const n1 = { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '灯塔', recipe, results: [], current: 0, size: 320 } }
+  const backend = { models: [], backends: [], runsOn: {} }
+  const document = { nodes: { n1 }, edges: {} }
+  const store = new Store({ runs: [], preferences: {}, document, backend } as unknown as Session, { state: 'idle' })
+  const setSelection = vi.fn()
+  const scene = { selected: new Set(['n1']), solo: 'n1' }
+  const targets = { store, scene, setSelection, setEdgeSelected: vi.fn() }
+  const { handlers, deselect } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  const preventDefault = vi.fn()
+  handlers.prompt({ preventDefault } as unknown as KeyboardEvent)
+  const pressed = { writes: store.state.writePrompt, kept: preventDefault.mock.calls.length }
+  store.set({ writePrompt: null, openCard: 'n1' })
+  deselect()
+  const once = { open: store.state.openCard, letGo: setSelection.mock.calls.length }
+  deselect()
+  expect({ pressed, once, twice: setSelection.mock.calls.length }).toEqual({
+    pressed: { writes: 'n1', kept: 1 },
+    once: { open: null, letGo: 0 },
+    twice: 1,
+  })
 })
 
 it('I opens 更多参数, and closes it again', () => {

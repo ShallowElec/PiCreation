@@ -165,7 +165,7 @@ it.each<[string, { cost?: ReturnType<typeof usd>; seconds?: number }, string, st
   await toolbar.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const button = toolbar.tagged('button').find((b) => String(b['aria-label'] ?? b['data-tip']).startsWith('变体'))
-  expect(toolbar.text()).toBe(`${label}用作参考做同款`)
+  expect(toolbar.text()).toBe(`${label}`)
   expect(String(button?.['data-tip'])).toContain(tip)
 })
 
@@ -204,8 +204,8 @@ it.each([
   ['no installed models', [], []],
   ['text only', ['text-to-image', 'text-to-video'], []],
   ['a base image only', ['image-to-image'], []],
-  ['a reference for video only', ['text-to-video', 'references'], ['图生视频']],
-  ['a video first frame', ['image-to-video'], ['图生视频']],
+  ['a reference for video only', ['text-to-video', 'references'], ['生成视频']],
+  ['a video first frame', ['image-to-video'], ['生成视频']],
   ['a reference picture', ['text-to-image', 'references'], ['用作参考']],
 ])('the picture toolbar and menu only open compatible choices with %s', async (_, capabilities, expected) => {
   const store = page(['view', 'edit', 'run'], false)
@@ -220,8 +220,9 @@ it.each([
   const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
   const menu = await menuOf(store, ['p'], { verbs: () => verbs })
-  const choices = ['图生视频', '用作参考']
-  expect(choices.filter((name) => toolbar.said().some((s) => s.startsWith(name)))).toEqual(expected)
+  const choices = ['生成视频', '用作参考']
+  const onBar = expected.filter((name) => name === '生成视频')
+  expect(choices.filter((name) => toolbar.said().some((s) => s.startsWith(name)))).toEqual(onBar)
   expect(choices.filter((name) => entry(menu, name))).toEqual(expected)
 })
 
@@ -238,10 +239,10 @@ it('the video shortcut follows the compatible location until the user chooses an
   })
   const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
-  expect(toolbar.said().some((name) => name.startsWith('图生视频'))).toBe(true)
+  expect(toolbar.said().some((name) => name.startsWith('生成视频'))).toBe(true)
   store.set({ backend: { ...store.state.backend, runsOn: { v: 'other' } } })
   await toolbar.settle()
-  expect(toolbar.said().some((name) => name.startsWith('图生视频'))).toBe(false)
+  expect(toolbar.said().some((name) => name.startsWith('生成视频'))).toBe(false)
 })
 
 /** Sets params of picture `p`. */
@@ -253,38 +254,27 @@ function setParams(store: Store, params: object) {
 it('the toolbar holds the same buttons in the same places before, during and after the run that makes its picture', async () => {
   const store = withInputs()
   const { results } = store.state.doc.nodes.p!.params
-  const [imageToVideo, reference] = [vi.fn(), vi.fn()]
-  const verbs = { variant: none, same: none, reference, imageToVideo, focus: none, edit: none }
+  const imageToVideo = vi.fn()
+  const verbs = { variant: none, same: none, reference: none, imageToVideo, focus: none, edit: none }
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
   const shown = async (change: () => void) => {
     await toolbar.settle(change)
     const buttons = toolbar.tagged('button').map((b) => [String(b['aria-label']).split(/[： ]/)[0], b['aria-disabled'] === 'true'])
     return { buttons, words: toolbar.text() }
   }
-  const names = ['变体', '编辑', '图生视频', '用作参考', '做同款', '聚焦', '更多']
-  const words = '变体编辑图生视频用作参考做同款'
-  const awaited = { buttons: names.map((name) => [name, name === '图生视频' || name === '用作参考']), words }
+  const names = ['编辑', '变体', '生成视频', '喜欢', '更多']
+  const words = '编辑变体生成视频'
+  const awaited = { buttons: names.map((name) => [name, name === '生成视频' || name === '喜欢']), words }
   expect(await shown(() => setParams(store, { results: [] }))).toEqual(awaited)
   expect(await shown(() => store.set({ runs: new Map([['p', { node: 'p', state: 'running' } as never]]) }))).toEqual(awaited)
-  await toolbar.click('图生视频：生成图片后可用')
-  await toolbar.click('用作参考：生成图片后可用')
-  expect([imageToVideo.mock.calls, reference.mock.calls]).toEqual([[], []])
+  await toolbar.click('生成视频：生成图片后可用')
+  expect(imageToVideo.mock.calls).toEqual([])
   const after = await shown(() => {
     setParams(store, { results })
     store.set({ runs: new Map() })
   })
-  expect(after).toEqual({ buttons: names.map((name) => [name, false]), words })
-})
-
-it('on a phone 做同款 waits in ⋯ from before the picture is there', async () => {
-  const store = withInputs()
-  setParams(store, { results: [] })
-  const toolbar = mount(null)
-  // After the fake DOM's, which match no width.
-  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: none, removeEventListener: none }))
-  const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
-  toolbar.show(<CardTools store={store} id="p" verbs={verbs} />)
-  expect(toolbar.said().map((name) => name.split(/[： ]/)[0])).toEqual(['变体', '图生视频', '用作参考', '更多'])
+  const made = names.map((name) => [name === '喜欢' ? '取消喜欢' : name, false])
+  expect(after).toEqual({ buttons: made, words })
 })
 
 it.each([
@@ -294,37 +284,16 @@ it.each([
   const store = withInputs()
   setParams(store, { results: [], recipe: { ...(store.state.doc.nodes.p!.params['recipe'] as object), ...recipe } })
   const menu = await menuOf(store, ['p'], { verbs: () => ({ variant: none, same: none, reference: none, imageToVideo: none }) })
-  expect(['图生视频', '用作参考'].flatMap((name) => entry(menu, name)?.disabled ?? [])).toEqual(why)
+  expect(['生成视频', '用作参考'].flatMap((name) => entry(menu, name)?.disabled ?? [])).toEqual(why)
 })
 
-it('图生视频, 用作参考 and 做同款 are visible picture actions in that order', async () => {
-  const imageToVideo = vi.fn()
-  const reference = vi.fn()
-  const verbs = { variant: none, same: none, reference, imageToVideo }
-  const toolbar = mount(<CardTools store={withInputs()} id="p" verbs={verbs} />)
-  const labels = toolbar.said()
-  const index = (label: string) => labels.findIndex((name) => name.startsWith(label))
-  const video = index('图生视频')
-  const referenceIndex = index('用作参考')
-  const same = index('做同款')
-  expect(video).toBeGreaterThanOrEqual(0)
-  expect(referenceIndex).toBeGreaterThan(video)
-  expect(same).toBeGreaterThan(referenceIndex)
-  await toolbar.click(toolbar.said().find((name) => name.startsWith('图生视频')) ?? '')
-  expect({ imageToVideo: imageToVideo.mock.calls.length, reference: reference.mock.calls.length, labels: toolbar.said() }).toEqual({
-    imageToVideo: 1,
-    reference: 0,
-    labels: expect.arrayContaining([expect.stringMatching(/^图生视频/)]),
-  })
-})
-
-it('图生视频 says what asked for it: its button on the toolbar, or where the right-click menu stood', async () => {
+it('生成视频 says what asked for it: its button on the toolbar, or where the right-click menu stood', async () => {
   const imageToVideo = vi.fn()
   const verbs = vi.fn((_id: string, _menu?: object) => ({ variant: none, same: none, reference: none, imageToVideo }))
   const store = withInputs()
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs('p')} />)
-  await toolbar.click(toolbar.said().find((name) => name.startsWith('图生视频')) ?? '')
-  expect(imageToVideo).toHaveBeenLastCalledWith(expect.objectContaining({ nodeName: 'BUTTON', textContent: '图生视频' }))
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('生成视频')) ?? '')
+  expect(imageToVideo).toHaveBeenLastCalledWith(expect.objectContaining({ nodeName: 'BUTTON', textContent: '生成视频' }))
   const got: { now?: ReturnType<typeof useAdding> } = {}
   function Menu() {
     got.now = useAdding({ store, scene: { selected: new Set(['p']) }, verbs } as unknown as Parameters<typeof useAdding>[0])
@@ -332,17 +301,20 @@ it('图生视频 says what asked for it: its button on the toolbar, or where the
   }
   const card = { closest: () => ({ getAttribute: () => 'p' }) } as unknown as Element
   await mount(<Menu />).settle(() => got.now?.context({ x: 300, y: 200 }, card))
-  entry(got.now?.cardEntries('p') ?? [], '图生视频')?.run()
+  entry(got.now?.cardEntries('p') ?? [], '生成视频')?.run()
   expect({ menu: verbs.mock.lastCall?.[1], from: imageToVideo.mock.lastCall?.[0] }).toEqual({ menu: { x: 300, y: 200 }, from: null })
 })
 
-it('keeps creation tools together and the card’s duplicate like action in More', async () => {
+it('the toolbar over a picture has 编辑, 变体, 生成视频 and 喜欢, and ⋯ the other things to do with it', async () => {
   const verbs = { variant: none, same: none, reference: none, imageToVideo: none, focus: none, edit: none }
   const toolbar = mount(<CardTools store={withInputs()} id="p" verbs={verbs} />)
-  const labels = toolbar.said().map((name) => name.split(/[： ]/)[0])
-  expect(labels).toEqual(['变体', '编辑', '图生视频', '用作参考', '做同款', '聚焦', '更多'])
+  const labels = () => toolbar.said().map((name) => name.split(/[： ]/)[0])
+  const shown = labels()
   await toolbar.click('更多')
-  expect(toolbar.said()).toContain('取消喜欢')
+  expect({ shown, more: ['用作参考', '做同款', '聚焦'].filter((name) => labels().includes(name)) }).toEqual({
+    shown: ['编辑', '变体', '生成视频', '取消喜欢', '更多'],
+    more: ['用作参考', '做同款', '聚焦'],
+  })
 })
 
 /** Picture `p` with an edit step `s`: its picture made from `made`'s prompt, the step run on it when `ran`. */

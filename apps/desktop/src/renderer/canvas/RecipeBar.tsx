@@ -1199,7 +1199,7 @@ export const WaitAgain = ({ lost, look }: { lost: OpenRequest; look: string }) =
 
 /**
  * The run button's word for the picture's state. One that matches its result is made again into more results beside
- * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成
+ * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再来一张, 再来 N 段): 重新生成
  * there read as throwing the result away.
  */
 export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
@@ -1210,5 +1210,5 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
   if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
-  return `再生成 ${recipe.count} ${recipe.output === 'image' ? '张' : '段'}`
+  return `再来${recipe.count === 1 ? '一' : ` ${recipe.count} `}${recipe.output === 'image' ? '张' : '段'}`
 }

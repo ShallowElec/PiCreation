@@ -7,26 +7,11 @@ import type { ModelPick } from '../../actions'
 import { pictureInputIssue } from '../../actions/image'
 import { lostJob, ordersAgain, quietSample, useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../../ui/labels'
-import { pressCost, useCheck, useStepsCost, type useNewCost } from '../hooks/useCheck'
+import { pressCost, useCheck, useStepsCost } from '../hooks/useCheck'
 import { useDrawn } from '../prices'
-import type { PlaceBlocker } from '../ModelPicker'
 import { aboutSeconds, amounts, runLabel, useServerRate, waitLabel, waitTip, type Estimated, type RunCost } from '../RecipeBar'
 import { remadeLinks } from '../stepState'
 import { awayStop, placeStop, unsupported } from './run'
-
-/**
- * What a run button shows, for the room it takes: its word, or 选择运行位置 in its place (`blockedText`); the estimate after
- * it, which a tight row without room for it hides; and a badge beside it, such as 缺 N 项, 无法生成 or the state that
- * keeps the run from going.
- */
-export interface RunText {
-  word: string
-  estimate: string | null
-  /** `estimate` is money, or that nobody knows how much, which a card says wherever it has room (`ControlRow`). */
-  price?: true
-  timing?: string
-  badge?: string
-}
 
 /** Formats declared costs, with 价格未知 beside them for what they leave out; explicit zero prices alone read as 免费. */
 function costText(costs: readonly Cost[], unknown: boolean): string {
@@ -40,12 +25,11 @@ export function estimateText(e: Estimated | null, unknownCost = false): string |
   return e?.seconds === undefined ? null : aboutSeconds(e.seconds)
 }
 
-/** That what `estimateText` says is a price, not a time or 免费. */
-const priced = (e: Estimated | null, unknownCost = false) =>
-  unknownCost || e?.costs.some((c) => c.amount !== 0) ? { price: true as const } : {}
+/** Whether what `estimateText` says is a price, not a time or 免费, which a closed card says too. */
+const priced = (e: Estimated | null, unknownCost = false): boolean => unknownCost || !!e?.costs.some((c) => c.amount !== 0)
 
-/** An edit step might be priced even when the local generation is free. Its price isn't a measured time. */
-const timed = (e: Estimated | null) => (e?.timing && !e.unpriced && !e.costs.length ? { timing: e.timing } : {})
+/** Why the time an estimate says is what it is. An edit step might be priced though the picture is free: that is no time. */
+export const timingOf = (e: Estimated | null): string | undefined => (e && !e.unpriced && !e.costs.length ? e.timing : undefined)
 
 /**
  * The estimate as the run button's tip says it after its word, time and cost both where known, with the `rate` of the
@@ -59,14 +43,6 @@ export function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cos
   ]
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
-
-/**
- * What a run button whose word is `word` shows while `stop` keeps its run from going: a state, as 未安装 or 需密钥, is
- * a badge beside the word, which stays the verb the button is pressed for; 选择运行位置, which says what the press does,
- * takes the word's place.
- */
-const blockedText = (word: string, stop: PlaceBlocker): RunText =>
-  stop.fix === 'choose' ? { word: stop.label, estimate: null } : { word, estimate: null, badge: stop.label }
 
 /** Short single-label text for an input blocker on a run button, keeping the full reason in its tip and toast. */
 export function inputShortLabel(issue: string): string {
@@ -172,28 +148,15 @@ export function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { lost, blocked, needs, input, refusal, estimated, unknownCost, rate } = check
+  const { lost, blocked, needs, input, estimated, unknownCost, rate } = check
   const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
-  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
-  const text: RunText = blocked
-    ? blockedText(label, blocked)
-    : inputLabel
-      ? { word: inputLabel, estimate: null }
-      : { word: label, estimate, ...priced(estimated, unknownCost), ...timed(estimated), ...(badge && { badge }) }
   const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
   const steps = useStore(store, (s) => stepsToRun(remadeLinks(s.doc, id)).length)
   const does = [rest, steps > 0 && `包含 ${steps} 个编辑步骤`, again && ORDERS_AGAIN].filter(Boolean).join('，')
   const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost, rate)}`
-  return { ...check, label, about, estimate, inputLabel, text }
-}
-
-/** What DraftGo's button shows: 生成 with what the picture takes and costs, or what fixes `blocked`. */
-export function draftText(cost: ReturnType<typeof useNewCost>, blocked: PlaceBlocker | null, issue?: string | null): RunText {
-  if (blocked) return blockedText('生成', blocked)
-  if (issue) return { word: inputShortLabel(issue), estimate: null }
-  return { word: '生成', estimate: estimateText(cost, cost?.unpriced), ...priced(cost, !!cost?.unpriced), ...timed(cost) }
+  return { ...check, label, about, estimate, paid: priced(estimated, unknownCost), timing: timingOf(estimated), inputLabel }
 }
