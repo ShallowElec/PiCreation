@@ -15,7 +15,7 @@ import { remadeLinks } from '../stepState'
 import { awayStop, placeStop, unsupported } from './run'
 
 /**
- * What a run button shows, for the room it takes: its word, or 选择位置 in its place (`blockedText`); the estimate after
+ * What a run button shows, for the room it takes: its word, or 选择运行位置 in its place (`blockedText`); the estimate after
  * it, which a tight row without room for it hides; and a badge beside it, such as 缺 N 项, 无法生成 or the state that
  * keeps the run from going.
  */
@@ -62,7 +62,7 @@ export function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cos
 
 /**
  * What a run button whose word is `word` shows while `stop` keeps its run from going: a state, as 未安装 or 需密钥, is
- * a badge beside the word, which stays the verb the button is pressed for; 选择位置, which says what the press does,
+ * a badge beside the word, which stays the verb the button is pressed for; 选择运行位置, which says what the press does,
  * takes the word's place.
  */
 const blockedText = (word: string, stop: PlaceBlocker): RunText =>

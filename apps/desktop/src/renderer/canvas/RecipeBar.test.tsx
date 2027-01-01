@@ -397,7 +397,7 @@ const noFavourites = () =>
 
 it.each([
   ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
-  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '选择位置'],
+  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '未选运行位置'],
   ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
   noFavourites()

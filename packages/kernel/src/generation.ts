@@ -104,7 +104,7 @@ function executeGeneration(
 
 interface GenerationRunsOptions {
   edits: Pick<ProjectEdits, 'bus' | 'closed' | 'accountNeeded' | 'startedBy' | 'renameModels'>
-  backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'laneOf' | 'platforms' | 'newRecipe'>
+  backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'keepPlace' | 'laneOf' | 'platforms' | 'newRecipe'>
   runner: Runner
   kept: Pick<KeptRuns, 'list' | 'set'>
   runs: Pick<RunQueue, 'madeFrom' | 'spent' | 'where' | 'latest' | 'cancel' | 'states'>
@@ -144,6 +144,7 @@ export class GenerationRuns {
     if (typeof job === 'string') return job
     const blocked = this.#use.backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
+    this.#use.backends.keepPlace(job.recipe.model, origin?.account)
     const { more } = terms
     const weighed = terms.weighed?.get(node) ?? NOTHING
     const shown = terms.shown?.[node]

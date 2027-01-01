@@ -94,6 +94,8 @@ export interface SessionBackends {
   priceable(asked: TaskCall | Pick<Job, 'recipe' | 'account'>, signal: AbortSignal): Promise<void>
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
   blocked(recipe: Recipe, account: string | undefined): string | null
+  /** Has `model` stay where a run of it being queued goes; see Backends.keepPlace. */
+  keepPlace(model: string, account: string | undefined): void
   /** The models the backends list as `account` sees them, with what each takes, and what each backend offers (`Backends.info`). */
   offering(account: string | undefined): Offering
   /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`), which is `backend` when that is given. */

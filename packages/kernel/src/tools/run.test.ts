@@ -91,6 +91,7 @@ const backends: SessionBackends = {
   unpriced: (job) => (job.recipe.model === 'open' ? { task: 'generate', on: 'fal', model: 'open', platform: 'fal' } : undefined),
   priceable: async () => undefined,
   blocked: () => null,
+  keepPlace: () => undefined,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },

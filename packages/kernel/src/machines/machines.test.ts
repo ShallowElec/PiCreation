@@ -596,6 +596,7 @@ it.each([
           unpriced: (j) => c.backends.unpriced(j),
           priceable: (j, signal) => c.backends.priceable(j, signal),
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
+          keepPlace: (model, account) => c.backends.keepPlace(model, account),
           offering: (account) => c.backends.info(account),
           laneOf: () => LOCAL_LANE,
           platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },

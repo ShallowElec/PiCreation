@@ -203,6 +203,7 @@ const backends: SessionBackends = {
   unpriced: (job) => (job.recipe.model === 'open' ? { ...OPEN, task: 'generate' } : undefined),
   priceable: async () => undefined,
   blocked: () => null,
+  keepPlace: () => undefined,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
@@ -1393,6 +1394,14 @@ describe('Session', () => {
     expect(session.runs.states()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: '没有能运行「moss-image-sft」' }])
     await session.runs.settled()
     expect(generate).not.toHaveBeenCalled()
+  })
+
+  it('has the model of a run that is queued stay where it goes, for the person who asked', async () => {
+    const keepPlace = vi.fn()
+    const { session, create } = await open(APP_NODE_TYPES, { ...backends, keepPlace })
+    session.generate([create(params())], { actor: 'user', account: 'amy' })
+    expect(keepPlace.mock.calls).toEqual([['moss-image-sft', 'amy']])
+    await session.runs.settled()
   })
 
   it.each<[string, ModelSetting[] | undefined, string | null]>([

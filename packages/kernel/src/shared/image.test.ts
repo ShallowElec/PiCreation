@@ -1,7 +1,7 @@
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
-import type { BackendInfo } from './api'
+import type { BackendInfo, BackendModel, BackendSummary } from './api'
 import {
   initialSampling,
   connectBlocker,
@@ -926,6 +926,7 @@ describe('a text feeding a picture’s description', () => {
 })
 
 describe('placeOf', () => {
+  const price = { tier: '', per: 'hour' as const, amount: 2, currency: 'CNY' }
   /**
    * Model `m` offered by each of `places`, with `rented` billed by the time, the platforms named `keyless…` without the
    * person's key and `chosen` the person's choice.
@@ -951,6 +952,23 @@ describe('placeOf', () => {
     ['nowhere yet when every platform offering it lacks a key', ['keyless', 'keyless2'], undefined, undefined],
   ])('runs a model on %s', (_, places, chosen, at) => {
     expect(placeOf(info(places, chosen), 'm')).toBe(at)
+  })
+
+  const here = { ready: true, local: true as const }
+  it.each<[string, Partial<BackendSummary>[], Partial<BackendModel>, string | undefined]>([
+    ['it, the other not running', [here, { ready: false }], {}, '0'],
+    ['it once the person says so, the other running too', [here, here], {}, undefined],
+    ['it once the person says so, the other still starting its engine', [here, { ready: false, busy: '正在启动' }], {}, undefined],
+    ['it once the person says so, its owner having set a price', [here, { ready: false }], { prices: [price] }, undefined],
+    ['a platform once the person says so', [{ ready: true, cloud: true }, { ready: false }], {}, undefined],
+    ['a remote machine once the person says so', [{ ready: true, machine: 'box' }, { ready: false }], {}, undefined],
+  ])('the one place of two that can run a model now gets %s', (_, two, model, at) => {
+    const offered = {
+      models: two.map((_, i) => ({ id: 'm', backend: `${i}`, ...model })),
+      runsOn: {},
+      backends: two.map((b, i) => ({ id: `${i}`, ...b })),
+    } as unknown as Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
+    expect(placeOf(offered, 'm')).toBe(at)
   })
 })
 

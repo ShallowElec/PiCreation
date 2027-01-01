@@ -181,6 +181,7 @@ function start(
       unpriced: (job) => backends.unpriced(job),
       priceable: (asked, signal) => backends.priceable(asked, signal),
       blocked: (recipe, account) => backends.blocked(recipe, account),
+      keepPlace: (model, account) => backends.keepPlace(model, account),
       offering: (account) => backends.info(account),
       platforms: backends,
       running: (kind) => parts.plugins.running(kind.slice(0, kind.indexOf(':'))),

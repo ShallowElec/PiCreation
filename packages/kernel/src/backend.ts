@@ -53,6 +53,7 @@ import {
   inputIssue,
   levelOf,
   resolvePlace,
+  runsAt,
   runnableModels,
   samplingControls,
   shownFor,
@@ -1272,6 +1273,21 @@ export class Backends {
     await this.#runsOn.save(account, person.choices)
   }
 
+  /**
+   * Keeps where `model` runs for `account`, a run of it being queued, when that was taken as the only place that can run
+   * it now of several that offer it: another becoming ready must neither move nor stop the run, nor ask about the next.
+   */
+  keepPlace(model: string, account: string | undefined): void {
+    const [who, now] = [account ?? this.#unnamed, this.#now('model', model)]
+    const person = this.#person(account)
+    const place = this.#placeOf(model, account)
+    if (who === undefined || place === undefined || Object.hasOwn(person.choices, now)) return
+    if (this.#offering(now).length === 1 || this.#runsAt(place, now) !== 'here') return
+    person.choices = { ...person.choices, [now]: place }
+    this.#emit()
+    this.#keep(who, person)
+  }
+
   /** A backend's catalog changed; `null` when it is gone. `edits`: the backend has `edit`. */
   catalog(backend: string, catalog: BackendCatalog | null, edits = false): void {
     const recipeFields = this.#declared.find((d) => d.id === backend)?.recipeFields ?? []
@@ -1640,6 +1656,23 @@ export class Backends {
     return this.#catalogs.get(backend)?.models.find((m) => m.id === model)?.unfit !== undefined
   }
 
+  /** How `backend` can run `model`, by its id now, as a page reads it too; see runsAt. */
+  #runsAt(backend: string, model: string): ReturnType<typeof runsAt> {
+    const [d, c] = [this.#declared.find((d) => d.id === backend), this.#catalogs.get(backend)]
+    const m = c?.models.find((m) => m.id === model)
+    if (!d || !c || !m) return 'nowhere'
+    return runsAt(
+      {
+        ready: c.ready,
+        ...(!c.problem && c.busy ? { busy: c.busy } : {}),
+        ...(this.#local(d, c) ? { local: true as const } : {}),
+        cloud: !!c.cloud,
+        ...(d.billed ? { billed: true as const } : {}),
+      },
+      m,
+    )
+  }
+
   /**
    * The backend `model` runs on for `account`, under any id a recipe may name it by; see resolvePlace. Not settled on one
    * that cannot run it while another it may go to by itself has not said yet which models it runs: that one may run it.
@@ -1657,6 +1690,7 @@ export class Backends {
           this.#declared.find((d) => d.id === id),
           account,
         ).missing || this.#unfitAt(id, now),
+      (id) => this.#runsAt(id, now),
     )
     const early = chosen === undefined && place !== undefined && this.#unfitAt(place, now) && this.#silent().some((d) => !d.billed)
     return early ? undefined : place
@@ -1690,10 +1724,14 @@ export class Backends {
   }
 
   /** A service without a price or a worker's local runtime is not necessarily running on this computer. */
+  #local(d: DeclaredBackend, c: BackendCatalog | undefined): boolean {
+    return d.machine === undefined && !d.billed && !c?.cloud && !!c?.local
+  }
+
   #performance(d: DeclaredBackend, c: BackendCatalog | undefined): Pick<BackendSummary, 'local' | 'build' | 'history' | 'variants'> {
     if (d.machine !== undefined || d.billed || c?.cloud) return {}
     const variants = d.variants ? { variants: d.variants } : {}
-    if (!c?.local) return variants
+    if (!c || !this.#local(d, c)) return variants
     const active = this.#libraries.get(d.id)?.items.find((i) => i.kind === 'engine' && i.active)
     const build = [d.version, c.engine?.version, active?.id, c.profile].filter(Boolean).join(' · ')
     const history = this.#history?.list(d.id)

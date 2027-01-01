@@ -346,7 +346,7 @@ function ModelFields({
       ) : where === undefined ? (
         <Field label="运行于">
           <Chip
-            label={<span className="card2d-value">{at === undefined ? '选择位置' : placeName(models, at).name}</span>}
+            label={<span className="card2d-value">{at === undefined ? '未选运行位置' : placeName(models, at).name}</span>}
             warn={at === undefined}
             wide
           >

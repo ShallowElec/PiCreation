@@ -202,7 +202,7 @@ function ToolList({ list, inspecting, begin }: { list: Choice[]; inspecting: boo
         <strong>{studioTitle[kind]}</strong>
         <span>{descriptions[kind]}</span>
         <small className={choice.blocked ? 'studio-warn' : ''}>
-          {choice.blocked ? '需配置 · ' : choice.choose ? '需选择位置 · ' : ''}
+          {choice.blocked ? '需配置 · ' : choice.choose ? '需选择运行位置 · ' : ''}
           {choice.model.name}
         </small>
       </button>

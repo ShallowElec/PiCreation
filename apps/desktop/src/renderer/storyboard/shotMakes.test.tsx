@@ -290,7 +290,7 @@ it('offers another picture for a shot whose own failed', async () => {
 
 it('asks where a model runs before its first picture, and makes none until then', async () => {
   const { page, execute, press } = await board({ info: backend(model('sketch'), model('sketch', { backend: 'two' })) })
-  await press('选择位置')
+  await press('选择运行位置')
   expect(execute).not.toHaveBeenCalled()
   expect(page.text()).toMatch(/云端一.*云端二/)
 })

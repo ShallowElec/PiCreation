@@ -2916,8 +2916,8 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     const card = window.locator('.draft-card')
     // The 运行于 chip, beside 模型.
     const where = card.locator('.card2d-shared .chip').last()
-    await expect(where).toHaveText('选择位置')
-    await expect(card.locator('.card2d-warn')).toHaveText('选择位置')
+    await expect(where).toHaveText('未选运行位置')
+    await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
     await card.locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await expect(window.getByText('选择「MOSS-Image SFT」的运行位置')).toBeVisible()
@@ -2938,7 +2938,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await expect(alternative.getByRole('button', { name: '去获取模型' })).toBeVisible()
     // The second file is not a third choice and opening it did not silently switch where the model runs.
     await expect(choices.getByRole('menuitemradio')).toHaveCount(2)
-    await expect(where).toHaveText('选择位置')
+    await expect(where).toHaveText('未选运行位置')
     await twin.click()
     await expect(where).toHaveText('第二个演示后端')
     await card.locator('.card2d-field').click()
