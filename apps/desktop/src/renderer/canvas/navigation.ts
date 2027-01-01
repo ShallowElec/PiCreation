@@ -6,7 +6,7 @@
  */
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { fit, MAX_ZOOM, toWorld, type Camera, type Rect, type Viewport } from './camera'
-import { bounds, clearOfPanel, inspectorRest, intersects, orderGroups } from './geometry'
+import { bounds, clearOfPanel, freeOf, inspectorRest, intersects, orderGroups } from './geometry'
 import type { View } from './view'
 
 /** The parts of the view navigation moves and listens to. */
@@ -161,17 +161,24 @@ export class Navigation {
    * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival; and
    * right of a panel open at the left edge, unless the room left there would show it below READABLE and at less than
    * half the size it has without the panel. The minimap and the zoom pill hold the room's bottom-right corner: what the
-   * fit would put under them is shown above them or left of them instead, whichever shows it larger. With `whole`, in
-   * the whole window, whatever is open over it.
+   * fit would put under them is shown above them or left of them instead, whichever shows it larger. It is shown clear of
+   * `off` too, by the same rule as of the left panel. With `whole`, in the whole window, whatever is open over it.
    */
   goTo(
     rect: Rect,
-    o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean; whole?: boolean } = {},
+    o: {
+      pulse?: string
+      arrived?: () => void
+      pad?: number
+      maxZoom?: number
+      inspector?: boolean
+      whole?: boolean
+      off?: Rect | undefined
+    } = {},
   ): void {
     const { viewport, insets } = this.#view
     const panel = insets.receipt ?? ((o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
-    const right = clearOfPanel(viewport, FLUSH, o.whole ? null : panel)
-    const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
+    const room = clearOfPanel(viewport, FLUSH, o.whole ? null : panel)
     // The padding on both sides never takes more than half the width or the height, or a narrow area, or a short one
     // such as the room above a narrow window's inspector sheet, would leave what it shows a speck.
     const fitted = (area: Rect): Camera => {
@@ -192,10 +199,15 @@ export class Navigation {
       if (!intersects(shown, held)) return whole
       return [fitted({ ...area, h: area.h - corner.h }), fitted({ ...area, w: area.w - corner.w })].reduce((a, b) => (b.z > a.z ? b : a))
     }
-    const under = fitIn(right)
-    const beside = fitIn({ ...right, x: right.x + left, w: right.w - left })
-    // The left panel only covers part of the window's left: overlapping it beats shrinking what is shown out of reading.
-    const target = beside.z >= Math.min(READABLE, under.z / 2) ? beside : under
+    // What covers only part of the window is better overlapped than what is shown shrunk out of reading.
+    const readable = (beside: Camera, under: Camera) => (beside.z >= Math.min(READABLE, under.z / 2) ? beside : under)
+    const fitBeside = (area: Rect): Camera => {
+      const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - area.x, area.w))
+      return readable(fitIn({ ...area, x: area.x + left, w: area.w - left }), fitIn(area))
+    }
+    const free = o.off && freeOf(room, [o.off])
+    const under = fitBeside(room)
+    const target = free && free.w > 0 && free.h > 0 ? readable(fitBeside(free), under) : under
     const { pulse, arrived } = o
     this.#jump(target, () => {
       arrived?.()

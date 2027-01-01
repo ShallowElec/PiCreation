@@ -1,6 +1,6 @@
 import { readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { cardOfShot } from '@picreation/kernel/shared/shots'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { named } from '../../actions'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
@@ -58,6 +58,7 @@ export function useKeepSelection(
  */
 export function useShowNode(o: {
   store: Store
+  rootRef: RefObject<HTMLElement | null>
   navigation: Navigation
   byId: ReadonlyMap<string, { rect: Rect }>
   cardById: ReadonlyMap<string, { rect: Rect }>
@@ -66,7 +67,7 @@ export function useShowNode(o: {
   /** Whether the inspector is unfolded, so a picture selected on its own has it open. */
   inspectorShown: boolean
 }): void {
-  const { store, navigation, byId, cardById, setSelection, uncover, inspectorShown } = o
+  const { store, rootRef, navigation, byId, cardById, setSelection, uncover, inspectorShown } = o
   const asked = useStore(store, (s) => s.showNode)
   useEffect(() => {
     if (!asked) return
@@ -78,6 +79,10 @@ export function useShowNode(o: {
     const arrived = () => setSelection(new Set([asked]))
     if (!rect) return
     uncover()
-    navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: asked, arrived, inspector })
-  }, [asked, store, byId, cardById, navigation, setSelection, uncover, inspectorShown])
+    // The conversation stays open over the canvas, and may be where it was asked from.
+    const talk = document.querySelector('.ask-panel')?.getBoundingClientRect()
+    const at = rootRef.current?.getBoundingClientRect()
+    const off = talk?.height && at ? { x: talk.left - at.left, y: talk.top - at.top, w: talk.width, h: talk.height } : undefined
+    navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: asked, arrived, inspector, off })
+  }, [asked, store, rootRef, byId, cardById, navigation, setSelection, uncover, inspectorShown])
 }

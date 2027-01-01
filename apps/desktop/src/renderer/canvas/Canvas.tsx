@@ -601,7 +601,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setComparing(null)
     reviewing.closed()
   }
-  useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
+  useShowNode({ store, rootRef, navigation, byId, cardById, setSelection, uncover, inspectorShown })
   useFollow({ store, navigation, rectOf, covered: elsewhere })
   // Opening the studio can leave an unsaved draft behind. Give it back instead of replacing it.
   const homeAction = useStore(store, (s) => s.homeAction)
