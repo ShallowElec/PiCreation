@@ -65,6 +65,20 @@ export interface LinkedInput {
 }
 
 /**
+ * Whether `CardInputs` has only its way to add one to show: nothing goes in yet, and nothing has to. That needs no row
+ * of its own, and stands among the card's chips.
+ */
+export const addsOnly = (
+  backend: BackendInfo,
+  { model, output }: Pick<Recipe, 'model' | 'output'>,
+  goingIn: { linked: readonly LinkedInput[]; cast: readonly CastMember[]; hasPromptLink: boolean },
+): boolean =>
+  !goingIn.linked.length &&
+  !goingIn.cast.length &&
+  !goingIn.hasPromptLink &&
+  modelInputs(backend, model, output).images.every(({ min }) => min === 0)
+
+/**
  * The card's media inputs row, shared by PictureCard and DraftCard: thumbnails and role names of connected pictures
  * (preserving order, flagging incompatible/over-limit/empty sources), always-visible placeholders for missing required
  * inputs (e.g. ＋ 首帧 / ＋ 原图), and in `expanded` (selected or draft) clickable optional input entries—one direct

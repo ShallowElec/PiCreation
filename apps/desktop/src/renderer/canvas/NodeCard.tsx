@@ -47,6 +47,7 @@ import { Unavailable } from '../ui/labels'
 import {
   BusyRun,
   cardInputIssue,
+  addsOnly,
   CardInputs,
   CardRun,
   castLack,
@@ -526,6 +527,23 @@ function PictureCardView(props: CardProps) {
       solo && greyed
     )
   const counted = !saysCount(runLabel(run, freshness, recipe ?? { count: 1, output: 'image' }))
+  const inputs = recipe && !studio && (open || free || troubled) && (
+    <CardInputs
+      store={store}
+      model={recipe.model}
+      takesNegative={takes(backend, recipe).negative}
+      output={recipe.output}
+      linked={linkedInputs}
+      cast={cast}
+      takeOff={(entityId) => void act.takeSettingOff(store, id, entityId)}
+      update={(entityId) => updateOnCard(store, id, entityId)}
+      hasPromptLink={!!fromText}
+      expanded={open && solo}
+      mayEdit={mayEdit}
+      onFixModel={() => chooseModel(store, id)}
+    />
+  )
+  const addsInChips = controls && !!recipe && addsOnly(backend, recipe, { linked: linkedInputs, cast, hasPromptLink: !!fromText })
   const line = studio ? (
     <span className="card2d-prompt">{studioSummary(studio)}</span>
   ) : solo && recipe && !open ? (
@@ -672,22 +690,7 @@ function PictureCardView(props: CardProps) {
                 {!controls && solo && recipe && <SettingTags store={store} recipe={recipe} count={counted} />}
                 {!controls && runSlot('price')}
               </div>
-              {recipe && !studio && (open || free || troubled) && (
-                <CardInputs
-                  store={store}
-                  model={recipe.model}
-                  takesNegative={takes(backend, recipe).negative}
-                  output={recipe.output}
-                  linked={linkedInputs}
-                  cast={cast}
-                  takeOff={(entityId) => void act.takeSettingOff(store, id, entityId)}
-                  update={(entityId) => updateOnCard(store, id, entityId)}
-                  hasPromptLink={!!fromText}
-                  expanded={open && solo}
-                  mayEdit={mayEdit}
-                  onFixModel={() => chooseModel(store, id)}
-                />
-              )}
+              {!addsInChips && inputs}
               {controls && recipe && (
                 <div className="card2d-controls">
                   <ControlRow
@@ -698,6 +701,7 @@ function PictureCardView(props: CardProps) {
                     choosing={choosing}
                     tools={
                       <>
+                        {addsInChips && inputs}
                         {open && solo && mayEdit && !fromText && prompted(backend, p) && !studio && <SnippetPort />}
                         {planned && (
                           <ModelTools

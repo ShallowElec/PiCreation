@@ -1892,6 +1892,16 @@ button.card2d-prompt {
   box-shadow: var(--sr-float);
 }
 
+/* Among the chips it is near the foot of the open part, which would cut it off: it opens upwards, and nothing cuts it. */
+.card2d-chips .card2d-input-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.card2d-body[data-prompt]:has(.card2d-chips .card2d-input-menu) {
+  overflow: visible;
+}
+
 .card2d-input-option {
   display: flex;
   align-items: center;

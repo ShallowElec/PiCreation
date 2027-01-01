@@ -18,7 +18,7 @@ import { RunGo } from './cardControls/RunButtons'
 import type { PicturePlan } from './engineTime'
 import { othersOf } from './RecipeBar'
 
-export { CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
+export { addsOnly, CardInputs, castLack, castTip, mostReferences, OlderVersion, type LinkedInput } from './cardControls/CardInputs'
 export { FullWords, PromptField, PromptWith } from './cardControls/Prompt'
 export {
   hasPlace,

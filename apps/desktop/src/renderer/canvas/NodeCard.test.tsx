@@ -2732,6 +2732,23 @@ it.each<[string, object, Partial<Recipe>, string, string]>([
   },
 )
 
+it('添加输入 stands among the chips while nothing goes in, and with what goes in, over them, once something does', async () => {
+  const order = async (page: ReturnType<typeof mount>) => {
+    await page.settle()
+    const said = page.said()
+    return said.indexOf('添加输入') < said.findIndex((b) => b.includes('SDXL')) ? 'over' : 'among'
+  }
+  const store = storeWith()
+  const none = await order(mount(opened(store)))
+  store.set({
+    doc: {
+      nodes: { n1: picture(), s1: { ...picture({ name: '海岸' }), id: 's1' } },
+      edges: { e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'reference' } } },
+    },
+  })
+  expect([none, await order(mount(opened(store, { wired: 'reference:e1' })))]).toEqual(['among', 'over'])
+})
+
 it('a multi-use selected card expands an in-card menu of data-port-in options', async () => {
   const page = mount(opened(storeWith()))
   await page.settle()

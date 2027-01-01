@@ -30,7 +30,7 @@ import { creationTitle, modelTitle, tierName } from '../../labels'
 import { holds, useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
 import type { Rect } from '../camera'
-import { CardInputs, ControlRow, DraftGo, PromptWith, type LinkedInput } from '../CardControls'
+import { addsOnly, CardInputs, ControlRow, DraftGo, PromptWith, type LinkedInput } from '../CardControls'
 import { choicesOf } from '../cardControls/RecipeChips'
 import { Chip, Text } from '../controls'
 import { DRAFT, ownWordsShown, type NotMade } from '../hooks/useDraft'
@@ -348,6 +348,21 @@ export function DraftCard({
       )}
     </Chip>
   )
+  const inputs = (
+    <CardInputs
+      store={store}
+      model={recipe.model}
+      takesNegative={taken.negative}
+      output={recipe.output}
+      linked={linkedInputs}
+      cast={cast}
+      takeOff={(entityId) => change((d) => ({ ...d, ...withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
+      hasPromptLink={!!fromText}
+      expanded
+      mayEdit
+    />
+  )
+  const addsInChips = addsOnly(backend, recipe, { linked: linkedInputs, cast, hasPromptLink: !!fromText })
   return (
     <div
       className={`card2d selected ${making ? 'making-card' : 'draft-card'}`}
@@ -397,18 +412,7 @@ export function DraftCard({
                 setPrompt={setPrompt}
               />
             )}
-            <CardInputs
-              store={store}
-              model={recipe.model}
-              takesNegative={taken.negative}
-              output={recipe.output}
-              linked={linkedInputs}
-              cast={cast}
-              takeOff={(entityId) => change((d) => ({ ...d, ...withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
-              hasPromptLink={!!fromText}
-              expanded
-              mayEdit
-            />
+            {!addsInChips && inputs}
             <div className="card2d-controls">
               <ControlRow
                 store={store}
@@ -431,6 +435,7 @@ export function DraftCard({
                 choosing={choosing}
                 tools={
                   <>
+                    {addsInChips && inputs}
                     {takesPrompt && !fromText && <SnippetPort />}
                     {!making && mayEdit && (
                       <ModelTools
