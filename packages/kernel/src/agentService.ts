@@ -1674,7 +1674,7 @@ export class AgentService {
               { provider: choice.provider, model: choice.model ?? latest ?? '' },
               request.pointed,
             )
-            if (request.text !== original) await running.recovery.steer(request.text.slice(original.length + 2))
+            if (request.text !== original) await running.recovery.steer(request.text.slice(original.length + 2), request.pointed)
           }
           const task = running.recovery
           const instruction = task.resumed ? task.continuation() : text

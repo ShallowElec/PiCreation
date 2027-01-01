@@ -20,6 +20,8 @@ export interface SelectionSpan {
   start: number
   end: number
   text: string
+  /** It as the person drew it, where the script under it has been rewritten since. */
+  drawn?: Omit<SelectionSpan, 'drawn'>
 }
 
 export interface StoryRequestAgent {
@@ -32,12 +34,18 @@ export interface StoryRequestAgent {
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || '空白镜头'
 
-/** What stands in the place of `span` of `was` in `script`, if that is a change of nothing else and leaves words there. */
-function rewritten(was: string, script: string, { start, end, text }: SelectionSpan): SelectionSpan | null {
-  if (script.startsWith(text, start)) return null
-  const after = was.slice(end)
-  const now = { start, end: script.length - after.length, text: script.slice(start, script.length - after.length) }
-  return now.text.trim() && script === was.slice(0, start) + now.text + after ? now : null
+/**
+ * What stands in the place of `span` of `was` in `script`, if that is a change of nothing else and leaves words there.
+ * Words added in front of it are none of it, as those behind it are none.
+ */
+function rewritten(was: string, script: string, span: SelectionSpan): SelectionSpan | null {
+  const { text, drawn = span } = span
+  if (script.startsWith(text, span.start)) return null
+  const end = script.length - (was.length - span.end)
+  const between = script.slice(span.start, end)
+  if (!between.trim() || script !== was.slice(0, span.start) + between + was.slice(span.end)) return null
+  const now = between.endsWith(text) ? text : between
+  return { start: end - now.length, end, text: now, drawn }
 }
 
 /** The paper scrolls, not its expanding text field. Measure the wrapped lines before the quote at the editor's actual width. */

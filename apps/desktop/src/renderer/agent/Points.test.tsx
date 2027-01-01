@@ -88,7 +88,7 @@ it.each<[string, Partial<WorkspaceState>, string, object, string?]>([
   ['a card with no picture yet, and no eye', { selected: new Set(['p6']) }, '已选 1 张', { page: 'canvas', cards: [card(6)] }],
   [
     'the card whose own page is open, not what is selected under it',
-    { edited: { node: 'p1', step: null }, selected: new Set(['p3']) },
+    { edited: { node: 'p1', step: null, asset: asset(1) }, selected: new Set(['p3']) },
     '图 1',
     { page: 'picture', cards: [card(1)] },
     '小派会看到 1 张图',
@@ -170,17 +170,22 @@ it('sends the passage the person selected while 小派 works, and says of the sh
   expect(await send('天再暗一点')).toEqual({ page: 'board', follows: true })
 })
 
-it('sends the picture as it was made while that is the state looked at on its page, not what its steps make of it', async () => {
-  const step = { id: 'cut', kind: 'sea.tools:cut', version: 1, on: true, settings: {} }
-  const { store, shown, send } = line({ edited: { node: 'p1', step: null } })
-  const made = { at: 1, input: asset(1), step: { kind: 'sea.tools:cut', version: 1, settings: {} } }
-  const p1 = store.state.doc.nodes['p1']!
-  const params = { ...p1.params, steps: [step], outputs: { cut: { asset: asset(9), width: 64, height: 36, made } } }
-  const doc = { ...store.state.doc, nodes: { ...store.state.doc.nodes, p1: { ...p1, params } } }
-  await shown.settle(() => store.set({ doc }))
-  expect(await send('背景怎么样')).toMatchObject({ cards: [card(1)] })
-  await shown.settle(() => store.set({ edited: { node: 'p1', step: 'cut' } }))
+it('keeps a picture taken out of the question out while its page shows another state of it', async () => {
+  const { store, shown, send } = line({ edited: { node: 'p1', step: null, asset: asset(1) } })
+  await shown.click('不附带图 1')
+  await shown.settle(() => store.set({ edited: { node: 'p1', step: 'cut', asset: asset(9) } }))
+  expect(await send('随便聊聊')).toEqual({ page: 'picture', leftOut: ['cards'] })
   expect(await send('背景怎么样')).toMatchObject({ cards: [{ id: 'p1', asset: asset(9) }] })
+})
+
+it('keeps a passage taken out of the question out when it is rewritten, until the person selects another', async () => {
+  const drawn = { start: 5, end: 10, text: '灯塔亮起。' }
+  const { store, shown, send } = line({ workspace: 'script', scriptSelection: drawn })
+  await shown.click('不附带剧本 5 字')
+  await shown.settle(() => store.set({ scriptSelection: { start: 5, end: 8, text: '灯亮。', drawn } }))
+  expect(shown.said()).toContain('附上剧本 3 字')
+  await shown.settle(() => store.set({ scriptSelection: { start: 0, end: 5, text: '海面起雾。' } }))
+  expect(await send('这段改短')).toMatchObject({ passage: { text: '海面起雾。' } })
 })
 
 it('names the page alone, without a chip, where nothing can be pointed at', async () => {

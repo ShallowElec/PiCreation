@@ -4,15 +4,15 @@
  */
 import { equal } from '@picreation/core'
 import { activeEpisode, openFilm, readFilm } from '@picreation/kernel/shared/film'
-import { currentResult, readImage, shownResult, stepChain, titleAt, type ImageParams } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, titleAt } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { PASSAGE_SENT, picturesPointedAt, type Pointed, type PointedPart } from '@picreation/kernel/shared/pointed'
 import { cardOfShot, shotShows } from '@picreation/kernel/shared/shots'
-import { shown } from '@picreation/kernel/shared/steps'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import { providerInUse } from '../chrome/settings/Agent'
 import { timecode } from '../film/assemble'
 import { shotAmong, type State, type Store } from '../store'
+import type { SelectionSpan } from '../storyboard/ScriptWorkspace'
 import { pageTurn } from './follow'
 import { momentOf, type Scope } from './promptScope'
 
@@ -24,6 +24,8 @@ export interface Point {
   sends: Pointed
   /** The pictures that go along with it, by their files. */
   pictures: string[]
+  /** The passage as the person selected it, which may have been rewritten since. */
+  drawn?: SelectionSpan
 }
 
 const TIP = 60
@@ -59,12 +61,6 @@ function inCut(scope: Scope): Point[] {
   ]
 }
 
-/** Picture `p` as its own page shows it, at the state looked at: what its steps up to `step` made, or as made (null). */
-function lookedAt(p: ImageParams, step: string | null) {
-  const links = stepChain(p)
-  return shown(currentResult(p), links.slice(0, links.findIndex((link) => link.step.id === step) + 1))
-}
-
 function pointsAt(state: State, scope: Scope | undefined): Point[] {
   const { doc, workspace, place, edited, selected, opened, scriptSelection } = state
   if (place.place !== 'canvas') return []
@@ -74,8 +70,9 @@ function pointsAt(state: State, scope: Scope | undefined): Point[] {
     if (!ids.length) return []
     const cards = ids.map((id) => {
       const p = readImage(doc.nodes[id])
-      const result = p && (edited ? lookedAt(p, edited.step) : shownResult(p))
-      const asset = result && stillOf(result)
+      const result = p && shownResult(p)
+      // Its own page can show another state, or what its tool works on.
+      const asset = edited ? edited.asset : result && stillOf(result)
       return { id, ...(asset && { asset }) }
     })
     const name = edited && titleAt(doc, edited.node)
@@ -96,11 +93,12 @@ function pointsAt(state: State, scope: Scope | undefined): Point[] {
   }
   const episode = activeEpisode(openFilm(readFilm(doc.nodes).film, opened))
   if (workspace === 'script' && scriptSelection) {
-    const { start, end, text } = scriptSelection
+    const { start, end, text, drawn = { start, end, text } } = scriptSelection
     const isCut = text.length > PASSAGE_SENT
     const sent = isCut ? { text: text.slice(0, PASSAGE_SENT), length: text.length } : { text }
     const label = isCut ? `剧本 前 ${PASSAGE_SENT} 字，共 ${text.length} 字` : `剧本 ${text.length} 字`
-    return [point('passage', label, { passage: { episodeId: episode.id, start, end, ...sent } }, text.trim())]
+    const passage = point('passage', label, { passage: { episodeId: episode.id, start, end, ...sent } }, text.trim())
+    return [{ ...passage, drawn }]
   }
   const { shots } = episode.story
   const shot = shotAmong(state, shots)
@@ -143,8 +141,12 @@ export function seesPictures(state: State): boolean {
   return !model || !provider?.blind?.includes(model)
 }
 
-/** The same thing pointed at, though the film played on. */
-export const pointKey = ({ part, sends }: Point): string => (part === 'time' ? part : JSON.stringify([part, sends]))
+/** What tells the card or shot pointed at from another is neither the picture it shows now nor that it has one. */
+const SHOWS = new Set(['asset', 'card'])
+
+/** The same thing pointed at, though the film played on, its picture was made again or the passage was rewritten. */
+export const pointKey = ({ part, sends, drawn }: Point): string =>
+  part === 'time' ? part : JSON.stringify([part, drawn ?? sends], (key, value: unknown) => (SHOWS.has(key) ? undefined : value))
 
 /** What a question carries: the page's name, and of `points` those that `goes` says; `isOut` tells which the person took out. */
 export function pointedBy(
