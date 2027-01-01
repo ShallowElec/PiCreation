@@ -413,7 +413,10 @@ export interface WorkspaceState extends PersonalWorkspace {
    * or selects something else. This page's alone: neither saved nor undone.
    */
   openCard: string | null
-  /** The pictures this page last asked the kernel to run: a run of one of them is the person's own, not someone else's. */
+  /**
+   * The pictures this page has asked the kernel to run, each until that run is over: a run of one of them is
+   * the person's own, not someone else's.
+   */
   ordered: readonly string[]
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]

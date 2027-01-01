@@ -70,6 +70,9 @@ interface ConnectionState {
 
 export type State = SessionState & WorkspaceState & ConnectionState
 
+/** Whether picture `id` is queued or being made: a run that failed stays listed after it ended. */
+const underWay = (runs: SessionState['runs'], id: string): boolean => (runs.get(id)?.state ?? 'failed') !== 'failed'
+
 export class Store {
   #state: State
   #commands = new DocumentCommands()
@@ -196,8 +199,15 @@ export class Store {
   /** Each kept channel replaces its whole slice, so only its last push can be newer than the session. */
   pushed(patch: Partial<SessionState>): void {
     if (this.#state.paused || this.#state.signedOut || this.#held === 'waiting') return
-    if (this.#held) Object.assign(this.#held.slices, patch)
-    else this.set(patch)
+    if (this.#held) {
+      Object.assign(this.#held.slices, patch)
+      return
+    }
+    const { runs: before, ordered } = this.#state
+    const { runs } = patch
+    // One that ended, by failing too, is no longer theirs: the next may be someone else's.
+    const isOver = (id: string) => !!runs && underWay(before, id) && !underWay(runs, id)
+    this.set(ordered.some(isOver) ? { ...patch, ordered: ordered.filter((id) => !isOver(id)) } : patch)
   }
 
   update(update: Update | HistoryNews): void {
@@ -303,6 +313,8 @@ export class Store {
         ...(changedPerson && { ...personalWorkspace(), agent: null, joins: [] }),
         ...held.slices,
       })
+      // Whichever ended, or never began, went unheard.
+      this.set({ ordered: this.#state.ordered.filter((id) => underWay(this.#state.runs, id)) })
       tellOnce(this, session)
       if (changedPerson)
         void restoreBackground(this).catch((error: unknown) => console.warn('[background] could not restore device background:', error))

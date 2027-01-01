@@ -757,12 +757,12 @@ type Starting = Omit<NonNullable<Parameters<typeof api.run>[1]>, 'shown' | 'pric
 async function started(store: Store, ids: string[], { said = {}, lost, ...how }: Starting = {}): Promise<{ grant?: string } | null> {
   const options = { ...how, ...carried(said) }
   try {
-    store.set({ ordered: ids })
+    store.set({ ordered: [...new Set([...store.state.ordered, ...ids])] })
     return await api.run(ids, Object.keys(options).length ? options : undefined)
   } catch (error) {
     // A server's gateway says these two of a kernel that may have taken the call before it was cut off.
     if (!(error instanceof KernelError) || error.code === 'unavailable' || error.code === 'internal') lost?.()
-    store.set({ ordered: [] })
+    else store.set({ ordered: store.state.ordered.filter((id) => !ids.includes(id)) })
     failed(error)
     return null
   }

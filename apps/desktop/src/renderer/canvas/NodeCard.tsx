@@ -389,10 +389,6 @@ function PictureCardView(props: CardProps) {
     } else if (solo && (asked || writing) && !kept && !free) store.set({ openCard: id })
     setInHand(writing && !kept)
   }, [store, id, tier, solo, asked, writing, kept, free])
-  // Told once: a run someone else begins after it is theirs again.
-  useEffect(() => {
-    if (run && store.state.ordered.includes(id)) store.set({ ordered: store.state.ordered.filter((other) => other !== id) })
-  }, [store, id, run])
   const lacked = useLacks(store, artwork ? null : (p?.recipe ?? null), made)?.needs.length ?? 0
   const lacks = held?.engine ? 0 : lacked
   if (!p) return null
