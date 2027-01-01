@@ -41,11 +41,14 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
       const { backend, doc } = store.state
       if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
         const { model, tier } = act.newRecipe(store)
-        // Steps or CFG other than those it was given are somebody's; the rest are the new model's to give.
-        const { steps, cfg } = p.recipe
+        const { model: old, steps, cfg } = p.recipe
+        const next = fitChange(p.recipe, { model, tier }, backend)
+        // Steps or CFG other than those it was given are somebody's, held to what the new model takes; the rest are that
+        // model's to give. What an old model that is gone gave cannot be told from what somebody set, so none is kept.
         const given = initialSampling(p.recipe, backend)
-        const set = { ...(steps !== given.steps && { steps }), ...(cfg !== given.cfg && { cfg }) }
-        const fitted = initialSampling(fitChange(p.recipe, { model, tier }, backend), backend, set)
+        const known = old === '' || backend.models.some((m) => m.id === old)
+        const set = { ...(known && steps !== given.steps && { steps: next.steps }), ...(known && cfg !== given.cfg && { cfg: next.cfg }) }
+        const fitted = initialSampling(next, backend, set)
         // As its draft would: its own old length is not that of its shot.
         const { [waiting]: _own, ...nodes } = doc.nodes
         const recipe = act.startedAgain(p.recipe, fitted, (r) => shotRecipe({ ...doc, nodes }, p.shotId, r, backend))
