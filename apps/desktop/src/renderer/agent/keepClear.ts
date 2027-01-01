@@ -1,10 +1,10 @@
 /**
  * Keeps the open conversation off what 小派 edits while the page follows it: what is edited is scrolled beside or under it,
- * and where there is no room the conversation folds into its button, until 小派 asks something or is done, or the person takes over.
+ * and where there is no room the conversation folds into its button, until 小派 asks something there or the person opens it.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { useStore, type State, type Store } from '../store'
-import { asksInTalk } from './conversation'
+import { asksInTalk, tellEnded } from './conversation'
 import { deskFor, followStep, pageTurn } from './follow'
 
 const GAP = 12
@@ -13,10 +13,12 @@ const ENOUGH = 200
 
 /** What is looked at on a page that is followed, and what scrolls it. */
 const PLACES = {
+  script: [['.script-editor', null]],
   edit: [
     // The cut it suggests is looked at and decided there.
     ['.film-agent-changes', null],
     ['.film-monitor-wrap .film-monitor', null],
+    ['.side-panel:has(.film-inspector)', null],
     ['.film-item.selected', '.film-timeline-scroll'],
   ],
   board: [['.story-shot.selected', '.board-main']],
@@ -44,20 +46,24 @@ function bring(el: Element, panel: DOMRect, scroller: Element | null): boolean {
 
 const isPlaced = (workspace: State['workspace']): workspace is keyof typeof PLACES => workspace in PLACES
 
+/** The turn this page follows. Its last edit can be drawn after it is over. */
+const turnOf = (s: State) => pageTurn(s)?.turn ?? (s.agentEdit ? s.followPrompt?.turn : undefined)
+
 /** The edit this page shows now as it follows its turn. An object or a key that each new one changes, and no news of its progress. */
 function followed(store: Store, s: State) {
-  const turn = pageTurn(s)
-  if (!turn || s.home || s.place.place !== 'canvas' || !isPlaced(s.workspace) || asksInTalk(s)) return
-  if (s.agentVisit?.turn === turn.turn) return s.agentVisit
-  if (s.agentManual === turn.turn) return
+  const turn = turnOf(s)
+  if (!turn || s.agentManual === turn || s.home || s.place.place !== 'canvas' || !isPlaced(s.workspace) || asksInTalk(s)) return
+  if (s.agentVisit?.turn === turn) return s.agentVisit
   if (s.agentEdit?.workspace === s.workspace) return s.agentEdit
-  const step = followStep(turn, deskFor(store, turn))
+  const running = pageTurn(s)
+  const step = followStep(running, deskFor(store, running))
   return step && `${step.index} ${step.rev}`
 }
 
 /**
- * Folds the conversation at most once in a turn, and not in one where the person opened or used it. `quiet` is set as it
- * comes back by itself, which takes no focus. Answers what keeps it open for the rest of the turn.
+ * Folds the conversation at most once in a turn, and not in one where the person opened or used it, unless they press
+ * 跟随小派 in it then: that asks to see the edit. `quiet` is set as it comes back by itself, which takes no focus. Answers
+ * what keeps it open for the rest of the turn.
  */
 export function useKeepClear(
   store: Store,
@@ -67,25 +73,32 @@ export function useKeepClear(
 ): () => void {
   const open = useStore(store, (s) => s.agentLine)
   const aside = useStore(store, (s) => s.agentAside)
-  const turn = useStore(store, (s) => pageTurn(s)?.turn)
-  // Another page or a press on this one takes the turn over too.
-  const over = useStore(store, (s) => asksInTalk(s) || pageTurn(s)?.turn !== s.agentAside || s.agentManual === s.agentAside)
+  const turn = useStore(store, turnOf)
+  const over = useStore(store, (s) => pageTurn(s)?.turn !== s.agentAside)
+  const asks = useStore(store, asksInTalk)
+  const manual = useStore(store, (s) => s.agentManual !== null && s.agentManual === turnOf(s))
   const shown = useStore(store, (s) => followed(store, s))
   const workspace = useStore(store, (s) => s.workspace)
   /** The turn in which it folds no more. */
   const settled = useRef<string>(undefined)
   const keep = useCallback(() => {
-    settled.current = pageTurn(store.state)?.turn
+    settled.current = turnOf(store.state)
   }, [store])
 
   useEffect(() => {
     if (aside === null) return
-    if (open) store.set({ agentAside: null })
-    else if (over) {
+    if (!open && asks) {
       quiet.current = true
       store.set({ agentLine: true, agentAside: null, unread: false, peek: null })
-    }
-  }, [store, open, aside, over, quiet])
+    } else if (open || over) store.set({ agentAside: null })
+  }, [store, open, aside, over, asks, quiet])
+
+  // Before the edit is looked for below, which shows from that press on.
+  const wasManual = useRef(false)
+  useLayoutEffect(() => {
+    if (wasManual.current && !manual) settled.current = undefined
+    wasManual.current = manual
+  }, [manual])
 
   useLayoutEffect(() => {
     const talk = panel.current
@@ -103,6 +116,8 @@ export function useKeepClear(
       settled.current = turn
       store.set({ agentAside: turn })
       close(talk.contains(document.activeElement))
+      const last = pageTurn(store.state) ? undefined : store.state.talk?.turns.find((t) => t.turn === turn)
+      if (last) tellEnded(store, last)
     }
     // The page seeks and scrolls to the edit first.
     const frame = requestAnimationFrame(check)

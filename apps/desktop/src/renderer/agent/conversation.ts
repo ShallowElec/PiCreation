@@ -71,6 +71,15 @@ const hasFailed = ({ ended }: TalkTurn): boolean => ended?.outcome === 'error' |
 const withTurn = (turns: readonly TalkTurn[], turn: TalkTurn): TalkTurn[] =>
   turns.some((t) => t.turn === turn.turn) ? turns.map((t) => (t.turn === turn.turn ? turn : t)) : [...turns, turn]
 
+/** Marks that `turn` came to its end while the conversation is closed. */
+export function tellEnded(store: Store, turn: TalkTurn): void {
+  if (!turn.ended || turn.hidden || turn.ended.outcome === 'aborted' || store.state.agentLine) return
+  store.set({
+    unread: true,
+    ...(store.state.preferences.agentSpeaks && { peek: { text: lineOf(turn), mood: hasFailed(turn) ? 'stuck' : 'happy' } }),
+  })
+}
+
 /** Keeps the conversation up while the project is open and the person may ask. */
 export function useTalk(store: Store): void {
   const documentId = useStore(store, (s) => s.documentId)
@@ -81,14 +90,6 @@ export function useTalk(store: Store): void {
     let nth = 0
     /** What was told since the conversation was asked for is newer than the answer. */
     let told: TalkTurn[] = []
-    /** Marks that `turn` came to its end while the conversation is closed. */
-    const ended = (turn: TalkTurn) => {
-      if (!turn.ended || turn.hidden || turn.ended.outcome === 'aborted' || store.state.agentLine) return
-      store.set({
-        unread: true,
-        ...(store.state.preferences.agentSpeaks && { peek: { text: lineOf(turn), mood: hasFailed(turn) ? 'stuck' : 'happy' } }),
-      })
-    }
     const load = () => {
       const mine = ++nth
       told = []
@@ -99,7 +100,7 @@ export function useTalk(store: Store): void {
           store.set({ talk: { documentId, turns: told.reduce(withTurn, turns) }, talkLost: null })
           // What ended while the page was offline is news as much as what it heard end.
           const last = turns.at(-1)
-          if (before && last && !before.turns.find(({ turn }) => turn === last.turn)?.ended) ended(last)
+          if (before && last && !before.turns.find(({ turn }) => turn === last.turn)?.ended) tellEnded(store, last)
         },
         (error: unknown) => {
           if (mine !== nth) return
@@ -121,7 +122,7 @@ export function useTalk(store: Store): void {
       told = withTurn(told, turn)
       const wasOver = !!before.find((t) => t.turn === turn.turn)?.ended
       store.set({ talk: { documentId, turns: withTurn(before, turn) } })
-      if (!wasOver) ended(turn)
+      if (!wasOver) tellEnded(store, turn)
     })
     load()
     return () => {

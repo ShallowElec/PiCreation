@@ -1,9 +1,9 @@
 /**
- * The conversation with 小派 under its button in the header, on every page and in every place the same: over the page,
- * which it never moves. Its draft outlives it (`agentDraft`). While it is closed, its button says what 小派 does or waits
+ * The conversation with 小派 at the window's right edge, on every page and in every place the same: over the page, which it
+ * never moves. Its draft outlives it (`agentDraft`). While it is closed, its button says what 小派 does or waits
  * for, a line there how it came out, for a moment, and what can be taken up again shows in its place.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { Face } from '../agent/pia'
 import { useKeepClear } from '../agent/keepClear'
@@ -56,13 +56,11 @@ export function AskPanel({ store }: { store: Store }) {
     if (!store.state.agentDrafts.length) field.current?.focus()
   }, [asked, store, keep])
   useAskKey(store, !home && (away || !onCanvas) && mayEdit)
-  const right = useUnderButton(!home && mayEdit)
   if (home || !mayEdit) return null
   return (
     <div
       ref={panel}
       className="ask-panel"
-      style={{ '--under': `${right}px` } as CSSProperties}
       hidden={exporting}
       onFocusCapture={keep}
       onPointerDownCapture={keep}
@@ -114,27 +112,4 @@ function useAskKey(store: Store, on: boolean): void {
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
   }, [store, on, keymap, context])
-}
-
-/** How far from the window's right edge its button ends, which moves as what stands beside that comes and goes. */
-function useUnderButton(on: boolean): number {
-  const [right, setRight] = useState(0)
-  useLayoutEffect(() => {
-    const bar = on ? document.querySelector('.header-right') : null
-    if (!bar) return
-    const measure = () => {
-      const button = bar.querySelector('.ask-agent')?.getBoundingClientRect()
-      if (button) setRight(Math.round(innerWidth - button.right))
-    }
-    measure()
-    const size = new ResizeObserver(measure)
-    size.observe(bar)
-    const content = new MutationObserver(measure)
-    content.observe(bar, { childList: true, subtree: true, characterData: true, attributeFilter: ['data-tight'] })
-    return () => {
-      size.disconnect()
-      content.disconnect()
-    }
-  }, [on])
-  return right
 }

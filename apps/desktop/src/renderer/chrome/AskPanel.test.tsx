@@ -127,7 +127,7 @@ it('stays open as a place slides over the page, and closes once the project page
   expect([overPlace, hasLine(), store.state.agentLine]).toEqual([true, false, false])
 })
 
-/** The edit page following `t1`, whose monitor ends at `monitor`, in a window 1440 wide with the conversation 420 wide under its button. */
+/** The edit page following `t1`, whose monitor ends at `monitor`, in a window 1440 wide with the conversation 420 wide at its right edge. */
 function following(monitor: number) {
   const running = { turn: 't1', client, status: '正在剪辑', spent: [], model: { spent: usd, cap: usd } }
   const agent = { providers: [{ loggedIn: 'api_key' }], running: [running], receipts: [] } as never
@@ -147,20 +147,42 @@ function following(monitor: number) {
   )
   onTestFinished(() => void vi.restoreAllMocks())
   const edits = async () => {
-    await page.fire('laid out', 'ask-panel', {}, { getBoundingClientRect: () => box(790, 1210, 54, 600) })
+    await page.fire('laid out', 'ask-panel', {}, { getBoundingClientRect: () => box(1008, 1428, 54, 600) })
     await page.settle(() => store.set({ agentEdit: { workspace: 'edit', piece: 'dock' } }))
   }
   return { store, page, hasLine, edits }
 }
 
-it('folds off the monitor while 小派 edits there, and comes back at the end without the focus', async () => {
+it.each<[string, Partial<State>]>([
+  ['the turn ends', { agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never }],
+  ['the person turns to another page', { workspace: 'script', agentManual: 't1' }],
+])('folds off the monitor while 小派 edits there, and stays folded as %s', async (_, then) => {
   const { store, page, hasLine, edits } = following(1100)
   await page.settle(() => store.set({ agentLine: true }))
   const before = hasLine()
   await edits()
   const during = hasLine()
-  await page.settle(() => store.set({ agent: { ...store.state.agent!, running: [] } }))
-  expect([before, during, hasLine(), page.focused()]).toEqual([true, false, true, undefined])
+  await page.settle(() => store.set(then))
+  expect([before, during, hasLine()]).toEqual([true, false, false])
+})
+
+it('folds off an edit drawn once the turn is over, and its button says that there is something new', async () => {
+  const { store, page, hasLine, edits } = following(1100)
+  const said = { turn: 't1', parts: [{ is: 'said', text: '突出了灯塔。' }], ended: { outcome: 'done' } }
+  const agent = { ...store.state.agent!, running: [] }
+  await page.settle(() => store.set({ agentLine: true, agent, followPrompt: { turn: 't1' }, talk: { documentId: 'd', turns: [said] } as never }))
+  await edits()
+  expect([hasLine(), store.state.unread]).toEqual([false, true])
+})
+
+it('folds at 跟随小派, though that is pressed in it', async () => {
+  const { store, page, hasLine, edits } = following(1100)
+  await page.settle(() => store.set({ agentLine: true, agentManual: 't1' }))
+  await edits()
+  await page.fire('pointerdown', 'ask-panel')
+  const before = hasLine()
+  await page.click('跟随小派')
+  expect([before, hasLine()]).toEqual([true, false])
 })
 
 it('comes back for a question, though the turn goes on', async () => {
@@ -176,7 +198,7 @@ it('comes back for a question, though the turn goes on', async () => {
   const from = { who: 'agent:builtin\nwindow', turn: 't1', agent: '小派', account: 'owner', joins: false }
   await asked.questions.rule({ ...from, line, as: () => '删除' })
   await page.settle(() => store.set({ questions: asked.questions.pending() }))
-  expect([during, hasLine(), page.text().includes('小派想删除')]).toEqual([false, true, true])
+  expect([during, hasLine(), page.text().includes('小派想删除'), page.focused()]).toEqual([false, true, true, undefined])
 })
 
 it.each<[string, number, Partial<State>]>([
@@ -221,16 +243,4 @@ it.each<[string, (on: Followed) => Promise<unknown>]>([
   await uses(on)
   await on.edits()
   expect(on.hasLine()).toBe(true)
-})
-
-it('comes back as the person takes the page over, and folds no more in that turn', async () => {
-  const { store, page, hasLine, edits } = following(1100)
-  await page.settle(() => store.set({ agentLine: true }))
-  await edits()
-  const seen = [hasLine()]
-  await page.settle(() => store.set({ workspace: 'script', agentManual: 't1' }))
-  seen.push(hasLine())
-  await page.settle(() => store.set({ workspace: 'edit', agentManual: null }))
-  await edits()
-  expect([...seen, hasLine()]).toEqual([false, true, true])
 })

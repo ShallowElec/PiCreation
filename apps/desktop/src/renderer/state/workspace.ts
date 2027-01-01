@@ -197,7 +197,7 @@ interface PersonalWorkspace {
   menu: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
   agentLine: boolean
-  /** The turn for which the page folded the conversation off what is edited, to open it again by itself (agent/keepClear.ts). */
+  /** The turn for which the page folded the conversation off what is edited, which opens by itself for a question alone (agent/keepClear.ts). */
   agentAside: string | null
   /** The turn the person chose to watch without it moving their view. */
   agentManual: string | null
