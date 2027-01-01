@@ -32,6 +32,14 @@ export interface StoryRequestAgent {
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || '空白镜头'
 
+/** What stands in the place of `span` of `was` in `script`, if that is a change of nothing else and leaves words there. */
+function rewritten(was: string, script: string, { start, end, text }: SelectionSpan): SelectionSpan | null {
+  if (script.startsWith(text, start)) return null
+  const after = was.slice(end)
+  const now = { start, end: script.length - after.length, text: script.slice(start, script.length - after.length) }
+  return now.text.trim() && script === was.slice(0, start) + now.text + after ? now : null
+}
+
 /** The paper scrolls, not its expanding text field. Measure the wrapped lines before the quote at the editor's actual width. */
 function revealQuote(shell: HTMLElement, editor: HTMLTextAreaElement, start: number) {
   if (!(editor.clientHeight > shell.clientHeight)) return editor.scrollIntoView({ block: 'nearest' })
@@ -139,8 +147,16 @@ export function ScriptWorkspace({
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const jump = useStore(store, (s) => s.scriptJump)
   const lastVisit = useRef<SelectionSpan | null>(null)
+  const chosen = useStore(store, (s) => s.scriptSelection)
   // A browser draws the selection of a field only while that has the keys.
   const meant = useStore(store, (s) => (s.passageGoes ? s.scriptSelection : null))
+  const [read, setRead] = useState(plan.script)
+  // What takes the place of the person's passage is what they go on speaking of. Typing has let go of it by now.
+  if (read !== plan.script) {
+    setRead(plan.script)
+    const now = selection === chosen && rewritten(read, plan.script, selection)
+    if (now) setSelection(now)
+  }
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
   const [agentId, setAgentId] = useState('')
 

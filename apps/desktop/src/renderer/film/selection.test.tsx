@@ -301,7 +301,7 @@ it.each<[string, Workspace, string]>([
   ).toEqual([shot])
 })
 
-it('lets go of the passage for 小派 once the script under it is rewritten, and not for a change after it', async () => {
+it('has the passage for 小派 follow a rewrite of it, and lets go of it when more changes or nothing is left', async () => {
   const store = filmStore()
   const id = filmId('story', 'episode')
   const write = (script: string) => {
@@ -314,7 +314,16 @@ it('lets go of the passage for 小派 once the script under it is rewritten, and
   const shown = mount(<Page store={store} />)
   await shown.fire('mouseup', 'script-editor', {}, { value: '潮水退去。', selectionStart: 0, selectionEnd: 5 })
   await shown.settle(() => write('潮水退去。\n船笛响起。'))
-  expect([store.state.scriptSelection?.text, shown.tagged('mark').length]).toEqual(['潮水退去。', 1])
+  expect(store.state.scriptSelection).toEqual({ start: 0, end: 5, text: '潮水退去。' })
   await shown.settle(() => write('海面起雾，灯塔亮了。\n船笛响起。'))
+  expect(store.state.scriptSelection).toEqual({ start: 0, end: 10, text: '海面起雾，灯塔亮了。' })
+  expect(shown.tagged('mark')).toHaveLength(1)
+  await shown.settle(() => write('灯塔亮了。\n船笛停了。'))
   expect([store.state.scriptSelection, shown.tagged('mark').length]).toEqual([null, 0])
+  await shown.fire('mouseup', 'script-editor', {}, { value: '灯塔亮了。\n船笛停了。', selectionStart: 0, selectionEnd: 5 })
+  await shown.settle(() => write('\n船笛停了。'))
+  expect(store.state.scriptSelection).toBeNull()
+  await shown.fire('mouseup', 'script-editor', {}, { value: '\n船笛停了。', selectionStart: 1, selectionEnd: 6 })
+  await shown.type('剧本', '\n船')
+  expect(store.state.scriptSelection).toBeNull()
 })
