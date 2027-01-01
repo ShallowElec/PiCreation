@@ -1166,15 +1166,26 @@ export function mayCharge(info: BackendInfo, model: string): boolean {
 /** Whether a run with `model`, whose check told `cost`, goes at a price nobody knows: none was told where it is not free. */
 export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
 
-/** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
-const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+/**
+ * The word for running again what failed as `run`, a generation of `recipe`, with how many it makes where that is more
+ * than one; what its platform made and charged for already is no retry.
+ */
+const againLabel = (run: Extract<RunState, { state: 'failed' }>, recipe?: Pick<Recipe, 'count' | 'output'>): string => {
+  if (run.code === 'expired') return '重新生成'
+  const left = recipe && run.kind === 'generate' ? leftOf(run, recipe.count) : 1
+  return left > 1 ? `重试 ${left} ${recipe?.output === 'image' ? '张' : '段'}` : '重试'
+}
 
 /**
  * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
  * `word`, with what that costs together (`useAgainCosts`).
  */
-export const againWords = (run: Extract<RunState, { state: 'failed' }>, sum?: StepsSum, word = againLabel(run)): string =>
-  run.retry ? offerWords(run.retry) : [word, sum && amounts(sum.costs, sum.unpriced)].filter(Boolean).join(' · ')
+export const againWords = (
+  run: Extract<RunState, { state: 'failed' }>,
+  sum?: StepsSum,
+  recipe?: Pick<Recipe, 'count' | 'output'>,
+  word = againLabel(run, recipe),
+): string => (run.retry ? offerWords(run.retry) : [word, sum && amounts(sum.costs, sum.unpriced)].filter(Boolean).join(' · '))
 
 /** Whether `lost`, a job its platform still has, is done there: it is fetched then, and else waited for again. */
 export const isDone = (lost: Pick<OpenRequest, 'unfetched' | 'empty'>): boolean => !!lost.unfetched || !!lost.empty
@@ -1207,8 +1218,11 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
   // closed on did not fail, so making it again is no retry, unless some of its pictures are there and the button makes
   // the others (`leftOf`); nor is it one of a task on Google Colab (`onColab`).
   if (run?.state === 'failed' && run.kind === 'generate' && run.interrupted && leftOf(run, recipe.count) === recipe.count) return '重新生成'
-  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
+  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run, recipe)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再来${recipe.count === 1 ? '一' : ` ${recipe.count} `}${recipe.output === 'image' ? '张' : '段'}`
 }
+
+/** Whether `label`, which `runLabel` gave, says itself how many of them it makes. */
+export const saysCount = (label: string): boolean => /^(再来|重试 )/.test(label)

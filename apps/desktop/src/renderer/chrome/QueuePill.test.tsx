@@ -338,7 +338,7 @@ it.each<[string, string, string, OpenRequest[]]>([
 })
 
 it.each<[string, string, string, OpenRequest[]]>([
-  ['the queue row of a generation that failed', '重试 · US$0.12', '失败 1', []],
+  ['the queue row of a generation that failed', '重试 2 张 · US$0.12', '失败 1', []],
   [
     'the row of a request that a generation ended on',
     '重新生成 · US$0.12',
