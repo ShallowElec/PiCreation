@@ -194,10 +194,10 @@ export class Navigation {
     const fitIn = (area: Rect): Camera => {
       const whole = fitted(area)
       if (o.whole || corner.h === 0 || area.y + area.h < viewport.h) return whole
-      const held = { x: area.x + area.w - corner.w, y: viewport.h - corner.h, ...corner }
+      const held = { x: room.x + room.w - corner.w, y: viewport.h - corner.h, ...corner }
       const shown = { x: rect.x * whole.z + whole.x, y: rect.y * whole.z + whole.y, w: rect.w * whole.z, h: rect.h * whole.z }
       if (!intersects(shown, held)) return whole
-      return [fitted({ ...area, h: area.h - corner.h }), fitted({ ...area, w: area.w - corner.w })].reduce((a, b) => (b.z > a.z ? b : a))
+      return [fitted({ ...area, h: area.h - corner.h }), fitted({ ...area, w: Math.min(area.w, held.x - area.x) })].reduce((a, b) => (b.z > a.z ? b : a))
     }
     // What covers only part of the window is better overlapped than what is shown shrunk out of reading.
     const readable = (beside: Camera, under: Camera) => (beside.z >= Math.min(READABLE, under.z / 2) ? beside : under)

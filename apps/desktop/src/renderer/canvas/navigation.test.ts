@@ -148,6 +148,16 @@ it('a board the fit keeps clear of the open minimap is shown in the middle of th
   expect({ x: Math.round(x + (board.w * z) / 2), y: Math.round(y + (board.h * z) / 2) }).toEqual({ x: 500, y: 400 })
 })
 
+it('a fit beside what floats over the minimap’s corner gives that corner no second room', () => {
+  const [bare, mapped] = [0, 256].map((w) => {
+    const { view, nav } = setup()
+    view.insets.bottomRight = { w, h: w && 200 }
+    nav.goTo({ x: 0, y: 0, w: 400, h: 900 }, { off: { x: 568, y: 0, w: 432, h: 736 } })
+    return view.camera
+  })
+  expect(mapped).toEqual(bare)
+})
+
 it('a fit of a card in a narrow window, whose inspector is a sheet over the bottom, fills half the room above the sheet', () => {
   const { view, nav } = setup()
   view.viewport = { w: 860, h: 600 }
