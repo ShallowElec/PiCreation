@@ -321,14 +321,14 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
     }
   }
 
-  const saveStoryRequest = async (selection: SelectionSpan, agentId: string): Promise<boolean> => {
-    if (!mayRequestStoryboard || busy || selection.text.length > 6000) return false
+  const saveStoryRequest = async ({ start, end, text }: SelectionSpan, agentId: string): Promise<boolean> => {
+    if (!mayRequestStoryboard || busy || text.length > 6000) return false
     const agent = requestAgents?.find((item) => item.id === agentId)
     if (!agent || (agent.expiresAt !== null && agent.expiresAt <= Date.now())) {
       setRequestError('请选择可用的外部 Agent')
       return false
     }
-    return changeRequest({ selection, agentId })
+    return changeRequest({ selection: { start, end, text }, agentId })
   }
 
   const cancelStoryRequest = async () => {

@@ -12,6 +12,7 @@ import type { CutTarget } from '../shared/agent'
 import type { AskRequest } from '../shared/ask'
 import type { ExportIntentDecision } from '../shared/exportIntent'
 import type { LearningItem, LearningState } from '../shared/learning'
+import type { Pointed } from '../shared/pointed'
 import type { Session } from '../session'
 import type { KernelParts } from '../parts'
 import type { ActionCall, ActionAnswer } from './general'
@@ -46,6 +47,8 @@ export interface CallerContext extends TurnLimits {
   /** Private to the person who started the built-in turn, never supplied by a tool argument. */
   learning?: { state: LearningState; save(item: LearningItem, id?: string): Promise<LearningState> }
   filmGoal?: FilmGoal
+  /** What the question the built-in agent works on points at: all it is told of where the person is. */
+  pointed?: Pointed
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void
   /** Hears that what `title` names was turned down for `targets` for a limit of the person's (`LimitRefusal`), and why. */

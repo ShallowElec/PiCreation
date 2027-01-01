@@ -965,7 +965,7 @@ it.each(['interrupted', 'blocked'] as const)('lets the person review and send a 
   await view.click('收起创作进度')
   await view.click('创作进度')
   await view.click('发送并继续')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('请继续，保留新字幕')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('请继续，保留新字幕', undefined, undefined, undefined)
   expect(view.store.state.workspace).toBe('edit')
 })
 

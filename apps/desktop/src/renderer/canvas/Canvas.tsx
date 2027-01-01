@@ -67,7 +67,7 @@ import { usePositionGlide } from './hooks/usePositionGlide'
 import { usePromptEditing } from './hooks/usePromptEditing'
 import { useReview } from './hooks/useReview'
 import { useFollow } from './hooks/useFollow'
-import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
+import { useKeepEdited, useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, useScene, useSceneActivity } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
@@ -465,10 +465,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [store, inDepth, anySelected, inEdit, inMask, inReview, inCompare])
   useKeepSelection(store, selected, byId)
   // The header stays on the canvas tab while the picture is open.
-  const [editedNode, looked] = [editing?.node ?? null, page?.at.card ?? null]
-  useLayoutEffect(() => {
-    store.set({ edited: editedNode === null ? null : { node: editedNode, step: looked } })
-  }, [store, editedNode, looked])
+  const looked = page?.at.card ?? null
+  useKeepEdited(store, editing?.node ?? null, looked, byId)
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   const keys = keyHandlers({

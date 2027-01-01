@@ -478,7 +478,7 @@ test('keeps the active edit while comparing alternate cuts, and scopes the promp
     await button('框选画面区域').press('Enter')
     const prompt = page.getByRole('textbox', { name: '对小派说' })
     await expect(prompt).toBeFocused()
-    await expect(page.getByRole('button', { name: '引用画面选框和选段' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('group', { name: '这句话附带的内容' })).toContainText(/画面选框 .*选段 /)
     await prompt.press('Escape')
     expect(submitted).toEqual([])
     await button('清除画面选框').click()

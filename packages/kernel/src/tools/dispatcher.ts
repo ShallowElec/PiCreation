@@ -458,12 +458,12 @@ export class Dispatcher {
     batch?: string,
   ): Promise<ToolResult> {
     const { grants, registry } = this.#options
-    const { def, args } = action ?? this.#checked(name, rawArgs, scope, () => this.#handlesOf(this.#options.session(), caller.actor))
+    const { def, args } = action ?? this.#checked(name, rawArgs, scope, () => this.handlesOf(this.#options.session(), caller.actor))
     const marked = action?.schema ?? registry.marked(def)
     const finished = caller.turn !== undefined && this.#finished.has(caller.turn)
     if (finished && (def.effect !== 'read' || def.does?.some(actsOutside))) throw new KernelError('refused', TASK_OVER)
     const session = this.#options.session()
-    const handles = this.#handlesOf(session, caller.actor)
+    const handles = this.handlesOf(session, caller.actor)
     const { questions } = session
     const cut = session.activity?.cut ?? ((text: string) => text)
     /** The mode by now: the person may change it, or its time may run out, while the call goes on. */
@@ -820,10 +820,11 @@ export class Dispatcher {
    * what to do for any other handle.
    */
   taskTurn(actor: Actor, handle: string): string {
-    return this.#handlesOf(this.#options.session(), actor).id('t', handle, 'task')
+    return this.handlesOf(this.#options.session(), actor).id('t', handle, 'task')
   }
 
-  #handlesOf(session: Session, actor: Actor): Handles {
+  /** What `actor` calls the nodes of `session`. */
+  handlesOf(session: Session, actor: Actor): Handles {
     const byActor = this.#handles.get(session) ?? new Map<Actor, Handles>()
     this.#handles.set(session, byActor)
     const existing = byActor.get(actor)

@@ -1,7 +1,7 @@
 /** The conversation before anything was said: what 小派 is for, and a few things to ask that fit where the person is. */
 import { activeCut, activeEpisode, openFilm, readFilm } from '@picreation/kernel/shared/film'
 import { readImage, titleAt } from '@picreation/kernel/shared/image'
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useStore, type State, type Store } from '../store'
 import { Figure } from './pia'
 
@@ -47,7 +47,8 @@ function startsOf({
     : ['把分镜按顺序放进剪辑', '还缺哪些画面和声音？']
 }
 
-export function Start({ store }: { store: Store }) {
+/** `children` is a longer job offered last. */
+export function Start({ store, children }: { store: Store; children?: ReactNode }) {
   const doc = useStore(store, (s) => s.doc)
   const selected = useStore(store, (s) => s.selected)
   const workspace = useStore(store, (s) => s.workspace)
@@ -69,6 +70,7 @@ export function Start({ store }: { store: Store }) {
               </button>
             </li>
           ))}
+          {children && <li>{children}</li>}
         </ul>
       )}
     </div>

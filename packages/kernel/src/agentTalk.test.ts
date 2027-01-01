@@ -94,6 +94,31 @@ it('goes on after a restart, and the model is told what was said before', async 
   expect(heard[0]).toContain('主角叫阿澈。')
 })
 
+it('keeps what the last question pointed at, to ask it again after a restart, but none with a key in it', async () => {
+  const ask = (kernel: Kernel, text: string) => {
+    const passage = { episodeId: 'episode-1', start: 0, end: text.length, text }
+    const pointed = { page: 'script', passage, chips: ['剧本 4 字'] }
+    return kernel.dispatch('agentPrompt', ['改短', null, null, pointed], {}).then(() => pointed)
+  }
+  const first = await start([fauxAssistantMessage('好'), fauxAssistantMessage('好')])
+  await ask(first.kernel, '海面起雾')
+  await ended(first.kernel, first.documentId, 1)
+  const pointed = await ask(first.kernel, '灯塔亮起')
+  await ended(first.kernel, first.documentId, 2)
+  await first.kernel.close()
+  const { kernel, documentId } = await start([fauxAssistantMessage('好'), fauxAssistantMessage('好')])
+  expect((await read(kernel, documentId)).map((turn) => turn.pointed)).toEqual([undefined, pointed])
+  await ask(kernel, `sk-ant-api03-${'a'.repeat(40)}`)
+  expect((await ended(kernel, documentId, 3)).map((turn) => turn.pointed)).toEqual([undefined, undefined, undefined])
+  const last = await ask(kernel, '风停了')
+  await ended(kernel, documentId, 4)
+  await kernel.close()
+  // Asked before anything read the conversation, as the page is open again at once.
+  const again = await start([fauxAssistantMessage('好')])
+  await say(again.kernel, '再短些')
+  expect((await ended(again.kernel, again.documentId, 5)).map((turn) => turn.pointed)).not.toContainEqual(last)
+})
+
 /** A reply that keeps the last message its request held, as a turn that is new to the model brings it. */
 const hears =
   (into: string[], reply = '好'): FauxResponseStep =>
@@ -188,7 +213,7 @@ it('keeps a turn that may read private memories on the device that asked', async
 it('neither writes a key down nor leaves the words readable on disk', async () => {
   const { kernel, documentId, project } = await start([fauxAssistantMessage('记住了')])
   const key = 'sk-proj-1234567890abcdef'
-  await say(kernel, `我的密钥是 ${key}，灯塔要红色`)
+  await kernel.agentPrompt(`我的密钥是 ${key}，灯塔要红色`, undefined, undefined, { page: 'canvas', chips: [`图 ${key}`] })
   expect(JSON.stringify(await ended(kernel, documentId, 1))).not.toContain(key)
   await kernel.close()
   const folders = [join(root, 'data'), project.dir]

@@ -100,9 +100,18 @@ export class AgentTalk {
   }
 
   /** Answers once what the person said is on disk, or that failed, which is no reason to do nothing. */
-  begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder'>, first: TalkPart): Promise<void> {
+  begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder' | 'pointed'>, first: TalkPart): Promise<void> {
     const thread = this.#thread(session, account)
-    thread.turns.push({ ...turn, at: Date.now(), parts: [clean(first)], private: true })
+    forgetPointed(thread.turns)
+    const { pointed, ...rest } = turn
+    const isClean = pointed && isDeepStrictEqual(pointed.passage?.text, pointed.passage && withoutSecrets(pointed.passage.text))
+    thread.turns.push({
+      ...rest,
+      ...(isClean && { pointed: { ...pointed, ...(pointed.chips && { chips: pointed.chips.map(withoutSecrets) }) } }),
+      at: Date.now(),
+      parts: [clean(first)],
+      private: true,
+    })
     if (thread.turns.length > TURNS) thread.turns.splice(0, thread.turns.length - TURNS)
     this.#tell(session, account, turn.turn)
     return this.#keep(session, account)
@@ -252,6 +261,7 @@ export class AgentTalk {
     thread.loaded = this.#load(session, account).then(
       (turns) => {
         thread.turns.unshift(...turns)
+        forgetPointed(thread.turns.slice(0, -1))
         // The questions that lapsed are forgotten with the next change of theirs.
         if (turns.some(({ lapsed }) => lapsed)) void this.#keep(session, account)
       },
@@ -290,7 +300,7 @@ export class AgentTalk {
   }
 
   #shown({ live }: Thread, kept: Kept): TalkTurn {
-    const { turn, at, parts, ended, trimmed, lapsed } = kept
+    const { turn, at, parts, ended, pointed, trimmed, lapsed } = kept
     const text = spoken(live.get(turn) ?? '')
     return {
       turn,
@@ -298,7 +308,7 @@ export class AgentTalk {
       parts: text.trim() ? [...parts, clean({ is: 'said', text })] : parts.slice(),
       ...(trimmed && { trimmed }),
       ...(lapsed && { lapsed }),
-      ...(ended && { ended }),
+      ...(ended && { ended, ...(pointed && { pointed }) }),
     }
   }
 
@@ -384,7 +394,19 @@ const middleCut = (text: string, most: number) => {
 }
 
 /** Nothing is kept or shown with a key in it, whether the person pasted it or the model read it somewhere. */
-const clean = <P extends TalkPart>(part: P): P => ('text' in part ? { ...part, text: withoutSecrets(part.text) } : part)
+const clean = <P extends TalkPart>(part: P): P =>
+  'text' in part
+    ? {
+        ...part,
+        text: withoutSecrets(part.text),
+        ...(part.is === 'asked' && part.with && { with: part.with.map((chip) => withoutSecrets(chip)) }),
+      }
+    : part
+
+/** What a turn pointed at can hold a long passage, and only the last turn is ever asked again. */
+function forgetPointed(earlier: readonly Kept[]): void {
+  for (const kept of earlier) delete kept.pointed
+}
 
 const sizeOf = (part: TalkPart) => ('text' in part ? part.text.length : 0)
 

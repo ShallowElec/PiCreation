@@ -3,7 +3,7 @@
  * the writer in place without losing scroll position, lightweight visual shot sidebar when shots exist, on-demand
  * source index, plus split-by-line, external Agent prompt handoff and shot table import.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
@@ -20,6 +20,8 @@ export interface SelectionSpan {
   start: number
   end: number
   text: string
+  /** It as the person drew it, where the script under it has been rewritten since. */
+  drawn?: Omit<SelectionSpan, 'drawn'>
 }
 
 export interface StoryRequestAgent {
@@ -31,6 +33,20 @@ export interface StoryRequestAgent {
 
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || '空白镜头'
+
+/**
+ * What stands in the place of `span` of `was` in `script`, if that is a change of nothing else and leaves words there.
+ * Words added in front of it are none of it, as those behind it are none.
+ */
+function rewritten(was: string, script: string, span: SelectionSpan): SelectionSpan | null {
+  const { text, drawn = span } = span
+  if (script.startsWith(text, span.start)) return null
+  const end = script.length - (was.length - span.end)
+  const between = script.slice(span.start, end)
+  if (!between.trim() || script !== was.slice(0, span.start) + between + was.slice(span.end)) return null
+  const now = between.endsWith(text) ? text : between
+  return { start: end - now.length, end, text: now, drawn }
+}
 
 /** The paper scrolls, not its expanding text field. Measure the wrapped lines before the quote at the editor's actual width. */
 function revealQuote(shell: HTMLElement, editor: HTMLTextAreaElement, start: number) {
@@ -139,6 +155,16 @@ export function ScriptWorkspace({
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const jump = useStore(store, (s) => s.scriptJump)
   const lastVisit = useRef<SelectionSpan | null>(null)
+  const chosen = useStore(store, (s) => s.scriptSelection)
+  // A browser draws the selection of a field only while that has the keys.
+  const meant = useStore(store, (s) => (s.passageGoes ? s.scriptSelection : null))
+  const [read, setRead] = useState(plan.script)
+  // What takes the place of the person's passage is what they go on speaking of. Typing has let go of it by now.
+  if (read !== plan.script) {
+    setRead(plan.script)
+    const now = selection === chosen && rewritten(read, plan.script, selection)
+    if (now) setSelection(now)
+  }
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
   const [agentId, setAgentId] = useState('')
 
@@ -152,7 +178,8 @@ export function ScriptWorkspace({
   const showShotCol = hasShots && !focus
   const litIndex = showShotCol && litShotId ? plan.shots.findIndex((shot) => shot.id === litShotId) : -1
   const current = plan.shots[litIndex]
-  const extracting = mayEdit && !locked && selection.text.length > 0 && plan.script.startsWith(selection.text, selection.start)
+  const stands = selection.text.length > 0 && plan.script.startsWith(selection.text, selection.start)
+  const extracting = mayEdit && !locked && stands
 
   // Fallback for browsers without native textarea sizing. Restore the page after an extraction, not after each selection.
   useLayoutEffect(() => {
@@ -199,7 +226,9 @@ export function ScriptWorkspace({
       setSelection(EMPTY_SELECTION)
       return
     }
-    setSelection({ start, end, text: raw })
+    const now = { start, end, text: raw }
+    if (!equal(now, lastVisit.current)) lastVisit.current = null
+    setSelection(now)
   }
 
   const selectQuote = useCallback(
@@ -249,6 +278,12 @@ export function ScriptWorkspace({
       if (target?.source) selectQuote(findSourceRange(plan.script, target), true)
     } else selectQuote(plan.script.slice(jump.start, jump.end) === jump.text ? jump : null, true)
   }, [jump, store, plan.shots, plan.script, selectQuote, selection])
+
+  // What 小派 showed by going there is not what the person selected, and a passage rewritten since is no longer there.
+  useEffect(() => {
+    store.set({ scriptSelection: stands && !equal(selection, lastVisit.current) ? selection : null })
+    return () => store.set({ scriptSelection: null })
+  }, [store, selection, stands])
 
   const clearSelection = () => {
     const editor = editorRef.current
@@ -352,24 +387,37 @@ export function ScriptWorkspace({
             <label className="sr-only" htmlFor={scriptId}>
               剧本
             </label>
-            <textarea
-              id={scriptId}
-              ref={editorRef}
-              aria-label="剧本"
-              className="script-editor"
-              rows={1}
-              spellCheck={false}
-              readOnly={!mayEdit || locked}
-              value={plan.script}
-              placeholder="输入剧本，选中文字可添加到分镜"
-              onChange={(event) => {
-                setSelection(EMPTY_SELECTION)
-                onChangeScript(event.target.value)
-              }}
-              onSelect={readSelection}
-              onMouseUp={readSelection}
-              onKeyUp={readSelection}
-            />
+            <div className="script-sheet">
+              {meant && (
+                <div className="script-meant" aria-hidden="true">
+                  {plan.script.slice(0, meant.start)}
+                  <mark>{plan.script.slice(meant.start, meant.end)}</mark>
+                  {plan.script.slice(meant.end)}
+                </div>
+              )}
+              <textarea
+                id={scriptId}
+                ref={editorRef}
+                aria-label="剧本"
+                className="script-editor"
+                rows={1}
+                spellCheck={false}
+                readOnly={!mayEdit || locked}
+                value={plan.script}
+                placeholder="输入剧本，选中文字可添加到分镜"
+                onChange={(event) => {
+                  setSelection(EMPTY_SELECTION)
+                  onChangeScript(event.target.value)
+                }}
+                onSelect={readSelection}
+                onMouseDown={(event) => {
+                  // Drawn by hand, the same passage is the person's.
+                  if (event.button === 0) lastVisit.current = null
+                }}
+                onMouseUp={readSelection}
+                onKeyUp={readSelection}
+              />
+            </div>
 
             {extracting && (
               <div className="script-extract-bar" role="region" aria-label="选区操作">

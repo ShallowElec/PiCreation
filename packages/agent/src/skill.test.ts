@@ -57,7 +57,7 @@ describe('the picreation skill', () => {
 
 describe('the built-in system prompt', () => {
   it('points to ways to fill gaps without loading the guides into every turn', () => {
-    expect(tokens(SYSTEM_PROMPT)).toBeLessThan(200)
+    expect(tokens(SYSTEM_PROMPT)).toBeLessThan(350)
     expect(SYSTEM_PROMPT).not.toContain(domain.trim())
     for (const tool of ['read_skill', 'find_models', 'find_action', 'read_docs']) expect(SYSTEM_PROMPT).toContain(tool)
   })

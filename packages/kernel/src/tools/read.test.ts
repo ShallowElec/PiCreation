@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { APP_NODE_TYPES } from '../appManifest'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { materialResult } from '../materials/results'
@@ -20,6 +21,7 @@ import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, BackendModel } from '../shared/api'
 import type { Principal } from '../shared/auth'
 import type { ComputeTarget } from '../shared/creation'
+import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { IMAGE, PROMPT, type ImageParams, type Recipe, type Result } from '../shared/image'
 import { NOTE, TEXT, TEXT_OUT } from '../shared/text'
@@ -152,7 +154,7 @@ beforeEach(async () => {
     () => `id${++ids}`,
     await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
     new Grants(),
-    new NodeTypes([]),
+    new NodeTypes(APP_NODE_TYPES),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
     false,
     undefined,
@@ -219,9 +221,20 @@ function tools(
   return async (
     name: string,
     args: unknown = {},
-    { learning, ...scope }: { audience?: Audience; principal?: Principal; learning?: CallerContext['learning'] } = {},
+    {
+      learning,
+      pointed,
+      client = 'tab',
+      ...scope
+    }: {
+      audience?: Audience
+      principal?: Principal
+      learning?: CallerContext['learning']
+      pointed?: CallerContext['pointed']
+      client?: string
+    } = {},
   ) => {
-    const by = learning ? { ...caller, learning } : caller
+    const by = { ...caller, client, ...(learning && { learning }), ...(pointed && { pointed }) }
     const out = await dispatcher.call(name, args, by, { audience: 'builtin', tier: 'read', ...scope })
     if (out.isError) throw new Error(out.text)
     return out
@@ -236,16 +249,15 @@ const VIEW: ClientView = { viewport: { x: 0, y: 0, width: 1920, height: 1080, zo
 const skills = skillsIn(SKILLS_DIR, (message) => expect.fail(message))
 
 describe('read_skill', () => {
-  it('lists the creative skills by their published descriptions, plus only the two platform references', async () => {
+  it('lists the creative skills by their published descriptions, plus only the four platform references', async () => {
     const { text } = await tools()('read_skill')
     const lines = text.split('\n')
     for (const name of ['picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity']) {
       const source = await readFile(join(SKILLS_DIR, name, 'SKILL.md'), 'utf8')
       expect(lines).toContain(`${name}: ${/^description: (.+)$/m.exec(source)?.[1]}`)
     }
-    expect(lines).toHaveLength(5)
-    expect(text).toMatch(/^domain: .+/m)
-    expect(text).toMatch(/^tools: .+/m)
+    expect(lines).toHaveLength(7)
+    for (const name of ['domain', 'tools', 'talk', 'prompts']) expect(text).toMatch(new RegExp(`^${name}: .+`, 'm'))
   })
 
   it.each([
@@ -254,6 +266,8 @@ describe('read_skill', () => {
     ['picreation-continuity', '# Check continuity', "Track a prop's holder and condition separately."],
     ['domain', '# PiCreation', 'A card is not footage.'],
     ['tools', '# PiCreation tools', '## When a call fails'],
+    ['talk', '# Answering the person', 'If they still want it, do it well.'],
+    ['prompts', '# Writing a prompt', 'never add one of your own'],
   ])('reads just %s without its frontmatter or instructions for MCP clients', async (name, heading, passage) => {
     const { text } = await tools()('read_skill', { name })
     expect(text.match(/^# .+$/gm)).toEqual([heading])
@@ -327,6 +341,74 @@ describe('canvas_view', () => {
     expect(text).toContain('2 pictures, 1 liked')
     expect(text).toContain('No image: no page is showing the canvas.')
     expect(listed(text)).toEqual([])
+  })
+
+  it('tells 小派 what its question points at, whatever the page has selected since, and what of it is gone', async () => {
+    const asked = add(IMAGE, 0, 0, picture('灯塔', null))
+    const since = add(IMAGE, 400, 0, picture('海岸', null))
+    const call = tools({ ...VIEW, selection: [since] })
+    const handle = async (name: string) => new RegExp(`^(p\\d+) 「${name}」`, 'm').exec((await call('canvas_view')).text)?.[1]
+    const { text } = await call('canvas_view', {}, { pointed: { page: 'canvas', cards: [{ id: asked }, { id: 'deleted' }] } })
+    expect(text).toContain(`Selected: ${await handle('灯塔')}.`)
+    expect(text).toContain('1 of what they had selected is no longer in the project.')
+    expect(text).not.toContain(`Selected: ${await handle('海岸')}.`)
+    expect((await call('canvas_view')).text).toContain(`Selected: ${await handle('海岸')}.`)
+  })
+
+  it('says that the selection was left out of the question, not that there is none', async () => {
+    const selection = [add(IMAGE, 0, 0, picture('灯塔', null))]
+    const { text } = await tools({ ...VIEW, selection })('canvas_view', {}, { pointed: { page: 'canvas', leftOut: ['cards'] } })
+    expect(text).toContain('The person left this out of the question: cards.')
+    expect(text).not.toMatch(/Nothing is selected|^Selected/m)
+  })
+
+  it('outlines in the picture of the view only the cards the question points at', async () => {
+    const selection = [add(IMAGE, 0, 0, picture('灯塔', null))]
+    const call = tools({ ...VIEW, selection })
+    const image = async (pointed: CallerContext['pointed']) => (await call('canvas_view', { image: true }, { pointed })).images![0]!.data
+    const plain = await image({ page: 'canvas' })
+    expect(await image({ page: 'canvas', leftOut: ['cards'] })).toBe(plain)
+    expect(await image({ page: 'canvas', cards: [{ id: selection[0]! }] })).not.toBe(plain)
+  })
+
+  it('counts as gone only what was deleted, and names a few of many clips', async () => {
+    const own = add('sea.card', 0, 0, {})
+    const see = async (pointed: CallerContext['pointed']) => (await tools(VIEW)('canvas_view', {}, { pointed })).text
+    const text = await see({ page: 'canvas', cards: [{ id: own }, { id: 'deleted' }] })
+    expect(text).toContain('1 of what they had selected is no longer in the project.')
+    expect(text).toContain('1 selected card is of a kind your tools do not read.')
+    const selectedIds = Array.from({ length: 300 }, (_, i) => `clip-${i}`)
+    const clips = await see({ page: 'edit', cut: { episodeId: 'e', cutId: 'c', fps: 24, selectedIds } })
+    expect(clips).toContain('the first 30 of 300 selected items')
+    expect(clips).not.toContain('clip-30')
+  })
+
+  it('tells 小派 nothing of another page than the one that asked', async () => {
+    const selection = [add(IMAGE, 0, 0, picture('灯塔', null))]
+    const call = tools({ ...VIEW, selection })
+    const { text } = await call('canvas_view', {}, { client: 'phone', pointed: { page: 'canvas' } })
+    expect(text).toContain('No page is showing the canvas')
+    expect(text).not.toMatch(/^Selected/m)
+    expect((await call('canvas_view', {}, { client: 'phone' })).text).toMatch(/^Selected: p1\.$/m)
+  })
+
+  it('points at the shot by its number, its card and a passage that has changed since', async () => {
+    const before = readFilm({}).film
+    const [episode] = before.episodes
+    const shot = { action: '', people: '', scene: '', duration: '2s', sound: '', references: '', source: '', imageIds: [] }
+    const shots = ['1', '2'].map((number) => ({ ...shot, id: `shot-${number}`, number }))
+    const story = { ...episode!.story, script: '海面起雾。灯塔亮起。', shots }
+    const args = filmEdit(before, replaceEpisode(before, { ...episode!, story }), {}, 1)
+    expect(session.execute({ command: 'film.save', args }, undefined).ok).toBe(true)
+    const card = add(IMAGE, 0, 0, picture('灯塔', null))
+    const episodeId = episode!.id
+    const see = async (pointed: CallerContext['pointed']) => (await tools(VIEW)('canvas_view', {}, { pointed })).text
+    expect(await see({ page: 'board', shot: { id: 'shot-2', episodeId, card } })).toContain(
+      `Selected shot: number "2", shotId shot-2, episodeId ${episodeId}, card p1.`,
+    )
+    const passage = { episodeId, start: 5, end: 10, text: '灯塔亮起。' }
+    expect(await see({ page: 'script', passage })).toMatch(/characters 5 to 10\. That passage is what they mean\.$/m)
+    expect(await see({ page: 'script', passage: { ...passage, text: '灯塔熄灭。' } })).toContain('The script has changed there since')
   })
 
   it('includes distant notes and texts in the canvas area without merging picture clusters', async () => {

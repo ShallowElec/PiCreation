@@ -10,6 +10,7 @@ import background from '../../../../../plugins/step-background/manifest.json'
 import instruct from '../../../../../plugins/step-instruct/manifest.json'
 import basic from '../../../../../plugins/steps-basic/manifest.json'
 import { undo } from '../actions'
+import { pointsOf } from '../agent/pointing'
 import { api } from '../bridge'
 import { openDelivery } from '../chrome/ExportCard'
 import { commandsOf, mount } from '../fakeDom'
@@ -25,6 +26,7 @@ import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { NOTHING, useScene } from './hooks/useScene'
+import { useKeepEdited } from './hooks/useShowNode'
 import { MarkStrip } from './MarkStrip'
 import { chooseMaskMode, invertMask, workAtOnce } from './MaskTool'
 import { markedPart, tilePart } from './PictureResults'
@@ -176,6 +178,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
     // As the canvas does, which renders again for whatever starts to glide.
     const scene = useScene(doc, page, NOTHING, view, kinds, added)
     usePositionGlide(view, gesture, scene, world)
+    useKeepEdited(store, page?.node ?? null, page?.at.card ?? null, scene.byId)
     layouts.add(scene.byId)
     return (
       page && (
@@ -1080,6 +1083,19 @@ it.each([true, false])('has one switch for the 3D view, which tells whether it i
   expect(switches.map((b) => [b['aria-label'], b['aria-pressed']])).toEqual([['3D 视图', on]])
   await head.click('3D 视图')
   expect(toggle).toHaveBeenCalledOnce()
+})
+
+it.each<[string, boolean, string]>([
+  ['the input while its tool is in hand', true, 'a'],
+  ['the result with its tool put down', false, 'b'],
+])('小派 is sent of a step that has run %s, and the other side while that is held up to compare', async (_, hand, shown) => {
+  const step = paint({ crop: null })
+  const data = { defaults: { crop: null }, settings: { crop: { type: 'crop', title: '裁剪范围' } } }
+  const { page, store, at } = await open({ steps: [step], data, hand, outputs: { s: ran(step) }, checks: [check()] })
+  const sent = () => pointsOf(store, undefined).flatMap(({ pictures }) => pictures)
+  expect(sent()).toEqual([asset(shown)])
+  await page.settle(() => void at()!.do.compare(0))
+  expect(sent()).toEqual([asset(shown === 'a' ? 'b' : 'a')])
 })
 
 it('tells the size a crop keeps, as its frame is dragged and once it is let go', async () => {
