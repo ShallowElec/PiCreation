@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import { joined, type ActivityChange, type ActivityEntry, type ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
 import { cardTitle, readImage, RECIPE_TITLES, shownResult } from './shared/image'
-import { stillOf } from './shared/media'
+import { kindOf, stillOf } from './shared/media'
 import { cardSettings } from './shared/shotPlaces'
 import { countWords, standingOf } from './shared/turnCounts'
 import { deref } from './tools/handles'
@@ -70,6 +70,13 @@ const pictureOf = (node: NodeRecord | undefined): ActivityValue | undefined => {
   return asset === undefined || !asset ? undefined : { asset }
 }
 
+/** Whether the card is a picture: it shows a still, or with nothing made yet makes one. */
+function isStill(node: NodeRecord): boolean {
+  const p = readImage(node)
+  const shown = p && shownResult(p)
+  return !!p && (shown ? kindOf(shown) : (p.recipe?.output ?? 'image')) === 'image'
+}
+
 /** The name people know record `id` by, in `document` or as `was` when it is gone from there. */
 export function nameOf(document: ProjectDocument, id: string, was?: NodeRecord): string {
   const node = document.nodes[id] ?? was
@@ -117,7 +124,13 @@ function nodeChanges(
   const [was, is] = [pictureOf(before), pictureOf(after)]
   // With no picture there is still a side the card was on, which says whether it came or went.
   if (!before || !after)
-    return [{ node: id, field: 'card', ...(before && { before: was ?? { value: true } }), ...(after && { after: is ?? { value: true } }) }]
+    return [
+      {
+        ...{ node: id, field: 'card' },
+        ...(before && { before: was ?? { value: true } }),
+        ...(after && { after: is ?? { value: true }, ...(isStill(after) && { still: true as const }) }),
+      },
+    ]
   const [old, now] = [readImage(before), readImage(after)]
   const picture = equal(was, is) ? [] : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
   const recipe = Object.keys(old && now ? RECIPE_TITLES : {}).flatMap((key) =>
@@ -150,10 +163,8 @@ export function turnWords(changes: readonly Change[], document: ProjectDocument)
     const standing = standingOf(all)
     return standing ? [{ id, ...standing }] : []
   })
-  const images = records.flatMap(({ id, came }) => (came === 'new' && !filmPlace(id) ? [readImage(document.nodes[id])] : []))
-  const words = countWords(records, images.every((p) => p && p.recipe?.output !== 'video') ? '张图' : undefined)
   return (
-    words
+    countWords(records)
       .sort(([a], [b]) => b - a)
       .slice(0, 2)
       .map(([, text]) => text)

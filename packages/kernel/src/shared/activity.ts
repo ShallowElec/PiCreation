@@ -35,6 +35,8 @@ export interface ActivityChange {
   title?: string
   before?: ActivityValue
   after?: ActivityValue
+  /** For a card that came: it is a picture, not a video, a sound or a card of another kind. */
+  still?: true
   /** For a key or a token, of which nothing else is kept. */
   secret?: 'replaced' | 'removed'
 }
@@ -52,6 +54,7 @@ export const changeSchema = z.object({
   title: z.string().optional(),
   before: valueSchema.optional(),
   after: valueSchema.optional(),
+  still: z.literal(true).optional(),
   secret: z.enum(['replaced', 'removed']).optional(),
 })
 

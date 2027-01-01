@@ -26,6 +26,8 @@ export interface Line {
   /** What it showed before and shows since, where that changed. */
   picture?: { before?: ActivityValue; after?: ActivityValue }
   came?: 'new' | 'deleted'
+  /** The card came, and is a picture. */
+  still?: true
   /** Its last run in the task. */
   run?: ActivityView
   /** A run of the task made a picture on it. */
@@ -96,7 +98,7 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
   return [...lines.values()].flatMap((line): Line[] => {
     const standing = standingOf(line.changes)
     if (!standing) return []
-    const { came, changes, picture } = standing
+    const { came, still, changes, picture } = standing
     const unlisted = !came && !changes.length && line.entries.some(({ more }) => more)
     if (!came && !picture && !changes.length && !line.run && !line.outside && !unlisted) return []
     const undos = line.entries.map((entry) => undoneOf(entry, line.id, travels))
@@ -106,6 +108,7 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
         ...line,
         changes,
         ...(came && { came }),
+        ...(still && { still }),
         ...(unlisted && { unlisted }),
         ...(picture && { picture }),
         undone,

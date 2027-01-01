@@ -36,6 +36,8 @@ export interface Standing {
   /** What is other than it was, but for the picture and whether the card came or went. */
   changes: ActivityChange[]
   came?: 'new' | 'deleted'
+  /** The card came, and is a picture. */
+  still?: true
   /** What it showed before and shows since, where that changed. */
   picture?: { before?: ActivityValue; after?: ActivityValue }
 }
@@ -48,27 +50,30 @@ export function standingOf(all: readonly ActivityChange[]): Standing | undefined
   const before = [card?.before, shown?.before].find(isPicture)
   const after = card && !card.after ? undefined : [shown?.after, card?.after].find(isPicture)
   const came = !card || (card.before && card.after) ? undefined : card.after ? 'new' : 'deleted'
+  const output = all.find(({ field }) => field === 'recipe.output')?.after
+  const isStill = output && 'text' in output ? output.text === 'image' : card?.still
   return {
     changes: byRole(all.filter((change) => change !== card && change !== shown && !isNothing(change))),
     ...(came && { came }),
+    ...(came === 'new' && isStill && { still: true as const }),
     ...(!equal(before, after) && { picture: { ...(before && { before }), ...(after && { after }) } }),
   }
 }
 
 /** One record as it is counted; `unlisted` where it changed in a way nobody kept. */
-export type Counted = Pick<Standing, 'changes' | 'came'> & { id: string; unlisted?: true }
+export type Counted = Pick<Standing, 'changes' | 'came' | 'still'> & { id: string; unlisted?: true }
 
 /**
- * What was done to `records` in words, each with its count: 「加了 3 张图」, whose unit is `unit`, 「删了 1 张卡片」 and
+ * What was done to `records` in words, each with its count: 「加了 3 张图」, or 张卡片 where not all that came are pictures, 「删了 1 张卡片」 and
  * 「改了 2 处」. A record of the film comes and goes with its first and last edit, which is a change to whoever made it.
  */
-export function countWords(records: readonly Counted[], unit = '张卡片'): [count: number, words: string][] {
+export function countWords(records: readonly Counted[]): [count: number, words: string][] {
   const came = ({ id, came }: Counted) => (filmPlace(id) ? undefined : came)
-  const added = records.filter((r) => came(r) === 'new').length
+  const added = records.filter((r) => came(r) === 'new')
   const deleted = records.filter((r) => came(r) === 'deleted').length
   const changed = records.filter((r) => !came(r) && (r.came || r.changes.length || r.unlisted)).length
   return [
-    [added, `加了 ${added} ${unit}`] as [number, string],
+    [added.length, `加了 ${added.length} ${added.every(({ still }) => still) ? '张图' : '张卡片'}`] as [number, string],
     [deleted, `删了 ${deleted} 张卡片`] as [number, string],
     [changed, `改了 ${changed} 处`] as [number, string],
   ].filter(([count]) => count > 0)

@@ -942,7 +942,11 @@ export class Session {
       }
       this.#partsUndone.set(step, undone)
     }
-    for (const each of entries) activity.amend(each, { undone: kind === 'undo' && (!nodes || this.#allUndone(each)) })
+    for (const each of entries) {
+      activity.amend(each, { undone: kind === 'undo' && (!nodes || this.#allUndone(each)) })
+      // Told now, not when it is written, so a page never shows the undo beside an entry that does not know of it.
+      activity.retell(each)
+    }
   }
 
   /** Whether nothing that `entry` changed is left to undo, once its steps were taken back card by card. */

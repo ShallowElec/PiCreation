@@ -146,6 +146,21 @@ it('gives a screen reader whole sentences, not what is still being said', async 
   expect([midway, times()]).toEqual([1, 2])
 })
 
+it.each([
+  ['pictures', [true, true], '加了 2 张图'],
+  ['a picture and a note', [true, false], '加了 2 张卡片'],
+])('counts %s that came as the name of the undo step does', async (_, stills, words) => {
+  const changes = stills.map((still, i) => ({
+    node: `n${i}`,
+    field: 'card',
+    after: { value: true },
+    ...(still && { still: true as const }),
+  }))
+  const made: ActivityView = { ...ran, id: 'made', kind: 'tool', title: '添加卡片', effect: 'edit', cost: [], changes }
+  const view = await page([turn()], {}, [made])
+  expect(view.text()).toContain(`用时 38 秒，${words}`)
+})
+
 it('ends with the picture, what to do with it, and cost, time and changes in one line', async () => {
   const doc = { nodes: { dusk: card('dusk', '黄昏') }, edges: {} } as never
   const like = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true } as never)

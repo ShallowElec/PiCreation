@@ -44,7 +44,7 @@ import { readSkill } from './tools/readSkill'
 import { ToolRegistry } from './tools/registry'
 import { registerRunTools } from './tools/run'
 import { LOCAL_LANE } from './runs'
-import { undoTask } from './undo'
+import { undoAsking, undoTask } from './undo'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -1794,6 +1794,20 @@ describe('AgentService', () => {
     expect([left(), undo()]).toEqual([['旧', '灯塔'], '小派：加了 1 张卡片'])
     session.bus.undo({ actor: 'user' })
     expect([left(), undo()]).toEqual([['旧'], undefined])
+  })
+
+  it('has each entry of a turn say as the top bar undoes it that it was, and as it is redone that it is not', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }]), fauxAssistantMessage('好')]),
+    })
+    const { turn } = await agent.prompt('整理')
+    await receipt(turn)
+    const told = new Map<string, boolean | undefined>()
+    session.activity!.listen((entry) => entry?.tool === 'add_note' && told.set(entry.id, entry.undone))
+    await undoAsking({ bus: () => session.bus, ask: () => expect.fail('nothing was changed since') }, 'user', undefined)
+    expect([...told.values()]).toEqual([true, true])
+    session.redo('user')
+    expect([...told.values()]).toEqual([false, false])
   })
 
   it('does not call a later turn undone when its history went with a card removed by an earlier turn’s undo', async () => {
