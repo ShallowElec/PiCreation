@@ -524,7 +524,6 @@ describe('story MCP tools', () => {
         { id: 'shot-2', references: [{ entityId: 'place', revisionId: 'old' }] },
       ],
     })
-    saveStory({ ...live, shots: live.shots.map((shot) => ({ ...shot, imageIds: [] })) })
     const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
     expect(JSON.parse(text)).toMatchObject({
       settings: [

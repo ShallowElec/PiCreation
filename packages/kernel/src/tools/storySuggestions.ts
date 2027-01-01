@@ -16,7 +16,7 @@ import {
   type Film,
   type FilmEdit,
 } from '../shared/film'
-import { castAmong, castOf, readImage, shownAsset, shownResult, type CastMember, type Offering, type Recipe } from '../shared/image'
+import { castAmong, castOf, readImage, shownResult, type CastMember, type Offering, type Recipe } from '../shared/image'
 import { kindOf } from '../shared/media'
 import { shotRuns } from '../shared/followCut'
 import { cardSettings } from '../shared/shotPlaces'
@@ -125,13 +125,15 @@ async function pinnedSettings(
   ctx: ToolContext,
   { film, episode }: LocatedStory,
   shots: StoryDraft['shots'],
+  references: readonly Reference[],
   offering: Offering,
   usual: Recipe,
 ) {
   const doc = ctx.session.bus.document
   // What a shot without a card starts with, as `prepareCards` chooses it, once a model is there to tell by.
   const startsWith = ({ id, imageIds }: StoryDraft['shots'][number]) => {
-    const lines = imageIds.map((from) => ({ role: 'reference' as const, asset: shownAsset(doc, from) }))
+    // Of its pictures those the agent is told of: one gone from the canvas brings nothing to a card.
+    const lines = references.filter((one) => imageIds.includes(one.id)).map(({ asset }) => ({ role: 'reference' as const, asset }))
     try {
       const offered = ctx.compute ? selectedOffering(offering, ctx.compute) : offering
       const { model: preferred } = boardRecipe(doc, episode, usual, offered)
@@ -400,7 +402,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       const references = await scopedReferences(ctx, shots)
       const allowed = new Set(references.map((reference) => reference.id))
       const offering = options.catalog(ctx.account ?? OWNER)
-      const settings = await pinnedSettings(ctx, located, shots, offering, options.newRecipe('', ctx.account ?? OWNER))
+      const settings = await pinnedSettings(ctx, located, shots, references, offering, options.newRecipe('', ctx.account ?? OWNER))
       if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
       const { text } = scenePage(
         JSON.stringify({
