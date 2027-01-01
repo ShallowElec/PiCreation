@@ -32,7 +32,17 @@ async function beside(env: Record<string, string> = {}) {
     await more.click()
     await window.getByRole('menuitem', { name: '收起权限模式' }).click()
   }
-  return { app, window, line, say, call, modes, inModes, question: window.getByRole('region', { name: '小派的询问' }) }
+  return {
+    app,
+    window,
+    line,
+    say,
+    call,
+    modes,
+    inModes,
+    question: window.getByRole('region', { name: '小派的询问' }),
+    answers: window.getByRole('group', { name: '回答小派的询问' }),
+  }
 }
 
 test('a film check leaves the real delivery blocker in view and continuing edits a draft without submitting', async () => {
@@ -344,9 +354,9 @@ test('小派 at work is told in its conversation and, closed, by its button, and
     await line.fill('用本机画一张插画，等到停止')
     await line.press('Enter')
     const waiting = window.locator('[data-agent-progress="prompt"]')
-    await expect(waiting).toContainText('等待模型响应')
+    await expect(waiting).toContainText('正在想怎么做')
     await expect(waiting).toContainText('图片任务')
-    await expect(waiting.locator('.agent-elapsed')).toBeVisible()
+    await expect(window.locator('.talk-spending')).toContainText('用时')
     // It works beside the person: the line they type in keeps the keys.
     await expect(line).toBeFocused()
     await line.press('Escape')
@@ -365,7 +375,7 @@ test('小派 at work is told in its conversation and, closed, by its button, and
 })
 
 test('in 全部审核 the agent asks with a plan, and does the line the person leaves in and not the one struck off', async () => {
-  const { app, window, line, say, call, modes, inModes, question } = await beside()
+  const { app, window, line, say, call, modes, inModes, question, answers } = await beside()
   try {
     await say('你好')
     await expect(endOf(window)).toBeVisible()
@@ -379,7 +389,7 @@ test('in 全部审核 the agent asks with a plan, and does the line the person l
     await expect(question).toContainText('先加两张图')
     // Closed, its button says that it waits, at every width.
     await line.press('Escape')
-    const ask = window.getByRole('button', { name: '问小派', exact: true })
+    const ask = window.getByRole('button', { name: '等你决定，问小派', exact: true })
     for (const width of [1440, 1280, 480]) {
       await app.evaluate(({ BrowserWindow }, w) => {
         const main = BrowserWindow.getAllWindows()[0]!
@@ -395,9 +405,9 @@ test('in 全部审核 the agent asks with a plan, and does the line the person l
     const second = question.getByRole('checkbox').nth(1)
     await second.press('Space')
     await expect(second).not.toBeChecked()
-    const allow = question.getByRole('button', { name: '允许添加图片' })
+    const allow = answers.getByRole('button', { name: '允许添加图片' })
     await allow.press('Enter')
-    await expect(question).toContainText('回车不会回答，请点按钮，或按空格')
+    await expect(answers).toContainText('回车不会回答，请点按钮，或按空格')
     await expect(window.locator('.node')).toHaveCount(before)
     await allow.press('Space')
 
@@ -424,13 +434,13 @@ test('in 全部审核 the agent asks with a plan, and does the line the person l
 })
 
 test('in 自动 the agent asks before it spends, saying how much, and goes on by itself after the yes', async () => {
-  const { app, window, call, question } = await beside()
+  const { app, window, call, question, answers } = await beside()
   try {
     await call(...PAID)
     await expect(question).toContainText('¥1.00')
     const clip = window.locator('.node video')
     await expect(clip).toHaveCount(0)
-    await question.getByRole('button', { name: /^允许生成，最多 ¥/ }).click()
+    await answers.getByRole('button', { name: /^允许生成，最多 ¥/ }).click()
     await expect(clip).toBeVisible()
   } finally {
     await app.close()

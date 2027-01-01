@@ -14,6 +14,7 @@ import { KernelError } from '@picreation/kernel/shared/rpc'
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,7 +22,9 @@ import {
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { worded } from '../actions/commands'
 import { Changed } from '../activity/Changed'
 import { targetOf, useNames } from '../activity/Lines'
@@ -59,6 +62,8 @@ import './questionSheet.css'
 
 /** How many lines are worth a button that ticks them all. */
 const MANY = 6
+/** The longest answer in words that a question takes. */
+const WORD = 500
 /** How many of a line's cards are named before the rest are counted. */
 const NAMED = 3
 
@@ -75,15 +80,24 @@ export function QuestionSheet({ store }: { store: Store }) {
   return <Questions key={String(home)} store={store} where="sheet" questions={questions} id={id} show={show} />
 }
 
+/**
+ * Where the conversation answers a question: its buttons stay in `foot`, and `reply` says no to it with the words written
+ * there, or answers false with none to say it to.
+ */
+export interface Answering {
+  foot: HTMLElement | null
+  reply: RefObject<((words: string) => boolean) | null>
+}
+
 /** What 小派 asks, the oldest first unless another was looked for, in the conversation. */
-export function TalkQuestions({ store }: { store: Store }) {
+export function TalkQuestions({ store, answering }: { store: Store; answering: Answering }) {
   const all = useStore(store, (s) => s.questions)
   const own = useStore(store, (s) => builtinAgent(s.principal.account))
   const account = useStore(store, drafterOf)
   const questions = useMemo(() => all.filter((q) => q.actor === own && q.account === account), [all, own, account])
   const chosen = useStore(store, (s) => s.talkQuestion)
   const show = useCallback((talkQuestion: string | null) => store.set({ talkQuestion }), [store])
-  return <Questions store={store} where="talk" questions={questions} id={chosen} show={show} />
+  return <Questions store={store} where="talk" questions={questions} id={chosen} show={show} answering={answering} />
 }
 
 const isAnswer = (over: QuestionOver | undefined) => !!over && ['yes', 'no', 'some'].includes(over.how)
@@ -95,12 +109,14 @@ function Questions({
   questions,
   id: asked,
   show,
+  answering,
 }: {
   store: Store
   where: Where
   questions: readonly AgentQuestion[]
   id: string | null
   show(id: string | null): void
+  answering?: Answering
 }) {
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   const readings = useStore(store, (s) => s.readings)
@@ -172,14 +188,15 @@ function Questions({
     } else if (id !== null && !question) go(null)
   }, [arrived, id, question, goOn, go, here, sending, over])
 
-  if (id === null || !question || arrived) return null
   const answer = (reply: QuestionReply) => {
-    if (sending) return
+    if (sending || id === null) return
+    if (reply.word && reply.word.length > WORD) return setProblem(`最多 ${WORD} 字，请缩短 ${reply.word.length - WORD} 个字`)
     setSending(true)
     setProblem(undefined)
     api.answerQuestion(id, reply).then(
       () => {
         setSending(false)
+        if (where === 'talk' && reply.word && store.state.agentDraft.trim() === reply.word) store.set({ agentDraft: '' })
         goOn(id, [...Object.keys(reply.yes), ...reply.no])
       },
       (error: unknown) => {
@@ -192,6 +209,15 @@ function Questions({
       },
     )
   }
+  // The words for it are written in the conversation's own line, where they stay until they are sent.
+  const draft = useStore(store, (s) => (where === 'talk' ? s.agentDraft : undefined))
+  useImperativeHandle(answering?.reply, () => (word) => {
+    if (!here || !reading) return false
+    answer(refusing(here.lines, { ...reading, word }))
+    return true
+  })
+  if (id === null || !question || arrived) return null
+  const shown = reading ?? readings[id] ?? begun(question.lines)
   // Several agents can ask in the same millisecond. Follow the displayed order, not a strictly later timestamp.
   const next = waiting[index + 1] ?? waiting[0]
   return (
@@ -202,10 +228,11 @@ function Questions({
       over={here || sending ? undefined : overText(question.agent, over)}
       others={waiting.length - (here ? 1 : 0)}
       where={where}
+      foot={answering?.foot}
       toNext={() => go(next?.id ?? null)}
       close={() => go(null)}
-      reading={reading ?? readings[id] ?? begun(question.lines)}
-      setReading={(reading) => keepReading(store, id, reading)}
+      reading={draft === undefined ? shown : { ...shown, word: draft }}
+      setReading={(reading) => keepReading(store, id, draft === undefined ? reading : { ...reading, word: '' })}
       sending={sending}
       problem={problem}
       answer={answer}
@@ -237,6 +264,7 @@ function Sheet({
   over,
   others,
   where,
+  foot,
   toNext,
   close,
   reading,
@@ -251,6 +279,7 @@ function Sheet({
   over: string | undefined
   others: number
   where: Where
+  foot: HTMLElement | null | undefined
   toNext(): void
   close(): void
   reading: Reading
@@ -295,7 +324,8 @@ function Sheet({
   // Said with a no alone, it would be lost with a yes to all.
   const lost = reading.word.trim() !== '' && !reply.no.length
   const named = `${/^\w/.test(agent) ? ' ' : ''}${spaced(agent)}`
-  const why = lost ? `写给${named}的话只随拒绝发送：勾掉不要的，或点「拒绝」` : agreed.length ? undefined : '还没有勾选'
+  const only = where === 'talk' ? '写了话就照你说的做：点「发送」，或先清空文字' : `写给${named}的话只随拒绝发送：勾掉不要的，或点「拒绝」`
+  const why = lost ? only : agreed.length ? undefined : '还没有勾选'
   // The keys would answer what the last answer brought up, unread.
   const still = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return
@@ -328,9 +358,16 @@ function Sheet({
       还有 {others} 个
     </button>
   )
+  const trouble = (problem ?? (pressOnly || undefined)) && (
+    <p className="question-problem" role="alert">
+      {problem ?? '回车不会回答，请点按钮，或按空格'}
+    </p>
+  )
   return (
     <Frame
       where={where}
+      answers={foot}
+      trouble={trouble}
       label={`${spaced(agent)}的询问`}
       name={
         <span className="page-sheet-name">
@@ -376,11 +413,7 @@ function Sheet({
     >
       <h3>{wants(agent, lines)}</h3>
       {over !== undefined && <p role="status">{over}</p>}
-      {(problem ?? (pressOnly || undefined)) && (
-        <p className="question-problem" role="alert">
-          {problem ?? '回车不会回答，请点按钮，或按空格'}
-        </p>
-      )}
+      {where === 'sheet' && trouble}
       {says !== undefined && (
         <section className="question-says">
           <h4>{spaced(agent)}的说明</h4>
@@ -422,11 +455,11 @@ function Sheet({
           <BudgetLeft store={store} />
         </div>
       )}
-      {over === undefined && (
+      {over === undefined && where === 'sheet' && (
         <input
           className="question-word"
           disabled={sending}
-          maxLength={500}
+          maxLength={WORD}
           aria-label={`告诉${named}怎么改`}
           placeholder={`告诉${named}怎么改`}
           value={reading.word}
@@ -437,17 +470,32 @@ function Sheet({
   )
 }
 
-/** In the conversation a question is part of it: no head and no way to close it but an answer. */
-function Frame({ where, more, children, ...sheet }: { where: Where; more: ReactNode } & ComponentProps<typeof PageSheet>) {
+/**
+ * In the conversation a question is part of it: no head and no way to close it but an answer, whose buttons stay in view
+ * above the line (`answers`) however long the question is.
+ */
+function Frame({
+  where,
+  more,
+  answers,
+  trouble,
+  children,
+  ...sheet
+}: { where: Where; more: ReactNode; answers: HTMLElement | null | undefined; trouble: ReactNode } & ComponentProps<typeof PageSheet>) {
   if (where === 'sheet') return <PageSheet {...sheet}>{children}</PageSheet>
   return (
     <section className="talk-question" aria-label={sheet.label}>
       {children}
-      <footer>
-        {sheet.foot}
-        {more}
-        {sheet.action}
-      </footer>
+      {answers &&
+        createPortal(
+          <div className="talk-answer" role="group" aria-label={`回答${sheet.label}`}>
+            {trouble}
+            {sheet.foot}
+            {more}
+            {sheet.action}
+          </div>,
+          answers,
+        )}
     </section>
   )
 }

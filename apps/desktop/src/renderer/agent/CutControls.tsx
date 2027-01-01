@@ -72,16 +72,13 @@ export function CutActivity({
   manual,
   recent,
   changes,
-  status,
 }: {
   store: Store
   turn: AgentTurn
   manual: boolean
   recent: CutVisit | undefined
   changes: ReactNode
-  status: ReactNode
 }) {
-  const { label, tip, text } = spendText(turn)
   const [changing, setChanging] = useState(false)
   const pause = async () => {
     setChanging(true)
@@ -109,16 +106,10 @@ export function CutActivity({
   return (
     <div className="agent-activity">
       <div className="agent-activity-text" role="status">
-        {status}
         {step && step !== activity(turn) && <span className="agent-last">{step}</span>}
         {reason && <span className="agent-reason">{reason}</span>}
       </div>
       {changes}
-      <span className="agent-spend" data-tip={tip}>
-        <Stat label={label} mono>
-          {text}
-        </Stat>
-      </span>
       <div className="agent-actions">
         <button
           type="button"

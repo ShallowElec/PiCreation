@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { useActivity } from '../activity/useActivity'
 import { AskCard, useClaimAsks } from '../ask/AskCard'
-import { TalkQuestions } from '../ask/QuestionSheet'
+import { TalkQuestions, type Answering } from '../ask/QuestionSheet'
 import { IconMenu, MenuAction } from '../canvas/controls'
 import * as icon from '../icons'
 import { stayed } from '../modal'
@@ -14,6 +14,7 @@ import { holds, useStore, type Store } from '../store'
 import { OwnMode } from './ModeControl'
 import { Face, Figure } from './pia'
 import { ownAsks, ownQuestions, runningTurn, type Nudge } from './conversation'
+import { Start } from './Start'
 import { Turn } from './TalkTurn'
 import './talk.css'
 
@@ -94,12 +95,14 @@ function Head({ store }: { store: Store }) {
   const [modes, setModes] = useState(false)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const busy = useStore(store, (s) => !s.online || !!s.agentSending || !!runningTurn(s))
+  const waits = useStore(store, (s) => ownQuestions(s).length > 0)
+  const begun = useStore(store, hasTalk)
   return (
     <header>
       <strong>小派</strong>
       {asking ? (
         <span className="talk-clear" role="group" aria-label="清空对话">
-          清空后找不回来
+          {waits ? '清空后找不回来，还没回答的询问也会撤回' : '清空后找不回来'}
           <button type="button" className="btn small" autoFocus onClick={() => setAsking(false)}>
             取消
           </button>
@@ -130,7 +133,7 @@ function Head({ store }: { store: Store }) {
               )}
               <MenuAction
                 label="清空对话"
-                {...(busy && { disabled: '等小派做完再清空' })}
+                {...(busy ? { disabled: '等小派做完再清空' } : !begun && { disabled: '还没有对话' })}
                 onPick={() => {
                   close()
                   setAsking(true)
@@ -156,11 +159,12 @@ function Head({ store }: { store: Store }) {
   )
 }
 
-/** Whether there is anything to show above the line; the first time there is only the line. */
-export const hasTalk = (s: Store['state']): boolean =>
+/** Whether anything was said or asked. */
+const hasTalk = (s: Store['state']): boolean =>
   !!s.talk?.turns.length || s.talkLost || s.nudges.length > 0 || ownQuestions(s).length > 0 || ownAsks(s).length > 0
 
-export function Talk({ store }: { store: Store }) {
+export function Talk({ store, answering }: { store: Store; answering: Answering }) {
+  const begun = useStore(store, hasTalk)
   const turns = useStore(store, (s) => s.talk?.turns) ?? []
   const lost = useStore(store, (s) => s.talkLost)
   const nudges = useStore(store, (s) => s.nudges)
@@ -196,6 +200,7 @@ export function Talk({ store }: { store: Store }) {
         tabIndex={0}
         onScroll={({ currentTarget: el }) => (atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40)}
       >
+        {!begun && <Start store={store} />}
         {turns.length > most && (
           <button
             type="button"
@@ -219,10 +224,10 @@ export function Talk({ store }: { store: Store }) {
             {row}
           </div>
         ))}
-        <TalkQuestions store={store} />
+        <TalkQuestions store={store} answering={answering} />
         <AskCard store={store} only={isIts} />
       </div>
-      <Told turn={last} />
+      {begun && <Told turn={last} />}
     </>
   )
 }

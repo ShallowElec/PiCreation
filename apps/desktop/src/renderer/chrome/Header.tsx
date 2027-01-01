@@ -504,7 +504,7 @@ function AskAgent({ store }: { store: Store }) {
       type="button"
       className={`home-nav-btn ask-agent${open ? ' lit' : ''}`}
       aria-expanded={open}
-      aria-label="问小派"
+      aria-label={waits ? '等你决定，问小派' : '问小派'}
       aria-description={waits ? '小派在等你决定' : doing ? `小派正在做：${doing}` : unread ? '小派有新的话' : undefined}
       data-tip={open ? '收起小派' : waits ? '小派在等你决定' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
       onClick={(e) => {

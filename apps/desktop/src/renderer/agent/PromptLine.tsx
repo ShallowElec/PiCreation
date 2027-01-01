@@ -13,15 +13,12 @@ import { stayed } from '../modal'
 import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { Stat } from '../ui/labels'
 import { ChangeLink, CutActivity, useProposal } from './CutControls'
 import { editingStep, pageTurn } from './follow'
-import { Progress } from './Progress'
 import { refersToClip, restoreFor, usePromptScope } from './promptScope'
-import { Figure } from './pia'
-import { spendText, walk } from './receiptText'
-import { hasTalk, Talk } from './Talk'
-import { asksPerson } from './conversation'
+import { walk } from './receiptText'
+import { Talk } from './Talk'
+import { asksPerson, ownQuestions } from './conversation'
 import { TaskActions } from './TaskActions'
 import { useCutDesk } from './useCutDesk'
 import './presence.css'
@@ -70,7 +67,11 @@ export function PromptLine({
     (s) => s.workspace === 'edit' && !!s.agentVisit && s.agentVisit.turn === (desk ?? refreshing)?.turn && s.panels.edit?.right !== false,
   )
   const work = useStore(store, (s) => running && s.agents.find((a) => a.id === running.turn))
-  const talks = useStore(store, hasTalk)
+  /** What is written goes to the question that waits, as what to do instead. */
+  const answers = useStore(store, (s) => ownQuestions(s).length > 0)
+  const [foot, setFoot] = useState<HTMLElement | null>(null)
+  const reply = useRef<((words: string) => boolean) | null>(null)
+  const spoken = useStore(store, (s) => !!s.talk?.turns.length)
   const asks = useStore(store, asksPerson)
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const mayLogin = useStore(store, (s) => holds(s, 'own'))
@@ -84,8 +85,8 @@ export function PromptLine({
   const resumed = at >= 0 && prompts[at]?.resumed
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
   const here = usePromptScope(store, open && workspace === 'edit')
-  const scope = here?.box || here?.range || here?.selectedIds.length ? here : undefined
-  const correction = open && !resumed ? restoreFor(text, here, desk) : undefined
+  const scope = !answers && (here?.box || here?.range || here?.selectedIds.length) ? here : undefined
+  const correction = open && !resumed && !answers ? restoreFor(text, here, desk) : undefined
   const clarify = correction && 'message' in correction ? correction : undefined
   const inspect = pending ?? clarify?.visit ?? recent
   const blocked = clarify ? (loading ? '正在读取剪辑改动…' : (error ?? clarify.message)) : undefined
@@ -100,6 +101,7 @@ export function PromptLine({
   const send = async (suggestion?: typeof proposal) => {
     const words = (suggestion?.text ?? text).trim()
     if (!words || !canAsk || signedOut || (!suggestion && resumed)) return
+    if (!suggestion && reply.current?.(words)) return
     if (!suggestion && blocked) return act.tell({ message: blocked })
     const restore = correction && 'desk' in correction ? correction : undefined
     const location = !suggestion && include && !restore ? scope : undefined
@@ -127,10 +129,6 @@ export function PromptLine({
     }
   }
 
-  const status =
-    running &&
-    !work?.stopped &&
-    (work?.waiting ? <span className="agent-status">等待你确认</span> : <Progress turn={running} surface="prompt" />)
   const changes = error ? (
     <button className="link agent-desk-error" type="button" data-tip={error} onClick={() => store.set({ agentDesk: null })}>
       改动加载失败 · 重试
@@ -144,7 +142,7 @@ export function PromptLine({
   ) : null
   const editing = running && (editingStep(running.step) || running.desk || running.pause || running.stopping || onFilm)
   const activity = running
-    ? status &&
+    ? !work?.stopped &&
       editing && (
         <CutActivity
           key={running.turn}
@@ -153,7 +151,6 @@ export function PromptLine({
           manual={manual}
           recent={work?.waiting ? undefined : recent}
           changes={changes}
-          status={status}
         />
       )
     : !reviewing &&
@@ -175,7 +172,8 @@ export function PromptLine({
   if (!shown) return tasks || null
   return (
     <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field}>
-      {talks && <Talk store={store} />}
+      <Talk store={store} answering={{ foot, reply }} />
+      <div ref={setFoot} className="talk-foot" />
       <div className="talk-input">
         {proposal && (
           <div className="agent-proposal">
@@ -203,11 +201,52 @@ export function PromptLine({
             </button>
           </div>
         )}
-        {status && running && !editing && <Running turn={running} status={status} />}
         {activity}
+        <div className="talk-with">
+          {tasks}
+          {!signedOut && !running && workspace === 'edit' && !covered && (
+            <button
+              type="button"
+              className="agent-review"
+              disabled={sending}
+              aria-pressed={review}
+              data-tip={review ? '新一轮的每步剪辑先等你确认，再应用' : '默认直接修改，可逐项恢复。开启后，每步剪辑先等你确认'}
+              onClick={() => {
+                store.set({ agentReview: !review })
+                field.current?.focus({ preventScroll: true })
+              }}
+            >
+              <span aria-hidden="true">{review && <icon.Check />}</span>
+              剪辑先审后改
+            </button>
+          )}
+          {!signedOut && scope && at < 0 && !correction && (
+            <button
+              type="button"
+              className="agent-cut-scope"
+              aria-label={`引用${label}`}
+              aria-pressed={include}
+              data-tip={`${include ? '点击取消引用' : '点击引用'} · 只附带位置，不发送画面`}
+              disabled={sending}
+              onClick={() => {
+                setChoice({ scope, include: !include })
+                if (running && !include) store.set({ agentManual: running.turn, agentSeek: null })
+                field.current?.focus({ preventScroll: true })
+              }}
+            >
+              {include ? <icon.Frame /> : <icon.Plus />}
+              {!scope.box && !scope.range && <span>已选 {scope.selectedIds.length} 项</span>}
+              {scope.frame !== undefined && <span>画面选框 {timecode(scope.frame, scope.cut.fps)}</span>}
+              {scope.range && (
+                <span>
+                  选段 {timecode(scope.range.start, scope.cut.fps)} – {timecode(scope.range.end, scope.cut.fps)}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
         {signedOut ? (
           <div className="agent-note">
-            {!talks && <Figure pose="hello" />}
             {mayLogin ? '先登录一个模型提供商' : '请项目所有者先登录一个模型提供商'}
             {mayLogin && (
               <button
@@ -238,7 +277,9 @@ export function PromptLine({
                     ? '补充一句，小派会接着做…'
                     : workspace === 'edit'
                       ? '让小派剪辑当前版本…'
-                      : '告诉小派你想做什么…'
+                      : spoken
+                        ? '接着说…'
+                        : '告诉小派你想做什么…'
             }
             aria-label="对小派说"
             autoComplete="off"
@@ -252,47 +293,6 @@ export function PromptLine({
             onKeyDown={keys}
           />
         )}
-        {tasks}
-        {!signedOut && !running && (
-          <button
-            type="button"
-            className="agent-review"
-            disabled={sending}
-            aria-pressed={review}
-            data-tip={review ? '新一轮的每步剪辑先等你确认，再应用' : '默认直接修改，可逐项恢复。开启后，每步剪辑先等你确认'}
-            onClick={() => {
-              store.set({ agentReview: !review })
-              field.current?.focus({ preventScroll: true })
-            }}
-          >
-            <span aria-hidden="true">{review && <icon.Check />}</span>
-            剪辑先审后改
-          </button>
-        )}
-        {!signedOut && scope && at < 0 && !correction && (
-          <button
-            type="button"
-            className="agent-cut-scope"
-            aria-label={`引用${label}`}
-            aria-pressed={include}
-            data-tip={`${include ? '点击取消引用' : '点击引用'} · 只附带位置，不发送画面`}
-            disabled={sending}
-            onClick={() => {
-              setChoice({ scope, include: !include })
-              if (running && !include) store.set({ agentManual: running.turn, agentSeek: null })
-              field.current?.focus({ preventScroll: true })
-            }}
-          >
-            {include ? <icon.Frame /> : <icon.Plus />}
-            {!scope.box && !scope.range && <span>已选 {scope.selectedIds.length} 项</span>}
-            {scope.frame !== undefined && <span>画面选框 {timecode(scope.frame, scope.cut.fps)}</span>}
-            {scope.range && (
-              <span>
-                选段 {timecode(scope.range.start, scope.cut.fps)} – {timecode(scope.range.end, scope.cut.fps)}
-              </span>
-            )}
-          </button>
-        )}
         <span className="agent-ends">
           {running && !work?.stopped && !editing && (
             <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
@@ -300,7 +300,7 @@ export function PromptLine({
               停止
             </button>
           )}
-          {!signedOut && (
+          {!signedOut && (!running || !!text.trim()) && (
             <button
               type="button"
               className="btn small primary"
@@ -336,21 +336,6 @@ export function PromptLine({
         )}
       </div>
     </Line>
-  )
-}
-
-/** Never make the current action compete with the steering field or stop button for space. */
-function Running({ turn, status }: { turn: AgentTurn; status: ReactNode }) {
-  const { label, tip, text } = spendText(turn)
-  return (
-    <div className="agent-progress">
-      {status}
-      <span className="agent-spend" data-tip={tip}>
-        <Stat label={label} mono>
-          {text}
-        </Stat>
-      </span>
-    </div>
   )
 }
 

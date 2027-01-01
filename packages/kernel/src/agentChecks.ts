@@ -124,8 +124,8 @@ export function openingStatus(
   compute?: ComputeTarget,
 ): string {
   const stage = {
-    view: '正在获取项目视图',
-    model: '等待模型响应',
+    view: '正在看你的项目',
+    model: '正在想怎么做',
     approval: '已收到答复，等待继续',
     steer: '已收到补充，等待继续',
   }[phase]

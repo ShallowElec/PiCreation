@@ -1307,7 +1307,7 @@ describe('AgentService', () => {
     try {
       await started.promise
       const active = (await agent.state(OWNER)).running[0]!
-      expect(active.status).toMatch(/等待模型响应.*图片任务.*本机/s)
+      expect(active.status).toMatch(/正在想怎么做.*图片任务.*本机/s)
       expect(active.status).not.toContain('private')
       expect(active.waitingSince).toBeTypeOf('number')
       await agent.prompt('只检查算力，private-host')
@@ -1981,6 +1981,17 @@ describe('AgentService', () => {
     await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
     expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: '小派：已允许：删除' })
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('what the person writes instead of a yes, once the turn has ended, starts the next with it', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定'), replySeeing('改成夜景')]),
+    })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, false), word: '改成夜景' }, { account: OWNER, admin: true })
+    expect(await receipt('turn-2')).toMatchObject({ reply: '看到了：改成夜景', label: '小派：改成夜景' })
   })
 
   it('hears what the person writes, which lifts their noes, apart from what an answer of theirs has it told', async () => {

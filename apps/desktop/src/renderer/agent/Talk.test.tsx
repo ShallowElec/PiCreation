@@ -1,9 +1,11 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import type { QuestionOver } from '@picreation/kernel/shared/question'
 import type { TalkEnd, TalkNews, TalkTurn } from '@picreation/kernel/shared/talk'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { askedQuestions } from '@picreation/kernel/testing'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
@@ -121,9 +123,8 @@ async function page(kept: TalkTurn[] | Promise<TalkTurn[]> = [], on: Partial<Sta
   }
 }
 
-it('shows only the line the first time, and then each word as it is said, its steps folded between', async () => {
+it('shows each word as it is said, its steps folded between', async () => {
   const view = await page()
-  expect(view.said()).not.toContain('和小派的对话')
   const parts = turn().parts
   await view.says({ turn: 't1', at: 1000, parts: [...parts, { is: 'did', title: '读取画布' }, { is: 'said', text: '再看**一眼**' }] })
   for (const words of ['哪张更好？', '检查图片 2 次', '我选黄昏这张。光从海面来，脸最清楚。', '再看一眼'])
@@ -352,6 +353,75 @@ it('says 等你 on its button while a question waits in the closed conversation,
   const before = view.text()
   await view.settle(() => view.store.set({ questions }))
   expect([before.includes('等你'), view.text().includes('等你')]).toEqual([false, true])
-  await view.click('问小派')
+  await view.click('等你决定，问小派')
   expect(view.store.state.openAgent).toBe(true)
+})
+
+it.each<[string, Partial<State>, string]>([
+  [
+    'a selected picture',
+    { doc: { nodes: { dusk: card('dusk', '黄昏') }, edges: {} } as never, selected: new Set(['dusk']) },
+    '给「黄昏」换三种光线',
+  ],
+  ['an empty canvas', {}, '画一张海边的灯塔，黄昏'],
+  ['an empty script', { workspace: 'script' }, '写一部 30 秒短片的剧本'],
+])('with nothing said yet, offers what fits %s, which it writes but does not send', async (_, on, words) => {
+  const prompt = vi.spyOn(api, 'agentPrompt')
+  const view = await page([], on)
+  await view.click(words)
+  expect(view.valueOf('对小派说')).toBe(words)
+  expect(prompt).not.toHaveBeenCalled()
+  await view.says(turn())
+  expect(view.said()).not.toContain(words)
+})
+
+it('keeps the answers to a question out of what scrolls', async () => {
+  const view = await page([turn()], { questions: await two() })
+  expect(view.saidIn('talk')).toContain('检查图片 2 次')
+  expect(view.saidIn('talk')).not.toContain('拒绝')
+  expect(view.saidIn('talk-foot')).toEqual(['拒绝', '同意 2 项'])
+})
+
+it('takes what is written while a question waits as what to do instead, from the one line there is', async () => {
+  const questions = await two()
+  const answer = vi
+    .spyOn(api, 'answerQuestion')
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(undefined as never)
+  const prompt = vi.spyOn(api, 'agentPrompt')
+  const view = await page([turn()], { questions })
+  expect([...view.tagged('input'), ...view.tagged('textarea')].filter(({ type }) => type !== 'checkbox')).toHaveLength(1)
+  await view.type('对小派说', '改成夜景')
+  await view.click('发送')
+  expect(view.valueOf('对小派说')).toBe('改成夜景')
+  await view.click('发送')
+  const no = questions[0]!.lines.map(({ id }) => id)
+  expect(answer).toHaveBeenLastCalledWith(questions[0]!.id, { yes: {}, no, word: '改成夜景' })
+  expect(view.valueOf('对小派说')).toBe('')
+  expect(prompt).not.toHaveBeenCalled()
+})
+
+it('leads from a film that failed its check to the cut it came from', async () => {
+  const cut = emptyCut('copy', '归航')
+  const still = { name: '归航', kind: 'image' as const, asset }
+  const video = { name: '归航', kind: 'video' as const, asset: `${'b'.repeat(64)}.mp4`, width: 1280, height: 720, duration: 2 }
+  const record = {
+    id: 'film',
+    cutId: 'copy',
+    created: 1,
+    name: '归航',
+    frames: 48,
+    fps: 24,
+    audio: false,
+    black: [],
+    stills: [still, still, still],
+    video,
+  }
+  const episode = { ...emptyEpisode('sea', '第 2 集'), cuts: [emptyCut('original', '归航'), cut], exports: [record] }
+  const base = readFilm({}).film
+  const { put } = filmEdit(base, { ...base, episodes: [...base.episodes, episode] }, {}, 1)
+  const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, params, position: { x: 0, y: 0 } }]))
+  const view = await page([turn({ ended: over({ outcome: 'unverified', exportId: 'film' }) })], { doc: { nodes, edges: {} } as never })
+  await view.click('去剪辑查看')
+  expect(view.store.state).toMatchObject({ workspace: 'edit', opened: { episode: 'sea', cuts: { sea: 'copy' } } })
 })

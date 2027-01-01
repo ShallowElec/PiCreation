@@ -19,12 +19,17 @@
   overflow-wrap: anywhere;
 }
 
-.talk-question > footer {
+.talk-answer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  padding: 10px 14px;
+}
+
+.talk-answer > .question-problem {
+  flex-basis: 100%;
 }
 
 :is(.page-sheet, .talk-question) h4 {
@@ -285,13 +290,13 @@
 }
 
 /* With nothing ticked it agrees to nothing. */
-:is(.page-sheet > .side-panel, .talk-question) > footer .btn.primary[aria-disabled='true'] {
+:is(.page-sheet > .side-panel > footer, .talk-answer) .btn.primary[aria-disabled='true'] {
   background: var(--sr-s3);
   color: var(--sr-t4);
 }
 
 /* A model and its machine can have long names. Never push the refusal or the price out of view. */
-:is(.page-sheet > .side-panel, .talk-question) > footer .btn.primary {
+:is(.page-sheet > .side-panel > footer, .talk-answer) .btn.primary {
   min-width: 0;
   height: auto;
   min-height: 36px;
@@ -301,7 +306,7 @@
   line-height: 1.5;
 }
 
-:is(.page-sheet > .side-panel, .talk-question) > footer > .btn:not(.primary) {
+:is(.page-sheet > .side-panel > footer, .talk-answer) > .btn:not(.primary) {
   flex: none;
 }
 

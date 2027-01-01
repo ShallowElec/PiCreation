@@ -20,6 +20,8 @@ vi.hoisted(() => {
 })
 
 const FIELD = '对小派说'
+/** The conversation, where turn `id` is what was asked last. */
+const said = (id: string) => [{ turn: id, at: 0, parts: [{ is: 'asked' as const, text: '画灯塔' }] }]
 
 /** The line of a page with a provider logged in. */
 function line(open = true) {
@@ -34,7 +36,10 @@ function line(open = true) {
     principal: { scopes: ['view', 'edit'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  store.set({ agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never })
+  store.set({
+    talk: { account: 'owner', turns: said('t1') },
+    agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never,
+  })
   const subscriptions = vi.spyOn(api, 'on')
   function Line() {
     useFollowEdits(store)
@@ -61,8 +66,8 @@ it('keeps the action, count, model budget, steering and stop available together'
   const { store, shown } = line()
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [checking] } }))
   await shown.type(FIELD, '继续用这台机器')
-  expect(shown.text()).toContain(`${checking.status} · 连续检查 7 次`)
-  expect(shown.text()).toContain('模型US$0.42 / US$1.00')
+  expect(shown.text()).toContain(`${checking.status}，连续检查 7 次`)
+  expect(shown.text()).toContain('花了 US$0.42，用时 ')
   expect(shown.valueOf(FIELD)).toBe('继续用这台机器')
   await shown.click('停止')
   expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
@@ -78,7 +83,11 @@ it('follows the newest turn on this page while a cancelled call winds down, and 
   const waiting = { ...checking, turn: 't2', status, inspections: 0 }
   const work = { id: 't2', actor: 'agent:builtin' as const, colour: 0, runs: 1 }
   await shown.settle(() =>
-    store.set({ agents: [work], agent: { ...store.state.agent!, running: [checking, waiting, { ...checking, client: 'other' }] } }),
+    store.set({
+      talk: { account: 'owner', turns: said('t2') },
+      agents: [work],
+      agent: { ...store.state.agent!, running: [checking, waiting, { ...checking, client: 'other' }] },
+    }),
   )
   expect(shown.text()).toContain(status)
   expect(shown.text()).not.toMatch(/连续检查|检查可用/)

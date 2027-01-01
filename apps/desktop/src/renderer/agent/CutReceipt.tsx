@@ -70,6 +70,19 @@ export function CutReceipt({ store, end, plan }: { store: Store; end: Ending; pl
             {step.label}
           </button>
         ))}
+      {!step && delivery && status?.tone === 'warn' && (
+        <button
+          type="button"
+          className="link"
+          data-tip="到剪辑里处理验片问题"
+          onClick={() => {
+            const { episode, record } = delivery
+            showCutStep(store, { episodeId: episode.id, cutId: record.cutId, frame: record.range?.start ?? 0, rev: store.state.rev })
+          }}
+        >
+          去剪辑查看
+        </button>
+      )}
       {step?.reason && <span className="agent-reason">{step.reason}</span>}
       {exportId && (
         <button type="button" className="link" disabled={!delivery} onClick={delivery?.open}>

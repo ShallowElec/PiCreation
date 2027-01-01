@@ -6,7 +6,7 @@
  */
 import type { AgentTurn, Receipt } from '@picreation/kernel/shared/agent'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage, titleAt } from '@picreation/kernel/shared/image'
+import { money, readImage, sumCosts, titleAt } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import type { TalkEnd, TalkPart, TalkTurn } from '@picreation/kernel/shared/talk'
 import { memo, useEffect, useMemo, useState } from 'react'
@@ -17,6 +17,7 @@ import { tasksOf, undoIdOf, wasUndone, type Task } from '../activity/tasks'
 import type { Read } from '../activity/useActivity'
 import { clock, taskCostText } from '../activity/words'
 import { api } from '../bridge'
+import { useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { goTo } from '../pages'
@@ -29,7 +30,8 @@ import { pageTurn } from './follow'
 import { Face, Figure, type Mood } from './pia'
 import type { Failing } from './repair'
 import { Reading, TaskFacts } from './Receipt'
-import { canRetry } from './receiptText'
+import { Progress } from './Progress'
+import { canRetry, spendText } from './receiptText'
 import { RepairLink } from './RepairLink'
 import { asksPerson, runningTurn } from './conversation'
 import { Words } from './Words'
@@ -348,6 +350,26 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
   )
 }
 
+/** What it does right now, in plain words; stopped, it does nothing more. */
+function Doing({ store, turn, waits }: { store: Store; turn: AgentTurn; waits: boolean }) {
+  const stopped = useStore(store, (s) => !!s.agents.find((a) => a.id === turn.turn)?.stopped)
+  if (waits) return <p className="talk-doing">等你决定</p>
+  return !stopped && <Progress turn={turn} surface="prompt" />
+}
+
+/** What the turn cost and took so far, where its details come to be (`Details`). */
+function Spending({ turn, since }: { turn: AgentTurn; since: number }) {
+  const now = useNow(true)
+  const { label, tip, text } = spendText(turn)
+  const cost = sumCosts(turn.spent).filter(({ amount }) => amount > 0)
+  const facts = [cost.length ? `花了 ${cost.map(money).join(' + ')}` : '', `用时 ${lasted(now - since)}`]
+  return (
+    <p className="talk-spending" data-tip={`${label} ${text}，${tip}`}>
+      {facts.filter(Boolean).join('，')}
+    </p>
+  )
+}
+
 /** The figure that shows a turn goes on for long. */
 function LongRun({ since }: { since: number }) {
   const [long, setLong] = useState(() => Date.now() - since > LONG_MS)
@@ -373,7 +395,7 @@ function endingOf(turn: string, { message, notes, ...ended }: TalkEnd, receipt: 
 }
 
 export const Turn = memo(function Turn({ store, turn, read, last }: { store: Store; turn: TalkTurn; read: Read; last: boolean }) {
-  const { ended, parts, hidden, trimmed } = turn
+  const { ended, parts, hidden, trimmed, lapsed } = turn
   const live: AgentTurn | undefined = useStore(store, (s) => (ended ? undefined : s.agent?.running.find((r) => r.turn === turn.turn)))
   const elsewhere = useStore(store, (s) => !!live && pageTurn(s)?.turn !== live.turn)
   const waits = useStore(store, (s) => !!live && asksPerson(s))
@@ -417,10 +439,13 @@ export const Turn = memo(function Turn({ store, turn, read, last }: { store: Sto
             <Face mood={isLast ? mood : 'calm'} />
             <div>
               {block.its.map((bit, j) => ('said' in bit ? <Words key={j} text={bit.said} /> : <Steps key={j} steps={bit.did} />))}
+              {isLast && live && <Doing {...{ store, turn: live, waits }} />}
               {isLast && pictures.length > 0 && <Pictures {...{ store, pictures, ended, last }} />}
+              {isLast && lapsed && <p className="talk-note">PiCreation 关闭后，这个询问已失效。还需要的话，再说一遍</p>}
               {isLast && end && <HowEnded {...{ store, turn, end, task, last }} />}
               {isLast && end && <Details {...{ store, turn, end, task, lines, read }} />}
               {isLast && live && !waits && <LongRun since={turn.at} />}
+              {isLast && live && <Spending turn={live} since={turn.at} />}
               {isLast && live && elsewhere && (
                 <p className="talk-note">
                   正在另一个窗口里进行{' '}

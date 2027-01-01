@@ -59,7 +59,9 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
 /* The conversation grows down to the window's end, and scrolls between its head and the line it is written in. */
 .ask-panel .agent-line:not(.folded) {
   display: grid;
-  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  /* Centred, a long conversation would keep its whole height and run out under the head and the line. */
+  align-items: stretch;
   gap: 0;
   max-height: calc(100dvh - var(--ask-top) - 16px);
   padding: 0;
@@ -67,8 +69,13 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   overflow: hidden;
 }
 
-.ask-panel .talk-input {
+/* The buttons of a question, in view however long that is. */
+.talk-foot {
   grid-row: 3;
+}
+
+.ask-panel .talk-input {
+  grid-row: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -76,6 +83,18 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   max-height: 50dvh;
   overflow-y: auto;
   padding: 10px;
+}
+
+/* What goes with the words stands above them. */
+.talk-with {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.talk-with:empty {
+  display: none;
 }
 
 .ask-panel .agent-line > header ~ .talk-input {
@@ -91,9 +110,9 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   padding: 4px;
 }
 
-/* The words have a line to themselves; what belongs to them and what sends them are under it. */
+/* What sends the words stands beside them. */
 .ask-panel .agent-field {
-  flex: 1 1 100%;
+  flex: 1 1 12em;
   min-width: 0;
   max-height: min(30vh, 8lh);
   padding-block: 6px;
@@ -105,6 +124,7 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   display: flex;
   align-items: center;
   gap: 8px;
+  align-self: end;
   margin-inline-start: auto;
 }
 

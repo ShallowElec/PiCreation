@@ -250,6 +250,13 @@ export function mount(first: ReactNode) {
   // As a browser names it: by its label, else by what it shows, else, showing only an icon, by its tip.
   const name = (button: FakeNode) => button.attrs['aria-label'] ?? (button.textContent || button.attrs.title) ?? ''
   const said = () => buttons().map(name)
+  /** The buttons in the element of class `at`. */
+  const saidIn = (at: string) =>
+    elements()
+      .filter((n) => n.attrs.class?.split(' ').includes(at))
+      .flatMap(under)
+      .filter((n) => n.nodeName === 'BUTTON')
+      .map(name)
   /** The attributes of each element of tag `tag` (`a`, `img`, `svg`…), to tell what is drawn and where it points. */
   const tagged = (tag: string) => elements().flatMap((n) => (n.nodeName.toLowerCase() === tag ? [n.attrs] : []))
   /** What each heading, of any level, reads, in the page's order: to tell what a part or a card is titled. */
@@ -383,6 +390,7 @@ export function mount(first: ReactNode) {
   return {
     show,
     said,
+    saidIn,
     links,
     tagged,
     headings,

@@ -639,7 +639,7 @@ export class AgentService {
       review,
       ...(recovery && { recovery }),
       label: '小派：准备工作',
-      status: '正在获取项目视图',
+      status: '正在看你的项目',
       waitingSince: Date.now(),
       checks: new Inspections(),
       checksOnly: continuedFrom !== undefined && conversation.request?.turn === continuedFrom && !!conversation.request.checksOnly,
@@ -681,13 +681,16 @@ export class AgentService {
 
   /**
    * The person answered `question` of the agent in `session`: the turn that still runs hears it, else a yes starts the
-   * conversation's next one. A no starts none, which would cost money to say nothing; the agent hears it when next asked.
+   * conversation's next one, and so do words said with a no. A no alone starts none, which would cost money to say
+   * nothing; the agent hears it when next asked.
    */
   answered(session: Session, { who, lines, turn }: Question, by?: CallContext): void {
     const conversation = this.#conversations.get(session)?.get(who)
     if (!conversation || !session.questions) return
     const yes = lines.filter(({ answer }) => answer?.yes)
-    if (!conversation.running && !yes.length) return
+    const word = lines.find(({ answer }) => answer?.word)?.answer?.word
+    if (!conversation.running && !yes.length && word === undefined) return
+    const said = [yes.length || word === undefined ? `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}` : '', word]
     const tell = async () => {
       const news = await session.questions!.news(who)
       if (news.length && this.#o.open() === session)
@@ -695,7 +698,7 @@ export class AgentService {
           inNews(news),
           // A reload or another window gives the page that answers another id, and only a page that is there can review a cut.
           by?.client !== undefined && keyOf(by) === who ? by : conversation.caller,
-          `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`,
+          said.filter(Boolean).join('\n'),
           turn,
         )
     }
