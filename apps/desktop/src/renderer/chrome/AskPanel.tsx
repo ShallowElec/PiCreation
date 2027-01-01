@@ -58,14 +58,7 @@ export function AskPanel({ store }: { store: Store }) {
   useAskKey(store, !home && (away || !onCanvas) && mayEdit)
   if (home || !mayEdit) return null
   return (
-    <div
-      ref={panel}
-      className="ask-panel"
-      hidden={exporting}
-      onFocusCapture={keep}
-      onPointerDownCapture={keep}
-      onKeyDownCapture={keep}
-    >
+    <div ref={panel} className="ask-panel" hidden={exporting} onFocusCapture={keep} onPointerDownCapture={keep} onKeyDownCapture={keep}>
       {!exporting && <ClaimAsks />}
       {!open && <Peeked store={store} />}
       <PromptLine store={store} open={open} close={close} field={field} quiet={quiet} covered={away || exporting} />

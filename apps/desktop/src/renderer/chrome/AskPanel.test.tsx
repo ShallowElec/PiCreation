@@ -170,7 +170,9 @@ it('folds off an edit drawn once the turn is over, and its button says that ther
   const { store, page, hasLine, edits } = following(1100)
   const said = { turn: 't1', parts: [{ is: 'said', text: '突出了灯塔。' }], ended: { outcome: 'done' } }
   const agent = { ...store.state.agent!, running: [] }
-  await page.settle(() => store.set({ agentLine: true, agent, followPrompt: { turn: 't1' }, talk: { documentId: 'd', turns: [said] } as never }))
+  await page.settle(() =>
+    store.set({ agentLine: true, agent, followPrompt: { turn: 't1' }, talk: { documentId: 'd', turns: [said] } as never }),
+  )
   await edits()
   expect([hasLine(), store.state.unread]).toEqual([false, true])
 })

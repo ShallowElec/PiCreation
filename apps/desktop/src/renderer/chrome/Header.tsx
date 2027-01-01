@@ -483,7 +483,7 @@ function useSpend(store: Store): ReactNode {
   )
 }
 
-/** Opens the conversation with 小派 under it (AskPanel.tsx), and says while that is closed what 小派 does, that it waits for the person or that it has said something new. */
+/** Opens the conversation with 小派 (AskPanel.tsx), and says while that is closed what 小派 does, that it waits for the person or that it has said something new. */
 function AskAgent({ store }: { store: Store }) {
   const available = useStore(store, (s) => !s.home && holds(s, 'edit'))
   const open = useStore(store, (s) => s.agentLine)
