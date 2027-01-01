@@ -1,5 +1,4 @@
 /** What the page asks of the built-in agent. */
-import { runningTurn } from '../agent/conversation'
 import { pageTurn } from '../agent/follow'
 import { locatedPrompt, scopeStillHere, type Restore, type Scope } from '../agent/promptScope'
 import { liveDesk } from '../agent/useCutDesk'
@@ -69,8 +68,8 @@ export async function askAgent(
     }
     const { turn } = await (active
       ? api.agentPrompt(prompt, active.turn)
-      : // Said while a turn of another window goes on, it is heard by that one, which began as it began.
-        store.state.agentReview && !runningTurn(store.state)
+      : // A turn of another window that hears it goes on as it began, which only the kernel can tell.
+        store.state.agentReview
         ? api.agentPrompt(prompt, undefined, true)
         : api.agentPrompt(prompt))
     if (!pending()) return false
@@ -114,7 +113,7 @@ export async function clearTalk(store: Store): Promise<void> {
       agentSeek: null,
       agentVisit: null,
       agentDesk: null,
-      talkLost: false,
+      talkLost: null,
     })
     toast('已清空和小派的对话')
     await store.takeAgent()

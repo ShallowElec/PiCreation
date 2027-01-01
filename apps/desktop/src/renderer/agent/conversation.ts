@@ -7,6 +7,7 @@ import { useEffect } from 'react'
 import { CANCELLED, type ActivityNews } from '@picreation/kernel/shared/activity'
 import { builtinAgent, type AgentTurn } from '@picreation/kernel/shared/agent'
 import type { TalkNews, TalkTurn } from '@picreation/kernel/shared/talk'
+import { wordsOf } from '../../shared/failure'
 import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
 import { drafterOf, holds, useStore, type State, type Store } from '../store'
@@ -40,6 +41,9 @@ const isOwn = (state: State, actor: string) => actor === builtinAgent(state.prin
 /** The turn that goes on: this page's, else one of another window of the person. */
 export const runningTurn = (state: State): AgentTurn | undefined => pageTurn(state) ?? state.agent?.running.at(-1)
 
+/** Why another task has to wait while that one goes on. */
+export const BUSY = '等小派做完这一轮'
+
 /** What 小派 waits for the person to decide, asked in the conversation. */
 export const ownQuestions = (state: State) =>
   state.questions.filter(({ actor, account }) => isOwn(state, actor) && account === drafterOf(state))
@@ -47,8 +51,8 @@ export const ownAsks = (state: State) => visibleAsks(state.asks, client).filter(
 
 export const asksInTalk = (state: State): boolean => ownQuestions(state).length > 0 || ownAsks(state).length > 0
 
-/** Whether 小派 cannot go on without the person: a question, or a cut to look at. */
-export const asksPerson = (state: State): boolean => asksInTalk(state) || !!pageTurn(state)?.desk?.pending
+/** Whether 小派 cannot go on without the person: a question, or a cut to look at, be it in another window of theirs. */
+export const asksPerson = (state: State): boolean => asksInTalk(state) || !!state.agent?.running.some(({ desk }) => desk?.pending)
 
 /** Shows the conversation at what 小派 asks. */
 export const openTalk = (store: Store, question?: string): void =>
@@ -92,7 +96,7 @@ export function useTalk(store: Store): void {
         (turns) => {
           if (mine !== nth) return
           const before = store.state.talk
-          store.set({ talk: { documentId, turns: told.reduce(withTurn, turns) }, talkLost: false })
+          store.set({ talk: { documentId, turns: told.reduce(withTurn, turns) }, talkLost: null })
           // What ended while the page was offline is news as much as what it heard end.
           const last = turns.at(-1)
           if (before && last && !before.turns.find(({ turn }) => turn === last.turn)?.ended) ended(last)
@@ -100,7 +104,7 @@ export function useTalk(store: Store): void {
         (error: unknown) => {
           if (mine !== nth) return
           console.warn('[talk] could not read the conversation:', error)
-          store.set({ talkLost: true })
+          store.set({ talkLost: wordsOf(error, '无法读取和小派的对话').message })
         },
       )
     }

@@ -108,13 +108,13 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
 })
 
-it('adds to the turn of another window though 剪辑先审后改 is on here, which only a new turn can take', async () => {
+it('asks for 剪辑先审后改 with what it sends, also while another device works, as that may begin a turn of its own', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
   const { store, shown } = line()
   await shown.settle(() => store.set({ agentReview: true, agent: { ...store.state.agent!, running: [{ ...checking, client: 'other' }] } }))
   await shown.type(FIELD, '再亮一点')
   await shown.press(FIELD, 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('再亮一点')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('再亮一点', undefined, true)
 })
 
 it('reopening the same draft on the canvas cannot submit it twice while waiting for the first turn', async () => {

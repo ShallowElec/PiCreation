@@ -81,12 +81,15 @@ export function QuestionSheet({ store }: { store: Store }) {
 }
 
 /**
- * Where the conversation answers a question: its buttons stay in `foot`, and `reply` says no to it with the words written
- * there, or answers false with none to say it to.
+ * Where the conversation answers a question: its buttons stay in `foot`, and the `words` its line shows go along with
+ * what they answer, or by `reply` with a no to all, which answers false with no question to say it to. `sent` hears
+ * that the kernel has them.
  */
 export interface Answering {
   foot: HTMLElement | null
-  reply: RefObject<((words: string) => boolean) | null>
+  words: string
+  sent(word: string): void
+  reply: RefObject<((byKey: boolean) => boolean) | null>
 }
 
 /** What 小派 asks, the oldest first unless another was looked for, in the conversation. */
@@ -196,7 +199,7 @@ function Questions({
     api.answerQuestion(id, reply).then(
       () => {
         setSending(false)
-        if (where === 'talk' && reply.word && store.state.agentDraft.trim() === reply.word) store.set({ agentDraft: '' })
+        if (reply.word) answering?.sent(reply.word)
         goOn(id, [...Object.keys(reply.yes), ...reply.no])
       },
       (error: unknown) => {
@@ -210,10 +213,11 @@ function Questions({
     )
   }
   // The words for it are written in the conversation's own line, where they stay until they are sent.
-  const draft = useStore(store, (s) => (where === 'talk' ? s.agentDraft : undefined))
-  useImperativeHandle(answering?.reply, () => (word) => {
-    if (!here || !reading) return false
-    answer(refusing(here.lines, { ...reading, word }))
+  const words = answering?.words
+  useImperativeHandle(answering?.reply, () => (byKey) => {
+    if (!here || !reading || words === undefined) return false
+    if (byKey && here.lines.some(({ irreversible }) => irreversible)) setProblem('回车不会回答，请点按钮')
+    else answer(refusing(here.lines, { ...reading, word: words }))
     return true
   })
   if (id === null || !question || arrived) return null
@@ -231,8 +235,8 @@ function Questions({
       foot={answering?.foot}
       toNext={() => go(next?.id ?? null)}
       close={() => go(null)}
-      reading={draft === undefined ? shown : { ...shown, word: draft }}
-      setReading={(reading) => keepReading(store, id, draft === undefined ? reading : { ...reading, word: '' })}
+      reading={words === undefined ? shown : { ...shown, word: words }}
+      setReading={(reading) => keepReading(store, id, words === undefined ? reading : { ...reading, word: '' })}
       sending={sending}
       problem={problem}
       answer={answer}
@@ -321,10 +325,10 @@ function Sheet({
     marks.ask(agent, hue, new Map(JSON.parse(marked) as [string, string][]), store.state.doc)
     return () => marks.ask(agent, hue, new Map(), store.state.doc)
   }, [store, agent, hue, marked])
-  // Said with a no alone, it would be lost with a yes to all.
-  const lost = reading.word.trim() !== '' && !reply.no.length
+  // Nothing holds an outside agent to the limits in the words, so they go with a no alone. 小派 is held to them.
+  const lost = where === 'sheet' && !!reply.word && !reply.no.length
   const named = `${/^\w/.test(agent) ? ' ' : ''}${spaced(agent)}`
-  const only = where === 'talk' ? '写了话就照你说的做：点「发送」，或先清空文字' : `写给${named}的话只随拒绝发送：勾掉不要的，或点「拒绝」`
+  const only = `写给${named}的话只随拒绝发送：勾掉不要的，或点「拒绝」`
   const why = lost ? only : agreed.length ? undefined : '还没有勾选'
   // The keys would answer what the last answer brought up, unread.
   const still = (e: KeyboardEvent) => {
@@ -398,7 +402,7 @@ function Sheet({
             className="btn primary"
             disabled={sending}
             aria-disabled={why !== undefined}
-            data-tip={why}
+            data-tip={why ?? (where === 'talk' && reply.word ? '你写的话一起告诉小派' : undefined)}
             onKeyDown={still}
             onClick={({ detail }) => detail > 1 || why !== undefined || answer(reply)}
           >

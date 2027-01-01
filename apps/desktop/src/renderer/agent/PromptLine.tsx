@@ -72,7 +72,7 @@ export function PromptLine({
   /** What is written goes to the question that waits, as what to do instead. */
   const answers = useStore(store, (s) => ownQuestions(s).length > 0)
   const [foot, setFoot] = useState<HTMLElement | null>(null)
-  const reply = useRef<((words: string) => boolean) | null>(null)
+  const reply = useRef<((byKey: boolean) => boolean) | null>(null)
   const spoken = useStore(store, (s) => !!s.talk?.turns.length)
   const asks = useStore(store, asksPerson)
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
@@ -100,10 +100,10 @@ export function PromptLine({
   const sending = useStore(store, (s) => s.agentSending !== null)
   const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
   /** Only the explicit draft button can send a proposal. */
-  const send = async (suggestion?: typeof proposal) => {
+  const send = async (suggestion?: typeof proposal, byKey = false) => {
     const words = (suggestion?.text ?? text).trim()
     if (!words || !canAsk || signedOut || (!suggestion && resumed)) return
-    if (!suggestion && reply.current?.(words)) return
+    if (!suggestion && reply.current?.(byKey)) return
     if (!suggestion && blocked) return act.tell({ message: blocked })
     const restore = correction && 'desk' in correction ? correction : undefined
     const location = !suggestion && include && !restore ? scope : undefined
@@ -127,7 +127,7 @@ export function PromptLine({
     } else if (isEnter(e)) {
       // The default line break would count as a new edit taking over from the agent.
       e.preventDefault()
-      if (!e.repeat) void send()
+      if (!e.repeat) void send(undefined, true)
     }
   }
 
@@ -174,7 +174,19 @@ export function PromptLine({
   if (!shown) return tasks || null
   return (
     <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field} quiet={quiet}>
-      <Talk store={store} answering={{ foot, reply }} />
+      <Talk
+        store={store}
+        answering={{
+          foot,
+          reply,
+          // What the field does not show is not said.
+          words: signedOut || resumed ? '' : text,
+          sent: (word) => {
+            if (store.state.agentDraft.trim() === word) store.set({ agentDraft: '' })
+            setAt(-1)
+          },
+        }}
+      />
       <div ref={setFoot} className="talk-foot" />
       <div className="talk-input">
         {proposal && (
@@ -206,7 +218,7 @@ export function PromptLine({
         {activity}
         <div className="talk-with">
           {tasks}
-          {!signedOut && !running && workspace === 'edit' && !covered && (
+          {!signedOut && !running && !answers && workspace === 'edit' && !covered && (
             <button
               type="button"
               className="agent-review"
@@ -310,7 +322,7 @@ export function PromptLine({
               onClick={() => void send()}
             >
               {correction && <icon.Undo />}
-              发送
+              {answers ? '先不做，发送' : '发送'}
             </button>
           )}
         </span>

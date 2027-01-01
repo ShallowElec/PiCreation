@@ -179,7 +179,7 @@ interface PersonalWorkspace {
   /** The conversation with 小派 in the open project (agent/conversation.ts); null until it was read. */
   talk: Talk | null
   /** It could not be read. */
-  talkLost: boolean
+  talkLost: string | null
   /** The question of 小派 to show in it, by its id; null for the oldest. */
   talkQuestion: string | null
   /** 小派 said something while it was closed, which its button marks until it opens; `peek` is the line beside that for a moment. */
@@ -291,7 +291,7 @@ export function personalWorkspace(): PersonalWorkspace {
     agentDrafts: [],
     agentPrompts: [],
     talk: null,
-    talkLost: false,
+    talkLost: null,
     talkQuestion: null,
     unread: false,
     peek: null,

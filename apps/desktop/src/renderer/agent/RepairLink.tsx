@@ -1,7 +1,7 @@
 import * as act from '../actions'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { runningTurn } from './conversation'
+import { BUSY, runningTurn } from './conversation'
 import { repairEstimate, type Failing } from './repair'
 
 /**
@@ -22,12 +22,7 @@ export function RepairLink({ store, plugin }: { store: Store; plugin: Failing })
       </button>
     )
   return (
-    <button
-      className="link"
-      disabled={busy}
-      data-tip={busy ? '小派正在做这一轮，做完后再修复' : undefined}
-      onClick={() => void act.repairPlugin(store, plugin)}
-    >
+    <button className="link" disabled={busy} data-tip={busy ? BUSY : undefined} onClick={() => void act.repairPlugin(store, plugin)}>
       让小派修复（{estimate}）
     </button>
   )

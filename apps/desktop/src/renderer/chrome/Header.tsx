@@ -33,10 +33,9 @@ import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from 
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AgentsSlot } from '../agent/AtWork'
-import { pageTurn } from '../agent/follow'
 import { Face, moodOf } from '../agent/pia'
 import { turnText } from '../agent/receiptText'
-import { asksPerson } from '../agent/conversation'
+import { asksPerson, runningTurn } from '../agent/conversation'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
 import { PanelButton } from './PanelButton'
@@ -489,7 +488,7 @@ function AskAgent({ store }: { store: Store }) {
   const available = useStore(store, (s) => !s.home && holds(s, 'edit'))
   const open = useStore(store, (s) => s.agentLine)
   const doing = useStore(store, (s) => {
-    const turn = pageTurn(s)
+    const turn = runningTurn(s)
     if (!turn || s.agentLine) return
     const work = s.agents.find((a) => a.id === turn.turn)
     if (!work?.stopped) return turnText(turn)
@@ -497,8 +496,8 @@ function AskAgent({ store }: { store: Store }) {
   const waits = useStore(store, (s) => !s.agentLine && asksPerson(s))
   const aside = useStore(store, (s) => s.agentAside !== null)
   const unread = useStore(store, (s) => s.unread)
-  /** What it does, in the place of its name while the page folded the conversation off that. */
-  const line = aside && doing && !waits ? doing.split('\n')[0]! : undefined
+  /** That it works, in the place of its name, and what it does where the page folded the conversation off that. */
+  const line = doing && !waits ? (aside ? doing.split('\n')[0]! : '在做') : undefined
   const mood = useStore(store, moodOf)
   const keyOf = useKeyOf(store)
   if (!available) return null

@@ -13,7 +13,7 @@ import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { OwnMode } from './ModeControl'
 import { Face, Figure } from './pia'
-import { ownAsks, ownQuestions, runningTurn, type Nudge } from './conversation'
+import { BUSY, ownAsks, ownQuestions, runningTurn, type Nudge } from './conversation'
 import { Start } from './Start'
 import { Turn } from './TalkTurn'
 import './talk.css'
@@ -51,6 +51,7 @@ function Nudged({ store, nudge }: { store: Store; nudge: Nudge }) {
               type="button"
               className="btn small"
               disabled={busy}
+              data-tip={busy ? BUSY : undefined}
               onClick={() => void act.askAgent(store, LOOK + JSON.stringify(name)).then((sent) => sent && done())}
             >
               让小派看看
@@ -161,7 +162,7 @@ function Head({ store }: { store: Store }) {
 
 /** Whether anything was said or asked. */
 const hasTalk = (s: Store['state']): boolean =>
-  !!s.talk?.turns.length || s.talkLost || s.nudges.length > 0 || ownQuestions(s).length > 0 || ownAsks(s).length > 0
+  !!s.talk?.turns.length || !!s.talkLost || s.nudges.length > 0 || ownQuestions(s).length > 0 || ownAsks(s).length > 0
 
 export function Talk({ store, answering }: { store: Store; answering: Answering }) {
   const begun = useStore(store, hasTalk)
@@ -216,7 +217,7 @@ export function Talk({ store, answering }: { store: Store; answering: Answering 
         {lost && (
           <div className="talk-lost">
             <Figure pose="stuck" />
-            <p role="status">没能读到之前的对话。可以接着说，或者清空后重新开始。</p>
+            <p role="status">{lost}</p>
           </div>
         )}
         {rows.map(({ id, row }) => (

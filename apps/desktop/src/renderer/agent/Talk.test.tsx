@@ -3,7 +3,8 @@ import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activ
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
-import type { QuestionOver } from '@picreation/kernel/shared/question'
+import type { AgentQuestion, QuestionOver } from '@picreation/kernel/shared/question'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { TalkEnd, TalkNews, TalkTurn } from '@picreation/kernel/shared/talk'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { askedQuestions } from '@picreation/kernel/testing'
@@ -208,10 +209,10 @@ it('says of a check before the last turn, or from before a restart, that it is h
   ])
 })
 
-it('says so, and takes what is said next, when the conversation cannot be read', async () => {
+it('says what the kernel does of it, and takes what is said next, when the conversation cannot be read', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-  const view = await page(Promise.reject(new Error('damaged')))
-  expect(view.text()).toContain('没能读到之前的对话')
+  const view = await page(Promise.reject(new KernelError('unavailable', '清空对话后可以重新开始')))
+  expect(view.text()).toContain('清空对话后可以重新开始')
   await view.says(turn())
   expect(view.text()).toContain('我选黄昏这张')
 })
@@ -399,23 +400,82 @@ it('keeps the answers to a question out of what scrolls', async () => {
   expect(view.saidIn('talk-foot')).toEqual(['拒绝', '同意 2 项'])
 })
 
-it('takes what is written while a question waits as what to do instead, from the one line there is', async () => {
+it.each([
+  ['先不做，发送', 'as what to do instead, with a no to all', () => ({})],
+  [
+    '同意 2 项',
+    'beside a yes to what is ticked',
+    (lines: AgentQuestion['lines']) => Object.fromEntries(lines.map(({ id, as }) => [id, as])),
+  ],
+])('by 「%s」 takes what is written while a question waits %s, and keeps it until the kernel has it', async (button, _, agreed) => {
   const questions = await two()
+  const { id, lines } = questions[0]!
   const answer = vi
     .spyOn(api, 'answerQuestion')
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValue(undefined as never)
   const prompt = vi.spyOn(api, 'agentPrompt')
   const view = await page([turn()], { questions })
-  expect([...view.tagged('input'), ...view.tagged('textarea')].filter(({ type }) => type !== 'checkbox')).toHaveLength(1)
   await view.type('对小派说', '改成夜景')
-  await view.click('发送')
+  await view.click(button)
   expect(view.valueOf('对小派说')).toBe('改成夜景')
-  await view.click('发送')
-  const no = questions[0]!.lines.map(({ id }) => id)
-  expect(answer).toHaveBeenLastCalledWith(questions[0]!.id, { yes: {}, no, word: '改成夜景' })
+  await view.click(button)
+  const yes = agreed(lines)
+  const no = lines.flatMap(({ id }) => (id in yes ? [] : [id]))
+  expect(answer).toHaveBeenLastCalledWith(id, { yes, no, word: '改成夜景' })
   expect(view.valueOf('对小派说')).toBe('')
   expect(prompt).not.toHaveBeenCalled()
+})
+
+it('lets go of a recalled prompt once it was sent as an answer', async () => {
+  vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const view = await page([turn()], { questions: await two(), agentPrompts: [{ turn: 't0', text: '改成夜景' }] })
+  await view.press('对小派说', 'ArrowUp')
+  await view.click('先不做，发送')
+  expect(view.valueOf('对小派说')).toBe('')
+})
+
+it('says no to nothing unseen: a draft left in the line is no part of a yes while nobody is logged in', async () => {
+  const answer = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const agent = { providers: [{ loggedIn: null }], running: [], receipts: [] } as never
+  const view = await page([turn()], { questions: await two(), agent, agentDraft: '改成夜景' })
+  await view.click('同意 2 项')
+  expect(answer.mock.lastCall?.[1]).not.toHaveProperty('word')
+})
+
+it.each([
+  ['does nothing to a question of what cannot be undone', true, 0],
+  ['says no to any other, never yes', false, 1],
+])('Enter in the line %s', async (_, irreversible, answers) => {
+  const answer = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const [question] = await two()
+  const lines = question!.lines.map((line) => ({ ...line, irreversible }))
+  const view = await page([turn()], { questions: [{ ...question!, lines }] })
+  await view.type('对小派说', '改成夜景')
+  await view.press('对小派说', 'Enter')
+  expect(answer.mock.calls.map(([, { yes }]) => yes)).toEqual(Array(answers).fill({}))
+})
+
+const usd = { amount: 0, currency: 'USD' }
+const working = { turn: 't1', client: 'other', status: '读取画布', spent: [], model: { spent: usd, cap: usd } }
+
+it('shows in every window of the person that a cut waits to be confirmed, and in which', async () => {
+  const running = [{ ...working, desk: { pending: 'cut' } }]
+  const agent = { providers: [{ loggedIn: 'api_key' }], running, receipts: [] } as never
+  const { ended: _ended, ...live } = turn()
+  const view = await page([live], { agent })
+  expect(view.text()).toContain('在另一个窗口等你确认剪辑')
+  await view.settle(() => view.store.set({ agentLine: false }))
+  view.show(<Header store={view.store} />)
+  expect(view.text()).toContain('等你')
+})
+
+it('says 在做 on its button while 小派 works for the person in any window and the conversation is closed', async () => {
+  const view = await page([], { agentLine: false })
+  view.show(<Header store={view.store} />)
+  expect(view.text()).toContain('问小派')
+  await view.settle(() => view.store.set({ agent: { providers: [], running: [working], receipts: [] } as never }))
+  expect(view.text()).toContain('在做')
 })
 
 it('leads from a film that failed its check to the cut it came from', async () => {

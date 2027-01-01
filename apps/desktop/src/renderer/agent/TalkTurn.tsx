@@ -33,7 +33,7 @@ import { Reading, TaskFacts } from './Receipt'
 import { Progress } from './Progress'
 import { canRetry, spendText } from './receiptText'
 import { RepairLink } from './RepairLink'
-import { asksPerson, runningTurn } from './conversation'
+import { asksInTalk, BUSY, runningTurn } from './conversation'
 import { Words } from './Words'
 
 /** How many pictures of a turn show before the rest are asked for. */
@@ -340,7 +340,13 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
         </button>
       )}
       {last && receipt && !creation && !resumed && canRetry(receipt) && asked && 'text' in asked && (
-        <button type="button" className="btn small" disabled={busy} onClick={() => void act.askAgent(store, asked.text)}>
+        <button
+          type="button"
+          className="btn small"
+          disabled={busy}
+          data-tip={busy ? BUSY : undefined}
+          onClick={() => void act.askAgent(store, asked.text)}
+        >
           重试
         </button>
       )}
@@ -354,9 +360,10 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
 }
 
 /** What it does right now, in plain words; stopped, it does nothing more. */
-function Doing({ store, turn, waits }: { store: Store; turn: AgentTurn; waits: boolean }) {
+function Doing({ store, turn, waits, elsewhere }: { store: Store; turn: AgentTurn; waits: boolean; elsewhere: boolean }) {
   const stopped = useStore(store, (s) => !!s.agents.find((a) => a.id === turn.turn)?.stopped)
-  if (waits) return <p className="talk-doing">等你决定</p>
+  const cut = elsewhere && !!turn.desk?.pending
+  if (waits) return <p className="talk-doing">{cut ? '在另一个窗口等你确认剪辑' : '等你决定'}</p>
   return !stopped && <Progress turn={turn} surface="prompt" />
 }
 
@@ -401,7 +408,7 @@ export const Turn = memo(function Turn({ store, turn, read, last }: { store: Sto
   const { ended, parts, hidden, trimmed, lapsed } = turn
   const live: AgentTurn | undefined = useStore(store, (s) => (ended ? undefined : s.agent?.running.find((r) => r.turn === turn.turn)))
   const elsewhere = useStore(store, (s) => !!live && pageTurn(s)?.turn !== live.turn)
-  const waits = useStore(store, (s) => !!live && asksPerson(s))
+  const waits = useStore(store, (s) => !!live && (asksInTalk(s) || !!live.desk?.pending))
   // Its receipt hears later what the turn itself did not know, such as that the person took the film as it is.
   const receipt = useStore(store, (s) => (ended ? s.agent?.receipts.find((r) => r.turn === turn.turn) : undefined))
   const end = ended && endingOf(turn.turn, ended, receipt)
@@ -442,7 +449,7 @@ export const Turn = memo(function Turn({ store, turn, read, last }: { store: Sto
             <Face mood={isLast ? mood : 'calm'} />
             <div>
               {block.its.map((bit, j) => ('said' in bit ? <Words key={j} text={bit.said} /> : <Steps key={j} steps={bit.did} />))}
-              {isLast && live && <Doing {...{ store, turn: live, waits }} />}
+              {isLast && live && <Doing {...{ store, turn: live, waits, elsewhere }} />}
               {isLast && pictures.length > 0 && <Pictures {...{ store, pictures, ended, last }} />}
               {isLast && lapsed && <p className="talk-note">PiCreation 关闭后，这个询问已失效。还需要的话，再说一遍</p>}
               {isLast && end && <HowEnded {...{ store, turn, end, task, last }} />}
@@ -451,7 +458,7 @@ export const Turn = memo(function Turn({ store, turn, read, last }: { store: Sto
               {isLast && live && <Spending turn={live} since={turn.at} />}
               {isLast && live && elsewhere && (
                 <p className="talk-note">
-                  正在另一个窗口里进行{' '}
+                  {live.desk?.pending ? '' : '正在另一个窗口里进行 '}
                   <button
                     type="button"
                     className="link"
