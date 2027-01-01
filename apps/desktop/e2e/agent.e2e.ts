@@ -321,7 +321,7 @@ test('what the agent adds to the sample board lands with its control row clear o
     await expect(window.locator(WRONG)).toHaveCount(0)
     const made = window.locator('.node', { hasText: '画一只猫' })
     await made.locator('.card2d-media').click()
-    await expect(made.locator('.card2d-controls')).toBeVisible()
+    await expect(made.locator('.card2d-run')).toBeVisible()
     await stillCamera(window)
     const [card, pill] = [await made.locator('.card2d-stack').boundingBox(), await window.locator('.zoom-cluster').boundingBox()]
     if (!card || !pill) throw new Error('no card or no zoom pill')

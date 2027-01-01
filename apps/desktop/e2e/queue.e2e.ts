@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { answered, answerWith, draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test } from './app'
+import { answered, answerWith, draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test, askFor } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -101,7 +101,7 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     // One run of four pictures going and one waiting: the queue counts the runs, as its rows do.
     await draftAt(window, [0.3, 0.3])
     const draft = window.locator('.draft-card')
-    for (let i = 0; i < 3; i++) await draft.getByRole('button', { name: '多一张' }).click()
+    await askFor(window, 4)
     await draft.locator('.card2d-field').fill('雾中灯塔')
     await draft.locator('.card2d-field').press('Enter')
     await expect(draft).toHaveCount(0)

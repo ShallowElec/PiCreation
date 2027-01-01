@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
-import { launch, newHome, node, test, TWO_RUNS, openSidebar } from './app'
+import { launch, newHome, node, test, TWO_RUNS, openSidebar, openCard } from './app'
 import { recording } from './fixtures/studio/local/recording'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/studio', import.meta.url)) }
@@ -50,6 +50,8 @@ async function drop(page: Page, video: boolean | 'audio' = false) {
 async function open(page: Page, card: Locator, tool?: string) {
   await expect(card).toBeVisible(TWO_RUNS)
   await card.locator('.card2d-media').click()
+  // A picture brought in has the button on its card; one made has it once opened.
+  if (await card.locator('button.card2d-prompt').count()) await openCard(card)
   await button(card, '创作工具箱').click()
   if (tool) await dialog(page).locator(`[data-studio-tool="${tool}"]`).click()
   return dialog(page)

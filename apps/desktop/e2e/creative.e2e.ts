@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { defaultRecipe, NOTHING_OFFERED } from '@picreation/kernel/shared/image'
 import sharp from 'sharp'
-import { aimInput, draftAt, launch, launchAtStart, newHome, node, startWire, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, launchAtStart, newHome, node, startWire, test, TWO_RUNS, openCard } from './app'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/creative', import.meta.url)) }
 const button = (on: Page | Locator, name: string) => on.getByRole('button', { name, exact: true })
@@ -48,6 +48,7 @@ test('a poster keeps its sampled swatch, lettering and lighting across model cha
     await draft.locator('.card2d-field').press('Enter')
     const made = node(page, '蓝色海报')
     await expect(made).toBeVisible(TWO_RUNS)
+    await openCard(made)
     await button(made, '检查透明度').click()
     const inspection = page.getByRole('dialog', { name: '原图透明度' })
     await expect(inspection.getByRole('status')).toContainText('透明 64 像素 · 半透明 64 像素')
@@ -88,6 +89,7 @@ test('a poster keeps its sampled swatch, lettering and lighting across model cha
     const page = await again.firstWindow()
     const made = node(page, '蓝色海报')
     await made.locator('.card2d-media').click()
+    await openCard(made)
     await button(made, '布局 1').click()
     await expect(field(page, '框内文字')).toHaveValue('海风')
     await expect(button(page, '删除区域颜色 #FFDD99')).toBeVisible()
@@ -131,6 +133,7 @@ test('a drawn control map follows its draft into generation, replaces as one edi
     await card.locator('.card2d-field').press('Enter')
     const made = node(page, '跳舞的人')
     await expect(made).toBeVisible(TWO_RUNS)
+    await openCard(made)
     await button(made, '构图').click()
     await expect(button(panel, '线稿')).toHaveCount(0)
     await button(panel, '涂鸦').click()
@@ -162,6 +165,7 @@ test('a drawn control map follows its draft into generation, replaces as one edi
     await aimInput(page, poster, 'reference')
     await page.mouse.up()
     await poster.locator('.card2d-media').click()
+    await openCard(poster)
     await expect(button(poster, '布局 0')).toHaveCount(0)
     await button(poster, '背景处理').click()
     await page.getByRole('menuitemradio', { name: '保留背景' }).click()
@@ -320,6 +324,7 @@ test('a plugin can opt into timed motion guidance and edit the same trajectory a
     await draft.locator('.card2d-field').press('Enter')
     const made = node(page, '纸船漂流')
     await expect(made).toBeVisible(TWO_RUNS)
+    await openCard(made)
     await expect(button(made, '创作设置提示')).toBeVisible()
     await draftAt(page, [0.65, 0.6])
     await draft.locator('[data-tip="更多设置"]').click()

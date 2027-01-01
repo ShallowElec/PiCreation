@@ -398,6 +398,8 @@ export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
   const selected = window.locator('.node.selected, .frame.selected')
   if (await selected.count()) {
+    // An open card takes the first Escape.
+    if (await window.locator('.node .card2d-body.open').count()) await window.keyboard.press('Escape')
     await window.keyboard.press('Escape')
     await expect(selected).toHaveCount(0)
   }
@@ -449,10 +451,26 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
   await expect(window.locator('.node.selected')).toBeVisible()
 }
 
-/** Opens 更多参数 of what is selected, unless it is open already, by the one button for it on the card or its toolbar. */
+/** Opens the one picture selected, `card`, for its prompt and controls, by its line: closed, that and its run button are all it shows. */
+export async function openCard(card: Locator) {
+  await card.locator('button.card2d-prompt').click()
+  await expect(card.locator('.card2d-controls')).toBeVisible()
+}
+
+/** Sets how many pictures the new one being written makes a run, in its card's ⚙. */
+export async function askFor(window: Page, count: 2 | 3 | 4) {
+  const draft = window.locator('.draft-card')
+  await draft.locator('[data-tip="更多设置"]').click()
+  await window.getByRole('menuitemradio', { name: `${count} 张`, exact: true }).click()
+  await expect(draft.locator('[data-tip="数量"]')).toHaveText(`${count} 张`)
+}
+
+/** Opens 更多参数 of what is selected, unless it is open already: by its button, or its key where that is on a closed card. */
 export async function openParams(window: Page) {
   const panel = window.getByRole('complementary', { name: '更多参数' })
-  if (!(await panel.count())) {
+  if (await window.locator('.node.selected button.card2d-prompt').count()) {
+    if (!(await panel.count())) await window.keyboard.press('i')
+  } else if (!(await panel.count())) {
     await window
       .locator('.node.selected, .toolbar2d')
       .getByRole('button', { name: /^更多参数/ })
@@ -463,11 +481,11 @@ export async function openParams(window: Page) {
 }
 
 /**
- * Makes the new picture or video being written once its button says that it costs `price`: one pressed before that was
+ * Makes the new picture or video being written once it says beside its button that it costs `price`: one pressed before that was
  * not shown its price, so it stops without being paid for.
  */
 export async function makeAt(window: Page, price: string) {
-  await expect(window.locator('.draft-card .card2d-run')).toContainText(price)
+  await expect(window.locator('.draft-card .card2d-foot')).toContainText(price)
   await window.keyboard.press('Enter')
 }
 

@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test'
-import { answered, answerWith, launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
+import { answered, answerWith, launch, makeAt, newHome, openCurrentProject, startOf, test, openCard } from './app'
 
 test('a scene script becomes editable text shots, whose pictures made in 分镜 stand in one frame that one undo removes', async () => {
   const app = await launch()
@@ -40,6 +40,7 @@ test('a scene script becomes editable text shots, whose pictures made in 分镜 
     // The script and the notes stay in the project.
     await expect(window.locator('.node.card2d.text')).toHaveCount(0)
     await pictures.first().click()
+    await openCard(pictures.first())
     await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，海岛码头，黄昏')
     await expect(pictures.first().getByRole('button', { name: '在分镜中查看镜头 1' })).toBeVisible()
     await expect(pictures.first().locator('.card2d-name')).toHaveText('阿遥沿海堤跑向灯塔')
@@ -233,7 +234,7 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
   }
 })
 
-test("a video made with 图生视频 from a shot's picture is among that shot's versions", async () => {
+test("a video made with 生成视频 from a shot's picture is among that shot's versions", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -253,7 +254,7 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
     const shot = window.locator('.node.card2d:not(.text)').first()
     await shot.locator('.card2d-media').click()
     // Offered once the picture is made. The model set makes no video, so the panel asks which should.
-    await window.getByRole('button', { name: /^图生视频/ }).click()
+    await window.getByRole('button', { name: /^生成视频/ }).click()
     await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
     await window.locator('.draft-card .card2d-field').click()
     await window.keyboard.type('他回头')

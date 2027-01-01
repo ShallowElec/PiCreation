@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { aimInput, cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS, openCard } from './app'
 
 /**
  * Shows all cards, and waits for the camera to have gone there and stopped. The fit first waits for the words just
@@ -40,6 +40,7 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     await window.mouse.up()
     // It keeps its own words, the snippet's going after them, so it is out of date until it runs with both.
     await cabin.locator('.card2d-media').click()
+    await openCard(cabin)
     const full = cabin.getByRole('region', { name: '完整提示词' })
     const prompt = cabin.locator('textarea.card2d-field')
     await expect(prompt).toHaveValue('海边的小屋')
@@ -132,6 +133,7 @@ test('a prompt snippet only reveals its named input while its wire is being move
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
     const lighthouse = node(window, '雾中灯塔')
+    await openCard(lighthouse)
     await lighthouse.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
