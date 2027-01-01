@@ -497,7 +497,8 @@ it('a selected card the inspector is unfolded over is brought out from under it,
   let folded = true
   const root = {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : folded ? null : inspector),
+    querySelector: (selector: string) =>
+      selector.startsWith('[data-node') ? card : !folded && selector.includes('.inspector') ? inspector : null,
   } as unknown as HTMLDivElement
   const { view, store } = canvas(new Map(), { root })
   act(() => store.set({ inspectorFolded: true }))
@@ -530,6 +531,27 @@ it.each([
 })
 
 const DRAFT_AT = { x: 0, y: 0, w: 320, h: 240 }
+
+it('a new picture’s card is brought up until its run button shows where it rests, though its prompt is written apart from it', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const body = { dataset: { prompt: 'docked' } as { prompt?: string } }
+  // 700 is the foot of its picture alone, 980 that of the card with its words and run button under it.
+  const box = () => ({ left: 600, right: 920, top: 460, bottom: body.dataset.prompt ? 700 : 980 })
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: box }] }
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) =>
+      selector === '.draft-card' ? card : selector === '.card2d-body[data-prompt]' && body.dataset.prompt ? body : null,
+  } as unknown as HTMLDivElement
+  const { view } = canvas(new Map(), { root }, [], false, DRAFT_AT)
+  view.setCamera({ ...START, z: 1 })
+  const before = view.camera.y
+  frames(21)
+  // The room ends 64 px above the window's foot, 1000 high (CARD_ROOM).
+  expect(view.camera.y - before).toBe(-44)
+  expect(body.dataset.prompt).toBe('docked')
+})
+
 /** A canvas whose camera has come to a new picture's card to write it; `grow` has that card reach past the window's foot. */
 function atDraft() {
   vi.stubGlobal('CSS', { escape: (s: string) => s })

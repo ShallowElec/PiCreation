@@ -515,7 +515,13 @@ export function useEditMode(m: EditMode) {
         drafting ? '.draft-card' : framed ? `[data-frame="${CSS.escape(soloFrame ?? '')}"]` : `[data-node="${CSS.escape(one ?? '')}"]`,
       )
       const drawn = framed && el ? [el, ...el.querySelectorAll('.frame-name')] : [...(el?.querySelectorAll(CARD_PARTS) ?? [])]
+      // While its prompt is written, its words and run button stand apart from it where there is room (`usePromptEditing`).
+      // Measured back in their place, they are in sight once the field is left too. Nothing paints between.
+      const apart = root?.querySelector<HTMLElement>('.card2d-body[data-prompt]')
+      const prompt = apart?.dataset.prompt
+      if (apart) delete apart.dataset.prompt
       const parts = drawn.map((e) => e.getBoundingClientRect())
+      if (apart) apart.dataset.prompt = prompt
       if (!root || !parts.length) return
       view.brought = key
       const opens = opening.current
