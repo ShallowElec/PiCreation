@@ -1277,6 +1277,38 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
   }
 })
 
+test('a card being written moves out from under 小派’s conversation as that grows over it, and the next letter lands in it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '黄昏灯塔')
+    const card = window.locator('.node.selected')
+    await window.getByRole('button', { name: '问小派', exact: true }).click()
+    await expect(window.getByRole('textbox', { name: '对小派说' })).toBeVisible()
+    await openCard(card)
+    await stillCamera(window)
+    const field = card.locator('.card2d-line .card2d-field')
+    await field.press('Home')
+    await field.press('ArrowRight')
+    // As a long answer does, whatever side the card stands at.
+    await card.locator('.card2d-body').evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const talk = document.querySelector<HTMLElement>('.ask-panel')!
+      Object.assign(talk.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` })
+    })
+    const isClear = () =>
+      card.locator('.card2d-body').evaluate((el) => {
+        const [a, b] = [el, document.querySelector('.ask-panel')!].map((it) => it.getBoundingClientRect())
+        return a!.right <= b!.left || a!.left >= b!.right || a!.bottom <= b!.top || a!.top >= b!.bottom
+      })
+    await expect.poll(isClear).toBe(true)
+    await window.keyboard.type('的')
+    await expect(field).toHaveValue('黄的昏灯塔')
+  } finally {
+    await app.close()
+  }
+})
+
 test('choosing a reference on a new picture’s card opens its popover, whose 从画布选 feeds it the picture clicked', async () => {
   const app = await launch()
   try {

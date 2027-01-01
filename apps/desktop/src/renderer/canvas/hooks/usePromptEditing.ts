@@ -28,10 +28,11 @@ const shared = (a: Rect, b: Rect): number =>
 
 /**
  * Where a card's open part goes in `room`, on screen, `w` wide, at least `need` high and at most `full`, clear of each
- * of `blocks`, and of the `soft` ones too where there is room for that. Under its `media` first, else at the side where
- * it covers the least of the `others`; over the picture, clear of its result `strip`, last. With `inPlace` it goes
- * where its empty picture is before that. It stays where it is, `present`, while that has `keep` for it, and else at that
- * side; `keyed`, as the person writes in it, it stays there whatever that leaves it.
+ * of `blocks`, and of the `soft` and `passing` ones too where there is room for that, with a line of its words if need
+ * be. Under its `media` first, else at the side where it covers the least of the `others`; over the picture, clear of
+ * its result `strip`, last. With `inPlace` it goes where its empty picture is before that. It stays where it is,
+ * `present`, while that has `keep` for it, and else at that side. `keyed`, as the person writes in it, it stays there
+ * however its words grow, until a `soft` one covers it: Enter pays the price it shows, which must be in sight.
  */
 export function dock(
   room: Rect,
@@ -39,6 +40,7 @@ export function dock(
     media,
     blocks,
     soft,
+    passing = [],
     others,
     strip,
     inPlace = false,
@@ -46,12 +48,13 @@ export function dock(
     media: Rect
     blocks: readonly Rect[]
     soft: readonly Rect[]
+    passing?: readonly Rect[]
     others: readonly Rect[]
     strip?: Rect | undefined
     inPlace?: boolean
   },
-  size: { w: number; need: number; full: number; keep: number },
-  present?: { side: Side; x: number; y: number; keyed?: boolean },
+  size: { w: number; need: number; full: number; keep: number; least: number },
+  present?: { side: Side; x: number; y: number; h: number; keyed?: boolean },
 ): Dock {
   const w = Math.min(size.w, room.w)
   const within = (x: number) => Math.max(room.x, Math.min(x, room.x + room.w - w))
@@ -98,8 +101,14 @@ export function dock(
     const part = others.reduce((sum, o) => sum + shared(r, o), 0) / (r.w * r.h)
     return (part < TOUCHES ? 0 : part) + (d.h < size.full ? 0.001 : 0)
   }
-  const over = (away: readonly Rect[], least: number) =>
-    spot('over', within(media.x), below - size.need, strip ? [...away, strip] : away, least)
+  const over = (away: readonly Rect[], least: number) => {
+    // Beside what is in its way where that covers the picture's own corner.
+    for (const x of [media.x, ...away.map((r) => r.x - w)]) {
+      const spots = spot('over', within(x), below - size.need, strip ? [...away, strip] : away, least)
+      if (spots.length) return spots
+    }
+    return []
+  }
   /** How high it can be just where it is, its words grown or not. */
   const highAt = ({ y }: { y: number }, x: number, away: readonly Rect[]) => {
     const inWay = away.filter((r) => r.x < x + w && r.x + r.w > x && r.y + r.h > y)
@@ -107,10 +116,17 @@ export function dock(
     return Math.max(0, Math.min(room.y + room.h, ...inWay.map((r) => r.y)) - y)
   }
   const stays = ({ side, x, y }: { side: Side; x: number; y: number }, h: number) => ({ side, x, y, w, h, whole: h >= size.need })
-  if (present?.keyed) return stays(present, highAt(present, present.x, blocks) || Math.max(1, room.y + room.h - present.y))
-  for (const away of [[...blocks, ...soft], blocks]) {
-    const sides = offers(away, size.need)
-    const own = sides.find((d) => d.side === present?.side) ?? (present?.side === 'over' ? nearest(over(away, size.need)) : undefined)
+  if (present?.keyed && !soft.some((r) => intersects({ x: present.x, y: present.y, w, h: present.h }, r)))
+    return stays(present, highAt(present, present.x, [...blocks, ...soft]) || Math.max(1, room.y + room.h - present.y))
+  const all = [...blocks, ...soft, ...passing]
+  const tries: [readonly Rect[], number][] = [
+    [all, size.need],
+    [all, size.least],
+    [blocks, size.need],
+  ]
+  for (const [away, least] of tries) {
+    const sides = offers(away, least)
+    const own = sides.find((d) => d.side === present?.side) ?? (present?.side === 'over' ? nearest(over(away, least)) : undefined)
     if (present) {
       // At the left its edge goes by its width, which the zoom changes.
       const x = present.side === 'left' ? media.x - GAP.side - w : present.x
@@ -118,7 +134,7 @@ export function dock(
       if (h >= size.keep) return stays({ ...present, x }, h)
     }
     const best =
-      own ?? sides.reduce<Dock | undefined>((a, b) => (a && covers(a) <= covers(b) ? a : b), undefined) ?? nearest(over(away, size.need))
+      own ?? sides.reduce<Dock | undefined>((a, b) => (a && covers(a) <= covers(b) ? a : b), undefined) ?? nearest(over(away, least))
     if (best) return pick(best)
   }
   // A window too short for it anywhere: where most of it shows, and it scrolls.
@@ -174,7 +190,7 @@ const padded = ({ x, y, w, h }: Rect, by: number): Rect => ({ x: x - by, y: y - 
  * picture where that has room, else beside it. Moves the footer, never the focused textarea: moving it between parents
  * would submit its draft and break composition. While the camera moves or a gesture is under way (`still`) it goes with
  * its card, and after that it takes another place only if the one it has no longer holds it. While the keys are in it and
- * neither the camera nor the room has changed it takes none, so it never changes sides under the hand.
+ * neither the camera nor the room has changed it takes one only from under 小派 or a notice, so it never changes sides under the hand.
  */
 function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () => void, opens: boolean, still: () => boolean): Followed {
   const card = body.closest<HTMLElement>('.card2d')!
@@ -214,14 +230,14 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
     // Looked up each time: a text linked to the card, or let go of, has the field drawn anew. A workflow that takes no
     // words has none.
     const field = body.querySelector<HTMLTextAreaElement>('.card2d-line .card2d-field')
-    if (!field) return { need: body.scrollHeight, full: body.scrollHeight, keep: body.scrollHeight, rows: 0 }
+    if (!field) return { need: body.scrollHeight, full: body.scrollHeight, keep: body.scrollHeight, least: body.scrollHeight, rows: 0 }
     const style = getComputedStyle(field)
     const line = parseFloat(style.lineHeight)
     const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
     const words = Math.min(field.scrollHeight, LINES.most * line + padding)
     const rows = body.scrollHeight - field.offsetHeight
     const high = (lines: number) => Math.ceil(rows + Math.min(words, lines * line + padding))
-    return { need: high(LINES.least), full: high(LINES.most), keep: high(LINES.keep), rows }
+    return { need: high(LINES.least), full: high(LINES.most), keep: high(LINES.keep), least: high(1), rows }
   }
   /** Places it in the window, clear of what else stands over the canvas. */
   const place = (anew: boolean) => {
@@ -250,9 +266,9 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
       ...shown(card, '.card2d-title'),
     ]
     // A conversation on its way out covers nothing by the time this has moved, nor does a notice folded away.
-    const soft = shown(page, '.ask-panel:not(:has(> .agent-line[inert])), .import-notice:not(.folded), .toasts > *').map((r) =>
-      padded(r, TOOLBAR_EDGE.gap),
-    )
+    const spaced = (selector: string) => shown(page, selector).map((r) => padded(r, TOOLBAR_EDGE.gap))
+    const soft = spaced('.ask-panel:not(:has(> .agent-line[inert])), .import-notice:not(.folded)')
+    const passing = spaced('.toasts > *')
     const box = rectOf(media)
     const zoom = box.w / media.offsetWidth
     const isSame = !isMoved && placedIn === JSON.stringify(room)
@@ -262,7 +278,10 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
     if (body.dataset.prompt !== 'docked') rest = body.getBoundingClientRect().height
     const here = padded(room, 1)
     const holds = (r: Rect) => r.x >= here.x && r.y >= here.y && r.x + r.w <= here.x + here.w && r.y + r.h <= here.y + here.h
-    if (inPlace() && zoom >= 1 && holds({ ...box, h: rest }) && !blocks.some((b) => intersects({ ...box, h: rest }, b))) {
+    // Moved off its picture's place as it is written in, it does not go back there under the hand.
+    const isAway = keyed && !!held && held.side !== 'place'
+    const own = { ...box, h: rest }
+    if (inPlace() && !isAway && zoom >= 1 && holds(own) && ![...blocks, ...soft].some((r) => intersects(own, r))) {
       held = undefined
       clear()
     } else {
@@ -270,14 +289,14 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
       // What is written in its picture's place grows out of the window from there.
       const was = held?.side ?? (keyed && inPlace() ? 'place' : undefined)
       const stood = rectOf(body)
-      const { need, full, keep, rows } = measure(w)
+      const { rows, ...size } = measure(w)
       const strip = media.querySelector('.card2d-over')
       const others = [...canvas.querySelectorAll('.card2d-box')].filter((el) => !card.contains(el)).map(rectOf)
       const at = dock(
         room,
-        { media: box, blocks, soft, others, strip: strip ? padded(rectOf(strip), 8) : undefined, inPlace: inPlace() },
-        { w, need, full, keep },
-        anew || !was || (was === 'place' && !inPlace()) ? undefined : { x: stood.x, y: stood.y, side: was, keyed },
+        { media: box, blocks, soft, passing, others, strip: strip ? padded(rectOf(strip), 8) : undefined, inPlace: inPlace() },
+        { w, ...size },
+        anew || !was || (was === 'place' && !inPlace()) ? undefined : { ...stood, side: was, keyed },
       )
       held = {
         side: at.side,

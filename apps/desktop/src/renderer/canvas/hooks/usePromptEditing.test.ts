@@ -4,7 +4,7 @@ import { dock } from './usePromptEditing'
 
 const box = (x: number, y: number, w: number, h: number): Rect => ({ x, y, w, h })
 const ROOM = box(64, 56, 1200, 730)
-const OPEN = { w: 320, need: 260, full: 260, keep: 220 }
+const OPEN = { w: 320, need: 260, full: 260, keep: 220, least: 160 }
 type Around = Partial<Parameters<typeof dock>[1]>
 /** Where the open part of a card whose picture is 320 by 240 with its corner at `x`, `y` stands. */
 const at = (x: number, y: number, around: Around = {}, present?: Parameters<typeof dock>[3], size = OPEN) =>
@@ -68,20 +68,35 @@ it.each<[string, number, number, Around, { side: 'left' | 'right'; x: number; y:
   ],
   ['takes another side once its own has no room', 100, 100, {}, { side: 'left', x: -236, y: 100 }, { side: 'under', x: 100, y: 346 }],
 ])('an open part that has a place %s', (_, x, y, around, present, expected) => {
-  expect(at(x, y, around, present)).toMatchObject(expected)
+  expect(at(x, y, around, { ...present, h: 260 })).toMatchObject(expected)
 })
 
 it('the open part grows with its words where it is, then scrolls there, and goes elsewhere only once they are not being written', () => {
   // 190 high under the picture to the window's foot: room for three lines, and the words come to seven.
   const present = { side: 'under', x: 500, y: 596 } as const
-  const placed = (keyed: boolean) => at(500, 350, {}, { ...present, keyed })
+  const placed = (keyed: boolean) => at(500, 350, {}, { ...present, h: 190, keyed })
   expect(placed(true)).toMatchObject({ ...present, h: 190 })
   expect(placed(false).side).toBe('right')
 })
 
+const TALK = box(840, 46, 436, 680)
+it.each<[string, Around, { side: 'under' | 'right'; x: number; y: number }, object]>([
+  ['comes over it, moves clear of it', { soft: [TALK] }, { side: 'right', x: 836, y: 100 }, { side: 'under', x: 500, y: 346 }],
+  ['is beside it, stays', { soft: [TALK] }, { side: 'under', x: 500, y: 346 }, { side: 'under', x: 500, y: 346, h: 440 }],
+  ['is a toast over it, stays', { passing: [TALK] }, { side: 'right', x: 836, y: 100 }, { side: 'right', x: 836, y: 100 }],
+  [
+    'leaves no side free, shows less of its words',
+    { soft: [TALK, box(0, 300, 1400, 600)] },
+    { side: 'under', x: 500, y: 346 },
+    { side: 'left', y: 56, h: 244 },
+  ],
+])('an open part being written, where what 小派 says %s', (_, around, present, expected) => {
+  expect(at(500, 100, around, { ...present, h: 260, keyed: true })).toMatchObject(expected)
+})
+
 it('an open part keeps a place with room for a few of its words, where a new one would be found for more', () => {
   const present = { side: 'under', x: 500, y: 546 } as const
-  expect(at(500, 300, {}, present)).toMatchObject({ ...present, h: 240 })
+  expect(at(500, 300, {}, { ...present, h: 240 })).toMatchObject({ ...present, h: 240 })
   expect(at(500, 300).side).toBe('right')
 })
 
