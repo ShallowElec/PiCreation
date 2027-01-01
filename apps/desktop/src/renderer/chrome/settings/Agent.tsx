@@ -4,14 +4,13 @@
  * another window or by the CLI shows at once. A login's questions are asked under its provider's row, where it was
  * started, rather than in the corner.
  */
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
-import { BUILTIN } from '@picreation/kernel/shared/agentMode'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
-import { ModeSetting, useModeChanges, useModesHere } from '../../agent/ModeControl'
+import { OwnMode } from '../../agent/ModeControl'
 import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
@@ -19,8 +18,7 @@ import { isEnter } from '../../keys'
 import { stayed } from '../../modal'
 import { jump, placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
-import { toast } from '../../toast'
-import { SearchField } from '../../ui/inputs'
+import { SearchField, Switch } from '../../ui/inputs'
 import { Status, Chip as Tag } from '../../ui/labels'
 import { Learning } from './Learning'
 import { Group, Row, Setting, usePreferences } from './primitives'
@@ -109,16 +107,6 @@ const EFFORT = [
   { value: 'medium', label: '中' },
   { value: 'high', label: '高' },
 ]
-
-/** How far the built-in agent goes by itself, which it may do otherwise in the open project (`agentModesHere`). */
-function OwnMode({ store }: { store: Store }) {
-  const own = useStore(store, (s) => s.preferences.agentMode)
-  const [ids, setIds] = useState<string[]>([])
-  const refresh = useCallback(() => setIds([BUILTIN]), [])
-  useModeChanges(store, refresh)
-  const [here, read] = useModesHere(store, ids)
-  return <ModeSetting agent={{ id: BUILTIN, name: 'Agent', mode: own }} here={here.get(BUILTIN)} changed={read} />
-}
 
 /** A question of a login to a provider, which this page asks under that provider's row. */
 const providerLogin = (ask: PendingAsk) => ask.origin.kind === 'login' && ask.origin.provider !== undefined
@@ -246,58 +234,22 @@ function ProviderLogins({ store, providers }: { store: Store; providers: readonl
   )
 }
 
-/** A reset can stop a turn. Reserve the same slot as sending and check again before discarding the conversation. */
-function NewConversation({ store }: { store: Store }) {
+function ClearTalk({ store }: { store: Store }) {
   const [confirm, setConfirm] = useState(false)
   const online = useStore(store, (s) => s.online)
   const busy = useStore(store, (s) => !!s.agentSending || !!s.agent?.running.length)
   if (confirm && (busy || !online)) setConfirm(false)
-  const start = async () => {
-    const { current, here } = store.operation()
-    const { principal } = store.state
-    if (!store.state.online || store.state.agentSending || store.state.agent?.running.length) return
-    const request = Symbol()
-    const pending = () => current() && store.state.principal === principal && store.state.agentSending === request
-    store.set({ agentSending: request })
-    try {
-      await store.takeAgent()
-      if (!pending() || !here() || !store.state.online) return
-      if (store.state.agent?.running.length !== 0) return toast('请先停止小派或等当前任务完成')
-      await api.agentNew()
-      if (!pending()) return
-      // Keep receipts available in the bar, but don't reopen a previous turn's sheet on returning to the workspace.
-      const { results, result, agentPrompts } = store.state
-      const previous = (turn?: string) => turn && agentPrompts.some((prompt) => prompt.turn === turn)
-      store.set({
-        ...(results.some(({ end }) => end.id === result && previous(end.turn)) && { result: null }),
-        results: results.map((r) => (!r.offered && previous(r.end.turn) ? { ...r, offered: true } : r)),
-        agentPrompts: [],
-        followPrompt: null,
-        agentEdit: null,
-        agentManual: null,
-        agentSeek: null,
-        agentVisit: null,
-        agentDesk: null,
-      })
-      toast('已开始新对话')
-      await store.takeAgent()
-    } catch (error) {
-      if (pending()) act.failed(error)
-    } finally {
-      if (store.state.agentSending === request) store.set({ agentSending: null })
-    }
-  }
   return (
     <Row
-      label="当前对话"
+      label="和小派的对话"
       note={
         !online
-          ? '重新连接后可开始新对话。'
+          ? '重新连接后可清空。'
           : busy
             ? '请先停止小派或等当前任务完成。'
             : confirm
-              ? '将清空本窗口的对话上下文和输入历史，保留草稿、任务回执和记忆与技能。已发给模型的内容无法撤回。'
-              : '新对话不沿用上文，仍会使用已开启的记忆与技能。'
+              ? '将删除你在这个项目里和小派的全部对话，找不回来。草稿、活动记录、记忆与技能保留，已发给模型的内容无法撤回。'
+              : '保存在这台电脑上，不随项目导出或分享。清空后小派不再沿用上文。'
       }
     >
       {confirm ? (
@@ -305,13 +257,13 @@ function NewConversation({ store }: { store: Store }) {
           <button className="link quiet-link" onClick={() => setConfirm(false)}>
             取消
           </button>
-          <button className="link" onClick={() => void start()}>
-            确认开始新对话
+          <button className="link" onClick={() => void act.clearTalk(store)}>
+            确认清空
           </button>
         </>
       ) : (
         <button className="link" disabled={busy || !online} onClick={() => setConfirm(true)}>
-          开始新对话
+          清空对话
         </button>
       )}
     </Row>
@@ -325,7 +277,7 @@ export function Agent({ store }: { store: Store }) {
   const allowed = principal.kind !== 'agent' && holds(store.state, 'edit')
   if (!own && !allowed) return null
   const owner = JSON.stringify([documentId, principal.account, principal.kind, principal.id])
-  const conversation = documentId && allowed && <NewConversation key={owner} store={store} />
+  const conversation = documentId && allowed && <ClearTalk key={owner} store={store} />
   return (
     <>
       {own ? <Personal store={store}>{conversation}</Personal> : conversation && <Group title="对话">{conversation}</Group>}
@@ -398,7 +350,7 @@ function Personal({ store, children }: { store: Store; children: ReactNode }) {
         </Setting>
         <Setting store={store} id="agentModel" note={modelNote(providers, prefs)}>
           {inUse && (
-            <Chip label={modelLabel(inUse, prefs)} title="Agent 使用的模型">
+            <Chip label={modelLabel(inUse, prefs)} title="小派使用的模型">
               {(close) => (
                 <>
                   <MenuItem
@@ -435,6 +387,9 @@ function Personal({ store, children }: { store: Store; children: ReactNode }) {
             options={EFFORT}
             onChange={(effort) => saveAgent({ effort: effort as AgentPreferences['effort'] })}
           />
+        </Setting>
+        <Setting store={store} id="agentSpeaks">
+          <Switch label={SETTINGS.agentSpeaks.label} checked={preferences.agentSpeaks} onChange={(agentSpeaks) => save({ agentSpeaks })} />
         </Setting>
         {children}
       </Group>

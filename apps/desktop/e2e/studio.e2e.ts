@@ -46,7 +46,7 @@ test('the assistant takes multiline text to the canvas and back without sending 
     await expect(idea).toBeFocused()
     await idea.fill('黄昏的海岸\n远处的灯塔')
     await idea.press('Enter')
-    const draft = page.getByRole('textbox', { name: '让 Agent 做' })
+    const draft = page.getByRole('textbox', { name: '对小派说' })
     await expect(draft).toBeFocused()
     await expect(draft).toHaveValue('黄昏的海岸\n远处的灯塔')
     await draft.press('Control+End')
@@ -57,7 +57,7 @@ test('the assistant takes multiline text to the canvas and back without sending 
     await expect(idea).toHaveValue('黄昏的海岸\n远处的灯塔\n亮起了灯')
     await page.getByRole('button', { name: '带到画布' }).click()
     await expect(draft).toHaveValue('黄昏的海岸\n远处的灯塔\n亮起了灯')
-    await expect(page.getByRole('button', { name: /^任务结果：Agent/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^明细：/ })).toHaveCount(0)
     await expect(page.locator('.node')).toHaveCount(0)
   } finally {
     await app.close()

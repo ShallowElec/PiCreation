@@ -458,7 +458,7 @@ test('on a plain-HTTP network address, copying a share link selects it for copyi
     const link = page.getByRole('textbox', { name: '分享链接' })
     await page.locator('.deliver-primary', { hasText: '复制链接' }).click()
 
-    await expect(page.getByRole('status')).toContainText('无法写入剪贴板，链接已选中，请按 Ctrl+C 复制')
+    await expect(page.locator('.toasts')).toContainText('无法写入剪贴板，链接已选中，请按 Ctrl+C 复制')
     await expect(link).toBeFocused()
     const value = await link.inputValue()
     expect(await link.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, value.length])
@@ -477,7 +477,7 @@ test('on a plain-HTTP network address, copying the log by hand copies the lines 
     await expect(page.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
     await page.getByRole('button', { name: /^复制 \d+ 条$/ }).click()
 
-    await expect(page.getByRole('status')).toContainText(/无法写入剪贴板，请按 Ctrl\+C 复制这 \d+ 条日志/)
+    await expect(page.locator('.toasts')).toContainText(/无法写入剪贴板，请按 Ctrl\+C 复制这 \d+ 条日志/)
     // What the user's Ctrl+C would put on the clipboard: the page cannot read the clipboard back over plain HTTP.
     const copied = await page.evaluate(() => {
       const data = new DataTransfer()

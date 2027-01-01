@@ -1,6 +1,6 @@
 /** Calls of the built-in agent; what it does reaches the pages on the `agent` channel, its questions on `asks`. */
 import { z } from 'zod'
-import type { AgentRecovery, AgentState } from '../agent'
+import type { AgentRecovery, AgentState, Begun } from '../agent'
 import { exportIntentDecisionSchema } from '../exportIntent'
 import { reviewTargetSchema, reviewNoteSchema, reviewSubmissionSchema, type ReviewHistory } from '../reviewArchive'
 import { assistSchema, type Assistance } from '../filmCreation'
@@ -13,6 +13,7 @@ import { learningChangeSchema, type LearningState } from '../learning'
 import { PICTURE_ID } from '../mediaId'
 import type { Region } from '../regions'
 import { call, type CallTable } from '../rpc'
+import type { TalkTurn } from '../talk'
 import { outputOptions, saved } from './film'
 
 export const MODES_BATCH = 100
@@ -199,16 +200,16 @@ export const agentCalls = {
     undo: 'none',
     note: '再次登录要重新填写密钥或在网页上登录',
   }),
-  /** Starts the calling page's conversation over; a turn running in it is stopped. */
+  /** Deletes the caller's conversation in the project and starts it over; a turn running in it is stopped. */
   agentNew: call('edit').returns({
-    title: '开始新对话',
+    title: '清空和小派的对话',
     at: 'agent',
-    risks: ['interrupt'],
+    risks: ['interrupt', 'purge'],
     undo: 'none',
     note: '正在进行的一轮会停止，已保存的记忆与技能会保留',
   }),
   /**
-   * Starts a turn on the calling page's conversation and answers at once with its id; while the page's turn runs, the
+   * Starts a turn on the caller's conversation and answers at once with its id; while a turn of theirs runs, the
    * text steers it instead. With a turn id it can only steer that turn, never start another. Review is a start-only
    * choice; a skipped middle argument arrives as null over JSON.
    */
@@ -217,12 +218,13 @@ export const agentCalls = {
     z.string().trim().min(1).max(4000),
     z.string().min(1).nullish(),
     z.boolean().nullish(),
-  ).returns<{ turn: string }>({
+  ).returns<Begun>({
     title: '发送',
     at: 'agent',
     risks: ['money', 'send'],
     undo: 'none',
     note: '文字和它要看的画布内容会发给模型提供商，按用量计费',
   }),
+  agentTalk: call('edit', id).returns<TalkTurn[]>({ plumbing: 'The caller’s own conversation in this project' }),
   agentState: call('edit').returns<AgentState>({ plumbing: 'What the page draws the conversation from' }),
 } satisfies CallTable

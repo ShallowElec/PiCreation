@@ -41,7 +41,7 @@ test('MOSS boxes survive another engine, a run and a restart, and changing the l
     const card = await draft(page)
     const board = page.locator('.layout-board')
     await button(page, '小派规划').click()
-    await expect(editor(page)).toContainText('设置 › Agent')
+    await expect(editor(page)).toContainText('设置 › 小派')
     await button(page, '返回').click()
     await field(page, '整体描述').fill('海边海报')
     await drag(page, board, [0.8, 0.85], [0.2, 0.35])

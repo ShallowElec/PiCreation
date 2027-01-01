@@ -71,7 +71,16 @@ it.each([
   const byId = new Map(hit === 'picture' ? [[hit, { rect: RECT }]] : [])
   const cardById = new Map(hit === 'text' ? [[hit, { rect: RECT }]] : [])
   function Probe() {
-    useShowNode({ store, navigation, byId, cardById, setSelection: () => undefined, uncover: () => undefined, inspectorShown: true })
+    useShowNode({
+      store,
+      rootRef: { current: null },
+      navigation,
+      byId,
+      cardById,
+      setSelection: () => undefined,
+      uncover: () => undefined,
+      inspectorShown: true,
+    })
     return null
   }
   mount(<Probe />)
@@ -89,7 +98,16 @@ it.each([
   const uncover = vi.fn()
   const [byId, cardById] = [new Map([['n1', { rect: RECT }]]), new Map()]
   function Probe() {
-    useShowNode({ store, navigation, byId, cardById, setSelection: () => undefined, uncover, inspectorShown: false })
+    useShowNode({
+      store,
+      rootRef: { current: null },
+      navigation,
+      byId,
+      cardById,
+      setSelection: () => undefined,
+      uncover,
+      inspectorShown: false,
+    })
     return null
   }
   mount(<Probe />)
@@ -118,7 +136,16 @@ function selecting() {
     const { doc, added } = useStore(store, (s) => s)
     const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, added)
     useKeepSelection(store, selected, byId)
-    useShowNode({ store, navigation, byId, cardById, setSelection, uncover: () => undefined, inspectorShown: true })
+    useShowNode({
+      store,
+      rootRef: { current: null },
+      navigation,
+      byId,
+      cardById,
+      setSelection,
+      uncover: () => undefined,
+      inspectorShown: true,
+    })
     setSelected = setSelection
     return null
   }

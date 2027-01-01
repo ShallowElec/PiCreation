@@ -39,6 +39,7 @@ export const preferencesSchema = z.object({
   }),
   // The built-in agent's; separate so a page saving the whole `agent` group cannot put an old mode back.
   agentMode: modeSetSchema.meta(risks('rights')),
+  agentSpeaks: z.boolean().meta(risks()),
   // Not 全部放行, which is one agent's, given with how long and where.
   newAgentMode: z.enum(['review', 'auto']).meta(risks('rights')),
   // An empty list is a command the user took every chord from.
@@ -139,6 +140,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     budget: null,
     agent: defaultAgent(),
     agentMode: { is: 'auto' },
+    agentSpeaks: true,
     newAgentMode: 'auto',
     keys: {},
     pluginsNoticed: false,

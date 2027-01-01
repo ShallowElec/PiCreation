@@ -429,7 +429,7 @@ it('does not reopen a sheet closed while an answer was on the way', async () => 
     return questions.answer(id, reply, ME)
   })
   await view.fire('click', '允许移动')
-  await view.fire('click', '关闭Agent 的询问')
+  await view.fire('click', '关闭Codex 的询问')
   await does(() => {
     sent.resolve()
     return answer.mock.results[0]!.value as Promise<unknown>

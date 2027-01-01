@@ -6,6 +6,7 @@ import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { replying } from './fixtures/decided'
 import { modeHeld } from './modeSetter'
+import { inNews } from './tools/questions'
 import { askerOf, cardState, digestOf, Questions, runsOf, type Change, type Wanted } from './questions'
 
 let dir: string
@@ -178,7 +179,7 @@ it('gives the very same call the same no in its task, past a restart, and asks a
 
 it('a built-in agent keeps a no across automatic turns until the person writes again in that conversation', async () => {
   const questions = await open()
-  const who = askerOf({ actor: 'agent:builtin', account: 'ann', client: 'tab' })
+  const who = askerOf({ actor: 'agent:builtin', account: 'ann' })
   const plan = (turn: string) =>
     questions.propose({ who, turn, agent: 'Agent', account: 'ann', plan: { summary: '清理', made: {} } }, [{ ...wanted().line, nth: 1 }])
   await plan('first')
@@ -197,7 +198,7 @@ it('a built-in agent keeps a no across automatic turns until the person writes a
   const next = { who, turn: 'next' }
   questions.continued(who, 'continued', next.turn)
   expect(questions.refusedRun(next, runs)).toMatchObject({ same: true })
-  const other = askerOf({ actor: 'agent:builtin', account: 'ann', client: 'other' })
+  const other = askerOf({ actor: 'agent:builtin', account: 'ben' })
   expect(questions.refusedRun({ ...next, who: other }, runs)).toBeUndefined()
   await questions.heard(who)
   expect(questions.refusedRun(next, runs)).toBeUndefined()
@@ -517,11 +518,6 @@ it('knows a run of a card that is no picture by all but its name and size', () =
   expect(now.map((one) => isDeepStrictEqual(one, was))).toEqual([true, false])
 })
 
-it('tells the conversations of one person’s built-in agent apart', () => {
-  const of = (client: string) => askerOf({ actor: 'agent:ann', account: 'ann', client })
-  expect(of('tab')).not.toBe(of('other'))
-})
-
 /** Has the person say yes to a change of the text and to a deletion of the same card, which `q` feeds. */
 async function twoYeses() {
   const questions = await open()
@@ -617,6 +613,54 @@ describe('what the person read', () => {
     await questions.rule(dearer)
     expect(read()).toEqual(same)
   })
+})
+
+it('takes the answer to one question while an agent is still being told of another', async () => {
+  const questions = await open()
+  for (const digest of ['first', 'second']) await questions.rule(wanted({ digest }, { turn: 't1' }))
+  const [first, second] = questions.pending()
+  await questions.answer(first!.id, replying(first!.lines, false), PERSON)
+  const slow = Promise.withResolvers<void>()
+  const telling = questions.news('external:codex', () => slow.promise)
+  await questions.answer(second!.id, replying(second!.lines, false), PERSON)
+  // Each is told once, whichever telling ends first.
+  expect(await questions.news('external:codex')).toMatchObject([{ no: 2 }])
+  slow.resolve()
+  expect(await telling).toMatchObject([{ no: 1 }])
+  expect(await questions.news('external:codex')).toEqual([])
+})
+
+/** A call that waits inside itself, which the person said yes to with words. */
+async function heldYes() {
+  const questions = await open()
+  const call = wanted({ held: true })
+  await questions.rule(call)
+  const [{ id, lines }] = questions.pending() as [ReturnType<Questions['pending']>[number]]
+  await questions.answer(id, { ...replying(lines, true), word: '暖一点' }, PERSON)
+  return { questions, call }
+}
+const told = [{ no: 1, yes: true, word: '暖一点', held: true }]
+
+it('tells what was said with a yes that a call which waited has taken already, once', async () => {
+  const { questions, call } = await heldYes()
+  expect(await questions.rule(call)).toMatchObject({ is: 'yes', no: 1 })
+  expect(await questions.news(call.who)).toMatchObject(told)
+  expect(await questions.news(call.who)).toEqual([])
+})
+
+it('leaves a yes told of already to the call that waited for it', async () => {
+  const { questions, call } = await heldYes()
+  expect(await questions.news(call.who)).toMatchObject(told)
+  expect(await questions.rule(call)).toMatchObject({ is: 'yes', no: 1 })
+  expect(await questions.news(call.who)).toEqual([])
+})
+
+it('says after a restart that a call which took its yes may not have finished', async () => {
+  const { questions, call } = await heldYes()
+  await questions.rule(call)
+  const news = inNews(await (await open()).news(call.who))
+  expect(news).toContain('may not have finished')
+  expect(news).not.toContain('do not make it again')
 })
 
 it('has the agent hear what the person wants instead, also after a restart, and the pages where it was answered', async () => {

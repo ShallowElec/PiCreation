@@ -6,20 +6,9 @@ import { Inspections, openingStatus } from './agentChecks'
 import { dispatching } from './fixtures/dispatching'
 import { registerFindAction } from './tools/actionIndex'
 
-it('names the request and its compute constraint without exposing the prompt or claiming generation', () => {
-  const text = '用本机给我画一张灯塔，模型 private-model，seed 9786'
-  for (const phase of ['view', 'model'] as const) {
-    const status = openingStatus(phase, text, false, false, 'local')
-    expect(status).toContain('图片任务 · 本机')
-    expect(status).not.toMatch(/灯塔|private|9786|已提交|生成中/)
-  }
-  expect(openingStatus('steer', '不要导出', true, true, 'remote')).toContain('短片任务 · 只检查 · 远程机器')
-})
-
-it('does not infer an instruction or a positive decision from an approval payload', () => {
-  const status = openingStatus('approval', '不允许在 private 上生成视频', false, false)
-  expect(status).toContain('已收到答复')
-  expect(status).not.toMatch(/允许|已批准|private|视频/)
+it('names the bounds the turn goes by under its stage, and nothing where there are none', () => {
+  expect(openingStatus('steer', true, 'remote')).toBe('已收到补充，等待继续\n只检查 · 远程机器')
+  expect(openingStatus('model', false)).toBe('正在想怎么做')
 })
 
 it('keeps the reason and a way forward while looking up an action, then replaces them with the verified model', async () => {

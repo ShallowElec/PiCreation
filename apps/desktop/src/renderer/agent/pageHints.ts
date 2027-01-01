@@ -1,4 +1,5 @@
 /** A hint belongs to one tab. Follow is checked here, not against a report sent before the person moved the canvas. */
+import { spaced } from '@picreation/kernel/shared/reason'
 import type { ViewCommand } from '@picreation/kernel/shared/view'
 import { useEffect } from 'react'
 import { opensExternally } from '../../shared/external'
@@ -16,14 +17,14 @@ import { drafterOf, holds, type Store } from '../store'
 import { dismiss, keep, toast } from '../toast'
 
 function offer(store: Store, command: ViewCommand, importRecipes: () => void): void | (() => void) {
-  const { account, agent, name = 'Agent', target, manual } = command
+  const { account, agent, name = '小派', target, manual } = command
   if (command.client !== client || account !== drafterOf(store.state) || !holds(store.state, 'edit')) return
   const { current } = store.operation()
-  const title = target.kind === 'agent' ? '查看给 Agent 的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
+  const title = target.kind === 'agent' ? '查看给小派的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
   const form = target.kind === 'place' && target.form
   const pending = !form ? '' : form.kind === 'token' ? '（尚未创建）' : '（尚未生成邀请）'
   const suggest = (done?: () => void) =>
-    toast(`${name} 建议：${title}${pending}`, ACTION_MS, {
+    toast(`${spaced(name)}建议：${title}${pending}`, ACTION_MS, {
       label: target.kind === 'layerDownload' ? '下载' : '去看看',
       run: () => {
         done?.()
@@ -55,7 +56,7 @@ function offer(store: Store, command: ViewCommand, importRecipes: () => void): v
       if (!opensExternally(target.url, false)) return void toast('只能打开 HTTPS 网页')
       // Show the full address first: 去看看 must not send anything outside the app.
       const open = () => window.open(target.url, '_blank', 'noopener,noreferrer')
-      keep(toast(`${name} 建议打开 ${new URL(target.url).host}`, ACTION_MS, { label: '打开网页', run: open }, target.url))
+      keep(toast(`${spaced(name)}建议打开 ${new URL(target.url).host}`, ACTION_MS, { label: '打开网页', run: open }, target.url))
       return
     }
     if (target.kind === 'reveal') {

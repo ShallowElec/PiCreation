@@ -7,6 +7,7 @@ import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { holdModal } from '../modal'
 import { Store } from '../store'
+import { useToasts, type Toast } from '../toast'
 import { register } from '../unsaved'
 import { useFollowEdits } from './followEdits'
 import { PromptLine } from './PromptLine'
@@ -19,7 +20,9 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FIELD = '让 Agent 做'
+const FIELD = '对小派说'
+/** The conversation, where turn `id` is what was asked last. */
+const said = (id: string) => [{ turn: id, at: 0, parts: [{ is: 'asked' as const, text: '画灯塔' }] }]
 
 /** The line of a page with a provider logged in. */
 function line(open = true) {
@@ -28,11 +31,16 @@ function line(open = true) {
     rev: 0,
     runs: [],
     agents: [],
+    asks: [],
+    questions: [],
     plugins: { plugins: [] },
     principal: { scopes: ['view', 'edit'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  store.set({ agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never })
+  store.set({
+    talk: { documentId: 'd', turns: said('t1') },
+    agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never,
+  })
   const subscriptions = vi.spyOn(api, 'on')
   function Line() {
     useFollowEdits(store)
@@ -54,38 +62,13 @@ const checking = {
   model: { spent: amount, cap: { ...amount, amount: 1 } },
 }
 
-it('keeps the last check and consecutive count visible on each page with the prompt folded, then clears the count on an edit', async () => {
-  const { store, shown } = line(false)
-  const agent = store.state.agent!
-  for (const workspace of ['canvas', 'script', 'board', 'edit'] as const) {
-    await shown.settle(() => store.set({ workspace, agent: { ...agent, running: [checking] } }))
-    expect(shown.text()).toBe(`Agent${checking.status} · 连续检查 7 次`)
-    expect([...shown.tagged('input'), ...shown.tagged('textarea')]).toEqual([])
-  }
-  await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, status: '编辑分镜', inspections: 0 }] } }))
-  expect(shown.text()).toBe('Agent编辑分镜')
-  await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, client: 'other' }] } }))
-  expect(shown.text()).toBe('')
-})
-
-it('keeps the completed and remaining counts with the current picture when the line folds', async () => {
-  const { store, shown } = line(false)
-  const agent = store.state.agent!
-  const status = '已完成 2/3 · 剩余 1 张\n正在生成 · 借一盏光 · 蓝调时分'
-  const running = { ...checking, status, activePicture: 'third', inspections: 0 }
-  await shown.settle(() => store.set({ agent: { ...agent, running: [running, { ...checking, client: 'other' }] } }))
-  expect(shown.text()).toBe(`Agent${status}`)
-  await shown.settle(() => store.set({ agent }))
-  expect(shown.text()).toBe('')
-})
-
 it('keeps the action, count, model budget, steering and stop available together', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   const { store, shown } = line()
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [checking] } }))
   await shown.type(FIELD, '继续用这台机器')
-  expect(shown.text()).toContain(`${checking.status} · 连续检查 7 次`)
-  expect(shown.text()).toContain('模型US$0.42 / US$1.00')
+  expect(shown.text()).toContain(`${checking.status}，连续检查 7 次`)
+  expect(shown.text()).toContain('花了 US$0.42，用时 ')
   expect(shown.valueOf(FIELD)).toBe('继续用这台机器')
   await shown.click('停止')
   expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
@@ -101,7 +84,11 @@ it('follows the newest turn on this page while a cancelled call winds down, and 
   const waiting = { ...checking, turn: 't2', status, inspections: 0 }
   const work = { id: 't2', actor: 'agent:builtin' as const, colour: 0, runs: 1 }
   await shown.settle(() =>
-    store.set({ agents: [work], agent: { ...store.state.agent!, running: [checking, waiting, { ...checking, client: 'other' }] } }),
+    store.set({
+      talk: { documentId: 'd', turns: said('t2') },
+      agents: [work],
+      agent: { ...store.state.agent!, running: [checking, waiting, { ...checking, client: 'other' }] },
+    }),
   )
   expect(shown.text()).toContain(status)
   expect(shown.text()).not.toMatch(/连续检查|检查可用/)
@@ -113,15 +100,6 @@ it('follows the newest turn on this page while a cancelled call winds down, and 
   expect(shown.said()).not.toContain('停止')
 })
 
-it('replaces the previous finding with an approval even when the prompt is folded', async () => {
-  const { store, shown } = line(false)
-  const work = { id: checking.turn, actor: 'agent:builtin' as const, colour: 0, runs: 0 }
-  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [checking] }, agents: [{ ...work, waiting: 'q' }] }))
-  expect(shown.text()).toBe('Agent等待你确认')
-  await shown.settle(() => store.set({ agents: [work] }))
-  expect(shown.text()).toContain(`${checking.status} · 连续检查 7 次`)
-})
-
 it('sends a prompt once when Enter is pressed again before the agent has taken it', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
   const { shown } = line()
@@ -129,6 +107,20 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
   expect(await shown.press(FIELD, 'Enter')).toBe(true)
   await shown.press(FIELD, 'Enter')
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+})
+
+it('asks for 剪辑先审后改 with what it sends, also while another device works, as that may begin a turn of its own', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'theirs', unreviewed: true })
+  const { store, shown } = line()
+  await shown.settle(() => store.set({ agentReview: true, agent: { ...store.state.agent!, running: [{ ...checking, client: 'other' }] } }))
+  await shown.type(FIELD, '再亮一点')
+  await shown.press(FIELD, 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('再亮一点', undefined, true)
+  await shown.settle(() => undefined)
+  let toasts: Toast[] = []
+  const Reads = () => ((toasts = useToasts()), null)
+  shown.show(<Reads />)
+  expect(toasts).toMatchObject([{ text: '已加入另一个窗口正在进行的任务，这次不会先审后改' }])
 })
 
 it('reopening the same draft on the canvas cannot submit it twice while waiting for the first turn', async () => {

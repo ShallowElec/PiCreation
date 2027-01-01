@@ -48,6 +48,8 @@ export type AgentRunEvent =
   | { type: 'retrying'; turn: string }
   | { type: 'tool_start'; turn: string; tool: string; label: string; args: unknown }
   | { type: 'tool_end'; turn: string; tool: string; label: string; summary: string; isError: boolean }
+  /** The message being written, as far as it is. */
+  | { type: 'saying'; turn: string; text: string }
   | { type: 'text'; turn: string; text: string }
   | { type: 'done'; turn: string; text: string }
   | { type: 'error'; turn: string; message: string }
@@ -189,13 +191,16 @@ export class BuiltInAgent {
       agent.state.tools = tools
 
       const seen: { last?: AssistantMessage } = {}
-      // The other events are pi's bookkeeping and streamed deltas, which the status line does not show.
+      // The other events are pi's bookkeeping.
       const unsubscribe = agent.subscribe((event: AgentEvent) => {
         if (event.type === 'turn_start') {
           stop.signal.throwIfAborted()
           return ctx.checkpoint?.()
         }
-        if (event.type === 'message_end' && event.message.role === 'assistant') {
+        if (event.type === 'message_update' && event.message.role === 'assistant') {
+          const { type } = event.assistantMessageEvent
+          if (type === 'text_delta') this.#o.onEvent({ type: 'saying', turn: ctx.turn, text: textOf(event.message.content) })
+        } else if (event.type === 'message_end' && event.message.role === 'assistant') {
           seen.last = event.message
           this.#o.onUsage({ cost: costOf(event.message), billing })
           if (event.message.stopReason === 'error' || event.message.stopReason === 'aborted') {

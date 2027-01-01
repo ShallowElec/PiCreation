@@ -11,6 +11,8 @@ import type { Draft, RunsWith } from '../actions/image'
 import type { Arriving } from '../actions/incoming'
 import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
+import type { Nudge, Peek, Talk } from '../agent/conversation'
+import type { Reading } from '../ask/agreeing'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
 import type { AiTool } from '../film/toolParts'
@@ -160,6 +162,8 @@ interface PersonalWorkspace {
     | null
   /** The agent's question whose sheet is open, by its id (ask/QuestionSheet.tsx). */
   question: string | null
+  /** What the person ticked and wrote of each question that waits, by its id (ask/readings.ts). */
+  readings: Readonly<Record<string, Reading>>
   /** A destination accepted on this page, consumed when the canvas is mounted. */
   canvasHint: (CanvasTarget & { client: string }) | null
   /** A null id starts voice design on an empty canvas, without creating a card first. */
@@ -172,6 +176,17 @@ interface PersonalWorkspace {
   agentDrafts: readonly { name: string; text: string }[]
   /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
   agentPrompts: readonly SentPrompt[]
+  /** The conversation with 小派 in the open project (agent/conversation.ts); null until it was read. */
+  talk: Talk | null
+  /** It could not be read. */
+  talkLost: string | null
+  /** The question of 小派 to show in it, by its id; null for the oldest. */
+  talkQuestion: string | null
+  /** 小派 said something while it was closed, which its button marks until it opens; `peek` is the line beside that for a moment. */
+  unread: boolean
+  peek: Peek | null
+  /** What 小派 brought up unasked since the project was opened here. */
+  nudges: readonly Nudge[]
   /** Unsent words shared by the studio and the agent line in this project window. */
   agentDraft: string
   /** Which submission is awaiting acknowledgement, even across a trip back to the studio. */
@@ -182,6 +197,8 @@ interface PersonalWorkspace {
   menu: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
   agentLine: boolean
+  /** The turn for which the page folded the conversation off what is edited, which opens by itself for a question alone (agent/keepClear.ts). */
+  agentAside: string | null
   /** The turn the person chose to watch without it moving their view. */
   agentManual: string | null
   /** One visit to a timeline item, consumed once its episode and cut are mounted. */
@@ -266,17 +283,25 @@ export function personalWorkspace(): PersonalWorkspace {
     followPrompt: null,
     agentEdit: null,
     question: null,
+    readings: {},
     canvasHint: null,
     studio: null,
     cornerOpen: false,
     askFirst: null,
     agentDrafts: [],
     agentPrompts: [],
+    talk: null,
+    talkLost: null,
+    talkQuestion: null,
+    unread: false,
+    peek: null,
+    nudges: [],
     agentDraft: '',
     agentSending: null,
     openAgent: false,
     menu: false,
     agentLine: false,
+    agentAside: null,
     agentManual: null,
     agentSeek: null,
     scriptJump: null,

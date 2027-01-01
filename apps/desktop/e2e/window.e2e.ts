@@ -86,16 +86,17 @@ test('after the kernel is killed a turn waits for confirmation and does not rest
   try {
     const page = await app.firstWindow()
     await page.keyboard.press('/')
-    const line = page.getByRole('textbox', { name: '让 Agent 做' })
+    const line = page.getByRole('textbox', { name: '对小派说' })
     await line.fill('先做一张灯塔')
     await line.press('Enter')
-    await expect(page.getByRole('button', { name: '任务结果：Agent 本轮结束' })).toBeVisible()
+    const ends = page.getByRole('button', { name: /^明细：/ })
+    await expect(ends).toHaveCount(1)
     await expect(page.locator('.node')).toContainText('先做一张灯塔')
     const ledger = () => readFileSync(join(home, 'projects', '未命名项目', 'agent', 'ledger.jsonl'), 'utf8')
     const before = ledger()
     await line.fill('等到停止')
     await line.press('Enter')
-    const stop = page.locator('.at-work').getByRole('button', { name: '停止「Agent」' })
+    const stop = page.locator('.ask-panel').getByRole('button', { name: '停止', exact: true })
     await expect(stop).toBeVisible()
     // The opening canvas lookup is recorded only after the new task is durable.
     await expect.poll(() => ledger().slice(before.length)).toContain('看画布')
@@ -109,7 +110,9 @@ test('after the kernel is killed a turn waits for confirmation and does not rest
     await expect(task).toContainText('等到停止')
     await task.getByRole('button', { name: '确认续作' }).click()
     await stop.click()
-    await expect(page.getByRole('button', { name: '任务结果：Agent 已停止' })).toBeVisible()
+    // The first, the one the kernel was killed in, and the one that went on from it.
+    await expect(ends).toHaveCount(3)
+    await expect(page.locator('.talk-ended').last()).toHaveText('已停止')
     await expect(list).toHaveCount(0)
     await expect(page.locator('.node')).toHaveCount(1)
   } finally {

@@ -5,7 +5,13 @@ import { liveDesk } from '../agent/useCutDesk'
 import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import { holds, type Store } from '../store'
+import { toast } from '../toast'
 import { allSaved, failed, tell } from './commands'
+
+/** Says that the words joined a turn of another window, which changes the cut without asking first. */
+export function tellUnreviewed({ unreviewed }: { unreviewed?: true }): void {
+  if (unreviewed) tell({ message: '已加入另一个窗口正在进行的任务，这次不会先审后改' })
+}
 
 /**
  * The agent reads the project as the kernel has it. Only words sent from the field can clear the shared draft;
@@ -65,12 +71,15 @@ export async function askAgent(
       tell({ message: prompt ? `内容过长，请缩短 ${prompt.length - 4000} 个字符后发送` : '剪辑或选区已变更，请确认位置后重新发送' })
       return false
     }
-    const { turn } = await (active
+    const begun = await (active
       ? api.agentPrompt(prompt, active.turn)
-      : store.state.agentReview
+      : // A turn of another window that hears it goes on as it began, which only the kernel can tell.
+        store.state.agentReview
         ? api.agentPrompt(prompt, undefined, true)
         : api.agentPrompt(prompt))
     if (!pending()) return false
+    const { turn } = begun
+    tellUnreviewed(begun)
     store.set({
       agentPrompts: [{ turn, text }, ...store.state.agentPrompts],
       ...(store.state.followPrompt === followPrompt ? { followPrompt: { turn } } : { agentManual: turn, agentSeek: null }),
@@ -83,5 +92,41 @@ export async function askAgent(
   } finally {
     if (store.state.agentSending === request)
       store.set({ agentSending: null, ...(store.state.followPrompt === followPrompt && { followPrompt: null }) })
+  }
+}
+
+/**
+ * Starts the conversation with 小派 over: the kernel deletes what was said. A turn would be cut off, so it takes the same
+ * slot as sending and looks again before it does.
+ */
+export async function clearTalk(store: Store): Promise<void> {
+  const { current, here } = store.operation()
+  const { principal } = store.state
+  if (!store.state.online || store.state.agentSending || store.state.agent?.running.length) return
+  const request = Symbol()
+  const pending = () => current() && store.state.principal === principal && store.state.agentSending === request
+  store.set({ agentSending: request })
+  try {
+    await store.takeAgent()
+    if (!pending() || !here() || !store.state.online) return
+    if (store.state.agent?.running.length !== 0) return void toast('请先停止小派或等当前任务完成')
+    await api.agentNew()
+    if (!pending()) return
+    store.set({
+      agentPrompts: [],
+      followPrompt: null,
+      agentEdit: null,
+      agentManual: null,
+      agentSeek: null,
+      agentVisit: null,
+      agentDesk: null,
+      talkLost: null,
+    })
+    toast('已清空和小派的对话')
+    await store.takeAgent()
+  } catch (error) {
+    if (pending()) failed(error)
+  } finally {
+    if (store.state.agentSending === request) store.set({ agentSending: null })
   }
 }

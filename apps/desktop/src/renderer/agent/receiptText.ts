@@ -14,9 +14,9 @@ export const turnText = (turn: AgentTurn): string =>
   turn.inspections && turn.pause !== 'paused' && !turn.stopping ? `${activity(turn)} · 连续检查 ${turn.inspections} 次` : activity(turn)
 
 export function cutOutcome(outcome: Receipt['outcome']) {
-  if (outcome === 'waiting') return { word: '待补充', tone: 'info', next: '补充信息' } as const
-  if (outcome === 'partial') return { word: '部分完成', tone: 'warn', next: '继续处理' } as const
-  if (outcome === 'unverified') return { word: '未通过验收', tone: 'warn', next: '处理验片问题' } as const
+  if (outcome === 'waiting') return { word: '待补充', tone: 'info' } as const
+  if (outcome === 'partial') return { word: '部分完成', tone: 'warn' } as const
+  if (outcome === 'unverified') return { word: '未通过验收', tone: 'warn' } as const
 }
 
 /** Retry starts the entire task again, not just the failed model call. Never replay committed work or a paid submission. */

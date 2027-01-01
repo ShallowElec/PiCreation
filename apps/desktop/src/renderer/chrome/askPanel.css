@@ -1,12 +1,12 @@
-/* 小派's line under its button in the header (AskPanel.tsx): over the page and its panels, which stay where they are. */
+/* The conversation with 小派 at the window's right edge (AskPanel.tsx): over the page and its panels, which stay where they are. */
 .ask-panel {
   --agent-selected: var(--sr-s6);
   --ask-top: 54px;
-  --agent-width: min(440px, calc(100vw - 28px));
+  --ask-foot: 16px;
+  --agent-width: min(420px, calc(100vw - 28px));
   position: fixed;
   top: var(--ask-top);
-  /* Under its button's end, but 14 px clear of the window's edges. */
-  right: max(14px, min(var(--under), 100vw - 14px - var(--agent-width)));
+  right: 12px;
   z-index: 13;
   display: grid;
   justify-items: end;
@@ -23,16 +23,20 @@
   pointer-events: auto;
 }
 
-/* What the running turn does lies over the page as words do; only its button is to be pressed. */
-.ask-panel > .agent-glance {
-  pointer-events: none;
+@media (width < 640px) {
+  .ask-panel {
+    right: 14px;
+  }
 }
 
-.ask-panel .agent-glance .icon-button {
-  pointer-events: auto;
+@media (width >= 640px) {
+  /* It ends above the canvas's zoom pill. */
+  body:has(.zoom-cluster) .ask-panel {
+    --ask-foot: 64px;
+  }
 }
 
-/* With the line closed, what shows stays there as long as 小派 works, so it keeps clear of a page's tools along its top. */
+/* Closed, what shows there keeps clear of a page's tools along its top. */
 body:has(.film-commandbar) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   --ask-top: 100px;
 }
@@ -59,25 +63,69 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
     max-height: calc(45dvh - var(--ask-top) - 14px);
     overflow-y: auto;
   }
+
+  body:has(.page-sheet) .ask-panel .agent-line:not(.folded) {
+    max-height: calc(45dvh - var(--ask-top) - 14px);
+  }
 }
 
-.ask-panel .agent-line {
+/* The conversation grows down to there, and scrolls between its head and the line it is written in. */
+.ask-panel .agent-line:not(.folded) {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  /* Centred, a long conversation would keep its whole height and run out under the head and the line. */
+  align-items: stretch;
+  gap: 0;
+  max-height: calc(100dvh - var(--ask-top) - var(--ask-foot));
+  padding: 0;
+  border-radius: var(--sr-r16);
+  overflow: hidden;
+}
+
+/* The buttons of a question, in view however long that is. */
+.talk-foot {
+  grid-row: 3;
+}
+
+.ask-panel .talk-input {
+  grid-row: 4;
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 8px;
-  max-height: calc(100dvh - 80px);
+  max-height: 50dvh;
   overflow-y: auto;
   padding: 10px;
-  border-radius: var(--sr-r10);
 }
 
-.ask-panel .agent-line.folded:not(:has(.agent-activity)) {
+/* What goes with the words stands above them. */
+.talk-with {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.talk-with:empty {
+  display: none;
+}
+
+.ask-panel .agent-line > header ~ .talk-input {
+  margin: 0 10px 10px;
+  border-radius: var(--sr-r10);
+  background: var(--sr-s1);
+}
+
+.ask-panel .agent-line.folded {
+  flex-wrap: wrap;
+  gap: 6px 8px;
   width: fit-content;
   padding: 4px;
 }
 
-/* The words have a line to themselves; what belongs to them and what sends them are under it. */
+/* What sends the words stands beside them. */
 .ask-panel .agent-field {
-  flex: 1 1 100%;
+  flex: 1 1 12em;
   min-width: 0;
   max-height: min(30vh, 8lh);
   padding-block: 6px;
@@ -89,6 +137,7 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   display: flex;
   align-items: center;
   gap: 8px;
+  align-self: end;
   margin-inline-start: auto;
 }
 
@@ -108,10 +157,6 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
 
 .ask-panel .agent-status[data-agent-progress] {
   white-space: pre-line;
-}
-
-.ask-panel .agent-issue {
-  color: var(--sr-warn);
 }
 
 .ask-panel .agent-desk-error {

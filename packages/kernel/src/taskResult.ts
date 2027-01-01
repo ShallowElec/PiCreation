@@ -103,7 +103,7 @@ function echoesDecision(reply: string, checks?: ReadonlyMap<string, Inspection>,
   return false
 }
 
-type Result = Pick<Receipt, 'outcome' | 'message' | 'reply' | 'exportId'>
+type Result = Pick<Receipt, 'outcome' | 'message' | 'notes' | 'reply' | 'exportId'>
 
 /** A stopped model, a request for input and a delivered project are different events. */
 export function taskResult(
@@ -153,7 +153,7 @@ export function taskResult(
     return {
       ...answer,
       outcome: kept ? 'partial' : 'error',
-      message: `「${failed}」未完成。${kept ? '已保留完成的部分，请核对后继续。' : '请核对操作条件或授权。'}`,
+      message: `「${failed}」没做成${kept ? '，做好的部分已经保留。' : '。可以重试，或者换个说法再说一遍。'}`,
     }
   }
   if (
@@ -162,7 +162,26 @@ export function taskResult(
       reply,
     )
   )
-    return { ...answer, outcome: 'unverified', message: '这一轮没有可核对的成片记录，请先查看导出结果。' }
-  if (draftNote) return { ...answer, outcome: 'done', reply: `${reply}\n\n剪辑待复核：${draftNote}` }
+    return { ...answer, outcome: 'unverified', message: '它说导出了，但没有找到这次的成片。请看看导出结果。' }
+  if (draftNote) return { ...answer, outcome: 'done', notes: [`剪辑里有一处要你看看：${draftNote}`] }
   return { ...answer, outcome: 'done' }
+}
+
+/** What a turn's result went by, and the notes it came with. */
+export interface Evidence {
+  summary: Pick<TurnSummary, 'text' | 'tools'>
+  checks: ReadonlyMap<string, Inspection>
+  notes: readonly string[] | undefined
+}
+
+/** The result by what the person has decided since, with those of the turn's `notes` that it did not come with. */
+export function reviewedResult(
+  { summary, checks, notes: came }: Evidence,
+  wrote: boolean,
+  accepted: ReadonlySet<string>,
+  notes: readonly string[] = [],
+) {
+  const result = taskResult(summary, wrote, checks, accepted)
+  const all = [...(result.notes ?? []), ...notes.filter((note) => !came?.includes(note))]
+  return all.length ? { ...result, notes: all } : result
 }

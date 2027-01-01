@@ -90,7 +90,7 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
 
 it('only delivers a reply quoting private notes to their holder, even on a local owner stream', () => {
   const owner = of()
-  const receipt = { ...agentOf('owner').receipts[0]!, reply: '冷蓝色的晨雾', assessment: '手持镜头' }
+  const receipt = { ...agentOf('owner').receipts[0]!, reply: '冷蓝色的晨雾', notes: ['手持镜头'] }
   const payload: AgentState = { ...agentOf('owner'), receipts: [privateReceipt(holderOf(owner), receipt)] }
   const hear = (principal: Principal) => personal('agent', payload, { principal, client: 'tab' })
   expect(hear(owner).receipts[0]).toEqual(receipt)

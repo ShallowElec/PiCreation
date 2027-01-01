@@ -107,7 +107,7 @@ export function FinishQuality({ view, played, finding, busy, localBlock, onSeek,
     const changedModel = remote && !equal(proposal.model, model)
     const stale = !equal(proposal.episode, episode) || !equal(proposal.cut, cut) || !equal(span, proposal.range) || changedModel
     const provider = proposal.model
-    const missing = !agent ? '正在读取小派账户…' : !provider ? '请先在「设置 › Agent」中登录并选择模型。' : ''
+    const missing = !agent ? '正在读取小派账户…' : !provider ? '请先在「设置 › 小派」中登录并选择模型。' : ''
     const generationBlock = !holds(store.state, 'run') ? '当前账号没有生成权限' : sending ? '请等待小派完成当前任务' : missing
     const tooMany = prompt.length > 4000 || local.length > 1000
     const blocked =

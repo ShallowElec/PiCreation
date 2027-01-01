@@ -39,7 +39,7 @@ export function LayoutAssistant({
   const picture = mode === 'picture'
   const missing = !provider?.loggedIn || provider.refused || !model
   const issue = missing
-    ? '请先在「设置 › Agent」中登录并选择模型'
+    ? '请先在「设置 › 小派」中登录并选择模型'
     : picture && !asset
       ? '请先选择描图底板'
       : !picture && !prompt.trim()

@@ -192,13 +192,13 @@ describe('SpendGate', () => {
   })
 
   it.each<[string, SpendRequest]>([
-    ['Agent 想生成「图a」', agent(['a'])],
-    ['Agent 想生成 2 张图', agent(['a', 'b'])],
+    ['小派想生成「图a」', agent(['a'])],
+    ['小派想生成 2 张图', agent(['a', 'b'])],
     [
-      'Agent 想生成 5 张图',
+      '小派想生成 5 张图',
       { ...agent(['a']), planned: [1, 3].map((count) => ({ on: 's', recipe: recipe(count) })) as SpendRequest['planned'] & {} },
     ],
-    ['Agent 想运行 2 张卡片的编辑步骤', { ...agent(['a', 'b']), kind: 'steps' }],
+    ['小派想运行 2 张卡片的编辑步骤', { ...agent(['a', 'b']), kind: 'steps' }],
   ])('asks whether 「%s」, by all it is of', async (title, request) => {
     const { session } = project()
     const { spend, asked } = gate(session, null)
@@ -330,7 +330,7 @@ describe('SpendGate', () => {
     const { spend, asked } = gate(session, null, 'accept', agreed)
     await spend.run({ ...request, kind: 'steps' }, allowance(10))
     const row = { label: '这次运行', cost, unpriced: true }
-    const question = { title: `Agent 想运行「图${node}」`, message, details: [{ type: 'costs', rows: [row], total: cost }] }
+    const question = { title: `小派想运行「图${node}」`, message, details: [{ type: 'costs', rows: [row], total: cost }] }
     expect({ asked: asked.map(({ title, message, details }) => ({ title, message, details })), at: weighed.get(node) }).toEqual({
       asked: message === undefined ? [] : [question],
       at: { cost, unpriced },
@@ -601,7 +601,7 @@ describe('SpendGate', () => {
     const { session } = project()
     const { spend, asked } = gate(session, budget)
     await spend.run(agent(['a']), allowed)
-    expect(asked).toEqual([expect.objectContaining({ message, accept: '允许生成', origin: { kind: 'agent', label: 'Agent', node: 'a' } })])
+    expect(asked).toEqual([expect.objectContaining({ message, accept: '允许生成', origin: { kind: 'agent', label: '小派', node: 'a' } })])
   })
 
   it.each([

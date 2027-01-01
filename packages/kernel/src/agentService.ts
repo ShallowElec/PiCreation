@@ -1,5 +1,5 @@
 /**
- * The built-in agent in the kernel: one conversation per open project and page, its turns run as the actor
+ * The built-in agent in the kernel: one conversation per project and person, its turns run as the actor
  * `agent:builtin` through the dispatcher, each turn's writes undone as one step under its prompt, what its model calls
  * cost put in the project's ledger and weighed against the turn's caps, and its logins asked of the person through
  * Ask. `@picreation/agent` holds no policy; everything a turn may do is decided here, by the dispatcher and by the bus.
@@ -13,6 +13,7 @@ import { MESSAGES } from '@picreation/provider-kit'
 import { Inspections, openingStatus, PictureReview } from './agentChecks'
 import { parseContinuity, type ContinuityInput } from './agentContinuity'
 import { AgentLearning } from './agentLearning'
+import { AgentTalk } from './agentTalk'
 import type { LearningChange, LearningState } from './shared/learning'
 import { agentFor, holderOf, privateReceipt } from './personal'
 import { AgentRecoveryStore, type AgentTask } from './agentRecovery'
@@ -37,7 +38,7 @@ import {
   firstBatchOnly,
   pictureLimitOf,
 } from './creationTask'
-import type { TurnLimits } from './computeTarget'
+import { LimitRefusal, type TurnLimits } from './computeTarget'
 import type { CreationSnapshot } from './shared/creation'
 import { readFilm } from './shared/film'
 import type { FilmIssue } from './shared/filmExport'
@@ -54,6 +55,7 @@ import {
   type AgentState,
   type AgentStep,
   type AgentTurn,
+  type Begun,
   type CutTarget,
   type Receipt,
   type ReceiptCounts,
@@ -65,12 +67,13 @@ import type { ContinuityRequest, DirectionRequest, FilmAssistRequest, LayoutRequ
 import type { CutDesk, CutPreview, DeskAction, DeskResult } from './shared/cutDesk'
 import type { Finding } from './shared/finish'
 import { messageOf, worded } from './shared/reason'
+import type { TalkNews, TalkTurn } from './shared/talk'
 import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
 import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolDef, ToolRegistry, ToolResult } from './tools/registry'
-import { exportCheck, taskResult, type Inspection } from './taskResult'
+import { exportCheck, reviewedResult, taskResult, type Evidence, type Inspection } from './taskResult'
 import { withoutPaths } from './withoutPaths'
 
 type Interaction = Parameters<AgentModels['login']>[2]
@@ -91,9 +94,10 @@ function agentOf(principal: Principal | undefined): Pick<Running, 'actor' | 'acc
 const RECEIPTS = 20
 /** How much of the prompt names the turn in the undo history. */
 const LABEL_LENGTH = 20
-const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
-const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
-const CHANGED_MODEL = 'Agent 的提供商或模型已变更，请重新确认后再试'
+const NO_PROVIDER = '先在「设置 › 小派」中登录模型提供商'
+const TAKEN = '小派在这个页面上正在为另一个令牌工作'
+const ELSEWHERE = '小派正在做另一台设备上交代的事，等它做完再说'
+const CHANGED_MODEL = '小派的提供商或模型已变更，请重新确认后再试'
 type OneShot = '布局规划' | '画面检查' | '看画面' | '剪辑辅助'
 type Send = (
   message: Pick<Parameters<typeof BuiltInAgent.once>[2], 'systemPrompt' | 'text' | 'image'>,
@@ -119,7 +123,7 @@ const FIELD = 'value'
  */
 function failedText({ failure }: Pick<TurnSummary, 'failure'>, name: string, oauth: boolean): string {
   if (failure === 'key')
-    return oauth ? `「${name}」拒绝了登录：在「设置 › Agent」重新登录` : `「${name}」拒绝了 API 密钥：在「设置 › Agent」更换密钥`
+    return oauth ? `「${name}」拒绝了登录：在「设置 › 小派」重新登录` : `「${name}」拒绝了 API 密钥：在「设置 › 小派」更换密钥`
   if (failure) return MESSAGES[failure]
   return `「${name}」没有完成这次请求：稍后重试，原文见明细`
 }
@@ -150,6 +154,8 @@ export interface AgentServiceOptions {
   mode(account: string): ModeSet
   systemPrompt: string
   emit(state: AgentState): void
+  /** Tells `account`'s pages a turn of their conversation as it goes on. */
+  tell(news: TalkNews): void
   newId(): string
   /** Hears a login provider file left out, and why. */
   warn(message: string): void
@@ -161,8 +167,10 @@ interface Conversation {
   agent: BuiltInAgent
   indexed?: number
   forgetHistory?: true
-  /** Whose page it is, and who it is to the questions it asks (`askerOf`). */
+  /** The page that last wrote in it. */
   caller: CallContext
+  /** The turns its model took part in or was told of; it is told what was said in others (`AgentTalk.recap`). */
+  heard: Set<string>
   /** A plan answer may continue this request, never grant a fresh one its consent. */
   request?: { turn: string; text: string; review: boolean; checksOnly?: true }
   asker: string
@@ -202,6 +210,8 @@ interface Running {
   edits?: CutEdits
   recipient?: { name: string; visual: boolean }
   inspections?: Map<string, Inspection>
+  /** What the person asked is kept, which a crash while the turn runs must not lose. */
+  asked?: Promise<void>
   recovery?: AgentTask
   learning?: LearningState
   learningUnavailable?: true
@@ -228,9 +238,44 @@ interface Running {
   /** Set once the agent started the turn, which a steer then reaches; until then steers wait in `steers`. */
   started: boolean
   steers: string[]
+  /** The turns its request tells of, which count as heard once that is on its way. */
+  tells?: string[]
   /** Stopped because what it spent reached a cap. */
   capped: boolean
+  /** The person said words with an answer, whose limits it goes by; what those turned down, by its title and card (`barKeys`). */
+  barred?: Map<string, string>
 }
+
+/** What the person said to a question, which a turn goes on from. */
+interface Answer {
+  /** The turn that asked. */
+  from: string | undefined
+  /** They said yes to some of it. */
+  agreed: boolean
+  /** Their own words beside it, read for limits as any of theirs, unlike what the agent's calls say in the news. */
+  word: string | undefined
+  /** The turn that goes by `word` already. */
+  bound?: string
+}
+
+/** Nothing of the question is done and the words say what to do instead: they stand for themselves, as a new request does. */
+const ordersAnew = ({ agreed, word }: Answer): boolean => !agreed && word !== undefined
+/** They order pictures of their own, which the count set for what was asked about does not hold for. */
+const ordersPictures = (answer: Answer): boolean =>
+  ordersAnew(answer) && /(?:画|生成|出|做|绘制|改成|改为)\s*(?:\d+|[一二两三四五六七八九十])\s*张/.test(answer.word!)
+
+/** Marks words said with a yes in the request a later turn goes on from: nobody asks for a check by them. */
+const WITH_YES = '同意时补充：'
+const noted = (answer: Answer | undefined, words: string): string => (answer?.agreed ? WITH_YES + words : words)
+const withoutNotes = (request: string): string =>
+  request
+    .split('\n\n')
+    .filter((part) => !part.startsWith(WITH_YES))
+    .join('\n\n')
+
+const barKeys = (title: string, targets: readonly string[]): string[] => targets.map((id) => `${title}\n${id}`)
+/** That `title` was not done for the person's own words, by the first sentence of `why`. */
+const barredBy = (title: string, why: string): string => `按你的要求，没有执行「${title}」：${why.replace(/^未执行：/, '').split('。')[0]}`
 
 /**
  * A receipt as the turn left it, with the account it was for; what the ledger and the runs still add is read as the
@@ -242,7 +287,7 @@ type Ended = Omit<Receipt, 'entries' | 'total' | 'counts' | 'desk'> & {
   wrote: boolean
   privateOwner?: string
   edits?: CutEdits
-  evidence?: { summary: Pick<TurnSummary, 'text' | 'tools'>; checks: Map<string, Inspection> }
+  evidence?: Evidence
 }
 
 /**
@@ -281,14 +326,12 @@ function recordUsage(running: ModelTurn, title: string, cost: Cost, billing: Non
   })
 }
 
-/**
- * A page's conversation, by who asks and from which page: a client id is the caller's own word, so it never reaches
- * another principal's conversation (ruling 31).
- */
-const keyOf = (caller: CallContext) => askerOf({ ...agentOf(caller.principal), client: caller.client, callContext: caller })
-const oneShotKey = (caller: CallContext, task: OneShot, id: string) => JSON.stringify([keyOf(caller), task, id])
-const isOf = (running: Running, caller: CallContext) =>
-  running.client === caller.client && holderOf(running.caller.principal) === holderOf(caller.principal)
+/** A conversation, by who asks: one device of a person never goes on with what another may do (ruling 31). */
+const keyOf = (caller: CallContext) => askerOf({ ...agentOf(caller.principal), callContext: caller })
+/** What only the page that began it may go on with, such as the cut it is looking at. */
+const pageOf = (caller: CallContext) => JSON.stringify([keyOf(caller), caller.client])
+const oneShotKey = (caller: CallContext, task: OneShot, id: string) => JSON.stringify([pageOf(caller), task, id])
+const isOf = (running: Running, caller: CallContext) => holderOf(running.caller.principal) === holderOf(caller.principal)
 
 /**
  * The nodes `changes` added and the ones already there that they changed, by each node's first write: one added and
@@ -302,6 +345,9 @@ function nodeCounts(changes: readonly Change[], document: ProjectDocument): Omit
   const created = [...added.values()].filter(Boolean).length
   return { created, changed: added.size - created }
 }
+
+/** What the page added to the person's words to say where in a cut they are, for the model alone. */
+const withoutFocus = (text: string) => text.split('\n\n【剪辑定位】', 1)[0]!
 
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (c.currency === currency ? sum + c.amount : sum), 0)
 
@@ -413,7 +459,7 @@ export class AgentService {
   readonly #people = new Map<string, Person>()
   /** Counts the reads of the login providers, so one that ends after a later one is dropped. */
   #reads = 0
-  /** The conversations of each open project, by principal and page; a project opened again starts them afresh. */
+  /** What the model knows of each conversation of an open project, by who asks; a project opened again starts afresh. */
   readonly #conversations = new WeakMap<Session, Map<string, Conversation>>()
   readonly #turns = new Map<string, Running>()
   readonly #oneShots = new Map<string, { account: string; page: string; client?: string; provider: string; stop: AbortController }>()
@@ -425,6 +471,7 @@ export class AgentService {
   #emitting: Promise<void> = Promise.resolve()
   #queued = false
   readonly #learning: AgentLearning
+  readonly #talk: AgentTalk
   readonly #tasks: AgentRecoveryStore
   readonly #intents: ExportIntents
   readonly #reviews: ReviewArchive
@@ -436,6 +483,7 @@ export class AgentService {
     this.#reviews = new ReviewArchive(options.dataDir, options.catalog, (target, caller) => this.#reviewSession(target, caller))
     this.#make = options.models ?? ((providers, secrets) => createAgentModels({ providers, secrets }))
     this.#learning = new AgentLearning(options.dataDir)
+    this.#talk = new AgentTalk(options.dataDir, options.tell, options.warn)
   }
 
   /** Reads the login providers the plugins turned on declare, and offers those from now on. */
@@ -463,12 +511,17 @@ export class AgentService {
     return person
   }
 
+  /** What was said in the conversation of the caller's account, as they may read it. */
+  talk(documentId: string, caller: CallContext): Promise<TalkTurn[]> {
+    return this.#talk.read(this.#current(documentId, caller), accountOf(caller.principal), holderOf(caller.principal))
+  }
+
   /**
-   * Starts a turn of the calling page's conversation on `text` and answers with its id while it runs; a turn of that
-   * page already running is steered with `text` instead. Refused while another principal runs a turn under the same
-   * client id, whose questions go to that page.
+   * Starts a turn of the caller's conversation on `text` and answers with its id while it runs; a turn already running
+   * is steered with `text` instead, from whichever of their pages. Refused while another principal runs a turn under
+   * the same client id, whose questions go to that page.
    */
-  async prompt(text: string, caller: CallContext = {}, steer?: string, review?: boolean): Promise<{ turn: string }> {
+  async prompt(text: string, caller: CallContext = {}, steer?: string, review?: boolean): Promise<Begun> {
     const { questions } = this.#open()
     const begun = await this.#prompt(text, caller, text, undefined, steer, review)
     // They may want by now what they said no to.
@@ -494,10 +547,10 @@ export class AgentService {
     return tasks.get(account)
   }
 
-  #request(running: Running, text: string, approval = false): void {
+  /** Reads the person's words in `request` for what they want and the limits they set; '' where they only answered. */
+  #request(running: Running, request: string, answer?: Answer): void {
     const { session, account, conversation, client } = running
-    // An approval contains provider and tool data. It cannot relax a restriction or add an instruction.
-    const request = approval ? '' : text
+    const approval = answer !== undefined
     // A recovery claims one private task. Another page may have saved a newer, even identically worded, brief.
     const resume = !running.task && running.recovery?.resumed
     let previous = conversation.task
@@ -526,17 +579,24 @@ export class AgentService {
     }
     if (place) limits.compute = place
     if (requestedLimit !== undefined) limits.downloadLimit = requestedLimit
-    const brief = briefOf(
-      resume && previous ? '' : request,
-      previous?.brief,
-      () => {
-        const view = client ? this.#o.views?.of(client) : this.#o.views?.active(account)
-        return view?.view.film ?? { cuts: {} }
-      },
-      session,
-    )
+    const briefing = (words: string) =>
+      briefOf(
+        words,
+        previous?.brief,
+        () => {
+          const view = client ? this.#o.views?.of(client) : this.#o.views?.active(account)
+          return view?.view.film ?? { cuts: {} }
+        },
+        session,
+      )
+    // A word beside an answer need not speak of the film that the question was about.
+    // Beside a yes it only limits what was allowed: it begins no film of its own and makes no check of the turn.
+    const agreed = !!answer?.agreed
+    const brief =
+      (agreed && !previous ? undefined : briefing(resume && previous ? '' : request)) ?? (approval && request ? briefing('') : undefined)
+    const checks = !agreed && checking(resume ? withoutNotes(request) : request, !!brief)
     // Checks can concern a single picture or machine. A steer may narrow the turn, never relax a check.
-    running.checksOnly ||= approval ? !!previous?.checksOnly : checking(request, !!brief)
+    running.checksOnly ||= (approval && !ordersAnew(answer) && !!previous?.checksOnly) || checks
     // A constraint-only steer must reach even a pending reservation without restarting a check as production.
     const current = running.task
     if (running.checksOnly) {
@@ -550,7 +610,7 @@ export class AgentService {
       current &&
       (requested || requestedLimit !== undefined) &&
       (!brief ||
-        (!checking(request) &&
+        ((agreed || !checking(request)) &&
           brief.title === current.brief.title &&
           brief.awaitingEpisode === current.brief.awaitingEpisode &&
           equal(brief.goal, current.brief.goal)))
@@ -580,24 +640,33 @@ export class AgentService {
     this.#filmsOf(session).set(account, task)
   }
 
-  async #prompt(text: string, caller: CallContext, title: string, continuedFrom?: string, steer?: string, review?: boolean) {
+  async #prompt(text: string, caller: CallContext, title: string, answer?: Answer, steer?: string, review?: boolean): Promise<Begun> {
     const session = this.#open()
     const conversation = this.#conversation(session, caller)
-    if (steer !== undefined && conversation.running?.turn !== steer) throw new KernelError('conflict', '这一轮已结束，补充内容未发送')
-    if (conversation.running) return this.#steer(conversation.running, text, continuedFrom !== undefined, review)
+    if (steer !== undefined && conversation.running?.turn !== steer)
+      throw new KernelError('conflict', this.#turns.has(steer) ? ELSEWHERE : '这一轮已结束，补充内容未发送')
+    if (conversation.running) return this.#steered(conversation.running, text, caller, title, answer, review)
     const account = accountOf(caller.principal)
     const { choice, chosen } = await this.#choose(account)
     if (session !== this.#o.open() || this.#conversations.get(session)?.get(keyOf(caller)) !== conversation)
       throw new KernelError('conflict', '项目或对话已变更，请重新确认后再发送')
     // Another prompt of the page may have started a turn while the logins were looked at.
-    if (conversation.running) return this.#steer(conversation.running, text, continuedFrom !== undefined, review)
+    if (conversation.running) return this.#steered(conversation.running, text, caller, title, answer, review)
     if ([...this.#turns.values()].some((r) => r.client === caller.client && !isOf(r, caller))) throw new KernelError('conflict', TAKEN)
     // The last stream may have closed while checking the login, before disconnected() could see this turn.
     if (review && caller.client !== undefined && this.#o.present?.(caller.client, account, caller.principal?.id) === false)
       throw new KernelError('unavailable', '发起审阅的页面已断开，未开始这一轮')
     const previous = conversation.request
-    const inherited = previous && previous.turn === continuedFrom ? previous.review : false
-    return this.#start(session, conversation, text, caller, choice, chosen.latest, review ?? inherited, { title, continuedFrom })
+    const inherited = previous && previous.turn === answer?.from ? previous.review : false
+    return this.#start(session, conversation, text, caller, choice, chosen.latest, review ?? inherited, { title, answer })
+  }
+
+  /** Steers `running` for a page, which can choose 先审后改 only for a turn that is yet to begin. */
+  #steered(running: Running, text: string, caller: CallContext, title: string, answer?: Answer, review?: boolean): Promise<Begun> {
+    // It could not know of a turn that another page of the same device began, which goes on as that page chose.
+    if (review !== undefined && running.client === caller.client) throw new KernelError('conflict', '只能在开始新一轮时选择是否先审阅')
+    const joined = this.#steer(running, text, answer, title)
+    return review && !running.review ? joined.then((turn) => ({ ...turn, unreviewed: true as const })) : joined
   }
 
   #start(
@@ -608,10 +677,11 @@ export class AgentService {
     choice: Choice,
     latest: string | null,
     review: boolean,
-    options: { title?: string; continuedFrom?: string | undefined; recovery?: AgentTask } = {},
+    options: { title?: string; answer?: Answer | undefined; recovery?: AgentTask } = {},
   ) {
     const account = accountOf(caller.principal)
-    const { title = text, continuedFrom, recovery } = options
+    const { title = text, answer, recovery } = options
+    conversation.caller = caller
     const running: Running = {
       turn: this.#o.newId(),
       ...agentOf(caller.principal),
@@ -621,11 +691,11 @@ export class AgentService {
       caller,
       review,
       ...(recovery && { recovery }),
-      label: 'Agent：准备工作',
-      status: '正在获取项目视图',
+      label: '小派：准备工作',
+      status: '正在看你的项目',
       waitingSince: Date.now(),
       checks: new Inspections(),
-      checksOnly: continuedFrom !== undefined && conversation.request?.turn === continuedFrom && !!conversation.request.checksOnly,
+      checksOnly: !!answer && !ordersAnew(answer) && conversation.request?.turn === answer.from && !!conversation.request?.checksOnly,
       pictures: new PictureReview(),
       scope: { ...scopeOf(caller.principal), ...(caller.remote && { remote: true }) },
       modelCap: this.#o.preferences(account).turnCap,
@@ -635,20 +705,29 @@ export class AgentService {
       capped: false,
     }
     // Queued work keeps its turn's limits, not the instructions of a later turn on the same page.
-    const approval = continuedFrom !== undefined
-    const instruction = approval ? (conversation.request?.text ?? title) : text
+    const approval = answer !== undefined
+    const request = answer ? (answer.word ?? '') : text
+    const before = answer && conversation.request?.text
+    const instruction = [before, request && noted(answer, request)].filter(Boolean).join('\n\n') || title
     conversation.request = { turn: running.turn, text: instruction, review }
-    const sameRequest = approval || continuesOrder(text)
+    const sameRequest = answer ? !ordersPictures(answer) : continuesOrder(text)
     const pictures = sameRequest && conversation.limits.pictures
     conversation.limits = { ...conversation.limits, pictures: pictures || { ordered: 0 } }
     if (sameRequest && conversation.comparison) Object.assign(running.pictures, conversation.comparison)
-    this.#request(running, text, approval)
-    running.status = openingStatus('view', approval ? '' : text, running.checksOnly, !!running.task, conversation.limits.compute)
+    if (answer?.word !== undefined) running.barred = new Map()
+    this.#request(running, request, answer)
+    running.status = openingStatus('view', running.checksOnly, conversation.limits.compute)
     conversation.running = running
     this.#turns.set(running.turn, running)
+    running.asked = this.#talk.begin(
+      session,
+      account,
+      { turn: running.turn, holder: holderOf(caller.principal) },
+      { is: approval ? 'answered' : 'asked', text: approval ? title : withoutFocus(title) },
+    )
     this.#listen(session)
     const { turn, actor, accountName } = running
-    if (continuedFrom !== undefined) session.questions?.continued(conversation.asker, continuedFrom, turn)
+    if (answer?.from !== undefined) session.questions?.continued(conversation.asker, answer.from, turn)
     const agent = { turn, actor, account, standing: this.#o.mode(account), ...(accountName === undefined ? {} : { accountName }) }
     this.#o.live?.turnBegan(agent, session, () => this.#stop(running))
     this.#changed()
@@ -658,24 +737,52 @@ export class AgentService {
 
   /**
    * The person answered `question` of the agent in `session`: the turn that still runs hears it, else a yes starts the
-   * conversation's next one. A no starts none, which would cost money to say nothing; the agent hears it when next asked.
+   * conversation's next one, and so do words said with it. A no alone starts none, which would cost money to say
+   * nothing; the agent hears it when next asked. The limits in the words hold at once: a line they said yes to can be
+   * called as soon as this returns.
    */
-  answered(session: Session, { who, lines, turn }: Question): void {
+  answered(session: Session, { who, lines: all, turn }: Question, by?: CallContext): void {
+    const lines = all.filter(({ answer, told }) => answer && !told)
     const conversation = this.#conversations.get(session)?.get(who)
     if (!conversation || !session.questions) return
     const yes = lines.filter(({ answer }) => answer?.yes)
-    if (!conversation.running && !yes.length) return
-    const tell = async () => {
-      const news = await session.questions!.news(who)
-      if (news.length && this.#o.open() === session)
-        await this.#prompt(
-          inNews(news),
-          conversation.caller,
-          `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`,
-          turn,
-        )
+    const word = lines.find(({ answer }) => answer?.word)?.answer?.word
+    if (!conversation.running && !yes.length && word === undefined) return
+    const answer: Answer = { from: turn, agreed: yes.length > 0, word }
+    const { running } = conversation
+    if (running && !running.ended && !running.stop.signal.aborted && word !== undefined) {
+      answer.bound = running.turn
+      this.#hear(running, word, answer).catch((error: unknown) => this.#o.warn(`could not keep what the person said: ${messageOf(error)}`))
     }
-    tell().catch((error: unknown) => this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`))
+    // The call goes on by itself and has the words with its result: a turn told to go on would do it twice.
+    const held = !!running && !!answer.bound && lines.every((line) => line.held)
+    const said = [yes.length || word === undefined ? `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}` : '', word]
+    const title = said.filter(Boolean).join('\n')
+    if (held) return this.#talk.add(session, running.account, running.turn, { is: 'answered', text: title })
+    // A reload or another window gives the page that answers another id, and only a page that is there can review a cut.
+    const caller = by?.client !== undefined && keyOf(by) === who ? by : conversation.caller
+    let heard = false
+    session.questions
+      .news(who, async (news) => {
+        await this.#prompt(inNews(news), caller, title, answer)
+        heard = true
+      })
+      .catch((error: unknown) => {
+        this.#o.warn(`could not tell the agent what the person answered: ${messageOf(error)}`)
+        if (heard || this.#o.open() !== session) return
+        // The page let go of the words once the answer was kept, so they stand here with why nothing came of them.
+        const account = accountOf(caller.principal)
+        const turn = this.#o.newId()
+        void this.#talk.begin(session, account, { turn, holder: holderOf(caller.principal) }, { is: 'answered', text: title })
+        const { message } = worded(error)
+        this.#talk.end(session, account, turn, {
+          at: Date.now(),
+          outcome: 'error',
+          message,
+          // A turn that is stopped takes back the yeses to it.
+          notes: [yes.length && running?.stop.signal.aborted ? '这一轮已停止，你的同意没有用上' : '回答已记下，下次和小派说话时它会看到'],
+        })
+      })
   }
 
   #current(documentId: string, caller: CallContext) {
@@ -697,11 +804,13 @@ export class AgentService {
     if (revoke && [...this.#turns.values()].some((r) => r.session === session && holderOf(r.caller.principal) === owner))
       throw new KernelError('conflict', '请先等小派完成任务或停止本轮，再修改记忆与技能')
     const state = await this.#learning.change(session, caller, revision, change, 'user')
-    if (revoke && state.revision !== revision) await this.#forgetHistory(session, owner)
+    if (revoke && state.revision !== revision) await this.#forgetHistory(session, caller)
     return state
   }
 
-  async #forgetHistory(session: Session, owner: string) {
+  async #forgetHistory(session: Session, { principal }: CallContext) {
+    const owner = holderOf(principal)
+    await this.#talk.forget(session, accountOf(principal), owner)
     // A previous answer or tool call may repeat the old text even after removing the hint itself.
     const pages = this.#conversations.get(session)
     if (!pages) return
@@ -785,6 +894,17 @@ export class AgentService {
         !!delivery.reviewPoints?.some((point) => point.intentKey === input.key)
       )
     })
+    const accepted = await this.#intents.keys(session, account)
+    for (const { account: whose, turn, evidence, wrote, notes: kept } of this.#ended.get(session) ?? [])
+      if (evidence && whose === account) {
+        const { outcome, message, notes, exportId } = reviewedResult(evidence, wrote, accepted, kept)
+        this.#talk.correct(session, account, turn, {
+          outcome,
+          ...(message !== undefined && { message }),
+          ...(notes && { notes }),
+          ...(exportId !== undefined && { exportId }),
+        })
+      }
     this.#films.get(session)?.get(account)?.reviewChanged()
     this.#changed()
   }
@@ -819,7 +939,8 @@ export class AgentService {
     if (!task.resume) throw new KernelError('refused', task.info.stopped)
     const { info } = task
     if (info.stopped) throw new KernelError('refused', info.stopped)
-    if ([...this.#turns.values()].some((r) => r.client === caller.client)) throw new KernelError('conflict', '请先结束当前任务')
+    if ([...this.#turns.values()].some((r) => r.client === caller.client || (r.session === session && isOf(r, caller))))
+      throw new KernelError('conflict', '请先结束当前任务')
     const account = accountOf(caller.principal)
     if (caller.client && this.#o.present?.(caller.client, account, caller.principal?.id) === false)
       throw new KernelError('unavailable', '发起续作的页面已断开')
@@ -829,7 +950,7 @@ export class AgentService {
       !this.#tasks.checkTarget(session, caller, info.target)
     )
       throw new KernelError('conflict', '项目或模型已变更，请重新确认')
-    // Never steer a page's old conversation with recovered work, or grant a new turn the old plan.
+    // Never steer the old conversation with recovered work, or grant a new turn the old plan.
     const claimed = task.resume()
     this.#conversations.get(session)?.delete(keyOf(caller))
     return this.#start(
@@ -845,21 +966,21 @@ export class AgentService {
   }
 
   /**
-   * Stops the turns of the calling page with the questions they put to that page: after 新对话 the turn before it may
-   * still be ending while a new one runs.
+   * Stops the turns of the calling device, whichever of its pages began them: after 清空对话 the turn before it may still
+   * be ending while a new one runs.
    */
   abort(caller: CallContext = {}, turn?: string): void {
     for (const running of this.#turns.values())
       if ((turn === undefined || running.turn === turn) && isOf(running, caller)) this.#stop(running)
   }
 
-  /** Only the requesting page can resume a turn. Don't keep its project busy forever after that page leaves. */
+  /** Only the requesting page can resume a paused turn or look over its cut. Don't keep its project busy forever after that page leaves. */
   disconnected(client: string, principal?: Principal): void {
     for (const running of this.#turns.values())
       if (running.client === client && (!principal || isOf(running, { client, principal })) && (running.pause || running.review))
         this.#stop(running, true)
     for (const job of this.#oneShots.values())
-      if (job.client === client && (!principal || job.page === keyOf({ client, principal }))) job.stop.abort()
+      if (job.client === client && (!principal || job.page === pageOf({ client, principal }))) job.stop.abort()
   }
 
   #desk(documentId: string, turn: string, caller: CallContext) {
@@ -870,7 +991,7 @@ export class AgentService {
       !owner?.edits ||
       (running && running.session !== session) ||
       owner.account !== accountOf(caller.principal) ||
-      owner.edits.page !== keyOf(caller)
+      owner.edits.page !== pageOf(caller)
     )
       throw new KernelError('not-found', '这个页面没有这一轮的剪辑记录')
     return { session, running, edits: owner.edits, undone: 'undone' in owner && owner.undone }
@@ -986,14 +1107,14 @@ export class AgentService {
       }
       this.#oneShots.set(key, {
         account,
-        page: keyOf(caller),
+        page: pageOf(caller),
         ...(caller.client !== undefined && { client: caller.client }),
         provider: request.provider,
         stop,
       })
       try {
         const person = this.#person(account)
-        if (person.logins.has(request.provider)) throw new KernelError('conflict', 'Agent 正在登录，请稍后再试')
+        if (person.logins.has(request.provider)) throw new KernelError('conflict', '小派正在登录，请稍后再试')
         const { models } = person
         const { choice, chosen, prefs } = await this.#choose(account)
         check()
@@ -1003,7 +1124,7 @@ export class AgentService {
         if (model.id !== request.model) throw new KernelError('conflict', CHANGED_MODEL)
         const picture = 'task' in request ? request.task.type === 'vision' : 'range' in request || request.asset
         if (picture && !model.input.includes('image'))
-          throw new KernelError('refused', '当前 Agent 模型不支持看图，请在「设置 › Agent」换用支持图片的模型')
+          throw new KernelError('refused', '小派当前的模型不支持看图，请在「设置 › 小派」换用支持图片的模型')
         const verify = () => {
           check()
           const now = this.#o.preferences(account)
@@ -1034,7 +1155,7 @@ export class AgentService {
           verify()
           if (reply.stopReason === 'aborted') throw new KernelError('refused', `已取消${task}`)
           if (this.#reached(running, 'confirmed' in request))
-            throw new KernelError('refused', `${task}已达到每轮模型花费上限，请在「设置 › Agent」调整上限`)
+            throw new KernelError('refused', `${task}已达到每轮模型花费上限，请在「设置 › 小派」调整上限`)
           if (reply.failure) {
             if (reply.failure === 'key') {
               person.refused.add(chosen.id)
@@ -1042,7 +1163,7 @@ export class AgentService {
             }
             throw new KernelError('refused', failedText(reply, chosen.name, chosen.loggedIn === 'oauth'))
           }
-          if (reply.stopReason === 'error') throw new KernelError('unavailable', 'Agent 请求失败，请检查模型设置后重试')
+          if (reply.stopReason === 'error') throw new KernelError('unavailable', '小派请求失败，请检查模型设置后重试')
           return reply.text
         })
         verify()
@@ -1051,7 +1172,7 @@ export class AgentService {
         check()
         if (error instanceof KernelError) throw error
         // Provider and parser errors can quote the request, including the picture.
-        throw new KernelError('unavailable', `${task}失败，请检查「设置 › Agent」后重试`)
+        throw new KernelError('unavailable', `${task}失败，请检查「设置 › 小派」后重试`)
       } finally {
         this.#oneShots.delete(key)
       }
@@ -1072,24 +1193,31 @@ export class AgentService {
     for (const running of this.#turns.values()) if (running.account === account) this.#stop(running)
   }
 
-  /** Starts the conversation of the calling page over, stopping its turn. */
-  reset(caller: CallContext = {}): void {
+  /** Deletes the conversation of the caller's account and starts it over, stopping the caller's turn. */
+  async reset(caller: CallContext = {}): Promise<void> {
     this.abort(caller)
     const session = this.#o.open()
     if (!session) return
-    const page = keyOf(caller)
-    this.#conversations.get(session)?.delete(page)
+    const account = accountOf(caller.principal)
+    const elsewhere = [...this.#turns.values()].filter((r) => r.session === session && r.account === account && !isOf(r, caller))
+    const conversations = this.#conversations.get(session)
+    // A model of another device was told what was said too; one at work ends its turn first.
+    const over = new Set([keyOf(caller)])
+    for (const [who, { caller: of, running }] of conversations ?? []) if (accountOf(of.principal) === account && !running) over.add(who)
+    for (const who of over) conversations?.delete(who)
+    const page = pageOf(caller)
     for (const running of this.#turns.values()) if (running.edits?.page === page) delete running.edits
     for (const receipt of this.#ended.get(session) ?? []) if (receipt.edits?.page === page) delete receipt.edits
-    this.#filmsOf(session).set(accountOf(caller.principal), null)
+    this.#filmsOf(session).set(account, null)
     this.#changed()
     const { questions } = session
     if (questions)
       void session
         .alongside(async () => {
-          await Promise.all([questions.withdraw(({ who }) => who === page, 'gone'), questions.forget(page)])
+          await Promise.all([questions.withdraw(({ who }) => over.has(who), 'gone'), ...[...over].map((who) => questions.forget(who))])
         })
         .catch((error: unknown) => this.#o.warn(`could not save that a conversation is over: ${messageOf(error)}`))
+    await session.alongside(() => this.#talk.clear(session, account, new Set(elsewhere.map(({ turn }) => turn))))
   }
 
   /**
@@ -1239,9 +1367,11 @@ export class AgentService {
         const { entries, total } = session.ledger.turn(ended.turn)
         const desk = edits?.hint
         if (evidence) {
+          const { notes } = ended
           delete ended.message
+          delete ended.notes
           delete ended.exportId
-          Object.assign(ended, taskResult(evidence.summary, ended.wrote, evidence.checks, accepted))
+          Object.assign(ended, reviewedResult(evidence, ended.wrote, accepted, notes))
         }
         const receipt = {
           ...ended,
@@ -1349,6 +1479,7 @@ export class AgentService {
     }
     const conversation: Conversation = {
       caller,
+      heard: new Set(),
       limits: {},
       asker,
       agent: new BuiltInAgent({
@@ -1369,12 +1500,23 @@ export class AgentService {
         systemPrompt: this.#o.systemPrompt,
         onEvent: (event) => {
           const running = this.#turns.get(event.turn)
-          if (!running || running.stop.signal.aborted) return
+          if (!running) return
+          const said = [running.session, running.account, event.turn] as const
+          // Heard also from a turn that was stopped: the message it was writing is still its own.
+          if (event.type === 'saying') return this.#talk.saying(...said, event.text)
+          if (event.type === 'text') {
+            this.#talk.saying(...said, event.text)
+            return this.#talk.said(...said)
+          }
+          if (event.type === 'tool_end') this.#talk.add(...said, { is: 'did', title: event.label, ...(event.isError && { failed: true }) })
+          if (running.stop.signal.aborted) return
           if (event.type === 'started') {
             running.started = true
+            for (const turn of [event.turn, ...(running.tells ?? [])]) conversation.heard.add(turn)
             if (running.learning) conversation.indexed = running.learning.revision
             for (const steer of running.steers.splice(0)) conversation.agent.steer(steer)
           } else if (event.type === 'retrying') {
+            this.#talk.unsay(...said)
             delete running.waitingSince
             running.status = '回复中断，正在续接'
           } else if (event.type === 'tool_start') {
@@ -1384,8 +1526,7 @@ export class AgentService {
               running.checks.start(event.tool, event.args, conversation.limits.compute, running.session.bus.rev) ?? event.label
           } else if (event.type === 'tool_end' && running.waitingSince === undefined)
             running.status = running.checks.summary ?? `${event.isError ? '未成功' : '上一步'}：${event.label}`
-          else if (event.type === 'done' || event.type === 'aborted' || event.type === 'error') running.ended = true
-          else return
+          else if (event.type !== 'tool_end') running.ended = true
           this.#changed()
         },
         onUsage: ({ cost, billing }) => {
@@ -1401,21 +1542,24 @@ export class AgentService {
     return conversation
   }
 
-  async #steer(running: Running, text: string, approval = false, review?: boolean): Promise<{ turn: string }> {
-    if (review !== undefined) throw new KernelError('conflict', '只能在开始新一轮时选择是否先审阅')
+  /** Has the turn go by what the person wrote while it runs, at once, and keeps it for a task that goes on later. */
+  #hear(running: Running, words: string, answer?: Answer): Promise<void> {
+    if (answer) running.barred ??= new Map()
+    const kept = noted(answer, words)
+    if (running.conversation.request) running.conversation.request.text += '\n\n' + kept
+    this.#request(running, words, answer)
+    return running.recovery?.steer(kept) ?? Promise.resolve()
+  }
+
+  async #steer(running: Running, text: string, answer?: Answer, title = text): Promise<{ turn: string }> {
     if (running.stop.signal.aborted || running.ended) throw new KernelError('conflict', '这一轮正在停止，补充内容未发送')
-    const saved = approval ? undefined : running.recovery?.steer(text)
-    if (!approval && running.conversation.request) running.conversation.request.text += '\n\n' + text
+    const words = answer ? (answer.bound === running.turn ? undefined : answer.word) : text
+    const saved = words === undefined ? undefined : this.#hear(running, words, answer)
     running.checks.reset()
-    if (!approval) this.#request(running, text)
     running.waitingSince = Date.now()
-    running.status = openingStatus(
-      approval ? 'approval' : 'steer',
-      approval ? '' : text,
-      running.checksOnly,
-      !!running.task,
-      running.conversation.limits.compute,
-    )
+    running.status = openingStatus(answer ? 'approval' : 'steer', running.checksOnly, running.conversation.limits.compute)
+    const { session, account, turn } = running
+    this.#talk.add(session, account, turn, answer ? { is: 'answered', text: title } : { is: 'asked', text: withoutFocus(text) })
     this.#changed()
     if (running.started) running.conversation.agent.steer(text)
     else running.steers.push(text)
@@ -1430,7 +1574,7 @@ export class AgentService {
     const stopTracking = session.runs.listen((states) => {
       if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
     })
-    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure' | 'exportId' | 'evidence'>
+    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'notes' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'evidence'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
     try {
@@ -1452,6 +1596,7 @@ export class AgentService {
           const task = running.recovery
           const instruction = task.resumed ? task.continuation() : text
           await task.start(turn)
+          await running.asked
           if (running.stop.signal.aborted) {
             keep = !!running.interrupted
             return stopped('')
@@ -1463,13 +1608,7 @@ export class AgentService {
             return stopped('')
           }
           if (!running.steers.length) {
-            running.status = openingStatus(
-              approval ? 'approval' : 'model',
-              approval ? '' : text,
-              running.checksOnly,
-              !!running.task,
-              conversation.limits.compute,
-            )
+            running.status = openingStatus(approval ? 'approval' : 'model', running.checksOnly, conversation.limits.compute)
             this.#changed()
           }
           const summary = await conversation.agent.prompt(instruction, {
@@ -1480,7 +1619,7 @@ export class AgentService {
             checkpoint: () => this.#checkpoint(running),
           })
           running.ended = true
-          if (running.stalled) return { outcome: 'error' as const, reply: '', message: running.stalled }
+          if (running.stalled) return { outcome: 'error' as const, reply: summary.text, message: running.stalled }
           if (summary.aborted || running.stop.signal.aborted) {
             keep = !!(running.interrupted || running.capped)
             return stopped(summary.text)
@@ -1493,6 +1632,7 @@ export class AgentService {
           running.ended = true
           ending.removeEventListener('abort', stop)
           await running.recovery?.close(keep)
+          await this.#talk.settle(session, running.account, turn, ending.aborted)
         }
       })
     } catch (error) {
@@ -1516,7 +1656,11 @@ export class AgentService {
     const { actor, account, label, task } = running
     const changes = session.bus.turnChanges(turn)
     if (ended.outcome === 'error' && changes.length) ended.outcome = 'partial'
-    if (ended.outcome === 'done') Object.assign(ended, await running.pictures.reply(session, turn, ended.reply))
+    if (ended.outcome === 'done') {
+      const facts = await running.pictures.facts(session, turn)
+      const notes = [...(ended.notes ?? []), ...(facts.notes ?? [])]
+      Object.assign(ended, facts, notes.length && { notes })
+    }
     if (task && ended.outcome !== 'done') {
       task.interrupted = ended.outcome === 'aborted'
       // Re-evaluate file findings on every decision. A stale warning must not mask a broken or replaced file.
@@ -1526,7 +1670,8 @@ export class AgentService {
       task && !session.closed ? await this.#snapshot(session, account, task, await this.#intents.keys(session, account), true) : undefined
     const reported = running.inspections?.values().next().value?.blockedCut
     if (ended.outcome === 'done' && !reported && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
-      ended.reply = `${creation.reason}。下一步：${creation.next}`
+      ended.notes = [creation.reason, ...(creation.next ? [`下一步：${creation.next}`] : [])]
+    if (running.barred?.size) ended.notes = [...(ended.notes ?? []), ...new Set(running.barred.values())]
     const personal = running.learning || running.learningUnavailable
     session.activity?.add({
       id: randomUUID(),
@@ -1535,8 +1680,8 @@ export class AgentService {
       actor,
       account,
       turn,
-      task: label.replace(/^Agent：/, ''),
-      title: running.checksOnly ? '检查已结束' : '本轮结束',
+      task: label.replace(/^小派：/, ''),
+      title: running.checksOnly ? '检查已结束' : '任务结束',
       ...(creation && task && { creation, brief: task.brief }),
       // Stopped by the person, it was their no to the rest.
       outcome: ended.outcome === 'done' ? 'done' : ended.outcome === 'aborted' ? 'declined' : 'failed',
@@ -1551,7 +1696,7 @@ export class AgentService {
       label: running.label,
       at: Date.now(),
       ...(personal && { privateOwner: holderOf(running.caller.principal) }),
-      ...(running.learningUnavailable && { warning: '本轮未使用记忆与技能。请在「设置 › Agent」检查本机记录。' }),
+      ...(running.learningUnavailable && { warning: '本轮未使用记忆与技能。请在「设置 › 小派」检查本机记录。' }),
       ...ended,
       ...(running.edits?.hint && { edits: running.edits }),
       ...(running.step && { step: running.step }),
@@ -1559,6 +1704,18 @@ export class AgentService {
       counts: nodeCounts(changes, session.bus.document),
       wrote: changes.length > 0,
     }
+    const { outcome, message, notes, detail, failure, recommendation, exportId } = ended
+    this.#talk.end(session, account, turn, {
+      at: receipt.at,
+      outcome,
+      ...(message !== undefined && { message }),
+      ...(notes && { notes }),
+      ...(detail !== undefined && { detail }),
+      ...(failure && { failure }),
+      ...(recommendation && { recommendation }),
+      ...(exportId !== undefined && { exportId }),
+      ...(running.step && { step: running.step }),
+    })
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()
   }
@@ -1567,7 +1724,7 @@ export class AgentService {
     running: Running,
     summary: TurnSummary,
     approval: boolean,
-  ): Promise<Pick<Ended, 'outcome' | 'message' | 'reply' | 'exportId' | 'evidence'>> {
+  ): Promise<Pick<Ended, 'outcome' | 'message' | 'notes' | 'reply' | 'exportId' | 'evidence'>> {
     const { session, turn, inspections, declined } = running
     // Refusing an extra variant or a premature pick doesn't invalidate the batch. PictureReview verifies
     // the actual files and which previews reached this model; failed orders and timeline edits still count.
@@ -1586,14 +1743,15 @@ export class AgentService {
     if (running.checksOnly && running.task && check?.blockedCut && check.issue && !tools.some((tool) => tool.isError)) {
       const { goal } = running.task.brief
       const { episode, cut, error } = check.blockedCut
+      const { reply } = taskResult(summary, false)
       if (episode === goal.episode && cut === goal.cut) {
         const film = await running.task.assess(session, () => this.#o.catalog?.(running.account))
         if (film.reason && film.preflight === error.code && (error.code === 'empty-picture' || film.reason.endsWith(error.message)))
-          return { outcome: 'done', reply: `${film.reason}。下一步：${film.next}` }
+          return { outcome: 'done', reply, notes: [film.reason, ...(film.next ? [`下一步：${film.next}`] : [])] }
         // The delivery assessment checks the brief and files, not the export runtime.
         const next = PREFLIGHT_NEXT[error.code] ?? '根据提示检查素材和导出设置后重试'
         running.task.failureNext = next
-        return { outcome: 'unverified', message: check.issue, reply: `${check.issue}。下一步：${next}` }
+        return { outcome: 'unverified', message: check.issue, reply, notes: [`下一步：${next}`] }
       }
     }
     const answer = { text: summary.text, tools }
@@ -1634,11 +1792,11 @@ export class AgentService {
       declined?.has('inspect_cut_frames') &&
       tools.every((tool) => (tool.name === 'inspect_cut_frames' ? tool.isError : !tool.isError))
     )
-      return { outcome: 'aborted', reply: '已取消查看素材画面。' }
+      return { outcome: 'aborted', reply: result.reply, notes: ['你没有允许查看素材画面'] }
     if (inspections) {
       for (const check of inspections.values()) {
         if (check.reviewPoints?.some((p) => p.intentKey) || check.findings?.some((f) => f.key))
-          return { ...result, evidence: { summary: answer, checks: inspections } }
+          return { ...result, evidence: { summary: answer, checks: inspections, notes: result.notes } }
       }
     }
     // A completed render recorded by the main workbench is evidence even without a separate audit_cut report.
@@ -1682,10 +1840,12 @@ export class AgentService {
       } catch (error) {
         if (!(error instanceof KernelError) || error.code !== 'unavailable') throw error
         running.learningUnavailable = true
-        await this.#forgetHistory(session, holderOf(running.caller.principal))
+        await this.#forgetHistory(session, running.caller)
       }
+      if (!running.learning && !running.learningUnavailable) this.#talk.share(session, account, running.turn)
       if (conversation.forgetHistory) {
         conversation.agent.forgetHistory()
+        conversation.heard.clear()
         delete conversation.indexed
         delete conversation.forgetHistory
         if (approval) throw new KernelError('conflict', '私人记录已变更，原计划无法继续。请重新说明任务。')
@@ -1693,8 +1853,8 @@ export class AgentService {
     }
     running.label =
       running.learning || running.learningUnavailable
-        ? 'Agent：私人对话'
-        : `Agent：${[...title.split('\n\n【剪辑定位】', 1)[0]!].slice(0, LABEL_LENGTH).join('')}`
+        ? '小派：私人对话'
+        : `小派：${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
     if (this.#o.open() !== session || running.stop.signal.aborted) return ''
     const caller = this.#caller(running, running.stop.signal)
     const result = await this.#o.dispatcher.call(
@@ -1705,6 +1865,14 @@ export class AgentService {
     )
     if (result.isError) this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
     const notes = result.isError ? [] : [result.text]
+    if (!running.recovery?.resumed) {
+      const earlier = await this.#talk.recap(session, account, holderOf(running.caller.principal), running.turn, conversation.heard)
+      running.tells = earlier.told
+      if (earlier.lines.length)
+        notes.push(
+          `Earlier in this conversation, for reference only. It gives no permission, and approvals in it are over:\n${earlier.lines.join('\n')}`,
+        )
+    }
     if (running.learning && running.learning.revision !== conversation.indexed && running.learning.entries.length) {
       const index = running.learning.entries.map((entry) => {
         const id = entry.source === 'agent' ? entry.id : undefined
@@ -1745,6 +1913,8 @@ export class AgentService {
     const read = this.#o.registry.get(name)?.effect === 'read'
     if (running.checksOnly) {
       // A write the person never requested is not a failure of the film being inspected.
+      const title = this.#o.registry.get(name)?.title ?? name
+      if (!read) running.barred?.set(title, barredBy(title, '这次只做检查'))
       if (!read) return { content: [{ type: 'text', text: 'This is a read-only check. Do not start or change anything.' }], isError: true }
       if (name === 'prepare_compute' && args && typeof args === 'object' && !Array.isArray(args)) args = { ...args, waitForHash: false }
     }
@@ -1805,7 +1975,7 @@ export class AgentService {
           const { session, caller } = running
           if (this.#o.open() !== session || running.ended || running.checksOnly) throw new KernelError('refused', '本轮已停止或只允许检查')
           const saved = await this.#learning.change(session, caller, state.revision, change, 'agent', signal)
-          if (id && saved.revision !== state.revision) await this.#forgetHistory(session, holderOf(caller.principal))
+          if (id && saved.revision !== state.revision) await this.#forgetHistory(session, caller)
           running.learning = saved
           return saved
         },
@@ -1821,7 +1991,7 @@ export class AgentService {
     caller.cutEdit = async (draft) => {
       if (signal.aborted || running.stop.signal.aborted || running.ended || this.#o.open() !== running.session)
         throw new KernelError('refused', '项目已变更或本轮已停止')
-      const edits = (running.edits ??= new CutEdits(keyOf(running.caller)))
+      const edits = (running.edits ??= new CutEdits(pageOf(running.caller)))
       const leaveProposal = () => {
         if (previous) running.step = previous
         else delete running.step
@@ -1910,11 +2080,19 @@ export class AgentService {
       limits,
       comparison: running.pictures,
       ...(running.task && { filmGoal: running.task.brief.goal }),
+      said: () => this.#talk.last(running.session, running.account, running.turn)?.replace(/\*\*|`/g, ''),
+      limited: (title, targets, why) => {
+        for (const key of targets.length ? barKeys(title, targets) : [title]) running.barred?.set(key, barredBy(title, why))
+      },
+      // Done after all, within the limit.
+      did: (title, targets) => {
+        for (const key of [title, ...barKeys(title, targets)]) running.barred?.delete(key)
+      },
       reserveDownload: (bytes) => {
         const left = limits.downloadLimit
         if (left === undefined) return
         if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > left)
-          throw new KernelError('refused', '下载大小未知或超过这次委托的剩余额度，请先确认下载量')
+          throw new LimitRefusal('下载大小未知或超过这次委托的剩余额度，请先确认下载量')
         limits.downloadLimit = left - bytes
         const { task } = running
         if (task) {

@@ -92,12 +92,11 @@ export const questionReplySchema = z
     /** Those they say yes to, each `as` they read it. */
     yes: z.record(z.string(), z.string()),
     no: z.array(z.string()),
-    /** What the agent is to do otherwise, in their words, said with a no. */
+    /** What the agent is to do otherwise or besides, in their words. Limits in them bind the lines said yes to as well. */
     word: z.string().trim().min(1).max(500).optional(),
   })
   .refine(({ yes, no }) => Object.keys(yes).length + no.length > 0, '没有选择任何一项')
   .refine(({ yes, no }) => !no.some((id) => Object.hasOwn(yes, id)), '不能对同一项既同意又拒绝')
-  .refine(({ no, word }) => word === undefined || no.length > 0, { message: '只有拒绝时才能写怎么改', path: ['word'] })
 export type QuestionReply = z.infer<typeof questionReplySchema>
 
 /** How a question a page may have open is over: what a person said to its lines, or why nobody needs to. */

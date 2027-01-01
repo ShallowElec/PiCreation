@@ -17,6 +17,7 @@ import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
 import { defaultRecipe, IMAGE, NOTHING_OFFERED } from '../shared/image'
 import type { CallContext } from '../shared/rpc'
+import type { TalkTurn } from '../shared/talk'
 import type { WorkedOn } from '../shared/takes'
 import { emptyCut, type Cut, type FilmClip, type FilmSource } from '../shared/timeline'
 
@@ -1032,7 +1033,8 @@ it('completes a read-only export check with an actionable blocker instead of rep
     .toMatchObject({
       turn,
       outcome: 'done',
-      reply: '时间线没有画面。下一步：添加分镜或放入已有画面',
+      reply: '完成',
+      notes: ['时间线没有画面', '下一步：添加分镜或放入已有画面'],
     })
   expect((await kernel.agentState()).creation).toMatchObject({ state: 'blocked', checksOnly: true, reason: '时间线没有画面' })
   expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({
@@ -1057,7 +1059,7 @@ it('keeps a missing FFmpeg and its remedy ahead of a duration mismatch, includin
         turn,
         outcome: 'unverified',
         message: reason,
-        reply: `${reason}。下一步：${next}`,
+        reply: '完成',
       })
     expect((await kernel.agentState()).creation).toMatchObject(creation)
     expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({
@@ -1637,6 +1639,10 @@ it('keeps a hard colour cut and its export receipt in sync through confirmation,
   kernel.connect(page.client, owner)
   const restored = await kernel.agentState()
   expect(restored.exportIntents).toContain(key)
+  const { documentId } = await kernel.session()
+  const talk = (await kernel.dispatch('agentTalk', [documentId], page)) as TalkTurn[]
+  expect(talk.find((t) => t.turn === turn)?.ended).toEqual(expect.not.objectContaining({ message: issue }))
+  expect(talk.find((t) => t.turn === turn)?.ended).toMatchObject({ outcome: 'done', exportId })
   expect(restored.creation).toMatchObject({ turn, state: 'delivered' })
   expect(restored.creation?.steps.at(-1)).toMatchObject({ done: true, delivery: step.delivery })
   const audit = (review?: 'unverified') => call('audit_cut', { exportId }, page, review, '检查已导出的短片。')

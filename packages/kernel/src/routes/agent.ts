@@ -66,6 +66,7 @@ export function agentRoutes(
     agentRecoveries: (documentId, ctx) => agent.recoveries(documentId, ctx),
     agentResume: (documentId, id, ctx) => agent.resume(documentId, id, ctx),
     agentDiscard: (documentId, id, ctx) => agent.discard(documentId, id, ctx),
+    agentTalk: (documentId, ctx) => agent.talk(documentId, ctx),
     agentState: (ctx) => agent.state(accountOf(ctx.principal), ctx),
   }
 }

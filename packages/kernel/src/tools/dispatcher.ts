@@ -11,12 +11,12 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
-import { runCompute } from '../computeTarget'
+import { LimitRefusal, runCompute } from '../computeTarget'
 import { workUnderWay } from '../downloadWork'
 import type { Grants } from '../permissions'
 import { OVER_MS, STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
-import { askerOf, cardState, modesThat, taskOf, type Wanted } from '../questions'
+import { askerOf, cardState, modesThat, saidOf, taskOf, type Wanted } from '../questions'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { AskAnswer, AskRequest } from '../shared/ask'
@@ -269,7 +269,7 @@ export class Dispatcher {
     const def = action?.def ?? registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
-      const task = caller.turnLabel?.replace(/^Agent：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
+      const task = caller.turnLabel?.replace(/^小派：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
       record.task = { turn: caller.turn, ...(task === undefined ? {} : { task }) }
     }
     // What it was given that nobody is to read, which the words of an error may hold too.
@@ -362,9 +362,12 @@ export class Dispatcher {
   ): Promise<ToolResult> {
     try {
       if (stopped) throw new KernelError('forbidden', STOPPED_BY_PERSON)
-      return await this.#call(name, rawArgs, caller, scope, record)
+      const result = await this.#call(name, rawArgs, caller, scope, record)
+      if (!result.isError && !record.ruled) caller.did?.(this.#options.registry.get(name)?.title ?? name, record.given)
+      return result
     } catch (error) {
       failed(error)
+      if (error instanceof LimitRefusal) caller.limited?.(this.#options.registry.get(name)?.title ?? name, record.given, error.why)
       // With what the system said, as an agent mends by it what it wrote. Where that is all there is, it stands alone:
       // an agent would take the 请重试 before it at its word.
       const { message, detail } = told(error, this.#options.served, scope.admin)
@@ -402,8 +405,10 @@ export class Dispatcher {
       if (record.ruled?.is === 'wait') return { status: 'waiting', reason: result.text }
       if (result.isError) return call.failure ?? { status: 'failed', reason: result.text }
       if (hint) return { status: 'waiting', result: value, reason: 'The person must finish this on their page. Do not retry.' }
+      if (!call.check) caller.did?.(def.title, record.given)
       return call.check ? { status: 'check', result: call.preview } : { status: 'done', result: value }
     } catch (error) {
+      if (error instanceof LimitRefusal) caller.limited?.(def.title, record.given, error.why)
       const { message, detail } = told(error, this.#options.served, scope.admin)
       const reason =
         call.secret && !(error instanceof KernelError)
@@ -531,7 +536,7 @@ export class Dispatcher {
           mode,
           outside,
           audience: scope.audience,
-          asks: { agent: origin(caller.actor, undefined).label, ...(record.task.task === undefined ? {} : { task: record.task.task }) },
+          asks: { agent: origin(caller.actor, undefined).label, ...saidOf(caller, record) },
           check: (tool, given, refs) => this.#checked(tool, given, scope, () => refs),
           marked: (tool) => registry.marked(tool),
           cut,
@@ -654,7 +659,7 @@ export class Dispatcher {
       who: askerOf(caller),
       ...taskOf(caller),
       agent: origin(caller.actor, undefined).label,
-      ...(record.task.task === undefined ? {} : { task: record.task.task }),
+      ...saidOf(caller, record),
       account: caller.account ?? OWNER,
       ...(def.admin ? { scope: 'admin' as const } : {}),
       ...(targets[0] === undefined ? {} : { node: targets[0] }),

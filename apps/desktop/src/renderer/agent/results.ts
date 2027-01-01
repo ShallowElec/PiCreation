@@ -1,5 +1,5 @@
 /**
- * The tasks of agents that ended while the project was open, as the bar and the sheet show them: kept in the store, so
+ * The tasks of external agents that ended while the project was open, as the bar and the sheet show them: kept in the store, so
  * that what was offered or closed once is not offered again, whatever is drawn meanwhile.
  */
 import type { ActivityView } from '@picreation/kernel/shared/activity'
@@ -9,6 +9,7 @@ import { client } from '../bridge'
 import { jump } from '../places/places'
 import type { State, Store } from '../store'
 import type { Tone } from '../ui/labels'
+import { openTalk, ownQuestions } from './conversation'
 
 export interface TaskResult {
   /** Its `end` in 活动, by whose id it goes. */
@@ -36,21 +37,11 @@ export function recommendationOf(state: State) {
   if (receipt?.client === client && receipt.outcome === 'done') return receipt.recommendation
 }
 
-export const receiptOf = (state: State, end: ActivityView) =>
-  end.turn && end.actor.startsWith('agent:') ? state.agent?.receipts.find(({ turn }) => turn === end.turn) : undefined
-
-/** An explicit decision on the exact exported file can settle a finding after its activity entry was written. */
-export function resultReason(state: State, end: ActivityView) {
-  const receipt = receiptOf(state, end)
-  if (receipt?.exportId) return receipt.message
-  if (end.outcome === 'failed') return end.reason
-}
-
 /** The bar dates the turn, not its film: the cut can change after the receipt was written. */
 export function turnResult(end: ActivityView): Pick<TaskResult, 'word' | 'tone'> {
-  if (end.outcome === 'done') return { word: end.creation?.checksOnly ? '检查已结束' : '本轮结束', tone: 'neutral' }
+  if (end.outcome === 'done') return { word: end.creation?.checksOnly ? '检查已结束' : '已结束', tone: 'neutral' }
   const outcome = outcomeOf(end)
-  return { word: outcome?.word ?? '本轮结束', tone: end.outcome === 'failed' ? 'danger' : (outcome?.tone ?? 'neutral') }
+  return { word: outcome?.word ?? '已结束', tone: end.outcome === 'failed' ? 'danger' : (outcome?.tone ?? 'neutral') }
 }
 
 export function setResult(store: Store, id: string, patch: Partial<TaskResult>): void {
@@ -63,15 +54,18 @@ export const hasSheet = ({ place, home }: Pick<State, 'place' | 'home'>): boolea
 /** Shows what the task came to: in its sheet, or in 活动 where there is no room for that. */
 export function openResult(store: Store, id: string): void {
   if (hasSheet(store.state)) {
-    store.set({ result: id, question: null })
+    store.set({ result: id, question: null, agentLine: false })
     return
   }
   setResult(store, id, { gone: true })
   jump(store, { place: 'activity', entry: id })
 }
 
-/** Shows question `id` in its sheet, in place of what a task came to. */
-export const openQuestion = (store: Store, id: string): void => store.set({ question: id, result: null })
+/** Shows question `id`: of 小派 in the conversation, which the page of all projects does not have, of another agent in its sheet, in place of what else is there. */
+export function openQuestion(store: Store, id: string): void {
+  if (!store.state.home && ownQuestions(store.state).some((question) => question.id === id)) openTalk(store, id)
+  else store.set({ question: id, result: null, agentLine: false })
+}
 
 /** The newest result of each agent the bar still has, the newest first. */
 export const resultsOf = (results: readonly TaskResult[]): TaskResult[] =>

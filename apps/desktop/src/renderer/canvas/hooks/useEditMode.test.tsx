@@ -717,6 +717,23 @@ it.each([
   expect(landings).toHaveLength(1)
 })
 
+it.each([
+  ['is open and leaves only a strip', false],
+  ['is on its way out', true],
+])('shows the edited card large enough to read in a narrow window whose conversation %s', (_, closing) => {
+  const { store, view, item } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
+  view.setViewport({ w: 480, h: 740 })
+  const box = { left: 46, top: 54, width: 420, height: 590 }
+  const talk = Object.assign(document.createElement('div'), { getBoundingClientRect: () => box })
+  vi.spyOn(document, 'querySelector').mockImplementation((selector) =>
+    selector === '.ask-panel' || (closing && selector.endsWith('[inert]')) ? talk : null,
+  )
+  act(() => store.set({ agentEdit: { workspace: 'canvas', ids: ['p'], arrived: () => undefined } }))
+  const { x, y } = toScreen(view.heading, item.rect)
+  expect(view.heading.z).toBeGreaterThan(0.5)
+  expect([x >= 56, y >= 48, x + item.rect.w * view.heading.z <= 480, y + item.rect.h * view.heading.z <= 740]).not.toContain(false)
+})
+
 it('a storyboard added above what is in sight, larger than the window, comes into it whole, its title clear of the bars along the top', () => {
   const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
   const params = { name: '夜航', w: 3000, h: 700, collapsed: false }

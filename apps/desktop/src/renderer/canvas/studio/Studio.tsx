@@ -18,7 +18,7 @@ import type { StudioKind, StudioSpec } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { wordsOf } from '../../../shared/failure'
 import { api, randomId } from '../../bridge'
-import companion from '../../home/companion.png'
+import { Face } from '../../agent/pia'
 import { ArrowBack, Close, Layers, Pencil, Redo, Spark, Undo } from '../../icons'
 import { isTyping } from '../../keys'
 import { ownsKeys } from '../../modal'
@@ -431,7 +431,7 @@ function Toolbox({ start: opened, reuse, close, requestId }: { start: StudioStar
         </span>
         {choose && source?.asset === start.source?.asset && source?.mesh === start.source?.mesh && (
           <button type="button" className="btn studio-agent" disabled={!online} onClick={ask}>
-            <img src={companion} alt="" draggable={false} />
+            <Face mood="calm" />
             交给小派
           </button>
         )}

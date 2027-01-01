@@ -4,7 +4,7 @@ import { useNow } from '../chrome/settings/Machines'
 import { useStore, type Store } from '../store'
 import { activity, turnText } from './receiptText'
 
-type Surface = 'prompt' | 'glance' | 'bar' | 'list' | 'creation'
+type Surface = 'prompt' | 'bar' | 'list' | 'creation'
 
 const Clock = createContext(0)
 
@@ -15,12 +15,12 @@ export function ProgressClock({ store, children }: { store: Store; children: Rea
   return <Clock value={now}>{children}</Clock>
 }
 
-function Elapsed({ since, compact }: { since: number; compact: boolean }) {
+function Elapsed({ since }: { since: number }) {
   const now = useContext(Clock)
   const seconds = Math.max(0, Math.floor((now - since) / 1000))
   return (
     <span className="agent-elapsed" role="timer">
-      {compact ? '' : ' · '}已等 {seconds} 秒
+      已等 {seconds} 秒
     </span>
   )
 }
@@ -43,10 +43,10 @@ export function Progress({ turn, surface }: { turn: AgentTurn; surface: Surface 
     >
       <span className="agent-operation">{turn.activePicture ? <strong>{operation}</strong> : operation}</span>
       {split >= 0 && <span className="agent-finding">{status.slice(split)}</span>}
-      {!paused && turn.waitingSince !== undefined && <Elapsed since={turn.waitingSince} compact={compact} />}
+      {compact && !paused && turn.waitingSince !== undefined && <Elapsed since={turn.waitingSince} />}
       {inspections > 0 && (
         <span className="agent-checks">
-          {compact && split < 0 ? '' : ' · '}连续检查 {inspections} 次
+          {!compact ? '，' : split < 0 ? '' : ' · '}连续检查 {inspections} 次
         </span>
       )}
     </span>

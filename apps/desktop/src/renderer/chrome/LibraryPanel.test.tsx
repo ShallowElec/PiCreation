@@ -32,6 +32,7 @@ async function used(state: Partial<State> = {}) {
     history: {},
     runs: [],
     asks: [],
+    questions: [],
     backend: { models: [], backends: [] },
     plugins: { plugins: [] },
     downloads: { downloads: [] },

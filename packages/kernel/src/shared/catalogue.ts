@@ -25,7 +25,7 @@ export const PLACES: Readonly<Record<Place, string>> = {
   film: '剧本、分镜与剪辑',
   queue: '队列',
   export: '导出',
-  agent: 'Agent',
+  agent: '小派',
   projects: '项目',
   materials: '素材库',
   models: '模型库',

@@ -203,7 +203,7 @@ it('names the token to reach all there is by the kernel’s list, not the page�
 
 it.each([
   [{ agent: 't1', here: true, forMs: 3_600_000 }, ['「Codex」', '当前项目里', '持续约 1 小时']],
-  [{ agent: 'builtin', here: false }, ['「内置 Agent」', '你的所有项目里', '直到你改回其他模式']],
+  [{ agent: 'builtin', here: false }, ['「小派」', '你的所有项目里', '直到你改回其他模式']],
 ])('says of whom, where and how long 全部放行 is, and sets it once allowed: %j', async (request, words) => {
   ask.mockResolvedValue(ALLOW)
   const { access, made } = calls(OFF)

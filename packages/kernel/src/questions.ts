@@ -100,9 +100,11 @@ const lineSchema = questionLineSchema.extend({
     .optional(),
   /** The call goes on once it is answered, so it is of no use when that is over. */
   held: z.literal(true).optional(),
+  /** The kernel ended while that call went on, so nobody knows how far it came. */
+  cut: z.literal(true).optional(),
   /** What the agent does after a yes, in place of the same call again, where that would do over what the call had done. */
   again: z.string().optional(),
-  /** `word` is what the person said with a no that the agent is to do otherwise. */
+  /** `word` is what the person said with a no that the agent is to do otherwise, or beside a yes to all. */
   answer: z.object({ yes: z.boolean(), at: z.number(), word: z.string().optional() }).optional(),
   /** A no the person has said more since, so it holds no longer. */
   lifted: z.literal(true).optional(),
@@ -197,14 +199,20 @@ export interface News {
   yes: boolean
   word?: string | undefined
   again?: string | undefined
+  /** The call that asked goes on by itself, so another would do it twice. */
+  held?: true | undefined
+  /** It may not have come to its end (`Line.cut`). */
+  cut?: true | undefined
 }
 
 /** What the pages, 活动 and the agent itself hear of a change. */
 export interface Change {
   /** How calls that waited stand now, by their entries in 活动. */
   over: { call: string; how: 'yes' | 'no' | 'withdrawn' }[]
-  /** The question the person has just answered the last of, which no call that is held hears itself. */
+  /** The question the person has just answered the last of, which no call that is held hears itself, or said words to. */
   answered?: Question
+  /** The page it was answered on. */
+  by?: CallContext
   /** Those a page may have open that nobody needs to answer any more. */
   ended?: QuestionOver[]
 }
@@ -212,16 +220,13 @@ export interface Change {
 /** How a line of a plan names a card that the line of that place makes. */
 export const PLACE = /^\$([1-9]\d*)$/
 
-/** Who asks: an external agent by its token, the built-in one by the conversation it is in, which alone knows what it asked for. */
-export function askerOf(caller: {
-  actor: Actor
-  account?: string | undefined
-  client?: string | undefined
-  callContext?: CallContext
-}): string {
+/**
+ * Who asks: an external agent by its token, the built-in one by the person's device it works for. That has one
+ * conversation in a project, from whichever page.
+ */
+export function askerOf(caller: { actor: Actor; account?: string | undefined; callContext?: CallContext }): string {
   if (!caller.actor.startsWith('agent:')) return caller.actor
-  // A page id alone cannot identify the conversation to continue after approval on a shared account.
-  return `${agentKey(caller)}\n${JSON.stringify([holderOf(caller.callContext?.principal), caller.client])}`
+  return `${agentKey(caller)}\n${holderOf(caller.callContext?.principal)}`
 }
 
 /**
@@ -230,6 +235,18 @@ export function askerOf(caller: {
  */
 export const taskOf = ({ turn, loose }: { turn?: string | undefined; loose?: true | undefined }): { turn?: string } =>
   turn === undefined || loose ? {} : { turn }
+
+/**
+ * What `caller` says its task is, beside what it asks: an outside agent the title it gave it. The built-in one has none
+ * but the person's own words, which are not its to say, so what it last said itself stands there.
+ */
+export function saidOf(
+  caller: { actor: Actor; said?(): string | undefined },
+  { task: { task } }: { task: { task?: string | undefined } },
+): { task?: string } {
+  const said = caller.actor.startsWith('agent:') ? caller.said?.() : task
+  return said ? { task: said } : {}
+}
 
 /** Whether `who` is the agent that goes by the mode of `key` (`agentKey`). */
 export const isAgent = (who: string, key: string): boolean => who.split('\n')[0] === key
@@ -440,17 +457,27 @@ export class Questions {
   readonly #heard = new Map<string, number>()
   readonly #continued = new Map<string, Set<string>>()
   readonly #loose = new Map<string, number>()
+  /** The turns that still waited for an answer when the project was closed, whose questions ended with it. */
+  readonly lapsed: ReadonlySet<string>
+  /** The answered lines that `news` is telling their agent of now. */
+  readonly #telling = new Set<string>()
   /** What the pages were last told that changed of the cards that wait. */
   #moved = ''
 
   readonly #warn: (message: string) => void
 
-  private constructor(file: string, warn: (message: string) => void, { next, questions, outside }: z.infer<typeof fileSchema>) {
+  private constructor(
+    file: string,
+    warn: (message: string) => void,
+    { next, questions, outside }: z.infer<typeof fileSchema>,
+    lapsed: ReadonlySet<string> = new Set(),
+  ) {
     this.#file = file
     this.#warn = warn
     this.#next = next
     this.#questions = questions
     this.#outside = outside
+    this.lapsed = lapsed
   }
 
   /**
@@ -471,17 +498,20 @@ export class Questions {
     if (text === undefined) return new Questions(file, warn, none)
     try {
       const kept = fileSchema.parse(JSON.parse(text))
+      const lapsed = new Set<string>()
       const questions = kept.questions.flatMap((q) => {
         const keep = wanted(q)
         const lines = q.lines.filter(({ call, held, answer }) => {
           if (keep && (!held || answer)) return true
+          if (!answer && q.turn !== undefined) lapsed.add(q.turn)
           // The project may outlive the conversation. Never leave a buttonless request waiting in its history.
           if (!answer && call && activity?.get(call)?.reason === '等待决定') activity.amend(call, ANSWERED.withdrawn)
           return false
         })
-        return lines.length ? [{ ...q, lines }] : []
+        const cut = (line: Line): Line => (line.held && line.answer?.yes && !line.told ? { ...line, cut: true } : line)
+        return lines.length ? [{ ...q, lines: lines.map(cut) }] : []
       })
-      return new Questions(file, warn, { ...kept, questions })
+      return new Questions(file, warn, { ...kept, questions }, lapsed)
     } catch (error) {
       warn(`what agents asked in this project is damaged, ${file}: ${error instanceof Error ? error.message : String(error)}`)
       return new Questions(file, warn, none)
@@ -814,7 +844,8 @@ export class Questions {
         await this.#save(
           this.#with(yes.line, {
             used: true,
-            told: true,
+            // What they said beside it is told with the result of the call, which goes on by itself.
+            ...(yes.line.held && yes.line.answer!.word !== undefined ? {} : { told: true }),
             ran: line.call,
             ...(turn === undefined ? {} : { by: turn }),
           }),
@@ -1062,7 +1093,7 @@ export class Questions {
   answer(
     id: string,
     { yes, no, word }: QuestionReply,
-    { account, admin, on }: { account: string; admin: boolean; on?: string | undefined },
+    { account, admin, on, by }: { account: string; admin: boolean; on?: string | undefined; by?: CallContext },
   ): Promise<void> {
     return this.#inTurn(async () => {
       const question = this.#questions.find((q) => q.id === id)
@@ -1074,12 +1105,14 @@ export class Questions {
       if (question.lines.some((line) => agreed(line) && this.#shown(question, line).as !== yes[line.id]))
         throw new KernelError('conflict', '内容刚刚变了，请重新确认')
       const at = Date.now()
+      // Words said with a yes to all stand once, beside the first.
+      const noted = word === undefined || no.length ? undefined : lines[0]
       const said = (line: Line): Line => {
         if (no.includes(line.id)) return { ...line, answer: { yes: false, at, ...(word === undefined ? {} : { word: plain(word, 500) }) } }
         if (!agreed(line)) return line
         const cards = Object.fromEntries(this.#cardsNow(question, line).map(({ card, is }) => [card, { ...line.cards[card]!, was: is }]))
         // Its runs stay as the question showed them: a yes to one picture is none to four it was set to meanwhile.
-        return { ...line, cards, answer: { yes: true, at } }
+        return { ...line, cards, answer: { yes: true, at, ...(line === noted && { word: plain(word!, 500) }) } }
       }
       const answered: Question = { ...question, lines: question.lines.map(said) }
       const over = waits(answered) ? undefined : [overOf(answered, howOf(answered), on)]
@@ -1090,7 +1123,7 @@ export class Questions {
           over: question.lines.flatMap((line) =>
             line.held || !(agreed(line) || no.includes(line.id)) ? [] : [{ call: line.call, how: agreed(line) ? 'yes' : 'no' }],
           ),
-          ...(waits(answered) || question.lines.some(({ held }) => held) ? {} : { answered }),
+          ...(word === undefined && (waits(answered) || question.lines.some(({ held }) => held)) ? {} : { answered, ...(by && { by }) }),
           ...(over ? { ended: over } : {}),
         },
       )
@@ -1119,15 +1152,38 @@ export class Questions {
     })
   }
 
-  /** What the person answered that `who` was not told yet, which counts as told from now on. */
-  news(who: string): Promise<News[]> {
-    return this.#inTurn(async () => {
-      const told = (q: Question, line: Line) => q.who === who && !!line.answer && !line.told
-      const news = this.#questions.flatMap((q) => q.lines.filter((line) => told(q, line)).map((line) => newsOf(q, line)))
-      if (news.length)
-        await this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (told(q, l) ? { ...l, told: true } : l)) })))
+  /** What the person answered that `who` was not told yet, which counts as told once `tell` has said it. */
+  async news(who: string, tell?: (news: News[]) => Promise<void>): Promise<News[]> {
+    const ids = new Set<string>()
+    const news = await this.#inTurn(async () => {
+      // A call that is held has its yes from `rule`; only words beside that are news.
+      const fresh = ({ id, answer, told, held }: Line) =>
+        !!answer && !told && !this.#telling.has(id) && !(held && answer.yes && answer.word === undefined)
+      const news = this.#questions.flatMap((q) =>
+        q.who !== who
+          ? []
+          : q.lines.filter(fresh).map((line) => {
+              ids.add(line.id)
+              return newsOf(q, line)
+            }),
+      )
+      if (!tell && news.length) await this.#told(ids)
+      for (const id of tell ? ids : []) this.#telling.add(id)
       return news
     })
+    if (!tell || !news.length) return news
+    // Telling may wait for a login to be read, and nobody else's question is to wait for that.
+    try {
+      await tell(news)
+      await this.#inTurn(() => this.#told(ids))
+    } finally {
+      for (const id of ids) this.#telling.delete(id)
+    }
+    return news
+  }
+
+  #told(ids: ReadonlySet<string>): Promise<void> {
+    return this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (ids.has(l.id) ? { ...l, told: true } : l)) })))
   }
 
   /** How question `no` of `who` stands once nothing of it waits, or `ms`, 24 days at most, have gone by or `signal` aborts. */
@@ -1248,9 +1304,9 @@ const worded = (side: 'before' | 'after', value: ActivityValue | undefined): Par
 const UNSEEN = /(?!\n)[\p{Cc}\p{Cf}]/gu
 
 /** Who asks and why, as the person reads it (`shown`). */
-const saidBy = ({ agent, task, plan }: Pick<Question, 'agent' | 'task' | 'plan'>): Partial<Question> => ({
+const saidBy = ({ who, agent, task, plan }: Pick<Question, 'who' | 'agent' | 'task' | 'plan'>): Partial<Question> => ({
   agent: nameIn(agent),
-  ...(task === undefined ? {} : { task: nameIn(task) }),
+  ...(task === undefined ? {} : { task: who.startsWith('agent:') ? plain(task, LONGEST) : nameIn(task) }),
   ...(plan ? { plan: { ...plan, summary: plain(plan.summary, LONGEST) } } : {}),
 })
 
@@ -1262,13 +1318,15 @@ const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Comparison): 
   })
 
 /** An answered line as its agent hears of it. */
-const newsOf = ({ no }: Question, { nth, title, answer, again }: Line): News => ({
+const newsOf = ({ no }: Question, { nth, title, answer, again, held, cut }: Line): News => ({
   no,
   nth,
   title,
   yes: !!answer?.yes,
   word: answer?.word,
   again,
+  held,
+  cut,
 })
 
 const howOf = ({ lines }: Question): QuestionOver['how'] => {

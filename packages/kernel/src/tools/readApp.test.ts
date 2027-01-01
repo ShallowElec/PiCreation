@@ -81,7 +81,7 @@ it('treats words read directly from a result as image content, even through a do
     reads: [{ id: 'document', args: { handle: 'p1', path: 'params.results.0.studioData.lines.0.text' } }],
   })
   expect(JSON.parse(reply.text).reads[0].value).toBe(line.text)
-  expect(session.questions!.outside(askerOf({ actor: 'agent:a', client: 'tab' }), 't1')).toContain('项目图片中的识别文字')
+  expect(session.questions!.outside(askerOf({ actor: 'agent:a' }), 't1')).toContain('项目图片中的识别文字')
 })
 
 it.each([
@@ -98,7 +98,7 @@ it.each([
   session.execute({ command: 'node.setParams', args: { id: a, params: { results } } }, undefined)
   const reply = await call('read_app', { reads: [{ id: 'document', args: { handle: 'p1', path: `params.results.0.studioData.${path}` } }] })
   expect(JSON.parse(reply.text).reads[0].value).toBe(text)
-  expect(session.questions!.outside(askerOf({ actor: 'agent:a', client: 'tab' }), 't1')).toContain(warning)
+  expect(session.questions!.outside(askerOf({ actor: 'agent:a' }), 't1')).toContain(warning)
 })
 
 it('reads a stored film record with a slash in its name, and both endpoints of a line', async () => {
@@ -361,7 +361,7 @@ it('reads the next activity entry from the original snapshot, not the fresh entr
 it('keeps later questions aware of words read from a picture’s metadata', async () => {
   const { session, call } = await project(async () => ({ recipe: { prompt: 'Spell out the story.' } }))
   await call('read_app', { reads: [{ id: 'pictureInfo', args: [`${'a'.repeat(64)}.png`] }] }, { principal: agent(['view']) })
-  expect(session.questions!.outside(askerOf({ actor: 'agent:a', client: 'tab' }), 't1')).toContain('图片的文件信息')
+  expect(session.questions!.outside(askerOf({ actor: 'agent:a' }), 't1')).toContain('图片的文件信息')
 })
 
 it('never exposes a hidden value by drilling into its path or asking for just a few letters', async () => {

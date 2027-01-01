@@ -131,7 +131,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
   {
     id: 'agent',
     group: '偏好设置',
-    name: 'Agent',
+    name: '小派',
     intro: '小派的对话、记忆与技能。',
     Component: Agent,
     needs: ['own', 'edit'],

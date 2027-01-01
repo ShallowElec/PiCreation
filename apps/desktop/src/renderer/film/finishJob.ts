@@ -8,6 +8,7 @@ import type { ReviewSubmission } from '@picreation/kernel/shared/reviewArchive'
 import { newTakes, onNewTakes, samePlot, updatedNote, withKnownClips, type WorkedOn } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { allSaved } from '../actions'
+import { tellUnreviewed } from '../actions/agent'
 import { pageTurn } from '../agent/follow'
 import { api, randomId } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
@@ -141,7 +142,10 @@ async function sendRequest<T extends { turn: string }>(
 
 export async function sendPlan(store: Store, text: string, task: 'generate' | 'audit', check: () => void) {
   // An explicit review choice also prevents the kernel from treating this as a steer if a turn just started.
-  await sendRequest(store, text, task, check, () => api.agentPrompt(text, undefined, task === 'audit' || store.state.agentReview))
+  const begun = await sendRequest(store, text, task, check, () =>
+    api.agentPrompt(text, undefined, task === 'audit' || store.state.agentReview),
+  )
+  tellUnreviewed(begun)
 }
 
 export async function sendReview(store: Store, submission: ReviewSubmission, check: () => void) {

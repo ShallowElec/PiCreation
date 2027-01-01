@@ -66,20 +66,14 @@ export function useFollowEdits(store: Store): void {
     }
     const release = (event?: Event) => {
       if (!store.state.followPrompt) return
-      // Folding the line and opening this turn's sheet are part of watching it. A pan or another press still takes over.
+      // Reading the conversation, and folding it, are part of watching. A pan or another press still takes over.
       if (event && event.target !== window && event.target instanceof Element) {
         if (event instanceof KeyboardEvent && event.key === 'Escape' && event.target.matches('.agent-field')) return
         // Its button folds it too, by a press or a key; Escape there only while it is open.
         const pressed = event.type === 'pointerdown' || (event instanceof KeyboardEvent && (event.key === 'Enter' || event.key === ' '))
         const folds = pressed || (event instanceof KeyboardEvent && event.key === 'Escape' && store.state.agentLine)
         if (folds && event.target.closest('.ask-agent')) return
-        if (
-          prompt?.turn &&
-          !store.state.result &&
-          pressed &&
-          event.target.closest('[data-result-turn]')?.getAttribute('data-result-turn') === prompt.turn
-        )
-          return
+        if ((pressed || event.type === 'wheel') && event.target.closest('.ask-panel') && !event.target.matches('.agent-field')) return
       }
       store.set({ followPrompt: null, agentEdit: null })
     }
@@ -180,7 +174,7 @@ export function useFollowEdits(store: Store): void {
         const { workspace, episode } = edit
         const piece = workspace === 'script' ? undefined : edit.piece
         const cuts = workspace === 'edit' ? { ...state.opened.cuts, [episode]: edit.cut } : state.opened.cuts
-        store.set({ agentEdit: { workspace, piece }, agentLine: false })
+        store.set({ agentEdit: { workspace, piece } })
         goTo(store, { workspace, shot: workspace === 'board' ? (piece ?? null) : null, opened: { episode, cuts } })
         arrived()
       })

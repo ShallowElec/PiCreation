@@ -116,6 +116,15 @@ it.each<[string, boolean, { inspector?: boolean }, Camera]>([
   expect(view.camera).toEqual(camera)
 })
 
+it.each<[string, Rect, number]>([
+  ['beside what floats over the canvas', { x: 500, y: 0, w: 300, h: 600 }, 250],
+  ['in the middle where the room beside it would leave it a speck', { x: 40, y: 0, w: 930, h: 780 }, 500],
+])('a fit shows what it goes to %s', (_, off, middleOf) => {
+  const { view, nav } = setup()
+  nav.goTo(A, { off })
+  expect(view.camera.x + (A.w / 2) * view.camera.z).toBe(middleOf)
+})
+
 it.each<[string, Rect]>([
   ['a wide board shows above the open minimap', { x: 0, y: 0, w: 1600, h: 1000 }],
   ['a tall board shows left of the open minimap', { x: 0, y: 0, w: 1300, h: 1120 }],
@@ -137,6 +146,16 @@ it('a board the fit keeps clear of the open minimap is shown in the middle of th
   nav.goTo(board)
   const { x, y, z } = view.camera
   expect({ x: Math.round(x + (board.w * z) / 2), y: Math.round(y + (board.h * z) / 2) }).toEqual({ x: 500, y: 400 })
+})
+
+it('a fit beside what floats over the minimap’s corner gives that corner no second room', () => {
+  const [bare, mapped] = [0, 256].map((w) => {
+    const { view, nav } = setup()
+    view.insets.bottomRight = { w, h: w && 200 }
+    nav.goTo({ x: 0, y: 0, w: 400, h: 900 }, { off: { x: 568, y: 0, w: 432, h: 736 } })
+    return view.camera
+  })
+  expect(mapped).toEqual(bare)
 })
 
 it('a fit of a card in a narrow window, whose inspector is a sheet over the bottom, fills half the room above the sheet', () => {

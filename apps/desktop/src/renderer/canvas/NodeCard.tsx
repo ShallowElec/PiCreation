@@ -476,7 +476,7 @@ function PictureCardView(props: CardProps) {
         {/* At `compact` the name and the warnings need the room. */}
         {tier === 'full' && <ShotBadge store={store} shot={p.shotId} />}
         {!overview && !busy && recommended && (
-          <span className="card2d-tag recommended" data-tip="Agent 推荐">
+          <span className="card2d-tag recommended" data-tip="小派推荐">
             推荐
           </span>
         )}

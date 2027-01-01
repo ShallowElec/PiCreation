@@ -275,7 +275,7 @@ export function CreationFacts({ progress, historical, current }: { progress: Cre
   const { ready, shots, captions, seconds, action, reads, reason, next, compute } = progress
   return (
     <div className="creation-facts">
-      {historical && <strong>本轮结束时：{creationStatus(progress).word}</strong>}
+      {historical && <strong>结束时：{creationStatus(progress).word}</strong>}
       <div className="creation-stats">
         <Stat label="画面就绪" mono>
           {shots ? `${ready}/${shots} 镜` : '暂无镜头'}

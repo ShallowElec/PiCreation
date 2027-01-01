@@ -648,6 +648,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     catalog,
     views,
     emit: (state) => emit('agent', state),
+    tell: (news) => emit('talk', news),
     newId: randomUUID,
     warn: (message) => logs.add('kernel', 'warn', message),
     error: (message) => logs.add('kernel', 'error', message),
@@ -753,12 +754,12 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     session = opened
     if (!opened?.questions) return
     const { questions } = opened
-    stopQuestions = questions.listen(({ answered, ended = [] }) => {
+    stopQuestions = questions.listen(({ answered, by, ended = [] }) => {
       if (opened.closed) return
       for (const over of ended) emit('questionOver', over)
       emit('questions', questions.pending())
       live.changed()
-      if (answered) agent.answered(opened, answered)
+      if (answered) agent.answered(opened, answered, by)
     })
   }
 

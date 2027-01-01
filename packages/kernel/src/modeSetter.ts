@@ -97,7 +97,7 @@ export function modeSetter(parts: {
     const own = agent === BUILTIN
     const wanted: ModeSet | null = mode && { is: mode, ...(until === undefined ? {} : { until, at: Date.now() }) }
     const key = keyOf(agent, account)
-    const held = own ? { name: '内置 Agent', mode: wanted } : await standings.setMode(account, agent, wanted, !here)
+    const held = own ? { name: '小派', mode: wanted } : await standings.setMode(account, agent, wanted, !here)
     const set = wanted && held.mode
     if (here) {
       const modes = open()?.modes

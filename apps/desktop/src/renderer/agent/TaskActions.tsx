@@ -13,6 +13,7 @@ import { dateTime } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { place, Popover } from '../popover'
 import { holds, useStore, type Store } from '../store'
+import { BUSY, runningTurn } from './conversation'
 import { pageTurn, showCutStep } from './follow'
 
 const materials =
@@ -161,6 +162,8 @@ function TaskPreview({
   const different = target && (target.episodeId !== episode.id || target.cutId !== episode.activeCut)
   const changeModel = !model || (task && (task.provider !== model.provider || task.model !== model.model))
   const sending = useStore(store, (s) => !!s.agentSending)
+  /** Of another window, as this line is not drawn while the page's own goes on. */
+  const busy = useStore(store, (s) => !!runningTurn(s))
   const sameSession = () => {
     const s = store.state
     return (
@@ -218,7 +221,7 @@ function TaskPreview({
   }, [store, documentId, planning, count, selected])
 
   const decide = async () => {
-    if (!tasks || !item || store.state.agentSending || pageTurn(store.state) || !current()) return
+    if (!tasks || !item || store.state.agentSending || runningTurn(store.state) || !current()) return
     const request = Symbol()
     const followPrompt = {}
     store.set({ agentSending: request })
@@ -235,7 +238,8 @@ function TaskPreview({
       if (!task || changeModel || different || task.stopped) return
       if (!(await act.allSaved('发送')) || !active.current || !current()) return
       await reportBeforePrompt(store)
-      if (!active.current || !current() || store.state.agentSending !== request || pageTurn(store.state)) return
+      if (!active.current || !current() || store.state.agentSending !== request) return
+      if (runningTurn(store.state)) return fail(BUSY)
       // Capture writes that arrive before the resume acknowledgement, just as a fresh prompt does.
       store.set({ followPrompt, agentEdit: null })
       const { turn } = await api.agentResume(documentId, task.id)
@@ -404,7 +408,8 @@ function TaskPreview({
               <button
                 type="button"
                 className={dropping ? 'btn small' : 'btn small primary'}
-                disabled={sending || (!dropping && !!(task?.stopped || different || changeModel))}
+                disabled={sending || (!planning && busy) || (!dropping && !!(task?.stopped || different || changeModel))}
+                data-tip={!planning && busy ? BUSY : undefined}
                 onClick={() => void (planning ? ask() : decide())}
               >
                 {sending ? '正在处理…' : planning ? '发送备料请求' : dropping ? '确认放弃' : '确认续作'}

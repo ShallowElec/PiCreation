@@ -19,6 +19,7 @@ import type {
 } from '@picreation/plugin-api'
 import type { AgentMode, ModeSet } from './agentMode'
 import type { AgentState } from './agent'
+import type { TalkNews } from './talk'
 import type { PendingAsk } from './ask'
 import type { Presence, PrincipalInfo, Scope } from './auth'
 import { accessCalls } from './calls/access'
@@ -488,6 +489,8 @@ export interface Preferences {
   agent: AgentPreferences
   /** How far the built-in agent goes by itself, where a project has no mode of its own for it. */
   agentMode: ModeSet
+  /** 小派 says a line unasked while its conversation is closed: that it is done, or the few things worth bringing up. */
+  agentSpeaks: boolean
   /** The mode an external agent begins with, one connected from then on. */
   newAgentMode: Exclude<AgentMode, 'bypass'>
   /**
@@ -1113,6 +1116,8 @@ const person = channel('person')
 export const EVENTS = {
   /** The built-in agent's providers, turns under way and receipts, after any of them changed. */
   agent: person<AgentState>('edit'),
+  /** A turn of the hearer's conversation with 小派, as it goes on, or that the conversation was cleared. */
+  talk: person<TalkNews>('edit'),
   update: project<Update>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),

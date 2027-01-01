@@ -20,7 +20,7 @@ export interface Reading {
   ticks: Readonly<Record<string, string>>
   /** Those of `opened` the person took the tick from. */
   struck: readonly string[]
-  /** What the agent is to do otherwise. */
+  /** What the agent is to do otherwise or besides. */
   word: string
 }
 
@@ -167,17 +167,16 @@ export function priceOfAll(lines: readonly Line[]) {
 /** The answer the main button gives: only to lines that were shown, each `as` it was read. */
 export function agreeing(lines: readonly Line[], reading: Reading, fates: Record<string, Fate>): QuestionReply {
   const of = (fate: Fate) => lines.filter(({ id }) => fates[id] === fate)
-  const no = of('no').map(({ id }) => id)
-  return { yes: byId(of('yes'), ({ as }) => as), no, ...wordOf(reading, no) }
+  return { yes: byId(of('yes'), ({ as }) => as), no: of('no').map(({ id }) => id), ...wordOf(reading) }
 }
 
 /** The answer 拒绝 gives: to all it opened with, and what was ticked since. */
 export function refusing(lines: readonly Line[], reading: Reading): QuestionReply {
   const no = lines.flatMap(({ id }) => (reading.opened.includes(id) || id in reading.ticks ? [id] : []))
-  return { yes: {}, no, ...wordOf(reading, no) }
+  return { yes: {}, no, ...wordOf(reading) }
 }
 
-const wordOf = ({ word }: Reading, no: readonly string[]): { word?: string } => (word.trim() && no.length ? { word: word.trim() } : {})
+const wordOf = ({ word }: Reading): { word?: string } => (word.trim() ? { word: word.trim() } : {})
 
 /** The questions that wait for this page, oldest first, without the lines it `answered` already. */
 export const waitingFor = (questions: readonly AgentQuestion[], answered: ReadonlySet<string>): AgentQuestion[] =>

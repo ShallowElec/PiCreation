@@ -155,6 +155,7 @@ async function setup(
     make?: (secrets: AgentSecrets) => AgentModels
     reply?: (ask: PendingAsk) => AskReply
     error?: (message: string) => void
+    warn?: (message: string) => void
     mode?: AgentMode
     present?: (client: string, account: string) => boolean
     holdRun?: boolean
@@ -325,8 +326,9 @@ async function setup(
     mode: () => ({ is: o.mode ?? 'auto' }),
     systemPrompt: 'You keep notes on a canvas.',
     emit: () => undefined,
+    tell: () => undefined,
     newId: () => `turn-${++turns}`,
-    warn: (message) => expect.fail(message),
+    warn: o.warn ?? ((message) => expect.fail(message)),
     error: o.error ?? ((message) => expect.fail(message)),
   })
   opened.questions!.listen(({ answered }) => answered && agent.answered(opened, answered))
@@ -405,7 +407,7 @@ describe('private project learning', () => {
     expect(state.entries).toEqual(
       expect.arrayContaining([expect.objectContaining({ text: preference, source: 'agent' }), expect.objectContaining(skill)]),
     )
-    agent.reset()
+    await agent.reset()
     const result = await run('该怎么核对剪影？')
     expect(requests[2]).toContain(preference)
     expect(requests[2]).toContain('private:逆光')
@@ -953,7 +955,7 @@ describe('the calling page’s cut decisions', () => {
     expect(t.current().name).toBe('手改的片名')
     expect((await t.receipt(t.turn)).desk?.version).toBeGreaterThan(ended.desk!.version)
     expect(t.stream).toHaveBeenCalledTimes(3)
-    t.agent.reset(t.page)
+    await t.agent.reset(t.page)
     expect(() => t.desk()).toThrow('这个页面')
     expect((await t.receipt(t.turn)).desk).toBeUndefined()
   })
@@ -1047,7 +1049,7 @@ describe('the calling page’s cut decisions', () => {
     expect((await t.live())?.desk?.pending).toBe(true)
     if (stop === 'abort') t.agent.abort(t.page)
     else if (stop === 'disconnect') t.agent.disconnected(t.page.client)
-    else t.agent.reset(t.page)
+    else await t.agent.reset(t.page)
     const ended = await t.receipt(t.turn)
     expect(ended).toMatchObject({ outcome: 'aborted', wrote: false })
     expect(ended.step).toBeUndefined()
@@ -1069,7 +1071,7 @@ describe('AgentService', () => {
     })
     const turn = await agent.prompt(`检查画面${scope}`)
     expect((await receipt(turn.turn)).reply).toBe('看到了：【剪辑定位】')
-    expect(session.bus.undoPreview({ steps: session.bus.stepsOf(turn.turn) })?.label).toBe('Agent：检查画面')
+    expect(session.bus.undoPreview({ steps: session.bus.stepsOf(turn.turn) })?.label).toBe('小派：检查画面')
   })
 
   it('resumes the same paid turn once and undoes both its edits around a manual edit without taking that one', async () => {
@@ -1086,7 +1088,6 @@ describe('AgentService', () => {
     await dispatch('agentPause', [turn, true], page)
     release()
     await expect.poll(live).toMatchObject({ pause: 'paused' })
-    await expect(dispatch('agentPause', [turn, false], { ...page, client: 'other' })).rejects.toThrow('这个页面')
     await expect(dispatch('agentPause', [turn, false], { ...page, principal: holder('other') })).rejects.toThrow('这个页面')
     expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
     session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '手写' } } }, undefined)
@@ -1307,7 +1308,7 @@ describe('AgentService', () => {
     try {
       await started.promise
       const active = (await agent.state(OWNER)).running[0]!
-      expect(active.status).toMatch(/等待模型响应.*图片任务.*本机/s)
+      expect(active.status).toMatch(/正在想怎么做.*本机/s)
       expect(active.status).not.toContain('private')
       expect(active.waitingSince).toBeTypeOf('number')
       await agent.prompt('只检查算力，private-host')
@@ -1597,7 +1598,7 @@ describe('AgentService', () => {
     async (text) => {
       const { agent, receipt } = await setup({ models: fauxAgentModels([fauxAssistantMessage('全部正常')]) })
       const end = await receipt((await agent.prompt(text)).turn)
-      expect(end.reply).toContain('时间线没有画面')
+      expect(end).toMatchObject({ reply: '全部正常', notes: [expect.stringContaining('时间线没有画面'), expect.any(String)] })
       expect((await agent.state(OWNER)).creation).toMatchObject({ state: 'blocked', checksOnly: true })
     },
   )
@@ -1673,7 +1674,7 @@ describe('AgentService', () => {
     expect(session.activity!.newest(1)[0]).toMatchObject({
       title: '检查已结束',
       creation: { state: 'blocked' },
-      said: expect.stringContaining('时间线没有画面'),
+      said: '检查完毕',
     })
     await receipt((await agent.prompt('你好')).turn)
     expect((await agent.state(OWNER)).creation).toBeUndefined()
@@ -1751,10 +1752,10 @@ describe('AgentService', () => {
     expect(await receipt(turn)).toMatchObject({
       outcome: 'done',
       reply: '加好了。',
-      label: 'Agent：在画布上加两张便签，一张灯塔一张海，然后',
+      label: '小派：在画布上加两张便签，一张灯塔一张海，然后',
     })
     const steps = session.bus.stepsOf(turn)
-    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, 'Agent：在画布上加两张便签，一张灯塔一张海，然后'])
+    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, '小派：在画布上加两张便签，一张灯塔一张海，然后'])
     undoTask(session, { actor: 'user' }, { task: turn })
     expect(session.bus.document.nodes).toEqual({})
   })
@@ -1816,7 +1817,7 @@ describe('AgentService', () => {
     [
       'a key refused, naming the provider and the settings where the key is changed',
       'OpenAI API error (401): {"message":"Incorrect API key provided: sk-test-*****0000.","type":"invalid_request_error"}',
-      '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥',
+      '「Faux」拒绝了 API 密钥：在「设置 › 小派」更换密钥',
       'key',
     ],
     [
@@ -1840,7 +1841,7 @@ describe('AgentService', () => {
     [
       'with why it failed',
       fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): no' }),
-      { outcome: 'failed', reason: '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥', detail: 'OpenAI API error (401): no' },
+      { outcome: 'failed', reason: '「Faux」拒绝了 API 密钥：在「设置 › 小派」更换密钥', detail: 'OpenAI API error (401): no' },
     ],
   ])('has the activity say that a turn is over, %s', async (_, reply, expected) => {
     const { agent, session, receipt } = await setup({ models: fauxAgentModels([reply]) })
@@ -1913,9 +1914,9 @@ describe('AgentService', () => {
       args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '海' } },
       actor: 'agent:builtin',
       turn,
-      turnLabel: 'Agent：后来的',
+      turnLabel: '小派：后来的',
     })
-    expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, 'Agent：后来的'])
+    expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, '小派：后来的'])
   })
 
   it('stops a turn when its model calls reach the turn cap and says so on its receipt', async () => {
@@ -1979,8 +1980,56 @@ describe('AgentService', () => {
     await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
     const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
     await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
-    expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: 'Agent：已允许：删除' })
+    expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: '小派：已允许：删除' })
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('what the person writes instead of a yes, once the turn has ended, starts the next with it', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定'), replySeeing('改成夜景')]),
+    })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, false), word: '改成夜景' }, { account: OWNER, admin: true })
+    expect(await receipt('turn-2')).toMatchObject({ reply: '看到了：改成夜景', label: '小派：改成夜景' })
+  })
+
+  it('keeps in the conversation what the person wrote beside an answer when no turn can begin, and tells the next one', async () => {
+    const models = fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定'), replySeeing('said no to q1')])
+    const { agent, session, receipt } = await setup({ models, warn: () => undefined })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    const loggedOut = vi.spyOn(models, 'status').mockResolvedValue([])
+    await session.questions!.answer(id, { ...replying(lines, false), word: '改成夜景' }, { account: OWNER, admin: true })
+    const last = async () => (await agent.talk(session.documentId, { client: 'tab' })).at(-1)
+    await expect.poll(last).toMatchObject({ parts: [{ is: 'answered', text: '改成夜景' }], ended: { outcome: 'error' } })
+    loggedOut.mockRestore()
+    expect((await receipt((await agent.prompt('好了', { client: 'tab' })).turn)).reply).toBe('看到了：said no to q1')
+  })
+
+  it('says that a yes was of no use where the turn was stopped before it was told', async () => {
+    const models = fauxAgentModels([calls(['remove', { id: 'node-1' }]), calls(['ask_page', {}])])
+    const { agent, session } = await setup({ models, warn: () => undefined })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => session.questions!.pending()).toHaveLength(1)
+    const off = session.questions!.listen(({ answered }) => answered && agent.abort({ client: 'tab' }, turn))
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, true), word: '只删这张' }, { account: OWNER, admin: true })
+    off()
+    const notes = async () => (await agent.talk(session.documentId, { client: 'tab' })).flatMap(({ ended }) => ended?.notes ?? [])
+    await expect.poll(notes).toEqual(['这一轮已停止，你的同意没有用上'])
+  })
+
+  it('leaves 先审后改 to the turn it was sent with, and not to one of another page that it is added to', async () => {
+    const { agent, release, receipt } = await setup({ models: fauxAgentModels([calls(['hold', {}]), fauxAssistantMessage('好')]) })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect(agent.prompt('快一点', { client: 'tab' }, undefined, true)).rejects.toThrow('开始新一轮')
+    expect(await agent.prompt('快一点', { client: 'other' }, undefined, true)).toEqual({ turn, unreviewed: true })
+    release()
+    await receipt(turn)
   })
 
   it('hears what the person writes, which lifts their noes, apart from what an answer of theirs has it told', async () => {
@@ -2007,9 +2056,9 @@ describe('AgentService', () => {
     })
     await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
     expect(session.questions!.pending()).toHaveLength(1)
-    const asker = askerOf({ actor: 'agent:builtin', client: 'tab' })
+    const asker = askerOf({ actor: 'agent:builtin' })
     await session.questions!.reads(asker, undefined, 'docs.example')
-    agent.reset({ client: 'tab' })
+    await agent.reset({ client: 'tab' })
     await expect.poll(() => session.questions!.pending()).toEqual([])
     await expect.poll(() => session.questions!.outside(asker, 'turn-2')).toEqual([])
   })
@@ -2041,7 +2090,7 @@ describe('AgentService', () => {
     const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
-    agent.reset({ client: 'tab' })
+    await agent.reset({ client: 'tab' })
     const after = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
     agent.abort({ client: 'tab' })
@@ -2054,7 +2103,7 @@ describe('AgentService', () => {
     const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
-    agent.reset({ client: 'tab' })
+    await agent.reset({ client: 'tab' })
     await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
     release()
@@ -2105,6 +2154,7 @@ describe('AgentService', () => {
       mode: unused,
       systemPrompt: '',
       emit: () => undefined,
+      tell: () => undefined,
       newId: unused,
       warn: (message) => warned.push(message),
       error: (message) => expect.fail(message),

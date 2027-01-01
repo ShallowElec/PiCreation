@@ -108,6 +108,7 @@ function storyStore(over: object = {}) {
     runs: [],
     downloads: { downloads: [] },
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     models: { models: [], folders: [] },
     envs: [],

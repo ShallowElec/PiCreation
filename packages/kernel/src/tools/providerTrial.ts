@@ -34,7 +34,7 @@ import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
 import { aiLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskField, AskRequest, AskValues } from '../shared/ask'
 import { money } from '../shared/image'
-import { messageOf } from '../shared/reason'
+import { messageOf, spaced } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { withoutPaths } from '../withoutPaths'
 import { askerOf, taskOf, type Questions } from '../questions'
@@ -225,7 +225,7 @@ function credentialFields(draft: ProviderDraft): Record<string, AskField> {
     Object.entries(draft.credentials).flatMap(([name, field]): [string, AskField][] => {
       const title = titles.get(name)!
       const said = [nameIn(field.title), plain(field.description ?? '', 200)].filter(Boolean).join('，')
-      const about = { description: `只会发送到 ${draft.keyHosts.join('、')}。\nAgent 的说明：${said}` }
+      const about = { description: `只会发送到 ${draft.keyHosts.join('、')}。\n编写者的说明：${said}` }
       if (field.type === 'secret') return field.optional ? [] : [[`credentials.${name}`, { type: 'secret', title, ...about }]]
       return [[`credentials.${name}`, { type: 'text', title, ...about, ...(field.optional ? { default: '' } : {}) }]]
     }),
@@ -432,7 +432,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         ? { action: 'accept', values: {} }
         : await ask(
             {
-              title: `${asker} 想试用平台「${definition.id}」一次`,
+              title: `${spaced(asker)}想试用平台「${definition.id}」一次`,
               message: cost
                 ? `用最便宜的请求试一次：${what}，预计 ${money(cost)}，由你的账户付费。`
                 : `平台没有公布这个请求的价格，试一次的花费不知道：${what}。`,

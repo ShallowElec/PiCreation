@@ -293,7 +293,7 @@ it('undoes a person’s step by its revision, and offers that only while undo wo
 
 it('shows a step as it is made and as it ends', async () => {
   const view = await shown(page([]))
-  expect(view.text()).toContain('接入 Agent')
+  expect(view.text()).toContain('接入外部 Agent')
   await view.settle(() => hear({ entry: entry('a', { outcome: 'running' }) }))
   expect(view.text()).toContain('进行中')
   await view.settle(() => hear({ entry: entry('a'), unsaved: true }))
@@ -406,7 +406,7 @@ it('preserves the film check and what it found rather than calling an empty cut 
   })
   const view = await shown(page([end]))
   expect(view.said().find((row) => row.startsWith('验收短片'))).toContain('检查已结束')
-  for (const fact of ['本轮结束时：创作受阻', '时间线没有画面', '下一步：添加分镜']) expect(view.text()).toContain(fact)
+  for (const fact of ['结束时：创作受阻', '时间线没有画面', '下一步：添加分镜']) expect(view.text()).toContain(fact)
   expect(view.text()).not.toMatch(/完成任务|成片已交付/)
 })
 

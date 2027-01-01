@@ -308,8 +308,7 @@ export class Trial {
     } else {
       if (!key && !this.interactive)
         throw new Error('Interactive Pi login needs a desktop. Use PICREATION_EVAL_KEY for unattended API key login.')
-      if (!key)
-        console.log('请在评测窗口的「设置 › Agent」中登录。成功后将自动开始真实创作评测，可能产生费用。取消登录或关闭窗口即可中止。')
+      if (!key) console.log('请在评测窗口的「设置 › 小派」中登录。成功后将自动开始真实创作评测，可能产生费用。取消登录或关闭窗口即可中止。')
       target = await signIn(this.page, this.rpc.bind(this), requested, key).catch(() => {
         // The provider or browser error can include the account or callback URL.
         throw new Error('Live login cancelled or failed. Check the provider and model. For multi-step login unset PICREATION_EVAL_KEY.')
@@ -382,8 +381,8 @@ export class Trial {
 
   async turn(label: string, prompt: string, calls: [string, object][]) {
     const page = this.page
-    // Following an edit across pages folds the old line. It is still visible, but inert until it unmounts.
-    const line = page.locator('.agent-line:not([inert])').getByRole('textbox', { name: '让 Agent 做', exact: true })
+    // A line that was just closed is still visible, but inert until it unmounts.
+    const line = page.locator('.agent-line:not([inert])').getByRole('textbox', { name: '对小派说', exact: true })
     if (!(await line.isVisible())) {
       // An empty canvas gives the first picture's prompt focus. A slash there is text, not a shortcut.
       const button = page.getByRole('button', { name: '问小派', exact: true })

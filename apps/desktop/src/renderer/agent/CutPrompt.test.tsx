@@ -30,7 +30,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FIELD = '让 Agent 做'
+const FIELD = '对小派说'
 
 beforeEach(() => {
   vi.spyOn(api, 'agentRecoveries').mockReset().mockResolvedValue([])
@@ -46,6 +46,8 @@ function line(receipt?: Partial<Receipt>, nodes: object = {}) {
     rev: 2,
     document: { nodes, edges: {} },
     runs: [],
+    asks: [],
+    questions: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
     principal: { id: 'person', scopes: ['view', 'edit', 'run'] },
@@ -347,59 +349,6 @@ it('never drops the location or truncates the request to fit the combined prompt
   expect(prompt).toHaveBeenCalledExactlyOnceWith(draft)
 })
 
-it.each([
-  ['waiting', '待补充', '补充信息', 'script'],
-  ['partial', '部分完成', '继续处理', 'board'],
-  ['unverified', '未通过验收', '处理验片问题', 'edit'],
-] as const)(
-  'keeps %s actionable when folded, without resubmitting the paid work or losing a draft',
-  async (outcome, label, action, workspace) => {
-    const prompt = vi.spyOn(api, 'agentPrompt')
-    const message = outcome === 'waiting' ? '还缺少信息' : '第三镜需要核对'
-    const reply = outcome === 'waiting' ? '请提供第三镜台词。' : '已完成全部工作。'
-    const { store, shown } = line({ outcome, message, reply, step: { ...step, workspace }, total: [{ amount: 2, currency: 'USD' }] })
-    await shown.settle(() => store.set({ agentDraft: '只调整第三镜' }))
-    shown.show(<Folded store={store} />)
-    expect(shown.text()).toContain(label)
-    expect(shown.text()).toContain(message)
-    expect(shown.said()).not.toContain('重试')
-    expect(shown.text().includes(reply)).toBe(outcome === 'waiting')
-    if (outcome !== 'waiting') await shown.click('明细')
-    expect(shown.text()).toContain(reply)
-    await shown.click(action)
-    expect(store.state).toMatchObject({ workspace, openAgent: true, agentDraft: '只调整第三镜' })
-    expect(prompt).not.toHaveBeenCalled()
-  },
-)
-
-it('returns to the latest unfinished receipt when folded while reading an earlier success', async () => {
-  const { store, shown } = line({ outcome: 'waiting', at: 1, reply: '请提供灯塔的参考图。' })
-  const agent = store.state.agent!
-  const earlier: Receipt = {
-    ...agent.receipts[0]!,
-    turn: 't0',
-    label: 'Agent：导出',
-    at: 0,
-    outcome: 'done',
-    exportId: 'film',
-    reply: '已导出。',
-  }
-  await shown.settle(() =>
-    store.set({
-      agent: { ...agent, receipts: [...agent.receipts, earlier] },
-      agentPrompts: [...store.state.agentPrompts, { turn: earlier.turn, text: '导出' }],
-    }),
-  )
-  await shown.press(FIELD, 'ArrowUp')
-  await shown.press(FIELD, 'ArrowUp')
-  expect(shown.valueOf(FIELD)).toBe('导出')
-  expect(shown.text()).toContain(earlier.reply)
-  shown.show(<PromptLine store={store} open={false} close={() => undefined} field={createRef()} />)
-  expect(shown.tagged('textarea')).toEqual([])
-  expect(shown.text()).toContain('请提供灯塔的参考图。')
-  expect(shown.said()).toContain('补充信息')
-})
-
 it('folds immediately before the first frame but keeps the field when a moving fold is interrupted', async () => {
   const { store, shown } = line()
   shown.show(null)
@@ -435,15 +384,6 @@ it('folds immediately before the first frame but keeps the field when a moving f
     if (motion.playbackRate < 0) motion.onfinish?.()
   })
   expect(field.current).toBeNull()
-})
-
-it('leaves history for the unsent draft when continuing a receipt', async () => {
-  const { shown } = line({ outcome: 'waiting', reply: '请提供第三镜台词。' })
-  await shown.type(FIELD, '我的新台词')
-  await shown.press(FIELD, 'ArrowUp')
-  expect(shown.valueOf(FIELD)).toBe('雾中灯塔')
-  await shown.click('补充信息')
-  expect(shown.valueOf(FIELD)).toBe('我的新台词')
 })
 
 it('opts in to review on a new turn only, with the current selection even without a box or in and out points', async () => {
@@ -620,7 +560,6 @@ it('restores a single recent picture from a receipt without an instruction or a 
   })
   expect(prompt).not.toHaveBeenCalled()
   expect(shown.valueOf(FIELD)).toBe('')
-  shown.show(<PromptLine store={store} open={false} close={() => undefined} field={createRef()} covered={false} />)
   await shown.click('查看剪辑改动')
   expect(store.state.agentVisit).toEqual({ turn: turn.turn, visit: visit.id })
 })
@@ -657,13 +596,12 @@ it('hides an undone turn’s edit and continuation without offering an older cor
   const last = { ...agent.receipts[0]!, outcome: 'partial' as const, wrote: true, message: '第三镜还没配音' }
   const older = { ...last, turn: 'older' }
   const show = (receipt: Receipt) => shown.settle(() => store.set({ agent: { ...agent, receipts: [receipt, older] } }))
-  const controls = [step.label, '继续处理', '查看剪辑改动']
+  const controls = ['查看剪辑改动']
   await show(last)
   await shown.type(FIELD, words)
   for (const label of controls) expect(shown.said()).toContain(label)
   await show({ ...last, undone: true })
   for (const label of controls) expect(shown.said()).not.toContain(label)
-  expect(shown.text()).toContain(last.message)
   expect(shown.text()).toContain('当前没有可恢复的剪辑改动')
   await show(last)
   for (const label of controls) expect(shown.said()).toContain(label)
@@ -978,7 +916,7 @@ it('withholds the material request when another episode replaces the reviewed sc
   expect(shown.said()).not.toContain('发送备料请求')
 })
 
-it('shares one desk request, ignores stale replies and another page, and keeps pending changes reachable while folded', async () => {
+it('shares one desk request, ignores stale replies and another page, and keeps pending changes reachable', async () => {
   const { store, shown } = line()
   const old = Promise.withResolvers<CutDesk>()
   const pending = { ...visit, state: 'pending' as const, applied: [] }
@@ -988,7 +926,6 @@ it('shares one desk request, ignores stale replies and another page, and keeps p
     .mockResolvedValue({ ...desk, visits: [pending] })
   const update = (t: AgentTurn) => shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [t] } }))
   store.set({ agentManual: turn.turn })
-  shown.show(<Folded store={store} />)
   await update({ ...turn, client: 'other-page', desk: hint })
   expect(read).not.toHaveBeenCalled()
   await update({ ...turn, desk: { version: 2, pending: false } })

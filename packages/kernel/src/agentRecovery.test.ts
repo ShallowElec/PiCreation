@@ -175,3 +175,38 @@ it.each(['broken progress', 'missing request', 'unreadable request'])(
     expect(await kernel.agentRecoveries((await kernel.session()).documentId)).toEqual([])
   },
 )
+
+it('does not go on with an interrupted task in a second window while the first has a turn running', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'picreation-two-windows-'))
+  const waiting = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const pending =
+    (n: number): FauxResponseStep =>
+    (_context, options) => {
+      waiting[n]!.resolve()
+      return new Promise((resolve) =>
+        options!.signal!.addEventListener('abort', () => resolve(fauxAssistantMessage('', { stopReason: 'aborted' })), { once: true }),
+      )
+    }
+  const start = (steps: FauxResponseStep[]) =>
+    createKernel({
+      dataDir: join(root, 'data'),
+      projectsDir: join(root, 'projects'),
+      version: '1.0',
+      agentModels: () => fauxAgentModels(steps),
+    })
+  let kernel = await start([use('read_cut', {}), caption('海面', 0), pending(0)])
+  onTestFinished(async () => {
+    await kernel.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  await kernel.agentPrompt('写两条字幕')
+  await waiting[0]!.promise
+  await kernel.close()
+  kernel = await start([pending(1)])
+  const { documentId } = await kernel.session()
+  const [task] = await kernel.agentRecoveries(documentId)
+  await kernel.dispatch('agentPrompt', ['看看画布', null, null], { client: 'first' })
+  await waiting[1]!.promise
+  await expect(kernel.dispatch('agentResume', [documentId, task!.id], { client: 'second' })).rejects.toThrow('请先结束当前任务')
+  expect((await kernel.agentState()).running).toHaveLength(1)
+})

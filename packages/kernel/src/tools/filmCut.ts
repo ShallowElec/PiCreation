@@ -228,7 +228,7 @@ function applyCut(work: TimelineEdit, edit: CutOperation): Cut | Promise<Cut> {
       created: at.now,
       ...reviewPlace(cut, edit.at),
       text: edit.text,
-      author: ctx.name ?? ctx.principal?.name ?? ctx.accountName ?? 'Agent',
+      author: ctx.name ?? ctx.principal?.name ?? ctx.accountName ?? '小派',
       assignee: edit.assignee ?? '',
     })
     return cut

@@ -48,6 +48,12 @@ export interface CallerContext extends TurnLimits {
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void
+  /** Hears that what `title` names was turned down for `targets` for a limit of the person's (`LimitRefusal`), and why. */
+  limited?(title: string, targets: readonly string[], why: string): void
+  /** The action of that title was done for `targets`. */
+  did?(title: string, targets: readonly string[]): void
+  /** What the built-in agent last said in this turn, where its question may say it again. */
+  said?(): string | undefined
   /** The agent's name, as its person gave it, for 活动; none for the built-in one. */
   name?: string
   /** The page the caller acts for, which questions go to; any page when left out. */
@@ -64,7 +70,7 @@ export interface CallerContext extends TurnLimits {
   /** Their name, as a server's gateway gave it. */
   accountName?: string
   /**
-   * What the turn is called in the undo history, such as `Agent：把这组图换成夜景`. Left out for a task `start_task`
+   * What the turn is called in the undo history, such as `小派：把这组图换成夜景`. Left out for a task `start_task`
    * started, the dispatcher gives the call the task's label.
    */
   turnLabel?: string

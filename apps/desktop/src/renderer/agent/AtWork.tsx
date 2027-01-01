@@ -6,7 +6,7 @@
  * it stays open as an agent begins.
  */
 import type { Place } from '@picreation/core'
-import type { AgentTurn } from '@picreation/kernel/shared/agent'
+import { builtinAgent, type AgentTurn } from '@picreation/kernel/shared/agent'
 import { BUILTIN, modeShown } from '@picreation/kernel/shared/agentMode'
 import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
 import { spaced } from '@picreation/kernel/shared/reason'
@@ -42,7 +42,7 @@ import { ModeBadge, ModeControl, useModeChanges, useModesHere, type ModeAgent } 
 import { Progress } from './Progress'
 import { Results, Who as Named } from './Receipt'
 import { costsText, turnCosts, turnText } from './receiptText'
-import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultReason, resultsOf, type TaskResult } from './results'
+import { atWorkOf, endedOf, hasSheet, openQuestion, openResult, resultsOf, type TaskResult } from './results'
 import './atWork.css'
 
 /** What came of a stop: 「取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
@@ -155,7 +155,7 @@ function useGranted(store: Store, mayOwn: boolean) {
       const shown = modeShown(project ?? undefined, mode, now)
       if (shown.back !== undefined) active.push({ id, name, mode: shown, ...(onPage && { onPage }) })
     }
-    add(BUILTIN, 'Agent', own)
+    add(BUILTIN, '小派', own)
     for (const token of tokens ?? [])
       if (token.expiresAt === null || token.expiresAt > now) add(token.id, token.name, token.mode, token.onPage)
     return active
@@ -234,13 +234,17 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
 const HOLD_MS = 1000
 
 function AtWork({ store, named, inBar }: { store: Store; named: string | undefined; inBar?: 'wide' | 'tight' | undefined }) {
-  const all = useStore(store, (s) => s.agents)
+  const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
+  const everyone = useStore(store, (s) => s.agents)
+  const own = useStore(store, (s) => builtinAgent(s.principal.account))
+  // In the project the person's own 小派 has its button and its conversation.
+  const isElse = useCallback(({ actor }: { actor: string }) => elsewhere !== undefined || actor !== own, [elsewhere, own])
+  const all = useMemo(() => everyone.filter(isElse), [everyone, isElse])
   const builtin = useStore(store, (s) => s.agent)
   const turn = builtin?.running.findLast((t) => t.client === client)
   const following = useStore(store, (s) => s.following)
-  const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
   const results = useStore(store, (s) => s.results)
-  const mine = useStore(store, (s) => s.questions)
+  const mine = useStore(store, (s) => s.questions).filter(isElse)
   const question = useStore(store, (s) => s.question)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const { tokens, grants, refresh } = useGranted(store, mayOwn)
@@ -443,8 +447,7 @@ const Who = ({ agent }: { agent: AgentAtWork }) => <Named name={agentName(agent)
 /** The agent whose task ended last: how that went, and at a press what it came to. */
 function EndedPill({ store, result: { end, word, tone } }: { store: Store; result: TaskResult }) {
   const open = useStore(store, (s) => s.result === end.id && hasSheet(s))
-  const reason = useStore(store, (s) => resultReason(s, end))
-  const name = end.name ?? 'Agent'
+  const name = end.name ?? '小派'
   return (
     <PanelButton
       side="right"
@@ -453,7 +456,7 @@ function EndedPill({ store, result: { end, word, tone } }: { store: Store; resul
       className="home-nav-btn at-work-button"
       data-result-turn={end.turn}
       aria-label={`任务结果：${spaced(name)}${word}`}
-      aria-description={reason}
+      aria-description={end.outcome === 'failed' ? end.reason : undefined}
     >
       <Named name={name} hue={agentHue(end)} />
       <HowEnded word={word} tone={tone} />
@@ -719,7 +722,7 @@ function AgentList({
           .filter(({ end }) => !rows.some(({ actor }) => actor === end.actor))
           .map((result) => (
             <li key={result.end.id} className="folded">
-              <Named name={result.end.name ?? 'Agent'} hue={agentHue(result.end)} />
+              <Named name={result.end.name ?? '小派'} hue={agentHue(result.end)} />
               <HowEnded word={result.word} tone={result.tone} />
               {toResult(result)}
             </li>

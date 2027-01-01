@@ -19,7 +19,7 @@ import { engineState, envsOf, ownMachine, platformState } from '@picreation/kern
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
-import { RepairLink } from '../../agent/Receipt'
+import { RepairLink } from '../../agent/RepairLink'
 import { api } from '../../bridge'
 import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, Trash } from '../../icons'
 import { dateTime } from '../../labels'

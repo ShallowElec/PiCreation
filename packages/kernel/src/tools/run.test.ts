@@ -423,7 +423,7 @@ function serviceFor(
   registry: ToolRegistry,
   dispatcher: Dispatcher,
   models: ReturnType<typeof fauxAgentModels>,
-  mode: AgentMode = 'bypass',
+  mode: AgentMode | (() => AgentMode) = 'bypass',
   emit: (state: AgentState) => void = () => undefined,
 ) {
   if (!registry.get('canvas_view')) registry.register({ ...registry.get('look')!, name: 'canvas_view' })
@@ -437,9 +437,10 @@ function serviceFor(
     dispatcher,
     asks: { ask: unused, cancel: unused },
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
-    mode: () => ({ is: mode }),
+    mode: () => ({ is: typeof mode === 'string' ? mode : mode() }),
     systemPrompt: 'Generate the selected picture.',
     emit,
+    tell: () => undefined,
     newId: () => `local-turn-${++turns}`,
     warn: unused,
     error: unused,
@@ -743,6 +744,124 @@ it('a paid approval spends a single-picture order once, not on the question, and
   expect(session.questions!.pending()).toHaveLength(1)
 })
 
+it.each([
+  ['the picture they said yes to, once the turn that asked is over', true, false],
+  ['the picture they said yes to, while that turn goes on', true, true],
+  ['another picture after a no to all', false, false],
+])('goes by the limits in the words of an answer, even where nothing is asked any more: %s', async (_, yes, runs) => {
+  const { registry, dispatcher, queued } = await setup(['cloud', 'cloud'], { catalog: computeCatalog() })
+  session.runs.hold(true)
+  let mode: AgentMode = 'auto'
+  const draw = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
+  const decide = async () => {
+    mode = 'bypass'
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, yes), word: '只用本机' }, { account: OWNER, admin: true })
+  }
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      draw('p1'),
+      async () => {
+        if (!runs) return fauxAssistantMessage('等你决定')
+        await decide()
+        return draw('p1')
+      },
+      ...(runs ? [] : [draw(yes ? 'p1' : 'p2')]),
+      fauxAssistantMessage('没有画'),
+    ]),
+    () => mode,
+  )
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  const receipts = async () => (await agent.state(OWNER)).receipts
+  await agent.prompt('画一张灯塔')
+  await expect.poll(async () => (await receipts()).length).toBe(1)
+  if (!runs) await decide()
+  await expect.poll(async () => (await receipts()).length).toBe(runs ? 1 : 2)
+  expect((await receipts())[0]?.notes).toContain('按你的要求，没有执行「生成」：本次仅允许在本机运行')
+  expect(queued()).toEqual([])
+})
+
+it.each(['色调暖一点', '导出前检查一下字幕有没有错字'])(
+  'lets a call that waits for its yes go on once by itself, and tells 小派 with its result what was said beside: %s',
+  async (word) => {
+    const { registry, dispatcher } = await setup([])
+    let charged = 0
+    registry.register({
+      name: 'finish',
+      title: '成片',
+      description: 'Joins the film for free, then pays for its sound.',
+      effect: 'run',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      async run(_args, ctx) {
+        const spend = (amount: number) =>
+          ctx.spend({
+            ...{ kind: 'spend', title: '成片', estimate: async () => (amount ? [yuan(amount)] : []) },
+            spend: async () => {
+              charged += amount
+              return []
+            },
+          })
+        // Its free part is done, so the whole call is not to be made again for the rest.
+        await spend(0)
+        await spend(0.5)
+        return { text: 'finished' }
+      },
+    })
+    const heard: string[] = []
+    const agent = serviceFor(
+      registry,
+      dispatcher,
+      fauxAgentModels([
+        fauxAssistantMessage(fauxToolCall('finish', {}), { stopReason: 'toolUse' }),
+        ({ messages }) => {
+          heard.push(...messages.slice(1).map((m) => JSON.stringify(m)))
+          return fauxAssistantMessage(fauxToolCall('add', { name: '夜景' }), { stopReason: 'toolUse' })
+        },
+        fauxAssistantMessage('好了'),
+      ]),
+      'auto',
+    )
+    session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+    const { turn } = await agent.prompt('把灯塔做完')
+    await expect.poll(() => session.questions!.pending()).toHaveLength(1)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, true), word }, { account: OWNER, admin: true })
+    await expect.poll(async () => (await agent.state(OWNER)).receipts.length).toBe(1)
+    expect(heard.filter((message) => message.includes(word))).toEqual([expect.stringMatching(/do not make it again.*finished/)])
+    expect([charged, Object.keys(session.bus.document.nodes).length]).toEqual([0.5, 1])
+    expect(await agent.talk(session.documentId, {})).toMatchObject([
+      { turn, parts: expect.arrayContaining([{ is: 'answered', text: `已允许：成片\n${word}` }]) },
+    ])
+  },
+)
+
+it.each([
+  ['says no more that a picture was not made once 小派 made it', 'p1', undefined],
+  ['still says that a picture was not made once 小派 made another', 'p2', ['按你的要求，没有执行「生成」：本次仅允许在本机运行']],
+])('%s within what the person said', async (_, item, notes) => {
+  const { registry, dispatcher, queued, nodes } = await setup(['cloud', 'local'], { catalog: computeCatalog() })
+  session.runs.hold(true)
+  const draw = (one: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [one] }), { stopReason: 'toolUse' })
+  const moved = () => {
+    if (item === 'p1') session.execute({ command: 'image.setRecipe', args: { id: nodes[0], recipe: { model: 'local' } } }, undefined)
+    return draw(item)
+  }
+  const models = fauxAgentModels([draw('p1'), fauxAssistantMessage('等你决定'), draw('p1'), moved, fauxAssistantMessage('画了')])
+  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  const receipts = async () => (await agent.state(OWNER)).receipts
+  await agent.prompt('画一张灯塔')
+  await expect.poll(async () => (await receipts()).length).toBe(1)
+  const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+  await session.questions!.answer(id, { ...replying(lines, true), word: '只用本机' }, { account: OWNER, admin: true })
+  await expect.poll(async () => (await receipts()).length).toBe(2)
+  expect([queued(), (await receipts())[0]?.notes]).toEqual([[nodes[item === 'p1' ? 0 : 1]], notes])
+})
+
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {
   const catalog = computeCatalog()
   catalog.backends.find((b) => b.id === 'worker')!.billed = true
@@ -825,7 +944,9 @@ it('resumes a comparison without new orders and requires fresh previews before r
   await agent.prompt('画一组灯塔。')
   await expect.poll(async () => (await agent.state(OWNER)).receipts[0]?.counts.generated).toBe(2)
   const { turn } = await agent.prompt('继续按原要求比较。')
-  await expect.poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.reply).toContain('推荐「海岸 · 2」')
+  await expect
+    .poll(async () => (await agent.state(OWNER)).receipts.find((r) => r.turn === turn)?.recommendation?.node)
+    .toBe(Object.keys(session.bus.document.nodes)[1])
   expect(session.generated(turn)).toBe(0)
   expect(focused).toEqual([[Object.keys(session.bus.document.nodes)[1]]])
 })
@@ -872,9 +993,9 @@ it.each([true, false])('submits one paid comparison and recommends only after se
   expect(cards.map(({ card }) => card.results.length)).toEqual([1, 1])
   expect(cards.every(({ card }) => !card.results[0]!.liked)).toBe(true)
   expect(focused).toEqual(vision ? [[cards[1]!.id]] : [])
-  expect(end.reply).toContain(vision ? '推荐「海岸 · 2」' : '画面内容尚未核验')
+  expect(end.reply).toBe('船头视角更清楚。')
+  expect(end.notes).toEqual(vision ? undefined : ['它看不到图：当前模型不支持看图'])
   expect(end.recommendation).toEqual(vision ? { node: cards[1]!.id, asset: cards[1]!.card.results[0]!.asset } : undefined)
-  expect(end.assessment).toBe(vision ? '船头视角更清楚。' : undefined)
 })
 
 it('follows the running image rather than the last queued card, and counts only the pictures this turn delivered', async () => {
@@ -918,7 +1039,7 @@ it('follows the running image rather than the last queued card, and counts only 
   expect(await active()).toBeUndefined()
 })
 
-it('does not tell someone to look for other candidates when the recommendation was the only picture', async () => {
+it('keeps its words as they are when the recommendation was the only picture', async () => {
   const catalog = computeCatalog()
   const { registry, dispatcher } = await setup(['local'], { catalog })
   candidateTools(registry, catalog, 'local')
@@ -935,8 +1056,7 @@ it('does not tell someone to look for other candidates when the recommendation w
   )
   await agent.prompt('只生成一张水彩灯塔，画好后展示给我。')
   const reply = async () => (await agent.state(OWNER)).receipts[0]?.reply
-  await expect.poll(reply).toContain('推荐「灯塔」')
-  expect(await reply()).not.toContain('其他候选')
+  await expect.poll(reply).toBe('灯塔在左侧。')
 })
 
 it.each([
@@ -1162,7 +1282,7 @@ it('still recommends a reviewed original after declining an over-budget revision
 })
 
 it.each([
-  ['text only', false, undefined, '画面内容尚未核验'],
+  ['text only', false, undefined, '已经画好帆船'],
   ['vision with a preview', true, undefined, '没有看到帆船'],
   ['a replaced file', true, 0, '生成文件缺失、已更改或无法读取'],
   ['a damaged unselected second file', true, 1, '生成文件缺失、已更改或无法读取'],
@@ -1191,14 +1311,13 @@ it.each([
   const resolve = models.resolve
   models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
   const service = serviceFor(registry, dispatcher, models)
-  const { turn } = await service.prompt('请画一艘帆船')
+  await service.prompt('请画一艘帆船')
   const words = expect.stringContaining(expected)
   await expect
     .poll(async () => (await service.state(OWNER)).receipts[0])
-    .toMatchObject(corrupt ? { outcome: 'error', message: words } : { outcome: 'done', reply: words })
-  const end = session.activity!.newest(1)[0]!
-  expect(end).toMatchObject({ turn, kind: 'end', ...(corrupt ? { outcome: 'failed', reason: words } : { said: words }) })
-  expect(end.said ?? '').not.toContain('已经画好帆船')
+    .toMatchObject(corrupt ? { outcome: 'error', message: words } : { outcome: 'done', reply: expected })
+  const { notes } = (await service.state(OWNER)).receipts[0]!
+  expect(notes).toEqual(corrupt || vision ? undefined : ['它看不到图：当前模型不支持看图'])
 })
 
 it.each([
@@ -1244,8 +1363,8 @@ it.each([
   ])
   const service = serviceFor(registry, dispatcher, models)
   const { turn } = await service.prompt('只用本机，拆分海报图层。')
-  const words = expect.stringContaining(damaged ? '生成文件缺失' : '已生成 1 个结果')
-  const outcome = damaged ? { outcome: 'error', message: words } : { outcome: 'done', reply: words }
+  const missing = expect.stringContaining('生成文件缺失')
+  const outcome = damaged ? { outcome: 'error', message: missing } : { outcome: 'done', notes: ['这张它还没看过'] }
   await expect
     .poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn))
     .toMatchObject({ ...outcome, counts: { generated: 1 } })
@@ -1268,8 +1387,8 @@ it.each(['p1', 'p2'])('reconciles a failed run only when its own card succeeds n
   const models = fauxAgentModels([draw('p1'), wait('r1'), draw(next), wait('r2'), fauxAssistantMessage('好')])
   const service = serviceFor(registry, dispatcher, models, 'bypass', events.emit)
   const { turn } = await service.prompt('重新生成')
-  const words = expect.stringContaining(next === 'p1' ? '已生成 1 个结果' : '首次生成失败')
-  const outcome = next === 'p1' ? { outcome: 'done', reply: words } : { outcome: 'error', message: words }
+  const first = expect.stringContaining('首次生成失败')
+  const outcome = next === 'p1' ? { outcome: 'done' } : { outcome: 'error', message: first }
   expect(await events.received(1)).toMatchObject({ turn, ...outcome, counts: { generated: 1 } })
 })
 
@@ -2224,7 +2343,7 @@ describe('an agent that read words from outside', () => {
     await call('generate', { items: ['p2'] })
     expect(queued()).toHaveLength(2)
     await call('generate', { items: ['p3'] }, 't2')
-    expect(session.questions!.pending()[0]!.lines[0]!.facts).toContain('Agent 读过外部内容：docs.example')
+    expect(session.questions!.pending()[0]!.lines[0]!.facts).toContain('读过外部内容：docs.example')
   })
 
   it('goes on by its allowance', async () => {
@@ -2679,7 +2798,7 @@ describe('a run the person said no to', () => {
 
   it('starts once the person has written again', async () => {
     const { nodes, call, queued } = await refused(['cloud'], { allowance: yuan(10) })
-    await session.questions!.heard(askerOf({ actor: 'agent:a', client: 'tab' }))
+    await session.questions!.heard(askerOf({ actor: 'agent:a' }))
     await call('generate', { items: ['p1'] })
     expect(queued()).toEqual([nodes[0]])
   })
@@ -2775,7 +2894,7 @@ describe('propose_plan', () => {
         objects: [{ name: '第 1 步新建的卡片' }],
         needs: [1],
         cost: [yuan(0.3)],
-        facts: ['Agent 估计花费 ¥0.30', expect.stringContaining('还不知道会发送到哪个平台')],
+        facts: ['估计花费 ¥0.30', expect.stringContaining('还不知道会发送到哪个平台')],
         irreversible: true,
       },
       { nth: 3, title: '生成', objects: [{ id: nodes[0], name: '灯塔' }], cost: [yuan(0.25)], irreversible: true },
@@ -2988,13 +3107,13 @@ describe('wait_for_run', () => {
     models.resolve = async (...args) => ({ ...(await resolve(...args)), input: vision ? ['text', 'image'] : ['text'] })
     const service = serviceFor(registry, dispatcher, models)
     await service.prompt('执行编辑步骤并检查成图')
-    const report = vision ? '模型回复（已收到预览）：改完后背景变暗了' : '当前模型不支持看图，画面内容尚未核验'
     await expect
       .poll(async () => (await service.state(OWNER)).receipts[0])
       .toMatchObject({
         counts: { generated: 0 },
         outcome: 'done',
-        reply: expect.stringContaining(`编辑步骤已结束。${vision ? '\n' : ''}${report}`),
+        reply: '改完后背景变暗了',
+        ...(!vision && { notes: ['它看不到图：当前模型不支持看图'] }),
       })
   })
 

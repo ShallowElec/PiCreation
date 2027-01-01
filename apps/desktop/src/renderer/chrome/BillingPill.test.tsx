@@ -84,6 +84,7 @@ function pills(machines: MachineInfo[], colab: Partial<ColabStatus> = {}, remote
   const session = {
     runs: [],
     asks: [],
+    questions: [],
     backend: { models: [], backends: [] },
     history: {},
     downloads: { downloads: [] },

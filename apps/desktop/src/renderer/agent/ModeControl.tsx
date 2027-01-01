@@ -4,6 +4,7 @@
  */
 import {
   AGENT_MODES,
+  BUILTIN,
   MODE_NAMES,
   modeNow,
   modeShown,
@@ -161,6 +162,16 @@ export function ModeSetting({
   const { id, name, onPage } = agent
   const mode = modeShown(here ?? undefined, agent.mode, Date.now())
   return <ModeControl agent={{ id, name, mode, onPage }} changed={changed} />
+}
+
+/** How far 小派 goes by itself, which it may do otherwise in the open project (`agentModesHere`). */
+export function OwnMode({ store }: { store: Store }) {
+  const own = useStore(store, (s) => s.preferences.agentMode)
+  const [ids, setIds] = useState<string[]>([])
+  const refresh = useCallback(() => setIds([BUILTIN]), [])
+  useModeChanges(store, refresh)
+  const [here, read] = useModesHere(store, ids)
+  return <ModeSetting agent={{ id: BUILTIN, name: '小派', mode: own }} here={here.get(BUILTIN)} changed={read} />
 }
 
 /** The mode of `agent` as a badge while it is let loose or for a time, whose press goes back; nothing else has one. */

@@ -6,9 +6,8 @@ import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import * as icon from '../icons'
 import { useStore, type Store } from '../store'
-import { Stat } from '../ui/labels'
 import { editingStep, followBlocked, pageTurn } from './follow'
-import { activity, spendText } from './receiptText'
+import { activity } from './receiptText'
 import { openCutVisit } from './useCutDesk'
 
 /** An automatically opened proposal stays closed once dismissed. Following again is an explicit request to revisit it. */
@@ -70,20 +69,15 @@ export function CutActivity({
   store,
   turn,
   manual,
-  compact,
   recent,
   changes,
-  status,
 }: {
   store: Store
   turn: AgentTurn
   manual: boolean
-  compact: boolean
   recent: CutVisit | undefined
   changes: ReactNode
-  status: ReactNode
 }) {
-  const { label, tip, text } = spendText(turn)
   const [changing, setChanging] = useState(false)
   const pause = async () => {
     setChanging(true)
@@ -111,18 +105,10 @@ export function CutActivity({
   return (
     <div className="agent-activity">
       <div className="agent-activity-text" role="status">
-        {status}
         {step && step !== activity(turn) && <span className="agent-last">{step}</span>}
         {reason && <span className="agent-reason">{reason}</span>}
       </div>
       {changes}
-      {!compact && (
-        <span className="agent-spend" data-tip={tip}>
-          <Stat label={label} mono>
-            {text}
-          </Stat>
-        </span>
-      )}
       <div className="agent-actions">
         <button
           type="button"
@@ -139,34 +125,26 @@ export function CutActivity({
         >
           {manual ? '跟随小派' : '取消跟随'}
         </button>
-        {compact ? (
-          <button className="link" type="button" onClick={() => store.set({ openAgent: true })}>
-            展开小派
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="pill"
-              data-tip={turn.pause ? '继续这一轮，不重做已完成的操作' : '完成当前操作后暂停'}
-              disabled={changing || turn.stopping}
-              onClick={() => void pause()}
-            >
-              <icon.Play playing={!turn.pause} />
-              {turn.pause ? '继续' : '暂停'}
-            </button>
-            <button
-              type="button"
-              className="pill"
-              data-tip="停止这一轮，保留修改。已提交的生成会继续完成"
-              disabled={turn.stopping}
-              onClick={takeOver}
-            >
-              <icon.Stop />
-              停止并接管
-            </button>
-          </>
-        )}
+        <button
+          type="button"
+          className="pill"
+          data-tip={turn.pause ? '继续这一轮，不重做已完成的操作' : '完成当前操作后暂停'}
+          disabled={changing || turn.stopping}
+          onClick={() => void pause()}
+        >
+          <icon.Play playing={!turn.pause} />
+          {turn.pause ? '继续' : '暂停'}
+        </button>
+        <button
+          type="button"
+          className="pill"
+          data-tip="停止这一轮，保留修改。已提交的生成会继续完成"
+          disabled={turn.stopping}
+          onClick={takeOver}
+        >
+          <icon.Stop />
+          停止并接管
+        </button>
       </div>
     </div>
   )

@@ -523,7 +523,7 @@ export function registerCutProduction(
       const prefs = parts.preferences(account).agent
       const provider = providers.find((p) => p.loggedIn !== null && (prefs.provider === null || p.id === prefs.provider))
       const model = prefs.provider && prefs.model ? prefs.model : provider?.latest
-      if (!provider || !model) throw new KernelError('unavailable', '请先登录支持图片的 Agent 模型')
+      if (!provider || !model) throw new KernelError('unavailable', '请先为小派登录支持图片的模型')
       const cap = prefs.turnCap
       const details: AskDetail[] = [
         { type: 'fact', label: '发送至', value: `${provider.name} · ${model}` },

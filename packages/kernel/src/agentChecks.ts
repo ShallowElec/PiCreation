@@ -115,34 +115,16 @@ function finding(name: string, { computeReport: report, inspection: info }: Tool
   }
 }
 
-/** Name the request, not a predicted action. Only fixed labels can reach the status, never words from an approval. */
-export function openingStatus(
-  phase: 'view' | 'model' | 'approval' | 'steer',
-  text: string,
-  checksOnly: boolean,
-  film: boolean,
-  compute?: ComputeTarget,
-): string {
+/** What the turn is about to do and the bounds it goes by: fixed labels, never words of the person or of an approval. */
+export function openingStatus(phase: 'view' | 'model' | 'approval' | 'steer', checksOnly: boolean, compute?: ComputeTarget): string {
   const stage = {
-    view: '正在获取项目视图',
-    model: '等待模型响应',
+    view: '正在看你的项目',
+    model: '正在想怎么做',
     approval: '已收到答复，等待继续',
     steer: '已收到补充，等待继续',
   }[phase]
-  let subject: string | undefined
-  if (film) subject = '短片'
-  else if (phase !== 'approval') {
-    const picture = /图片|图像|出图|生图|配图|插画|海报|照片|绘制|画[一张个幅]|(?:生成|做|出).{0,6}张|\b(?:images?|pictures?|draw)\b/i
-    if (/分镜|\bstoryboards?\b/i.test(text)) subject = '分镜'
-    else if (/剧本|\b(?:screenplay|script)s?\b/i.test(text)) subject = '剧本'
-    else if (/剪辑|时间线|字幕|\btimeline\b/i.test(text)) subject = '剪辑'
-    else if (/视频|动画|\bvideos?\b/i.test(text)) subject = '视频'
-    else if (picture.test(text)) subject = '图片'
-    else if (/画布|卡片|节点|\bcanvas\b/i.test(text)) subject = '画布'
-    else if (/模型|算力|显卡|\b(?:models?|gpu)\b/i.test(text)) subject = '模型与算力'
-  }
-  const goal = words(subject && `${subject}任务`, checksOnly ? '只检查' : undefined, compute && TARGETS[compute])
-  return goal ? `${stage}\n${goal}` : stage
+  const bounds = words(checksOnly ? '只检查' : undefined, compute && TARGETS[compute])
+  return bounds ? `${stage}\n${bounds}` : stage
 }
 
 /** Stop unchanged loops, not a search that explores new options or sees a changing catalogue. */
@@ -393,24 +375,19 @@ export class PictureReview {
     this.#pick = { node, asset: this.#selected.get(node)!.preview }
   }
 
-  async reply(
-    session: Session,
-    turn: string,
-    text: string,
-  ): Promise<Pick<Receipt, 'outcome' | 'reply' | 'message' | 'recommendation' | 'assessment'>> {
+  /** What became of the turn's pictures, to stand beside what the agent says of them. */
+  async facts(session: Session, turn: string): Promise<Partial<Pick<Receipt, 'outcome' | 'message' | 'notes' | 'recommendation'>>> {
     const count = session.generated(turn)
-    if (!count && !this.#runs.size && !this.#pick) return { outcome: 'done', reply: text }
-    const failed = (message: string) => ({ outcome: 'error' as const, reply: '', message })
+    if (!count && !this.#runs.size && !this.#pick) return {}
+    const failed = (message: string) => ({ outcome: 'error' as const, message })
     for (const entry of this.#runs.values()) {
-      if (entry.outcome === 'failed') return failed(`生成未全部完成：${entry.reason ?? '请查看任务详情'}`)
-      if (entry.outcome !== 'done') return { outcome: 'done', reply: '生成任务尚未完成，请在画布上查看进度。' }
+      if (entry.outcome === 'failed') return failed(`有一张没做出来：${entry.reason ?? '请看任务详情'}`)
+      if (entry.outcome !== 'done') return { notes: ['还在生成，做好的会出现在画布上'] }
     }
     const missing = '生成文件缺失、已更改或无法读取，请检查任务结果。'
-    const sizes = new Set<string>()
     let reviewed = this.#files.size > 0 || this.#selected.size > 0
-    for (const [asset, result] of this.#files) {
+    for (const asset of this.#files.keys()) {
       if (!(await assetAvailable(session, asset))) return failed(missing)
-      sizes.add(`${result.width}×${result.height}`)
       if (!this.#shown.has(asset)) reviewed = false
     }
     for (const asset of this.#parts) {
@@ -431,21 +408,10 @@ export class PictureReview {
         return failed('画布上的结果已更改，请重新检查当前版本。')
       if (!this.#shown.has(result.asset)) reviewed = false
     }
-    const size = sizes.size === 1 ? `（${[...sizes][0]}）` : ''
-    const facts = count ? `已生成 ${count} 个结果${size}。` : this.#runs.size ? '编辑步骤已结束。' : ''
-    const review =
-      reviewed && text
-        ? `\n模型回复（已收到预览）：${text}`
-        : `${this.vision ? '未逐一查看成图' : '当前模型不支持看图'}，画面内容尚未核验。`
     if (this.#pick && this.#selected.get(this.#pick.node)?.preview !== this.#pick.asset)
       return failed('推荐的画面已更改，请重新比较候选图。')
-    const best = this.#pick && reviewed && readImage(session.bus.document.nodes[this.#pick.node])
-    const choice = best ? `推荐「${best.name}」。` : ''
-    return {
-      outcome: 'done',
-      reply: facts + choice + review,
-      ...(best && this.#pick && { recommendation: this.#pick }),
-      ...(reviewed && text && { assessment: session.activity?.cut(text) ?? withoutSecrets(text) }),
-    }
+    if (!reviewed)
+      return { notes: [this.vision ? `${this.#selected.size > 1 ? '这几张' : '这张'}它还没看过` : '它看不到图：当前模型不支持看图'] }
+    return this.#pick ? { recommendation: this.#pick } : {}
   }
 }

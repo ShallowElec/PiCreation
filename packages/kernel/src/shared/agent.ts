@@ -50,7 +50,7 @@ export interface AgentTurn {
   turn: string
   /** The page that asked for it. */
   client?: string
-  /** What the turn is called in the undo history, `Agent：` and the start of the prompt. */
+  /** What the turn is called in the undo history, `小派：` and the start of the prompt. */
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string
@@ -121,14 +121,14 @@ export interface Receipt {
   exportId?: string
   step?: AgentStep
   desk?: CutDeskHint
-  /** The reply shown to the person, grounded in the turn's results when it made pictures or checked a film. */
+  /** What it said last, word for word. */
   reply: string
   /** A non-blocking notice for the person who asked, independent of any later review decision. */
   warning?: string
   /** A reviewed take, not a star on every version of the card. */
   recommendation?: { node: string; asset: string }
-  /** The model's own words, without repeating the kernel's verified facts in the result panel. */
-  assessment?: string
+  /** What the kernel knows and its words may leave out, such as pictures it never looked at. Shown beside them. */
+  notes?: string[]
   /** Why it stopped, in words for the person, when it did not end by itself. */
   message?: string
   /** What the model's provider said of a failed request, as it said it, for 明细. */
@@ -163,6 +163,12 @@ export type AgentRecovery =
       target?: { episodeId: string; cutId: string }
       stopped?: string
     }
+
+/** The turn that words began or joined; `unreviewed`, they asked for 先审后改 and joined one that began without it. */
+export interface Begun {
+  turn: string
+  unreviewed?: true
+}
 
 export interface AgentState {
   /** The open project's film, independent of whether the last conversation turn has ended. */

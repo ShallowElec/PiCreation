@@ -197,7 +197,7 @@ export function confirmInvite(
 
 /** What agent `agent` of `tokens` is called, the built-in one or that of a token. */
 export function agentName(agent: string, tokens: readonly { id: string; name: string }[]): string {
-  const name = agent === BUILTIN ? '内置 Agent' : tokens.find(({ id }) => id === agent)?.name
+  const name = agent === BUILTIN ? '小派' : tokens.find(({ id }) => id === agent)?.name
   if (name === undefined) throw new Error('没有这个 Agent')
   return name
 }

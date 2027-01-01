@@ -7,13 +7,26 @@ import type { ProjectDocument, Risk } from '@picreation/core'
 import type { CallRecord } from '../activity'
 import type { AgentMode } from '../shared/agentMode'
 import { OWNER } from '../auth'
+import { LimitRefusal } from '../computeTarget'
 import { cardTitle, money, readImage, sumCosts } from '../shared/image'
 import { stepsOf } from '../shared/steps'
 import { studioSummary } from '../shared/studio'
 import { KernelError } from '../shared/rpc'
 import { nameIn } from '../plain'
 import type { QuestionLine } from '../shared/question'
-import { askerOf, cardState, digestOf, runDigest, runsOf, taskOf, without, type Questions, type Ruling, type Wanted } from '../questions'
+import {
+  askerOf,
+  cardState,
+  digestOf,
+  runDigest,
+  runsOf,
+  saidOf,
+  taskOf,
+  without,
+  type Questions,
+  type Ruling,
+  type Wanted,
+} from '../questions'
 import type { Session } from '../session'
 import { HEADROOM, origin, upToCent, type Allowance, type Consent, type Need, type SpendGate, type SpendRequest } from '../spend'
 import type { Cost } from '@picreation/plugin-api'
@@ -227,7 +240,7 @@ export class SpendConsent {
       stands: () => {
         // Outside spends, such as a billed machine connection, have no job snapshot to recheck against the new location.
         if (request.kind === 'spend' && compute !== caller.limits?.compute)
-          throw new KernelError('refused', '运行位置已更改，请按新限制重新确认这次操作')
+          throw new LimitRefusal('运行位置已更改，请按新限制重新确认这次操作')
         // Said while the price was looked up: made again, the call is put to them beside it.
         const no = this.#refused(request)
         if (no && no.id !== before?.id) throw this.#waiting(no, no.title, this.#p.audience, undefined)
@@ -266,7 +279,7 @@ export class SpendConsent {
       who: askerOf(caller),
       ...(turn === undefined ? {} : { turn }),
       agent: origin(caller.actor, undefined).label,
-      ...(record.task.task === undefined ? {} : { task: record.task.task }),
+      ...saidOf(caller, record),
       account: caller.account ?? OWNER,
       ...(def.admin ? { scope: 'admin' as const } : {}),
       ...(Object.keys(cards)[0] === undefined ? {} : { node: Object.keys(cards)[0] }),
