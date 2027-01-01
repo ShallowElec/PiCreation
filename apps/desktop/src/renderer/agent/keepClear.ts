@@ -1,8 +1,8 @@
 /**
  * Keeps the open conversation off what 小派 edits while the page follows it: what is edited is scrolled beside or under it,
- * and where there is no room the conversation folds into its button, until 小派 asks something or is done.
+ * and where there is no room the conversation folds into its button, until 小派 asks something or is done, or the person takes over.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { useStore, type State, type Store } from '../store'
 import { asksInTalk } from './conversation'
 import { deskFor, followStep, pageTurn } from './follow'
@@ -44,63 +44,63 @@ function bring(el: Element, panel: DOMRect, scroller: Element | null): boolean {
 
 const isPlaced = (workspace: State['workspace']): workspace is keyof typeof PLACES => workspace in PLACES
 
-/** The edit this page shows now as it follows its turn; a new one for each. */
+/** The edit this page shows now as it follows its turn. An object or a key that each new one changes, and no news of its progress. */
 function followed(store: Store, s: State) {
   const turn = pageTurn(s)
   if (!turn || s.home || s.place.place !== 'canvas' || !isPlaced(s.workspace) || asksInTalk(s)) return
   if (s.agentVisit?.turn === turn.turn) return s.agentVisit
   if (s.agentManual === turn.turn) return
-  return s.agentEdit?.workspace === s.workspace ? s.agentEdit : followStep(turn, deskFor(store, turn))
+  if (s.agentEdit?.workspace === s.workspace) return s.agentEdit
+  const step = followStep(turn, deskFor(store, turn))
+  return step && `${step.index} ${step.rev}`
 }
 
 /**
- * Whether the conversation stands at the window's edge, away from its button, as that is enough to keep clear. `quiet` is
- * set as it comes back by itself, which takes no focus.
+ * Folds the conversation at most once in a turn, and not in one where the person opened or used it. `quiet` is set as it
+ * comes back by itself, which takes no focus. Answers what keeps it open for the rest of the turn.
  */
 export function useKeepClear(
   store: Store,
   panel: RefObject<HTMLElement | null>,
   close: (byKey: boolean) => void,
   quiet: RefObject<boolean>,
-): boolean {
+): () => void {
   const open = useStore(store, (s) => s.agentLine)
   const aside = useStore(store, (s) => s.agentAside)
   const turn = useStore(store, (s) => pageTurn(s)?.turn)
-  const asks = useStore(store, asksInTalk)
+  // Another page or a press on this one takes the turn over too.
+  const over = useStore(store, (s) => asksInTalk(s) || pageTurn(s)?.turn !== s.agentAside || s.agentManual === s.agentAside)
   const shown = useStore(store, (s) => followed(store, s))
   const workspace = useStore(store, (s) => s.workspace)
-  const [edge, setEdge] = useState(false)
-  if (edge && !open) setEdge(false)
-  /** The turn in which the person opened it again, over what is edited. */
-  const kept = useRef<string>(undefined)
+  /** The turn in which it folds no more. */
+  const settled = useRef<string>(undefined)
+  const keep = useCallback(() => {
+    settled.current = pageTurn(store.state)?.turn
+  }, [store])
 
   useEffect(() => {
     if (aside === null) return
-    if (open) {
-      kept.current = aside
-      store.set({ agentAside: null })
-    } else if (asks || turn !== aside) {
+    if (open) store.set({ agentAside: null })
+    else if (over) {
       quiet.current = true
       store.set({ agentLine: true, agentAside: null, unread: false, peek: null })
     }
-  }, [store, open, aside, asks, turn, quiet])
+  }, [store, open, aside, over, quiet])
 
   useLayoutEffect(() => {
     const talk = panel.current
     if (!open || !shown || !turn || !talk || !isPlaced(workspace)) return
     const places = PLACES[workspace]
     const check = () => {
-      // The person writes, or wants it here.
-      if (kept.current === turn || store.state.agentDraft.trim()) return
+      const { agentDraft, agentDrafts } = store.state
+      if (settled.current === turn || agentDraft.trim() || agentDrafts.length) return
       const at = talk.getBoundingClientRect()
-      const atEdge = new DOMRect(innerWidth - 14 - at.width, at.top, at.width, at.height)
-      const clears = (rect: DOMRect) =>
-        places.every(([place, scroller]) => {
-          const el = document.querySelector(place)
-          return !el || bring(el, rect, scroller && document.querySelector(scroller))
-        })
-      if (clears(at)) return
-      if (clears(atEdge)) return setEdge(true)
+      const clear = places.every(([place, scroller]) => {
+        const el = document.querySelector(place)
+        return !el || bring(el, at, scroller && document.querySelector(scroller))
+      })
+      if (clear) return
+      settled.current = turn
       store.set({ agentAside: turn })
       close(talk.contains(document.activeElement))
     }
@@ -113,5 +113,5 @@ export function useKeepClear(
       size.disconnect()
     }
   }, [store, panel, close, open, shown, turn, workspace])
-  return edge
+  return keep
 }

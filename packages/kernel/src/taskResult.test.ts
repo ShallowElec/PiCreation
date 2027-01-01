@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { exportIntentKey, exportIntentWarnings } from './shared/exportIntent'
 import type { FilmExport } from './shared/film'
-import { exportCheck, inspectionIssue, taskResult } from './taskResult'
+import { exportCheck, inspectionIssue, reviewedResult, taskResult } from './taskResult'
 
 const tail = { code: 'black', start: 49.25, end: 49.5, message: '检测到黑场，请确认是否为创作意图' } as const
 const record: FilmExport = {
@@ -29,6 +29,17 @@ it('recognizes the six-frame fade in the same file, not another interval, episod
   expect(review({ ...record, video: { ...record.video, asset: 'b'.repeat(64) + '.mp4' } })).toContain('黑场')
   expect(review({ ...record, fps: 48, frames: 2376 })).toContain('黑场')
   expect(review({ ...record, range: { start: 24, end: 1212 } })).toContain('黑场')
+})
+
+it('keeps what else was noted at the end of a turn when the person decides on its film', () => {
+  const check = {
+    ...exportCheck('first', record),
+    issue: '转场偏快',
+    program: { episodeId: 'first', cutId: 'final', whole: true, stamp: '1' },
+  }
+  const evidence = { summary: { text: '改好了', tools: [] }, checks: new Map([['film', check]]), notes: ['旧的提醒'] }
+  const { notes } = reviewedResult(evidence, true, accepted, ['旧的提醒', '没有执行「生成」'])
+  expect(notes).toEqual(['没有执行「生成」'])
 })
 
 it('preserves distinct edges on the same frames and filters only findings inside the reviewed segment', () => {

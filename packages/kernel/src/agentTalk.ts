@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { privateProjectFolder } from './projectFiles'
 import { withoutSecrets } from './said'
 import { keyFile, machineVault } from './secrets'
@@ -182,7 +183,8 @@ export class AgentTalk {
     const was = this.#find(session, account, turn)?.ended
     if (!was) return
     const { message: _message, notes: _notes, exportId: _exportId, ...rest } = was
-    this.end(session, account, turn, { ...rest, ...facts })
+    const now = { ...rest, ...facts }
+    if (!isDeepStrictEqual(now, was)) this.end(session, account, turn, now)
   }
 
   /** Deletes the conversation but for the turns `running` still adds to. */

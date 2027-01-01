@@ -166,3 +166,22 @@ export function taskResult(
   if (draftNote) return { ...answer, outcome: 'done', notes: [`剪辑里有一处要你看看：${draftNote}`] }
   return { ...answer, outcome: 'done' }
 }
+
+/** What a turn's result went by, and the notes it came with. */
+export interface Evidence {
+  summary: Pick<TurnSummary, 'text' | 'tools'>
+  checks: ReadonlyMap<string, Inspection>
+  notes: readonly string[] | undefined
+}
+
+/** The result by what the person has decided since, with those of the turn's `notes` that it did not come with. */
+export function reviewedResult(
+  { summary, checks, notes: came }: Evidence,
+  wrote: boolean,
+  accepted: ReadonlySet<string>,
+  notes: readonly string[] = [],
+) {
+  const result = taskResult(summary, wrote, checks, accepted)
+  const all = [...(result.notes ?? []), ...notes.filter((note) => !came?.includes(note))]
+  return all.length ? { ...result, notes: all } : result
+}

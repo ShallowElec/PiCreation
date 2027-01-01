@@ -139,15 +139,6 @@ function following(monitor: number) {
     width: right - left,
     height: bottom - top,
   })
-  vi.stubGlobal('innerWidth', 1440)
-  vi.stubGlobal(
-    'DOMRect',
-    class {
-      constructor(left: number, top: number, width: number, height: number) {
-        return box(left, left + width, top, top + height)
-      }
-    },
-  )
   vi.stubGlobal('requestAnimationFrame', (next: () => void) => (queueMicrotask(next), 1))
   const { store, page, hasLine } = panel({ workspace: 'edit', agent })
   // What the page lays out: this DOM has no layout.
@@ -164,7 +155,7 @@ function following(monitor: number) {
 
 it('folds off the monitor while 小派 edits there, and comes back at the end without the focus', async () => {
   const { store, page, hasLine, edits } = following(1100)
-  await page.settle(() => store.set({ openAgent: true }))
+  await page.settle(() => store.set({ agentLine: true }))
   const before = hasLine()
   await edits()
   const during = hasLine()
@@ -174,7 +165,7 @@ it('folds off the monitor while 小派 edits there, and comes back at the end wi
 
 it('comes back for a question, though the turn goes on', async () => {
   const { store, page, hasLine, edits } = following(1100)
-  await page.settle(() => store.set({ openAgent: true }))
+  await page.settle(() => store.set({ agentLine: true }))
   await edits()
   const during = hasLine()
   const asked = await askedQuestions((message) => expect.fail(message))
@@ -188,21 +179,45 @@ it('comes back for a question, though the turn goes on', async () => {
   expect([during, hasLine(), page.text().includes('小派想删除')]).toEqual([false, true, true])
 })
 
-it.each([
-  ['the monitor ends before it, moved to the window’s edge', 1000, ''],
-  ['the person is writing', 1100, '再慢一点'],
-])('stays open when %s', async (_, monitor, agentDraft) => {
+it.each<[string, number, Partial<State>]>([
+  ['the monitor ends before it', 780, {}],
+  ['the person is writing', 1100, { agentDraft: '再慢一点' }],
+  ['the person edits what another agent wrote', 1100, { agentDrafts: [{ name: 'Codex', text: '第二镜放慢' }] }],
+])('stays open when %s', async (_, monitor, at) => {
   const { store, page, hasLine, edits } = following(monitor)
-  await page.settle(() => store.set({ openAgent: true, agentDraft }))
+  await page.settle(() => store.set({ agentLine: true, ...at }))
   await edits()
   expect(hasLine()).toBe(true)
 })
 
-it('stays once the person opens it again over what is edited', async () => {
+it.each(['opens it, before the first edit', 'opens it again', 'presses inside it', 'goes through it by key'])(
+  'stays for the rest of the turn once the person %s',
+  async (how) => {
+    const { store, page, hasLine, edits } = following(1100)
+    if (how.startsWith('opens')) {
+      if (how.endsWith('again')) {
+        await page.settle(() => store.set({ agentLine: true }))
+        await edits()
+        expect(hasLine()).toBe(false)
+      }
+      await page.settle(() => store.set({ openAgent: true }))
+    } else {
+      await page.settle(() => store.set({ agentLine: true }))
+      await page.fire(how.startsWith('presses') ? 'pointerdown' : 'keydown', 'ask-panel')
+    }
+    await edits()
+    expect(hasLine()).toBe(true)
+  },
+)
+
+it('comes back as the person takes the page over, and folds no more in that turn', async () => {
   const { store, page, hasLine, edits } = following(1100)
-  await page.settle(() => store.set({ openAgent: true }))
+  await page.settle(() => store.set({ agentLine: true }))
   await edits()
-  await page.settle(() => store.set({ openAgent: true }))
+  const seen = [hasLine()]
+  await page.settle(() => store.set({ workspace: 'script', agentManual: 't1' }))
+  seen.push(hasLine())
+  await page.settle(() => store.set({ workspace: 'edit', agentManual: null }))
   await edits()
-  expect(hasLine()).toBe(true)
+  expect([...seen, hasLine()]).toEqual([false, true, true])
 })

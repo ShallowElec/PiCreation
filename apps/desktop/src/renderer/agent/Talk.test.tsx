@@ -470,6 +470,16 @@ it('shows in every window of the person that a cut waits to be confirmed, and in
   expect(view.text()).toContain('等你')
 })
 
+it('has 停止 beside its button while the page folded the conversation off what 小派 edits', async () => {
+  const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  const mine = { ...working, client }
+  const agent = { providers: [], running: [mine], receipts: [] } as never
+  const view = await page([], { agentLine: false, agentAside: 't1', agent })
+  view.show(<Header store={view.store} />)
+  await view.click('停止小派')
+  expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
+})
+
 it('says 在做 on its button while 小派 works for the person in any window and the conversation is closed', async () => {
   const view = await page([], { agentLine: false })
   view.show(<Header store={view.store} />)

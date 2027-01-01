@@ -121,7 +121,7 @@ test('the first running picture stays clear of the conversation with 小派, ope
 
     const field = window.getByRole('textbox', { name: '对小派说' })
     await field.press('Escape')
-    const ask = window.getByRole('button', { name: '在做，问小派', exact: true })
+    const ask = window.getByRole('button', { name: '问小派', exact: true })
     await expect(ask).toHaveAttribute('data-tip', /已完成 0\/3/)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(480, 740))
     await window.waitForFunction(() => innerWidth === 480)
@@ -360,7 +360,7 @@ test('小派 at work is told in its conversation and, closed, by its button, and
     await expect(line).toBeFocused()
     await line.press('Escape')
     await expect(line).toHaveCount(0)
-    const item = window.getByRole('button', { name: '在做，问小派', exact: true })
+    const item = window.getByRole('button', { name: '问小派', exact: true })
     await expect(item).toHaveAttribute('data-tip', /^小派正在做：/)
     await expect(item.locator('.menu-news')).toBeVisible()
     await expect(atWork.getByRole('button', { name: /^Agent：/ })).toHaveCount(0)

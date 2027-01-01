@@ -72,7 +72,7 @@ import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
 import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolDef, ToolRegistry, ToolResult } from './tools/registry'
-import { exportCheck, taskResult, type Inspection } from './taskResult'
+import { exportCheck, reviewedResult, taskResult, type Evidence, type Inspection } from './taskResult'
 import { withoutPaths } from './withoutPaths'
 
 type Interaction = Parameters<AgentModels['login']>[2]
@@ -273,7 +273,7 @@ type Ended = Omit<Receipt, 'entries' | 'total' | 'counts' | 'desk'> & {
   wrote: boolean
   privateOwner?: string
   edits?: CutEdits
-  evidence?: { summary: Pick<TurnSummary, 'text' | 'tools'>; checks: Map<string, Inspection> }
+  evidence?: Evidence
 }
 
 /**
@@ -868,9 +868,9 @@ export class AgentService {
       )
     })
     const accepted = await this.#intents.keys(session, account)
-    for (const { account: whose, turn, evidence, wrote } of this.#ended.get(session) ?? [])
+    for (const { account: whose, turn, evidence, wrote, notes: kept } of this.#ended.get(session) ?? [])
       if (evidence && whose === account) {
-        const { outcome, message, notes, exportId } = taskResult(evidence.summary, wrote, evidence.checks, accepted)
+        const { outcome, message, notes, exportId } = reviewedResult(evidence, wrote, accepted, kept)
         this.#talk.correct(session, account, turn, {
           outcome,
           ...(message !== undefined && { message }),
@@ -1340,10 +1340,11 @@ export class AgentService {
         const { entries, total } = session.ledger.turn(ended.turn)
         const desk = edits?.hint
         if (evidence) {
+          const { notes } = ended
           delete ended.message
           delete ended.notes
           delete ended.exportId
-          Object.assign(ended, taskResult(evidence.summary, ended.wrote, evidence.checks, accepted))
+          Object.assign(ended, reviewedResult(evidence, ended.wrote, accepted, notes))
         }
         const receipt = {
           ...ended,
@@ -1765,7 +1766,7 @@ export class AgentService {
     if (inspections) {
       for (const check of inspections.values()) {
         if (check.reviewPoints?.some((p) => p.intentKey) || check.findings?.some((f) => f.key))
-          return { ...result, evidence: { summary: answer, checks: inspections } }
+          return { ...result, evidence: { summary: answer, checks: inspections, notes: result.notes } }
       }
     }
     // A completed render recorded by the main workbench is evidence even without a separate audit_cut report.

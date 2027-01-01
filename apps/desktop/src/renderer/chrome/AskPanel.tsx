@@ -46,19 +46,28 @@ export function AskPanel({ store }: { store: Store }) {
     store.set({ agentAside: null })
   }, [store, home, mayEdit, close])
   useTalk(store)
+  const keep = useKeepClear(store, panel, close, quiet)
   useEffect(() => {
     if (!asked) return
     quiet.current = false
+    keep()
     store.set({ openAgent: false, agentLine: true, unread: false, peek: null })
     // Already open, the field takes the keys again; opening, it takes them once it is there.
     if (!store.state.agentDrafts.length) field.current?.focus()
-  }, [asked, store])
-  const edge = useKeepClear(store, panel, close, quiet)
+  }, [asked, store, keep])
   useAskKey(store, !home && (away || !onCanvas) && mayEdit)
   const right = useUnderButton(!home && mayEdit)
   if (home || !mayEdit) return null
   return (
-    <div ref={panel} className="ask-panel" style={{ '--under': `${edge ? 0 : right}px` } as CSSProperties} hidden={exporting}>
+    <div
+      ref={panel}
+      className="ask-panel"
+      style={{ '--under': `${right}px` } as CSSProperties}
+      hidden={exporting}
+      onFocusCapture={keep}
+      onPointerDownCapture={keep}
+      onKeyDownCapture={keep}
+    >
       {!exporting && <ClaimAsks />}
       {!open && <Peeked store={store} />}
       <PromptLine store={store} open={open} close={close} field={field} quiet={quiet} covered={away || exporting} />

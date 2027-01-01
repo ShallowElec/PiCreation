@@ -15,7 +15,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import { send, tell } from '../actions/commands'
-import { randomId } from '../bridge'
+import { api, randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { lacksPicture } from '@picreation/kernel/shared/settingPictures'
@@ -494,19 +494,20 @@ function AskAgent({ store }: { store: Store }) {
     if (!work?.stopped) return turnText(turn)
   })
   const waits = useStore(store, (s) => !s.agentLine && asksPerson(s))
-  const aside = useStore(store, (s) => s.agentAside !== null)
+  /** The turn whose edit the page folded the conversation off. */
+  const aside = useStore(store, (s) => (s.agentLine ? null : s.agentAside))
   const unread = useStore(store, (s) => s.unread)
   /** That it works, in the place of its name, and what it does where the page folded the conversation off that. */
   const line = doing && !waits ? (aside ? doing.split('\n')[0]! : '在做') : undefined
   const mood = useStore(store, moodOf)
   const keyOf = useKeyOf(store)
   if (!available) return null
-  return (
+  const button = (
     <button
       type="button"
       className={`home-nav-btn ask-agent${open ? ' lit' : ''}`}
       aria-expanded={open}
-      aria-label={waits ? '等你决定，问小派' : line ? `${line}，问小派` : '问小派'}
+      aria-label={waits ? '等你决定，问小派' : '问小派'}
       aria-description={waits ? '小派在等你决定' : doing ? `小派正在做：${doing}` : unread ? '小派有新的话' : undefined}
       data-tip={open ? '收起小派' : waits ? '小派在等你决定' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
       onClick={(e) => {
@@ -525,6 +526,16 @@ function AskAgent({ store }: { store: Store }) {
       )}
       {(doing || waits || unread) && <span className={doing && !waits ? 'menu-news busy' : 'menu-news'} />}
     </button>
+  )
+  return (
+    <>
+      {aside !== null && doing && (
+        <icon.IconButton label="停止小派" onClick={() => void api.stopAgent(aside).catch(act.failed)}>
+          <icon.Stop />
+        </icon.IconButton>
+      )}
+      {button}
+    </>
   )
 }
 
