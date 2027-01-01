@@ -154,7 +154,8 @@ export function ScriptWorkspace({
   const showShotCol = hasShots && !focus
   const litIndex = showShotCol && litShotId ? plan.shots.findIndex((shot) => shot.id === litShotId) : -1
   const current = plan.shots[litIndex]
-  const extracting = mayEdit && !locked && selection.text.length > 0 && plan.script.startsWith(selection.text, selection.start)
+  const stands = selection.text.length > 0 && plan.script.startsWith(selection.text, selection.start)
+  const extracting = mayEdit && !locked && stands
 
   // Fallback for browsers without native textarea sizing. Restore the page after an extraction, not after each selection.
   useLayoutEffect(() => {
@@ -254,11 +255,11 @@ export function ScriptWorkspace({
     } else selectQuote(plan.script.slice(jump.start, jump.end) === jump.text ? jump : null, true)
   }, [jump, store, plan.shots, plan.script, selectQuote, selection])
 
-  // What 小派 showed by going there is not what the person selected.
+  // What 小派 showed by going there is not what the person selected, and a passage rewritten since is no longer there.
   useEffect(() => {
-    store.set({ scriptSelection: selection.text && !equal(selection, lastVisit.current) ? selection : null })
+    store.set({ scriptSelection: stands && !equal(selection, lastVisit.current) ? selection : null })
     return () => store.set({ scriptSelection: null })
-  }, [store, selection])
+  }, [store, selection, stands])
 
   const clearSelection = () => {
     const editor = editorRef.current

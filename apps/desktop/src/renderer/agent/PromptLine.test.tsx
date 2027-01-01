@@ -255,7 +255,7 @@ it('keeps what is typed while a prompt is on its way and does not take the page 
   await shown.settle(() => pending.resolve({ turn: 't1' }))
   expect(shown.valueOf(FIELD)).toBe('再画一张夜景')
   expect(store.state.workspace).toBe('script')
-  expect(store.state.agentPrompts).toEqual([{ turn: 't1', text: '雾中灯塔', pointed: { page: 'script' } }])
+  expect(store.state.agentPrompts).toEqual([{ turn: 't1', text: '雾中灯塔' }])
 })
 
 const node = (id: string) => ({ [id]: { id, type: 'text', position: { x: 4000, y: 0 }, params: { name: id, text: '远处的灯塔' } } })

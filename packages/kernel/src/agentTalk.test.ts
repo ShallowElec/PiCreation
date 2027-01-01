@@ -106,10 +106,17 @@ it('keeps what the last question pointed at, to ask it again after a restart, bu
   const pointed = await ask(first.kernel, '灯塔亮起')
   await ended(first.kernel, first.documentId, 2)
   await first.kernel.close()
-  const { kernel, documentId } = await start([fauxAssistantMessage('好')])
+  const { kernel, documentId } = await start([fauxAssistantMessage('好'), fauxAssistantMessage('好')])
   expect((await read(kernel, documentId)).map((turn) => turn.pointed)).toEqual([undefined, pointed])
   await ask(kernel, `sk-ant-api03-${'a'.repeat(40)}`)
   expect((await ended(kernel, documentId, 3)).map((turn) => turn.pointed)).toEqual([undefined, undefined, undefined])
+  const last = await ask(kernel, '风停了')
+  await ended(kernel, documentId, 4)
+  await kernel.close()
+  // Asked before anything read the conversation, as the page is open again at once.
+  const again = await start([fauxAssistantMessage('好')])
+  await say(again.kernel, '再短些')
+  expect((await ended(again.kernel, again.documentId, 5)).map((turn) => turn.pointed)).not.toContainEqual(last)
 })
 
 /** A reply that keeps the last message its request held, as a turn that is new to the model brings it. */

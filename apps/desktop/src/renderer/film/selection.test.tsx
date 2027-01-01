@@ -1,7 +1,7 @@
 /** What is selected goes along between the pages of a film: the canvas, 剧本, 分镜 and 剪辑. */
 import type { ActivityNews } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmId, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
@@ -299,4 +299,22 @@ it.each<[string, Workspace, string]>([
       .scrolled()
       .map(({ attrs }) => attrs.class),
   ).toEqual([shot])
+})
+
+it('lets go of the passage for 小派 once the script under it is rewritten, and not for a change after it', async () => {
+  const store = filmStore()
+  const id = filmId('story', 'episode')
+  const write = (script: string) => {
+    const { doc, rev } = store.state
+    const story = doc.nodes[id]!
+    store.set({ doc: { ...doc, nodes: { ...doc.nodes, [id]: { ...story, params: { ...story.params, script } } } }, rev: rev + 1 })
+  }
+  write('潮水退去。')
+  store.set({ workspace: 'script', passageGoes: true })
+  const shown = mount(<Page store={store} />)
+  await shown.fire('mouseup', 'script-editor', {}, { value: '潮水退去。', selectionStart: 0, selectionEnd: 5 })
+  await shown.settle(() => write('潮水退去。\n船笛响起。'))
+  expect([store.state.scriptSelection?.text, shown.tagged('mark').length]).toEqual(['潮水退去。', 1])
+  await shown.settle(() => write('海面起雾，灯塔亮了。\n船笛响起。'))
+  expect([store.state.scriptSelection, shown.tagged('mark').length]).toEqual([null, 0])
 })

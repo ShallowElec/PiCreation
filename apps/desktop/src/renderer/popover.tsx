@@ -340,8 +340,9 @@ export function Tips() {
       <div className="tip" aria-hidden="true" ref={ref}>
         {tip.pictures.length > 0 && (
           <span className="tip-pictures">
-            {tip.pictures.map((asset) => (
-              <img key={asset} src={thumbUrl(asset, 128)} alt="" />
+            {/* Two cards can show the same file. */}
+            {tip.pictures.map((asset, index) => (
+              <img key={`${index}:${asset}`} src={thumbUrl(asset, 128)} alt="" />
             ))}
           </span>
         )}

@@ -247,7 +247,7 @@ it('shows with a question what it pointed at, and points at that again when it i
   const agent = { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [receipt] } as never
   const pointed = { page: 'canvas' as const, cards: [{ id: 'gone-since' }], chips: ['已选 3 张'] }
   const parts = [{ is: 'asked' as const, text: '哪张更好？', with: pointed.chips }]
-  const steer = { turn: 't1', text: '参考这张', pointed: { page: 'canvas' as const, cards: [{ id: 'other' }] } }
+  const steer = { turn: 't1', text: '参考这张' }
   const failed = turn({ parts, pointed, ended: over({ outcome: 'error' }) })
   const view = await page([failed], { agent, agentPrompts: [steer], agentDraft: '换个说法' })
   expect(view.text()).toContain('已选 3 张')

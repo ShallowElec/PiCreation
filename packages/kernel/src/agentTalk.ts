@@ -102,8 +102,7 @@ export class AgentTalk {
   /** Answers once what the person said is on disk, or that failed, which is no reason to do nothing. */
   begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder' | 'pointed'>, first: TalkPart): Promise<void> {
     const thread = this.#thread(session, account)
-    // It can hold a long passage, and only the last turn is ever asked again.
-    for (const earlier of thread.turns) delete earlier.pointed
+    forgetPointed(thread.turns)
     const { pointed, ...rest } = turn
     const isClean = pointed && isDeepStrictEqual(pointed.passage?.text, pointed.passage && withoutSecrets(pointed.passage.text))
     thread.turns.push({
@@ -262,6 +261,7 @@ export class AgentTalk {
     thread.loaded = this.#load(session, account).then(
       (turns) => {
         thread.turns.unshift(...turns)
+        forgetPointed(thread.turns.slice(0, -1))
         // The questions that lapsed are forgotten with the next change of theirs.
         if (turns.some(({ lapsed }) => lapsed)) void this.#keep(session, account)
       },
@@ -402,6 +402,11 @@ const clean = <P extends TalkPart>(part: P): P =>
         ...(part.is === 'asked' && part.with && { with: part.with.map((chip) => withoutSecrets(chip)) }),
       }
     : part
+
+/** What a turn pointed at can hold a long passage, and only the last turn is ever asked again. */
+function forgetPointed(earlier: readonly Kept[]): void {
+  for (const kept of earlier) delete kept.pointed
+}
 
 const sizeOf = (part: TalkPart) => ('text' in part ? part.text.length : 0)
 

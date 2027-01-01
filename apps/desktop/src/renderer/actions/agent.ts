@@ -81,7 +81,7 @@ export async function askAgent(
     const { turn } = begun
     tellUnreviewed(begun)
     store.set({
-      agentPrompts: [{ turn, text, ...(pointed && { pointed }) }, ...store.state.agentPrompts],
+      agentPrompts: [{ turn, text }, ...store.state.agentPrompts],
       ...(store.state.followPrompt === followPrompt ? { followPrompt: { turn } } : { agentManual: turn, agentSeek: null }),
       ...(field && store.state.agentDraft.trim() === text && { agentDraft: '' }),
     })
