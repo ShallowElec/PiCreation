@@ -1892,13 +1892,16 @@ button.card2d-prompt {
   box-shadow: var(--sr-float);
 }
 
-/* Among the chips it is near the foot of the open part, which would cut it off: it opens upwards, and nothing cuts it. */
-.card2d-chips .card2d-input-menu {
+/*
+ * Among the chips it is near the foot of the open part, which would cut it off: it opens upwards, and nothing cuts it.
+ * Where that part scrolls it opens `within` it, since lifting the cut would lose how far it is scrolled.
+ */
+.card2d-chips .card2d-input-menu:not(.within) {
   top: auto;
   bottom: calc(100% + 4px);
 }
 
-.card2d-body[data-prompt]:has(.card2d-chips .card2d-input-menu) {
+.card2d-body[data-prompt]:has(.card2d-chips .card2d-input-menu:not(.within)) {
   overflow: visible;
 }
 

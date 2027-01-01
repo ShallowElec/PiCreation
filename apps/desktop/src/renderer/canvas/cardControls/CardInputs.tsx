@@ -117,11 +117,14 @@ export function CardInputs({
   const backend = useStore(store, (s) => s.backend)
   const [menuOpen, setMenuOpen] = useState(false)
   const pickerRef = useRef<HTMLSpanElement>(null)
+  /** The card's open part scrolls, in a window too short for it, and the menu with it. */
+  const [within, setWithin] = useState(false)
   useEffect(() => {
     if (!expanded) setMenuOpen(false)
   }, [expanded])
   useEffect(() => {
     if (!menuOpen) return
+    if (within) pickerRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest' })
     const down = (e: PointerEvent) => {
       if (!pickerRef.current?.contains(e.target as Node)) setMenuOpen(false)
     }
@@ -137,7 +140,7 @@ export function CardInputs({
       document.removeEventListener('pointerdown', down, true)
       document.removeEventListener('keydown', key, true)
     }
-  }, [menuOpen])
+  }, [menuOpen, within])
 
   const knownModel = backend.models.some((m) => m.id === model)
   const spec = modelInputs(backend, model, output)
@@ -316,14 +319,18 @@ export function CardInputs({
                 aria-expanded={menuOpen}
                 aria-label="添加输入"
                 data-tip={`添加输入：${optional.map((o) => o.name).join('、')}`}
-                onClick={() => setMenuOpen((o) => !o)}
+                onClick={(e) => {
+                  const part = e.currentTarget.closest('.card2d-body[data-prompt]')
+                  setWithin(!!part && part.scrollHeight > part.clientHeight)
+                  setMenuOpen((o) => !o)
+                }}
               >
                 <Plus />
                 <span>添加输入</span>
                 <ChevronDown />
               </button>
               {menuOpen && (
-                <div className="card2d-input-menu" role="menu" aria-label="选择输入用途">
+                <div className={`card2d-input-menu${within ? ' within' : ''}`} role="menu" aria-label="选择输入用途">
                   {optional.map((img) => {
                     const count = slotTotals.get(img.role) ?? 0
                     return (
