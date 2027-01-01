@@ -427,6 +427,29 @@ it.each([
   expect(prompt).not.toHaveBeenCalled()
 })
 
+it('has one bright button while a question waits: the one that allows', async () => {
+  const view = await page([turn()], { questions: await two() })
+  await view.type('对小派说', '改成夜景')
+  const bright = view.tagged('button').filter((button) => button.class?.split(' ').includes('primary'))
+  expect(bright).toHaveLength(1)
+  expect(view.saidIn('talk-foot')).toContain('同意 2 项')
+  expect(view.saidIn('primary')).toEqual(['同意 2 项'])
+})
+
+it('says why it cannot be allowed while the words are too many, until they fit', async () => {
+  const answer = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const view = await page([turn()], { questions: await two() })
+  await view.type('对小派说', '夜'.repeat(503))
+  const why = '和回答一起发送的文字最多 500 字，请缩短 3 个字'
+  const long = view.text().includes(why)
+  await view.click('同意 2 项')
+  expect([long, answer.mock.calls.length]).toEqual([true, 0])
+  await view.type('对小派说', '夜'.repeat(500))
+  expect(view.text()).not.toContain('请缩短')
+  await view.click('同意 2 项')
+  expect(answer).toHaveBeenCalledOnce()
+})
+
 it('lets go of a recalled prompt once it was sent as an answer', async () => {
   vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
   const view = await page([turn()], { questions: await two(), agentPrompts: [{ turn: 't0', text: '改成夜景' }] })

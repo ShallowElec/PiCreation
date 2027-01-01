@@ -192,9 +192,8 @@ function Questions({
   }, [arrived, id, question, goOn, go, here, sending, over])
 
   const answer = (reply: QuestionReply) => {
-    if (sending || id === null) return
-    if (reply.word && reply.word.length > WORD)
-      return setProblem(`和回答一起发送的文字最多 ${WORD} 字，请缩短 ${reply.word.length - WORD} 个字`)
+    // Why not stands over the buttons as long as they are too many.
+    if (sending || id === null || tooLong(reply.word)) return
     setSending(true)
     setProblem(undefined)
     api.answerQuestion(id, reply).then(
@@ -244,6 +243,10 @@ function Questions({
     />
   )
 }
+
+/** Why no answer can take `word` along, or undefined. */
+const tooLong = (word = ''): string | undefined =>
+  word.length > WORD ? `和回答一起发送的文字最多 ${WORD} 字，请缩短 ${word.length - WORD} 个字` : undefined
 
 /** What the main button says is agreed to: 「允许删除 2 张」, or of several kinds 「同意 4 项，最多 US$0.16」. */
 function agreeText(lines: readonly QuestionLine[], doc: State['doc'], price: ReturnType<typeof priceOfAll>): string {
@@ -330,7 +333,8 @@ function Sheet({
   const lost = where === 'sheet' && !!reply.word && !reply.no.length
   const named = `${/^\w/.test(agent) ? ' ' : ''}${spaced(agent)}`
   const only = `写给${named}的话只随拒绝发送：勾掉不要的，或点「拒绝」`
-  const why = lost ? only : agreed.length ? undefined : '还没有勾选'
+  const long = tooLong(reply.word)
+  const why = long ?? (lost ? only : agreed.length ? undefined : '还没有勾选')
   // The keys would answer what the last answer brought up, unread.
   const still = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return
@@ -363,9 +367,9 @@ function Sheet({
       还有 {others} 个
     </button>
   )
-  const trouble = (problem ?? (pressOnly || undefined)) && (
+  const trouble = (long ?? problem ?? (pressOnly || undefined)) && (
     <p className="question-problem" role="alert">
-      {problem ?? '回车不会回答，请点按钮，或按空格'}
+      {long ?? problem ?? '回车不会回答，请点按钮，或按空格'}
     </p>
   )
   return (

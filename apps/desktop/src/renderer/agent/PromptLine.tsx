@@ -317,7 +317,7 @@ export function PromptLine({
           {!signedOut && (!running || !!text.trim()) && (
             <button
               type="button"
-              className="btn small primary"
+              className={answers ? 'btn small' : 'btn small primary'}
               disabled={!text.trim() || !canAsk || resumed || sending || running?.stopping || !!blocked}
               onClick={() => void send()}
             >
