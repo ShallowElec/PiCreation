@@ -67,11 +67,13 @@ export type Counted = Pick<Standing, 'changes' | 'came' | 'still' | 'picture'> &
   id: string
   unlisted?: true
   redrawn?: boolean | undefined
+  /** Only its edit steps made that. */
+  edited?: boolean
 }
 
 /** Whether a run put a new picture in the place of one the card had. */
-export const isRedrawn = ({ came, picture, redrawn }: Omit<Counted, 'id'>): boolean =>
-  !came && !!redrawn && !!picture?.before && !!picture.after
+export const isRedrawn = ({ came, picture, redrawn, edited }: Omit<Counted, 'id'>): boolean =>
+  !came && !!redrawn && !edited && !!picture?.before && !!picture.after
 
 /**
  * What was done to `records` in words, each with its count: 「加了 3 张图」, or 张卡片 where not all that came are pictures, 「删了 1 张卡片」,

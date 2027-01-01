@@ -1,5 +1,5 @@
 /** What a task came to, for 「任务结果」 and 活动: a line for each card, film record and setting it changed, worked out from 活动 alone. */
-import { CANCELLED, joined, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
+import { CANCELLED, EDIT_RUN, joined, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
 import { SETTLED } from '@picreation/kernel/shared/api'
 import { readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
@@ -32,6 +32,8 @@ export interface Line {
   run?: ActivityView
   /** A run of the task made a picture on it. */
   made: boolean
+  /** Only runs of its edit steps did. */
+  edited?: boolean
   /** What its runs cost. */
   cost: Cost[]
   /** All that `entries` did to it was undone. */
@@ -82,6 +84,7 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
     else if (kind === 'run')
       for (const { id, name } of targets) {
         const line = lineOf(id, name)
+        if (changes.length) line.edited = entry.title === EDIT_RUN && (!line.made || !!line.edited)
         Object.assign(line, { run: entry, made: line.made || changes.length > 0, cost: sumCosts([...line.cost, ...cost]) })
         line.changes = joined(line.changes, changes)
       }

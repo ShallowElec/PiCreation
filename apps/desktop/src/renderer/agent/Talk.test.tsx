@@ -1,5 +1,5 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
-import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
+import { EDIT_RUN, type ActivityNews, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
@@ -185,6 +185,13 @@ it.each([
 ])('calls no sound a picture that was %s', async (_, sides, words) => {
   const view = await page([turn()], {}, [{ ...ran, changes: [{ node: 'dusk', field: 'picture', ...sides }] }])
   expect(view.said()).toContain(`明细：花了 US$0.12，用时 38 秒，${words}`)
+})
+
+it('does not call it drawn anew where only edit steps ran, whose picture an undo leaves', async () => {
+  const sides = { before: { asset: 'old.png' }, after: { asset }, still: true as const }
+  const edit: ActivityView = { ...ran, title: EDIT_RUN, changes: [{ node: 'dusk', field: 'picture', ...sides }] }
+  const view = await page([turn()], {}, [edit])
+  expect(view.said()).toContain('明细：花了 US$0.12，用时 38 秒，出了 1 张新图')
 })
 
 it('ends with the picture, what to do with it, and cost, time and changes in one line', async () => {

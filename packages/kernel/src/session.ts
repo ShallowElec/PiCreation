@@ -45,7 +45,15 @@ import { RunEstimates } from './runEstimates'
 import { RunRecovery } from './runRecovery'
 import { callOfRun, runEntry, RunQueue, Unwatched, type Lane, type RunOrigin } from './runs'
 import { throttleRuns } from './runsThrottle'
-import { CANCELLED, joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
+import {
+  CANCELLED,
+  EDIT_RUN,
+  joined,
+  type ActivityChange,
+  type ActivityEntry,
+  type ActivityPage,
+  type ActivityView,
+} from './shared/activity'
 import { PIA, PRIVATE_TURN } from './shared/agent'
 import type { History, HistoryNews, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -1056,7 +1064,7 @@ export class Session {
         ...(origin.account === undefined ? {} : { account: origin.account }),
         ...(origin.turn === undefined ? {} : { turn: origin.turn }),
         ...(by?.task === undefined ? {} : { task: by.task }),
-        title: r.kind === 'steps' ? '运行编辑步骤' : '生成',
+        title: r.kind === 'steps' ? EDIT_RUN : '生成',
         targets: [{ id: r.node, name: nameIn(this.bus.document, r.node) }],
         ...(by ? { of: [by.id] } : {}),
       })

@@ -75,6 +75,9 @@ export function joined(changes: readonly ActivityChange[], later: readonly Activ
 /** The `reason` of a run that failed because someone called it off. */
 export const CANCELLED = '已取消'
 
+/** The `title` of a run of a card's edit steps alone, whose results stay when its turn is undone. */
+export const EDIT_RUN = '运行编辑步骤'
+
 export interface ActivityEntry {
   id: string
   /** When it began, in ms since the epoch, and how long it took. */
