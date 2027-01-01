@@ -26,7 +26,7 @@ export interface Line {
   /** What it showed before and shows since, where that changed. */
   picture?: { before?: ActivityValue; after?: ActivityValue }
   came?: 'new' | 'deleted'
-  /** The card came, and is a picture. */
+  /** The card came or shows something else, which is a picture. */
   still?: true
   /** Its last run in the task. */
   run?: ActivityView

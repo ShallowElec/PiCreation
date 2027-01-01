@@ -71,7 +71,7 @@ const pictureOf = (node: NodeRecord | undefined): ActivityValue | undefined => {
 }
 
 /** Whether the card is a picture: it shows a still, or with nothing made yet makes one. */
-function isStill(node: NodeRecord): boolean {
+export function isStill(node: NodeRecord | undefined): boolean {
   const p = readImage(node)
   const shown = p && shownResult(p)
   return !!p && (shown ? kindOf(shown) : (p.recipe?.output ?? 'image')) === 'image'
@@ -132,7 +132,10 @@ function nodeChanges(
       },
     ]
   const [old, now] = [readImage(before), readImage(after)]
-  const picture = equal(was, is) ? [] : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
+  const still = is && isStill(after) ? { still: true as const } : {}
+  const picture = equal(was, is)
+    ? []
+    : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}), ...still }]
   const recipe = Object.keys(old && now ? RECIPE_TITLES : {}).flatMap((key) =>
     differs(id, `recipe.${key}`, old!.recipe?.[key as keyof typeof RECIPE_TITLES], now!.recipe?.[key as keyof typeof RECIPE_TITLES], cut),
   )

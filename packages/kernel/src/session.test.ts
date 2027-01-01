@@ -363,7 +363,12 @@ const noteAt = (x: number) => ({ type: TEXT, position: { x, y: 0 }, params: { na
 
 describe('Session', () => {
   it.each<[string, Partial<Recipe>, boolean, object]>([
-    ['one that made pictures', { model: 'cloud' }, false, { outcome: 'done', changes: [{ field: 'picture' }], cost: [yuan(0.4)] }],
+    [
+      'one that made pictures',
+      { model: 'cloud' },
+      false,
+      { outcome: 'done', changes: [{ field: 'picture', still: true }], cost: [yuan(0.4)] },
+    ],
     ['one that failed', { width: 4000, height: 4000 }, false, { outcome: 'failed', reason: '显存不足' }],
     ['one cancelled', {}, true, { outcome: 'failed', reason: '已取消' }],
   ])('has the activity say how a run ended: %s', async (_, recipe, cancelled, expected) => {

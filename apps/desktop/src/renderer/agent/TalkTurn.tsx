@@ -13,7 +13,7 @@ import type { TalkEnd, TalkPart, TalkTurn } from '@picreation/kernel/shared/talk
 import { memo, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
-import { linesOf, type Line } from '../activity/outcome'
+import { hasSettled, linesOf, type Line } from '../activity/outcome'
 import { tasksOf, undoIdOf, wasUndone, type Task } from '../activity/tasks'
 import type { Read } from '../activity/useActivity'
 import { clock, taskCostText } from '../activity/words'
@@ -334,6 +334,7 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
           <SettingsText store={store} text={note} />
         </p>
       ))}
+      {task && !hasSettled(task.entries) && <p className="talk-note">还在生成，做好的会出现在画布上</p>}
       <CutReceipt store={store} end={end} plan={creation} last={last} />
       {last && end.outcome === 'capped' && (
         <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>

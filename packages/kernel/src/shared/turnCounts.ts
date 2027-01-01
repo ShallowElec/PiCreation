@@ -36,7 +36,7 @@ export interface Standing {
   /** What is other than it was, but for the picture and whether the card came or went. */
   changes: ActivityChange[]
   came?: 'new' | 'deleted'
-  /** The card came, and is a picture. */
+  /** The card came or shows something else, which is a picture. */
   still?: true
   /** What it showed before and shows since, where that changed. */
   picture?: { before?: ActivityValue; after?: ActivityValue }
@@ -55,7 +55,7 @@ export function standingOf(all: readonly ActivityChange[]): Standing | undefined
   return {
     changes: byRole(all.filter((change) => change !== card && change !== shown && !isNothing(change))),
     ...(came && { came }),
-    ...(came === 'new' && isStill && { still: true as const }),
+    ...((came === 'new' ? isStill : shown?.still) && { still: true as const }),
     ...(!equal(before, after) && { picture: { ...(before && { before }), ...(after && { after }) } }),
   }
 }
@@ -73,18 +73,22 @@ export const isRedrawn = ({ came, picture, redrawn }: Omit<Counted, 'id'>): bool
 
 /**
  * What was done to `records` in words, each with its count: 「加了 3 张图」, or 张卡片 where not all that came are pictures, 「删了 1 张卡片」,
- * 「重画了 1 张图」 and 「改了 2 处」. A record of the film comes and goes with its first and last edit, which is a change to whoever made it.
+ * 「重画了 1 张图」, or 「重新生成了 1 项」 where not all drawn anew are pictures, and 「改了 2 处」. A record of the film comes and goes with its
+ * first and last edit, which is a change to whoever made it.
  */
 export function countWords(records: readonly Counted[]): [count: number, words: string][] {
   const came = ({ id, came }: Counted) => (filmPlace(id) ? undefined : came)
   const added = records.filter((r) => came(r) === 'new')
   const deleted = records.filter((r) => came(r) === 'deleted').length
-  const redrawn = records.filter(isRedrawn).length
+  const redrawn = records.filter(isRedrawn)
   const changed = records.filter((r) => !came(r) && (r.came || r.changes.length || r.unlisted || (r.picture && !r.redrawn))).length
   return [
     [added.length, `加了 ${added.length} ${added.every(({ still }) => still) ? '张图' : '张卡片'}`] as [number, string],
     [deleted, `删了 ${deleted} 张卡片`] as [number, string],
-    [redrawn, `重画了 ${redrawn} 张图`] as [number, string],
+    [redrawn.length, redrawn.every(({ still }) => still) ? `重画了 ${redrawn.length} 张图` : `重新生成了 ${redrawn.length} 项`] as [
+      number,
+      string,
+    ],
     [changed, `改了 ${changed} 处`] as [number, string],
   ].filter(([count]) => count > 0)
 }

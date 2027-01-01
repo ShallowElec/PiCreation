@@ -35,7 +35,7 @@ export interface ActivityChange {
   title?: string
   before?: ActivityValue
   after?: ActivityValue
-  /** For a card that came: it is a picture, not a video, a sound or a card of another kind. */
+  /** What came, a card or what it shows, is a picture, not a video, a sound or a card of another kind. */
   still?: true
   /** For a key or a token, of which nothing else is kept. */
   secret?: 'replaced' | 'removed'
@@ -65,8 +65,8 @@ export function joined(changes: readonly ActivityChange[], later: readonly Activ
     const at = all.findIndex((c) => c.node === change.node && c.field === change.field && c.line === change.line)
     if (at < 0) all.push(change)
     else {
-      const { after: _was, ...first } = all[at]!
-      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }) }
+      const { after: _was, still: _still, ...first } = all[at]!
+      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }), ...(change.still && { still: change.still }) }
     }
   }
   return all

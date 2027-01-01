@@ -123,6 +123,22 @@ it.each([
   expect([shown, still, page.text()]).toEqual(['重新生成 2 张 Ctrl+Enter', '重新生成 2 张 Ctrl+Enter', ''])
 })
 
+it.each([
+  ['with the tip its control has come to have', '撤销「小派：重画了 1 张图」 Ctrl+Z'],
+  ['away with its control’s', null],
+])('a tip goes %s while the pointer stays', async (_, now) => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => frames.push(next))
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  const page = mount(<Tips />)
+  const button = control('撤销「修改参数」 Ctrl+Z', true)
+  Object.assign(button, { closest: () => button })
+  await page.tell('focusin', { target: button })
+  Object.assign(button, { getAttribute: (name: string) => (name === 'data-tip' ? now : null) })
+  await page.settle(() => frames.shift()?.(0))
+  expect(page.text()).toBe(now ?? '')
+})
+
 /** A menu of `rows`, the `at`th of them focused (-1: none, as before the menu has the focus), and the row focused after. */
 function menu(rows: number, at: number) {
   const focused: { row?: number } = {}

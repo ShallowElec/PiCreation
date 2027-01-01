@@ -17,7 +17,7 @@ import {
 } from '@picreation/core'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry } from '@picreation/plugin-api'
 import { callUnderWay, type Activity } from './activity'
-import { atMost, changesOf, nameOf as nameIn, turnWords } from './activityChanges'
+import { atMost, changesOf, isStill, nameOf as nameIn, turnWords } from './activityChanges'
 import { AgentColours } from './agentColours'
 import type { AgentModes } from './agentModes'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -1026,7 +1026,11 @@ export class Session {
         ...(is !== undefined && is !== run.shown
           ? {
               changes: [
-                { node, field: 'picture', ...(run.shown === undefined ? {} : { before: { asset: run.shown } }), after: { asset: is } },
+                {
+                  ...{ node, field: 'picture', after: { asset: is } },
+                  ...(run.shown !== undefined && { before: { asset: run.shown } }),
+                  ...(isStill(this.bus.document.nodes[node]) && { still: true as const }),
+                },
               ],
             }
           : {}),

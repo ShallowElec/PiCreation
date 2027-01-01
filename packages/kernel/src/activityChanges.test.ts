@@ -69,3 +69,17 @@ it.each<[string, Change[], string | undefined]>([
   const nodes = Object.fromEntries(changes.flatMap(({ id, after }) => (after ? [[id, after]] : [])))
   expect(turnWords(changes, { nodes, edges: {} } as never)).toBe(words)
 })
+
+it.each([
+  ['pictures', ['png', 'png'], '重画了 2 张图'],
+  ['a picture and a video', ['png', 'mp4'], '重新生成了 2 项'],
+])('names a turn that drew %s anew', (_, kinds, words) => {
+  const shows = (id: string, file: string, kind: string) => {
+    const still = { asset: `${file.repeat(64)}.png`, width: 16, height: 16 }
+    const video = { ...still, asset: `${file.repeat(64)}.mp4`, kind: 'video', poster: still.asset }
+    return picture(id, { results: [kind === 'mp4' ? video : still] })
+  }
+  const changes = kinds.map((kind, i) => change(shows(`n${i}`, 'a', kind), shows(`n${i}`, 'b', kind)))
+  const nodes = Object.fromEntries(changes.map(({ id, after }) => [id, after]))
+  expect(turnWords(changes, { nodes, edges: {} } as never, new Set(Object.keys(nodes)))).toBe(words)
+})

@@ -161,8 +161,16 @@ it.each([
   expect(view.text()).toContain(`用时 38 秒，${words}`)
 })
 
+it('says that pictures are still being made only until they are', async () => {
+  const going: ActivityView = { ...ran, outcome: 'running', changes: [] }
+  const view = await page([turn()], {}, [going])
+  expect(view.text()).toContain('还在生成，做好的会出现在画布上')
+  await view.ends(ran)
+  expect(view.text()).not.toContain('还在生成')
+})
+
 it('says of a picture drawn anew what the undo step says, and that it was undone once its run says so', async () => {
-  const changes = [{ node: 'dusk', field: 'picture', before: { asset: 'old.png' }, after: { asset } }]
+  const changes = [{ node: 'dusk', field: 'picture', before: { asset: 'old.png' }, after: { asset }, still: true as const }]
   const again: ActivityView = { ...ran, changes, targets: [{ id: 'dusk', name: '黄昏' }] }
   const view = await page([turn()], {}, [again])
   expect(view.text()).toContain('重画了 1 张图')
