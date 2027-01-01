@@ -240,7 +240,7 @@ interface Running {
   steers: string[]
   /** Stopped because what it spent reached a cap. */
   capped: boolean
-  /** The person said words with an answer, whose limits it goes by; what of their yeses those turned down. */
+  /** The person said words with an answer, whose limits it goes by; what those turned down, by its title and card (`barKeys`). */
   barred?: Map<string, string>
 }
 
@@ -271,6 +271,7 @@ const withoutNotes = (request: string): string =>
     .filter((part) => !part.startsWith(WITH_YES))
     .join('\n\n')
 
+const barKeys = (title: string, targets: readonly string[]): string[] => targets.map((id) => `${title}\n${id}`)
 /** That `title` was not done for the person's own words, by the first sentence of `why`. */
 const barredBy = (title: string, why: string): string => `按你的要求，没有执行「${title}」：${why.replace(/^未执行：/, '').split('。')[0]}`
 
@@ -776,7 +777,8 @@ export class AgentService {
           at: Date.now(),
           outcome: 'error',
           message,
-          notes: ['回答已记下，下次和小派说话时它会看到'],
+          // A turn that is stopped takes back the yeses to it.
+          notes: [yes.length && running?.stop.signal.aborted ? '这一轮已停止，你的同意没有用上' : '回答已记下，下次和小派说话时它会看到'],
         })
       })
   }
@@ -1666,7 +1668,7 @@ export class AgentService {
     const reported = running.inspections?.values().next().value?.blockedCut
     if (ended.outcome === 'done' && !reported && creation?.checksOnly && creation.state === 'blocked' && creation.reason)
       ended.notes = [creation.reason, ...(creation.next ? [`下一步：${creation.next}`] : [])]
-    if (running.barred?.size) ended.notes = [...(ended.notes ?? []), ...running.barred.values()]
+    if (running.barred?.size) ended.notes = [...(ended.notes ?? []), ...new Set(running.barred.values())]
     const personal = running.learning || running.learningUnavailable
     session.activity?.add({
       id: randomUUID(),
@@ -2074,9 +2076,13 @@ export class AgentService {
       comparison: running.pictures,
       ...(running.task && { filmGoal: running.task.brief.goal }),
       said: () => this.#talk.last(running.session, running.account, running.turn)?.replace(/\*\*|`/g, ''),
-      limited: (title, why) => running.barred?.set(title, barredBy(title, why)),
+      limited: (title, targets, why) => {
+        for (const key of targets.length ? barKeys(title, targets) : [title]) running.barred?.set(key, barredBy(title, why))
+      },
       // Done after all, within the limit.
-      did: (title) => running.barred?.delete(title),
+      did: (title, targets) => {
+        for (const key of [title, ...barKeys(title, targets)]) running.barred?.delete(key)
+      },
       reserveDownload: (bytes) => {
         const left = limits.downloadLimit
         if (left === undefined) return

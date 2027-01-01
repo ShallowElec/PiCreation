@@ -839,16 +839,19 @@ it.each(['色调暖一点', '导出前检查一下字幕有没有错字'])(
   },
 )
 
-it('does not say that something was not done once 小派 did it within what the person said', async () => {
+it.each([
+  ['says no more that a picture was not made once 小派 made it', 'p1', undefined],
+  ['still says that a picture was not made once 小派 made another', 'p2', ['按你的要求，没有执行「生成」：本次仅允许在本机运行']],
+])('%s within what the person said', async (_, item, notes) => {
   const { registry, dispatcher, queued, nodes } = await setup(['cloud', 'local'], { catalog: computeCatalog() })
   session.runs.hold(true)
-  const draw = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
-  const agent = serviceFor(
-    registry,
-    dispatcher,
-    fauxAgentModels([draw('p1'), fauxAssistantMessage('等你决定'), draw('p1'), draw('p2'), fauxAssistantMessage('画了')]),
-    'auto',
-  )
+  const draw = (one: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [one] }), { stopReason: 'toolUse' })
+  const moved = () => {
+    if (item === 'p1') session.execute({ command: 'image.setRecipe', args: { id: nodes[0], recipe: { model: 'local' } } }, undefined)
+    return draw(item)
+  }
+  const models = fauxAgentModels([draw('p1'), fauxAssistantMessage('等你决定'), draw('p1'), moved, fauxAssistantMessage('画了')])
+  const agent = serviceFor(registry, dispatcher, models, 'auto')
   session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
   const receipts = async () => (await agent.state(OWNER)).receipts
   await agent.prompt('画一张灯塔')
@@ -856,7 +859,7 @@ it('does not say that something was not done once 小派 did it within what the 
   const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
   await session.questions!.answer(id, { ...replying(lines, true), word: '只用本机' }, { account: OWNER, admin: true })
   await expect.poll(async () => (await receipts()).length).toBe(2)
-  expect([queued(), JSON.stringify((await receipts())[0]?.notes ?? [])]).toEqual([[nodes[1]], expect.not.stringContaining('没有执行')])
+  expect([queued(), (await receipts())[0]?.notes]).toEqual([[nodes[item === 'p1' ? 0 : 1]], notes])
 })
 
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {

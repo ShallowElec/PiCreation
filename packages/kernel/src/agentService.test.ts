@@ -2009,6 +2009,20 @@ describe('AgentService', () => {
     expect((await receipt((await agent.prompt('好了', { client: 'tab' })).turn)).reply).toBe('看到了：said no to q1')
   })
 
+  it('says that a yes was of no use where the turn was stopped before it was told', async () => {
+    const models = fauxAgentModels([calls(['remove', { id: 'node-1' }]), calls(['ask_page', {}])])
+    const { agent, session } = await setup({ models, warn: () => undefined })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => session.questions!.pending()).toHaveLength(1)
+    const off = session.questions!.listen(({ answered }) => answered && agent.abort({ client: 'tab' }, turn))
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, true), word: '只删这张' }, { account: OWNER, admin: true })
+    off()
+    const notes = async () => (await agent.talk(session.documentId, { client: 'tab' })).flatMap(({ ended }) => ended?.notes ?? [])
+    await expect.poll(notes).toEqual(['这一轮已停止，你的同意没有用上'])
+  })
+
   it('leaves 先审后改 to the turn it was sent with, and not to one of another page that it is added to', async () => {
     const { agent, release, receipt } = await setup({ models: fauxAgentModels([calls(['hold', {}]), fauxAssistantMessage('好')]) })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })

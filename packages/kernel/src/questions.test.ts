@@ -6,6 +6,7 @@ import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { replying } from './fixtures/decided'
 import { modeHeld } from './modeSetter'
+import { inNews } from './tools/questions'
 import { askerOf, cardState, digestOf, Questions, runsOf, type Change, type Wanted } from './questions'
 
 let dir: string
@@ -627,6 +628,39 @@ it('takes the answer to one question while an agent is still being told of anoth
   slow.resolve()
   expect(await telling).toMatchObject([{ no: 1 }])
   expect(await questions.news('external:codex')).toEqual([])
+})
+
+/** A call that waits inside itself, which the person said yes to with words. */
+async function heldYes() {
+  const questions = await open()
+  const call = wanted({ held: true })
+  await questions.rule(call)
+  const [{ id, lines }] = questions.pending() as [ReturnType<Questions['pending']>[number]]
+  await questions.answer(id, { ...replying(lines, true), word: '暖一点' }, PERSON)
+  return { questions, call }
+}
+const told = [{ no: 1, yes: true, word: '暖一点', held: true }]
+
+it('tells what was said with a yes that a call which waited has taken already, once', async () => {
+  const { questions, call } = await heldYes()
+  expect(await questions.rule(call)).toMatchObject({ is: 'yes', no: 1 })
+  expect(await questions.news(call.who)).toMatchObject(told)
+  expect(await questions.news(call.who)).toEqual([])
+})
+
+it('leaves a yes told of already to the call that waited for it', async () => {
+  const { questions, call } = await heldYes()
+  expect(await questions.news(call.who)).toMatchObject(told)
+  expect(await questions.rule(call)).toMatchObject({ is: 'yes', no: 1 })
+  expect(await questions.news(call.who)).toEqual([])
+})
+
+it('says after a restart that a call which took its yes may not have finished', async () => {
+  const { questions, call } = await heldYes()
+  await questions.rule(call)
+  const news = inNews(await (await open()).news(call.who))
+  expect(news).toContain('may not have finished')
+  expect(news).not.toContain('do not make it again')
 })
 
 it('has the agent hear what the person wants instead, also after a restart, and the pages where it was answered', async () => {

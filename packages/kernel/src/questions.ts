@@ -100,6 +100,8 @@ const lineSchema = questionLineSchema.extend({
     .optional(),
   /** The call goes on once it is answered, so it is of no use when that is over. */
   held: z.literal(true).optional(),
+  /** The kernel ended while that call went on, so nobody knows how far it came. */
+  cut: z.literal(true).optional(),
   /** What the agent does after a yes, in place of the same call again, where that would do over what the call had done. */
   again: z.string().optional(),
   /** `word` is what the person said with a no that the agent is to do otherwise, or beside a yes to all. */
@@ -199,6 +201,8 @@ export interface News {
   again?: string | undefined
   /** The call that asked goes on by itself, so another would do it twice. */
   held?: true | undefined
+  /** It may not have come to its end (`Line.cut`). */
+  cut?: true | undefined
 }
 
 /** What the pages, 活动 and the agent itself hear of a change. */
@@ -504,7 +508,8 @@ export class Questions {
           if (!answer && call && activity?.get(call)?.reason === '等待决定') activity.amend(call, ANSWERED.withdrawn)
           return false
         })
-        return lines.length ? [{ ...q, lines }] : []
+        const cut = (line: Line): Line => (line.held && line.answer?.yes && !line.told ? { ...line, cut: true } : line)
+        return lines.length ? [{ ...q, lines: lines.map(cut) }] : []
       })
       return new Questions(file, warn, { ...kept, questions }, lapsed)
     } catch (error) {
@@ -1313,7 +1318,7 @@ const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Comparison): 
   })
 
 /** An answered line as its agent hears of it. */
-const newsOf = ({ no }: Question, { nth, title, answer, again, held }: Line): News => ({
+const newsOf = ({ no }: Question, { nth, title, answer, again, held, cut }: Line): News => ({
   no,
   nth,
   title,
@@ -1321,6 +1326,7 @@ const newsOf = ({ no }: Question, { nth, title, answer, again, held }: Line): Ne
   word: answer?.word,
   again,
   held,
+  cut,
 })
 
 const howOf = ({ lines }: Question): QuestionOver['how'] => {

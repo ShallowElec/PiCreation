@@ -363,11 +363,11 @@ export class Dispatcher {
     try {
       if (stopped) throw new KernelError('forbidden', STOPPED_BY_PERSON)
       const result = await this.#call(name, rawArgs, caller, scope, record)
-      if (!result.isError && !record.ruled) caller.did?.(this.#options.registry.get(name)?.title ?? name)
+      if (!result.isError && !record.ruled) caller.did?.(this.#options.registry.get(name)?.title ?? name, record.given)
       return result
     } catch (error) {
       failed(error)
-      if (error instanceof LimitRefusal) caller.limited?.(this.#options.registry.get(name)?.title ?? name, error.why)
+      if (error instanceof LimitRefusal) caller.limited?.(this.#options.registry.get(name)?.title ?? name, record.given, error.why)
       // With what the system said, as an agent mends by it what it wrote. Where that is all there is, it stands alone:
       // an agent would take the 请重试 before it at its word.
       const { message, detail } = told(error, this.#options.served, scope.admin)
@@ -405,10 +405,10 @@ export class Dispatcher {
       if (record.ruled?.is === 'wait') return { status: 'waiting', reason: result.text }
       if (result.isError) return call.failure ?? { status: 'failed', reason: result.text }
       if (hint) return { status: 'waiting', result: value, reason: 'The person must finish this on their page. Do not retry.' }
-      if (!call.check) caller.did?.(def.title)
+      if (!call.check) caller.did?.(def.title, record.given)
       return call.check ? { status: 'check', result: call.preview } : { status: 'done', result: value }
     } catch (error) {
-      if (error instanceof LimitRefusal) caller.limited?.(def.title, error.why)
+      if (error instanceof LimitRefusal) caller.limited?.(def.title, record.given, error.why)
       const { message, detail } = told(error, this.#options.served, scope.admin)
       const reason =
         call.secret && !(error instanceof KernelError)
