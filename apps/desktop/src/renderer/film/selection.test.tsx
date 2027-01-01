@@ -1,7 +1,7 @@
 /** What is selected goes along between the pages of a film: the canvas, 剧本, 分镜 and 剪辑. */
 import type { ActivityNews } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmId, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
@@ -299,4 +299,33 @@ it.each<[string, Workspace, string]>([
       .scrolled()
       .map(({ attrs }) => attrs.class),
   ).toEqual([shot])
+})
+
+it('has the passage for 小派 follow a rewrite of it, and lets go of it when more changes or nothing is left', async () => {
+  const store = filmStore()
+  const id = filmId('story', 'episode')
+  const write = (script: string) => {
+    const { doc, rev } = store.state
+    const story = doc.nodes[id]!
+    store.set({ doc: { ...doc, nodes: { ...doc.nodes, [id]: { ...story, params: { ...story.params, script } } } }, rev: rev + 1 })
+  }
+  write('潮水退去。')
+  store.set({ workspace: 'script', passageGoes: true })
+  const shown = mount(<Page store={store} />)
+  await shown.fire('mouseup', 'script-editor', {}, { value: '潮水退去。', selectionStart: 0, selectionEnd: 5 })
+  await shown.settle(() => write('潮水退去。\n船笛响起。'))
+  expect(store.state.scriptSelection).toEqual({ start: 0, end: 5, text: '潮水退去。' })
+  await shown.settle(() => write('海面起雾，灯塔亮了。\n船笛响起。'))
+  expect(store.state.scriptSelection).toMatchObject({ start: 0, end: 10, text: '海面起雾，灯塔亮了。' })
+  expect(shown.tagged('mark')).toHaveLength(1)
+  await shown.settle(() => write('夜。\n海面起雾，灯塔亮了。\n船笛响起。'))
+  expect(store.state.scriptSelection).toMatchObject({ start: 3, end: 13, text: '海面起雾，灯塔亮了。' })
+  await shown.settle(() => write('灯塔亮了。\n船笛停了。'))
+  expect([store.state.scriptSelection, shown.tagged('mark').length]).toEqual([null, 0])
+  await shown.fire('mouseup', 'script-editor', {}, { value: '灯塔亮了。\n船笛停了。', selectionStart: 0, selectionEnd: 5 })
+  await shown.settle(() => write('\n船笛停了。'))
+  expect(store.state.scriptSelection).toBeNull()
+  await shown.fire('mouseup', 'script-editor', {}, { value: '\n船笛停了。', selectionStart: 1, selectionEnd: 6 })
+  await shown.type('剧本', '\n船')
+  expect(store.state.scriptSelection).toBeNull()
 })

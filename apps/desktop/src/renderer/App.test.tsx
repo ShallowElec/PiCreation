@@ -182,7 +182,7 @@ it('opens an attributed prompt draft on request and sends only what the person r
   expect(prompt).not.toHaveBeenCalled()
   expect(page.valueOf('Codex 拟稿')).toBe('At sunrise')
   await page.click('发送草稿')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('At sunrise')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('At sunrise', undefined, undefined, undefined)
   expect(page.valueOf('Codex 拟稿')).toBe('Second draft')
   await page.click('不用')
   expect(page.valueOf('对小派说')).toBe('My own draft')

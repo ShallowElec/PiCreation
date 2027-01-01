@@ -449,7 +449,7 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
   await expect(window.locator('.node.selected')).toBeVisible()
 }
 
-/** Opens 更多参数 of what is selected, unless it is open already, by the one button for it on the card or its toolbar. */
+/** Opens 更多参数 of what is selected, unless it is open already, by the one button for it on the card or its toolbar. Waits until it stands. */
 export async function openParams(window: Page) {
   const panel = window.getByRole('complementary', { name: '更多参数' })
   if (!(await panel.count())) {
@@ -459,6 +459,8 @@ export async function openParams(window: Page) {
       .click()
   }
   await expect(panel).toBeVisible()
+  // Until it stands, a point measured on it is where it slides past, at first outside the window.
+  await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
   return panel
 }
 

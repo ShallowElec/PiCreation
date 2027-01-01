@@ -45,6 +45,7 @@ import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
 import { entryOf, type LibraryEntry } from '../shared/models'
 import { letteringOf } from '../shared/regions'
+import { named, pointedLines, selectedFor } from '../pointed'
 import { withoutSecrets } from '../said'
 import { OWNER } from '../auth'
 import { computeModels, localStudio, matchesCompute } from '../computeTarget'
@@ -88,7 +89,6 @@ export interface ReadToolsOptions {
 
 /** At most this many pictures in view are listed one by one: more would crowd out the rest of the answer. */
 const MAX_IN_VIEW = 30
-const MAX_SELECTED = 30
 const MAX_CLUSTERS = 10
 const MAX_FRAMES = 20
 /** Texts listed one by one, and as many notes, those in view first: their words make their lines long, so fewer than frames. */
@@ -669,7 +669,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const account = ctx.account ?? OWNER
-      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active(account)
+      const own = ctx.client === undefined ? undefined : views.of(ctx.client)
+      // The built-in agent is told where the person is by what they asked from there, never by another of their pages.
+      const page = own ?? (ctx.pointed && ctx.client !== undefined ? undefined : views.active(account))
+      const pointed = ctx.pointed && pointedLines(doc, ctx.pointed, (id) => nodeHandle(doc, id, handles), [...runs.values()])
       const budget = options.budget(account)
       const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
       const { remaining: left, firstBatchOnly } = ctx.limits?.pictures ?? {}
@@ -689,7 +692,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         }
         for (const { box } of frames) all = all ? union(all, box) : box
         head.push(
-          'No page is showing the canvas, so there is no view and no selection. The whole canvas in summary:',
+          ...(pointed ?? []),
+          `No page is showing the canvas, so there is no view${pointed ? '' : ' and no selection'}. The whole canvas in summary:`,
           `${plural(pictures.length, 'picture')}, ${pictures.filter((s) => s.p.results.some((r) => r.liked)).length} liked, ` +
             `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}, ${plural(texts.length, 'text')}, ` +
             `${plural(notes.length, 'note')}${all ? `, spread over ${extentText(all)}` : ''}.`,
@@ -701,14 +705,9 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const v = { x: viewport.x, y: viewport.y, w: viewport.width, h: viewport.height }
         const selected = selection.flatMap((id) => nodeHandle(doc, id, handles) ?? [])
         head.push(`View: ${boxText(v)} at zoom ${Number(viewport.zoom.toFixed(2))}.`)
-        head.push(
-          selected.length
-            ? `Selected: ${selected.slice(0, MAX_SELECTED).join(' ')}` +
-                `${selected.length > MAX_SELECTED ? ` and ${selected.length - MAX_SELECTED} more` : ''}.`
-            : 'Nothing is selected.',
-        )
-        if (open !== undefined && readImage(doc.nodes[open])) head.push(`Open in depth: ${handles.of('p', open)}.`)
-        if (page.view.cut) {
+        head.push(...(pointed ?? [selected.length ? `Selected: ${named(selected)}.` : 'Nothing is selected.']))
+        if (!pointed && open !== undefined && readImage(doc.nodes[open])) head.push(`Open in depth: ${handles.of('p', open)}.`)
+        if (!pointed && page.view.cut) {
           const { frame, selectedIds, range } = page.view.cut
           head.push(
             `Film editor: playhead frame ${frame}, ${plural(selectedIds.length, 'item')} selected` +
@@ -781,7 +780,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         lines.push(page ? 'No image: the page shows no area of the canvas.' : 'No image: no page is showing the canvas.')
         return { text: lines.join('\n') }
       }
-      const picture = await composeView(doc, page.view, thumbnailIn(ctx, options), (id) => nodeHandle(doc, id, handles) ?? '')
+      const view = { ...page.view, selection: [...selectedFor(ctx.pointed, page.view.selection)] }
+      const picture = await composeView(doc, view, thumbnailIn(ctx, options), (id) => nodeHandle(doc, id, handles) ?? '')
       return { text: lines.join('\n'), images: [{ mime: picture.mime, data: picture.data }] }
     },
   })

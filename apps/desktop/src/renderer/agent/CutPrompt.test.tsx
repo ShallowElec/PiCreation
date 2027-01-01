@@ -251,7 +251,8 @@ it('sends the latest playhead and marked range before a steer, then pauses, resu
     ['t1', false],
   ])
   expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('这里加一秒', 't1')
+  // The page went to 48 with the edit, so where it stands is not what the person points at.
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('这里加一秒', 't1', undefined, { page: 'edit', follows: true })
 })
 
 const pointing: NonNullable<EditorPage['pointing']> = {
@@ -269,24 +270,26 @@ function pointedLine() {
   return { store, shown, report, prompt }
 }
 
-it('attaches the displayed frame and marks to fresh words without putting them or private film data in history', async () => {
+it('sends the displayed frame and marks beside the words, without private film data', async () => {
   const { shown, report, prompt } = pointedLine()
   await shown.click('第 0 帧')
-  expect(shown.said()).toContain('引用画面选框和选段')
   await shown.type(FIELD, '把这里压暗')
   await shown.press(FIELD, 'Enter')
   expect(report.mock.lastCall?.[0].cut).toMatchObject({ frame: 60, box: pointing.box })
-  const first = prompt.mock.calls[0]![0]
-  expect(first).toContain('把这里压暗')
-  expect(first).toContain('"frame":60')
-  expect(first).toContain('"box":[0.125,0.25,0.5,0.75]')
-  expect(first).toContain('"range":{"start":30,"end":90}')
-  expect(first).toContain('"cutId":"cut-1"')
-  expect(first).not.toContain('/private/')
+  const located = {
+    episodeId: step.episodeId,
+    cutId: step.cutId,
+    fps: cut.fps,
+    frame: 60,
+    box: pointing.box,
+    range: { start: 30, end: 90 },
+  }
+  const sent = { page: 'edit', cut: located, chips: ['画面选框 00:00:02:12', '选段 00:00:01:06 – 00:00:03:18'] }
+  expect(prompt.mock.lastCall).toEqual(['把这里压暗', undefined, undefined, sent])
   await shown.press(FIELD, 'ArrowUp')
   expect(shown.valueOf(FIELD)).toBe('把这里压暗')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual(['把这里压暗'])
+  expect(prompt.mock.lastCall).toEqual(['把这里压暗', undefined, undefined, sent])
 })
 
 it.each(['cut', 'selection'])('keeps a scoped draft unsent if the %s changes under the same box while reporting', async (what) => {
@@ -307,46 +310,58 @@ it.each(['cut', 'selection'])('keeps a scoped draft unsent if the %s changes und
   expect(prompt).toHaveBeenCalledOnce()
 })
 
-it('includes a timeline-only selection once, without inventing an image or a box', async () => {
+it('says a range and the moment without inventing a box, and a chip taken out stays out of one question only', async () => {
   const { store, shown, prompt } = pointedLine()
   shown.show(<Watching store={store} />)
-  expect(shown.said()).toContain('引用选段')
+  const range = { start: 30, end: 90 }
   await shown.type(FIELD, '这里放慢')
   await shown.click('发送')
-  expect(prompt.mock.lastCall?.[0]).toContain('"range":{"start":30,"end":90}')
-  expect(prompt.mock.lastCall?.[0]).not.toContain('"box"')
+  const sent = () => prompt.mock.lastCall?.[3]
+  expect(sent()).toMatchObject({ cut: { frame: 0, range } })
+  expect(sent()?.cut).not.toHaveProperty('box')
+  await shown.click('不附带选段 00:00:01:06 – 00:00:03:18')
   await shown.type(FIELD, '片尾加两秒')
   await shown.click('发送')
-  expect(prompt.mock.lastCall).toEqual(['片尾加两秒'])
+  expect(sent()).toMatchObject({ leftOut: ['range'], chips: ['剪辑 00:00'] })
+  expect(sent()?.cut).not.toHaveProperty('range')
+  await shown.type(FIELD, '这里再慢一点')
+  await shown.click('发送')
+  expect(sent()).toMatchObject({ cut: { range } })
 })
 
-it('requires an explicit location on a steer and drops the cut report after leaving the editor', async () => {
+it('leaves marks out of a steer while the page goes along with the edits, until the person puts them in', async () => {
   const { store, shown, report, prompt } = pointedLine()
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [turn] } }))
   await shown.type(FIELD, '先等一下')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual(['先等一下', turn.turn])
-  await shown.click('引用画面选框和选段')
+  expect(prompt.mock.lastCall).toEqual(['先等一下', turn.turn, undefined, { page: 'edit', follows: true }])
+  await shown.click('附上画面选框 00:00:00:00')
+  expect(store.state.agentManual).toBe(turn.turn)
   await shown.type(FIELD, '处理这个区域')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual([expect.stringContaining('"box":[0.125,0.25,0.5,0.75]'), turn.turn])
+  expect(prompt.mock.lastCall).toEqual([
+    '处理这个区域',
+    turn.turn,
+    undefined,
+    expect.objectContaining({ cut: expect.objectContaining({ box: pointing.box }) }),
+  ])
   await shown.settle(() => store.set({ workspace: 'canvas' }))
   await shown.type(FIELD, '换一张图')
   await shown.press(FIELD, 'Enter')
   expect(report.mock.lastCall?.[0].cut).toBeUndefined()
-  expect(prompt.mock.lastCall).toEqual(['换一张图', turn.turn])
+  expect(prompt.mock.lastCall).toEqual(['换一张图', turn.turn, undefined, { page: 'canvas' }])
 })
 
-it('never drops the location or truncates the request to fit the combined prompt limit', async () => {
+it('leaves the whole length of a request to the person’s own words', async () => {
   const { shown, prompt } = pointedLine()
   const draft = '云'.repeat(4000)
   await shown.type(FIELD, draft)
   await shown.press(FIELD, 'Enter')
-  expect(prompt).not.toHaveBeenCalled()
-  expect(shown.valueOf(FIELD)).toBe(draft)
-  await shown.click('引用画面选框和选段')
+  expect(prompt.mock.lastCall).toEqual([draft, undefined, undefined, expect.objectContaining({ page: 'edit', cut: expect.anything() })])
+  await shown.type(FIELD, `${draft}海`)
   await shown.press(FIELD, 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith(draft)
+  expect(prompt).toHaveBeenCalledOnce()
+  expect(shown.valueOf(FIELD)).toBe(`${draft}海`)
 })
 
 it('folds immediately before the first frame but keeps the field when a moving fold is interrupted', async () => {
@@ -386,6 +401,15 @@ it('folds immediately before the first frame but keeps the field when a moving f
   expect(field.current).toBeNull()
 })
 
+it('has no chip for a cut with nothing in it', async () => {
+  const { store, shown } = line()
+  await shown.settle(() => {
+    store.set({ workspace: 'edit' })
+    reportScope(store, { episodeId: step.episodeId, cutId: step.cutId, frame: 0, selectedIds: [] }, emptyCut(step.cutId))
+  })
+  expect(shown.text()).not.toContain('剪辑 00:00')
+})
+
 it('opts in to review on a new turn only, with the current selection even without a box or in and out points', async () => {
   const { store, shown } = line()
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
@@ -393,17 +417,16 @@ it('opts in to review on a new turn only, with the current selection even withou
     store.set({ workspace: 'edit' })
     reportScope(store, { episodeId: step.episodeId, cutId: step.cutId, frame: 48, selectedIds: [step.clip] }, cut)
   })
-  expect(shown.said()).toContain('引用所选片段')
   await shown.click('剪辑先审后改')
   await shown.type(FIELD, '淡入')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual([expect.stringContaining('"selectedIds":["title"]'), undefined, true])
-  expect(prompt.mock.lastCall?.[0]).not.toContain('归航')
+  expect(prompt.mock.lastCall).toEqual(['淡入', undefined, true, expect.objectContaining({ chips: ['剪辑 00:02', '已选 1 项'] })])
+  expect(prompt.mock.lastCall?.[3]?.cut).toMatchObject({ frame: 48, selectedIds: ['title'] })
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [turn] } }))
   expect(shown.said()).not.toContain('剪辑先审后改')
   await shown.type(FIELD, '其他继续')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual(['其他继续', turn.turn])
+  expect(prompt.mock.lastCall).toEqual(['其他继续', turn.turn, undefined, { page: 'edit', follows: true }])
 })
 
 it('visits board and script shots, then leaves manual page navigation alone through the final receipt', async () => {
@@ -881,6 +904,12 @@ it('previews a whole-film materials request from a script alone, then syncs the 
   await shown.type(FIELD, '私密草稿')
   shown.show(<Watching store={store} />)
   await shown.settle(() => store.set({ workspace: 'script', opened: { episode: 'second', cuts: {} } }))
+  const offers = () => shown.said().filter((name) => ['把剧本拆成分镜', '从剧本备齐素材', '不附带剧本 2 字'].includes(name))
+  expect(offers()).toEqual(['把剧本拆成分镜', '从剧本备齐素材'])
+  const said = { turn: 't0', at: 1, parts: [{ is: 'asked' as const, text: '早' }], ended: { at: 2, outcome: 'done' as const } }
+  const scriptSelection = { start: 0, end: 2, text: script.slice(0, 2) }
+  await shown.settle(() => store.set({ talk: { ...store.state.talk, turns: [said] } as never, scriptSelection }))
+  expect(offers()).toEqual(['不附带剧本 2 字', '从剧本备齐素材'])
   await shown.click('从剧本备齐素材')
   expect(shown.text()).toContain('预算')
   expect(prompt).not.toHaveBeenCalled()

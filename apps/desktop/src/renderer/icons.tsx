@@ -439,6 +439,14 @@ export const Eye = () => (
   </Icon>
 )
 
+/** An eye struck through: what cannot be seen. */
+export const EyeOff = () => (
+  <Icon>
+    <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+    <path d="M5 5l14 14" />
+  </Icon>
+)
+
 /** A circle struck through: what is turned off. */
 export const Off = () => (
   <Icon>

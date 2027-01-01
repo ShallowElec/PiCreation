@@ -11,13 +11,13 @@ export { fauxAssistantMessage, fauxToolCall, type FauxResponseStep }
 
 /**
  * One provider `faux`, logged in with an API key, whose model answers with `responses` in order, each answer costing
- * `cost` USD (the faux provider prices nothing). It offers no login or logout.
+ * `cost` USD (the faux provider prices nothing); it sees pictures unless `sees` is false. It offers no login or logout.
  */
 export function fauxAgentModels(
   responses: FauxResponseStep[],
-  o: { cost?: number; billing?: NonNullable<LoginProvider['billing']> } = {},
+  o: { cost?: number; billing?: NonNullable<LoginProvider['billing']>; sees?: boolean } = {},
 ): AgentModels {
-  const faux = fauxProvider({ models: [{ id: 'faux-opus', reasoning: true }] })
+  const faux = fauxProvider({ models: [{ id: 'faux-opus', reasoning: true, input: o.sees === false ? ['text'] : ['text', 'image'] }] })
   const pi = createModels()
   pi.setProvider(faux.provider)
   faux.setResponses(responses)
@@ -26,7 +26,16 @@ export function fauxAgentModels(
   return {
     skipped: [],
     status: async () => [
-      { id: 'faux', name: 'Faux', auth: ['api_key'], billing, loggedIn: 'api_key', models: ['faux-opus'], latest: 'faux-opus' },
+      {
+        id: 'faux',
+        name: 'Faux',
+        auth: ['api_key'],
+        billing,
+        loggedIn: 'api_key',
+        models: ['faux-opus'],
+        ...(o.sees === false && { blind: ['faux-opus'] }),
+        latest: 'faux-opus',
+      },
     ],
     login: none,
     logout: none,

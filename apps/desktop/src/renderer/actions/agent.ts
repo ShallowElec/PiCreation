@@ -1,7 +1,8 @@
 /** What the page asks of the built-in agent. */
 import { pageTurn } from '../agent/follow'
-import { locatedPrompt, scopeStillHere, type Restore, type Scope } from '../agent/promptScope'
+import { scopeStillHere, type Restore, type Scope } from '../agent/promptScope'
 import { liveDesk } from '../agent/useCutDesk'
+import type { Pointed } from '@picreation/kernel/shared/pointed'
 import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import { holds, type Store } from '../store'
@@ -15,12 +16,14 @@ export function tellUnreviewed({ unreviewed }: { unreviewed?: true }): void {
 
 /**
  * The agent reads the project as the kernel has it. Only words sent from the field can clear the shared draft;
- * a proposal, retry or repair may happen to say the same thing.
+ * a proposal, retry or repair may happen to say the same thing. `pointed` is what the words point at, and `location` the
+ * place in the cut it is of, which must still be there once all is saved.
  */
 export async function askAgent(
   store: Store,
   text: string,
   field?: { location: Scope | undefined; restore: Restore | undefined },
+  pointed?: Pointed,
 ): Promise<boolean> {
   const running = pageTurn(store.state)
   if (store.state.agentSending || !store.state.online || !holds(store.state, 'edit') || running?.stopping) return false
@@ -66,17 +69,14 @@ export async function askAgent(
       tell({ message: `已恢复${target}，其他改动保留` })
       return true
     }
-    const prompt = location ? locatedPrompt(store, location, text) : text
-    if (!prompt || prompt.length > 4000) {
-      tell({ message: prompt ? `内容过长，请缩短 ${prompt.length - 4000} 个字符后发送` : '剪辑或选区已变更，请确认位置后重新发送' })
+    const moved = location && !scopeStillHere(store, location)
+    if (moved || text.length > 4000) {
+      tell({ message: moved ? '剪辑或选区已变更，请确认位置后重新发送' : `内容过长，请缩短 ${text.length - 4000} 个字符后发送` })
       return false
     }
-    const begun = await (active
-      ? api.agentPrompt(prompt, active.turn)
-      : // A turn of another window that hears it goes on as it began, which only the kernel can tell.
-        store.state.agentReview
-        ? api.agentPrompt(prompt, undefined, true)
-        : api.agentPrompt(prompt))
+    // A turn of another window that hears it goes on as it began, which only the kernel can tell.
+    const review = !active && store.state.agentReview ? true : undefined
+    const begun = await api.agentPrompt(text, active?.turn, review, pointed)
     if (!pending()) return false
     const { turn } = begun
     tellUnreviewed(begun)

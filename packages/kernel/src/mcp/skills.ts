@@ -30,6 +30,12 @@ interface SkillPage {
 const REFERENCES: SkillPage[] = [
   { name: 'domain', description: 'Canvas edits, film, compute and approvals in PiCreation.', path: 'picreation/references/domain.md' },
   { name: 'tools', description: 'Which PiCreation tools fit a task, with examples.', path: 'picreation/references/tools.md' },
+  {
+    name: 'talk',
+    description: 'Answering the person: results, comparisons, failures, disagreement.',
+    path: 'picreation/references/talk.md',
+  },
+  { name: 'prompts', description: 'Writing prompts for pictures, edits and video.', path: 'picreation/references/prompts.md' },
 ]
 
 /** The built-in agent shares the creative skills, but needs only the references from the MCP client guide. */

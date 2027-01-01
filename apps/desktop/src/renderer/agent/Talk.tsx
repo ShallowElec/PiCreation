@@ -1,7 +1,7 @@
 /** The conversation with 小派 above the line it is written in (PromptLine.tsx): its turns, what it brings up by itself, and what it waits for the person to decide. */
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { TalkTurn } from '@picreation/kernel/shared/talk'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { useActivity } from '../activity/useActivity'
 import { AskCard, useClaimAsks } from '../ask/AskCard'
@@ -161,10 +161,10 @@ function Head({ store }: { store: Store }) {
 }
 
 /** Whether anything was said or asked. */
-const hasTalk = (s: Store['state']): boolean =>
+export const hasTalk = (s: Store['state']): boolean =>
   !!s.talk?.turns.length || !!s.talkLost || s.nudges.length > 0 || ownQuestions(s).length > 0 || ownAsks(s).length > 0
 
-export function Talk({ store, answering }: { store: Store; answering: Answering }) {
+export function Talk({ store, answering, job }: { store: Store; answering: Answering; job?: ReactNode }) {
   const begun = useStore(store, hasTalk)
   const turns = useStore(store, (s) => s.talk?.turns) ?? []
   const lost = useStore(store, (s) => s.talkLost)
@@ -201,7 +201,7 @@ export function Talk({ store, answering }: { store: Store; answering: Answering 
         tabIndex={0}
         onScroll={({ currentTarget: el }) => (atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40)}
       >
-        {!begun && <Start store={store} />}
+        {!begun && <Start store={store}>{job}</Start>}
         {turns.length > most && (
           <button
             type="button"

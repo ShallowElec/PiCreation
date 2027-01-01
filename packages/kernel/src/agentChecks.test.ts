@@ -2,8 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { Inspections, openingStatus } from './agentChecks'
+import { Inspections, openingStatus, PictureReview } from './agentChecks'
 import { dispatching } from './fixtures/dispatching'
+import { IMAGE } from './shared/image'
 import { registerFindAction } from './tools/actionIndex'
 
 it('names the bounds the turn goes by under its stage, and nothing where there are none', () => {
@@ -45,6 +46,31 @@ it('keeps the reason and a way forward while looking up an action, then replaces
   expect(checks.summary).toMatch(/检查生成算力.*远程 A\nSD 1.5.*已就绪/)
   expect(checks.summary).not.toContain('校验')
   expect(checks.count).toBe(4)
+})
+
+it('counts a picture sent with a question as seen by the request it goes with, though another question went before it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-seen-'))
+  const { session } = await dispatching(dir)
+  onTestFinished(async () => {
+    await session.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const asset = `${'1'.repeat(64)}.png`
+  const params = { name: '灯塔', recipe: null, results: [{ asset, width: 8, height: 8 }], current: 0, size: 260 }
+  const made = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
+  const { id } = (made as { result: { id: string } }).result
+  const review = new PictureReview()
+  review.candidates = new Map([[id, 0]])
+  review.previews([{ data: 'later', mime: 'image/webp', asset }])
+  const message = (data: string) => ({
+    role: 'user' as const,
+    content: [{ type: 'image' as const, data, mimeType: 'image/webp' }],
+    timestamp: 0,
+  })
+  review.request(true, [message('first')])
+  expect(() => review.requirePreviews(session)).toThrow('inspect_item')
+  review.request(true, [message('first'), message('later')])
+  expect(() => review.requirePreviews(session)).not.toThrow()
 })
 
 it('keeps a model match on its card request, not on the next revision or after steering', () => {

@@ -627,15 +627,17 @@ it('opens the existing draft and sends the displayed frame, box, selection and e
   expect(shown.valueOf('对小派说')).toBe('把这里调亮')
   expect(prompt).not.toHaveBeenCalled()
   await shown.press('对小派说', 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('把这里调亮'))
-  expect(scope()).toEqual({
+  const marked = {
     episodeId: 'episode',
     cutId: 'cut',
     frame: 95,
     range: { start: 48, end: 96 },
     selectedIds: ['shot', 'ferry'],
     box: [0, 0.25, 0.5, 1],
-  })
+  }
+  const pointed = expect.objectContaining({ cut: { ...marked, fps: 24 } })
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('把这里调亮', undefined, undefined, pointed)
+  expect(scope()).toEqual(marked)
   await shown.fire('change', '剪辑版本', {}, { value: 'alternate' })
   await shown.type('对小派说', '检查声音')
   await shown.press('对小派说', 'Enter')

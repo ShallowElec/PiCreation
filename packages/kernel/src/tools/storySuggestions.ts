@@ -17,6 +17,7 @@ import {
   type FilmEdit,
 } from '../shared/film'
 import { castAmong, castOf, readImage, shownResult, type CastMember, type Offering, type Recipe } from '../shared/image'
+import { selectedFor } from '../pointed'
 import { kindOf } from '../shared/media'
 import { shotRuns } from '../shared/followCut'
 import { cardSettings } from '../shared/shotPlaces'
@@ -252,7 +253,8 @@ function readCurrent(args: z.infer<typeof readInput>, ctx: ToolContext, options:
   if (episodeId === undefined) {
     if (scene !== undefined || range !== undefined || offset !== undefined || args.rev !== undefined)
       throw new KernelError('invalid', 'Call read_story with no arguments for the overview, then use its episodeId to read the script.')
-    const selection = view?.selection.slice(0, 12).flatMap((id) => nodeHandle(document, id, ctx.handles) ?? []) ?? []
+    const selected = selectedFor(ctx.pointed, view?.selection ?? [])
+    const selection = selected.slice(0, 12).flatMap((id) => nodeHandle(document, id, ctx.handles) ?? [])
     ctx.progress('查看本集概览')
     return {
       text: JSON.stringify({

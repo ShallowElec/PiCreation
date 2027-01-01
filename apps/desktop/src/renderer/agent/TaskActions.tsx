@@ -2,7 +2,7 @@ import { equal } from '@picreation/core'
 import type { AgentRecovery } from '@picreation/kernel/shared/agent'
 import { activeCut, activeEpisode, openFilm, readFilm } from '@picreation/kernel/shared/film'
 import { money } from '@picreation/kernel/shared/image'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { wordsOf } from '../../shared/failure'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -23,30 +23,42 @@ const materials =
 
 interface Props {
   store: Store
-  folded: boolean
-  film: boolean
   onStarted(): void
 }
 
 type Mode = 'recovery' | 'materials'
 
-/** Only the count lives in the dock. Never put a private instruction in a tip, or reuse a ticket from an earlier preview. */
-export function TaskActions({ store, folded, film, onStarted }: Props) {
-  const [count, setCount] = useState<number | string>(0)
-  const [mode, show] = useState<Mode>()
+/** The preview a button of `anchor` opens, new each time it is looked at again. */
+function TaskMenu({
+  anchor,
+  below,
+  ...rest
+}: Props & { mode: Mode; anchor: RefObject<HTMLElement | null>; below: boolean; count?(value: number): void; close(): void }) {
   const [version, setVersion] = useState({ number: 0, selected: '' })
+  return (
+    <Popover
+      anchor={anchor}
+      where={(at, menu, screen) => place(at, menu, screen, below ? 'below' : 'above', 'center', 8)}
+      className="menu agent-task-menu"
+      close={rest.close}
+    >
+      <TaskPreview
+        key={version.number}
+        {...rest}
+        selected={version.selected}
+        refresh={(selected = '') => setVersion((value) => ({ number: value.number + 1, selected }))}
+      />
+    </Popover>
+  )
+}
+
+/** Only the count lives in the dock. Never put a private instruction in a tip, or reuse a ticket from an earlier preview. */
+export function TaskActions({ store, folded, film, onStarted }: Props & { folded: boolean; film: boolean }) {
+  const [count, setCount] = useState<number | string>(0)
+  const [isOpen, show] = useState(false)
   const waiting = useRef<HTMLSpanElement>(null)
-  const supply = useRef<HTMLSpanElement>(null)
   const sending = useStore(store, (s) => !!s.agentSending)
   const documentId = useStore(store, (s) => s.documentId)
-  const opened = useStore(store, (s) => s.opened)
-  const nodes = useStore(store, (s) => (film && holds(s, 'run') ? s.doc.nodes : undefined))
-  const canPlan = useMemo(() => {
-    if (!nodes) return false
-    const { story } = activeEpisode(openFilm(readFilm(nodes).film, opened))
-    return story.shots.length > 0 || !!story.script.trim()
-  }, [nodes, opened])
-  if (!canPlan && mode === 'materials') show(undefined)
   useEffect(() => {
     let listening = true
     void api.agentRecoveries(documentId).then(
@@ -61,67 +73,73 @@ export function TaskActions({ store, folded, film, onStarted }: Props) {
       listening = false
     }
   }, [store, documentId])
-  if (!count && !canPlan && !mode) return null
+  if (!count && !isOpen) return null
   const actions = (
     <>
-      {(!!count || mode === 'recovery') && (
-        <span ref={waiting} role="status">
-          <button
-            type="button"
-            className="agent-changes-link"
-            data-pending="true"
-            data-tip={typeof count === 'string' ? count : '查看进度和费用，确认后再续作'}
-            aria-label="查看中断任务"
-            aria-description={typeof count === 'string' ? count : `${count} 个任务待续作`}
-            aria-expanded={mode === 'recovery'}
-            aria-haspopup="dialog"
-            disabled={sending}
-            onClick={() => show(mode === 'recovery' ? undefined : 'recovery')}
-          >
-            <icon.Clock />
-            {typeof count === 'string' ? '中断任务读取失败 · 重试' : count ? `${count} 个任务待续作` : '中断任务'}
-          </button>
-        </span>
-      )}
-      {canPlan && (
-        <span ref={supply}>
-          <button
-            type="button"
-            className="agent-changes-link"
-            data-pending="false"
-            data-tip="先预览请求，不会直接生成素材"
-            aria-expanded={mode === 'materials'}
-            aria-haspopup="dialog"
-            disabled={sending}
-            onClick={() => show(mode === 'materials' ? undefined : 'materials')}
-          >
-            <icon.Film />
-            从剧本备齐素材
-          </button>
-        </span>
-      )}
-      {mode && (
-        <Popover
-          anchor={mode === 'recovery' ? waiting : supply}
-          where={(at, menu, screen) => place(at, menu, screen, film ? 'below' : 'above', 'center', 8)}
-          className="menu agent-task-menu"
-          close={() => show(undefined)}
+      <span ref={waiting} role="status">
+        <button
+          type="button"
+          className="agent-changes-link"
+          data-pending="true"
+          data-tip={typeof count === 'string' ? count : '查看进度和费用，确认后再续作'}
+          aria-label="查看中断任务"
+          aria-description={typeof count === 'string' ? count : `${count} 个任务待续作`}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          disabled={sending}
+          onClick={() => show(!isOpen)}
         >
-          <TaskPreview
-            key={`${mode}:${version.number}`}
-            selected={version.selected}
-            store={store}
-            mode={mode}
-            onStarted={onStarted}
-            count={setCount}
-            refresh={(selected = '') => setVersion((value) => ({ number: value.number + 1, selected }))}
-            close={() => show(undefined)}
-          />
-        </Popover>
+          <icon.Clock />
+          {typeof count === 'string' ? '中断任务读取失败 · 重试' : count ? `${count} 个任务待续作` : '中断任务'}
+        </button>
+      </span>
+      {isOpen && (
+        <TaskMenu
+          store={store}
+          mode="recovery"
+          anchor={waiting}
+          below={film}
+          onStarted={onStarted}
+          count={setCount}
+          close={() => show(false)}
+        />
       )}
     </>
   )
   return folded ? <div className="agent-line folded">{actions}</div> : actions
+}
+
+/** Asks 小派 to plan all that the script of the open episode still lacks, once there is a script or a shot. */
+export function Materials({ store, onStarted }: Props) {
+  const [isOpen, show] = useState(false)
+  const anchor = useRef<HTMLSpanElement>(null)
+  const sending = useStore(store, (s) => !!s.agentSending)
+  const opened = useStore(store, (s) => s.opened)
+  const nodes = useStore(store, (s) => (holds(s, 'run') ? s.doc.nodes : undefined))
+  const canPlan = useMemo(() => {
+    if (!nodes) return false
+    const { story } = activeEpisode(openFilm(readFilm(nodes).film, opened))
+    return story.shots.length > 0 || !!story.script.trim()
+  }, [nodes, opened])
+  if (!canPlan) return null
+  return (
+    <>
+      <span ref={anchor} className="agent-materials">
+        <button
+          type="button"
+          data-tip="先预览请求，不会直接生成素材"
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          disabled={sending}
+          onClick={() => show(!isOpen)}
+        >
+          <icon.Film />
+          从剧本备齐素材
+        </button>
+      </span>
+      {isOpen && <TaskMenu store={store} mode="materials" anchor={anchor} below onStarted={onStarted} close={() => show(false)} />}
+    </>
+  )
 }
 
 function preview(store: Store) {
@@ -138,9 +156,9 @@ function TaskPreview({
   selected,
   refresh,
   close,
-}: Pick<Props, 'store' | 'onStarted'> & {
+}: Props & {
   mode: Mode
-  count(value: number): void
+  count?(value: number): void
   selected: string
   refresh(id?: string): void
   close(): void
@@ -213,7 +231,7 @@ function TaskPreview({
             items.findIndex((item) => item.id === selected),
           ),
         )
-      count(items.length)
+      count?.(items.length)
     }
     void load().catch((error: unknown) => {
       if (active.current) fail(wordsOf(error, '无法读取中断任务').message)
@@ -229,7 +247,7 @@ function TaskPreview({
       if (dropping) {
         await api.agentDiscard(documentId, item.id)
         if (active.current && sameSession()) {
-          count(tasks.length - 1)
+          count?.(tasks.length - 1)
           if (tasks.length > 1) refresh()
           else close()
         }
@@ -258,7 +276,7 @@ function TaskPreview({
         ...(following ? { followPrompt: { turn } } : { agentManual: turn, agentSeek: null }),
       })
       if (active.current) {
-        count(tasks.length - 1)
+        count?.(tasks.length - 1)
         close()
       }
     } catch (error) {
