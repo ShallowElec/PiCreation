@@ -22,6 +22,8 @@ export interface AgentProvider {
   loggedIn: 'api_key' | 'oauth' | null
   /** The ids of the models the login can use; none while logged out. */
   models: string[]
+  /** Those of them that cannot be shown a picture, when there are any. */
+  blind?: string[]
   /** The model a turn takes when the preferences choose none; null when the provider lists none its rule matches. */
   latest: string | null
   /** What a login under way is doing, in words for the person; absent while none is. */
@@ -57,6 +59,8 @@ export interface AgentTurn {
   client?: string
   /** What the turn is called in the undo history while it runs, `PIA` and the start of the prompt. */
   label: string
+  /** Whether its model can be shown a picture, once that is known. */
+  sees?: boolean
   /** What it does now, such as the title of the tool running. */
   status: string
   /** Work already under way may have been paid for. Only at the next boundary is it safe to take over. */

@@ -384,7 +384,14 @@ const middleCut = (text: string, most: number) => {
 }
 
 /** Nothing is kept or shown with a key in it, whether the person pasted it or the model read it somewhere. */
-const clean = <P extends TalkPart>(part: P): P => ('text' in part ? { ...part, text: withoutSecrets(part.text) } : part)
+const clean = <P extends TalkPart>(part: P): P =>
+  'text' in part
+    ? {
+        ...part,
+        text: withoutSecrets(part.text),
+        ...(part.is === 'asked' && part.with && { with: part.with.map((chip) => withoutSecrets(chip)) }),
+      }
+    : part
 
 const sizeOf = (part: TalkPart) => ('text' in part ? part.text.length : 0)
 

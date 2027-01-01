@@ -12,6 +12,7 @@ import type { Session } from './session'
 import type { AgentRecovery, AgentStep } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
 import { activeEpisode, openFilm, readFilm } from './shared/film'
+import { pointedSchema, type Pointed } from './shared/pointed'
 import { KernelError, type CallContext } from './shared/rpc'
 import type { Inspection } from './taskResult'
 import type { ToolDef } from './tools/registry'
@@ -56,6 +57,8 @@ interface Entry {
   file: string
   progress: Progress
   instruction: string
+  /** Where the person was as they last asked, for what their words call "this". */
+  pointed?: Pointed | undefined
   active: boolean
 }
 type SavedEntry = Entry | { file: string; active: boolean; progress?: never; stopped: string }
@@ -74,7 +77,10 @@ async function readEntry(file: string): Promise<SavedEntry> {
   }
   try {
     const { request } = await machineVault(file + '.request').load()
-    if (request?.text) return { file, progress, instruction: request.text, active: false }
+    if (request?.text) {
+      const { text, pointed } = request
+      return { file, progress, instruction: text, active: false, ...(pointed && { pointed: pointedSchema.parse(JSON.parse(pointed)) }) }
+    }
   } catch {
     return { file, active: false, stopped: '无法解密原始指令。请在原设备和系统账号下重开项目，或放弃这条续作。' }
   }
@@ -141,6 +147,9 @@ export class AgentTask {
     this.blockedSpend = resumed && blockedSpend
   }
 
+  get pointed() {
+    return this.#entry.pointed
+  }
   get target() {
     return this.#entry.progress.target
   }
@@ -153,12 +162,13 @@ export class AgentTask {
 
   /** Publication order matters: never report a completed edit until its actual document is saved. */
   #save(request = false) {
-    const { file, instruction, progress } = this.#entry
+    const { file, instruction, pointed, progress } = this.#entry
     progress.at = Date.now()
     const data = JSON.stringify(progress)
     const write = this.#tail.then(async () => {
       if (this.#failure) throw this.#failure
-      if (request) await machineVault(file + '.request').save({ request: { text: instruction } })
+      if (request)
+        await machineVault(file + '.request').save({ request: { text: instruction, ...(pointed && { pointed: JSON.stringify(pointed) }) } })
       await writeAtomic(file, data, 0o600)
     })
     this.#tail = write.catch((e: unknown) => {
@@ -174,8 +184,9 @@ export class AgentTask {
     this.#book.entries.set(file, this.#entry)
   }
 
-  async steer(text: string) {
+  async steer(text: string, pointed?: Pointed) {
     this.#entry.instruction += '\n\n' + text
+    if (pointed) this.#entry.pointed = pointed
     await this.#save(true)
   }
 
@@ -288,7 +299,7 @@ export class AgentRecoveryStore {
     return loading
   }
 
-  async create(session: Session, caller: CallContext, instruction: string, review: boolean, model: Model) {
+  async create(session: Session, caller: CallContext, instruction: string, review: boolean, model: Model, pointed?: Pointed) {
     const book = await this.#open(session, caller)
     const { folder } = book
     await mkdir(folder, { recursive: true, mode: 0o700 })
@@ -302,7 +313,7 @@ export class AgentRecoveryStore {
       blockedSpend: false,
       exports: [],
     }
-    const entry = { progress, file: join(folder, `${progress.nonce}.json`), instruction, active: true }
+    const entry = { progress, file: join(folder, `${progress.nonce}.json`), instruction, pointed, active: true }
     return new AgentTask(session, book, entry, false, () => currentTarget(session, caller, this.#views))
   }
 

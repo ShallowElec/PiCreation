@@ -62,6 +62,7 @@ import {
   type Receipt,
   type ReceiptCounts,
 } from './shared/agent'
+import { pointedLines, picturesSent, quotedPassage, type SentPicture } from './pointed'
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
@@ -69,11 +70,13 @@ import type { ContinuityRequest, DirectionRequest, FilmAssistRequest, LayoutRequ
 import type { CutDesk, CutPreview, DeskAction, DeskResult } from './shared/cutDesk'
 import type { Finding } from './shared/finish'
 import { messageOf, worded } from './shared/reason'
-import type { TalkNews, TalkTurn } from './shared/talk'
+import type { Pointed } from './shared/pointed'
+import type { TalkNews, TalkPart, TalkTurn } from './shared/talk'
 import { modeNow, type ModeSet } from './shared/agentMode'
 import { KernelError, type CallContext } from './shared/rpc'
 import type { Live } from './live'
 import { tierOf, type Dispatcher, type Scope } from './tools/dispatcher'
+import { nodeHandle } from './tools/read'
 import type { CallerContext, ToolDef, ToolRegistry, ToolResult } from './tools/registry'
 import { exportCheck, reviewedResult, taskResult, type Evidence, type Inspection } from './taskResult'
 import { withoutPaths } from './withoutPaths'
@@ -146,7 +149,7 @@ export interface AgentServiceOptions {
   continuityInput?(request: ContinuityRequest, session: Session, signal: AbortSignal, caller: CallContext): Promise<ContinuityInput>
   directionInput?(request: DirectionRequest, session: Session, signal: AbortSignal, caller: CallContext): DirectionInput
   filmAssistInput?(request: FilmAssistRequest, session: Session, signal: AbortSignal, caller: CallContext): Promise<FilmAssistInput>
-  dispatcher: Pick<Dispatcher, 'call'>
+  dispatcher: Pick<Dispatcher, 'call' | 'handlesOf'>
   /** Hears of each turn as it begins and ends, and stops one. */
   live?: Pick<Live, 'turnBegan' | 'turnEnded'>
   asks: Pick<Ask, 'ask' | 'cancel'>
@@ -174,7 +177,7 @@ interface Conversation {
   /** The turns its model took part in or was told of; it is told what was said in others (`AgentTalk.recap`). */
   heard: Set<string>
   /** A plan answer may continue this request, never grant a fresh one its consent. */
-  request?: { turn: string; text: string; review: boolean; checksOnly?: true }
+  request?: { turn: string; text: string; review: boolean; pointed?: Pointed | undefined; checksOnly?: true }
   asker: string
   running?: Running
   task?: CreationTask
@@ -211,6 +214,8 @@ interface Running {
   review: boolean
   edits?: CutEdits
   recipient?: { name: string; visual: boolean }
+  /** What the person's last words point at; none for what a button asks. */
+  pointed?: Pointed | undefined
   inspections?: Map<string, Inspection>
   /** What the person asked is kept, which a crash while the turn runs must not lose. */
   asked?: Promise<void>
@@ -239,13 +244,19 @@ interface Running {
   stop: AbortController
   /** Set once the agent started the turn, which a steer then reaches; until then steers wait in `steers`. */
   started: boolean
-  steers: string[]
+  steers: Parameters<BuiltInAgent['steer']>[]
   /** The turns its request tells of, which count as heard once that is on its way. */
   tells?: string[]
   /** Stopped because what it spent reached a cap. */
   capped: boolean
   /** The person said words with an answer, whose limits it goes by; what those turned down, by its title and card (`barKeys`). */
   barred?: Map<string, string>
+}
+
+/** Words of the person's, with what they point at and the pictures of it that go along. */
+interface Pointing {
+  pointed: Pointed
+  pictures: SentPicture[]
 }
 
 /** What the person said to a question, which a turn goes on from. */
@@ -274,6 +285,11 @@ const withoutNotes = (request: string): string =>
     .split('\n\n')
     .filter((part) => !part.startsWith(WITH_YES))
     .join('\n\n')
+
+const askedPart = (text: string, pointing: Pointing | undefined): TalkPart => {
+  const chips = pointing?.pointed.chips
+  return { is: 'asked', text, ...(chips?.length && { with: chips }) }
+}
 
 const barKeys = (title: string, targets: readonly string[]): string[] => targets.map((id) => `${title}\n${id}`)
 /** That `title` was not done for the person's own words, by the first sentence of `why`. */
@@ -347,9 +363,6 @@ function nodeCounts(changes: readonly Change[], document: ProjectDocument): Omit
   const created = [...added.values()].filter(Boolean).length
   return { created, changed: added.size - created }
 }
-
-/** What the page added to the person's words to say where in a cut they are, for the model alone. */
-const withoutFocus = (text: string) => text.split('\n\n【剪辑定位】', 1)[0]!
 
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (c.currency === currency ? sum + c.amount : sum), 0)
 
@@ -523,9 +536,13 @@ export class AgentService {
    * is steered with `text` instead, from whichever of their pages. Refused while another principal runs a turn under
    * the same client id, whose questions go to that page.
    */
-  async prompt(text: string, caller: CallContext = {}, steer?: string, review?: boolean): Promise<Begun> {
-    const { questions } = this.#open()
-    const begun = await this.#prompt(text, caller, text, undefined, steer, review)
+  async prompt(text: string, caller: CallContext = {}, steer?: string, review?: boolean, pointed?: Pointed): Promise<Begun> {
+    const session = this.#open()
+    const { questions } = session
+    // Read before anything of the turn is set, which then goes on without a pause.
+    const pictures = pointed ? await picturesSent(session, pointed) : []
+    if (session !== this.#o.open()) throw new KernelError('conflict', '项目或对话已变更，请重新确认后再发送')
+    const begun = await this.#prompt(text, caller, text, undefined, steer, review, pointed && { pointed, pictures })
     // They may want by now what they said no to.
     await questions?.heard(keyOf(caller))
     return begun
@@ -642,32 +659,48 @@ export class AgentService {
     this.#filmsOf(session).set(account, task)
   }
 
-  async #prompt(text: string, caller: CallContext, title: string, answer?: Answer, steer?: string, review?: boolean): Promise<Begun> {
+  async #prompt(
+    text: string,
+    caller: CallContext,
+    title: string,
+    answer?: Answer,
+    steer?: string,
+    review?: boolean,
+    pointing?: Pointing,
+  ): Promise<Begun> {
     const session = this.#open()
     const conversation = this.#conversation(session, caller)
     if (steer !== undefined && conversation.running?.turn !== steer)
       throw new KernelError('conflict', this.#turns.has(steer) ? ELSEWHERE : '这一轮已结束，补充内容未发送')
-    if (conversation.running) return this.#steered(conversation.running, text, caller, title, answer, review)
+    if (conversation.running) return this.#steered(conversation.running, text, caller, title, answer, review, pointing)
     const account = accountOf(caller.principal)
     const { choice, chosen } = await this.#choose(account)
     if (session !== this.#o.open() || this.#conversations.get(session)?.get(keyOf(caller)) !== conversation)
       throw new KernelError('conflict', '项目或对话已变更，请重新确认后再发送')
     // Another prompt of the page may have started a turn while the logins were looked at.
-    if (conversation.running) return this.#steered(conversation.running, text, caller, title, answer, review)
+    if (conversation.running) return this.#steered(conversation.running, text, caller, title, answer, review, pointing)
     if ([...this.#turns.values()].some((r) => r.client === caller.client && !isOf(r, caller))) throw new KernelError('conflict', TAKEN)
     // The last stream may have closed while checking the login, before disconnected() could see this turn.
     if (review && caller.client !== undefined && this.#o.present?.(caller.client, account, caller.principal?.id) === false)
       throw new KernelError('unavailable', '发起审阅的页面已断开，未开始这一轮')
     const previous = conversation.request
     const inherited = previous && previous.turn === answer?.from ? previous.review : false
-    return this.#start(session, conversation, text, caller, choice, chosen.latest, review ?? inherited, { title, answer })
+    return this.#start(session, conversation, text, caller, choice, chosen.latest, review ?? inherited, { title, answer, pointing })
   }
 
   /** Steers `running` for a page, which can choose 先审后改 only for a turn that is yet to begin. */
-  #steered(running: Running, text: string, caller: CallContext, title: string, answer?: Answer, review?: boolean): Promise<Begun> {
+  #steered(
+    running: Running,
+    text: string,
+    caller: CallContext,
+    title: string,
+    answer?: Answer,
+    review?: boolean,
+    pointing?: Pointing,
+  ): Promise<Begun> {
     // It could not know of a turn that another page of the same device began, which goes on as that page chose.
     if (review !== undefined && running.client === caller.client) throw new KernelError('conflict', '只能在开始新一轮时选择是否先审阅')
-    const joined = this.#steer(running, text, answer, title)
+    const joined = this.#steer(running, text, answer, title, pointing)
     return review && !running.review ? joined.then((turn) => ({ ...turn, unreviewed: true as const })) : joined
   }
 
@@ -679,10 +712,12 @@ export class AgentService {
     choice: Choice,
     latest: string | null,
     review: boolean,
-    options: { title?: string; answer?: Answer | undefined; recovery?: AgentTask } = {},
+    options: { title?: string; answer?: Answer | undefined; recovery?: AgentTask; pointing?: Pointing | undefined } = {},
   ) {
     const account = accountOf(caller.principal)
-    const { title = text, answer, recovery } = options
+    const { title = text, answer, recovery, pointing } = options
+    // An answer goes on from the question, whose pictures went with the turn that asked it.
+    const pointed = pointing?.pointed ?? recovery?.pointed ?? (answer && conversation.request?.pointed)
     conversation.caller = caller
     const running: Running = {
       turn: this.#o.newId(),
@@ -692,6 +727,7 @@ export class AgentService {
       ...(caller.client === undefined ? {} : { client: caller.client }),
       caller,
       review,
+      pointed,
       ...(recovery && { recovery }),
       label: '小派：准备工作',
       status: '正在看你的项目',
@@ -711,7 +747,7 @@ export class AgentService {
     const request = answer ? (answer.word ?? '') : text
     const before = answer && conversation.request?.text
     const instruction = [before, request && noted(answer, request)].filter(Boolean).join('\n\n') || title
-    conversation.request = { turn: running.turn, text: instruction, review }
+    conversation.request = { turn: running.turn, text: instruction, review, pointed }
     const sameRequest = answer ? !ordersPictures(answer) : continuesOrder(text)
     const pictures = sameRequest && conversation.limits.pictures
     conversation.limits = { ...conversation.limits, pictures: pictures || { ordered: 0 } }
@@ -726,7 +762,7 @@ export class AgentService {
       session,
       account,
       { turn: running.turn, holder: holderOf(caller.principal) },
-      { is: approval ? 'answered' : 'asked', text: approval ? title : withoutFocus(title) },
+      approval ? { is: 'answered', text: title } : askedPart(title, pointing),
     )
     this.#listen(session)
     const { turn, actor, accountName } = running
@@ -734,7 +770,7 @@ export class AgentService {
     const agent = { turn, actor, account, standing: this.#o.mode(account), ...(accountName === undefined ? {} : { accountName }) }
     this.#o.live?.turnBegan(agent, session, () => this.#stop(running))
     this.#changed()
-    void this.#run(running, text, choice, latest, approval, title)
+    void this.#run(running, text, choice, latest, approval, title, pointing?.pictures)
     return { turn: running.turn }
   }
 
@@ -1428,6 +1464,7 @@ export class AgentService {
       turn: running.turn,
       ...(running.client === undefined ? {} : { client: running.client }),
       label: running.label,
+      ...(running.recipient && { sees: running.recipient.visual }),
       ...(desk && { desk }),
       status: desk?.pending ? '等待确认剪辑' : running.status,
       ...(running.pause && { pause: running.pause.waiting ? 'paused' : 'requested' }),
@@ -1517,7 +1554,7 @@ export class AgentService {
             running.started = true
             for (const turn of [event.turn, ...(running.tells ?? [])]) conversation.heard.add(turn)
             if (running.learning) conversation.indexed = running.learning.revision
-            for (const steer of running.steers.splice(0)) conversation.agent.steer(steer)
+            for (const steer of running.steers.splice(0)) conversation.agent.steer(...steer)
           } else if (event.type === 'retrying') {
             this.#talk.unsay(...said)
             delete running.waitingSince
@@ -1546,33 +1583,62 @@ export class AgentService {
   }
 
   /** Has the turn go by what the person wrote while it runs, at once, and keeps it for a task that goes on later. */
-  #hear(running: Running, words: string, answer?: Answer): Promise<void> {
+  #hear(running: Running, words: string, answer?: Answer, pointed?: Pointed): Promise<void> {
     if (answer) running.barred ??= new Map()
     const kept = noted(answer, words)
-    if (running.conversation.request) running.conversation.request.text += '\n\n' + kept
+    const { request } = running.conversation
+    if (request) {
+      request.text += '\n\n' + kept
+      if (pointed) request.pointed = pointed
+    }
     this.#request(running, words, answer)
-    return running.recovery?.steer(kept) ?? Promise.resolve()
+    return running.recovery?.steer(kept, pointed) ?? Promise.resolve()
   }
 
-  async #steer(running: Running, text: string, answer?: Answer, title = text): Promise<{ turn: string }> {
+  /** The pictures as the model is given them, by what it calls their cards. */
+  #named({ session, actor }: Running, pictures: readonly SentPicture[]) {
+    const handles = this.#o.dispatcher.handlesOf(session, actor)
+    return pictures.map(({ card, data, mime }) => ({ name: handles.of('p', card), data, mime }))
+  }
+
+  async #steer(running: Running, text: string, answer?: Answer, title = text, pointing?: Pointing): Promise<{ turn: string }> {
     if (running.stop.signal.aborted || running.ended) throw new KernelError('conflict', '这一轮正在停止，补充内容未发送')
     const words = answer ? (answer.bound === running.turn ? undefined : answer.word) : text
-    const saved = words === undefined ? undefined : this.#hear(running, words, answer)
+    const saved = words === undefined ? undefined : this.#hear(running, words, answer, pointing?.pointed)
     running.checks.reset()
     running.waitingSince = Date.now()
     running.status = openingStatus(answer ? 'approval' : 'steer', running.checksOnly, running.conversation.limits.compute)
     const { session, account, turn } = running
-    this.#talk.add(session, account, turn, answer ? { is: 'answered', text: title } : { is: 'asked', text: withoutFocus(text) })
+    this.#talk.add(session, account, turn, answer ? { is: 'answered', text: title } : askedPart(text, pointing))
     this.#changed()
-    if (running.started) running.conversation.agent.steer(text)
-    else running.steers.push(text)
+    const message: Running['steers'][number] = [text]
+    if (pointing) {
+      const { pointed, pictures } = pointing
+      running.pointed = pointed
+      running.pictures.previews(pictures)
+      const handles = this.#o.dispatcher.handlesOf(session, running.actor)
+      const { document } = session.bus
+      const lines = pointedLines(document, pointed, (node) => nodeHandle(document, node, handles), session.runs.states())
+      message.push({ viewNote: [...lines, ...quotedPassage(pointed)].join('\n'), pictures: this.#named(running, pictures) })
+    }
+    if (running.started) running.conversation.agent.steer(...message)
+    else running.steers.push(message)
     await saved
     return { turn: running.turn }
   }
 
-  async #run(running: Running, text: string, choice: Choice, latest: string | null, approval: boolean, title: string): Promise<void> {
+  async #run(
+    running: Running,
+    text: string,
+    choice: Choice,
+    latest: string | null,
+    approval: boolean,
+    title: string,
+    pictures: readonly SentPicture[] = [],
+  ): Promise<void> {
     const { turn, session, conversation } = running
     running.pictures.syncVariant(session)
+    running.pictures.previews(pictures)
     const stopWatching = session.watchGenerated(turn, (batch) => running.pictures.added(batch))
     const stopTracking = session.runs.listen((states) => {
       if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
@@ -1591,10 +1657,14 @@ export class AgentService {
             // Save only the person's request, not the provider or tool data carried by a plan answer.
             const request = conversation.request!
             const original = request.text
-            running.recovery = await this.#tasks.create(session, running.caller, original, running.review, {
-              provider: choice.provider,
-              model: choice.model ?? latest ?? '',
-            })
+            running.recovery = await this.#tasks.create(
+              session,
+              running.caller,
+              original,
+              running.review,
+              { provider: choice.provider, model: choice.model ?? latest ?? '' },
+              request.pointed,
+            )
             if (request.text !== original) await running.recovery.steer(request.text.slice(original.length + 2))
           }
           const task = running.recovery
@@ -1620,6 +1690,7 @@ export class AgentService {
             ...(running.client === undefined ? {} : { client: running.client }),
             ...choice,
             viewNote,
+            pictures: this.#named(running, pictures),
             checkpoint: () => this.#checkpoint(running),
           })
           running.ended = true
@@ -1855,8 +1926,7 @@ export class AgentService {
         if (approval) throw new KernelError('conflict', '私人记录已变更，原计划无法继续。请重新说明任务。')
       }
     }
-    running.label =
-      running.learning || running.learningUnavailable ? PRIVATE_TURN : `${PIA}${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
+    running.label = running.learning || running.learningUnavailable ? PRIVATE_TURN : `${PIA}${[...title].slice(0, LABEL_LENGTH).join('')}`
     if (this.#o.open() !== session || running.stop.signal.aborted) return ''
     const caller = this.#caller(running, running.stop.signal)
     const result = await this.#o.dispatcher.call(
@@ -1866,7 +1936,7 @@ export class AgentService {
       this.#scope(running),
     )
     if (result.isError) this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
-    const notes = result.isError ? [] : [result.text]
+    const notes = [...(result.isError ? [] : [result.text]), ...(running.pointed ? quotedPassage(running.pointed) : [])]
     if (!running.recovery?.resumed) {
       const earlier = await this.#talk.recap(session, account, holderOf(running.caller.principal), running.turn, conversation.heard)
       running.tells = earlier.told
@@ -2079,6 +2149,7 @@ export class AgentService {
     return {
       actor: running.actor,
       callContext: running.caller,
+      pointed: running.pointed ?? {},
       limits,
       comparison: running.pictures,
       ...(running.task && { filmGoal: running.task.brief.goal }),

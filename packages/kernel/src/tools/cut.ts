@@ -36,6 +36,7 @@ import {
 import { because } from '../shared/reason'
 import { filmChange, reviewFrame } from '../shared/reviews'
 import { KernelError } from '../shared/rpc'
+import type { Pointed } from '../shared/pointed'
 import { shotLength } from '../shared/shotLength'
 import { shotShows, shotVersions } from '../shared/shots'
 import {
@@ -60,6 +61,7 @@ import {
   type PlayedCut,
   type SoundClip,
 } from '../shared/timeline'
+import type { ClientView } from '../shared/view'
 import { asked } from './asked'
 import { MAX_TEXT } from './dispatcher'
 import { handle } from './handles'
@@ -102,6 +104,19 @@ export function activeCutFor(ctx: ToolContext, options: Reader) {
   const selection = view?.cut?.episodeId === episode.id && view.cut.cutId === cut.id ? view.cut : undefined
   const { bus, documentId } = ctx.session
   return { bus, documentId, rev, film, episode, cut, stored, offering, selection, document }
+}
+
+/** What the person has selected there, but for what they left out of the question. */
+function shownOf({ frame, selectedIds, box, range }: NonNullable<ClientView['cut']>, pointed: Pointed | undefined) {
+  const out = new Set(pointed?.leftOut)
+  return {
+    // A box is on that frame, so the two are known together.
+    ...(!(out.has('time') || out.has('box')) && { frame }),
+    ...(!out.has('clips') && { selectedIds }),
+    ...(box && !out.has('box') && { box }),
+    ...(range && !out.has('range') && { range }),
+    ...(out.size && { leftOut: [...out] }),
+  }
 }
 
 type Active = ReturnType<typeof activeCutFor>
@@ -526,7 +541,7 @@ async function readCut(ctx: ToolContext, options: Reader, input: Scope & Partial
     const publicFinding = ({ code, item, reference, ignored }: NonNullable<Review['finding']>) => ({ code, item, reference, ignored })
     return [{ id, frame, text, status, ...(finding && { finding: publicFinding(finding) }) }]
   })
-  const { episodeId: _episode, cutId: _cut, ...selected } = selection ?? {}
+  const selected = selection && shownOf(selection, ctx.pointed)
   const { lacking, gone } = boardOf(episode, cut)
   stillActive(ctx, options, before)
   ctx.progress('剪辑 · 查看时间线')
@@ -572,7 +587,7 @@ async function readCut(ctx: ToolContext, options: Reader, input: Scope & Partial
       captions,
       voiceCues: voiceCues(cut, episode).filter(inside),
       shots,
-      ...(selection && { selection: selected }),
+      ...(selected && { selection: selected }),
     }),
   })
 }

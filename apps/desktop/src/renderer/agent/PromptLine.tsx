@@ -5,7 +5,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { timecode } from '../film/assemble'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
 import { stayed } from '../modal'
@@ -14,6 +13,8 @@ import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { ChangeLink, CutActivity, useProposal } from './CutControls'
 import { editingStep, pageTurn } from './follow'
+import { pointedBy, pointKey, pointsOf, seesPictures, type Point } from './pointing'
+import { Points } from './Points'
 import { refersToClip, restoreFor, usePromptScope } from './promptScope'
 import { walk } from './receiptText'
 import { Talk } from './Talk'
@@ -22,6 +23,7 @@ import { TaskActions } from './TaskActions'
 import { useCutDesk } from './useCutDesk'
 import './presence.css'
 
+const NONE: Point[] = []
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
 export function PromptLine({
@@ -87,15 +89,18 @@ export function PromptLine({
   const resumed = at >= 0 && prompts[at]?.resumed
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
   const here = usePromptScope(store, open && workspace === 'edit')
-  const scope = !answers && (here?.box || here?.range || here?.selectedIds.length) ? here : undefined
   const correction = open && !resumed && !answers ? restoreFor(text, here, desk) : undefined
   const clarify = correction && 'message' in correction ? correction : undefined
   const inspect = pending ?? clarify?.visit ?? recent
   const blocked = clarify ? (loading ? '正在读取剪辑改动…' : (error ?? clarify.message)) : undefined
-  const [choice, setChoice] = useState<{ scope: NonNullable<typeof scope>; include: boolean }>()
-  if (choice && choice.scope !== scope) setChoice(undefined)
-  const include = scope && at < 0 && (choice?.include ?? !running)
-  const label = scope?.box ? (scope.range ? '画面选框和选段' : '画面选框') : scope?.range ? '选段' : '所选片段'
+  // An answer goes on from its question, and points at what that did.
+  const points = useStore(store, () => (open && !signedOut && !answers && !resumed ? pointsOf(store, here) : NONE))
+  const sees = useStore(store, seesPictures)
+  /** What the person put in or left out of the next question, by what it points at. */
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map())
+  // A film page goes along with 小派's own edits, whose place is not one the person points at.
+  const follows = !!running && !manual && workspace !== 'canvas'
+  const goes = (point: Point) => choices.get(pointKey(point)) ?? !follows
 
   const sending = useStore(store, (s) => s.agentSending !== null)
   const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
@@ -106,13 +111,15 @@ export function PromptLine({
     if (!suggestion && reply.current?.(byKey)) return
     if (!suggestion && blocked) return act.tell({ message: blocked })
     const restore = correction && 'desk' in correction ? correction : undefined
-    const location = !suggestion && include && !restore ? scope : undefined
-    if (!(await act.askAgent(store, words, suggestion ? undefined : { location, restore }))) return
+    // A mark is of the cut as it is now; the moment alone holds while 小派 goes on cutting.
+    const isMarked = points.some((point) => point.sends.cut && point.part !== 'time' && goes(point))
+    const from = suggestion ? undefined : { location: isMarked && !restore ? here : undefined, restore }
+    if (!(await act.askAgent(store, words, from, answers || suggestion ? undefined : pointedBy(store, points, goes)))) return
     if (suggestion) {
       if (store.state.agentDrafts[0] === suggestion) dismissDraft()
       return
     }
-    if (location) setChoice({ scope: location, include: false })
+    setChoices(new Map())
     setAt(-1)
   }
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -234,29 +241,20 @@ export function PromptLine({
               剪辑先审后改
             </button>
           )}
-          {!signedOut && scope && at < 0 && !correction && (
-            <button
-              type="button"
-              className="agent-cut-scope"
-              aria-label={`引用${label}`}
-              aria-pressed={include}
-              data-tip={`${include ? '点击取消引用' : '点击引用'} · 只附带位置，不发送画面`}
+          {!correction && (
+            <Points
+              points={points}
+              goes={goes}
+              sees={sees}
               disabled={sending}
-              onClick={() => {
-                setChoice({ scope, include: !include })
-                if (running && !include) store.set({ agentManual: running.turn, agentSeek: null })
+              onToggle={(point) => {
+                const on = !goes(point)
+                setChoices(new Map(choices).set(pointKey(point), on))
+                // What the person points at while 小派 works stays put, rather than going along with its edits.
+                if (running && on && workspace !== 'canvas') store.set({ agentManual: running.turn, agentSeek: null })
                 field.current?.focus({ preventScroll: true })
               }}
-            >
-              {include ? <icon.Frame /> : <icon.Plus />}
-              {!scope.box && !scope.range && <span>已选 {scope.selectedIds.length} 项</span>}
-              {scope.frame !== undefined && <span>画面选框 {timecode(scope.frame, scope.cut.fps)}</span>}
-              {scope.range && (
-                <span>
-                  选段 {timecode(scope.range.start, scope.cut.fps)} – {timecode(scope.range.end, scope.cut.fps)}
-                </span>
-              )}
-            </button>
+            />
           )}
         </div>
         {signedOut ? (
@@ -285,15 +283,13 @@ export function PromptLine({
             placeholder={
               asks
                 ? '或者直接说你想怎么做…'
-                : include
-                  ? `让小派调整${label}…`
-                  : running
-                    ? '补充一句，小派会接着做…'
-                    : workspace === 'edit'
-                      ? '让小派剪辑当前版本…'
-                      : spoken
-                        ? '接着说…'
-                        : '告诉小派你想做什么…'
+                : running
+                  ? '补充一句，小派会接着做…'
+                  : workspace === 'edit'
+                    ? '让小派剪辑当前版本…'
+                    : spoken
+                      ? '接着说…'
+                      : '告诉小派你想做什么…'
             }
             aria-label="对小派说"
             autoComplete="off"
@@ -301,7 +297,7 @@ export function PromptLine({
             onChange={(e) => {
               setAt(-1)
               const agentDraft = e.target.value
-              const pin = running && !manual && here && (include || refersToClip.test(agentDraft.trimStart()))
+              const pin = running && !manual && here && refersToClip.test(agentDraft.trimStart())
               store.set({ agentDraft, ...(pin && { agentManual: running.turn, agentSeek: null }) })
             }}
             onKeyDown={keys}

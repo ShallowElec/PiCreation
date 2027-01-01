@@ -1065,17 +1065,86 @@ describe('the calling page’s cut decisions', () => {
 })
 
 describe('AgentService', () => {
-  it('keeps the editing scope in the model request but out of the person’s undo label', async () => {
-    const scope = '\n\n【剪辑定位】当前剪辑 14–20 帧'
-    const { agent, receipt, session, release } = await setup({
-      models: fauxAgentModels([calls(['add_note', { name: '剪辑' }], ['hold', {}]), replySeeing('【剪辑定位】')]),
+  /** A card with a picture of its own in the project of `session`, and what a question that points at it carries. */
+  async function pictured(session: Session, background: string) {
+    const asset = await session.project.putAsset(
+      await sharp({ create: { width: 1600, height: 900, channels: 3, background } })
+        .png()
+        .toBuffer(),
+    )
+    const params = { name: '灯塔', recipe: null, results: [{ asset, width: 1600, height: 900 }], current: 0, size: 260 }
+    const made = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
+    if (!made.ok) throw new Error(made.message)
+    return { id: (made.result as { id: string }).id, asset }
+  }
+  /** Keeps the last message of each request, and answers as `then` has it. */
+  const keeping =
+    (
+      requests: Parameters<Extract<FauxResponseStep, (...args: never[]) => unknown>>[0]['messages'][],
+      then: FauxResponseStep,
+    ): FauxResponseStep =>
+    (...args) => {
+      requests.push([...args[0].messages])
+      return typeof then === 'function' ? then(...args) : then
+    }
+  const picturesIn = (message: unknown) => JSON.stringify(message).match(/"type":"image"/g)?.length ?? 0
+
+  it('sends the pictures a question points at small with the person’s own words, and keeps its chips with what was said', async () => {
+    const requests: Parameters<typeof keeping>[0] = []
+    const { agent, session, receipt, release } = await setup({
+      models: fauxAgentModels([keeping(requests, calls(['hold', {}])), keeping(requests, fauxAssistantMessage('第二张更稳'))]),
       holdRun: true,
     })
-    const { turn } = await agent.prompt(`检查画面${scope}`)
-    const label = () => session.bus.undoPreview({ steps: session.bus.stepsOf(turn) })?.label
-    await expect.poll(label).toBe('小派：检查画面')
+    const [first, second] = [await pictured(session, '#204060'), await pictured(session, '#a08040')]
+    const page = { client: 'tab' }
+    const chips = ['已选 2 张']
+    // The second card is said to show the first one's picture, which it does not have.
+    const cards = [first, { ...second, asset: first.asset }]
+    const { turn } = await agent.prompt('哪张更好', page, undefined, undefined, { page: 'canvas', cards, chips })
+    await expect.poll(() => requests.length).toBe(1)
+    const pointed = { page: 'canvas' as const, cards: [second], chips: ['已选 1 张'] }
+    await agent.prompt('看这张', page, turn, undefined, pointed)
     release()
-    expect((await receipt(turn)).reply).toBe('看到了：【剪辑定位】')
+    expect((await receipt(turn)).reply).toBe('第二张更稳')
+    const asked = requests[0]!.at(-1)!
+    expect(asked.content.at(-1)).toEqual({ type: 'text', text: '哪张更好' })
+    expect(picturesIn(asked)).toBe(1)
+    const sent = (asked.content as { type: string; data?: string }[]).find(({ type }) => type === 'image')
+    expect(await sharp(Buffer.from(sent?.data ?? '', 'base64')).metadata()).toMatchObject({ width: 1024, height: 576 })
+    const steer = requests[1]!.at(-1)!
+    expect(steer.content.at(-1)).toEqual({ type: 'text', text: '看这张' })
+    expect(JSON.stringify(steer)).toContain('Selected: p')
+    expect(picturesIn(steer)).toBe(1)
+    const said = (await agent.talk(session.documentId, page)).at(-1)!.parts.filter(({ is }) => is === 'asked')
+    expect(said).toEqual([
+      { is: 'asked', text: '哪张更好', with: chips },
+      { is: 'asked', text: '看这张', with: pointed.chips },
+    ])
+  })
+
+  it('refuses a question whose picture cannot be read before a turn begins', async () => {
+    const models = fauxAgentModels([])
+    const { agent, session } = await setup({ models })
+    const asset = await session.project.putAsset(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]))
+    const params = { name: '坏图', recipe: null, results: [{ asset, width: 8, height: 8 }], current: 0, size: 260 }
+    session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
+    const [id = ''] = Object.keys(session.bus.document.nodes)
+    await expect(agent.prompt('这张怎么样', {}, undefined, undefined, { cards: [{ id, asset }] })).rejects.toThrow('无法读取，问题未发送')
+    expect((await agent.state(OWNER)).running).toEqual([])
+  })
+
+  it('goes on after an interruption with the passage the question was about', async () => {
+    const requests: Parameters<typeof keeping>[0] = []
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([fauxAssistantMessage('[partial] 还差一句'), keeping(requests, fauxAssistantMessage('完成'))]),
+    })
+    const page = { client: 'tab' }
+    const passage = { episodeId: 'episode-1', start: 3, end: 12, text: '灯塔的光扫过海面。' }
+    const { turn } = await agent.prompt('改写这一段', page, undefined, undefined, { page: 'script', passage })
+    await receipt(turn)
+    const [task] = await agent.recoveries(session.documentId, page)
+    await receipt((await agent.resume(session.documentId, task!.id, page)).turn)
+    expect(JSON.stringify(requests[0]!.at(-1))).toContain(passage.text)
   })
 
   it('resumes the same paid turn once and undoes both its edits around a manual edit without taking that one', async () => {
@@ -2217,7 +2286,7 @@ describe('AgentService', () => {
       open: () => null,
       secrets: () => ({ get: async () => ({}), set: unused }),
       registry: new ToolRegistry(),
-      dispatcher: { call: unused },
+      dispatcher: { call: unused, handlesOf: unused },
       asks: { ask: unused, cancel: unused },
       preferences: unused,
       mode: unused,

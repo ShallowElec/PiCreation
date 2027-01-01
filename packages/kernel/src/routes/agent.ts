@@ -59,7 +59,8 @@ export function agentRoutes(
     agentFilmAssist: (request, ctx) => agent.filmAssist(request, ctx),
     agentFilmAssistAbort: (id, ctx) => agent.abortOnce('剪辑辅助', id, ctx),
     agentNew: (ctx) => agent.reset(ctx),
-    agentPrompt: (text, turn, review, ctx) => agent.prompt(text, ctx, turn ?? undefined, review ?? undefined),
+    agentPrompt: (text, turn, review, pointed, ctx) =>
+      agent.prompt(text, ctx, turn ?? undefined, review ?? undefined, pointed ?? undefined),
     agentExportDecision: (input, ctx) => agent.exportDecision(input, ctx),
     agentLearning: (documentId, ctx) => agent.learning(documentId, ctx),
     agentLearn: (documentId, revision, change, ctx) => agent.learn(documentId, revision, change, ctx),

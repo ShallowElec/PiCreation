@@ -206,6 +206,21 @@ it('offers editing alongside the storyboard and extracts selected text into a sh
   expect(shown.text()).toContain('分镜（1）')
 })
 
+it('has the passage the person selected at hand for 小派, not one 小派 showed them, and none after the page is left', async () => {
+  const script = '潮水退去。\n阿遥听见船笛。'
+  draftHarness.initial = { title: '', script, shots: [] }
+  const store = storyStore()
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  const select = () => shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: 5 })
+  await select()
+  expect(store.state.scriptSelection).toEqual({ start: 0, end: 5, text: '潮水退去。' })
+  await shown.settle(() => store.set({ scriptJump: { start: 6, end: 13, text: '阿遥听见船笛。' } }))
+  expect(store.state.scriptSelection).toBeNull()
+  await select()
+  shown.show(null)
+  expect(store.state.scriptSelection).toBeNull()
+})
+
 it('copies only a saved UTF-16 selection with the exact MCP range for an external agent', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText } })

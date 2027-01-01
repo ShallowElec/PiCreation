@@ -31,14 +31,20 @@ export interface ToolHost {
   ): Promise<{ content: (TextContent | ImageContent)[]; isError?: boolean }>
 }
 
-export interface TurnOptions extends TurnContext {
+/** What goes before the person's words. */
+export interface Before {
+  /** The canvas as the person sees it now, in compact form; nothing is added when empty. */
+  viewNote: string
+  /** The pictures they point at, each with what the note calls it; a model that cannot see gets only the names. */
+  pictures?: readonly { name: string; data: string; mime: string }[]
+}
+
+export interface TurnOptions extends TurnContext, Before {
   /** A login provider's id. */
   provider: string
   /** A model id of that provider; the newest its rule finds when absent. */
   model?: string
   effort: ThinkingLevel
-  /** The canvas as the person sees it now, in compact form; nothing is added when empty. */
-  viewNote: string
   /** Wait between operations, never replay a paid call. */
   checkpoint?(): Promise<void> | void
 }
@@ -229,7 +235,7 @@ export class BuiltInAgent {
       const first = agent.state.messages.length
       try {
         this.#o.onEvent({ type: 'started', turn: ctx.turn })
-        if (!stop.signal.aborted) await agent.prompt(this.#message(text, ctx.viewNote))
+        if (!stop.signal.aborted) await agent.prompt(this.#message(text, ctx, model))
         if (!stop.signal.aborted && seen.last?.stopReason === 'error' && seen.last.errorMessage === TRUNCATED) {
           // Continue once from the last user message or tool result. pi picks up queued steers without replaying tools.
           this.#o.onEvent({ type: 'retrying', turn: ctx.turn })
@@ -244,6 +250,11 @@ export class BuiltInAgent {
           const message = messages[i]!
           if (message.role === 'toolResult' && message.content.some((part) => part.type === 'image'))
             messages[i] = { ...message, content: message.content.filter((part) => part.type === 'text') }
+          else if (message.role === 'user' && typeof message.content !== 'string')
+            messages[i] = {
+              ...message,
+              content: message.content.map((part) => (part.type === 'image' ? { type: 'text', text: 'No longer attached.' } : part)),
+            }
         }
       }
       if (stop.signal.aborted) return this.#end(summary, { stopReason: 'aborted' })
@@ -264,9 +275,9 @@ export class BuiltInAgent {
   }
 
   /** Adds a message to the running turn; the model reads it before its next request. */
-  steer(text: string): void {
+  steer(text: string, before: Before = { viewNote: '' }): void {
     if (!this.#stop || !this.#agent) throw new Error('no turn is running')
-    this.#agent.steer({ role: 'user', content: text, timestamp: Date.now() })
+    this.#agent.steer(this.#message(text, before, this.#agent.state.model))
   }
 
   /** Stops the running turn: the tool running is passed an aborted signal and the model is not asked again. */
@@ -280,16 +291,26 @@ export class BuiltInAgent {
    * prompt cache) and keeps every old note; and the note holds untrusted text, such as prompts read from imported
    * pictures, that must not gain a system message's authority. The fence's own tags are escaped inside it.
    */
-  #message(text: string, viewNote: string): AgentMessage {
+  #message(text: string, { viewNote, pictures = [] }: Before, model: { input: readonly string[] }): AgentMessage {
     const timestamp = Date.now()
-    if (!viewNote) return { role: 'user', content: text, timestamp }
-    const note = `<canvas>\n${viewNote.replace(/<(\/?canvas)/gi, '&lt;$1')}\n</canvas>`
+    if (!viewNote && !pictures.length) return { role: 'user', content: text, timestamp }
+    const canvas = `<canvas>\n${viewNote.replace(/<(\/?canvas)/gi, '&lt;$1')}\n</canvas>`
+    const shown = model.input.includes('image')
+      ? pictures.flatMap(({ name, data, mime }) => [
+          { type: 'text' as const, text: `${name}, as it showed when they asked:` },
+          { type: 'image' as const, data, mimeType: mime },
+        ])
+      : pictures.length
+        ? [
+            {
+              type: 'text' as const,
+              text: `You cannot see pictures, so these were not sent: ${pictures.map(({ name }) => name).join(' ')}.`,
+            },
+          ]
+        : []
     return {
       role: 'user',
-      content: [
-        { type: 'text', text: note },
-        { type: 'text', text },
-      ],
+      content: [...(viewNote ? [{ type: 'text' as const, text: canvas }] : []), ...shown, { type: 'text', text }],
       timestamp,
     }
   }

@@ -5,7 +5,7 @@ description: Work in PiCreation, an agent-native studio for AI images and film, 
 
 # PiCreation
 
-PiCreation's canvas is a document the person and you edit together. Its terms (pictures, recipes, lines, edit steps, costs, undo) are in [references/domain.md](references/domain.md); which tool fits which need is in [references/tools.md](references/tools.md). Read the domain page once before the first task.
+PiCreation's canvas is a document the person and you edit together. Its terms (pictures, recipes, lines, edit steps, costs, undo) are in [references/domain.md](references/domain.md); which tool fits which need is in [references/tools.md](references/tools.md). [references/prompts.md](references/prompts.md) is on writing prompts, and [references/talk.md](references/talk.md) on telling the person what came of the work. Read the domain page once before the first task.
 
 ## Procedure
 

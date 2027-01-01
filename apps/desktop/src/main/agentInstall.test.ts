@@ -613,9 +613,9 @@ it('saves a skill by hand as its whole folder, with every file its SKILL.md link
   expect(await saveSkill(SKILLS, 'picreation', home)).toEqual({ state: 'installed', kept: [] })
   const links = (await readFile(join(home, 'picreation', 'SKILL.md'), 'utf8')).matchAll(/\]\((references\/[^)]+)\)/g)
   const linked = [...links].map(([, path = '']) => path)
-  expect(linked).toEqual(['references/domain.md', 'references/tools.md'])
+  expect(linked).toEqual(['references/domain.md', 'references/tools.md', 'references/prompts.md', 'references/talk.md'])
   const read = (path: string) => readFile(join(home, 'picreation', path), 'utf8')
-  expect(await Promise.all(linked.map(read))).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+  expect(await Promise.all(linked.map(read))).toEqual(linked.map(() => expect.stringMatching(/\S/)))
 })
 
 it.each<[string, string, AgentInstallResult]>([

@@ -405,6 +405,12 @@ describe('live cut tools', () => {
     expect(JSON.parse(report.text)).toMatchObject({ range: { start: 112, end: 136 }, clips: [], overlays: [{ id: overlay }] })
   })
 
+  it('reads no mark the person left out of their question, and says which', async () => {
+    const pointed = { page: 'edit' as const, leftOut: ['box' as const, 'clips' as const] }
+    const report = await call('read_cut', { range: { start: 0, end: 48 } }, { pointed })
+    expect(JSON.parse(report.text).selection).toEqual({ range: { start: 1, end: 24 }, leftOut: ['box', 'clips'] })
+  })
+
   it('rejects stale projects, switched cuts, old revisions, cancellation, raw media and unapproved writes without partial edits', async () => {
     save({ cuts: [emptyCut('cut-1'), emptyCut('other')] })
     const operations = [{ type: 'layout', width: 1080, height: 1920 }]

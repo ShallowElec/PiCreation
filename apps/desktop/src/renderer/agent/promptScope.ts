@@ -11,36 +11,41 @@ export interface Scope {
   documentId: string
   episodeId: string
   cut: Cut
-  frame: number | undefined
+  /** The frame on show, to the second while the film plays; `momentOf` tells it exactly. */
+  at: number
   box: Selection['box']
   range: Selection['range']
   selectedIds: string[]
 }
 
 const scopes = new WeakMap<Store, Scope>()
+const moments = new WeakMap<Store, number>()
 const listeners = new WeakMap<Store, Set<() => void>>()
 
-/** The prompt follows marks, not every playback tick. A box, unlike a range, belongs to one displayed frame. */
+/** The prompt follows marks and seconds, not every playback tick. A box, unlike a range, belongs to one displayed frame. */
 export function reportScope(store: Store, view: ClientView['cut'], cut: Cut | undefined): void {
   if (cut && view) {
     const { documentId } = store.state
-    const { episodeId, box, range, selectedIds } = view
-    const frame = box ? view.frame : undefined
+    const { episodeId, box, range, selectedIds, frame } = view
+    moments.set(store, frame)
+    const at = box || !store.state.filmPlays ? frame : frame - (frame % cut.fps)
     const was = scopes.get(store)
     if (
       was?.cut === cut &&
       was.documentId === documentId &&
       was.episodeId === episodeId &&
-      was.frame === frame &&
+      was.at === at &&
       equal(was.box, box) &&
       equal(was.range, range) &&
       equal(was.selectedIds, selectedIds)
     )
       return
-    scopes.set(store, { documentId, episodeId, cut, frame, box, range, selectedIds })
+    scopes.set(store, { documentId, episodeId, cut, at, box, range, selectedIds })
   } else if (!scopes.delete(store)) return
   listeners.get(store)?.forEach((notify) => notify())
 }
+
+export const momentOf = (store: Store): number | undefined => moments.get(store)
 
 export function usePromptScope(store: Store, open: boolean) {
   const subscribe = useCallback(
@@ -55,41 +60,20 @@ export function usePromptScope(store: Store, open: boolean) {
   return useSyncExternalStore(subscribe, () => (open ? scopes.get(store) : undefined))
 }
 
+/** The same marks on the same cut, wherever the film has played on to. */
 export function scopeStillHere(store: Store, scope: Scope): boolean {
   const { workspace, documentId, opened } = store.state
   const { episodeId, cut } = scope
+  const now = scopes.get(store)
   return (
+    !!now &&
     workspace === 'edit' &&
     documentId === scope.documentId &&
     (opened.episode ?? episodeId) === episodeId &&
     (opened.cuts[episodeId] ?? cut.id) === cut.id &&
-    equal(scope, scopes.get(store))
+    equal({ ...scope, at: 0 }, { ...now, at: 0 }) &&
+    (!scope.box || scope.at === now.at)
   )
-}
-
-/** Keep the rendered cut locally to detect a replaced shot during save. Only its location travels with the words. */
-export function locatedPrompt(store: Store, scope: Scope, words: string): string | undefined {
-  if (!scopeStillHere(store, scope)) return
-  const { episodeId, cut, frame, box, range } = scope
-  const safe = (id: string) => /^[a-zA-Z0-9_-]+$/.test(id)
-  if (!safe(episodeId) || !safe(cut.id)) return
-  // Large groups stay in read_cut.selection. Only an unambiguous, path-free item can anchor the prompt here.
-  const selectedIds = scope.selectedIds.length === 1 && safe(scope.selectedIds[0]!) ? scope.selectedIds : undefined
-  const selectedCount = !selectedIds && scope.selectedIds.length ? scope.selectedIds.length : undefined
-  const location = JSON.stringify({
-    episodeId,
-    cutId: cut.id,
-    rev: store.state.rev,
-    fps: cut.fps,
-    frame,
-    selectedIds,
-    selectedCount,
-    box,
-    range,
-  })
-  const area = box ? 'box 为节目画面左上角起算的归一化坐标 [左,上,右,下]。' : ''
-  const group = selectedCount ? '所选片段以 selection.selectedIds 为准，核对 selectedCount。' : ''
-  return `${words}\n\n【剪辑定位】${location} 帧从 0 起，选段不含出点。${area}${group}先用 read_cut 核对版本与位置，若不符请先确认。`
 }
 
 /** Match a complete instruction, not a mention, negation or question about the original. */

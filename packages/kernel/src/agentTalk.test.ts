@@ -188,7 +188,7 @@ it('keeps a turn that may read private memories on the device that asked', async
 it('neither writes a key down nor leaves the words readable on disk', async () => {
   const { kernel, documentId, project } = await start([fauxAssistantMessage('记住了')])
   const key = 'sk-proj-1234567890abcdef'
-  await say(kernel, `我的密钥是 ${key}，灯塔要红色`)
+  await kernel.agentPrompt(`我的密钥是 ${key}，灯塔要红色`, undefined, undefined, { page: 'canvas', chips: [`图 ${key}`] })
   expect(JSON.stringify(await ended(kernel, documentId, 1))).not.toContain(key)
   await kernel.close()
   const folders = [join(root, 'data'), project.dir]

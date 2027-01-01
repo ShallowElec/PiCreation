@@ -21,6 +21,8 @@ vi.hoisted(() => {
 })
 
 const FIELD = '对小派说'
+/** What a question carries with nothing selected. */
+const HERE = { page: 'canvas' }
 /** The conversation, where turn `id` is what was asked last. */
 const said = (id: string) => [{ turn: id, at: 0, parts: [{ is: 'asked' as const, text: '画灯塔' }] }]
 
@@ -106,7 +108,7 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
   await shown.type(FIELD, '雾中灯塔')
   expect(await shown.press(FIELD, 'Enter')).toBe(true)
   await shown.press(FIELD, 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔', undefined, undefined, HERE)
 })
 
 it('asks for 剪辑先审后改 with what it sends, also while another device works, as that may begin a turn of its own', async () => {
@@ -115,7 +117,7 @@ it('asks for 剪辑先审后改 with what it sends, also while another device wo
   await shown.settle(() => store.set({ agentReview: true, agent: { ...store.state.agent!, running: [{ ...checking, client: 'other' }] } }))
   await shown.type(FIELD, '再亮一点')
   await shown.press(FIELD, 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('再亮一点', undefined, true)
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('再亮一点', undefined, true, HERE)
   await shown.settle(() => undefined)
   let toasts: Toast[] = []
   const Reads = () => ((toasts = useToasts()), null)
@@ -132,7 +134,7 @@ it('reopening the same draft on the canvas cannot submit it twice while waiting 
   shown.show(<PromptLine store={store} open close={() => undefined} field={createRef()} />)
   expect(shown.valueOf(FIELD)).toBe('灯塔')
   await shown.press(FIELD, 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('灯塔')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('灯塔', undefined, undefined, HERE)
 })
 
 it('returns from a recalled prompt to the unsent draft when starting a new conversation', async () => {
@@ -158,7 +160,7 @@ it('a late reply after a handover neither enters the new history nor releases th
   await shown.press(FIELD, 'Enter')
   expect(store.state.agentPrompts).toEqual([])
   expect(shown.valueOf(FIELD)).toBe('海岸')
-  expect(prompt.mock.calls).toEqual([['灯塔'], ['海岸']])
+  expect(prompt.mock.calls.map(([words]) => words)).toEqual(['灯塔', '海岸'])
 })
 
 it.each([
@@ -205,7 +207,7 @@ it('sending a reviewed proposal leaves even an identical studio draft alone', as
   await shown.type(FIELD, '雾中灯塔')
   await shown.settle(() => store.set({ agentDrafts: [{ name: 'Codex', text: '雾中灯塔' }] }))
   await shown.click('发送草稿')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔', undefined, undefined, undefined)
   expect(shown.valueOf(FIELD)).toBe('雾中灯塔')
 })
 
@@ -218,7 +220,7 @@ it('asks nothing of the agent, and keeps the words, while an edit it would not s
   forget()
   expect([prompt.mock.calls, shown.valueOf(FIELD)]).toEqual([[], '雾中灯塔'])
   await shown.press(FIELD, 'Enter')
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔', undefined, undefined, HERE)
 })
 
 it('does not submit a prompt if edit access was withdrawn while saving', async () => {
@@ -253,7 +255,7 @@ it('keeps what is typed while a prompt is on its way and does not take the page 
   await shown.settle(() => pending.resolve({ turn: 't1' }))
   expect(shown.valueOf(FIELD)).toBe('再画一张夜景')
   expect(store.state.workspace).toBe('script')
-  expect(store.state.agentPrompts).toEqual([{ turn: 't1', text: '雾中灯塔' }])
+  expect(store.state.agentPrompts).toEqual([{ turn: 't1', text: '雾中灯塔', pointed: { page: 'script' } }])
 })
 
 const node = (id: string) => ({ [id]: { id, type: 'text', position: { x: 4000, y: 0 }, params: { name: id, text: '远处的灯塔' } } })

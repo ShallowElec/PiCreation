@@ -2,8 +2,8 @@
 import type { Receipt } from './agent'
 
 export type TalkPart =
-  /** What the person wrote, also while the turn ran. */
-  | { is: 'asked'; text: string }
+  /** What the person wrote, also while the turn ran, and what it pointed at, as they read it then. */
+  | { is: 'asked'; text: string; with?: string[] }
   /** What 小派 said, word for word. */
   | { is: 'said'; text: string }
   /** A step it took, by the title of its tool. */

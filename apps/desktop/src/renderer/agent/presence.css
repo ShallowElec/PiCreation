@@ -27,8 +27,7 @@
 }
 
 .agent-review,
-.agent-changes-link,
-.agent-cut-scope {
+.agent-changes-link {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -71,13 +70,11 @@
 }
 
 .agent-review:hover,
-.agent-changes-link[data-pending='false']:hover,
-.agent-cut-scope:hover {
+.agent-changes-link[data-pending='false']:hover {
   background: var(--sr-s3);
   color: var(--sr-t1);
 }
 
-.agent-cut-scope[aria-pressed='true'],
 .agent-review[aria-pressed='true'] {
   background: var(--agent-selected);
   color: var(--sr-t1);
@@ -85,13 +82,74 @@
 
 .agent-review svg,
 .agent-changes-link svg,
-.agent-cut-scope svg {
+.talk-points svg {
   width: 14px;
   height: 14px;
 }
 
-.agent-cut-scope[aria-pressed='true'] svg {
+.talk-points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.talk-point {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  max-width: 100%;
+  padding-left: 9px;
+  border-radius: var(--sr-r6);
+  background: var(--agent-selected);
+  color: var(--sr-t1);
+  font-size: var(--sr-f12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.talk-point > button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  border-radius: var(--sr-r6);
+  color: var(--sr-t2);
+}
+
+.talk-point > button:hover {
+  color: var(--sr-t1);
+}
+
+.talk-point.off {
+  padding: 0 9px 0 6px;
+  background: none;
+  color: var(--sr-t3);
+}
+
+.talk-point.off:hover {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
+.talk-point-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.talk-point-eye {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
   color: var(--sr-star);
+}
+
+.talk-point-eye.blind {
+  color: var(--sr-t3);
 }
 
 .agent-review:disabled > span {
@@ -245,6 +303,12 @@
 }
 
 @media (width < 640px) {
+  .talk-points {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
   .agent-actions,
   .agent-activity {
     column-gap: 6px;

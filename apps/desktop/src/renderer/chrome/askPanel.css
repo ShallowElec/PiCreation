@@ -163,7 +163,7 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   color: var(--sr-err);
 }
 
-.ask-panel :is(.agent-cut-scope, .agent-review, .agent-changes-link):disabled,
+.ask-panel :is(.agent-review, .agent-changes-link):disabled,
 .ask-panel .agent-line button:disabled svg {
   color: var(--sr-t3);
   background: var(--sr-s3);

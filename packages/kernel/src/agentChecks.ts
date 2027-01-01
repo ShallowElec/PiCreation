@@ -333,7 +333,7 @@ export class PictureReview {
     }
   }
 
-  previews(images: NonNullable<ToolResult['images']>): void {
+  previews(images: Readonly<NonNullable<ToolResult['images']>>): void {
     for (const image of images) if (image.asset) this.#pending.push(image)
   }
 
@@ -345,7 +345,8 @@ export class PictureReview {
       for (let i = messages.length - 1; i >= 0 && this.#pending.length; i--) {
         const message = messages[i]!
         if (message.role === 'assistant') break
-        if (message.role !== 'toolResult') continue
+        // Those sent with a question are seen as much as those a tool shows.
+        if ((message.role !== 'toolResult' && message.role !== 'user') || typeof message.content === 'string') continue
         for (const part of message.content) {
           if (part.type !== 'image') continue
           const index = this.#pending.findIndex((image) => image.data === part.data && image.mime === part.mimeType)

@@ -3,6 +3,7 @@ import type { CutTarget } from '@picreation/kernel/shared/agent'
 import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import type { Pointed } from '@picreation/kernel/shared/pointed'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { BoardPicks } from '@picreation/kernel/shared/shotRecipe'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
@@ -90,6 +91,8 @@ export interface PictureAsked {
 export interface SentPrompt {
   turn: string
   text: string
+  /** What the words pointed at, which asking again points at too. */
+  pointed?: Pointed
   /** Shows the receipt but cannot replay the original work as an ordinary prompt. */
   resumed?: true
 }
@@ -355,6 +358,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   panels: Panels
   /** The tools of 「AI 工具」 used in 剪辑, the last first, which is the one it opens at. */
   aiTools: readonly AiTool[]
+  /** The passage the person has selected on 剧本. */
+  scriptSelection: { start: number; end: number; text: string } | null
   /** The film plays in 剪辑. */
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
@@ -459,6 +464,7 @@ export function workspaceState(): WorkspaceState {
     workspace: 'canvas',
     panels: {},
     aiTools: ['导演'],
+    scriptSelection: null,
     filmPlays: false,
     exportDialog: null,
     writeScript: false,

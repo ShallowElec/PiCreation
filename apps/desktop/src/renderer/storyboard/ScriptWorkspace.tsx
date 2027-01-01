@@ -250,6 +250,12 @@ export function ScriptWorkspace({
     } else selectQuote(plan.script.slice(jump.start, jump.end) === jump.text ? jump : null, true)
   }, [jump, store, plan.shots, plan.script, selectQuote, selection])
 
+  // What 小派 showed by going there is not what the person selected.
+  useEffect(() => {
+    store.set({ scriptSelection: selection.text && selection !== lastVisit.current ? selection : null })
+    return () => store.set({ scriptSelection: null })
+  }, [store, selection])
+
   const clearSelection = () => {
     const editor = editorRef.current
     if (editor) {
