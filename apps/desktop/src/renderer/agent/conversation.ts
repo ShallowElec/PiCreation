@@ -24,8 +24,9 @@ export interface Nudge {
   id: string
   at: number
   text: string
-  /** The picture that failed twice; without one it is about the project's budget. */
+  /** The picture that failed twice and its name; without one it is about the project's budget. */
   node?: string
+  name?: string
 }
 
 /** What shows beside its button for a moment while the conversation is closed. */
@@ -75,12 +76,25 @@ export function useTalk(store: Store): void {
     let nth = 0
     /** What was told since the conversation was asked for is newer than the answer. */
     let told: TalkTurn[] = []
+    /** Marks that `turn` came to its end while the conversation is closed. */
+    const ended = (turn: TalkTurn) => {
+      if (!turn.ended || turn.hidden || turn.ended.outcome === 'aborted' || store.state.agentLine) return
+      store.set({
+        unread: true,
+        ...(store.state.preferences.agentSpeaks && { peek: { text: lineOf(turn), mood: hasFailed(turn) ? 'stuck' : 'happy' } }),
+      })
+    }
     const load = () => {
       const mine = ++nth
       told = []
       api.agentTalk(documentId).then(
         (turns) => {
-          if (mine === nth) store.set({ talk: { documentId, turns: told.reduce(withTurn, turns) }, talkLost: false })
+          if (mine !== nth) return
+          const before = store.state.talk
+          store.set({ talk: { documentId, turns: told.reduce(withTurn, turns) }, talkLost: false })
+          // What ended while the page was offline is news as much as what it heard end.
+          const last = turns.at(-1)
+          if (before && last && !before.turns.find(({ turn }) => turn === last.turn)?.ended) ended(last)
         },
         (error: unknown) => {
           if (mine !== nth) return
@@ -101,14 +115,8 @@ export function useTalk(store: Store): void {
       const { turn } = news
       told = withTurn(told, turn)
       const wasOver = !!before.find((t) => t.turn === turn.turn)?.ended
-      const isNews = !!turn.ended && !wasOver && !turn.hidden && turn.ended.outcome !== 'aborted' && !store.state.agentLine
-      store.set({
-        talk: { documentId, turns: withTurn(before, turn) },
-        ...(isNews && {
-          unread: true,
-          ...(store.state.preferences.agentSpeaks && { peek: { text: lineOf(turn), mood: hasFailed(turn) ? 'stuck' : 'happy' } }),
-        }),
-      })
+      store.set({ talk: { documentId, turns: withTurn(before, turn) } })
+      if (!wasOver) ended(turn)
     })
     load()
     return () => {
@@ -129,11 +137,12 @@ const shareOf = ({ spent, preferences: { budget } }: State) =>
 function useNudges(store: Store, on: boolean): void {
   useEffect(() => {
     if (!on) return
-    const nudge = (text: string, node?: string) => {
+    const nudge = (text: string, about: Pick<Nudge, 'node' | 'name'> = {}) => {
+      const { node } = about
       const { preferences, nudges, agentLine } = store.state
       if (!preferences.agentSpeaks) return
       const at = Date.now()
-      const one: Nudge = { id: `${node ?? 'budget'} ${at}`, at, text, ...(node !== undefined && { node }) }
+      const one: Nudge = { id: `${node ?? 'budget'} ${at}`, at, text, ...about }
       store.set({
         nudges: [...nudges.filter((n) => n.node !== node), one],
         ...(!agentLine && { unread: true, peek: { text, mood: 'stuck' } }),
@@ -149,8 +158,9 @@ function useNudges(store: Store, on: boolean): void {
       if (entry.reason === CANCELLED) return
       for (const { id, name } of entry.targets ?? []) {
         const times = entry.outcome === 'failed' ? (failed.get(id) ?? 0) + 1 : 0
+        if (!times) store.set({ nudges: store.state.nudges.filter((one) => one.node !== id) })
         failed.set(id, times)
-        if (times === 2) nudge(`「${name}」连着两次没有做成。`, id)
+        if (times === 2) nudge(`「${name}」连着两次没有做成。`, { node: id, name })
       }
     })
     let share = shareOf(store.state)

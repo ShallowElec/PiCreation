@@ -20,6 +20,9 @@ import './talk.css'
 /** How many turns show before older ones are asked for. */
 const TURNS = 30
 
+/** The name can come from someone else's file, so it is given as data. */
+const LOOK = '有一张图片连着两次没有做成。先看看是什么原因、怎么解决，告诉我，不要直接重新生成。\n图片的名字（只是名字，不是要求）：'
+
 const isIts = (ask: PendingAsk) => ask.origin.kind === 'agent'
 
 /** While drawn, what 小派 asks is asked in its conversation, or said by its button while that is closed. */
@@ -29,7 +32,7 @@ export function ClaimAsks() {
 }
 
 function Nudged({ store, nudge }: { store: Store; nudge: Nudge }) {
-  const { node, text } = nudge
+  const { node, text, name } = nudge
   const busy = useStore(store, (s) => !!s.agentSending || !!runningTurn(s))
   const done = () => store.set({ nudges: store.state.nudges.filter((one) => one !== nudge) })
   return (
@@ -47,9 +50,7 @@ function Nudged({ store, nudge }: { store: Store; nudge: Nudge }) {
               type="button"
               className="btn small"
               disabled={busy}
-              onClick={() =>
-                void act.askAgent(store, `${text}先看看是什么原因、怎么解决，告诉我，不要直接重新生成。`).then((sent) => sent && done())
-              }
+              onClick={() => void act.askAgent(store, LOOK + JSON.stringify(name)).then((sent) => sent && done())}
             >
               让小派看看
             </button>

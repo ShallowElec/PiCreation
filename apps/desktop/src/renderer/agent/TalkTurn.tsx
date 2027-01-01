@@ -31,7 +31,7 @@ import type { Failing } from './repair'
 import { Reading, TaskFacts } from './Receipt'
 import { canRetry } from './receiptText'
 import { RepairLink } from './RepairLink'
-import { asksPerson } from './conversation'
+import { asksPerson, runningTurn } from './conversation'
 import { Words } from './Words'
 
 /** How many pictures of a turn show before the rest are asked for. */
@@ -306,7 +306,7 @@ function Details({
 function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTurn; end: Ending; task: Task | undefined; last: boolean }) {
   const receipt = useStore(store, (s) => s.agent?.receipts.find((r) => r.turn === turn.turn))
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const busy = useStore(store, (s) => !!s.agentSending || !!pageTurn(s))
+  const busy = useStore(store, (s) => !!s.agentSending || !!runningTurn(s))
   const resumed = useStore(store, (s) => s.agentPrompts.some((prompt) => prompt.turn === turn.turn && prompt.resumed))
   const asked = turn.parts.find((part) => part.is === 'asked')
   const said = turn.parts.some((part) => part.is === 'said' && !!end.message && part.text.includes(end.message))
@@ -360,12 +360,14 @@ function LongRun({ since }: { since: number }) {
 }
 
 /** `ended` as its receipt tells it, which may have settled what `ended` still says is open. */
-function endingOf(turn: string, { message, ...ended }: TalkEnd, receipt: Receipt | undefined): Ending {
+function endingOf(turn: string, { message, notes, ...ended }: TalkEnd, receipt: Receipt | undefined): Ending {
   const now = receipt ? receipt.message : message
+  const beside = receipt ? receipt.notes : notes
   return {
     ...ended,
     turn,
     ...(now !== undefined && { message: now }),
+    ...(beside && { notes: beside }),
     ...(receipt && { outcome: receipt.outcome, ...(receipt.undone && { undone: true }) }),
   }
 }

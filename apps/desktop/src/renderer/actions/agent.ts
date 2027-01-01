@@ -1,4 +1,5 @@
 /** What the page asks of the built-in agent. */
+import { runningTurn } from '../agent/conversation'
 import { pageTurn } from '../agent/follow'
 import { locatedPrompt, scopeStillHere, type Restore, type Scope } from '../agent/promptScope'
 import { liveDesk } from '../agent/useCutDesk'
@@ -68,7 +69,8 @@ export async function askAgent(
     }
     const { turn } = await (active
       ? api.agentPrompt(prompt, active.turn)
-      : store.state.agentReview
+      : // Said while a turn of another window goes on, it is heard by that one, which began as it began.
+        store.state.agentReview && !runningTurn(store.state)
         ? api.agentPrompt(prompt, undefined, true)
         : api.agentPrompt(prompt))
     if (!pending()) return false

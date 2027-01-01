@@ -77,7 +77,7 @@ async function page(kept: TalkTurn[] | Promise<TalkTurn[]> = [], on: Partial<Sta
     return () => void all.delete(listener)
   }) as never)
   vi.spyOn(api, 'agentRecoveries').mockResolvedValue([])
-  const read = vi.spyOn(api, 'agentTalk').mockImplementation(async () => kept)
+  const read = vi.spyOn(api, 'agentTalk').mockImplementation(async () => [...(await kept)])
   vi.spyOn(api, 'activity').mockResolvedValue({ entries, more: false, turns: { t1: [{ amount: 0.12, currency: 'USD' }] }, unsaved: false })
   const session = {
     documentId: 'd',
@@ -256,6 +256,24 @@ it('brings up a picture that failed twice in a row once, and not at the third ti
   expect(view.store.state.agentLine).toBe(false)
   await view.settle(() => view.store.set({ openAgent: true }))
   expect(view.said()).toContain('让小派看看')
+})
+
+it('takes back what it said of a failing picture once that succeeds', async () => {
+  const view = await page([])
+  for (const id of ['r1', 'r2']) await view.ends({ ...ran, id, actor: 'user', outcome: 'failed', reason: '显存不足' })
+  const before = view.store.state.nudges.length
+  await view.ends({ ...ran, id: 'r3', actor: 'user' })
+  expect([before, view.store.state.nudges.length]).toEqual([1, 0])
+})
+
+it('marks what ended while the page was offline', async () => {
+  const { ended: _, ...running } = turn()
+  const kept = [running]
+  const view = await page(kept, { agentLine: false })
+  await view.settle(() => view.store.set({ online: false }))
+  kept[0] = turn()
+  await view.settle(() => view.store.set({ online: true }))
+  expect([view.store.state.unread, view.store.state.peek?.text]).toEqual([true, '我选黄昏这张。'])
 })
 
 it('brings up a budget nearly used once, not with each further cent', async () => {

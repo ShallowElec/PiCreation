@@ -13,6 +13,7 @@ import { dateTime } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { place, Popover } from '../popover'
 import { holds, useStore, type Store } from '../store'
+import { runningTurn } from './conversation'
 import { pageTurn, showCutStep } from './follow'
 
 const materials =
@@ -218,7 +219,7 @@ function TaskPreview({
   }, [store, documentId, planning, count, selected])
 
   const decide = async () => {
-    if (!tasks || !item || store.state.agentSending || pageTurn(store.state) || !current()) return
+    if (!tasks || !item || store.state.agentSending || runningTurn(store.state) || !current()) return
     const request = Symbol()
     const followPrompt = {}
     store.set({ agentSending: request })
@@ -235,7 +236,7 @@ function TaskPreview({
       if (!task || changeModel || different || task.stopped) return
       if (!(await act.allSaved('发送')) || !active.current || !current()) return
       await reportBeforePrompt(store)
-      if (!active.current || !current() || store.state.agentSending !== request || pageTurn(store.state)) return
+      if (!active.current || !current() || store.state.agentSending !== request || runningTurn(store.state)) return
       // Capture writes that arrive before the resume acknowledgement, just as a fresh prompt does.
       store.set({ followPrompt, agentEdit: null })
       const { turn } = await api.agentResume(documentId, task.id)
