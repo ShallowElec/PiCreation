@@ -11,7 +11,17 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AgentQuestion, QuestionLine, QuestionOver, QuestionReply } from '@picreation/kernel/shared/question'
 import { spaced } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { worded } from '../actions/commands'
 import { Changed } from '../activity/Changed'
 import { targetOf, useNames } from '../activity/Lines'
@@ -44,6 +54,7 @@ import {
   wentWith,
   type Reading,
 } from './agreeing'
+import { keepReading } from './readings'
 import './questionSheet.css'
 
 /** How many lines are worth a button that ticks them all. */
@@ -75,7 +86,9 @@ export function TalkQuestions({ store }: { store: Store }) {
   return <Questions store={store} where="talk" questions={questions} id={chosen} show={show} />
 }
 
-/** Draws question `id` of `questions`, and keeps what was ticked and written of each while it waits. */
+const isAnswer = (over: QuestionOver | undefined) => !!over && ['yes', 'no', 'some'].includes(over.how)
+
+/** Draws question `id` of `questions`, with what was ticked and written of it so far (readings.ts). */
 function Questions({
   store,
   where,
@@ -90,29 +103,43 @@ function Questions({
   show(id: string | null): void
 }) {
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
-  const [readings, setReadings] = useState<Readonly<Record<string, Reading>>>({})
+  const readings = useStore(store, (s) => s.readings)
   const [overs, setOvers] = useState<Readonly<Record<string, QuestionOver>>>({})
   const [sending, setSending] = useState(false)
   const [problem, setProblem] = useState<string>()
   /** The questions whose answer may have arrived though the page heard of none. */
   const [unheard, setUnheard] = useState<ReadonlySet<string>>(new Set())
   const waiting = useMemo(() => waitingFor(questions, answered), [questions, answered])
-  const id = where === 'sheet' ? asked : ((waiting.find((question) => question.id === asked) ?? waiting[0])?.id ?? null)
+  // The one last shown stays, to say how it ended.
+  const [held, setHeld] = useState<AgentQuestion>()
+  const isLeft = !!held && !waiting.some((question) => question.id === held.id) && (sending || isAnswer(overs[held.id]))
+  const inTalk = isLeft ? held : (waiting.find((question) => question.id === asked) ?? waiting[0])
+  const id = where === 'sheet' ? asked : (inTalk?.id ?? null)
+  const go = useCallback(
+    (to: string | null) => {
+      if (where === 'talk') setHeld(undefined)
+      show(to)
+    },
+    [where, show],
+  )
   const latest = useRef({ id, questions })
   latest.current = { id, questions }
   /** Whether `of` is still the one shown, which the sheet may be closed on before it is drawn again. */
   const isAt = useCallback((of: string) => (where === 'sheet' ? store.state.question : latest.current.id) === of, [store, where])
   const index = waiting.findIndex((question) => question.id === id)
   const here = waiting[index]
-  // The one last shown stays, to say how it ended.
-  const [held, setHeld] = useState(here)
   if (here && here !== held) setHeld(here)
-  const reading = here && readings[here.id]
-  if (here && !reading) setReadings({ ...readings, [here.id]: begun(here.lines) })
-  // Another window answered the whole batch we opened with. The remaining lines can now be refused,
-  // but keep their ticks (or lack of them), rather than treating their arrival as a yes.
-  if (here && reading && !here.lines.some((line) => reading.opened.includes(line.id)))
-    setReadings({ ...readings, [here.id]: { ...reading, opened: here.lines.map((line) => line.id), word: '' } })
+  const kept = here && readings[here.id]
+  const reading = useMemo(() => {
+    if (!here || !kept) return here && begun(here.lines)
+    // Another window answered the whole batch we opened with. The remaining lines can now be refused,
+    // but keep their ticks (or lack of them), rather than treating their arrival as a yes.
+    if (!here.lines.some((line) => kept.opened.includes(line.id))) return { ...kept, opened: here.lines.map((line) => line.id), word: '' }
+    return kept
+  }, [here, kept])
+  useLayoutEffect(() => {
+    if (here && reading !== kept) keepReading(store, here.id, reading)
+  }, [store, here, reading, kept])
   const [last, setLast] = useState(id)
   if (last !== id) {
     setLast(id)
@@ -127,25 +154,23 @@ function Questions({
       setAnswered(done)
       const rest = waitingFor(latest.current.questions, done)
       const next = rest.find((question) => question.id === from) ?? rest[0]
-      setReadings(({ [from]: reading, ...others }) =>
-        next?.id === from && reading ? { ...others, [from]: goneOn(next.lines, reading) } : others,
-      )
-      if (isAt(from)) show(next?.id ?? null)
+      const reading = store.state.readings[from]
+      keepReading(store, from, next?.id === from && reading ? goneOn(next.lines, reading) : undefined)
+      if (isAt(from)) go(next?.id ?? null)
     },
-    [answered, show, isAt],
+    [store, answered, go, isAt],
   )
   const question = here ?? (held?.id === id ? held : undefined)
   const over = id === null ? undefined : overs[id]
-  const isAnswer = !over || ['yes', 'no', 'some'].includes(over.how)
   // It left the list after an answer that came to nobody's ear here: that was this one.
-  const arrived = id !== null && !here && !sending && unheard.has(id) && isAnswer
+  const arrived = id !== null && !here && !sending && unheard.has(id) && (!over || isAnswer(over))
   useEffect(() => {
     if (arrived) goOn(id, [])
-    else if (!here && !sending && over && isAnswer) {
-      show(null)
+    else if (!here && !sending && over && isAnswer(over)) {
+      go(null)
       toast(overText(over.agent, over))
-    } else if (id !== null && !question) show(null)
-  }, [arrived, id, question, goOn, show, here, sending, over, isAnswer])
+    } else if (id !== null && !question) go(null)
+  }, [arrived, id, question, goOn, go, here, sending, over])
 
   if (id === null || !question || arrived) return null
   const answer = (reply: QuestionReply) => {
@@ -171,16 +196,16 @@ function Questions({
   const next = waiting[index + 1] ?? waiting[0]
   return (
     <Sheet
-      key={`${id} ${readings[id]?.opened.join()}`}
+      key={`${id} ${reading?.opened.join()}`}
       store={store}
       question={question}
       over={here || sending ? undefined : overText(question.agent, over)}
       others={waiting.length - (here ? 1 : 0)}
       where={where}
-      toNext={() => show(next?.id ?? null)}
-      close={() => show(null)}
-      reading={readings[id] ?? begun(question.lines)}
-      setReading={(reading) => setReadings((all) => ({ ...all, [id]: reading }))}
+      toNext={() => go(next?.id ?? null)}
+      close={() => go(null)}
+      reading={reading ?? readings[id] ?? begun(question.lines)}
+      setReading={(reading) => keepReading(store, id, reading)}
       sending={sending}
       problem={problem}
       answer={answer}

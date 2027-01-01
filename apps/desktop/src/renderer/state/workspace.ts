@@ -12,6 +12,7 @@ import type { Arriving } from '../actions/incoming'
 import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
 import type { Nudge, Peek, Talk } from '../agent/conversation'
+import type { Reading } from '../ask/agreeing'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
 import type { AiTool } from '../film/toolParts'
@@ -161,6 +162,8 @@ interface PersonalWorkspace {
     | null
   /** The agent's question whose sheet is open, by its id (ask/QuestionSheet.tsx). */
   question: string | null
+  /** What the person ticked and wrote of each question that waits, by its id (ask/readings.ts). */
+  readings: Readonly<Record<string, Reading>>
   /** A destination accepted on this page, consumed when the canvas is mounted. */
   canvasHint: (CanvasTarget & { client: string }) | null
   /** A null id starts voice design on an empty canvas, without creating a card first. */
@@ -278,6 +281,7 @@ export function personalWorkspace(): PersonalWorkspace {
     followPrompt: null,
     agentEdit: null,
     question: null,
+    readings: {},
     canvasHint: null,
     studio: null,
     cornerOpen: false,

@@ -5,6 +5,7 @@ import { PAUSED } from '@picreation/kernel/shared/rpc'
 import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type { UpdateState } from '../shared/shell'
+import { savedReadings } from './ask/readings'
 import { restoreBackground } from './background'
 import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
@@ -437,6 +438,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   tellOnce(ready, session)
   ready.set({ toRemove: JSON.parse(sessionStorage.getItem(TO_REMOVE) ?? 'null') as ToRemove | null })
   sessionStorage.removeItem(TO_REMOVE)
+  ready.set({ readings: savedReadings() })
   bindStorage(ready, localStorage, sessionStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)

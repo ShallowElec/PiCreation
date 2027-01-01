@@ -2,6 +2,7 @@ import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import type { QuestionOver } from '@picreation/kernel/shared/question'
 import type { TalkEnd, TalkNews, TalkTurn } from '@picreation/kernel/shared/talk'
 import { askedQuestions } from '@picreation/kernel/testing'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -10,13 +11,20 @@ import { AskPanel } from '../chrome/AskPanel'
 import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
+import * as notices from '../toast'
 import { QuestionSheet } from '../ask/QuestionSheet'
+import { savedReadings } from '../ask/readings'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
-  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
+  const kept = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  })
   vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -108,6 +116,7 @@ async function page(kept: TalkTurn[] | Promise<TalkTurn[]> = [], on: Partial<Sta
     read,
     says: (now: TalkTurn) => tell('talk', { documentId: 'd', account: 'owner', turn: now } satisfies TalkNews),
     cleared: (left: string[]) => tell('talk', { documentId: 'd', account: 'owner', turn: null, kept: left } satisfies TalkNews),
+    overs: (over: QuestionOver) => tell('questionOver', over),
     ends: (entry: ActivityView) => tell('activity', { entry } satisfies ActivityNews),
   }
 }
@@ -288,6 +297,34 @@ it('asks in the conversation with the buttons of the sheet, which external agent
   view.show(<QuestionSheet store={view.store} />)
   await view.settle(() => view.store.set({ question: questions[1]!.id }))
   expect(view.text()).toContain('Codex 想移动')
+})
+
+/** What 小派 wants, to delete and to move. */
+async function two() {
+  const [one] = await wanted()
+  return [{ ...one!, lines: [one!.lines[0]!, { ...one!.lines[0]!, id: 'move', title: '移动', as: 'move' }] }]
+}
+
+it.each(['closed', 'reloaded'])('leaves out what was struck from a question after the conversation was %s', async (how) => {
+  const answer = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const questions = await two()
+  let view = await page([], { questions })
+  await view.click('删除')
+  await view.settle(() => view.store.set({ agentLine: false }))
+  if (how === 'reloaded') view = await page([], { questions, readings: savedReadings() })
+  await view.settle(() => view.store.set({ agentLine: true }))
+  await view.click('允许移动')
+  const [deletes, moves] = questions[0]!.lines
+  expect(answer).toHaveBeenCalledExactlyOnceWith(questions[0]!.id, { yes: { move: moves!.as }, no: [deletes!.id] })
+})
+
+it('says that a question was answered in another window', async () => {
+  const [question] = await wanted()
+  const notice = vi.spyOn(notices, 'toast').mockReturnValue(1)
+  const view = await page([turn()], { questions: [question!] })
+  await view.overs({ id: question!.id, account: 'owner', agent: '小派', how: 'yes' })
+  await view.settle(() => view.store.set({ questions: [] }))
+  expect(notice).toHaveBeenCalledExactlyOnceWith('已在另一个窗口回答')
 })
 
 it('says 等你 on its button while a question waits in the closed conversation, and leads there at one press', async () => {
