@@ -311,3 +311,16 @@ it.each([
   await say(kernel, '画港口')
   expect((await asked.promise).task).toBe(task)
 })
+
+it('has what the person said on disk before the model is asked, so a crash in the turn does not lose it', async () => {
+  const kept: boolean[] = []
+  const { kernel, documentId } = await start([
+    async () => {
+      kept.push((await readdir(join(root, 'data'), { recursive: true })).some((name) => /agent-talk.[0-9a-f]+\.bin$/.test(name)))
+      return fauxAssistantMessage('好')
+    },
+  ])
+  await say(kernel, '画港口')
+  await ended(kernel, documentId, 1)
+  expect(kept).toEqual([true])
+})

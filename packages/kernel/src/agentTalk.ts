@@ -99,11 +99,13 @@ export class AgentTalk {
     return thread.turns.map((kept) => (kept.private && kept.holder !== holder ? hiddenOf(kept) : this.#shown(thread, kept)))
   }
 
-  begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder'>, first: TalkPart): void {
+  /** Answers once what the person said is on disk, or that failed, which is no reason to do nothing. */
+  begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder'>, first: TalkPart): Promise<void> {
     const thread = this.#thread(session, account)
     thread.turns.push({ ...turn, at: Date.now(), parts: [clean(first)], private: true })
     if (thread.turns.length > TURNS) thread.turns.splice(0, thread.turns.length - TURNS)
-    this.#changed(session, account, turn.turn)
+    this.#tell(session, account, turn.turn)
+    return this.#keep(session, account)
   }
 
   /** The turn reads no private memories, so the person's other devices may show its words too. */
@@ -175,7 +177,7 @@ export class AgentTalk {
       ...(detail !== undefined && { detail: withoutSecrets(detail) }),
     }
     this.#tell(session, account, turn)
-    this.#keep(session, account)
+    void this.#keep(session, account)
   }
 
   /** What is known of a turn's end by now, as after the person took the film as it is. */
@@ -238,7 +240,7 @@ export class AgentTalk {
       (turns) => {
         thread.turns.unshift(...turns)
         // The questions that lapsed are forgotten with the next change of theirs.
-        if (turns.some(({ lapsed }) => lapsed)) this.#keep(session, account)
+        if (turns.some(({ lapsed }) => lapsed)) void this.#keep(session, account)
       },
       async (error: unknown) => {
         // A failed read or key is no fault of the file, which may open next time.
@@ -305,13 +307,13 @@ export class AgentTalk {
     this.#tell(session, account, turn)
     const thread = this.#thread(session, account)
     if (thread.waiting) return
-    thread.waiting = setTimeout(() => this.#keep(session, account), KEEP_MS)
+    thread.waiting = setTimeout(() => void this.#keep(session, account), KEEP_MS)
     thread.waiting.unref()
   }
 
   /** A project that is closing waits for `settle`; a turn left without its end reads as cut short. */
-  #keep(session: Session, account: string): void {
-    session
+  #keep(session: Session, account: string): Promise<void> {
+    return session
       .alongside(() => this.#write(session, account))
       .catch((error: unknown) => {
         if (!session.closed && !(error instanceof KernelError)) this.#warn(`could not keep a conversation: ${messageOf(error)}`)

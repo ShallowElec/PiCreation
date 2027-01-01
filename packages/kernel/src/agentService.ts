@@ -209,6 +209,8 @@ interface Running {
   edits?: CutEdits
   recipient?: { name: string; visual: boolean }
   inspections?: Map<string, Inspection>
+  /** What the person asked is kept, which a crash while the turn runs must not lose. */
+  asked?: Promise<void>
   recovery?: AgentTask
   learning?: LearningState
   learningUnavailable?: true
@@ -700,7 +702,7 @@ export class AgentService {
     running.status = openingStatus('view', running.checksOnly, conversation.limits.compute)
     conversation.running = running
     this.#turns.set(running.turn, running)
-    this.#talk.begin(
+    running.asked = this.#talk.begin(
       session,
       account,
       { turn: running.turn, holder: holderOf(caller.principal) },
@@ -747,7 +749,7 @@ export class AgentService {
         // The page let go of the words once the answer was kept, so they stand here with why nothing came of them.
         const account = accountOf(caller.principal)
         const turn = this.#o.newId()
-        this.#talk.begin(session, account, { turn, holder: holderOf(caller.principal) }, { is: 'answered', text: title })
+        void this.#talk.begin(session, account, { turn, holder: holderOf(caller.principal) }, { is: 'answered', text: title })
         const { message } = worded(error)
         this.#talk.end(session, account, turn, {
           at: Date.now(),
@@ -1567,6 +1569,7 @@ export class AgentService {
           const task = running.recovery
           const instruction = task.resumed ? task.continuation() : text
           await task.start(turn)
+          await running.asked
           if (running.stop.signal.aborted) {
             keep = !!running.interrupted
             return stopped('')
