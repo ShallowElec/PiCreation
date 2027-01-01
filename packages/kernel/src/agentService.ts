@@ -683,7 +683,7 @@ export class AgentService {
    * The person answered `question` of the agent in `session`: the turn that still runs hears it, else a yes starts the
    * conversation's next one. A no starts none, which would cost money to say nothing; the agent hears it when next asked.
    */
-  answered(session: Session, { who, lines, turn }: Question): void {
+  answered(session: Session, { who, lines, turn }: Question, by?: CallContext): void {
     const conversation = this.#conversations.get(session)?.get(who)
     if (!conversation || !session.questions) return
     const yes = lines.filter(({ answer }) => answer?.yes)
@@ -693,7 +693,8 @@ export class AgentService {
       if (news.length && this.#o.open() === session)
         await this.#prompt(
           inNews(news),
-          conversation.caller,
+          // A reload or another window gives the page that answers another id, and only a page that is there can review a cut.
+          by?.client !== undefined && keyOf(by) === who ? by : conversation.caller,
           `${yes.length ? '已允许' : '不允许'}：${titleOf(yes.length ? yes : lines)}`,
           turn,
         )
@@ -844,7 +845,8 @@ export class AgentService {
     if (!task.resume) throw new KernelError('refused', task.info.stopped)
     const { info } = task
     if (info.stopped) throw new KernelError('refused', info.stopped)
-    if ([...this.#turns.values()].some((r) => r.client === caller.client)) throw new KernelError('conflict', '请先结束当前任务')
+    if ([...this.#turns.values()].some((r) => r.client === caller.client || (r.session === session && isOf(r, caller))))
+      throw new KernelError('conflict', '请先结束当前任务')
     const account = accountOf(caller.principal)
     if (caller.client && this.#o.present?.(caller.client, account, caller.principal?.id) === false)
       throw new KernelError('unavailable', '发起续作的页面已断开')
@@ -854,7 +856,7 @@ export class AgentService {
       !this.#tasks.checkTarget(session, caller, info.target)
     )
       throw new KernelError('conflict', '项目或模型已变更，请重新确认')
-    // Never steer a page's old conversation with recovered work, or grant a new turn the old plan.
+    // Never steer the old conversation with recovered work, or grant a new turn the old plan.
     const claimed = task.resume()
     this.#conversations.get(session)?.delete(keyOf(caller))
     return this.#start(
@@ -870,15 +872,15 @@ export class AgentService {
   }
 
   /**
-   * Stops the turns of the calling page with the questions they put to that page: after 新对话 the turn before it may
-   * still be ending while a new one runs.
+   * Stops the turns of the calling device, whichever of its pages began them: after 清空对话 the turn before it may still
+   * be ending while a new one runs.
    */
   abort(caller: CallContext = {}, turn?: string): void {
     for (const running of this.#turns.values())
       if ((turn === undefined || running.turn === turn) && isOf(running, caller)) this.#stop(running)
   }
 
-  /** Only the requesting page can resume a turn. Don't keep its project busy forever after that page leaves. */
+  /** Only the requesting page can resume a paused turn or look over its cut. Don't keep its project busy forever after that page leaves. */
   disconnected(client: string, principal?: Principal): void {
     for (const running of this.#turns.values())
       if (running.client === client && (!principal || isOf(running, { client, principal })) && (running.pause || running.review))
@@ -1106,19 +1108,19 @@ export class AgentService {
     const elsewhere = [...this.#turns.values()].filter((r) => r.session === session && r.account === account && !isOf(r, caller))
     const conversations = this.#conversations.get(session)
     // A model of another device was told what was said too; one at work ends its turn first.
-    for (const [who, { caller: of, running }] of conversations ?? [])
-      if (who === keyOf(caller) || (accountOf(of.principal) === account && !running)) conversations!.delete(who)
+    const over = new Set([keyOf(caller)])
+    for (const [who, { caller: of, running }] of conversations ?? []) if (accountOf(of.principal) === account && !running) over.add(who)
+    for (const who of over) conversations?.delete(who)
     const page = pageOf(caller)
     for (const running of this.#turns.values()) if (running.edits?.page === page) delete running.edits
     for (const receipt of this.#ended.get(session) ?? []) if (receipt.edits?.page === page) delete receipt.edits
     this.#filmsOf(session).set(account, null)
     this.#changed()
     const { questions } = session
-    const asker = keyOf(caller)
     if (questions)
       void session
         .alongside(async () => {
-          await Promise.all([questions.withdraw(({ who }) => who === asker, 'gone'), questions.forget(asker)])
+          await Promise.all([questions.withdraw(({ who }) => over.has(who), 'gone'), ...[...over].map((who) => questions.forget(who))])
         })
         .catch((error: unknown) => this.#o.warn(`could not save that a conversation is over: ${messageOf(error)}`))
     await session.alongside(() => this.#talk.clear(session, account, new Set(elsewhere.map(({ turn }) => turn))))

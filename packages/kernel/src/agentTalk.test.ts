@@ -1,11 +1,17 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { replying } from './fixtures/decided'
 import { createKernel, type Kernel } from './kernel'
+import { BUILTIN } from './shared/agentMode'
 import type { Principal } from './shared/auth'
+import type { AgentQuestion } from './shared/question'
 import type { TalkNews, TalkTurn } from './shared/talk'
+
+const host = vi.hoisted(() => ({ name: 'first' }))
+vi.mock('node:os', async (original) => ({ ...(await original<typeof import('node:os')>()), hostname: () => host.name }))
 
 let root: string
 let kernels: Kernel[]
@@ -18,12 +24,12 @@ beforeEach(async () => {
   }
 })
 
-async function start(responses: FauxResponseStep[] = []) {
+async function start(responses: FauxResponseStep[] = [], models = fauxAgentModels(responses)) {
   const kernel = await createKernel({
     dataDir: join(root, 'data'),
     projectsDir: join(root, 'projects'),
     version: '1.0',
-    agentModels: () => fauxAgentModels(responses),
+    agentModels: () => models,
   })
   kernels.push(kernel)
   const { documentId, project } = await kernel.session()
@@ -157,4 +163,134 @@ it('keeps the newest of a very long turn and what was asked, and says that the r
     first: { is: 'asked', text: '讲个长故事' },
     trimmed: true,
   })
+})
+
+it('keeps one copy of a message the person adds to while it is being said', async () => {
+  const models = fauxAgentModels([
+    fauxAssistantMessage('我先画一座灯塔，再画海面和天空。'.repeat(3)),
+    fauxAssistantMessage('好，改成黄昏。'),
+  ])
+  const stream = models.stream.bind(models)
+  const added = Promise.withResolvers<void>()
+  models.stream = async (...of) => {
+    const events = await stream(...of)
+    const all = events[Symbol.asyncIterator].bind(events)
+    events[Symbol.asyncIterator] = async function* () {
+      for await (const event of { [Symbol.asyncIterator]: all }) {
+        yield event
+        if (event.type === 'text_delta') await added.promise
+      }
+    }
+    return events
+  }
+  const { kernel, documentId } = await start([], models)
+  const begun = Promise.withResolvers<void>()
+  kernel.on('talk', (news: TalkNews) => news.turn?.parts.some(({ is }) => is === 'said') && begun.resolve())
+  await say(kernel, '画海边')
+  await begun.promise
+  await say(kernel, '要黄昏')
+  added.resolve()
+  const [turn] = await ended(kernel, documentId, 1)
+  expect(turn!.parts).toEqual([
+    { is: 'asked', text: '画海边' },
+    { is: 'asked', text: '要黄昏' },
+    { is: 'said', text: '我先画一座灯塔，再画海面和天空。'.repeat(3) },
+    { is: 'said', text: '好，改成黄昏。' },
+  ])
+})
+
+const asks = () => [
+  fauxAssistantMessage(fauxToolCall('create_pictures', { pictures: [{ prompt: '雾中的港口' }] }), { stopReason: 'toolUse' }),
+  fauxAssistantMessage('等你回答。'),
+]
+
+it('takes back the questions of all the devices whose conversation is cleared', async () => {
+  const { kernel, documentId } = await start(asks())
+  const [laptop, tablet] = [editor('laptop'), editor('tablet')]
+  await kernel.dispatch('setAgentMode', [{ agent: BUILTIN, mode: 'review', here: false }], { principal: tablet })
+  const waiting: number[] = []
+  kernel.on('questions', (all) => waiting.push(all.length))
+  await say(kernel, '画港口', { client: 't', principal: tablet })
+  await ended(kernel, documentId, 1, tablet)
+  expect(waiting.at(-1)).toBe(1)
+  await kernel.dispatch('agentNew', [], { client: 'l', principal: laptop })
+  await expect.poll(() => waiting.at(-1)).toBe(0)
+})
+
+it('goes on in the window that answers, as the one that asked may be gone', async () => {
+  const { kernel, documentId } = await start([...asks(), fauxAssistantMessage('画好了。')])
+  await kernel.setAgentMode({ agent: BUILTIN, mode: 'review', here: false })
+  const asked = Promise.withResolvers<AgentQuestion>()
+  kernel.on('questions', ([question]) => question && asked.resolve(question))
+  await say(kernel, '画港口', { client: 'before-reload' })
+  const { id, lines } = await asked.promise
+  await ended(kernel, documentId, 1)
+  await kernel.dispatch('answerQuestion', [id, replying(lines, true)], { client: 'after-reload' })
+  await ended(kernel, documentId, 2)
+  expect((await kernel.agentState()).receipts.map(({ client }) => client)).toEqual(['after-reload', 'before-reload'])
+})
+
+it('says of a question that waited when PiCreation closed that it lapsed, also after the next restart', async () => {
+  const first = await start(asks())
+  await first.kernel.setAgentMode({ agent: BUILTIN, mode: 'review', here: false })
+  await say(first.kernel, '画港口')
+  expect((await ended(first.kernel, first.documentId, 1))[0]).not.toHaveProperty('lapsed')
+  await first.kernel.close()
+  const second = await start([fauxAssistantMessage('好')])
+  expect(await read(second.kernel, second.documentId)).toMatchObject([{ lapsed: true }])
+  await say(second.kernel, '不用画了')
+  await ended(second.kernel, second.documentId, 2)
+  await second.kernel.close()
+  const { kernel, documentId } = await start()
+  expect((await read(kernel, documentId)).map(({ lapsed }) => lapsed)).toEqual([true, undefined])
+})
+
+const talkFile = async () => {
+  const entries = await readdir(join(root, 'data', 'project-private'), { recursive: true, withFileTypes: true })
+  const file = entries.find(({ parentPath, name }) => parentPath.endsWith('agent-talk') && name.endsWith('.bin'))!
+  return join(file.parentPath, file.name)
+}
+
+it('sets a damaged conversation aside, says so, and keeps what is said from then on', async () => {
+  const first = await start([fauxAssistantMessage('好')])
+  await say(first.kernel, '一')
+  await ended(first.kernel, first.documentId, 1)
+  await first.kernel.close()
+  const file = await talkFile()
+  await writeFile(file, 'damaged')
+  const second = await start([fauxAssistantMessage('好')])
+  await expect(read(second.kernel, second.documentId)).rejects.toThrow('已损坏')
+  await say(second.kernel, '二')
+  await ended(second.kernel, second.documentId, 1)
+  await second.kernel.close()
+  const { kernel, documentId } = await start()
+  expect(await read(kernel, documentId)).toMatchObject([{ parts: [{ text: '二' }, { text: '好' }] }])
+  expect(await readFile(`${file}.damaged`, 'utf8')).toBe('damaged')
+})
+
+it('opens a conversation under another host name, as in a new container', async () => {
+  const first = await start([fauxAssistantMessage('好')])
+  await say(first.kernel, '一')
+  const before = await ended(first.kernel, first.documentId, 1)
+  await first.kernel.close()
+  host.name = 'second'
+  const { kernel, documentId } = await start()
+  expect(await read(kernel, documentId)).toEqual(before)
+})
+
+it('tells the model how a last reply too long to repeat began and ended', async () => {
+  const first = await start([fauxAssistantMessage(`开头${'长'.repeat(7_000)}结尾`)])
+  await say(first.kernel, '写一段')
+  await ended(first.kernel, first.documentId, 1)
+  await first.kernel.close()
+  let heard = ''
+  const { kernel, documentId } = await start([
+    ({ messages }) => {
+      heard = JSON.stringify(messages)
+      return fauxAssistantMessage('好')
+    },
+  ])
+  await say(kernel, '接着写')
+  await ended(kernel, documentId, 2)
+  expect(heard).toMatch(/you: 开头长+…长+结尾/)
 })

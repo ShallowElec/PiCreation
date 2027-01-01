@@ -205,6 +205,8 @@ export interface Change {
   over: { call: string; how: 'yes' | 'no' | 'withdrawn' }[]
   /** The question the person has just answered the last of, which no call that is held hears itself. */
   answered?: Question
+  /** The page it was answered on. */
+  by?: CallContext
   /** Those a page may have open that nobody needs to answer any more. */
   ended?: QuestionOver[]
 }
@@ -437,17 +439,25 @@ export class Questions {
   readonly #heard = new Map<string, number>()
   readonly #continued = new Map<string, Set<string>>()
   readonly #loose = new Map<string, number>()
+  /** The turns that still waited for an answer when the project was closed, whose questions ended with it. */
+  readonly lapsed: ReadonlySet<string>
   /** What the pages were last told that changed of the cards that wait. */
   #moved = ''
 
   readonly #warn: (message: string) => void
 
-  private constructor(file: string, warn: (message: string) => void, { next, questions, outside }: z.infer<typeof fileSchema>) {
+  private constructor(
+    file: string,
+    warn: (message: string) => void,
+    { next, questions, outside }: z.infer<typeof fileSchema>,
+    lapsed: ReadonlySet<string> = new Set(),
+  ) {
     this.#file = file
     this.#warn = warn
     this.#next = next
     this.#questions = questions
     this.#outside = outside
+    this.lapsed = lapsed
   }
 
   /**
@@ -468,17 +478,19 @@ export class Questions {
     if (text === undefined) return new Questions(file, warn, none)
     try {
       const kept = fileSchema.parse(JSON.parse(text))
+      const lapsed = new Set<string>()
       const questions = kept.questions.flatMap((q) => {
         const keep = wanted(q)
         const lines = q.lines.filter(({ call, held, answer }) => {
           if (keep && (!held || answer)) return true
+          if (!answer && q.turn !== undefined) lapsed.add(q.turn)
           // The project may outlive the conversation. Never leave a buttonless request waiting in its history.
           if (!answer && call && activity?.get(call)?.reason === '等待决定') activity.amend(call, ANSWERED.withdrawn)
           return false
         })
         return lines.length ? [{ ...q, lines }] : []
       })
-      return new Questions(file, warn, { ...kept, questions })
+      return new Questions(file, warn, { ...kept, questions }, lapsed)
     } catch (error) {
       warn(`what agents asked in this project is damaged, ${file}: ${error instanceof Error ? error.message : String(error)}`)
       return new Questions(file, warn, none)
@@ -1059,7 +1071,7 @@ export class Questions {
   answer(
     id: string,
     { yes, no, word }: QuestionReply,
-    { account, admin, on }: { account: string; admin: boolean; on?: string | undefined },
+    { account, admin, on, by }: { account: string; admin: boolean; on?: string | undefined; by?: CallContext },
   ): Promise<void> {
     return this.#inTurn(async () => {
       const question = this.#questions.find((q) => q.id === id)
@@ -1087,7 +1099,7 @@ export class Questions {
           over: question.lines.flatMap((line) =>
             line.held || !(agreed(line) || no.includes(line.id)) ? [] : [{ call: line.call, how: agreed(line) ? 'yes' : 'no' }],
           ),
-          ...(waits(answered) || question.lines.some(({ held }) => held) ? {} : { answered }),
+          ...(waits(answered) || question.lines.some(({ held }) => held) ? {} : { answered, ...(by && { by }) }),
           ...(over ? { ended: over } : {}),
         },
       )

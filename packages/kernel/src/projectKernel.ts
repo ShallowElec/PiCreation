@@ -754,12 +754,12 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     session = opened
     if (!opened?.questions) return
     const { questions } = opened
-    stopQuestions = questions.listen(({ answered, ended = [] }) => {
+    stopQuestions = questions.listen(({ answered, by, ended = [] }) => {
       if (opened.closed) return
       for (const over of ended) emit('questionOver', over)
       emit('questions', questions.pending())
       live.changed()
-      if (answered) agent.answered(opened, answered)
+      if (answered) agent.answered(opened, answered, by)
     })
   }
 

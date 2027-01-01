@@ -24,6 +24,8 @@ export interface TalkTurn {
   ended?: TalkEnd
   /** It was longer than is kept: the oldest of what it said and did is gone. */
   trimmed?: true
+  /** A question it asked still waited when the project closed, and nobody can answer it any more. */
+  lapsed?: true
   /** A private turn of another device of the same person, whose words stay there. */
   hidden?: true
 }

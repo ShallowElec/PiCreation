@@ -4,11 +4,11 @@
  * a share link carries it, and it goes where the project goes on this machine.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { privateProjectFolder } from './projectFiles'
 import { withoutSecrets } from './said'
-import { machineVault } from './secrets'
+import { keyFile, machineVault } from './secrets'
 import type { Session } from './session'
 import { messageOf } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -27,7 +27,11 @@ const TELL_MS = 100
 const KEEP_MS = 2_000
 /** How much of earlier turns a model that was not there is told. */
 const RECAP = 6_000
+/** What is left of a line cut shorter than this says nothing. */
+const SHORTEST = 200
 const CUT_SHORT = 'PiCreation 关闭时这一轮还没做完'
+const UNREADABLE = '无法读取和小派的对话。清空对话后可以重新开始'
+const SET_ASIDE = '之前的对话已损坏，无法读取。直接说话就会重新开始'
 
 /** A turn with what only the kernel knows of it. */
 interface Kept extends TalkTurn {
@@ -44,7 +48,9 @@ interface Thread {
   /** What the model is saying right now, by turn. */
   live: Map<string, string>
   loaded: Promise<void>
-  /** The kept file could not be read. It is left as it is until the person clears the conversation. */
+  /** Why what was kept cannot be shown, in words for the person. */
+  lost?: string
+  /** The disk or the key failed, not the file, so that is left as it is until the person clears the conversation. */
   unreadable?: true
   saving: Promise<void>
   /** A write is waiting that will take what changes until it starts. */
@@ -70,6 +76,8 @@ export function talkFor(news: TalkNews, holder: string): TalkNews {
 
 export class AgentTalk {
   readonly #dataDir: string
+  /** Beside the files and not of this machine, as a server's data goes on in a new container. */
+  readonly #key: () => Promise<string>
   readonly #emit: (news: TalkNews) => void
   readonly #warn: (message: string) => void
   readonly #threads = new WeakMap<Session, Map<string, Thread>>()
@@ -77,6 +85,7 @@ export class AgentTalk {
 
   constructor(dataDir: string, emit: (news: TalkNews) => void, warn: (message: string) => void) {
     this.#dataDir = dataDir
+    this.#key = keyFile(join(dataDir, 'agent-talk.key'))
     this.#emit = emit
     this.#warn = warn
   }
@@ -85,7 +94,7 @@ export class AgentTalk {
   async read(session: Session, account: string, holder: string): Promise<TalkTurn[]> {
     const thread = this.#thread(session, account)
     await thread.loaded
-    if (thread.unreadable && !thread.turns.length) throw new KernelError('unavailable', '无法读取和小派的对话。清空对话后可以重新开始')
+    if (thread.lost && !thread.turns.length) throw new KernelError('unavailable', thread.lost)
     return thread.turns.map((kept) => (kept.private && kept.holder !== holder ? hiddenOf(kept) : this.#shown(thread, kept)))
   }
 
@@ -107,7 +116,8 @@ export class AgentTalk {
   add(session: Session, account: string, turn: string, part: TalkPart): void {
     const kept = this.#find(session, account, turn)
     if (!kept) return
-    this.#close(session, account, kept)
+    // What the person adds while it speaks stands before its message, which goes on whole.
+    if (part.is === 'did') this.#close(session, account, kept)
     push(kept, part)
     this.#changed(session, account, turn)
   }
@@ -165,10 +175,12 @@ export class AgentTalk {
     const thread = this.#thread(session, account)
     await thread.loaded
     thread.turns = thread.turns.filter(({ turn }) => running.has(turn))
+    delete thread.lost
     delete thread.unreadable
     const kept = thread.turns.map(({ turn }) => turn)
     this.#emit({ documentId: session.documentId, account, turn: null, kept })
     await this.#write(session, account)
+    await rm(asideOf((await this.#file(session, account)).file), { force: true })
   }
 
   /** The words of `holder`'s private turns are told to no model again. */
@@ -190,8 +202,9 @@ export class AgentTalk {
       for (const part of kept.parts.toReversed()) {
         if (!('text' in part)) continue
         const line = `${part.is === 'said' ? 'you' : 'person'}: ${part.text}`
+        // The newest may be longer than all there is room for; how it began and ended says more than nothing.
+        if (line.length > left) return [...lines, ...(left > SHORTEST ? [middleCut(line, left)] : [])].toReversed()
         left -= line.length
-        if (left < 0) return lines.toReversed()
         lines.push(line)
       }
     }
@@ -205,11 +218,27 @@ export class AgentTalk {
     if (known) return known
     const thread: Thread = { turns: [], live: new Map(), loaded: Promise.resolve(), saving: Promise.resolve() }
     thread.loaded = this.#load(session, account).then(
-      (turns) => void thread.turns.unshift(...turns),
-      (error: unknown) => {
+      (turns) => {
+        thread.turns.unshift(...turns)
+        // The questions that lapsed are forgotten with the next change of theirs.
+        if (turns.some(({ lapsed }) => lapsed)) this.#keep(session, account)
+      },
+      async (error: unknown) => {
+        // A failed read or key is no fault of the file, which may open next time.
         thread.unreadable = true
+        thread.lost = UNREADABLE
+        if (error instanceof Damaged) {
+          const { file } = await this.#file(session, account)
+          await rename(file, asideOf(file)).then(
+            () => {
+              delete thread.unreadable
+              thread.lost = SET_ASIDE
+            },
+            (failed: unknown) => this.#warn(`could not set a damaged conversation aside: ${messageOf(failed)}`),
+          )
+        }
         // The reason can quote the private text.
-        this.#warn(`could not read a conversation with the agent: ${error instanceof SyntaxError ? 'not valid JSON' : messageOf(error)}`)
+        this.#warn(`could not read a conversation with the agent: ${messageOf(error)}`)
       },
     )
     threads.set(account, thread)
@@ -229,13 +258,14 @@ export class AgentTalk {
   }
 
   #shown({ live }: Thread, kept: Kept): TalkTurn {
-    const { turn, at, parts, ended, trimmed } = kept
+    const { turn, at, parts, ended, trimmed, lapsed } = kept
     const text = spoken(live.get(turn) ?? '')
     return {
       turn,
       at,
       parts: text.trim() ? [...parts, clean({ is: 'said', text })] : parts.slice(),
       ...(trimmed && { trimmed }),
+      ...(lapsed && { lapsed }),
       ...(ended && { ended }),
     }
   }
@@ -279,11 +309,19 @@ export class AgentTalk {
 
   async #load(session: Session, account: string): Promise<Kept[]> {
     const { file, who } = await this.#file(session, account)
-    const saved = (await machineVault(file).load())[who]?.['turns']
-    if (saved === undefined) return []
-    return (JSON.parse(saved) as Kept[]).map((kept) =>
-      kept.ended ? kept : { ...kept, ended: { at: kept.at, outcome: 'aborted', message: CUT_SHORT } },
-    )
+    const key = await this.#key()
+    const turns = await machineVault(file, async () => key)
+      .load()
+      .then((kept) => JSON.parse(kept[who]?.['turns'] ?? '[]') as Kept[])
+      .catch((error: unknown) => {
+        if (error instanceof Error && 'syscall' in error) throw error
+        throw new Damaged(error instanceof SyntaxError ? 'not valid JSON' : messageOf(error))
+      })
+    return turns.map((kept) => ({
+      ...kept,
+      ...(session.questions?.lapsed.has(kept.turn) && { lapsed: true }),
+      ended: kept.ended ?? { at: kept.at, outcome: 'aborted', message: CUT_SHORT },
+    }))
   }
 
   #write(session: Session, account: string): Promise<void> {
@@ -296,11 +334,21 @@ export class AgentTalk {
       const { folder, file, who } = await this.#file(session, account)
       if (!thread.turns.length) return rm(file, { force: true })
       await mkdir(folder, { recursive: true, mode: 0o700 })
-      await machineVault(file).save({ [who]: { turns: JSON.stringify(thread.turns) } })
+      await machineVault(file, this.#key).save({ [who]: { turns: JSON.stringify(thread.turns) } })
     })
     thread.saving = write.catch(() => undefined)
     return write
   }
+}
+
+/** What was read is no conversation: cut short, changed, or made with another key. */
+class Damaged extends Error {}
+
+const asideOf = (file: string) => `${file}.damaged`
+
+const middleCut = (text: string, most: number) => {
+  const half = Math.floor((most - 1) / 2)
+  return `${text.slice(0, half)}…${text.slice(-half)}`
 }
 
 /** Nothing is kept or shown with a key in it, whether the person pasted it or the model read it somewhere. */
