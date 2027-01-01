@@ -449,9 +449,10 @@ test('in 自动 the agent asks before it spends, saying how much, and goes on by
 })
 
 test('全部放行 for an hour is let through by the system’s dialog, asks nothing, and at one press the agent asks again', async () => {
-  const { app, window, say, call, modes, inModes, question } = await beside()
+  const { app, window, call, modes, inModes, question } = await beside()
   try {
-    await say('你好')
+    // A picture of its own would take the name p1 from the paid one.
+    await call(['canvas_view', {}])
     await expect(endOf(window)).toBeVisible()
     await answerWith(app, '全部放行')
     const loosen = window.getByRole('button', { name: '让「小派」全部放行' })
