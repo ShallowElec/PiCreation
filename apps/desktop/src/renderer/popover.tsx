@@ -4,6 +4,7 @@
  * cluster beside them would draw over them, and a panel that scrolls, such as the inspector, would cut off the part past
  * its edges and scroll sideways to their hidden tips.
  */
+import { thumbUrl } from '@picreation/kernel/shared/api'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { escapes, holdModal, ownsKeys } from './modal'
@@ -249,10 +250,10 @@ export function anchorOf(element: Element, side: Side): Box {
  * in the top layer, inside the window. A control's tip is also part of what it is read out as (shell.css), so this one
  * is not read out again. It goes on a press, a turn of the wheel, Escape, the pointer or the focus leaving, and when
  * its control leaves the page or moves, as when a view lays itself out again; it does not show over the menu of a
- * control that has one open.
+ * control that has one open. `data-tip-pictures` names the files of pictures it shows over the words.
  */
 export function Tips() {
-  const [tip, setTip] = useState<{ text: string; anchor: Box; side: Side; element: Element } | null>(null)
+  const [tip, setTip] = useState<{ text: string; pictures: string[]; anchor: Box; side: Side; element: Element } | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -266,7 +267,8 @@ export function Tips() {
       const text = element.getAttribute('data-tip')
       if (!text || !element.isConnected || element.getAttribute('aria-expanded') === 'true') return
       const side = sideOf(element)
-      setTip({ text, anchor: anchorOf(element, side), side, element })
+      const pictures = element.getAttribute('data-tip-pictures')?.split(' ') ?? []
+      setTip({ text, pictures, anchor: anchorOf(element, side), side, element })
     }
     const enter = (e: PointerEvent) => {
       const element = e.target instanceof Element ? e.target.closest('[data-tip]') : null
@@ -336,6 +338,13 @@ export function Tips() {
     tip &&
     createPortal(
       <div className="tip" aria-hidden="true" ref={ref}>
+        {tip.pictures.length > 0 && (
+          <span className="tip-pictures">
+            {tip.pictures.map((asset) => (
+              <img key={asset} src={thumbUrl(asset, 128)} alt="" />
+            ))}
+          </span>
+        )}
         {tip.text}
       </div>,
       document.body,

@@ -1,5 +1,6 @@
 /** The conversation with 小派 in a project, as one person's pages show it: their words and its own, turn by turn. */
 import type { Receipt } from './agent'
+import type { Pointed } from './pointed'
 
 export type TalkPart =
   /** What the person wrote, also while the turn ran, and what it pointed at, as they read it then. */
@@ -22,6 +23,8 @@ export interface TalkTurn {
   at: number
   parts: TalkPart[]
   ended?: TalkEnd
+  /** What its first words pointed at, to ask them again; of the last turn alone, once it ended. */
+  pointed?: Pointed
   /** It was longer than is kept: the oldest of what it said and did is gone. */
   trimmed?: true
   /** A question it asked still waited when the project closed, and nobody can answer it any more. */

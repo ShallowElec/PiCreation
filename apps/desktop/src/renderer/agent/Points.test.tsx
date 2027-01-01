@@ -113,6 +113,22 @@ it.each<[string, Partial<WorkspaceState>, string, object, string?]>([
   expect(await send('这里呢')).toEqual({ ...sent, chips: [label] })
 })
 
+it('shows over a chip which pictures really go, and the words a passage starts with', async () => {
+  const { store, shown } = line({ selected: new Set(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']) }, { blind: ['none'] })
+  const tips = () => shown.tagged('span').filter((attrs) => attrs['class'] === 'talk-point')
+  expect(tips()).toMatchObject([{ 'data-tip-pictures': [1, 2, 3, 4].map(asset).join(' ') }])
+  await shown.settle(() => store.set({ workspace: 'script', scriptSelection: { start: 5, end: 10, text: '灯塔亮起。' } }))
+  expect(tips()).toMatchObject([{ 'data-tip': '灯塔亮起。' }])
+})
+
+it('tells the script whether its passage goes along', async () => {
+  const { store, shown } = line({ workspace: 'script', scriptSelection: { start: 5, end: 10, text: '灯塔亮起。' } })
+  await shown.settle()
+  expect(store.state.passageGoes).toBe(true)
+  await shown.click('不附带剧本 5 字')
+  expect(store.state.passageGoes).toBe(false)
+})
+
 it('sends a passage too long to go whole with how much of it went on the chip', async () => {
   const text = '雾'.repeat(PASSAGE_SENT + 7)
   const { shown, send } = line({ workspace: 'script', scriptSelection: { start: 0, end: text.length, text } })

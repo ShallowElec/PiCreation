@@ -248,13 +248,12 @@ it('shows with a question what it pointed at, and points at that again when it i
   const pointed = { page: 'canvas' as const, cards: [{ id: 'gone-since' }], chips: ['已选 3 张'] }
   const parts = [{ is: 'asked' as const, text: '哪张更好？', with: pointed.chips }]
   const steer = { turn: 't1', text: '参考这张', pointed: { page: 'canvas' as const, cards: [{ id: 'other' }] } }
-  const agentPrompts = [steer, { turn: 't1', text: '哪张更好？', pointed }]
-  const view = await page([turn({ parts, ended: over({ outcome: 'error' }) })], { agent, agentPrompts })
+  const failed = turn({ parts, pointed, ended: over({ outcome: 'error' }) })
+  const view = await page([failed], { agent, agentPrompts: [steer], agentDraft: '换个说法' })
   expect(view.text()).toContain('已选 3 张')
   await view.click('重试')
   expect(prompt).toHaveBeenCalledExactlyOnceWith('哪张更好？', undefined, undefined, pointed)
-  // As after a reload, which keeps no more than the chips.
-  await view.settle(() => view.store.set({ agentPrompts: [], agentDraft: '换个说法' }))
+  await view.says(turn({ parts, ended: failed.ended! }))
   expect(view.said()).not.toContain('重试')
   await view.click('放回输入框')
   expect(view.store.state.agentDraft).toBe('换个说法\n哪张更好？')

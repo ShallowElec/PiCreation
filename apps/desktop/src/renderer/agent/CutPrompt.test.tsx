@@ -401,6 +401,15 @@ it('folds immediately before the first frame but keeps the field when a moving f
   expect(field.current).toBeNull()
 })
 
+it('has no chip for a cut with nothing in it', async () => {
+  const { store, shown } = line()
+  await shown.settle(() => {
+    store.set({ workspace: 'edit' })
+    reportScope(store, { episodeId: step.episodeId, cutId: step.cutId, frame: 0, selectedIds: [] }, emptyCut(step.cutId))
+  })
+  expect(shown.text()).not.toContain('剪辑 00:00')
+})
+
 it('opts in to review on a new turn only, with the current selection even without a box or in and out points', async () => {
   const { store, shown } = line()
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
@@ -895,6 +904,12 @@ it('previews a whole-film materials request from a script alone, then syncs the 
   await shown.type(FIELD, '私密草稿')
   shown.show(<Watching store={store} />)
   await shown.settle(() => store.set({ workspace: 'script', opened: { episode: 'second', cuts: {} } }))
+  const offers = () => shown.said().filter((name) => ['把剧本拆成分镜', '从剧本备齐素材', '不附带剧本 2 字'].includes(name))
+  expect(offers()).toEqual(['把剧本拆成分镜', '从剧本备齐素材'])
+  const said = { turn: 't0', at: 1, parts: [{ is: 'asked' as const, text: '早' }], ended: { at: 2, outcome: 'done' as const } }
+  const scriptSelection = { start: 0, end: 2, text: script.slice(0, 2) }
+  await shown.settle(() => store.set({ talk: { ...store.state.talk, turns: [said] } as never, scriptSelection }))
+  expect(offers()).toEqual(['不附带剧本 2 字', '从剧本备齐素材'])
   await shown.click('从剧本备齐素材')
   expect(shown.text()).toContain('预算')
   expect(prompt).not.toHaveBeenCalled()

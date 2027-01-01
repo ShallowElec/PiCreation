@@ -20,7 +20,7 @@ export function Points({
   return (
     <div className="talk-points" role="group" aria-label="这句话附带的内容">
       {points.map((point) => {
-        const { label, pictures } = point
+        const { label, tip, pictures } = point
         const toggle = () => onToggle(point)
         if (!goes(point))
           return (
@@ -39,10 +39,15 @@ export function Points({
           )
         const looks = sees ? `小派会看到 ${pictures.length} 张图` : '当前模型看不了图'
         return (
-          <span key={pointKey(point)} className="talk-point">
+          <span
+            key={pointKey(point)}
+            className="talk-point"
+            data-tip={[tip, pictures.length && looks].filter(Boolean).join('\n') || undefined}
+            data-tip-pictures={sees && pictures.length ? pictures.join(' ') : undefined}
+          >
             <span className="talk-point-label">{label}</span>
             {pictures.length > 0 && (
-              <span className={sees ? 'talk-point-eye' : 'talk-point-eye blind'} role="img" aria-label={looks} data-tip={looks}>
+              <span className={sees ? 'talk-point-eye' : 'talk-point-eye blind'} role="img" aria-label={looks}>
                 {sees ? <icon.Eye /> : <icon.EyeOff />}
                 {sees && pictures.length}
               </span>

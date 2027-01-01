@@ -139,6 +139,8 @@ export function ScriptWorkspace({
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const jump = useStore(store, (s) => s.scriptJump)
   const lastVisit = useRef<SelectionSpan | null>(null)
+  // A browser draws the selection of a field only while that has the keys.
+  const meant = useStore(store, (s) => (s.passageGoes ? s.scriptSelection : null))
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
   const [agentId, setAgentId] = useState('')
 
@@ -360,28 +362,37 @@ export function ScriptWorkspace({
             <label className="sr-only" htmlFor={scriptId}>
               剧本
             </label>
-            <textarea
-              id={scriptId}
-              ref={editorRef}
-              aria-label="剧本"
-              className="script-editor"
-              rows={1}
-              spellCheck={false}
-              readOnly={!mayEdit || locked}
-              value={plan.script}
-              placeholder="输入剧本，选中文字可添加到分镜"
-              onChange={(event) => {
-                setSelection(EMPTY_SELECTION)
-                onChangeScript(event.target.value)
-              }}
-              onSelect={readSelection}
-              onMouseDown={(event) => {
-                // Drawn by hand, the same passage is the person's.
-                if (event.button === 0) lastVisit.current = null
-              }}
-              onMouseUp={readSelection}
-              onKeyUp={readSelection}
-            />
+            <div className="script-sheet">
+              {meant && (
+                <div className="script-meant" aria-hidden="true">
+                  {plan.script.slice(0, meant.start)}
+                  <mark>{plan.script.slice(meant.start, meant.end)}</mark>
+                  {plan.script.slice(meant.end)}
+                </div>
+              )}
+              <textarea
+                id={scriptId}
+                ref={editorRef}
+                aria-label="剧本"
+                className="script-editor"
+                rows={1}
+                spellCheck={false}
+                readOnly={!mayEdit || locked}
+                value={plan.script}
+                placeholder="输入剧本，选中文字可添加到分镜"
+                onChange={(event) => {
+                  setSelection(EMPTY_SELECTION)
+                  onChangeScript(event.target.value)
+                }}
+                onSelect={readSelection}
+                onMouseDown={(event) => {
+                  // Drawn by hand, the same passage is the person's.
+                  if (event.button === 0) lastVisit.current = null
+                }}
+                onMouseUp={readSelection}
+                onKeyUp={readSelection}
+              />
+            </div>
 
             {extracting && (
               <div className="script-extract-bar" role="region" aria-label="选区操作">

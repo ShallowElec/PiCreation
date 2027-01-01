@@ -94,6 +94,24 @@ it('goes on after a restart, and the model is told what was said before', async 
   expect(heard[0]).toContain('主角叫阿澈。')
 })
 
+it('keeps what the last question pointed at, to ask it again after a restart, but none with a key in it', async () => {
+  const ask = (kernel: Kernel, text: string) => {
+    const passage = { episodeId: 'episode-1', start: 0, end: text.length, text }
+    const pointed = { page: 'script', passage, chips: ['剧本 4 字'] }
+    return kernel.dispatch('agentPrompt', ['改短', null, null, pointed], {}).then(() => pointed)
+  }
+  const first = await start([fauxAssistantMessage('好'), fauxAssistantMessage('好')])
+  await ask(first.kernel, '海面起雾')
+  await ended(first.kernel, first.documentId, 1)
+  const pointed = await ask(first.kernel, '灯塔亮起')
+  await ended(first.kernel, first.documentId, 2)
+  await first.kernel.close()
+  const { kernel, documentId } = await start([fauxAssistantMessage('好')])
+  expect((await read(kernel, documentId)).map((turn) => turn.pointed)).toEqual([undefined, pointed])
+  await ask(kernel, `sk-ant-api03-${'a'.repeat(40)}`)
+  expect((await ended(kernel, documentId, 3)).map((turn) => turn.pointed)).toEqual([undefined, undefined, undefined])
+})
+
 /** A reply that keeps the last message its request held, as a turn that is new to the model brings it. */
 const hears =
   (into: string[], reply = '好'): FauxResponseStep =>

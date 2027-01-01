@@ -766,7 +766,7 @@ export class AgentService {
     running.asked = this.#talk.begin(
       session,
       account,
-      { turn: running.turn, holder: holderOf(caller.principal) },
+      { turn: running.turn, holder: holderOf(caller.principal), ...(pointing && { pointed: pointing.pointed }) },
       approval ? { is: 'answered', text: title } : askedPart(title, pointing),
     )
     this.#listen(session)

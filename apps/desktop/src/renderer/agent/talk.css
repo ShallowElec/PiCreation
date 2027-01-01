@@ -292,6 +292,14 @@
   overflow-wrap: anywhere;
 }
 
+.talk-start .agent-materials {
+  display: block;
+}
+
+.talk-start li:empty {
+  display: none;
+}
+
 .talk-start > ul button:hover {
   background: var(--sr-s4);
 }

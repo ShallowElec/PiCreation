@@ -2,7 +2,7 @@
  * Where a person writes to 小派, under the conversation (Talk.tsx). It shares its draft with the studio. Enter sends or
  * steers, Shift+Enter adds a line, ↑ and ↓ recall earlier prompts, and Escape closes the conversation.
  */
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { isEnter } from '../keys'
@@ -17,9 +17,9 @@ import { pointedBy, pointKey, pointsOf, seesPictures, type Point } from './point
 import { Points } from './Points'
 import { refersToClip, restoreFor, usePromptScope } from './promptScope'
 import { walk } from './receiptText'
-import { Talk } from './Talk'
+import { hasTalk, Talk } from './Talk'
 import { asksPerson, ownQuestions } from './conversation'
-import { TaskActions } from './TaskActions'
+import { Materials, TaskActions } from './TaskActions'
 import { useCutDesk } from './useCutDesk'
 import './presence.css'
 
@@ -76,6 +76,7 @@ export function PromptLine({
   const [foot, setFoot] = useState<HTMLElement | null>(null)
   const reply = useRef<((byKey: boolean) => boolean) | null>(null)
   const spoken = useStore(store, (s) => !!s.talk?.turns.length)
+  const begun = useStore(store, hasTalk)
   const asks = useStore(store, asksPerson)
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const mayLogin = useStore(store, (s) => holds(s, 'own'))
@@ -103,6 +104,12 @@ export function PromptLine({
   // A passage is only ever selected by the person.
   const goes = (point: Point) => choices.get(pointKey(point)) ?? (!follows || point.part === 'passage')
   const isOut = (point: Point) => choices.get(pointKey(point)) === false
+
+  const passageGoes = points.some((point) => point.part === 'passage' && goes(point))
+  useEffect(() => {
+    store.set({ passageGoes })
+    return () => store.set({ passageGoes: false })
+  }, [store, passageGoes])
 
   const sending = useStore(store, (s) => s.agentSending !== null)
   const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
@@ -171,20 +178,18 @@ export function PromptLine({
           {recent && <span className="agent-reason">{recent.reason}</span>}
         </>
       )
-  const tasks = canAsk && principal.kind !== 'agent' && !!documentId && agent && !running && !covered && (
-    <TaskActions
-      key={JSON.stringify([documentId, principal.id, principal.account, store.cuts, agent.receipts[0]?.turn])}
-      store={store}
-      folded={!shown}
-      film={open && onFilm && !signedOut}
-      onStarted={() => setAt(-1)}
-    />
+  const mayStart = canAsk && principal.kind !== 'agent' && !!documentId && agent && !running && !covered
+  const version = JSON.stringify([documentId, principal.id, principal.account, store.cuts, agent?.receipts[0]?.turn])
+  const materials = mayStart && open && onFilm && !signedOut && <Materials key={version} store={store} onStarted={() => setAt(-1)} />
+  const tasks = mayStart && (
+    <TaskActions key={version} store={store} folded={!shown} film={open && onFilm && !signedOut} onStarted={() => setAt(-1)} />
   )
   if (!shown) return tasks || null
   return (
     <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field} quiet={quiet}>
       <Talk
         store={store}
+        job={materials || undefined}
         answering={{
           foot,
           reply,
@@ -226,7 +231,21 @@ export function PromptLine({
         )}
         {activity}
         <div className="talk-with">
-          {tasks}
+          {!correction && (
+            <Points
+              points={points}
+              goes={goes}
+              sees={sees}
+              disabled={sending}
+              onToggle={(point) => {
+                const on = !goes(point)
+                setChoices(new Map(choices).set(pointKey(point), on))
+                // What the person points at while 小派 works stays put, rather than going along with its edits.
+                if (running && on && workspace !== 'canvas') store.set({ agentManual: running.turn, agentSeek: null })
+                field.current?.focus({ preventScroll: true })
+              }}
+            />
+          )}
           {!signedOut && !running && !answers && workspace === 'edit' && !covered && (
             <button
               type="button"
@@ -243,21 +262,8 @@ export function PromptLine({
               剪辑先审后改
             </button>
           )}
-          {!correction && (
-            <Points
-              points={points}
-              goes={goes}
-              sees={sees}
-              disabled={sending}
-              onToggle={(point) => {
-                const on = !goes(point)
-                setChoices(new Map(choices).set(pointKey(point), on))
-                // What the person points at while 小派 works stays put, rather than going along with its edits.
-                if (running && on && workspace !== 'canvas') store.set({ agentManual: running.turn, agentSeek: null })
-                field.current?.focus({ preventScroll: true })
-              }}
-            />
-          )}
+          {tasks}
+          {begun && materials}
         </div>
         {signedOut ? (
           <div className="agent-note">

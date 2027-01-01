@@ -19,14 +19,20 @@ import { momentOf, type Scope } from './promptScope'
 export interface Point {
   part: PointedPart
   label: string
+  /** What it is of, in a few words, where the label only counts or numbers it. */
+  tip?: string
   sends: Pointed
   /** The pictures that go along with it, by their files. */
   pictures: string[]
 }
 
-const point = (part: PointedPart, label: string, sends: Pointed): Point => ({
+const TIP = 60
+const briefly = (text: string) => (text.length > TIP ? `${text.slice(0, TIP)}…` : text)
+
+const point = (part: PointedPart, label: string, sends: Pointed, tip?: string): Point => ({
   part,
   label,
+  ...(tip && { tip: briefly(tip) }),
   sends,
   pictures: picturesPointedAt(sends).map(({ asset }) => asset),
 })
@@ -39,6 +45,8 @@ const clock = (frame: number, fps: number) => {
 /** The film editor's, apart, as a box on the picture can matter where the clip selected does not. */
 function inCut(scope: Scope): Point[] {
   const { episodeId, cut, at, box, range, selectedIds } = scope
+  // With nothing in it there is no place in it either.
+  if (![cut.clips, cut.overlays, cut.sounds, cut.captions].some((track) => track?.length)) return []
   const { id: cutId, fps } = cut
   const sends = (part: Omit<NonNullable<Pointed['cut']>, 'episodeId' | 'cutId' | 'fps'>) => ({ cut: { episodeId, cutId, fps, ...part } })
   return [
@@ -72,7 +80,19 @@ function pointsAt(state: State, scope: Scope | undefined): Point[] {
     })
     const name = edited && titleAt(doc, edited.node)
     const unit = ids.every((id) => readImage(doc.nodes[id])) ? '张' : '项'
-    return [point('cards', name || `已选 ${ids.length} ${unit}`, { cards })]
+    return [
+      point(
+        'cards',
+        name || `已选 ${ids.length} ${unit}`,
+        { cards },
+        name
+          ? undefined
+          : ids
+              .slice(0, TIP)
+              .flatMap((id) => titleAt(doc, id) || [])
+              .join('、'),
+      ),
+    ]
   }
   const episode = activeEpisode(openFilm(readFilm(doc.nodes).film, opened))
   if (workspace === 'script' && scriptSelection) {
@@ -80,7 +100,7 @@ function pointsAt(state: State, scope: Scope | undefined): Point[] {
     const isCut = text.length > PASSAGE_SENT
     const sent = isCut ? { text: text.slice(0, PASSAGE_SENT), length: text.length } : { text }
     const label = isCut ? `剧本 前 ${PASSAGE_SENT} 字，共 ${text.length} 字` : `剧本 ${text.length} 字`
-    return [point('passage', label, { passage: { episodeId: episode.id, start, end, ...sent } })]
+    return [point('passage', label, { passage: { episodeId: episode.id, start, end, ...sent } }, text.trim())]
   }
   const { shots } = episode.story
   const shot = shotAmong(state, shots)
@@ -89,9 +109,14 @@ function pointsAt(state: State, scope: Scope | undefined): Point[] {
   const card = shows?.card ?? cardOfShot(doc, shot.id)
   const asset = shows && stillOf(shows.source)
   return [
-    point('shot', `分镜 ${shotDisplayNumber(shot, shots.indexOf(shot))}`, {
-      shot: { id: shot.id, episodeId: episode.id, ...(card !== undefined && { card }), ...(asset && { asset }) },
-    }),
+    point(
+      'shot',
+      `分镜 ${shotDisplayNumber(shot, shots.indexOf(shot))}`,
+      {
+        shot: { id: shot.id, episodeId: episode.id, ...(card !== undefined && { card }), ...(asset && { asset }) },
+      },
+      shot.action.trim(),
+    ),
   ]
 }
 

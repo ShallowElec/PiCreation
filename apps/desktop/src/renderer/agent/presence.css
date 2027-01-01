@@ -69,6 +69,20 @@
   box-shadow: none;
 }
 
+.agent-materials > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+  white-space: nowrap;
+}
+
+.agent-materials > button:hover {
+  color: var(--sr-t1);
+}
+
 .agent-review:hover,
 .agent-changes-link[data-pending='false']:hover {
   background: var(--sr-s3);
@@ -82,6 +96,7 @@
 
 .agent-review svg,
 .agent-changes-link svg,
+.agent-materials svg,
 .talk-points svg {
   width: 14px;
   height: 14px;

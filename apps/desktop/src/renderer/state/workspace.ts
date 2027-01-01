@@ -360,6 +360,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   aiTools: readonly AiTool[]
   /** The passage the person has selected on 剧本. */
   scriptSelection: { start: number; end: number; text: string } | null
+  /** The next question to 小派 takes that along, which the script then shows also without the keys. */
+  passageGoes: boolean
   /** The film plays in 剪辑. */
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
@@ -465,6 +467,7 @@ export function workspaceState(): WorkspaceState {
     panels: {},
     aiTools: ['导演'],
     scriptSelection: null,
+    passageGoes: false,
     filmPlays: false,
     exportDialog: null,
     writeScript: false,

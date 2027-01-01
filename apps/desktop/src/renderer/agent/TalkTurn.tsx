@@ -313,9 +313,8 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
   const busy = useStore(store, (s) => !!s.agentSending || !!runningTurn(s))
   const sent = useStore(store, (s) => s.agentPrompts.findLast((prompt) => prompt.turn === turn.turn))
   const asked = turn.parts.find((part) => part.is === 'asked')
-  // A reload forgets what the words pointed at, and their chips tell only the person.
-  const pointed = asked && 'text' in asked && sent?.text === asked.text ? sent.pointed : undefined
-  const isLost = !!asked && 'with' in asked && !!asked.with?.length && !pointed
+  // Not kept with a key in it, and the chips tell only the person.
+  const isLost = !!asked && 'with' in asked && !!asked.with?.length && !turn.pointed
   const said = turn.parts.some((part) => part.is === 'said' && !!end.message && part.text.includes(end.message))
   // What was found then, which the turns since or the person may have mended; only the receipt of the last still hears of it.
   const isPast = (end.outcome === 'unverified' || end.outcome === 'partial') && (!last || !receipt)
@@ -351,7 +350,7 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
           className="btn small"
           disabled={busy}
           data-tip={busy ? BUSY : undefined}
-          onClick={() => void act.askAgent(store, asked.text, undefined, pointed)}
+          onClick={() => void act.askAgent(store, asked.text, undefined, turn.pointed)}
         >
           重试
         </button>
@@ -360,7 +359,7 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
         <button
           type="button"
           className="btn small"
-          data-tip="当时选中的内容已不在，请重新选择后发送"
+          data-tip="当时附带的内容没有保存，请重新选择后发送"
           onClick={() => {
             const { agentDraft } = store.state
             store.set({ agentDraft: [agentDraft.trim(), asked.text].filter(Boolean).join('\n'), openAgent: true })

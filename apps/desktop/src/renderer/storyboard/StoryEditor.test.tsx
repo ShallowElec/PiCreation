@@ -214,6 +214,9 @@ it('has the passage the person selected at hand for 小派, not one 小派 showe
   const select = () => shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: 5 })
   await select()
   expect(store.state.scriptSelection).toEqual({ start: 0, end: 5, text: '潮水退去。' })
+  expect(shown.tagged('mark')).toHaveLength(0)
+  await shown.settle(() => store.set({ passageGoes: true }))
+  expect(shown.tagged('mark')).toHaveLength(1)
   await shown.settle(() => store.set({ scriptJump: { start: 6, end: 13, text: '阿遥听见船笛。' } }))
   expect(store.state.scriptSelection).toBeNull()
   // A browser tells of the selection the page set as it does of one a person draws.
