@@ -61,7 +61,6 @@ import {
   type PlayedCut,
   type SoundClip,
 } from '../shared/timeline'
-import type { ClientView } from '../shared/view'
 import { asked } from './asked'
 import { MAX_TEXT } from './dispatcher'
 import { handle } from './handles'
@@ -106,17 +105,13 @@ export function activeCutFor(ctx: ToolContext, options: Reader) {
   return { bus, documentId, rev, film, episode, cut, stored, offering, selection, document }
 }
 
-/** What the person has selected there, but for what they left out of the question. */
-function shownOf({ frame, selectedIds, box, range }: NonNullable<ClientView['cut']>, pointed: Pointed | undefined) {
-  const out = new Set(pointed?.leftOut)
-  return {
-    // A box is on that frame, so the two are known together.
-    ...(!(out.has('time') || out.has('box')) && { frame }),
-    ...(!out.has('clips') && { selectedIds }),
-    ...(box && !out.has('box') && { box }),
-    ...(range && !out.has('range') && { range }),
-    ...(out.size && { leftOut: [...out] }),
-  }
+/** What is selected in `cut` of `episode`: what the person's question points at there, or for a caller without one the page's own. */
+function selectedIn({ episode, cut, selection: live }: Active, pointed: Pointed | undefined) {
+  if (!pointed) return live && { frame: live.frame, selectedIds: live.selectedIds, box: live.box, range: live.range }
+  const { cut: at, leftOut } = pointed
+  const { frame, selectedIds, box, range } = (at?.episodeId === episode.id && at.cutId === cut.id && at) || {}
+  const marks = { frame, selectedIds, box, range, leftOut }
+  return Object.values(marks).some((mark) => mark !== undefined) ? marks : undefined
 }
 
 type Active = ReturnType<typeof activeCutFor>
@@ -423,7 +418,7 @@ export function reportPage({ text, target }: Pick<Report, 'text' | 'target'>, of
 
 async function readCut(ctx: ToolContext, options: Reader, input: Scope & Partial<Target> & { offset?: number }) {
   const before = activeCutFor(ctx, options)
-  const { episode, cut, film, document, selection, offering } = before
+  const { episode, cut, film, document, offering } = before
   let target = targetOf(before)
   if (
     input.offset !== undefined ||
@@ -541,7 +536,7 @@ async function readCut(ctx: ToolContext, options: Reader, input: Scope & Partial
     const publicFinding = ({ code, item, reference, ignored }: NonNullable<Review['finding']>) => ({ code, item, reference, ignored })
     return [{ id, frame, text, status, ...(finding && { finding: publicFinding(finding) }) }]
   })
-  const selected = selection && shownOf(selection, ctx.pointed)
+  const selected = selectedIn(before, ctx.pointed)
   const { lacking, gone } = boardOf(episode, cut)
   stillActive(ctx, options, before)
   ctx.progress('剪辑 · 查看时间线')

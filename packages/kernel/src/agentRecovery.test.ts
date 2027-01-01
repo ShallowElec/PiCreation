@@ -5,6 +5,7 @@ import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseS
 import { expect, it, onTestFinished } from 'vitest'
 import { createKernel } from './kernel'
 import { privateProjectFolder } from './projectFiles'
+import { machineVault } from './secrets'
 import { activeCut, readFilm } from './shared/film'
 
 const use = (name: string, args: NonNullable<Parameters<typeof fauxToolCall>[1]>) =>
@@ -175,6 +176,33 @@ it.each(['broken progress', 'missing request', 'unreadable request'])(
     expect(await kernel.agentRecoveries((await kernel.session()).documentId)).toEqual([])
   },
 )
+
+it('goes on with a task whose place, as an older version wrote it, no longer reads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'picreation-place-'))
+  const dataDir = join(root, 'data')
+  const open = () =>
+    createKernel({
+      dataDir,
+      projectsDir: join(root, 'projects'),
+      version: '1.0',
+      agentModels: () => fauxAgentModels([fauxAssistantMessage('[partial] 待继续')]),
+    })
+  let kernel = await open()
+  onTestFinished(async () => {
+    await kernel.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const { turn } = await kernel.agentPrompt('改短这一段')
+  await expect.poll(async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)?.outcome).toBe('partial')
+  const folder = join(await privateProjectFolder(dataDir, (await kernel.session()).project.dir), 'agent-tasks')
+  const [name] = (await readdir(folder, { recursive: true })).filter((file) => file.endsWith('.request'))
+  await kernel.close()
+  await machineVault(join(folder, name!)).save({ request: { text: '改短这一段', pointed: '{"page":"elsewhere"}' } })
+  kernel = await open()
+  const [task] = await kernel.agentRecoveries((await kernel.session()).documentId)
+  expect(task).toMatchObject({ instruction: '改短这一段' })
+  expect(task).not.toHaveProperty('unreadable')
+})
 
 it('does not go on with an interrupted task in a second window while the first has a turn running', async () => {
   const root = await mkdtemp(join(tmpdir(), 'picreation-two-windows-'))

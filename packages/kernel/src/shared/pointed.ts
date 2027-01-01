@@ -58,6 +58,8 @@ export const pointedSchema = z.strictObject({
       range: z.strictObject({ start: frame, end: z.int().positive() }).optional(),
     })
     .optional(),
+  /** The page was following 小派's edits, so what it showed besides is not what the person points at. */
+  follows: z.literal(true).optional(),
   /** What the person had there and left out, which 小派 is told of but not what it was. */
   leftOut: z.array(z.enum(PARTS)).max(PARTS.length).optional(),
   /** The chips as the person read them, which the conversation shows with the question. */

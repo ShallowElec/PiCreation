@@ -3,7 +3,7 @@
  * the writer in place without losing scroll position, lightweight visual shot sidebar when shots exist, on-demand
  * source index, plus split-by-line, external Agent prompt handoff and shot table import.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
@@ -199,7 +199,9 @@ export function ScriptWorkspace({
       setSelection(EMPTY_SELECTION)
       return
     }
-    setSelection({ start, end, text: raw })
+    const now = { start, end, text: raw }
+    if (!equal(now, lastVisit.current)) lastVisit.current = null
+    setSelection(now)
   }
 
   const selectQuote = useCallback(
@@ -252,7 +254,7 @@ export function ScriptWorkspace({
 
   // What 小派 showed by going there is not what the person selected.
   useEffect(() => {
-    store.set({ scriptSelection: selection.text && selection !== lastVisit.current ? selection : null })
+    store.set({ scriptSelection: selection.text && !equal(selection, lastVisit.current) ? selection : null })
     return () => store.set({ scriptSelection: null })
   }, [store, selection])
 
@@ -373,6 +375,10 @@ export function ScriptWorkspace({
                 onChangeScript(event.target.value)
               }}
               onSelect={readSelection}
+              onMouseDown={(event) => {
+                // Drawn by hand, the same passage is the person's.
+                if (event.button === 0) lastVisit.current = null
+              }}
               onMouseUp={readSelection}
               onKeyUp={readSelection}
             />

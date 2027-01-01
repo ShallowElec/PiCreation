@@ -62,7 +62,7 @@ import {
   type Receipt,
   type ReceiptCounts,
 } from './shared/agent'
-import { pointedLines, picturesSent, quotedPassage, type SentPicture } from './pointed'
+import { notAttached, pointedLines, picturesSent, quotedPassage, type SentPicture } from './pointed'
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
@@ -216,6 +216,8 @@ interface Running {
   recipient?: { name: string; visual: boolean }
   /** What the person's last words point at; none for what a button asks. */
   pointed?: Pointed | undefined
+  /** Of its opening question, the cards whose picture could not go. */
+  missing?: string[] | undefined
   inspections?: Map<string, Inspection>
   /** What the person asked is kept, which a crash while the turn runs must not lose. */
   asked?: Promise<void>
@@ -257,6 +259,8 @@ interface Running {
 interface Pointing {
   pointed: Pointed
   pictures: SentPicture[]
+  /** The cards whose picture could not go. */
+  missing: string[]
 }
 
 /** What the person said to a question, which a turn goes on from. */
@@ -540,9 +544,9 @@ export class AgentService {
     const session = this.#open()
     const { questions } = session
     // Read before anything of the turn is set, which then goes on without a pause.
-    const pictures = pointed ? await picturesSent(session, pointed) : []
+    const pointing = pointed && { pointed, ...(await picturesSent(session, pointed)) }
     if (session !== this.#o.open()) throw new KernelError('conflict', '项目或对话已变更，请重新确认后再发送')
-    const begun = await this.#prompt(text, caller, text, undefined, steer, review, pointed && { pointed, pictures })
+    const begun = await this.#prompt(text, caller, text, undefined, steer, review, pointing)
     // They may want by now what they said no to.
     await questions?.heard(keyOf(caller))
     return begun
@@ -728,6 +732,7 @@ export class AgentService {
       caller,
       review,
       pointed,
+      missing: pointing?.missing,
       ...(recovery && { recovery }),
       label: '小派：准备工作',
       status: '正在看你的项目',
@@ -1613,13 +1618,17 @@ export class AgentService {
     this.#changed()
     const message: Running['steers'][number] = [text]
     if (pointing) {
-      const { pointed, pictures } = pointing
+      const { pointed, pictures, missing } = pointing
       running.pointed = pointed
       running.pictures.previews(pictures)
       const handles = this.#o.dispatcher.handlesOf(session, running.actor)
       const { document } = session.bus
-      const lines = pointedLines(document, pointed, (node) => nodeHandle(document, node, handles), session.runs.states())
-      message.push({ viewNote: [...lines, ...quotedPassage(pointed)].join('\n'), pictures: this.#named(running, pictures) })
+      const handle = (node: string) => nodeHandle(document, node, handles)
+      const lines = pointedLines(document, pointed, handle, session.runs.states())
+      message.push({
+        viewNote: [...lines, ...notAttached(missing, handle), ...quotedPassage(pointed)].join('\n'),
+        pictures: this.#named(running, pictures),
+      })
     }
     if (running.started) running.conversation.agent.steer(...message)
     else running.steers.push(message)
@@ -1936,7 +1945,10 @@ export class AgentService {
       this.#scope(running),
     )
     if (result.isError) this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
-    const notes = [...(result.isError ? [] : [result.text]), ...(running.pointed ? quotedPassage(running.pointed) : [])]
+    const { document } = session.bus
+    const handles = this.#o.dispatcher.handlesOf(session, running.actor)
+    const missing = notAttached(running.missing ?? [], (node) => nodeHandle(document, node, handles))
+    const notes = [...(result.isError ? [] : [result.text]), ...missing, ...(running.pointed ? quotedPassage(running.pointed) : [])]
     if (!running.recovery?.resumed) {
       const earlier = await this.#talk.recap(session, account, holderOf(running.caller.principal), running.turn, conversation.heard)
       running.tells = earlier.told

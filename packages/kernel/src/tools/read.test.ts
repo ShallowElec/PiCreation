@@ -362,6 +362,27 @@ describe('canvas_view', () => {
     expect(text).not.toMatch(/Nothing is selected|^Selected/m)
   })
 
+  it('outlines in the picture of the view only the cards the question points at', async () => {
+    const selection = [add(IMAGE, 0, 0, picture('灯塔', null))]
+    const call = tools({ ...VIEW, selection })
+    const image = async (pointed: CallerContext['pointed']) => (await call('canvas_view', { image: true }, { pointed })).images![0]!.data
+    const plain = await image({ page: 'canvas' })
+    expect(await image({ page: 'canvas', leftOut: ['cards'] })).toBe(plain)
+    expect(await image({ page: 'canvas', cards: [{ id: selection[0]! }] })).not.toBe(plain)
+  })
+
+  it('counts as gone only what was deleted, and names a few of many clips', async () => {
+    const own = add('sea.card', 0, 0, {})
+    const see = async (pointed: CallerContext['pointed']) => (await tools(VIEW)('canvas_view', {}, { pointed })).text
+    const text = await see({ page: 'canvas', cards: [{ id: own }, { id: 'deleted' }] })
+    expect(text).toContain('1 of what they had selected is no longer in the project.')
+    expect(text).toContain('1 selected card is of a kind your tools do not read.')
+    const selectedIds = Array.from({ length: 300 }, (_, i) => `clip-${i}`)
+    const clips = await see({ page: 'edit', cut: { episodeId: 'e', cutId: 'c', fps: 24, selectedIds } })
+    expect(clips).toContain('the first 30 of 300 selected items')
+    expect(clips).not.toContain('clip-30')
+  })
+
   it('tells 小派 nothing of another page than the one that asked', async () => {
     const selection = [add(IMAGE, 0, 0, picture('灯塔', null))]
     const call = tools({ ...VIEW, selection })

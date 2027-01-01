@@ -405,10 +405,16 @@ describe('live cut tools', () => {
     expect(JSON.parse(report.text)).toMatchObject({ range: { start: 112, end: 136 }, clips: [], overlays: [{ id: overlay }] })
   })
 
-  it('reads no mark the person left out of their question, and says which', async () => {
-    const pointed = { page: 'edit' as const, leftOut: ['box' as const, 'clips' as const] }
-    const report = await call('read_cut', { range: { start: 0, end: 48 } }, { pointed })
-    expect(JSON.parse(report.text).selection).toEqual({ range: { start: 1, end: 24 }, leftOut: ['box', 'clips'] })
+  it('reads as selected what the question points at in this cut, whatever the page has selected since, and what was left out', async () => {
+    const { documentId: _, rev: _rev, ...target } = JSON.parse((await call('read_cut', { range: { start: 0, end: 48 } })).text)
+    const at = { episodeId: target.episodeId as string, cutId: target.cutId as string, fps: 24, frame: 7, selectedIds: ['asked'] }
+    const leftOut = ['box' as const]
+    const selection = async (cut: typeof at) => {
+      const report = await call('read_cut', { range: { start: 0, end: 48 } }, { pointed: { page: 'edit', cut, leftOut } })
+      return JSON.parse(report.text).selection
+    }
+    expect(await selection(at)).toEqual({ frame: 7, selectedIds: ['asked'], leftOut })
+    expect(await selection({ ...at, episodeId: 'another' })).toEqual({ leftOut })
   })
 
   it('rejects stale projects, switched cuts, old revisions, cancellation, raw media and unapproved writes without partial edits', async () => {

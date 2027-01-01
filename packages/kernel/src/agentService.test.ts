@@ -1109,6 +1109,7 @@ describe('AgentService', () => {
     const asked = requests[0]!.at(-1)!
     expect(asked.content.at(-1)).toEqual({ type: 'text', text: '哪张更好' })
     expect(picturesIn(asked)).toBe(1)
+    expect(JSON.stringify(asked)).toMatch(/Not attached, as the picture shown then is no longer to be had: p\d+\./)
     const sent = (asked.content as { type: string; data?: string }[]).find(({ type }) => type === 'image')
     expect(await sharp(Buffer.from(sent?.data ?? '', 'base64')).metadata()).toMatchObject({ width: 1024, height: 576 })
     const steer = requests[1]!.at(-1)!

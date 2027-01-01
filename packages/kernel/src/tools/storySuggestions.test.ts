@@ -428,6 +428,15 @@ describe('story MCP tools', () => {
     expect(registry.schema(tools[0]!).required).toBeUndefined()
   })
 
+  it('gives 小派 the cards its question points at, none once they were left out, and never what the page has selected', async () => {
+    const [asked, since] = [await reference('asked'), await reference('since')]
+    open({ cuts: {} }, 'writer', { selection: [since.id] })
+    const selection = async (pointed: CallerContext['pointed']) =>
+      (JSON.parse((await builtin({}, { client: 'writer', pointed })).text) as { selection: string[] }).selection
+    expect(await selection({ page: 'canvas', cards: [{ id: asked.id }] })).toHaveLength(1)
+    expect(await selection({ page: 'canvas', leftOut: ['cards'] })).toEqual([])
+  })
+
   it('lists the episode open at the page in use and its length, or with no page open every episode, and takes a proposal for any', async () => {
     const harbor = { episodeId: 'episode-1', episode: '第 1 集', scene: 'Harbor', scriptLength: script.length }
     const pier = { episodeId: 'two', episode: 'Pier', scene: 'Pier', scriptLength: source.length }

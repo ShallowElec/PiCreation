@@ -45,7 +45,7 @@ import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
 import { entryOf, type LibraryEntry } from '../shared/models'
 import { letteringOf } from '../shared/regions'
-import { named, pointedLines } from '../pointed'
+import { named, pointedLines, selectedFor } from '../pointed'
 import { withoutSecrets } from '../said'
 import { OWNER } from '../auth'
 import { computeModels, localStudio, matchesCompute } from '../computeTarget'
@@ -780,7 +780,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         lines.push(page ? 'No image: the page shows no area of the canvas.' : 'No image: no page is showing the canvas.')
         return { text: lines.join('\n') }
       }
-      const picture = await composeView(doc, page.view, thumbnailIn(ctx, options), (id) => nodeHandle(doc, id, handles) ?? '')
+      const view = { ...page.view, selection: [...selectedFor(ctx.pointed, page.view.selection)] }
+      const picture = await composeView(doc, view, thumbnailIn(ctx, options), (id) => nodeHandle(doc, id, handles) ?? '')
       return { text: lines.join('\n'), images: [{ mime: picture.mime, data: picture.data }] }
     },
   })

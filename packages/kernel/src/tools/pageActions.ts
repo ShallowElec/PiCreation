@@ -1,6 +1,7 @@
 /** At most a destination, never a page command to execute with the person's rights. */
 import { z } from 'zod'
 import { OWNER } from '../auth'
+import { selectedFor } from '../pointed'
 import { ADMIN_CALLS } from '../shared/admin'
 import type { CatalogueEntry } from '../shared/catalogue'
 import { GATEWAY_CALLS } from '../shared/gateway'
@@ -33,7 +34,7 @@ export const pageOnly: Readonly<Record<string, string>> = {
 }
 
 /** Pointing at a card needs the document and handles, never the ability to write to either. */
-type PageContext = Pick<ToolContext, 'actor' | 'name' | 'turn' | 'account' | 'client' | 'principal' | 'signal'> & {
+type PageContext = Pick<ToolContext, 'actor' | 'name' | 'turn' | 'account' | 'client' | 'principal' | 'signal' | 'pointed'> & {
   session: { bus: Pick<ToolContext['session']['bus'], 'document'> }
   handles: Pick<ToolContext['handles'], 'id'>
 }
@@ -78,7 +79,7 @@ function cards(kind: Extract<CanvasTarget, { nodes: string[] }>['kind'], input =
   return route(input, ({ items }, ctx, view) => {
     const doc = ctx.session.bus.document
     const nodes = new Set<string>()
-    for (const value of items ?? view.selection) {
+    for (const value of items ?? selectedFor(ctx.pointed, view.selection)) {
       const letter = value[0]
       const id =
         items && !Object.hasOwn(doc.nodes, value) && (letter === 'p' || letter === 'f' || letter === 'x' || letter === 'n')

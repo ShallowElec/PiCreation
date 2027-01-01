@@ -100,7 +100,9 @@ export function PromptLine({
   const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map())
   // A film page goes along with 小派's own edits, whose place is not one the person points at.
   const follows = !!running && !manual && workspace !== 'canvas'
-  const goes = (point: Point) => choices.get(pointKey(point)) ?? !follows
+  // A passage is only ever selected by the person.
+  const goes = (point: Point) => choices.get(pointKey(point)) ?? (!follows || point.part === 'passage')
+  const isOut = (point: Point) => choices.get(pointKey(point)) === false
 
   const sending = useStore(store, (s) => s.agentSending !== null)
   const dismissDraft = () => store.set({ agentDrafts: store.state.agentDrafts.slice(1) })
@@ -114,7 +116,7 @@ export function PromptLine({
     // A mark is of the cut as it is now; the moment alone holds while 小派 goes on cutting.
     const isMarked = points.some((point) => point.sends.cut && point.part !== 'time' && goes(point))
     const from = suggestion ? undefined : { location: isMarked && !restore ? here : undefined, restore }
-    if (!(await act.askAgent(store, words, from, answers || suggestion ? undefined : pointedBy(store, points, goes)))) return
+    if (!(await act.askAgent(store, words, from, answers || suggestion ? undefined : pointedBy(store, points, goes, isOut)))) return
     if (suggestion) {
       if (store.state.agentDrafts[0] === suggestion) dismissDraft()
       return

@@ -216,6 +216,13 @@ it('has the passage the person selected at hand for 小派, not one 小派 showe
   expect(store.state.scriptSelection).toEqual({ start: 0, end: 5, text: '潮水退去。' })
   await shown.settle(() => store.set({ scriptJump: { start: 6, end: 13, text: '阿遥听见船笛。' } }))
   expect(store.state.scriptSelection).toBeNull()
+  // A browser tells of the selection the page set as it does of one a person draws.
+  const same = () => shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 6, selectionEnd: 13 })
+  await same()
+  expect(store.state.scriptSelection).toBeNull()
+  await shown.fire('mousedown', 'script-editor', { button: 0 })
+  await same()
+  expect(store.state.scriptSelection).toEqual({ start: 6, end: 13, text: '阿遥听见船笛。' })
   await select()
   shown.show(null)
   expect(store.state.scriptSelection).toBeNull()

@@ -252,7 +252,7 @@ it('sends the latest playhead and marked range before a steer, then pauses, resu
   ])
   expect(stop).toHaveBeenCalledExactlyOnceWith('t1')
   // The page went to 48 with the edit, so where it stands is not what the person points at.
-  expect(prompt).toHaveBeenCalledExactlyOnceWith('这里加一秒', 't1', undefined, { page: 'edit', leftOut: ['time', 'clips', 'range'] })
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('这里加一秒', 't1', undefined, { page: 'edit', follows: true })
 })
 
 const pointing: NonNullable<EditorPage['pointing']> = {
@@ -334,7 +334,7 @@ it('leaves marks out of a steer while the page goes along with the edits, until 
   await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [turn] } }))
   await shown.type(FIELD, '先等一下')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual(['先等一下', turn.turn, undefined, { page: 'edit', leftOut: ['box', 'range'] }])
+  expect(prompt.mock.lastCall).toEqual(['先等一下', turn.turn, undefined, { page: 'edit', follows: true }])
   await shown.click('附上画面选框 00:00:00:00')
   expect(store.state.agentManual).toBe(turn.turn)
   await shown.type(FIELD, '处理这个区域')
@@ -417,7 +417,7 @@ it('opts in to review on a new turn only, with the current selection even withou
   expect(shown.said()).not.toContain('剪辑先审后改')
   await shown.type(FIELD, '其他继续')
   await shown.press(FIELD, 'Enter')
-  expect(prompt.mock.lastCall).toEqual(['其他继续', turn.turn, undefined, { page: 'edit', leftOut: ['time', 'clips'] }])
+  expect(prompt.mock.lastCall).toEqual(['其他继续', turn.turn, undefined, { page: 'edit', follows: true }])
 })
 
 it('visits board and script shots, then leaves manual page navigation alone through the final receipt', async () => {

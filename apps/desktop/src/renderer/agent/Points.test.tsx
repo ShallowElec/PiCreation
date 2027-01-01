@@ -143,6 +143,30 @@ it('says on the chip that the model cannot see pictures, by the running turn’s
   expect(eyes()).toEqual(['小派会看到 1 张图'])
 })
 
+it('sends the passage the person selected while 小派 works, and says of the shot it follows that it is only following', async () => {
+  const running = [{ turn: 't1', client, label: '', status: '', spent: [] }]
+  const { store, shown, send } = line({ workspace: 'script', scriptSelection: { start: 5, end: 10, text: '灯塔亮起。' } })
+  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: running as never } }))
+  const sent = await send('这段改短')
+  expect(sent).toMatchObject({ passage: { text: '灯塔亮起。' } })
+  expect(sent).not.toHaveProperty('leftOut')
+  await shown.settle(() => store.set({ workspace: 'board', focusShot: 'b', scriptSelection: null }))
+  expect(await send('天再暗一点')).toEqual({ page: 'board', follows: true })
+})
+
+it('sends the picture as it was made while that is the state looked at on its page, not what its steps make of it', async () => {
+  const step = { id: 'cut', kind: 'sea.tools:cut', version: 1, on: true, settings: {} }
+  const { store, shown, send } = line({ edited: { node: 'p1', step: null } })
+  const made = { at: 1, input: asset(1), step: { kind: 'sea.tools:cut', version: 1, settings: {} } }
+  const p1 = store.state.doc.nodes['p1']!
+  const params = { ...p1.params, steps: [step], outputs: { cut: { asset: asset(9), width: 64, height: 36, made } } }
+  const doc = { ...store.state.doc, nodes: { ...store.state.doc.nodes, p1: { ...p1, params } } }
+  await shown.settle(() => store.set({ doc }))
+  expect(await send('背景怎么样')).toMatchObject({ cards: [card(1)] })
+  await shown.settle(() => store.set({ edited: { node: 'p1', step: 'cut' } }))
+  expect(await send('背景怎么样')).toMatchObject({ cards: [{ id: 'p1', asset: asset(9) }] })
+})
+
 it('names the page alone, without a chip, where nothing can be pointed at', async () => {
   const { shown, send } = line({ place: placeAt('models'), selected: new Set(['p1']) })
   expect(shown.tagged('div').map((attrs) => attrs['aria-label'])).not.toContain('这句话附带的内容')

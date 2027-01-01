@@ -68,6 +68,15 @@ interface Book {
   restore(): Promise<void>
 }
 
+/** What an older version wrote may no longer read, which the task goes on without. */
+function readPointed(saved: string): Pointed | undefined {
+  try {
+    return pointedSchema.parse(JSON.parse(saved))
+  } catch {
+    return undefined
+  }
+}
+
 async function readEntry(file: string): Promise<SavedEntry> {
   let progress: Progress
   try {
@@ -79,7 +88,7 @@ async function readEntry(file: string): Promise<SavedEntry> {
     const { request } = await machineVault(file + '.request').load()
     if (request?.text) {
       const { text, pointed } = request
-      return { file, progress, instruction: text, active: false, ...(pointed && { pointed: pointedSchema.parse(JSON.parse(pointed)) }) }
+      return { file, progress, instruction: text, active: false, ...(pointed && { pointed: readPointed(pointed) }) }
     }
   } catch {
     return { file, active: false, stopped: '无法解密原始指令。请在原设备和系统账号下重开项目，或放弃这条续作。' }
