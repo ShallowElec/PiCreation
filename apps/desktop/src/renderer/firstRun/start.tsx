@@ -144,11 +144,12 @@ export function StartProgress({ store }: { store: Store }) {
                     : { word: '安装中', tone: 'info' as const }
   const fraction = 'fraction' in step ? step.fraction : undefined
   const why = 'why' in step ? step.why : undefined
-  const again = () => {
+  // None for a start that is no plan's while the engine that offered it is gone, as with its plugin turned off.
+  const fetch = plan !== undefined ? () => api.startStarter(plan) : own && (() => fetchStart(own))
+  const again = (call: Promise<unknown>) => {
     if (!asked) return
     const { ask: _, call: __, refused: ___, ...same } = asked
-    if (plan !== undefined) awaitStart(store, { ...same, call: api.startStarter(plan) })
-    else if (own) awaitStart(store, { ...same, call: fetchStart(own) })
+    awaitStart(store, { ...same, call })
   }
   // A step whose share is known is its bar, named by the step with the share beside it; any other is its state.
   return (
@@ -168,9 +169,11 @@ export function StartProgress({ store }: { store: Store }) {
       {why && (
         <div className="draft-start-why">
           {why.problem && <p className="download-problem">{why.problem}</p>}
-          <button type="button" className="pill" onClick={again}>
-            重试
-          </button>
+          {fetch && (
+            <button type="button" className="pill" onClick={() => again(fetch())}>
+              重试
+            </button>
+          )}
           <Said text={why.detail} />
         </div>
       )}

@@ -766,6 +766,14 @@ it('a start whose download failed says why, and 重试 on its card asks for it a
   expect(store.state.awaitingStart).toMatchObject({ call: 'asking', plan: 'p/sdxl', backend: 'local', picture: 'n' })
 })
 
+it('a start that failed has no 重试 once the engine that offered it is gone', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(false), components: [] })
+  const { page, text } = await startCard(store, { call: 'failed', refused: { message: '读不到模型网站' } })
+  expect(text).toContain('下载失败读不到模型网站')
+  expect(page.said()).not.toContain('重试')
+})
+
 it('重试 on the card of a recommended start fetches again what of it is not there', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
   const info = installed({})
