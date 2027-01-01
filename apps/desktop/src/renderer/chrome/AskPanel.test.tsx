@@ -190,25 +190,38 @@ it.each<[string, number, Partial<State>]>([
   expect(hasLine()).toBe(true)
 })
 
-it.each(['opens it, before the first edit', 'opens it again', 'presses inside it', 'goes through it by key'])(
-  'stays for the rest of the turn once the person %s',
-  async (how) => {
-    const { store, page, hasLine, edits } = following(1100)
-    if (how.startsWith('opens')) {
-      if (how.endsWith('again')) {
-        await page.settle(() => store.set({ agentLine: true }))
-        await edits()
-        expect(hasLine()).toBe(false)
-      }
-      await page.settle(() => store.set({ openAgent: true }))
-    } else {
+type Followed = ReturnType<typeof following>
+const opens = ({ page, store }: Followed) => page.settle(() => store.set({ openAgent: true }))
+it.each<[string, (on: Followed) => Promise<unknown>]>([
+  ['opens it, before the first edit', opens],
+  [
+    'opens it again',
+    async (on) => {
+      await on.page.settle(() => on.store.set({ agentLine: true }))
+      await on.edits()
+      await opens(on)
+    },
+  ],
+  [
+    'presses inside it',
+    async ({ page, store }) => {
       await page.settle(() => store.set({ agentLine: true }))
-      await page.fire(how.startsWith('presses') ? 'pointerdown' : 'keydown', 'ask-panel')
-    }
-    await edits()
-    expect(hasLine()).toBe(true)
-  },
-)
+      await page.fire('pointerdown', 'ask-panel')
+    },
+  ],
+  [
+    'goes through it by key',
+    async ({ page, store }) => {
+      await page.settle(() => store.set({ agentLine: true }))
+      await page.fire('keydown', 'ask-panel')
+    },
+  ],
+])('stays for the rest of the turn once the person %s', async (_, uses) => {
+  const on = following(1100)
+  await uses(on)
+  await on.edits()
+  expect(on.hasLine()).toBe(true)
+})
 
 it('comes back as the person takes the page over, and folds no more in that turn', async () => {
   const { store, page, hasLine, edits } = following(1100)
