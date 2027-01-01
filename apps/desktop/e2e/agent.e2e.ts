@@ -232,6 +232,8 @@ test('a stalled model search explains the stop without creating a picture or hid
 })
 
 /** Adds a video, which costs ¥1.00 to make, and makes it. */
+/** A clip made, as its player or, on a card drawn small beside the conversation, its first frame. */
+const CLIP = '.node :is(video, img)'
 const PAID: [string, object][] = [
   ['create_pictures', { pictures: [{ prompt: '海浪', output: 'video' }] }],
   ['generate', { items: ['p1'] }],
@@ -437,7 +439,7 @@ test('in 自动 the agent asks before it spends, saying how much, and goes on by
   try {
     await call(...PAID)
     await expect(question).toContainText('¥1.00')
-    const clip = window.locator('.node video')
+    const clip = window.locator(CLIP)
     await expect(clip).toHaveCount(0)
     await answers.getByRole('button', { name: /^允许生成，最多 ¥/ }).click()
     await expect(clip).toBeVisible()
@@ -466,7 +468,7 @@ test('全部放行 for an hour is let through by the system’s dialog, asks not
     expect(await answered(app)).toEqual([expect.stringContaining('让「小派」全部放行？')])
 
     await call(...PAID)
-    await expect(window.locator('.node video')).toBeVisible()
+    await expect(window.locator(CLIP)).toBeVisible()
     await expect(question).toHaveCount(0)
 
     await window.getByRole('button', { name: /^小派：全部放行，还剩 .*，改回「自动」$/ }).click()

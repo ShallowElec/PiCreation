@@ -79,6 +79,8 @@ test('reviews two independent agent changes on the timeline and keeps the origin
     await expect(page.getByRole('main', { name: '剧本' })).toBeVisible()
     await page.getByRole('button', { name: /^跟随小派/ }).click()
     await expect(panel).toContainText('突出灯塔')
+    // A press in the conversation keeps it open, over the changes here.
+    await page.getByRole('button', { name: '问小派', exact: true }).click()
     await panel.getByRole('checkbox', { name: '接受第 2 组' }).uncheck()
     await panel.getByRole('button', { name: '预览所选' }).click()
     await expect(panel.getByRole('group', { name: '剪辑预览' })).toBeVisible()
@@ -675,7 +677,7 @@ test('exports a two-shot episode with inspected previews after switching episode
     await expect(page.getByText('faux · faux-opus', { exact: true })).toBeVisible()
     await allow.click()
     const talk = page.locator('.ask-panel .talk')
-    await expect(page.getByText(/收到 3 张验片画面。/)).toBeVisible()
+    await expect(talk.getByText(/收到 3 张验片画面。/)).toBeVisible()
     await talk.getByRole('button', { name: '查看成片' }).click()
     await expect(inspection).toBeVisible()
   } finally {

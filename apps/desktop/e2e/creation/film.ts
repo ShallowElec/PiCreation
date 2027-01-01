@@ -24,6 +24,10 @@ async function snapshot(t: Trial) {
 }
 
 async function shown(t: Trial, label: string, field: Locator) {
+  // It stands over the page, and is back as the turn ends.
+  const talk = t.page.getByRole('button', { name: '问小派', exact: true })
+  if ((await talk.getAttribute('aria-expanded')) === 'true') await talk.click()
+  await expect(t.page.getByRole('textbox', { name: '对小派说', exact: true })).toHaveCount(0)
   await expect(field).toBeEditable()
   await expect(field).toBeInViewport({ ratio: 1 })
   t.check(`${label}: editable target in sight`, await t.visible(field))
