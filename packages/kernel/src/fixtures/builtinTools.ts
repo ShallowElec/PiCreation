@@ -59,7 +59,7 @@ export function builtinTools() {
   for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, has: unused, download: unused })) registry.register(tool)
   const library = { dir: '', list: unused, hashing: unused, state: unused }
   registerReadTools(registry, { views, backends: unused, library, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
-  registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
+  registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused, newRecipe: unused })
   registerFilmTools(registry, {
     newId: unused,
     now: unused,

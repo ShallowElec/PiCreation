@@ -15,9 +15,11 @@ import {
   type Film,
   type FilmEdit,
 } from '../shared/film'
-import { castOf, readImage, shownResult, type CastMember, type Offering } from '../shared/image'
+import { castAmong, castOf, readImage, shownAsset, shownResult, type CastMember, type Offering, type Recipe } from '../shared/image'
 import { kindOf } from '../shared/media'
 import { shotRuns } from '../shared/followCut'
+import { cardSettings } from '../shared/shotPlaces'
+import { boardRecipe } from '../shared/shotRecipe'
 import { cardOfShot } from '../shared/shots'
 import { proposedShots, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
@@ -25,6 +27,7 @@ import { KernelError } from '../shared/rpc'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
 import { asked } from './asked'
+import type { FilmToolsOptions } from './filmContext'
 import { excerpt, nodeHandle } from './read'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
@@ -112,12 +115,27 @@ async function hasFile(ctx: ToolContext, asset: string): Promise<boolean> {
   }
 }
 
-const sentOf = (one: CastMember | undefined) =>
-  one ? { picturesSent: one.sent.length, ...(one.lacks && { notSent: one.lacks }) } : ('taken off' as const)
+const sentWith = ({ sent, lacks }: CastMember) => ({ picturesSent: sent.length, ...(lacks && { notSent: lacks }) })
+const sentOf = (one: CastMember | undefined) => (one ? sentWith(one) : ('taken off' as const))
 
 /** Pinned settings are separate from reusable canvas nodes. Never substitute an unapproved, newer version. */
-async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory, shots: StoryDraft['shots'], offering: Offering) {
+async function pinnedSettings(
+  ctx: ToolContext,
+  { film, episode }: LocatedStory,
+  shots: StoryDraft['shots'],
+  offering: Offering,
+  usual: Recipe,
+) {
   const doc = ctx.session.bus.document
+  // What a shot without a card starts with (`prepareCards`), once a model is there to tell by.
+  const start = boardRecipe(doc, episode, usual, offering)
+  const startsWith = (id: string) => {
+    if (!offering.models.some((model) => model.id === start.model)) return
+    const lines = shots
+      .find((shot) => shot.id === id)!
+      .imageIds.map((from) => ({ role: 'reference' as const, asset: shownAsset(doc, from) }))
+    return castAmong(cardSettings(doc.nodes, { shotId: id }), lines, start, offering)
+  }
   const ids = new Set(shots.map((shot) => shot.id))
   const settings = []
   for (const shot of episode.shots) {
@@ -125,6 +143,7 @@ async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory,
     const card = cardOfShot(doc, shot.id)
     const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
     const cast = card !== undefined && recipe ? castOf(doc, card, recipe, offering) : undefined
+    const first = card === undefined ? startsWith(shot.id) : undefined
     for (const ref of shot.references) {
       const entity = film.entities.find((e) => e.id === ref.entityId)
       const version = entity?.revisions.find((v) => v.id === ref.revisionId)
@@ -144,6 +163,7 @@ async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory,
         pictures,
         // Of the card that shows the shot, what goes along when it is made, as people read there.
         ...(cast && { onCard: sentOf(cast.find((one) => one.entityId === entity.id)) }),
+        ...(first && { onNewCard: { model: start.model, ...sentWith(first.find((one) => one.entityId === entity.id)!) } }),
       })
     }
   }
@@ -328,7 +348,7 @@ function save(ctx: ToolContext, edit: FilmEdit, baseRev: number): void {
 }
 
 /** Registers the two tools as normal project read/edit operations; MCP scopes and the dispatcher enforce authorization. */
-export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOptions): void {
+export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOptions & Pick<FilmToolsOptions, 'newRecipe'>): void {
   const readStory: ToolDef<z.infer<typeof readInput>> = {
     name: 'read_story',
     title: '查看剧本片段',
@@ -369,7 +389,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       const references = await scopedReferences(ctx, shots)
       const allowed = new Set(references.map((reference) => reference.id))
       const offering = options.catalog(ctx.account ?? OWNER)
-      const settings = await pinnedSettings(ctx, located, shots, offering)
+      const settings = await pinnedSettings(ctx, located, shots, offering, options.newRecipe('', ctx.account ?? OWNER))
       if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
       const { text } = scenePage(
         JSON.stringify({
