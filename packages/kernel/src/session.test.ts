@@ -2302,6 +2302,7 @@ describe('Session', () => {
 
   it('a run the app was closed on at its second picture fetches that, and let go on, stops before the third as its price went up', async () => {
     let quitting = true
+    const sent = Promise.withResolvers<void>()
     const { generate } = backends.runner(() => null)
     // It hands each picture to a machine that keeps it.
     const keeping: SessionBackends = {
@@ -2314,7 +2315,10 @@ describe('Session', () => {
               if (hooks.from?.index !== index || hooks.from.state === undefined) await hooks.agreed?.(index, check)
               await hooks.submitted(index, { id: 'j' })
               if (quitting && index === 1)
-                await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+                await new Promise((_, reject) => {
+                  hooks.signal.addEventListener('abort', () => reject(new Error('cancelled')))
+                  sent.resolve()
+                })
             },
           }),
       }),
@@ -2324,6 +2328,8 @@ describe('Session', () => {
     const made = ({ session }: typeof first) => readImage(session.bus.document.nodes[id])!.results.length
     first.session.generate([id], undefined, { prices: { [id]: { cost: yuan(0.75) } } })
     await vi.waitUntil(() => first.runs().some((r) => r.state === 'running' && r.cost?.amount === 0.2))
+    // The first picture is paid for a moment before the second is sent.
+    await sent.promise
     await first.session.close(true)
     quitting = false
     price = 0.4
