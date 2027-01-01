@@ -1049,6 +1049,70 @@ test('the selected picture expands its prompt without losing a draft or putting 
   }
 })
 
+test('an open card with no room under its picture goes with it as the canvas is panned, and changes sides only after', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '黄昏灯塔')
+    const card = window.locator('.node.selected')
+    await stillCamera(window)
+    const at = () =>
+      card.evaluate((el) => {
+        const [media, body] = ['.card2d-media', '.card2d-body'].map((s) => el.querySelector(s)!.getBoundingClientRect())
+        const field = el.querySelector('textarea')
+        return {
+          // Under the eye, to the pixel.
+          apart: [Math.round(body!.left - media!.left), Math.round(body!.top - media!.top)],
+          right: media!.right,
+          foot: media!.bottom,
+          inside: body!.left >= 0 && body!.top >= 0 && body!.right <= innerWidth && body!.bottom <= innerHeight,
+          caret: document.activeElement === field && field?.selectionStart,
+        }
+      })
+    const size = await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))
+    /** Drags the canvas by the right button, and gives where the open part was at each step and once all stood still. */
+    const pan = async (dx: number, dy: number) => {
+      const from = { x: size.w * 0.2, y: (size.h - dy) / 2 }
+      await window.mouse.move(from.x, from.y)
+      await window.mouse.down({ button: 'right' })
+      const along = []
+      for (const k of [0.25, 0.5, 0.75, 1]) {
+        await window.mouse.move(from.x + dx * k, from.y + dy * k)
+        along.push((await at()).apart)
+      }
+      await window.mouse.up({ button: 'right' })
+      await expect(window.locator('.canvas')).not.toHaveClass(/\bmoving\b/)
+      await card.locator('.card2d-body').evaluate(async (el) => {
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+        await Promise.all(el.getAnimations().map((a) => a.finished))
+      })
+      return along
+    }
+    // Down to where only its line has room under it.
+    await pan(0, size.h - 70 - (await at()).foot)
+    await openCard(card)
+    const field = card.locator('.card2d-line .card2d-field')
+    await field.press('Home')
+    await field.press('ArrowRight')
+    await expect.poll(async () => (await at()).inside).toBe(true)
+    await card.locator('.card2d-body').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
+    const { apart } = await at()
+    expect(apart[1]).toBeLessThan(0)
+
+    expect(await pan(0, -120)).toEqual([apart, apart, apart, apart])
+    expect(await at()).toMatchObject({ apart, inside: true, caret: 1 })
+
+    // Half out of the window, its side there holds it no more.
+    expect(await pan(size.w + 160 - (await at()).right, 0)).toEqual([apart, apart, apart, apart])
+    await expect.poll(async () => (await at()).inside).toBe(true)
+    const moved = await at()
+    expect(moved.apart).not.toEqual(apart)
+    expect(moved.caret).toBe(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a selected text drawn compact boxes its field to whole lines, so written at its end it shows no part of one', async () => {
   const app = await launch()
   try {

@@ -215,7 +215,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     focus: focus?.frame ?? null,
   })
   const openedCard = useStore(store, (s) => (solo !== null && cardOpen(s, solo) ? solo : null))
-  const writing = usePromptEditing(view, rootRef, openedCard)
+  const over = useStore(store, (s) => `${paramsOpen(s, solo)} ${s.agentLine}`)
+  const writing = usePromptEditing(view, rootRef, openedCard, gesture === null, over)
 
   const edit = useEditMode({
     store,
