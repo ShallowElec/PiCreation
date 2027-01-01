@@ -51,6 +51,7 @@ import { inNews } from './tools/questions'
 import type { Session } from './session'
 import {
   PIA,
+  PRIVATE_TURN,
   builtinAgent,
   type AgentRecovery,
   type AgentState,
@@ -1576,6 +1577,7 @@ export class AgentService {
     const stopTracking = session.runs.listen((states) => {
       if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
     })
+    let changes: readonly Change[]
     let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'notes' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'evidence'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
@@ -1646,6 +1648,7 @@ export class AgentService {
       stopTracking()
       running.edits?.close()
       stopWatching()
+      changes = session.bus.turnChanges(turn)
       session.turnEnded(turn, !!(running.learning || running.learningUnavailable))
       this.#turns.delete(turn)
       this.#o.live?.turnEnded(turn)
@@ -1656,7 +1659,6 @@ export class AgentService {
       }
     }
     const { actor, account, label, task } = running
-    const changes = session.bus.turnChanges(turn)
     if (ended.outcome === 'error' && changes.length) ended.outcome = 'partial'
     if (ended.outcome === 'done') {
       const facts = await running.pictures.facts(session, turn)
@@ -1854,9 +1856,7 @@ export class AgentService {
       }
     }
     running.label =
-      running.learning || running.learningUnavailable
-        ? '小派：私人对话'
-        : `${PIA}${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
+      running.learning || running.learningUnavailable ? PRIVATE_TURN : `${PIA}${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
     if (this.#o.open() !== session || running.stop.signal.aborted) return ''
     const caller = this.#caller(running, running.stop.signal)
     const result = await this.#o.dispatcher.call(

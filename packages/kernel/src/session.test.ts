@@ -615,10 +615,59 @@ describe('Session', () => {
         const is = [promptOn(session, old), ...shown(session, old)]
         const undone = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.kind === 'edit' && e.turn === 't')?.undone
         const parts = { bus: () => session.bus, ask: () => expect.fail('nothing was changed since'), session: () => session }
-        expect(await undoAsking(parts, 'user', undefined)).toMatchObject({ result: { label: '小派：改了 1 处', turn: 't', paid: true } })
+        expect(await undoAsking(parts, 'user', undefined)).toMatchObject({
+          result: { label: '小派：重画了 1 张图，改了 1 处', turn: 't', paid: true },
+        })
         expect([promptOn(session, old), ...shown(session, old), undone()]).toEqual(['白天', was[0], is[2], true])
-        expect(session.redo('user')).toMatchObject({ ok: true, result: { label: '小派：改了 1 处' } })
+        expect(session.redo('user')).toMatchObject({ ok: true, result: { label: '小派：重画了 1 张图，改了 1 处' } })
         expect([promptOn(session, old), ...shown(session, old), undone()]).toEqual([...is, false])
+      })
+
+      it.each([
+        ['as it ran', false],
+        ['once it was over', true],
+      ])('takes back a turn of 小派 that only drew a picture anew %s, before what the person did earlier', async (_, isLate) => {
+        const { session, create, idle } = await open()
+        const old = create(params({ prompt: '白天' }))
+        session.generate([old], { actor: 'user', account: OWNER, call: 'c0' })
+        await idle()
+        const was = shown(session, old)
+        session.turnBegan('t', 'agent:builtin')
+        const draw = async () => {
+          session.generate([old], { actor: 'agent:builtin', account: OWNER, turn: 't', call: 'c1' })
+          await idle()
+        }
+        if (!isLate) await draw()
+        session.turnEnded('t', false)
+        if (isLate) await draw()
+        const is = shown(session, old)
+        const run = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.kind === 'run' && e.turn === 't')?.undone
+        expect(session.history().undo).toBe('小派：重画了 1 张图')
+        const parts = { bus: () => session.bus, ask: () => expect.fail('nothing was changed since'), session: () => session }
+        expect(await undoAsking(parts, 'user', undefined)).toMatchObject({ ok: true })
+        expect([shown(session, old), run()]).toEqual([[was[0], is[1]], true])
+        session.redo('user')
+        expect([shown(session, old), run()]).toEqual([is, false])
+        expect(undoTask(session, me, { task: 't' })).toMatchObject({ ok: true })
+        expect([shown(session, old), run()]).toEqual([[was[0], is[1]], true])
+      })
+
+      it('asks before it takes back a turn’s pictures where the person has chosen another since, which stays', async () => {
+        const { session, create, idle } = await open()
+        const cards = [create(params()), create(params())] as const
+        session.generate([...cards], { actor: 'user', account: OWNER, call: 'c0' })
+        await idle()
+        session.turnBegan('t', 'agent:builtin')
+        session.generate([...cards], { actor: 'agent:builtin', account: OWNER, turn: 't', call: 'c1' })
+        await idle()
+        const current = () => cards.map((id) => readImage(session.bus.document.nodes[id])?.current)
+        const [, drawn] = current()
+        session.bus.execute({ command: 'image.setCurrent', args: { id: cards[0], index: 1 }, actor: 'user' })
+        session.turnEnded('t', false)
+        const asked: string[] = []
+        const ask = async ({ title }: { title: string }) => (asked.push(title), { action: 'accept' as const, values: {} })
+        await undoAsking({ bus: () => session.bus, ask, session: () => session }, 'user', undefined)
+        expect([asked, drawn, current()]).toEqual([['你之后改过其中 1 处'], 2, [1, 0]])
       })
 
       it('takes back that of one card alone', async () => {

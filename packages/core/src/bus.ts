@@ -151,12 +151,6 @@ export interface Beside extends Pick<HistoryEntry, 'actor' | 'label'> {
  */
 export type Edited = 'keep' | 'replace'
 
-/** What a person's undo of their built-in agent's turn goes by: their answer about later changes, and what goes back beside it. */
-export interface TurnUndo {
-  edited?: Edited | undefined
-  beside?: Beside['changes'] | undefined
-}
-
 export type Outcome =
   | { ok: true; result: unknown; rev: number }
   | {
@@ -321,9 +315,10 @@ export class CommandBus {
   #redo: HistoryEntry[] = []
   /** The entries of turns still running, which their next command joins wherever they are in history. */
   readonly #open = new Set<HistoryEntry>()
-  /** The turns the built-in agents are at work on, with whose each is, and those that are over. */
-  readonly #working = new Map<string, Actor>()
-  readonly #over = new Set<string>()
+  /** The turns the built-in agents are at work on, with whose each is and the steps that it is to have at its end (`goesWith`). */
+  readonly #working = new Map<string, { actor: Actor; late: HistoryEntry[] }>()
+  /** Those that are over, with whose each was and the revision it ended at. */
+  readonly #over = new Map<string, { actor: Actor; rev: number }>()
   /** The steps whose person said that what they changed since stays, by which those are weighed from then on. */
   readonly #keeping = new WeakSet<HistoryEntry>()
   /** Independent calls of a turn can overlap; a revision range would include others' writes. */
@@ -532,8 +527,8 @@ export class CommandBus {
    * of the built-in agent is one step among the owner's, all of it, while the agent is not at work (`startTurn`). Having
    * taken an agent's step back by name is a step of the person's who did: their undo brings it back.
    */
-  undo(travel: Travel, turn?: TurnUndo): Outcome {
-    return this.#travel(travel, 'undo', undefined, undefined, turn)
+  undo(travel: Travel, edited?: Edited): Outcome {
+    return this.#travel(travel, 'undo', undefined, undefined, edited)
   }
 
   /** The owner's redo: brings back what the owner's undo took back last. */
@@ -557,8 +552,8 @@ export class CommandBus {
   }
 
   /** Takes back the newest step kept under `account`, of those the owner's undo takes where there is one person alone. */
-  undoByAccount(account: string, travel: Travel, turn?: TurnUndo): Outcome {
-    return this.#travel(travel, 'undo', { account }, undefined, turn)
+  undoByAccount(account: string, travel: Travel, edited?: Edited): Outcome {
+    return this.#travel(travel, 'undo', { account }, undefined, edited)
   }
 
   /** Brings back the newest undone step kept under `account` and leaves the other undone steps to redo. */
@@ -788,17 +783,44 @@ export class CommandBus {
    * those before it.
    */
   startTurn(turn: string, actor: Actor): void {
-    this.#working.set(turn, actor)
+    this.#working.set(turn, { actor, late: [] })
     this.#steps.clear()
   }
 
   /** Ends `turn`, whose step is called `label` from now on, where given: its next command starts a step of its own. */
   endTurn(turn: string, label?: string): void {
     for (const entry of this.#open) if (entry.turn === turn) this.#open.delete(entry)
+    const begun = this.#working.get(turn)
+    if (begun) {
+      this.#working.delete(turn)
+      this.#over.set(turn, { actor: begun.actor, rev: this.#rev })
+      this.#undo.push(...begun.late)
+    }
+    this.nameTurn(turn, label)
+  }
+
+  /** Has the step of `turn` be called `label` from now on, where given. */
+  nameTurn(turn: string, label: string | undefined): void {
     if (label !== undefined) for (const entry of [...this.#undo, ...this.#redo]) if (entry.turn === turn) entry.label = label
-    if (!this.#working.delete(turn)) return
-    this.#over.add(turn)
     this.#steps.clear()
+  }
+
+  /**
+   * Has `change`, which the last commit made for the built-in agent's `turn` though no command of its, go back with that
+   * turn, and answers the step's id; undefined for a turn of anyone else's. It stands where the turn ended, also when the
+   * change came later, so the turn does not pass what its person did since.
+   */
+  goesWith(turn: string, change: Change, { label, account }: Pick<HistoryEntry, 'label' | 'account'>): number | undefined {
+    const [working, over] = [this.#working.get(turn), this.#over.get(turn)]
+    const actor = (working ?? over)?.actor
+    if (actor === undefined) return undefined
+    const id = this.#rev
+    const changes = written([change], id, () => undefined)
+    const entry: HistoryEntry = { id, actor, label, turn, ...(account === undefined ? {} : { account }), changes }
+    if (working) working.late.push(entry)
+    else if (over) this.#undo.splice(this.#undo.findLastIndex((step) => lastOf(step) <= over.rev) + 1, 0, entry)
+    this.#steps.clear()
+    return id
   }
 
   /** Whether `target` takes the step; `atWork` counts a turn of the built-in agent also while that works on another. */
@@ -807,19 +829,19 @@ export class CommandBus {
     const { actor, account, turn } = entry
     if (!actor.startsWith('agent:') || turn === undefined || !this.#over.has(turn)) return false
     if (target && !('account' in target && target.account === account)) return false
-    return atWork || ![...this.#working.values()].includes(actor)
+    return atWork || ![...this.#working.values()].some((turn) => turn.actor === actor)
   }
 
   /** With `part`, an undo takes that and not the step `target` says. */
-  #travel(travel: Travel, asked: 'undo' | 'redo', target: UndoTarget | undefined, part?: Part, turn?: TurnUndo): Outcome {
+  #travel(travel: Travel, asked: 'undo' | 'redo', target: UndoTarget | undefined, part?: Part, answer?: Edited): Outcome {
     if (this.#stale(travel.baseRev)) return this.#staleOutcome(travel.baseRev)
     const reason = this.#options.authorize?.(travel, TRAVELS[asked]) ?? null
     if (reason !== null) return this.#fail('denied', reason)
-    return this.#move(travel, asked, target, part, turn)
+    return this.#move(travel, asked, target, part, answer)
   }
 
   /** The authorized travel, or the inverse of one logged by a rollback which has itself passed authorization. */
-  #move(travel: Travel, asked: 'undo' | 'redo', target: UndoTarget | undefined, part?: Part, turn?: TurnUndo): Outcome {
+  #move(travel: Travel, asked: 'undo' | 'redo', target: UndoTarget | undefined, part?: Part, answer?: Edited): Outcome {
     const { actor, account, step } = travel
     const next = part ? part.next : this.#next(asked, target)
     if (!next) return this.#fail(asked === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${asked}`)
@@ -832,12 +854,12 @@ export class CommandBus {
     const pieces = part ? [] : piecesOf(entry, from)
     for (const piece of pieces) {
       this.#tried.add(piece)
-      if (turn?.edited === 'keep') this.#keeping.add(piece)
+      if (answer === 'keep') this.#keeping.add(piece)
     }
     const was = this.#doc
-    const edited = part ? part.edited : (turn?.edited ?? this.#answerFor(next))
+    const edited = part ? part.edited : (answer ?? this.#answerFor(next))
     const { outcome, conflicts, taken, words: spoken, forced, ...reverted } = this.#taking(command, next, edited)
-    const more = (part?.beside ?? (outcome === 'conflict' ? undefined : turn?.beside))?.(forced.doc) ?? []
+    const more = part?.beside?.(forced.doc) ?? []
     const doc = more.reduce((now, { table, id, after }) => withRecord(now, table, id, after && deepFreeze(after)), forced.doc)
     const added = [...forced.applied, ...more]
     const applied = added.length ? compact([...reverted.applied, ...added]) : reverted.applied

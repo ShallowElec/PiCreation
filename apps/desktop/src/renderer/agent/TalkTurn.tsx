@@ -8,7 +8,7 @@ import type { AgentTurn, Receipt } from '@picreation/kernel/shared/agent'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { money, readImage, sumCosts, titleAt } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
-import { countWords } from '@picreation/kernel/shared/turnCounts'
+import { countWords, isRedrawn } from '@picreation/kernel/shared/turnCounts'
 import type { TalkEnd, TalkPart, TalkTurn } from '@picreation/kernel/shared/talk'
 import { memo, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -249,11 +249,12 @@ function Details({
   const names = useNames(store)
   const cost = task ? taskCostText(task, read, requests) : ''
   const settings = lines.filter(({ setting }) => setting).length
-  const made = lines.filter(({ made, came }) => made && came !== 'new').length
+  const counted = lines.filter(({ setting }) => !setting).map((line) => ({ ...line, redrawn: line.made }))
+  const made = counted.filter((line) => line.made && line.came !== 'new' && !isRedrawn(line)).length
   const facts = [
     cost === '待确认' ? '花费待确认' : cost && cost !== '无费用记录' ? `花了 ${cost}` : '',
     `用时 ${lasted(end.at - turn.at)}`,
-    ...countWords(lines.filter(({ setting }) => !setting)).map(([, words]) => words),
+    ...countWords(counted).map(([, words]) => words),
     settings ? `改了 ${settings} 项设置` : '',
     made ? `出了 ${made} 张新图` : '',
     task && wasUndone(task) ? '已撤销' : '',

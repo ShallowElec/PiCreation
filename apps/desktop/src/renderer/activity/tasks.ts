@@ -120,6 +120,7 @@ export function stepOf(task: Task, entries: readonly ActivityView[]): number | u
 export const keptOutside = ({ outside, outcome, materialsKept }: ActivityView): boolean =>
   !!outside && (outcome === 'done' || !!materialsKept)
 
-/** Whether all that `task` did was undone; a picture it made is not, as undo leaves it. */
+/** Whether all that `task` did was undone; a picture it made is not, as undo leaves it, but for one that went with the step. */
 export const wasUndone = ({ entries }: Task): boolean =>
-  entries.some((e) => e.undone) && !entries.some((e) => undoable(e) || keptOutside(e) || (e.kind === 'run' && !!e.changes?.length))
+  entries.some((e) => e.undone) &&
+  !entries.some((e) => undoable(e) || keptOutside(e) || (e.kind === 'run' && !!e.changes?.length && !e.undone))

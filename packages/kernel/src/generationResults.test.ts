@@ -39,6 +39,7 @@ async function setup() {
     kept: { finish: unused, written: unused },
     paid: { find: unused, told: unused },
     error: unused,
+    redrawn: unused,
   })
   const picture = async (color: string) => {
     const file = join(dir, color + '.png')

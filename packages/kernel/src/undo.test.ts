@@ -78,6 +78,24 @@ describe('the undo of a page after a turn of 小派', () => {
     expect([s.bus().document.nodes[tower]?.params['prompt'], s.bus().document.nodes[moved]?.position.x]).toEqual(['mine', x])
   })
 
+  it('takes nothing back once 小派 began again while the question was open, least of all the edit that was to stay', async () => {
+    const s = begun()
+    const tower = s.create('灯塔', agent)
+    over(s)
+    s.run('node.setParams', { id: tower, params: { name: 'mine' } })
+    s.bus().startTurn('t2', agent.actor)
+    s.run('node.move', { moves: [{ id: tower, position: { x: 5, y: 5 } }] }, { ...agent, turn: 't2' })
+    s.run('node.setParams', { id: tower, params: { prompt: 'night' } }, { ...agent, turn: 't2' })
+    s.bus().endTurn('t2')
+    s.run('node.setParams', { id: tower, params: { prompt: 'mine' } }, { actor: 'external:codex' })
+    const was = s.bus().document
+    s.answer({ answer: { action: 'accept', values: {} }, meanwhile: () => s.bus().startTurn('t3', agent.actor) })
+    expect(await undoAsking(s.parts, 'user', undefined)).toMatchObject({ ok: false, message: '小派又开始了，停下后再撤销' })
+    expect(s.bus().document).toBe(was)
+    // That change was an external agent's, not the person's.
+    expect(s.asked.map(({ title }) => title)).toEqual(['其中 1 处之后又改过'])
+  })
+
   it('asks too where the person wrote the same field, and nothing where they changed something else', async () => {
     const s = begun()
     const [fog, sea] = [s.create('雾'), s.create('海')]

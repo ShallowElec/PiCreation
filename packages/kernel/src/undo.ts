@@ -14,7 +14,6 @@ import type {
   NodeRecord,
   ProjectDocument,
   Travel,
-  TurnUndo,
   Undone,
   UndoTarget,
 } from '@picreation/core'
@@ -107,8 +106,7 @@ export const visitTurn = (visit: string): string => `${VISIT}${visit}`
  * Undoes as `actor`, the person at page `client`, the newest step of theirs (`undoTarget`), or with `turn` that turn's
  * newest step; with `step`, only while that is the step that last wrote at that revision (`Travel.step`). A step whose
  * undo deletes records someone else edited since is undone only once the person agrees; any other at once. Of a turn of
- * 小派's they are asked about any field written since too, which then stays, and the cards it made pictures on show what
- * they did before.
+ * 小派's they are asked about any field written since too, which then stays.
  */
 export async function undoAsking(
   parts: UndoParts,
@@ -120,14 +118,14 @@ export async function undoAsking(
 ): Promise<UndoOutcome> {
   const bus = parts.bus()
   const target: UndoTarget | undefined = turn !== undefined ? { turn } : undoTarget(actor, parts.account)
-  const undo = (travel: Travel, whole?: TurnUndo) => {
+  const undo = (travel: Travel, edited?: Edited) => {
     if (parts.grant) travel.grant = parts.grant()
     return target === undefined
-      ? bus.undo(travel, whole)
+      ? bus.undo(travel, edited)
       : 'turn' in target
         ? bus.undoTurn(target.turn, travel)
         : 'account' in target
-          ? bus.undoByAccount(target.account, travel, whole)
+          ? bus.undoByAccount(target.account, travel, edited)
           : bus.undoByActor(target.actor, travel)
   }
   const meant = step === undefined ? {} : { step }
@@ -143,13 +141,18 @@ export async function undoAsking(
   if (preview?.agent && preview.turn !== undefined) {
     const { turn: task } = preview
     const { activity, ledger } = parts.session?.() ?? {}
-    const runs = runsOf(activity, task)
-    const beside = (doc: ProjectDocument) => picturesBack(doc, runs, undefined)
     const edits = editedSince(bus, { steps: bus.stepsOf(task) }, preview.conflicts, activity?.cut ?? ((text) => text))
     const at = bus.rev
+    const asked = bus.undoRevOf(target)
+    const steps = bus.stepsOf(task)
+    // An external agent or a plugin may have made the change, which is not to be put down to the person.
+    const isTheirs = preview.conflicts.every(({ table, id }) => {
+      const writer = bus.writerBut('system', table, id, Math.min(...steps))
+      return !writer || writer === 'user' || writer.startsWith('agent:')
+    })
     if (edits.length) {
       const answer = await parts.ask({
-        title: parts.account === undefined ? `你之后改过其中 ${edits.length} 处` : `其中 ${edits.length} 处之后又改过`,
+        title: parts.account === undefined && isTheirs ? `你之后改过其中 ${edits.length} 处` : `其中 ${edits.length} 处之后又改过`,
         details: [...new Set(edits.map(({ node }) => node ?? ''))].map((id) => ({
           type: 'text',
           text: named(bus.document, { table: 'nodes', id }),
@@ -163,8 +166,11 @@ export async function undoAsking(
       if (answer.action !== 'accept')
         return { ok: false, code: 'declined', message: `undo of ${preview.label} not agreed (${answer.action})`, rev: now.rev }
       if (now !== bus) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.rev }
+      // No turn counts while 小派 works, so the next step may be the very edit that was to stay.
+      if (now.rev === at && now.undoRevOf(target) !== asked)
+        return { ok: false, code: 'failed', message: '小派又开始了，停下后再撤销', rev: now.rev }
     }
-    const outcome = undo({ ...given, baseRev: at }, { beside, ...(edits.length && { edited: 'keep' }) })
+    const outcome = undo({ ...given, baseRev: at, ...(asked !== undefined && { step: asked }) }, edits.length ? 'keep' : undefined)
     if (!outcome.ok) return outcome
     const paid = ledger?.turn(task).entries.some(({ kind, cost }) => kind !== 'llm' && cost.some(({ amount }) => amount > 0))
     const result: TurnUndone = { ...(outcome.result as Undone), turn: task, ...(paid && { paid: true }) }

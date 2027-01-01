@@ -115,7 +115,7 @@ it('goes on to the step before once the person keeps what they changed of a turn
   const other = create(turn)
   bus.endTurn('t1')
   expect(bus.undoPreview()).toMatchObject({ agent: true, turn: 't1', conflicts: [{ kind: 'removes-edited', id: made }] })
-  expect(bus.undo(me, { edited: 'keep' })).toMatchObject({ ok: true })
+  expect(bus.undo(me, 'keep')).toMatchObject({ ok: true })
   expect([has(mine, made, other), bus.document.nodes[made]!.params]).toEqual([[true, true, false], { prompt: 'mine' }])
   expect(bus.undoLabel).toBe('修改')
   bus.redo(me)
@@ -133,18 +133,40 @@ it('has the turn’s redo end with the person’s next step, also one they take 
   expect(bus.redoLabel).toBeUndefined()
 })
 
-it('puts back beside the turn what goes with it, and again with its redo', () => {
-  const { bus, create, write, begin } = setup()
+it.each([
+  ['as the turn ran', true],
+  ['once it was over', false],
+])('takes back with a turn of no step what came of it %s, after what the person did since, and brings it back', (_, isEarly) => {
+  const { bus, create, write, begin, has } = setup()
   const card = create()
-  write(card, { shows: 'new' }, { actor: 'system' })
-  create(begin('t1'))
+  write(card, { shows: 'old' }, { actor: 'system' })
+  begin('t1')
+  const draw = () => {
+    const before = bus.document.nodes[card]!
+    write(card, { shows: 'new' }, { actor: 'system' })
+    bus.goesWith('t1', { table: 'nodes', id: card, before, after: bus.document.nodes[card]! }, { label: '小派：重画了 1 张图' })
+  }
+  if (isEarly) draw()
+  const during = create()
+  expect(bus.undoLabel).toBe('添加卡片')
   bus.endTurn('t1')
-  const node = bus.document.nodes[card]!
-  const beside = () => [{ table: 'nodes' as const, id: card, before: node, after: { ...node, params: { shows: 'old' } } }]
-  bus.undo(me, { beside })
-  expect(bus.document.nodes[card]!.params).toEqual({ shows: 'old' })
+  const since = create()
+  if (!isEarly) draw()
+  const shows = () => bus.document.nodes[card]?.params['shows']
+
+  bus.undo(me)
+  expect([has(during, since), shows(), bus.undoLabel]).toEqual([[true, false], 'new', '小派：重画了 1 张图'])
+  bus.undo(me)
+  expect([has(during), shows(), bus.undoLabel]).toEqual([[true], 'old', '添加卡片'])
   bus.redo(me)
-  expect(bus.document.nodes[card]!.params).toEqual({ shows: 'new' })
+  expect([has(during, since), shows()]).toEqual([[true, false], 'new'])
+})
+
+it('has nothing go with a turn that is not the built-in agent’s', () => {
+  const { bus, create } = setup()
+  const id = create({ actor: 'external:codex', turn: 't1' })
+  const node = bus.document.nodes[id]!
+  expect(bus.goesWith('t1', { table: 'nodes', id: node.id, before: node, after: node }, { label: '重画' })).toBeUndefined()
 })
 
 it('keeps a card with pictures and then goes on past the turn', () => {

@@ -10,6 +10,7 @@ import {
   type CommandBus,
   type Effect,
   type Invocation,
+  type NodeRecord,
   type Outcome,
   type ProjectDocument,
   type StepNews,
@@ -45,7 +46,7 @@ import { RunRecovery } from './runRecovery'
 import { callOfRun, runEntry, RunQueue, Unwatched, type Lane, type RunOrigin } from './runs'
 import { throttleRuns } from './runsThrottle'
 import { CANCELLED, joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
-import { PIA } from './shared/agent'
+import { PIA, PRIVATE_TURN } from './shared/agent'
 import type { History, HistoryNews, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
@@ -177,6 +178,8 @@ export class Session {
   readonly #stepRevs = new Map<number, number>()
   /** Tells the pages that another step may be the next to undo, though the document is as it was. */
   readonly #stepsMoved: () => void
+  /** The turns of 小派's, with the cards each drew anew, and once it is over whether nobody is told what it did. */
+  readonly #turns = new Map<string, { redrawn: Set<string>; isPrivate?: boolean }>()
   /** The cards each step was taken back of one by one (`UndoParts.nodes`). */
   readonly #partsUndone = new Map<number, Set<string>>()
   /** All changes of the entries that leave some out (`atMost`). */
@@ -297,7 +300,15 @@ export class Session {
     const runs = this.runs
     const alongside = (work: Promise<unknown>) => this.#alongside(work)
     this.#jobs = new PictureJobs({ bus, project, backends, runs, depth: this.#depth, paid, ending: this.#ending, alongside })
-    this.#results = new GenerationResults({ edits, project, backends, kept, paid, error })
+    this.#results = new GenerationResults({
+      edits,
+      project,
+      backends,
+      kept,
+      paid,
+      error,
+      redrawn: (origin, before) => this.#redrawn(origin, before),
+    })
     this.#steps = new StepRuns({
       edits,
       project,
@@ -382,15 +393,41 @@ export class Session {
 
   /** `actor`, 小派, is at work on `turn` till `turnEnded`: none of its turns is the person's to undo by then. */
   turnBegan(turn: string, actor: Actor): void {
+    this.#turns.set(turn, { redrawn: new Set() })
     this.bus.startTurn(turn, actor)
     this.#stepsMoved()
   }
 
   /** Ends `turn`, which is the person's to undo as one step now, called after what it did, or as it was where that is `isPrivate`. */
   turnEnded(turn: string, isPrivate: boolean): void {
-    const did = isPrivate ? undefined : turnWords(this.bus.turnChanges(turn), this.bus.document)
-    this.bus.endTurn(turn, did && `${PIA}${did}`)
+    const known = this.#turns.get(turn)
+    if (known) known.isPrivate = isPrivate
+    this.bus.endTurn(turn)
+    this.#nameTurn(turn)
+  }
+
+  #nameTurn(turn: string): void {
+    const { redrawn, isPrivate } = this.#turns.get(turn) ?? {}
+    const did = isPrivate ? undefined : turnWords(this.bus.turnChanges(turn), this.bus.document, redrawn)
+    this.bus.nameTurn(turn, did && `${PIA}${did}`)
     this.#stepsMoved()
+  }
+
+  /** Has the picture a run of 小派's put in the place of another, which `before` shows, go back with its turn, though it comes after. */
+  #redrawn({ turn, account, call }: RunOrigin, before: NodeRecord): void {
+    const known = turn === undefined ? undefined : this.#turns.get(turn)
+    const after = this.bus.document.nodes[before.id]
+    // A card the turn made goes or stays as a whole.
+    if (!known || turn === undefined || !after || this.bus.turnChanges(turn).some((c) => c.id === before.id && !c.before)) return
+    const step = this.bus.goesWith(
+      turn,
+      { table: 'nodes', id: before.id, before, after },
+      { label: PRIVATE_TURN, ...this.stepAccount(account) },
+    )
+    if (step === undefined) return
+    known.redrawn.add(before.id)
+    if (call !== undefined) this.#madeIn(step, runEntry(call, before.id))
+    if (known.isPrivate !== undefined) this.#nameTurn(turn)
   }
 
   history(actor: Actor = 'user', account?: string): History {

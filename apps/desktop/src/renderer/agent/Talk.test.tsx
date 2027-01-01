@@ -161,6 +161,16 @@ it.each([
   expect(view.text()).toContain(`用时 38 秒，${words}`)
 })
 
+it('says of a picture drawn anew what the undo step says, and that it was undone once its run says so', async () => {
+  const changes = [{ node: 'dusk', field: 'picture', before: { asset: 'old.png' }, after: { asset } }]
+  const again: ActivityView = { ...ran, changes, targets: [{ id: 'dusk', name: '黄昏' }] }
+  const view = await page([turn()], {}, [again])
+  expect(view.text()).toContain('重画了 1 张图')
+  expect(view.text()).not.toMatch(/已撤销|新图/)
+  await view.ends({ ...again, undone: true })
+  expect(view.text()).toContain('重画了 1 张图，已撤销')
+})
+
 it('ends with the picture, what to do with it, and cost, time and changes in one line', async () => {
   const doc = { nodes: { dusk: card('dusk', '黄昏') }, edges: {} } as never
   const like = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true } as never)

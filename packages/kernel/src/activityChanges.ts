@@ -156,12 +156,12 @@ function changedPiece(was: NodeRecord | undefined, now: NodeRecord | undefined):
   }
 }
 
-/** What `changes` did to the records of `document` in a few words, the most first; undefined where they left nothing to count. */
-export function turnWords(changes: readonly Change[], document: ProjectDocument): string | undefined {
+/** What `changes` did to the records of `document`, of which runs drew `redrawn` anew, in a few words, the most first; undefined where they left nothing to count. */
+export function turnWords(changes: readonly Change[], document: ProjectDocument, redrawn?: ReadonlySet<string>): string | undefined {
   const fields = joined([], changesOf(changes, document, (text) => text).changes ?? [])
   const records = [...Map.groupBy(fields, ({ node }) => node ?? '')].flatMap(([id, all]) => {
     const standing = standingOf(all)
-    return standing ? [{ id, ...standing }] : []
+    return standing ? [{ id, ...standing, redrawn: redrawn?.has(id) }] : []
   })
   return (
     countWords(records)

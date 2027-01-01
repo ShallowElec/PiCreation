@@ -47,6 +47,8 @@ export type AgentStep = { index: number; label: string; reason?: string } & (Cut
 
 /** What the name of a 小派 turn begins with in the undo history. */
 export const PIA = '小派：'
+/** The name of a turn that nobody is told of. */
+export const PRIVATE_TURN = `${PIA}私人对话`
 
 /** A turn of the built-in agent under way. */
 export interface AgentTurn {

@@ -60,21 +60,31 @@ export function standingOf(all: readonly ActivityChange[]): Standing | undefined
   }
 }
 
-/** One record as it is counted; `unlisted` where it changed in a way nobody kept. */
-export type Counted = Pick<Standing, 'changes' | 'came' | 'still'> & { id: string; unlisted?: true }
+/** One record as it is counted; `unlisted` where it changed in a way nobody kept, `redrawn` where a run made a picture on it. */
+export type Counted = Pick<Standing, 'changes' | 'came' | 'still' | 'picture'> & {
+  id: string
+  unlisted?: true
+  redrawn?: boolean | undefined
+}
+
+/** Whether a run put a new picture in the place of one the card had. */
+export const isRedrawn = ({ came, picture, redrawn }: Omit<Counted, 'id'>): boolean =>
+  !came && !!redrawn && !!picture?.before && !!picture.after
 
 /**
- * What was done to `records` in words, each with its count: 「加了 3 张图」, or 张卡片 where not all that came are pictures, 「删了 1 张卡片」 and
- * 「改了 2 处」. A record of the film comes and goes with its first and last edit, which is a change to whoever made it.
+ * What was done to `records` in words, each with its count: 「加了 3 张图」, or 张卡片 where not all that came are pictures, 「删了 1 张卡片」,
+ * 「重画了 1 张图」 and 「改了 2 处」. A record of the film comes and goes with its first and last edit, which is a change to whoever made it.
  */
 export function countWords(records: readonly Counted[]): [count: number, words: string][] {
   const came = ({ id, came }: Counted) => (filmPlace(id) ? undefined : came)
   const added = records.filter((r) => came(r) === 'new')
   const deleted = records.filter((r) => came(r) === 'deleted').length
-  const changed = records.filter((r) => !came(r) && (r.came || r.changes.length || r.unlisted)).length
+  const redrawn = records.filter(isRedrawn).length
+  const changed = records.filter((r) => !came(r) && (r.came || r.changes.length || r.unlisted || (r.picture && !r.redrawn))).length
   return [
     [added.length, `加了 ${added.length} ${added.every(({ still }) => still) ? '张图' : '张卡片'}`] as [number, string],
     [deleted, `删了 ${deleted} 张卡片`] as [number, string],
+    [redrawn, `重画了 ${redrawn} 张图`] as [number, string],
     [changed, `改了 ${changed} 处`] as [number, string],
   ].filter(([count]) => count > 0)
 }
