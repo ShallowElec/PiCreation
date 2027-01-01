@@ -308,6 +308,7 @@
 
 .scene-title-input,
 .script-editor,
+.script-meant,
 .detail-source-text {
   font-family: 'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif;
   letter-spacing: 0.04em;
@@ -397,6 +398,37 @@
 
 .script-paper:has(> .script-extract-bar, > .script-anchor-bar, > .script-request-panel) .script-editor {
   min-height: 1lh;
+}
+
+.script-sheet {
+  position: relative;
+}
+
+/* The same lines as the field's, under them, for the passage marked there. */
+.script-meant {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  font-size: var(--sr-f16);
+  line-height: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+
+  & mark {
+    border-radius: var(--sr-r4);
+    background: var(--sr-s6);
+    color: transparent;
+  }
+}
+
+.script-sheet:has(.script-editor:focus) .script-meant {
+  display: none;
+}
+
+.script-sheet > .script-editor {
+  position: relative;
 }
 
 .script-editor::placeholder {

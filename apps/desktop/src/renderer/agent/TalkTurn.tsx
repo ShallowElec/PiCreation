@@ -44,7 +44,7 @@ const LONG_MS = 30_000
 
 type Did = Extract<TalkPart, { is: 'did' }>
 type Bit = { said: string } | { did: Did[] }
-type Block = { mine: string } | { its: Bit[] }
+type Block = { mine: string; with?: string[] | undefined } | { its: Bit[] }
 
 /** The parts as they are drawn: the person's words, and what 小派 said and did between them. */
 function blocksOf(parts: readonly TalkPart[], open: boolean): Block[] {
@@ -57,7 +57,8 @@ function blocksOf(parts: readonly TalkPart[], open: boolean): Block[] {
     return bits
   }
   for (const part of parts) {
-    if (part.is === 'asked' || part.is === 'answered') blocks.push({ mine: part.text })
+    if (part.is === 'asked') blocks.push({ mine: part.text, with: part.with })
+    else if (part.is === 'answered') blocks.push({ mine: part.text })
     else if (part.is === 'said') its().push({ said: part.text })
     else {
       const bits = its()
@@ -310,8 +311,10 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
   const receipt = useStore(store, (s) => s.agent?.receipts.find((r) => r.turn === turn.turn))
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const busy = useStore(store, (s) => !!s.agentSending || !!runningTurn(s))
-  const resumed = useStore(store, (s) => s.agentPrompts.some((prompt) => prompt.turn === turn.turn && prompt.resumed))
+  const sent = useStore(store, (s) => s.agentPrompts.findLast((prompt) => prompt.turn === turn.turn))
   const asked = turn.parts.find((part) => part.is === 'asked')
+  // Not kept with a key in it, and the chips tell only the person.
+  const isLost = !!asked && 'with' in asked && !!asked.with?.length && !turn.pointed
   const said = turn.parts.some((part) => part.is === 'said' && !!end.message && part.text.includes(end.message))
   // What was found then, which the turns since or the person may have mended; only the receipt of the last still hears of it.
   const isPast = (end.outcome === 'unverified' || end.outcome === 'partial') && (!last || !receipt)
@@ -341,15 +344,28 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
           调整上限
         </button>
       )}
-      {last && receipt && !creation && !resumed && canRetry(receipt) && asked && 'text' in asked && (
+      {last && receipt && !creation && !sent?.resumed && canRetry(receipt) && asked && 'text' in asked && !isLost && (
         <button
           type="button"
           className="btn small"
           disabled={busy}
           data-tip={busy ? BUSY : undefined}
-          onClick={() => void act.askAgent(store, asked.text)}
+          onClick={() => void act.askAgent(store, asked.text, undefined, turn.pointed)}
         >
           重试
+        </button>
+      )}
+      {last && receipt && !creation && !sent?.resumed && canRetry(receipt) && isLost && 'text' in asked && (
+        <button
+          type="button"
+          className="btn small"
+          data-tip="当时附带的内容没有保存，请重新选择后发送"
+          onClick={() => {
+            const { agentDraft } = store.state
+            store.set({ agentDraft: [agentDraft.trim(), asked.text].filter(Boolean).join('\n'), openAgent: true })
+          }}
+        >
+          放回输入框
         </button>
       )}
       {failing.map((p) => (
@@ -442,6 +458,13 @@ export const Turn = memo(function Turn({ store, turn, read, last }: { store: Sto
         if ('mine' in block)
           return (
             <p key={i} className="talk-mine">
+              {block.with && (
+                <span className="talk-pointed">
+                  {block.with.map((label) => (
+                    <span key={label}>{label}</span>
+                  ))}
+                </span>
+              )}
               {block.mine}
             </p>
           )

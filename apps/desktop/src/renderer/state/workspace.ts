@@ -18,6 +18,7 @@ import type { DraggedModel } from '../canvas/incoming'
 import type { AiTool } from '../film/toolParts'
 import { CANVAS, type Away, type Where } from '../places/places'
 import type { State, Store } from '../store'
+import type { SelectionSpan } from '../storyboard/ScriptWorkspace'
 
 /** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
 export interface AwaitedStart {
@@ -355,6 +356,10 @@ export interface WorkspaceState extends PersonalWorkspace {
   panels: Panels
   /** The tools of 「AI 工具」 used in 剪辑, the last first, which is the one it opens at. */
   aiTools: readonly AiTool[]
+  /** The passage the person has selected on 剧本. */
+  scriptSelection: SelectionSpan | null
+  /** The next question to 小派 takes that along, which the script then shows also without the keys. */
+  passageGoes: boolean
   /** The film plays in 剪辑. */
   filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
@@ -451,8 +456,8 @@ export interface WorkspaceState extends PersonalWorkspace {
    * and its menu marks the model while it is still picked. Null once that picture runs, or a new picture is started.
    */
   refusedPick: { id: string; model: string; tier: string; n: number } | null
-  /** The picture whose page is open and the state it shows, by its step, as the canvas last drew. */
-  edited: { node: string; step: string | null } | null
+  /** The picture whose page is open, the state it is on, by its step, and the still of what it shows, as the canvas last drew. */
+  edited: { node: string; step: string | null; asset?: string } | null
 }
 
 export function workspaceState(): WorkspaceState {
@@ -467,6 +472,8 @@ export function workspaceState(): WorkspaceState {
     workspace: 'canvas',
     panels: {},
     aiTools: ['导演'],
+    scriptSelection: null,
+    passageGoes: false,
     filmPlays: false,
     exportDialog: null,
     writeScript: false,

@@ -63,6 +63,16 @@
   white-space: pre-wrap;
 }
 
+.talk-pointed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-bottom: 3px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
+  font-variant-numeric: tabular-nums;
+}
+
 .talk-its {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
@@ -280,6 +290,14 @@
   font-size: var(--sr-f13);
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.talk-start .agent-materials {
+  display: block;
+}
+
+.talk-start li:empty {
+  display: none;
 }
 
 .talk-start > ul button:hover {

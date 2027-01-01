@@ -137,6 +137,8 @@ export interface ProviderStatus {
   loggedIn: AuthType | null
   /** The ids of the models the login can use; none while logged out. */
   models: string[]
+  /** Those of them that cannot be shown a picture, when there are any. */
+  blind?: string[]
   /**
    * The model a turn takes when none is chosen, as `resolve` finds it; null when the provider lists no model the rule
    * matches, which a turn then fails on.
@@ -224,6 +226,7 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
           const provider = await ready(entry)
           const login = await loggedIn(entry)
           const available = await models.getAvailable(entry.piProvider)
+          const blind = available.flatMap((m) => (m.input.includes('image') ? [] : m.id))
           return {
             id,
             name,
@@ -231,6 +234,7 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
             billing: billingOf(entry, provider, login),
             loggedIn: login,
             models: available.map((m) => m.id),
+            ...(blind.length && { blind }),
             latest: newest(available, defaultModel),
           }
         }),

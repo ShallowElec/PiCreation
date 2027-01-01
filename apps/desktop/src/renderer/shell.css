@@ -606,6 +606,20 @@ a.link {
   }
 }
 
+.tip-pictures {
+  display: flex;
+  gap: 4px;
+  padding: 4px 0 6px;
+}
+
+.tip-pictures img {
+  width: 72px;
+  height: 72px;
+  border-radius: var(--sr-r4);
+  object-fit: contain;
+  background: var(--sr-s2);
+}
+
 :root[data-motion='off'] .tip {
   animation: none;
 }

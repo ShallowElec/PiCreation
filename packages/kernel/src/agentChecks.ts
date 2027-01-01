@@ -333,7 +333,7 @@ export class PictureReview {
     }
   }
 
-  previews(images: NonNullable<ToolResult['images']>): void {
+  previews(images: Readonly<NonNullable<ToolResult['images']>>): void {
     for (const image of images) if (image.asset) this.#pending.push(image)
   }
 
@@ -341,19 +341,20 @@ export class PictureReview {
   request(vision: boolean, messages: Parameters<AgentModels['stream']>[1]['messages']): void {
     this.vision = vision
     if (!this.#pending.length) return
-    if (vision) {
-      for (let i = messages.length - 1; i >= 0 && this.#pending.length; i--) {
-        const message = messages[i]!
-        if (message.role === 'assistant') break
-        if (message.role !== 'toolResult') continue
-        for (const part of message.content) {
-          if (part.type !== 'image') continue
-          const index = this.#pending.findIndex((image) => image.data === part.data && image.mime === part.mimeType)
-          if (index !== -1) this.#shown.add(this.#pending.splice(index, 1)[0]!.asset!)
-        }
+    // Those not there yet stay: a second question written meanwhile goes with a later request.
+    for (let i = messages.length - 1; i >= 0 && this.#pending.length; i--) {
+      const message = messages[i]!
+      if (message.role === 'assistant') break
+      // Those sent with a question are seen as much as those a tool shows.
+      if ((message.role !== 'toolResult' && message.role !== 'user') || typeof message.content === 'string') continue
+      for (const part of message.content) {
+        if (part.type !== 'image') continue
+        const index = this.#pending.findIndex((image) => image.data === part.data && image.mime === part.mimeType)
+        if (index === -1) continue
+        const [image] = this.#pending.splice(index, 1)
+        if (vision) this.#shown.add(image!.asset!)
       }
     }
-    this.#pending.length = 0
   }
 
   /** After an approval the handles can survive, but a new vision request must see the earlier takes again. */

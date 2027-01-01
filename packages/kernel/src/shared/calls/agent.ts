@@ -11,6 +11,7 @@ import type { WorkedOn } from '../takes'
 import { modeRequestSchema, type ModeSet } from '../agentMode'
 import { learningChangeSchema, type LearningState } from '../learning'
 import { PICTURE_ID } from '../mediaId'
+import { pointedSchema } from '../pointed'
 import type { Region } from '../regions'
 import { call, type CallTable } from '../rpc'
 import type { TalkTurn } from '../talk'
@@ -211,19 +212,20 @@ export const agentCalls = {
   /**
    * Starts a turn on the caller's conversation and answers at once with its id; while a turn of theirs runs, the
    * text steers it instead. With a turn id it can only steer that turn, never start another. Review is a start-only
-   * choice; a skipped middle argument arrives as null over JSON.
+   * choice; a skipped middle argument arrives as null over JSON. What the words point at goes beside them.
    */
   agentPrompt: call(
     { scope: 'edit', spending: '发送' },
     z.string().trim().min(1).max(4000),
     z.string().min(1).nullish(),
     z.boolean().nullish(),
+    pointedSchema.nullish(),
   ).returns<Begun>({
     title: '发送',
     at: 'agent',
     risks: ['money', 'send'],
     undo: 'none',
-    note: '文字和它要看的画布内容会发给模型提供商，按用量计费',
+    note: '文字、选中的图片和它要看的画布内容会发给模型提供商，按用量计费',
   }),
   agentTalk: call('edit', id).returns<TalkTurn[]>({ plumbing: 'The caller’s own conversation in this project' }),
   agentState: call('edit').returns<AgentState>({ plumbing: 'What the page draws the conversation from' }),

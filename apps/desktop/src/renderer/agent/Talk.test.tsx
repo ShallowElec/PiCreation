@@ -229,6 +229,37 @@ it.each<[string, Partial<Receipt>, string[]]>([
   expect(view.said().filter((name) => ['调整上限', '重试'].includes(name))).toEqual(offered)
 })
 
+it('shows with a question what it pointed at, and points at that again when it is asked again', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't2' })
+  const counts = { created: 0, changed: 0, generated: 0 }
+  const receipt = {
+    turn: 't1',
+    client,
+    label: '',
+    at: 2,
+    reply: '',
+    entries: [],
+    total: [],
+    counts,
+    wrote: false,
+    outcome: 'error',
+  } as const
+  const agent = { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [receipt] } as never
+  const pointed = { page: 'canvas' as const, cards: [{ id: 'gone-since' }], chips: ['已选 3 张'] }
+  const parts = [{ is: 'asked' as const, text: '哪张更好？', with: pointed.chips }]
+  const steer = { turn: 't1', text: '参考这张' }
+  const failed = turn({ parts, pointed, ended: over({ outcome: 'error' }) })
+  const view = await page([failed], { agent, agentPrompts: [steer], agentDraft: '换个说法' })
+  expect(view.text()).toContain('已选 3 张')
+  await view.click('重试')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('哪张更好？', undefined, undefined, pointed)
+  await view.says(turn({ parts, ended: failed.ended! }))
+  expect(view.said()).not.toContain('重试')
+  await view.click('放回输入框')
+  expect(view.store.state.agentDraft).toBe('换个说法\n哪张更好？')
+  expect(prompt).toHaveBeenCalledOnce()
+})
+
 it('follows what the person decides about the film after the turn, without a new one', async () => {
   const message = '请核对片尾黑场'
   const view = await page([turn({ ended: over({ outcome: 'unverified', message, exportId: 'film' }) })])

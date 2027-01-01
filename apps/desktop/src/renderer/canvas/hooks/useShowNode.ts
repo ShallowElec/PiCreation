@@ -1,9 +1,11 @@
-import { readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { stillOf } from '@picreation/kernel/shared/media'
 import { cardOfShot } from '@picreation/kernel/shared/shots'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { named } from '../../actions'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
+import type { Frame } from '../EditLayer'
 import type { Navigation } from '../navigation'
 import { NOTHING } from './useScene'
 
@@ -49,6 +51,22 @@ export function useKeepSelection(
     const same = focusShot === store.state.focusShot && (shot !== undefined || selected.size === 0)
     store.set({ selected, focusShot, focusClip: same ? store.state.focusClip : undefined })
   }, [store, selected, shot])
+}
+
+/** Keeps for the other parts of the window which picture's page is open, on which state, and what of it `byId` has drawn. */
+export function useKeepEdited(
+  store: Store,
+  node: string | null,
+  step: string | null,
+  byId: ReadonlyMap<string, { p: ImageParams; frame: Frame | undefined }>,
+): void {
+  const drawn = node === null ? undefined : byId.get(node)
+  // As the card draws it (ImageNode.tsx), which a tool that waits for the steps before it leaves as it was.
+  const shows = drawn && (drawn.frame ?? shownResult(drawn.p))
+  const asset = shows && stillOf(shows)
+  useLayoutEffect(() => {
+    store.set({ edited: node === null ? null : { node, step, ...(asset && { asset }) } })
+  }, [store, node, step, asset])
 }
 
 /**

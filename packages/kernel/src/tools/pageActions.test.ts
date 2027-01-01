@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { catalogue } from '../shared/catalogue'
+import type { Pointed } from '../shared/pointed'
 import { SHELL_ACTIONS } from '../shared/shellActions'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { Views } from '../views'
@@ -30,8 +31,8 @@ function setup() {
     handles,
     session: { bus: { document: { nodes: { note: card('note'), frame: card('frame') }, edges: {} } } },
   } satisfies Parameters<typeof pageAction>[2]
-  const point = (id: string, args: unknown = {}, client?: string) =>
-    pageAction(actions.get(id)!, args, client ? { ...ctx, client } : ctx, views)
+  const point = (id: string, args: unknown = {}, client?: string, pointed?: Pointed) =>
+    pageAction(actions.get(id)!, args, { ...ctx, ...(client && { client }), ...(pointed && { pointed }) }, views)
   return { sent, point, handles, views }
 }
 
@@ -41,6 +42,14 @@ it('resolves a mixed selection by handle and id on the person’s last page, not
   expect(sent).toMatchObject([
     { client: 'browser', account: 'ann', agent: 'external:one', manual: false, target: { kind: 'select', nodes: ['frame', 'note'] } },
   ])
+})
+
+it('takes for the selection what the question to 小派 points at, not what the page has selected since', async () => {
+  const { point, sent } = setup()
+  await point('page.fitSelection', {}, 'browser', { page: 'canvas', cards: [{ id: 'frame' }] })
+  expect(sent.at(-1)).toMatchObject({ target: { nodes: ['frame'] } })
+  const empty = point('page.fitSelection', {}, 'browser', { page: 'canvas', leftOut: ['cards'] })
+  await expect(empty).rejects.toThrow('Give the cards')
 })
 
 it('uses the same destination as settings search even when given only the catalogue id', async () => {

@@ -123,6 +123,18 @@ it.each([
   expect([shown, still, page.text()]).toEqual(['重新生成 2 张 Ctrl+Enter', '重新生成 2 张 Ctrl+Enter', ''])
 })
 
+it('a tip shows the pictures its control names over its words', async () => {
+  const warned = vi.spyOn(console, 'error')
+  const page = mount(<Tips />)
+  const chip = control('小派会看到 2 张图', true)
+  const attrs: Record<string, string> = { 'data-tip': '小派会看到 2 张图', 'data-tip-pictures': 'a.png b.png b.png' }
+  Object.assign(chip, { closest: () => chip, getAttribute: (name: string) => attrs[name] ?? null })
+  await page.tell('focusin', { target: chip })
+  expect(page.tagged('img').map(({ src }) => src)).toEqual(['a.png', 'b.png', 'b.png'].map((file) => expect.stringContaining(file)))
+  // Two cards can show the same file, each of which React is to tell apart.
+  expect(warned).not.toHaveBeenCalled()
+})
+
 it.each([
   ['with the tip its control has come to have', '撤销「小派：重画了 1 张图」 Ctrl+Z'],
   ['away with its control’s', null],
