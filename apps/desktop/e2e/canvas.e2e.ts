@@ -2321,6 +2321,15 @@ test('a toast about a selected card at the bottom shows at the top, clear of the
     await makePicture(window, [0.45, 0.85], '海边的小屋')
     await expect(node(window, '海边的小屋')).toBeVisible(TWO_RUNS)
     await stillCamera(window)
+    // The camera brought the whole card in above where toasts show: panned down by a drag with the right button, it
+    // reaches there. Motion is reduced meanwhile, as letting go of the drag would throw the canvas on.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await window.mouse.move(800, 200)
+    await window.mouse.down({ button: 'right' })
+    await window.mouse.move(800, 260, { steps: 4 })
+    await window.mouse.up({ button: 'right' })
+    await window.emulateMedia({ reducedMotion: 'no-preference' })
+    await stillCamera(window)
     await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
     await window.getByText('拖出到其他应用', { exact: true }).click()
     const toast = window.locator('.toasts p', { hasText: '拖到桌面或其他应用' })
