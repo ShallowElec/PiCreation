@@ -6,8 +6,13 @@ const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
 
 /** What a turn that is over cost and changed, in the last line of it in the conversation. */
 const endOf = (window: Page) => window.getByRole('button', { name: /^明细：/ }).last()
-/** Stops the turn in the open conversation. */
-const stop = (window: Page) => window.locator('.ask-panel').getByRole('button', { name: '停止', exact: true }).click()
+/** What the conversation says of a turn that was stopped or failed, and of no other. */
+const WRONG = '.ask-panel .talk-ended'
+/** Stops the turn in the open conversation, which says so. */
+async function stop(window: Page) {
+  await window.locator('.ask-panel').getByRole('button', { name: '停止', exact: true }).click()
+  await expect(window.locator(WRONG).last()).toHaveText('已停止')
+}
 
 /** Starts the app with the agent's line open, and gives the ways to speak to it and to see what it asks. */
 async function beside(env: Record<string, string> = {}) {
@@ -126,11 +131,10 @@ test('the first running picture stays clear of the conversation with 小派, ope
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(480, 740))
     await window.waitForFunction(() => innerWidth === 480)
     await expect(ask).toBeInViewport({ ratio: 1 })
-    await expect(first).toBeInViewport()
+    await expect.poll(clear).toBe(true)
     await window.screenshot({ path: test.info().outputPath('running-closed.png') })
     await ask.click()
     await stop(window)
-    await expect(endOf(window)).toBeVisible()
   } finally {
     await app.close()
   }
@@ -150,6 +154,7 @@ for (const pick of [1, 2, 3]) {
       const chosen = cards.filter({ hasText: name })
       const talk = window.locator('.ask-panel')
       await expect(endOf(window)).toBeVisible(TWO_RUNS)
+      await expect(window.locator(WRONG)).toHaveCount(0)
       await expect(chosen.getByText('推荐', { exact: true })).toBeVisible()
       await expect(cards.getByText('推荐', { exact: true })).toHaveCount(1)
       await expect(cards.getByRole('img', { name: '喜欢' })).toHaveCount(0)
@@ -172,7 +177,7 @@ for (const pick of [1, 2, 3]) {
         const card = await chosen.boundingBox()
         const pane = await talk.boundingBox()
         if (!card || !pane) throw new Error('missing recommendation or conversation')
-        return card.x >= 56 && card.y >= 48 && card.x + card.width < pane.x
+        return card.x >= 56 && card.y >= 48 && card.x + card.width < pane.x && card.y + card.height < pane.y + pane.height
       }
       await expect.poll(besideTalk).toBe(true)
       await expect(redundant).toHaveCount(0)
@@ -194,7 +199,7 @@ for (const pick of [1, 2, 3]) {
   })
 }
 
-test('a finished model lookup stays legible while the agent considers the next step', async () => {
+test('a finished model lookup stays legible while the agent considers the next step, also with the conversation closed', async () => {
   const { app, window, call } = await beside()
   try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 860))
@@ -209,8 +214,12 @@ test('a finished model lookup stays legible while the agent considers the next s
     await expect(prompt).toContainText('文生图')
     await expect(prompt).toContainText('未找到匹配模型')
     await expect(prompt).toBeInViewport({ ratio: 1 })
+    await window.getByRole('textbox', { name: '对小派说' }).press('Escape')
+    const ask = window.getByRole('button', { name: '问小派', exact: true })
+    await expect(ask).toHaveAttribute('data-tip', /未找到匹配模型/)
+    await expect(ask).toBeInViewport({ ratio: 1 })
+    await ask.click()
     await stop(window)
-    await expect(endOf(window)).toBeVisible()
   } finally {
     await app.close()
   }
@@ -222,18 +231,19 @@ test('a stalled model search explains the stop without creating a picture or hid
     const lookup: [string, object] = ['find_models', { text: 'missing checkpoint' }]
     await call(lookup, lookup, lookup, lookup, ['create_pictures', { pictures: [{ prompt: '不应执行' }] }])
     await expect(endOf(window)).toBeVisible()
-    const reason = window.locator('.ask-panel .talk')
+    const reason = window.locator(`${WRONG}.bad`)
     await expect(reason).toContainText('已停止查找')
     await expect(reason).toContainText('继续')
+    await expect(reason).toBeInViewport({ ratio: 1 })
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-/** Adds a video, which costs ¥1.00 to make, and makes it. */
 /** A clip made, as its player or, on a card drawn small beside the conversation, its first frame. */
 const CLIP = '.node :is(video, img)'
+/** Adds a video, which costs ¥1.00 to make, and makes it. */
 const PAID: [string, object][] = [
   ['create_pictures', { pictures: [{ prompt: '海浪', output: 'video' }] }],
   ['generate', { items: ['p1'] }],
@@ -293,6 +303,7 @@ test('what the agent adds to the sample board lands with its control row clear o
     await line.press('Enter')
     await expect(endOf(window)).toBeVisible()
     await stillCamera(window)
+    await expect(window.locator(WRONG)).toHaveCount(0)
     const made = window.locator('.node', { hasText: '画一只猫' })
     await made.locator('.card2d-media').click()
     await expect(made.locator('.card2d-controls')).toBeVisible()
@@ -321,6 +332,7 @@ test('what the agent made is in sight and clear of the conversation, and Escape 
     await line.fill('雾中灯塔')
     await line.press('Enter')
     await expect(endOf(window)).toBeVisible()
+    await expect(window.locator(WRONG)).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(2)
     await stillCamera(window)
     const made = await window.locator('.node', { hasText: '雾中灯塔' }).locator('.card2d-stack').boundingBox()
@@ -369,7 +381,6 @@ test('小派 at work is told in its conversation and, closed, by its button, and
     await item.click()
     await expect(line).toBeFocused()
     await stop(window)
-    await expect(endOf(window)).toBeVisible()
   } finally {
     await app.close()
   }

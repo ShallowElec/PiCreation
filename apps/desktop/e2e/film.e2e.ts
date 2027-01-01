@@ -75,12 +75,13 @@ test('reviews two independent agent changes on the timeline and keeps the origin
     await field.press('Enter')
     const panel = editor.getByRole('complementary', { name: '小派改动' })
     await expect(panel).toContainText('突出灯塔')
+    await expect(field).toHaveCount(0)
     await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
     await expect(page.getByRole('main', { name: '剧本' })).toBeVisible()
+    // Folded off the changes, it does not come back by itself.
+    await page.getByRole('button', { name: /问小派$/ }).click()
     await page.getByRole('button', { name: /^跟随小派/ }).click()
     await expect(panel).toContainText('突出灯塔')
-    // A press in the conversation keeps it open, over the changes here.
-    await page.getByRole('button', { name: '问小派', exact: true }).click()
     await panel.getByRole('checkbox', { name: '接受第 2 组' }).uncheck()
     await panel.getByRole('button', { name: '预览所选' }).click()
     await expect(panel.getByRole('group', { name: '剪辑预览' })).toBeVisible()

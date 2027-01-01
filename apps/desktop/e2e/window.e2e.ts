@@ -112,6 +112,7 @@ test('after the kernel is killed a turn waits for confirmation and does not rest
     await stop.click()
     // The first, the one the kernel was killed in, and the one that went on from it.
     await expect(ends).toHaveCount(3)
+    await expect(page.locator('.talk-ended').last()).toHaveText('已停止')
     await expect(list).toHaveCount(0)
     await expect(page.locator('.node')).toHaveCount(1)
   } finally {
