@@ -56,9 +56,12 @@ let views: Views
 let registry: ToolRegistry
 let dispatcher: Dispatcher
 
-/** What one model draws, from words alone. */
+/** One model draws from words alone, another from pictures too. */
 const catalog: Offering = {
-  models: [{ id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] }],
+  models: [
+    { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+    { id: 'referring', name: 'Referring', tiers: ['high'], capabilities: ['text-to-image', 'references'] },
+  ],
   capabilities: [],
   loras: [],
   vaes: [],
@@ -521,6 +524,7 @@ describe('story MCP tools', () => {
         { id: 'shot-2', references: [{ entityId: 'place', revisionId: 'old' }] },
       ],
     })
+    saveStory({ ...live, shots: live.shots.map((shot) => ({ ...shot, imageIds: [] })) })
     const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
     expect(JSON.parse(text)).toMatchObject({
       settings: [
@@ -535,6 +539,18 @@ describe('story MCP tools', () => {
     expect(text).not.toContain('Unreleased redesign')
     expect(text).not.toContain('Private scene')
     expect(text).not.toContain('onCard')
+  })
+
+  it('tells of a shot with pictures of its own by the model that its card would start with, which takes them', async () => {
+    const [lamp, mood] = [await reference('lamp'), await reference('mood')]
+    const references = [{ asset: lamp.asset, kind: 'image' as const, name: 'Lamp' }]
+    const revision = { id: 'v1', created: 1, notes: '', avoid: '', variant: '', references }
+    save((film) => ({ ...film, entities: [{ id: 'prop', name: 'Lamp', kind: 'prop', current: 'v1', revisions: [revision] }] }))
+    saveFirst({ shots: [{ id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'v1' }] }] })
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, imageIds: [mood.id] }] })
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
+    expect(JSON.parse(text).settings).toMatchObject([{ onNewCard: { model: 'referring', picturesSent: 1 } }])
+    expect(text).not.toContain('notSent')
   })
 
   it.each([

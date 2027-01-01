@@ -3,6 +3,7 @@ import type { Outcome } from '@picreation/core'
 import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { OWNER } from '../auth'
+import { selectedOffering } from '../computeTarget'
 import { privateText } from '../shared/creationMedia'
 import {
   activeCut,
@@ -28,6 +29,7 @@ import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
 import { asked } from './asked'
 import type { FilmToolsOptions } from './filmContext'
+import { newCardModel } from './filmShots'
 import { excerpt, nodeHandle } from './read'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
@@ -127,27 +129,36 @@ async function pinnedSettings(
   usual: Recipe,
 ) {
   const doc = ctx.session.bus.document
-  // What a shot without a card starts with (`prepareCards`), once a model is there to tell by.
-  const start = boardRecipe(doc, episode, usual, offering)
-  const startsWith = (id: string) => {
-    if (!offering.models.some((model) => model.id === start.model)) return
-    const lines = shots
-      .find((shot) => shot.id === id)!
-      .imageIds.map((from) => ({ role: 'reference' as const, asset: shownAsset(doc, from) }))
-    return castAmong(cardSettings(doc.nodes, { shotId: id }), lines, start, offering)
+  // What a shot without a card starts with, as `prepareCards` chooses it, once a model is there to tell by.
+  const startsWith = ({ id, imageIds }: StoryDraft['shots'][number]) => {
+    const lines = imageIds.map((from) => ({ role: 'reference' as const, asset: shownAsset(doc, from) }))
+    try {
+      const offered = ctx.compute ? selectedOffering(offering, ctx.compute) : offering
+      const { model: preferred } = boardRecipe(doc, episode, usual, offered)
+      const roles = lines.map(({ role }) => role)
+      const model = newCardModel(offered, ctx.compute, { output: 'image' }, preferred, roles)
+      if (!model) return
+      return { model, cast: castAmong(cardSettings(doc.nodes, { shotId: id }), lines, { model, output: 'image' }, offered) }
+    } catch (error) {
+      // No model within the turn's compute limit keeps a card from being made, not the script from being read.
+      if (!(error instanceof KernelError)) throw error
+      return
+    }
   }
-  const ids = new Set(shots.map((shot) => shot.id))
+  const rows = new Map(shots.map((shot) => [shot.id, shot]))
   const settings = []
   for (const shot of episode.shots) {
-    if (!ids.has(shot.id)) continue
+    const row = rows.get(shot.id)
+    if (!row) continue
     const card = cardOfShot(doc, shot.id)
     const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
     const cast = card !== undefined && recipe ? castOf(doc, card, recipe, offering) : undefined
-    const first = card === undefined ? startsWith(shot.id) : undefined
+    const first = card === undefined ? startsWith(row) : undefined
     for (const ref of shot.references) {
       const entity = film.entities.find((e) => e.id === ref.entityId)
       const version = entity?.revisions.find((v) => v.id === ref.revisionId)
       if (!entity || !version || entity.kind === 'voice') continue
+      const member = first?.cast.find((one) => one.entityId === entity.id)
       const pictures = []
       for (const source of version.references) {
         if (source.kind === 'image' && (await hasFile(ctx, source.asset))) pictures.push(source.asset)
@@ -163,7 +174,7 @@ async function pinnedSettings(
         pictures,
         // Of the card that shows the shot, what goes along when it is made, as people read there.
         ...(cast && { onCard: sentOf(cast.find((one) => one.entityId === entity.id)) }),
-        ...(first && { onNewCard: { model: start.model, ...sentWith(first.find((one) => one.entityId === entity.id)!) } }),
+        ...(first && member && { onNewCard: { model: first.model, ...sentWith(member) } }),
       })
     }
   }

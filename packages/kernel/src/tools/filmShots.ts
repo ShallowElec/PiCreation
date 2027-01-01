@@ -1,12 +1,14 @@
 /** Ordered storyboard work. A private draft resolves names after each operation; only the final transaction reaches the project. */
 import { CommandBus, equal, type Change, type ProjectDocument } from '@picreation/core'
+import type { MediaKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { editShots } from '../commands'
 import { chooseModel, selectedOffering } from '../computeTarget'
 import { othersPictures } from '../othersPictures'
 import { filmId, readFilm, type Episode } from '../shared/film'
-import { canMake, fitChange, initialSampling, modelBlocker, runBlocker, takes } from '../shared/image'
+import type { ComputeTarget } from '../shared/creation'
+import { canMake, fitChange, initialSampling, modelBlocker, runBlocker, takes, type Offering, type Role } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { lengthText, withLength } from '../shared/shotLength'
 import { shotAt } from '../shared/shotPlaces'
@@ -163,6 +165,23 @@ function rows(
   return parsed.shots.map((fields) => storyShot(newId(), fields))
 }
 
+/**
+ * The model a new card starts on: `model` when asked for, else `usual` if it takes inputs in `roles`, else another that
+ * does; undefined when none does. Where `compute` limits the turn, none that does is refused instead.
+ */
+export function newCardModel(
+  offering: Offering,
+  compute: ComputeTarget | undefined,
+  { output, model }: { output: MediaKind; model?: string | undefined },
+  usual: string,
+  roles: readonly Role[],
+): string | undefined {
+  if (compute) return chooseModel(offering, compute, { output, model }, usual, roles)
+  if (model) return model
+  const works = ({ id }: { id: string }) => canMake(offering, id, output) && !modelBlocker(offering, id, roles)
+  return (offering.models.find((one) => one.id === usual && works(one)) ?? offering.models.find(works))?.id
+}
+
 /** Fit to an offered model and then to the shot's shape and length, exactly as in the storyboard and recipe bar. */
 function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, doc: ProjectDocument, cards: Card[]): Board['cards'] {
   if (!cards.length) return []
@@ -181,9 +200,7 @@ function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, d
     const initial = output === 'image' ? boardRecipe(doc, at.episode, usual, offering) : usual
     const works = (id: string) => canMake(offering, id, output) && !modelBlocker(offering, id, roles)
     const listed = (id: string) => offering.models.some((one) => one.id === id)
-    const chosen = ctx.compute
-      ? chooseModel(offering, ctx.compute, { output, model }, initial.model, roles)
-      : (model ?? (listed(initial.model) && works(initial.model) ? initial.model : offering.models.find(({ id }) => works(id))?.id))
+    const chosen = newCardModel(offering, ctx.compute, { output, model }, initial.model, roles)
     if (
       (model && (!listed(model) || !works(model))) ||
       (!chosen && roles.length && offering.models.some((m) => canMake(offering, m.id, output)))
