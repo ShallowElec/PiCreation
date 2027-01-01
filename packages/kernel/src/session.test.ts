@@ -4408,6 +4408,44 @@ describe('Session', () => {
         ])
         await idle()
       })
+
+      it.each<[string, (session: Session, id: string) => void]>([
+        ['a run of edit steps', (session, id) => session.runSteps(id)],
+        ['a picture that goes on to its edit steps', (session, id) => void session.generate([id])],
+      ])('%s, queued while one engine here could run the step’s model, runs it there though another is ready by then', async (_, start) => {
+        const engines = await RequestFolders.create()
+        const real = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          engines,
+        )
+        const declared = ['a', 'b'].map((of) => ({ id: of, name: of, plugin: of, version: '1.0.0' }))
+        real.attach(declared, { check: async () => ({ ok: true }) } as unknown as BackendCalls)
+        const models = [{ id: 'up', name: 'up', tiers: ['high'], capabilities: ['upscale' as const] }]
+        const offers = (ready: boolean) => ({ ...nothing(''), ready, local: true as const, models })
+        real.catalog('a', offers(true))
+        real.catalog('b', offers(false))
+        const went = vi.fn()
+        const make: MakeStep = (of, input) => {
+          went(real.listed({ node: 'n', inputs: [], recipe: { ...params().recipe!, model: 'up' } })?.on)
+          return makeOne(of, input)
+        }
+        const { session, id, create, idle } = await edited(
+          [step('u', FREE, { model: 'up' })],
+          {},
+          {
+            ...placed,
+            keepPlace: (model, account) => real.keepPlace(model, account),
+            steps: { ...placed.steps, run: stepsOf(make).run },
+          },
+        )
+        session.generate([create(params({ count: 1 }))])
+        start(session, id)
+        real.catalog('b', offers(true))
+        await idle()
+        await engines.close()
+        expect(went.mock.calls).toEqual([['a']])
+      })
     })
 
     it.each([

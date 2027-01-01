@@ -1504,6 +1504,13 @@ describe('Backends', () => {
       expect([backends.blocked(recipe, OWNER), place()]).toEqual([null, 'a'])
     })
 
+    it('a machine added first leaves a model that several offer unpinned, though only one of them can run it now', async () => {
+      const { backends } = places({ a: ['n'], b: ['m'], bReady: false })
+      backends.catalog('a', { ...catalogOf(['m', 'n']), local: true as const })
+      await backends.pinPlaces()
+      expect(backends.info(OWNER).runsOn).toEqual({ n: 'a' })
+    })
+
     const sha256 = 'ab'.repeat(32)
     it.each<[string, Recipe['refs'], string]>([
       ['by the name its recipe brought along for the file', [{ kind: 'model', name: 'SDXL base', sha256 }], 'SDXL base'],

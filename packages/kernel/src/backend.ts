@@ -1174,7 +1174,8 @@ export class Backends {
 
   /**
    * Keeps where each model runs now that has only one place, as each person chose it: a machine added next may offer it
-   * too, and the model would then wait for them to pick one.
+   * too, and the model would then wait for them to pick one. One that several offer is left, though only one of them can
+   * run it now: nobody has run it there yet.
    */
   async pinPlaces(): Promise<void> {
     const models = new Set(this.#listed().flatMap((id) => this.#catalogs.get(id)?.models.map((m) => m.id) ?? []))
@@ -1183,7 +1184,7 @@ export class Backends {
     const saves = [...this.#people].map(([account, person]) => {
       const pinned = { ...person.choices }
       for (const model of models) {
-        const place = this.#placeOf(model, account)
+        const place = this.#placeOf(model, account, false)
         if (place !== undefined) pinned[model] = place
       }
       person.choices = pinned
@@ -1676,8 +1677,9 @@ export class Backends {
   /**
    * The backend `model` runs on for `account`, under any id a recipe may name it by; see resolvePlace. Not settled on one
    * that cannot run it while another it may go to by itself has not said yet which models it runs: that one may run it.
+   * Without `byNow`, which of several can run it at the moment tells nothing.
    */
-  #placeOf(model: string, account: string | undefined): string | undefined {
+  #placeOf(model: string, account: string | undefined, byNow = true): string | undefined {
     const now = this.#now('model', model)
     const { choices } = this.#person(account)
     const chosen = Object.hasOwn(choices, now) ? choices[now] : undefined
@@ -1690,7 +1692,7 @@ export class Backends {
           this.#declared.find((d) => d.id === id),
           account,
         ).missing || this.#unfitAt(id, now),
-      (id) => this.#runsAt(id, now),
+      (id) => (byNow ? this.#runsAt(id, now) : 'elsewhere'),
     )
     const early = chosen === undefined && place !== undefined && this.#unfitAt(place, now) && this.#silent().some((d) => !d.billed)
     return early ? undefined : place
