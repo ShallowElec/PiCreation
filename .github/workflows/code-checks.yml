@@ -1,6 +1,6 @@
 name: Code checks
 
-# On every pull request, in parallel: lint, formatting, types, unit tests and unused code; and the built app's E2E
+# On every pull request, in parallel: lint, formatting, types and unused code; the unit tests; and the built app's E2E
 # tests, in six parts. `gh workflow run code-checks.yml --ref <branch>` runs them on a branch with no pull request, for a
 # fix that lands in a feature branch instead of its own PR; E2E then blocks as it does into main.
 # A failing E2E run does not block a PR into phase/* (it leaves a warning) and does block a PR into main.
@@ -21,7 +21,7 @@ jobs:
   checks:
     name: Code checks
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -33,15 +33,28 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm typecheck
+      - run: pnpm knip
+      - name: Duplicated code (report only)
+        run: pnpm dup
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/ffmpeg
         timeout-minutes: 5
       # The ONNX Runtime plugin's Python tests do its picture work, which takes these two. For the whole computer, as the
       # tests run isolated (-I), which leaves out what a user installed.
       - run: sudo python3 -m pip install --break-system-packages --only-binary=numpy,pillow 'numpy>=2.3' 'pillow>=12'
       - run: pnpm test:unit
-      - run: pnpm knip
-      - name: Duplicated code (report only)
-        run: pnpm dup
 
   e2e-part:
     name: E2E part ${{ matrix.part }}
