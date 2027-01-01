@@ -45,9 +45,10 @@ export const ownQuestions = (state: State) =>
   state.questions.filter(({ actor, account }) => isOwn(state, actor) && account === drafterOf(state))
 export const ownAsks = (state: State) => visibleAsks(state.asks, client).filter(({ origin }) => origin.kind === 'agent')
 
+export const asksInTalk = (state: State): boolean => ownQuestions(state).length > 0 || ownAsks(state).length > 0
+
 /** Whether 小派 cannot go on without the person: a question, or a cut to look at. */
-export const asksPerson = (state: State): boolean =>
-  ownQuestions(state).length > 0 || ownAsks(state).length > 0 || !!pageTurn(state)?.desk?.pending
+export const asksPerson = (state: State): boolean => asksInTalk(state) || !!pageTurn(state)?.desk?.pending
 
 /** Shows the conversation at what 小派 asks. */
 export const openTalk = (store: Store, question?: string): void =>

@@ -191,6 +191,23 @@ it('follows what the person decides about the film after the turn, without a new
   expect(view.text()).not.toMatch(/请核对片尾黑场|未通过验收/)
 })
 
+it('says of a check before the last turn, or from before a restart, that it is how things stood then', async () => {
+  const message = '请核对片尾黑场'
+  const checked = turn({ ended: over({ outcome: 'unverified', message }) })
+  const receipt = { turn: 't1', client, outcome: 'unverified', message, entries: [], total: [] }
+  const agent = { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [receipt] } as never
+  const past = [
+    (await page([checked], { agent })).text(),
+    (await page([checked])).text(),
+    (await page([checked, turn({ turn: 't2' })], { agent })).text(),
+  ].map((text) => [text.includes(message), text.includes('这是当时的结果，之后可能变了')])
+  expect(past).toEqual([
+    [true, false],
+    [true, true],
+    [true, true],
+  ])
+})
+
 it('says so, and takes what is said next, when the conversation cannot be read', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   const view = await page(Promise.reject(new Error('damaged')))

@@ -197,6 +197,8 @@ interface PersonalWorkspace {
   menu: boolean
   /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
   agentLine: boolean
+  /** The turn for which the page folded the conversation off what is edited, to open it again by itself (agent/keepClear.ts). */
+  agentAside: string | null
   /** The turn the person chose to watch without it moving their view. */
   agentManual: string | null
   /** One visit to a timeline item, consumed once its episode and cut are mounted. */
@@ -299,6 +301,7 @@ export function personalWorkspace(): PersonalWorkspace {
     openAgent: false,
     menu: false,
     agentLine: false,
+    agentAside: null,
     agentManual: null,
     agentSeek: null,
     scriptJump: null,

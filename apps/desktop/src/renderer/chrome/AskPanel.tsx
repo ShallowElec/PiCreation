@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { Face } from '../agent/pia'
+import { useKeepClear } from '../agent/keepClear'
 import { PromptLine } from '../agent/PromptLine'
 import { ClaimAsks } from '../agent/Talk'
 import { openTalk, useTalk } from '../agent/conversation'
@@ -25,6 +26,8 @@ export function AskPanel({ store }: { store: Store }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const exporting = useStore(store, (s) => !!s.exportDialog)
   const field = useRef<HTMLTextAreaElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const quiet = useRef(false)
   const close = useCallback(
     (byKey = false) => {
       store.set({ agentLine: false })
@@ -38,23 +41,27 @@ export function AskPanel({ store }: { store: Store }) {
   )
   // It stays open from one page or place to the next. The project page has a field of its own.
   useEffect(() => {
-    if (home || !mayEdit) close()
-  }, [home, mayEdit, close])
+    if (!home && mayEdit) return
+    close()
+    store.set({ agentAside: null })
+  }, [store, home, mayEdit, close])
   useTalk(store)
   useEffect(() => {
     if (!asked) return
+    quiet.current = false
     store.set({ openAgent: false, agentLine: true, unread: false, peek: null })
     // Already open, the field takes the keys again; opening, it takes them once it is there.
     if (!store.state.agentDrafts.length) field.current?.focus()
   }, [asked, store])
+  const edge = useKeepClear(store, panel, close, quiet)
   useAskKey(store, !home && (away || !onCanvas) && mayEdit)
   const right = useUnderButton(!home && mayEdit)
   if (home || !mayEdit) return null
   return (
-    <div className="ask-panel" style={{ '--under': `${right}px` } as CSSProperties} hidden={exporting}>
+    <div ref={panel} className="ask-panel" style={{ '--under': `${edge ? 0 : right}px` } as CSSProperties} hidden={exporting}>
       {!exporting && <ClaimAsks />}
       {!open && <Peeked store={store} />}
-      <PromptLine store={store} open={open} close={close} field={field} covered={away || exporting} />
+      <PromptLine store={store} open={open} close={close} field={field} quiet={quiet} covered={away || exporting} />
     </div>
   )
 }

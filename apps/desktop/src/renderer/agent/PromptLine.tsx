@@ -29,6 +29,7 @@ export function PromptLine({
   open,
   close,
   field,
+  quiet,
   covered = false,
 }: {
   store: Store
@@ -36,6 +37,8 @@ export function PromptLine({
   close(byKey?: boolean): void
   /** The field, which / puts the keys back in while the line is open. */
   field: RefObject<HTMLTextAreaElement | null>
+  /** It opens by itself, and leaves the keys where they are. */
+  quiet?: RefObject<boolean>
   /** An export or a place has the page the cut would be shown on. */
   covered?: boolean
 }) {
@@ -170,7 +173,7 @@ export function PromptLine({
   )
   if (!shown) return tasks || null
   return (
-    <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field}>
+    <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field} quiet={quiet}>
       <Talk store={store} answering={{ foot, reply }} />
       <div ref={setFoot} className="talk-foot" />
       <div className="talk-input">
@@ -347,12 +350,14 @@ function Line({
   onGone,
   onEscape,
   field,
+  quiet,
   children,
 }: {
   closing: boolean
   onGone(): void
   onEscape(): void
   field: RefObject<HTMLTextAreaElement | null>
+  quiet: RefObject<boolean> | undefined
   children: ReactNode
 }) {
   const line = useRef<HTMLDivElement>(null)
@@ -371,9 +376,10 @@ function Line({
       )
     // The person goes on after the words left unsent, which the caret would stand before.
     field.current?.setSelectionRange(field.current.textLength, field.current.textLength)
+    if (quiet?.current) return
     const first = el.querySelector<HTMLElement>('.agent-proposal textarea') ?? field.current ?? el.querySelector<HTMLElement>('button')
     first?.focus({ preventScroll: true })
-  }, [field])
+  }, [field, quiet])
   useLayoutEffect(() => {
     const animation = growing.current
     // Before the first frame (or with motion off) there is nothing to play backwards.

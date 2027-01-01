@@ -39,7 +39,18 @@ export type Ending = TalkEnd & Pick<TalkTurn, 'turn'> & Pick<Receipt, 'undone'>
  * The film the turn exported and the step it ended at. `plan` is what the record has of the film then: it can pin the
  * file, but only the matching live plan can speak for its current review.
  */
-export function CutReceipt({ store, end, plan }: { store: Store; end: Ending; plan: CreationSnapshot | undefined }) {
+export function CutReceipt({
+  store,
+  end,
+  plan,
+  last,
+}: {
+  store: Store
+  end: Ending
+  plan: CreationSnapshot | undefined
+  /** No turn came after it, which would have answered what it waited for. */
+  last: boolean
+}) {
   const { exportId, turn, outcome } = end
   const live = useStore(store, (s) => (exportId && s.agent?.creation?.turn === turn ? s.agent.creation : undefined))
   const original = exportId ? deliveryOf(plan) : undefined
@@ -48,7 +59,8 @@ export function CutReceipt({ store, end, plan }: { store: Store; end: Ending; pl
   const matches = now && now.exportId === exportId && (!pinned || (pinned.episodeId === now.episodeId && pinned.asset === now.asset))
   const delivery = useDelivery(store, matches ? now : (pinned ?? exportId))
   const settled = live && ((live.state === 'partial' && outcome === 'unverified') || (live.state === 'delivered' && outcome === 'done'))
-  const status = delivery && matches && !end.undone && settled ? creationStatus(live) : cutOutcome(outcome)
+  const status =
+    delivery && matches && !end.undone && settled ? creationStatus(live) : last || outcome !== 'waiting' ? cutOutcome(outcome) : undefined
   const step = end.undone ? undefined : editingStep(end.step)
   const node = useStore(store, (s) => step && 'node' in step && s.doc.nodes[step.node])
   const place = step && 'node' in step ? filmPlace(step.node) : null

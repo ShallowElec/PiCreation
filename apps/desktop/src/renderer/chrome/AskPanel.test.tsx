@@ -1,7 +1,9 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { askedQuestions } from '@picreation/kernel/testing'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { client } from '../bridge'
 import { mount } from '../fakeDom'
 import { useStay } from '../modal'
 import { placeAt } from '../places/places'
@@ -17,6 +19,8 @@ vi.hoisted(() => {
   vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+
+const usd = { amount: 0, currency: 'USD' }
 
 function panel(at: Partial<State>) {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
@@ -121,4 +125,84 @@ it('stays open as a place slides over the page, and closes once the project page
   const overPlace = hasLine()
   await page.settle(() => store.set({ home: true }))
   expect([overPlace, hasLine(), store.state.agentLine]).toEqual([true, false, false])
+})
+
+/** The edit page following `t1`, whose monitor ends at `monitor`, in a window 1440 wide with the conversation 420 wide under its button. */
+function following(monitor: number) {
+  const running = { turn: 't1', client, status: '正在剪辑', spent: [], model: { spent: usd, cap: usd } }
+  const agent = { providers: [{ loggedIn: 'api_key' }], running: [running], receipts: [] } as never
+  const box = (left: number, right: number, top: number, bottom: number) => ({
+    left,
+    right,
+    top,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  })
+  vi.stubGlobal('innerWidth', 1440)
+  vi.stubGlobal(
+    'DOMRect',
+    class {
+      constructor(left: number, top: number, width: number, height: number) {
+        return box(left, left + width, top, top + height)
+      }
+    },
+  )
+  vi.stubGlobal('requestAnimationFrame', (next: () => void) => (queueMicrotask(next), 1))
+  const { store, page, hasLine } = panel({ workspace: 'edit', agent })
+  // What the page lays out: this DOM has no layout.
+  vi.spyOn(document, 'querySelector').mockImplementation((query) =>
+    query.endsWith('.film-monitor') ? ({ getBoundingClientRect: () => box(300, monitor, 100, 500) } as never) : null,
+  )
+  onTestFinished(() => void vi.restoreAllMocks())
+  const edits = async () => {
+    await page.fire('laid out', 'ask-panel', {}, { getBoundingClientRect: () => box(790, 1210, 54, 600) })
+    await page.settle(() => store.set({ agentEdit: { workspace: 'edit', piece: 'dock' } }))
+  }
+  return { store, page, hasLine, edits }
+}
+
+it('folds off the monitor while 小派 edits there, and comes back at the end without the focus', async () => {
+  const { store, page, hasLine, edits } = following(1100)
+  await page.settle(() => store.set({ openAgent: true }))
+  const before = hasLine()
+  await edits()
+  const during = hasLine()
+  await page.settle(() => store.set({ agent: { ...store.state.agent!, running: [] } }))
+  expect([before, during, hasLine(), page.focused()]).toEqual([true, false, true, undefined])
+})
+
+it('comes back for a question, though the turn goes on', async () => {
+  const { store, page, hasLine, edits } = following(1100)
+  await page.settle(() => store.set({ openAgent: true }))
+  await edits()
+  const during = hasLine()
+  const asked = await askedQuestions((message) => expect.fail(message))
+  onTestFinished(asked.close)
+  const price = { cost: [], unpriced: [], hourly: [] }
+  const more = { gives: [], facts: [], terms: [], cards: {}, irreversible: false, call: '', digest: '删除' }
+  const line = { title: '删除', effect: 'edit' as const, modes: ['review' as const], price, ...more }
+  const from = { who: 'agent:builtin\nwindow', turn: 't1', agent: '小派', account: 'owner', joins: false }
+  await asked.questions.rule({ ...from, line, as: () => '删除' })
+  await page.settle(() => store.set({ questions: asked.questions.pending() }))
+  expect([during, hasLine(), page.text().includes('小派想删除')]).toEqual([false, true, true])
+})
+
+it.each([
+  ['the monitor ends before it, moved to the window’s edge', 1000, ''],
+  ['the person is writing', 1100, '再慢一点'],
+])('stays open when %s', async (_, monitor, agentDraft) => {
+  const { store, page, hasLine, edits } = following(monitor)
+  await page.settle(() => store.set({ openAgent: true, agentDraft }))
+  await edits()
+  expect(hasLine()).toBe(true)
+})
+
+it('stays once the person opens it again over what is edited', async () => {
+  const { store, page, hasLine, edits } = following(1100)
+  await page.settle(() => store.set({ openAgent: true }))
+  await edits()
+  await page.settle(() => store.set({ openAgent: true }))
+  await edits()
+  expect(hasLine()).toBe(true)
 })

@@ -170,6 +170,14 @@ export class AgentTalk {
     this.#keep(session, account)
   }
 
+  /** What is known of a turn's end by now, as after the person took the film as it is. */
+  correct(session: Session, account: string, turn: string, facts: Pick<TalkEnd, 'outcome' | 'message' | 'notes' | 'exportId'>): void {
+    const was = this.#find(session, account, turn)?.ended
+    if (!was) return
+    const { message: _message, notes: _notes, exportId: _exportId, ...rest } = was
+    this.end(session, account, turn, { ...rest, ...facts })
+  }
+
   /** Deletes the conversation but for the turns `running` still adds to. */
   async clear(session: Session, account: string, running: ReadonlySet<string>): Promise<void> {
     const thread = this.#thread(session, account)

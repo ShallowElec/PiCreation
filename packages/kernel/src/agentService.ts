@@ -814,6 +814,17 @@ export class AgentService {
         !!delivery.reviewPoints?.some((point) => point.intentKey === input.key)
       )
     })
+    const accepted = await this.#intents.keys(session, account)
+    for (const { account: whose, turn, evidence, wrote } of this.#ended.get(session) ?? [])
+      if (evidence && whose === account) {
+        const { outcome, message, notes, exportId } = taskResult(evidence.summary, wrote, evidence.checks, accepted)
+        this.#talk.correct(session, account, turn, {
+          outcome,
+          ...(message !== undefined && { message }),
+          ...(notes && { notes }),
+          ...(exportId !== undefined && { exportId }),
+        })
+      }
     this.#films.get(session)?.get(account)?.reviewChanged()
     this.#changed()
   }

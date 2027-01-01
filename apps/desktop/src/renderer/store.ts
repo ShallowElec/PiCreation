@@ -184,6 +184,7 @@ export class Store {
       this.#state.agentSending = null
       this.#state.openAgent = false
       this.#state.agentLine = false
+      this.#state.agentAside = null
       this.#state.followPrompt = null
       this.#state.agentEdit = null
     }

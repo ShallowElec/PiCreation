@@ -312,11 +312,14 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
   const resumed = useStore(store, (s) => s.agentPrompts.some((prompt) => prompt.turn === turn.turn && prompt.resumed))
   const asked = turn.parts.find((part) => part.is === 'asked')
   const said = turn.parts.some((part) => part.is === 'said' && !!end.message && part.text.includes(end.message))
+  // What was found then, which the turns since or the person may have mended; only the receipt of the last still hears of it.
+  const isPast = (end.outcome === 'unverified' || end.outcome === 'partial') && (!last || !receipt)
   const isBad = end.outcome === 'error' || end.outcome === 'capped'
   const creation = task?.entries.find(({ kind }) => kind === 'end')?.creation
   const failing = last && receipt ? plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : [])) : []
   return (
     <>
+      {isPast && <p className="talk-note">这是当时的结果，之后可能变了</p>}
       {end.message && !said ? (
         <p className={isBad ? 'talk-ended bad' : 'talk-ended'}>
           {/* It names where it is mended, such as 「设置 › 小派」 for a key refused, which leads there. */}
@@ -330,7 +333,7 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
           <SettingsText store={store} text={note} />
         </p>
       ))}
-      <CutReceipt store={store} end={end} plan={creation} />
+      <CutReceipt store={store} end={end} plan={creation} last={last} />
       {last && end.outcome === 'capped' && (
         <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>
           调整上限
