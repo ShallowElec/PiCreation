@@ -7,6 +7,7 @@ export {
   type Outcome,
   type StepNews,
   type Travel,
+  type TurnUndo,
   type Beside,
   type Undone,
   type UndoParts,

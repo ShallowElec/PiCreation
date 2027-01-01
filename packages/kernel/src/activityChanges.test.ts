@@ -1,6 +1,7 @@
-import type { NodeRecord } from '@picreation/core'
+import type { Change, NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
-import { atMost, briefly, changesOf } from './activityChanges'
+import { atMost, briefly, changesOf, turnWords } from './activityChanges'
+import { IMAGE } from './shared/image'
 
 /** What an entry keeps of a card's text that was `was` and is `is`. */
 function kept(was: string, is: string) {
@@ -36,4 +37,27 @@ it('leaves moves out of an entry before any other change', () => {
   const words = Array.from({ length: 5 }, (_, i) => ({ node: `n${i}`, field: 'text' }))
   const { changes = [], more } = atMost([...moves, ...words])
   expect([changes.length, changes.slice(-5), more]).toEqual([40, words, 25])
+})
+
+const node = (id: string, params: object = {}, type = 'note') => ({ id, type, position: { x: 0, y: 0 }, params: { name: id, ...params } })
+const picture = (id: string) => node(id, { recipe: null, results: [], current: 0, size: 260, steps: [], outputs: {} }, IMAGE)
+type Node = ReturnType<typeof node>
+const change = (before: Node | undefined, after: Node | undefined): Change =>
+  ({ table: 'nodes', id: (after ?? before)!.id, before, after }) as Change
+const edit = (id: string) => change(node(id), node(id, { text: '改' }))
+
+it.each<[string, Change[], string | undefined]>([
+  ['pictures, the most first', [edit('a'), ...['b', 'c'].map((id) => change(undefined, picture(id)))], '加了 2 张图，改了 1 处'],
+  ['cards that are not all pictures', [change(undefined, picture('a')), change(undefined, node('b'))], '加了 2 张卡片'],
+  [
+    'two kinds of three',
+    [edit('a'), edit('b'), change(node('c'), undefined), change(node('d'), undefined), change(undefined, picture('e'))],
+    '删了 2 张卡片，改了 2 处',
+  ],
+  ['a card made, then written', [change(undefined, node('a')), edit('a')], '加了 1 张卡片'],
+  ['a card made and deleted again', [change(undefined, node('a')), change(node('a'), undefined)], undefined],
+  ['the first edit of a film’s record', [change(undefined, node('story/episode-1', {}, 'story'))], '改了 1 处'],
+])('names a turn after %s', (_, changes, words) => {
+  const nodes = Object.fromEntries(changes.flatMap(({ id, after }) => (after ? [[id, after]] : [])))
+  expect(turnWords(changes, { nodes, edges: {} } as never)).toBe(words)
 })

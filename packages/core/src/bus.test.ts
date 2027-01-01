@@ -477,7 +477,7 @@ describe('CommandBus', () => {
     return { bus, run, create, mine, agents, theirs }
   }
 
-  it("undoByAccount takes back a person's own steps, never their agent's turns or another person's", () => {
+  it("undoByAccount takes back a person's own steps, never another person's or their agent's while it works", () => {
     const { bus, mine, agents, theirs } = twoPeople()
     const undo = () => bus.undoByAccount('a', { actor: 'user:a' })
     expect([undo(), undo()]).toMatchObject([

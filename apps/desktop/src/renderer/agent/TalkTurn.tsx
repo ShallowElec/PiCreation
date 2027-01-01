@@ -8,6 +8,7 @@ import type { AgentTurn, Receipt } from '@picreation/kernel/shared/agent'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { money, readImage, sumCosts, titleAt } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
+import { countWords } from '@picreation/kernel/shared/turnCounts'
 import type { TalkEnd, TalkPart, TalkTurn } from '@picreation/kernel/shared/talk'
 import { memo, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -247,15 +248,14 @@ function Details({
   const requests = useStore(store, (s) => s.openRequests)
   const names = useNames(store)
   const cost = task ? taskCostText(task, read, requests) : ''
-  const added = lines.filter(({ came }) => came === 'new').length
+  const settings = lines.filter(({ setting }) => setting).length
   const made = lines.filter(({ made, came }) => made && came !== 'new').length
-  const changed = lines.filter(({ came, changes, unlisted }) => came !== 'new' && (came || changes.length || unlisted)).length
   const facts = [
     cost === '待确认' ? '花费待确认' : cost && cost !== '无费用记录' ? `花了 ${cost}` : '',
     `用时 ${lasted(end.at - turn.at)}`,
-    added ? `加了 ${added} 张卡片` : '',
+    ...countWords(lines.filter(({ setting }) => !setting)).map(([, words]) => words),
+    settings ? `改了 ${settings} 项设置` : '',
     made ? `出了 ${made} 张新图` : '',
-    changed ? `改了 ${changed} 处` : '',
     task && wasUndone(task) ? '已撤销' : '',
   ].filter(Boolean)
   // The record is read back only for who asks what an old turn did.

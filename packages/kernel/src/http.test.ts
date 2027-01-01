@@ -34,6 +34,7 @@ import {
   type LogState,
   type ImportReport,
   type ProjectSummary,
+  type HistoryNews,
   type PersonNews,
   type Session,
   type Update,
@@ -1119,6 +1120,25 @@ describe('tokens and their scopes', () => {
     expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加卡片' } })
     const { document } = (await call('session')).body as Session
     expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的', text: '' }])
+  })
+
+  it('tells each page its own next step when 小派 ends a turn, never the owner’s', async () => {
+    const guest = await makeToken([...ROLES.editor])
+    await callAs(guest.token, 'execute', { command: 'node.create', args: note.args })
+    const listening: ((news: HistoryNews) => void)[] = []
+    const on: Kernel['on'] = (channel, listener, ...rest) => {
+      if (channel === 'history') listening.push(listener as (news: HistoryNews) => void)
+      return kernel.on(channel, listener, ...rest)
+    }
+    const own = await serve({ ...kernel, on }, { host: '127.0.0.1', port: 0 })
+    const page = await openStream('tab-a', guest.token, `http://127.0.0.1:${own.port}`)
+    try {
+      for (const listener of listening) listener({ rev: 1, history: { undo: '小派：改了 1 处' } })
+      expect((await page.next<HistoryNews>('history', () => true)).history.undo).toBe('添加卡片')
+    } finally {
+      await page.close()
+      await own.close()
+    }
   })
 
   it('undoes, when a page names the step it means, only the step that last wrote at that revision', async () => {

@@ -16,7 +16,7 @@ import {
 } from '@picreation/core'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry } from '@picreation/plugin-api'
 import { callUnderWay, type Activity } from './activity'
-import { atMost, changesOf, nameOf as nameIn } from './activityChanges'
+import { atMost, changesOf, nameOf as nameIn, turnWords } from './activityChanges'
 import { AgentColours } from './agentColours'
 import type { AgentModes } from './agentModes'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -45,7 +45,8 @@ import { RunRecovery } from './runRecovery'
 import { callOfRun, runEntry, RunQueue, Unwatched, type Lane, type RunOrigin } from './runs'
 import { throttleRuns } from './runsThrottle'
 import { CANCELLED, joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
-import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
+import { PIA } from './shared/agent'
+import type { History, HistoryNews, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
 import type { Account } from './shared/calls/worker'
@@ -127,7 +128,7 @@ export interface SessionBackends {
 }
 
 export interface SessionEvents {
-  update(update: Update): void
+  update(update: Update | HistoryNews): void
   runs(runs: RunState[]): void
   /** A request that costs money left, or what is known of one changed (`Session.openRequests`). */
   openRequests(): void
@@ -174,6 +175,8 @@ export class Session {
   /** The steps each of those entries was made in, and the revision each step last wrote at (`ActivityView.steps`). */
   readonly #entrySteps = new Map<string, Set<number>>()
   readonly #stepRevs = new Map<number, number>()
+  /** Tells the pages that another step may be the next to undo, though the document is as it was. */
+  readonly #stepsMoved: () => void
   /** The cards each step was taken back of one by one (`UndoParts.nodes`). */
   readonly #partsUndone = new Map<number, Set<string>>()
   /** All changes of the entries that leave some out (`atMost`). */
@@ -324,6 +327,7 @@ export class Session {
       }),
     )
     const update = open(events.update)
+    this.#stepsMoved = () => update({ rev: bus.rev, history: this.history() })
     // Which jobs that were lost can be waited for follows what their cards ask for.
     const placed = () =>
       this.#paid
@@ -374,6 +378,19 @@ export class Session {
 
   written(rev: number): Promise<void> {
     return this.#edits.written(rev)
+  }
+
+  /** `actor`, 小派, is at work on `turn` till `turnEnded`: none of its turns is the person's to undo by then. */
+  turnBegan(turn: string, actor: Actor): void {
+    this.bus.startTurn(turn, actor)
+    this.#stepsMoved()
+  }
+
+  /** Ends `turn`, which is the person's to undo as one step now, called after what it did, or as it was where that is `isPrivate`. */
+  turnEnded(turn: string, isPrivate: boolean): void {
+    const did = isPrivate ? undefined : turnWords(this.bus.turnChanges(turn), this.bus.document)
+    this.bus.endTurn(turn, did && `${PIA}${did}`)
+    this.#stepsMoved()
   }
 
   history(actor: Actor = 'user', account?: string): History {

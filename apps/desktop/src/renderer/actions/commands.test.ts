@@ -1356,6 +1356,17 @@ it.each([
   expect(vi.mocked(toast).mock.lastCall).toMatchObject([said, UNDO_MS, { label: '撤销' }])
 })
 
+it.each([
+  ['whose way back', {}, '已撤销小派的「加了 3 张图」'],
+  ['what stays', { held: ['p'], paid: true }, '已撤销小派的「加了 3 张图」，保留了 1 张新图，花费不退'],
+])('an undo of a turn of 小派 says so in sight too, with %s', async (_, more, said) => {
+  const store = filmPage('canvas')
+  const result = { label: '小派：加了 3 张图', turn: 't1', rev: 2, kept: 0, nodes: ['p'], ...more }
+  vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, rev: 2, result } as never)
+  await undo(store)
+  expect(vi.mocked(toast).mock.calls).toEqual([[said, UNDO_MS, { label: '重做', run: expect.any(Function) as () => void }]])
+})
+
 it('撤销 says of a card kept while its picture is being made only that', async () => {
   const result = { label: '换成夜景', kept: 0, nodes: [], held: ['p'] }
   vi.spyOn(api, 'undoTask').mockResolvedValue({ ok: true, rev: 1, result })

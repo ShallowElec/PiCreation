@@ -87,7 +87,7 @@ import { callerOf, type WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
-import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update } from './shared/api'
+import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type HistoryNews, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES, assetType, MESH_ID } from './shared/mediaId'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
@@ -695,8 +695,8 @@ export async function serve(
             // this principal's own undo and redo would take, which for anyone but the owner are only their own.
             const shown = isPersonChannel(channel)
               ? kernel.personal(channel, payload as Events[typeof channel], hearer)
-              : isProject && channel === 'update' && principal.kind !== 'owner'
-                ? { ...(payload as Update), history: kernel.historyOf(principal) }
+              : isProject && (channel === 'update' || channel === 'history') && principal.kind !== 'owner'
+                ? { ...(payload as Update | HistoryNews), history: kernel.historyOf(principal) }
                 : payload
             res.write(`event: ${channel}\ndata: ${JSON.stringify(own ? shownEvent(own, channel, shown) : shown)}\n\n`)
           },

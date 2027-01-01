@@ -4,13 +4,26 @@
  * that loses work, so the person is asked first. Later writes the undo keeps need no question: they survive, and the
  * result counts them for the page to tell.
  */
-import type { Actor, Beside, Change, CommandBus, Conflict, Edited, NodeRecord, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
+import type {
+  Actor,
+  Beside,
+  Change,
+  CommandBus,
+  Conflict,
+  Edited,
+  NodeRecord,
+  ProjectDocument,
+  Travel,
+  TurnUndo,
+  Undone,
+  UndoTarget,
+} from '@picreation/core'
 import { changesOf } from './activityChanges'
 import { plain } from './plain'
 import type { Session } from './session'
 import type { ActivityChange, ActivityEntry } from './shared/activity'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { documentCalls, type EditedSince, type UndoOutcome } from './shared/calls/document'
+import { documentCalls, type EditedSince, type TurnUndone, type UndoOutcome } from './shared/calls/document'
 import { parseArgs } from './shared/rpc'
 import { changedLock, lockText } from './shared/editCut'
 import { filmName, filmPlace, readFilm } from './shared/film'
@@ -62,6 +75,8 @@ export interface UndoParts {
   /** The open project's bus. It is looked up again after the question, since another project may have opened meanwhile. */
   bus(): CommandBus
   ask(request: AskRequest): Promise<AskAnswer>
+  /** The open project's records, for what a turn of 小派's ran and paid for. */
+  session?(): Pick<Session, 'activity' | 'ledger'>
   /** On a server's kernel, the account of the person undoing (`Session.stepAccount`), whose steps their undo takes. */
   account?: string
   /** Approval of an agent's specific undo. Issued only when the bus is about to take the step. */
@@ -71,8 +86,9 @@ export interface UndoParts {
 /**
  * Whose steps the undo and redo of `actor` take, for the person `account`, given only on a server's kernel. There the
  * person's: their own and the plugin actions they started, the owner's too. Elsewhere the owner's (`user`, no target)
- * are those and what nobody else did, and anyone else's are only their own. An agent's are nobody's: they go back by
- * name (`undoTask`, `undoAsking` with a turn), which is a step of the person's who does it.
+ * are those and what nobody else did, and anyone else's are only their own. The turns of their 小派 that are over are
+ * among the person's (`CommandBus.startTurn`). An external agent's are nobody's: they go back by name (`undoTask`,
+ * `undoAsking` with a turn), which is a step of the person's who does it.
  */
 export function undoTarget(actor: Actor, account: string | undefined): UndoTarget | undefined {
   if (actor.startsWith('agent:') || actor.startsWith('external:')) return { actor }
@@ -90,7 +106,9 @@ export const visitTurn = (visit: string): string => `${VISIT}${visit}`
 /**
  * Undoes as `actor`, the person at page `client`, the newest step of theirs (`undoTarget`), or with `turn` that turn's
  * newest step; with `step`, only while that is the step that last wrote at that revision (`Travel.step`). A step whose
- * undo deletes records someone else edited since is undone only once the person agrees; any other at once.
+ * undo deletes records someone else edited since is undone only once the person agrees; any other at once. Of a turn of
+ * 小派's they are asked about any field written since too, which then stays, and the cards it made pictures on show what
+ * they did before.
  */
 export async function undoAsking(
   parts: UndoParts,
@@ -102,14 +120,14 @@ export async function undoAsking(
 ): Promise<UndoOutcome> {
   const bus = parts.bus()
   const target: UndoTarget | undefined = turn !== undefined ? { turn } : undoTarget(actor, parts.account)
-  const undo = (travel: Travel) => {
+  const undo = (travel: Travel, whole?: TurnUndo) => {
     if (parts.grant) travel.grant = parts.grant()
     return target === undefined
-      ? bus.undo(travel)
+      ? bus.undo(travel, whole)
       : 'turn' in target
         ? bus.undoTurn(target.turn, travel)
         : 'account' in target
-          ? bus.undoByAccount(target.account, travel)
+          ? bus.undoByAccount(target.account, travel, whole)
           : bus.undoByActor(target.actor, travel)
   }
   const meant = step === undefined ? {} : { step }
@@ -122,6 +140,36 @@ export async function undoAsking(
   // other; the bus refuses those instead.
   if ((baseRev !== undefined && baseRev !== bus.rev) || (step !== undefined && bus.undoRevOf(target) !== step)) return undo(given)
   const preview = bus.undoPreview(target)
+  if (preview?.agent && preview.turn !== undefined) {
+    const { turn: task } = preview
+    const { activity, ledger } = parts.session?.() ?? {}
+    const runs = runsOf(activity, task)
+    const beside = (doc: ProjectDocument) => picturesBack(doc, runs, undefined)
+    const edits = editedSince(bus, { steps: bus.stepsOf(task) }, preview.conflicts, activity?.cut ?? ((text) => text))
+    const at = bus.rev
+    if (edits.length) {
+      const answer = await parts.ask({
+        title: parts.account === undefined ? `你之后改过其中 ${edits.length} 处` : `其中 ${edits.length} 处之后又改过`,
+        details: [...new Set(edits.map(({ node }) => node ?? ''))].map((id) => ({
+          type: 'text',
+          text: named(bus.document, { table: 'nodes', id }),
+        })),
+        accept: '撤销其余',
+        decline: '取消',
+        origin: { kind: 'undo', label: preview.label },
+        ...(client === undefined ? {} : { client }),
+      })
+      const now = parts.bus()
+      if (answer.action !== 'accept')
+        return { ok: false, code: 'declined', message: `undo of ${preview.label} not agreed (${answer.action})`, rev: now.rev }
+      if (now !== bus) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.rev }
+    }
+    const outcome = undo({ ...given, baseRev: at }, { beside, ...(edits.length && { edited: 'keep' }) })
+    if (!outcome.ok) return outcome
+    const paid = ledger?.turn(task).entries.some(({ kind, cost }) => kind !== 'llm' && cost.some(({ amount }) => amount > 0))
+    const result: TurnUndone = { ...(outcome.result as Undone), turn: task, ...(paid && { paid: true }) }
+    return { ...outcome, result }
+  }
   // Any undo but of the newest step can delete what was edited since: a turn's step, and anyone's plain step under the
   // later steps of people whose steps their undo skips.
   const removed = preview ? preview.conflicts.filter((c) => c.kind === 'removes-edited') : []
@@ -195,7 +243,7 @@ export function undoTask(
 ): UndoOutcome | EditedSince {
   const { bus } = session
   const parts = taskParts(bus, { task, cards })
-  const runs = (session.activity?.newest(Infinity) ?? []).filter((e) => e.kind === 'run' && e.turn === task).reverse()
+  const runs = runsOf(session.activity, task)
   if (only && [...bus.accountsOf(parts.steps), ...runs.map((run) => run.account)].some((of) => of !== account))
     return { ok: false, code: 'denied', message: '只能撤销自己和自己的 Agent 做的修改', rev: bus.rev }
   const met = (bus.undoPreview(parts)?.conflicts ?? []).filter(({ kind }) => kind !== 'held')
@@ -215,6 +263,10 @@ export function undoTask(
     beside,
   )
 }
+
+/** The runs of `task`, oldest first. */
+const runsOf = (activity: Session['activity'], task: string): ActivityEntry[] =>
+  (activity?.newest(Infinity) ?? []).filter((e) => e.kind === 'run' && e.turn === task).reverse()
 
 /** What has the cards show the pictures they had before `runs`, oldest first, where they show what those made and still have the others. */
 function picturesBack(doc: ProjectDocument, runs: readonly ActivityEntry[], cards: readonly string[] | undefined): Change[] {
@@ -269,7 +321,7 @@ function editedSince(
  * A record the undo deletes, as the person knows it: a picture or frame by its name, a line by the two it joins, a part
  * of the film by what it is.
  */
-function named(doc: ProjectDocument, { table, id }: Conflict): string {
+function named(doc: ProjectDocument, { table, id }: Pick<Conflict, 'table' | 'id'>): string {
   if (filmPlace(id)) return filmName(doc.nodes, id)
   const name = (node: string) => {
     const value = titleAt(doc, node) ?? doc.nodes[node]?.params.name

@@ -1,5 +1,5 @@
 /** Calls on the open project's document and its runs. */
-import type { Outcome } from '@picreation/core'
+import type { Outcome, Undone } from '@picreation/core'
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { risks, risksBy } from '../actions'
@@ -24,6 +24,13 @@ export type Unsaved = { ok: false; code: 'unsaved'; message: string; detail?: st
 
 /** What an undo by the person at a page comes to. */
 export type UndoOutcome = Outcome | Declined
+
+/** The result of an undo that took back a turn of the person's 小派 as their newest step. */
+export interface TurnUndone extends Undone {
+  turn: string
+  /** Its runs cost money, which no undo gives back. */
+  paid?: true
+}
 
 /**
  * An undo of parts of 活动 that did not happen as someone has changed the same since: which fields, from what the undone

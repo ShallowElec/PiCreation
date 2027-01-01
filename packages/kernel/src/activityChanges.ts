@@ -1,11 +1,12 @@
 /** What an entry of 活动 says of changes and arguments: the names of cards, the fields that changed and their values, cut short. */
 import { equal, type Change, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { z } from 'zod'
-import type { ActivityChange, ActivityEntry, ActivityValue } from './shared/activity'
+import { joined, type ActivityChange, type ActivityEntry, type ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
 import { cardTitle, readImage, RECIPE_TITLES, shownResult } from './shared/image'
 import { stillOf } from './shared/media'
 import { cardSettings } from './shared/shotPlaces'
+import { countWords, standingOf } from './shared/turnCounts'
 import { deref } from './tools/handles'
 
 /** The longest text kept whole, and what is kept of a longer one at each end. */
@@ -140,6 +141,24 @@ function changedPiece(was: NodeRecord | undefined, now: NodeRecord | undefined):
     const item = after.find((one, index) => !Array.isArray(before) || !equal(one, before[index]))
     if (typeof item?.id === 'string') return item.id
   }
+}
+
+/** What `changes` did to the records of `document` in a few words, the most first; undefined where they left nothing to count. */
+export function turnWords(changes: readonly Change[], document: ProjectDocument): string | undefined {
+  const fields = joined([], changesOf(changes, document, (text) => text).changes ?? [])
+  const records = [...Map.groupBy(fields, ({ node }) => node ?? '')].flatMap(([id, all]) => {
+    const standing = standingOf(all)
+    return standing ? [{ id, ...standing }] : []
+  })
+  const images = records.flatMap(({ id, came }) => (came === 'new' && !filmPlace(id) ? [readImage(document.nodes[id])] : []))
+  const words = countWords(records, images.every((p) => p && p.recipe?.output !== 'video') ? '张图' : undefined)
+  return (
+    words
+      .sort(([a], [b]) => b - a)
+      .slice(0, 2)
+      .map(([, text]) => text)
+      .join('，') || undefined
+  )
 }
 
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */

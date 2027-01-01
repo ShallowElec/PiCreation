@@ -1066,12 +1066,15 @@ describe('the calling page’s cut decisions', () => {
 describe('AgentService', () => {
   it('keeps the editing scope in the model request but out of the person’s undo label', async () => {
     const scope = '\n\n【剪辑定位】当前剪辑 14–20 帧'
-    const { agent, receipt, session } = await setup({
-      models: fauxAgentModels([calls(['add_note', { name: '剪辑' }]), replySeeing('【剪辑定位】')]),
+    const { agent, receipt, session, release } = await setup({
+      models: fauxAgentModels([calls(['add_note', { name: '剪辑' }], ['hold', {}]), replySeeing('【剪辑定位】')]),
+      holdRun: true,
     })
-    const turn = await agent.prompt(`检查画面${scope}`)
-    expect((await receipt(turn.turn)).reply).toBe('看到了：【剪辑定位】')
-    expect(session.bus.undoPreview({ steps: session.bus.stepsOf(turn.turn) })?.label).toBe('小派：检查画面')
+    const { turn } = await agent.prompt(`检查画面${scope}`)
+    const label = () => session.bus.undoPreview({ steps: session.bus.stepsOf(turn) })?.label
+    await expect.poll(label).toBe('小派：检查画面')
+    release()
+    expect((await receipt(turn)).reply).toBe('看到了：【剪辑定位】')
   })
 
   it('resumes the same paid turn once and undoes both its edits around a manual edit without taking that one', async () => {
@@ -1745,7 +1748,7 @@ describe('AgentService', () => {
     expect(await receipt((await agent.prompt('汇报工作进度')).turn)).toMatchObject({ outcome: 'done', reply: report })
   })
 
-  it('runs a prompt from a page as one turn whose writes undo as one step named after the prompt', async () => {
+  it('runs a prompt from a page as one turn whose writes undo as one step named after what it did', async () => {
     const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }]), fauxAssistantMessage('加好了。')])
     const { agent, session, receipt } = await setup({ models })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
@@ -1755,9 +1758,42 @@ describe('AgentService', () => {
       label: '小派：在画布上加两张便签，一张灯塔一张海，然后',
     })
     const steps = session.bus.stepsOf(turn)
-    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, '小派：在画布上加两张便签，一张灯塔一张海，然后'])
+    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, '小派：加了 2 张卡片'])
     undoTask(session, { actor: 'user' }, { task: turn })
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('leaves a turn that ended with a question alone while 小派 goes on from the answer, then undoes each as a step', async () => {
+    const { agent, session, receipt, release } = await setup({
+      models: fauxAgentModels([
+        calls(['add_note', { name: '灯塔' }], ['remove', { id: 'node-1' }]),
+        fauxAssistantMessage('要删掉旧的吗？'),
+        calls(['add_note', { name: '海' }], ['hold', {}]),
+        fauxAssistantMessage('好了'),
+      ]),
+      holdRun: true,
+    })
+    const undo = () => session.history().undo
+    session.bus.execute({
+      command: 'node.create',
+      args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '旧' } },
+      actor: 'system',
+    })
+    const { turn } = await agent.prompt('整理')
+    await receipt(turn)
+    const asking = undo()
+    const { id, lines } = session.questions!.pending()[0]!
+    await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
+    await expect.poll(async () => (await agent.state(OWNER)).running[0]).toMatchObject({ status: '等待' })
+    const during = [undo(), session.bus.undo({ actor: 'user' }).ok]
+    release()
+    expect([asking, ...during]).toEqual(['小派：加了 1 张卡片', undefined, false])
+    await receipt('turn-2')
+    const left = () => Object.values(session.bus.document.nodes).map(({ params }) => params['name'])
+    session.bus.undo({ actor: 'user' })
+    expect([left(), undo()]).toEqual([['旧', '灯塔'], '小派：加了 1 张卡片'])
+    session.bus.undo({ actor: 'user' })
+    expect([left(), undo()]).toEqual([['旧'], undefined])
   })
 
   it('does not call a later turn undone when its history went with a card removed by an earlier turn’s undo', async () => {

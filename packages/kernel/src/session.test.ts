@@ -590,6 +590,37 @@ describe('Session', () => {
         },
       )
 
+      it('keeps the name of a private turn, which tells nobody what it did', async () => {
+        const { session } = await open()
+        session.turnBegan('t', 'agent:builtin')
+        const pia = { actor: 'agent:builtin', turn: 't', turnLabel: '小派：私人对话' } as const
+        session.bus.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params: params() }, ...pia })
+        session.turnEnded('t', true)
+        expect(session.history().undo).toBe('小派：私人对话')
+      })
+
+      it('goes back with a whole turn of 小派 at one press and comes again with one redo, and its entry says so', async () => {
+        const { session, create, idle } = await open()
+        const old = create(params({ prompt: '白天' }))
+        session.generate([old], { actor: 'user', account: OWNER, call: 'c0' })
+        await idle()
+        const was = shown(session, old)
+        const pia = { actor: 'agent:builtin', turn: 't', turnLabel: '小派：换成夜景' } as const
+        session.turnBegan('t', pia.actor)
+        session.bus.execute({ command: 'image.setRecipe', args: { id: old, recipe: { prompt: '夜景' } }, ...pia })
+        session.generate([old], { actor: pia.actor, account: OWNER, turn: 't', call: 'c1' })
+        await idle()
+        await session.ledger.add({ at: 1, actor: pia.actor, kind: 'run', turn: 't', title: '生成', cost: [yuan(0.2)], estimated: false })
+        session.turnEnded('t', false)
+        const is = [promptOn(session, old), ...shown(session, old)]
+        const undone = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.kind === 'edit' && e.turn === 't')?.undone
+        const parts = { bus: () => session.bus, ask: () => expect.fail('nothing was changed since'), session: () => session }
+        expect(await undoAsking(parts, 'user', undefined)).toMatchObject({ result: { label: '小派：改了 1 处', turn: 't', paid: true } })
+        expect([promptOn(session, old), ...shown(session, old), undone()]).toEqual(['白天', was[0], is[2], true])
+        expect(session.redo('user')).toMatchObject({ ok: true, result: { label: '小派：改了 1 处' } })
+        expect([promptOn(session, old), ...shown(session, old), undone()]).toEqual([...is, false])
+      })
+
       it('takes back that of one card alone', async () => {
         const { session, old, made, was, is } = { made: '', ...(await generated('words')) }
         undoTask(session, me, { task: 't', cards: [made] })
@@ -4216,7 +4247,7 @@ describe('Session', () => {
       expect(readImage(session.bus.document.nodes[id])?.startedBy).toEqual({ account: 'ann', name: 'Ann' })
     })
 
-    it("keeps each step under its person's account, so a person's undo takes their own, never their agent's or another's", async () => {
+    it("keeps each step under its person's account, so a person's undo takes their own, never another's or their agent's while it works", async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const [id, other] = [create(params()), create(params())]
       const set = (change: Partial<ImageParams>, on = id) => ({ command: 'node.setParams', args: { id: on, params: change } })

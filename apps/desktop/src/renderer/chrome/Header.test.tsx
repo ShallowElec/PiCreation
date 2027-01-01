@@ -367,6 +367,11 @@ it('has undo and redo in the project’s menu where the bar has no room for them
   expect(undo).toHaveBeenCalledOnce()
 })
 
+it('says on the undo button whose the step is when it is a turn of 小派', () => {
+  const shown = mount(<Header store={page({ history: { undo: '小派：加了 3 张图' } })} />)
+  expect(shown.tagged('button').find((b) => b['aria-label'] === '撤销')?.['data-tip']).toContain('撤销小派的「加了 3 张图」')
+})
+
 it.each(['comparing', 'review'] as const)(
   'has nothing to undo or redo while %s covers the canvas, and on the next page again',
   async (over) => {
