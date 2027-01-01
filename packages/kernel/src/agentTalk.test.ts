@@ -1,4 +1,5 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import type * as os from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
@@ -11,7 +12,7 @@ import type { AgentQuestion } from './shared/question'
 import type { TalkNews, TalkTurn } from './shared/talk'
 
 const host = vi.hoisted(() => ({ name: 'first' }))
-vi.mock('node:os', async (original) => ({ ...(await original<typeof import('node:os')>()), hostname: () => host.name }))
+vi.mock('node:os', async (original) => ({ ...(await original<typeof os>()), hostname: () => host.name }))
 
 let root: string
 let kernels: Kernel[]

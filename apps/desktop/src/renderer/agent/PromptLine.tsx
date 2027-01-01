@@ -3,7 +3,6 @@
  * steers, Shift+Enter adds a line, ↑ and ↓ recall earlier prompts, and Escape closes the conversation.
  */
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import type { AgentTurn } from '@picreation/kernel/shared/agent'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { timecode } from '../film/assemble'

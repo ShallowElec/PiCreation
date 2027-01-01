@@ -37,7 +37,7 @@ function line(open = true) {
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({
-    talk: { account: 'owner', turns: said('t1') },
+    talk: { documentId: 'd', turns: said('t1') },
     agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [] } as never,
   })
   const subscriptions = vi.spyOn(api, 'on')
@@ -84,7 +84,7 @@ it('follows the newest turn on this page while a cancelled call winds down, and 
   const work = { id: 't2', actor: 'agent:builtin' as const, colour: 0, runs: 1 }
   await shown.settle(() =>
     store.set({
-      talk: { account: 'owner', turns: said('t2') },
+      talk: { documentId: 'd', turns: said('t2') },
       agents: [work],
       agent: { ...store.state.agent!, running: [checking, waiting, { ...checking, client: 'other' }] },
     }),

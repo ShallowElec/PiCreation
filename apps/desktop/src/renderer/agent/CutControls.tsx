@@ -6,9 +6,8 @@ import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import * as icon from '../icons'
 import { useStore, type Store } from '../store'
-import { Stat } from '../ui/labels'
 import { editingStep, followBlocked, pageTurn } from './follow'
-import { activity, spendText } from './receiptText'
+import { activity } from './receiptText'
 import { openCutVisit } from './useCutDesk'
 
 /** An automatically opened proposal stays closed once dismissed. Following again is an explicit request to revisit it. */

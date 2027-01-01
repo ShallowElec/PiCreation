@@ -1790,8 +1790,7 @@ input.number {
   margin-left: 12px;
 }
 
-.agent-status,
-.agent-spend {
+.agent-status {
   flex: none;
   color: var(--sr-t3);
   font-size: var(--sr-f13);
@@ -1804,22 +1803,6 @@ input.number {
   max-width: 12em;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.agent-spend {
-  font-variant-numeric: tabular-nums;
-}
-
-/* The line is one row high, so each figure's label sits before it rather than above it. */
-.agent-spend .ui-stat {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.agent-spend .ui-stat-value {
-  color: var(--sr-t3);
-  font-size: var(--sr-f13);
 }
 
 .agent-line .pill {
