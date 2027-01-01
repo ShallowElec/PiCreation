@@ -53,12 +53,11 @@ const locations = { local: '本机', remote: '自有远程机器', owned: '本�
 
 /** Turned down for a limit the person set in words (`TurnLimits`), which a yes of theirs does not lift. */
 export class LimitRefusal extends KernelError {
-  constructor(
-    message: string,
-    /** What the person reads of it, where `message` is for the model. */
-    readonly why = message,
-  ) {
+  /** What the person reads of it, where `message` is for the model. */
+  readonly why: string
+  constructor(message: string, why = message) {
     super('refused', message)
+    this.why = why
   }
 }
 

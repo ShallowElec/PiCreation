@@ -777,10 +777,8 @@ it.each([
   const receipts = async () => (await agent.state(OWNER)).receipts
   await agent.prompt('画一张灯塔')
   await expect.poll(async () => (await receipts()).length).toBe(1)
-  if (!runs) {
-    await decide()
-    await expect.poll(async () => (await receipts()).length).toBe(2)
-  }
+  if (!runs) await decide()
+  await expect.poll(async () => (await receipts()).length).toBe(runs ? 1 : 2)
   expect((await receipts())[0]?.notes).toContain('按你补充的要求，没有执行「生成」：本次仅允许在本机运行')
   expect(queued()).toEqual([])
 })
