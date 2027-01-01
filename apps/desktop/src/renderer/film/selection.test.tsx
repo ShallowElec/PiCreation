@@ -242,7 +242,7 @@ it('keeps a fast script edit readable, then reveals the updated seventh shot and
   })
   await paint()
   await pass(LINGER_MS - 1)
-  expect([shown.valueOf('剧本'), store.state.agentLine, shown.focused()]).toEqual([script, false, undefined])
+  expect([shown.valueOf('剧本'), store.state.agentLine, shown.focused()]).toEqual([script, true, undefined])
   await pass(1)
   expect(pages.board.selected(shown, store)).toEqual(['s7'])
   expect(shown.scrolled().map((s) => s.attrs.class)).toContain('story-shot board-row selected')

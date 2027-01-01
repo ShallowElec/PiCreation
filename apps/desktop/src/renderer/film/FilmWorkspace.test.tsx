@@ -124,6 +124,7 @@ function page(filmJob = job(), dir = '/projects/tide') {
     runs: [],
     downloads: { downloads: [] },
     asks: [],
+    questions: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
     backend: { models: [], backends: [], runsOn: {} },

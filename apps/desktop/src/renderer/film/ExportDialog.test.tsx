@@ -86,6 +86,8 @@ beforeEach(() => {
     documentId: 'document',
     document: { nodes: {}, edges: {} },
     runs: [],
+    asks: [],
+    questions: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
     preferences: defaultPreferences('1'),
@@ -881,13 +883,24 @@ it.each([
   },
 )
 
-it('reopens the exact inspected record from a folded receipt even when a newer export exists', async () => {
+it('reopens the exact inspected record from the conversation even when a newer export exists', async () => {
   vi.spyOn(api, 'agentRecoveries').mockResolvedValue([])
   const { page, record } = inspectHistory()
   await page.settle(() =>
     store.set({
       exportDialog: null,
       agentPrompts: [{ turn: 'review', text: '验片' }],
+      talk: [
+        {
+          turn: 'review',
+          at: 1,
+          parts: [
+            { is: 'asked', text: '验片' },
+            { is: 'said', text: '已完成。' },
+          ],
+          ended: { at: 2, outcome: 'unverified', exportId: record.id, message: '黑边仍需复核' },
+        },
+      ],
       agent: {
         ...store.state.agent!,
         receipts: [
@@ -911,12 +924,12 @@ it('reopens the exact inspected record from a folded receipt even when a newer e
   )
   page.show(
     <>
-      <PromptLine store={store} open={false} close={vi.fn()} covered={false} field={createRef()} />
+      <PromptLine store={store} open close={vi.fn()} covered={false} field={createRef()} />
       <ExportRecord store={store} />
     </>,
   )
   expect(page.text()).toContain('黑边仍需复核')
-  expect(page.text()).not.toContain('已完成')
+  expect(page.text()).toContain('已完成。')
   await page.settle(() => store.set({ workspace: 'script' }))
   await page.click('处理验片问题')
   expect(store.state).toMatchObject({ workspace: 'edit', opened: { episode: 'episode', cuts: { episode: 'cut' } }, openAgent: true })

@@ -1032,7 +1032,8 @@ it('completes a read-only export check with an actionable blocker instead of rep
     .toMatchObject({
       turn,
       outcome: 'done',
-      reply: '时间线没有画面。下一步：添加分镜或放入已有画面',
+      reply: '完成',
+      notes: ['时间线没有画面', '下一步：添加分镜或放入已有画面'],
     })
   expect((await kernel.agentState()).creation).toMatchObject({ state: 'blocked', checksOnly: true, reason: '时间线没有画面' })
   expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({
@@ -1057,7 +1058,7 @@ it('keeps a missing FFmpeg and its remedy ahead of a duration mismatch, includin
         turn,
         outcome: 'unverified',
         message: reason,
-        reply: `${reason}。下一步：${next}`,
+        reply: '完成',
       })
     expect((await kernel.agentState()).creation).toMatchObject(creation)
     expect((await kernel.activity({})).entries.find((entry) => entry.turn === turn && entry.kind === 'end')).toMatchObject({

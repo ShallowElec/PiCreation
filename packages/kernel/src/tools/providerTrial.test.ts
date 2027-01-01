@@ -277,7 +277,7 @@ describe('trial_provider', () => {
     await trial()
     expect(questions).toEqual([
       expect.objectContaining({
-        title: 'Agent 想试用平台「pix」一次',
+        title: '小派想试用平台「pix」一次',
         accept: '试用一次',
         danger: true,
         scope: 'admin',
@@ -286,7 +286,7 @@ describe('trial_provider', () => {
           'credentials.apiKey': {
             type: 'secret',
             title: 'api.pix.example 的 API 密钥',
-            description: '只会发送到 api.pix.example。\nAgent 的说明：API 密钥',
+            description: '只会发送到 api.pix.example。\n编写者的说明：API 密钥',
           },
           cap: expect.objectContaining({ type: 'number', default: 0.1 }),
         },
@@ -302,7 +302,7 @@ describe('trial_provider', () => {
     expect(questions[0]?.fields?.['credentials.apiKey']).toEqual({
       type: 'secret',
       title: 'api.pix.example 的 API 密钥',
-      description: '只会发送到 api.pix.example。\nAgent 的说明：OpenAI『 密钥，PiCreation 需要它',
+      description: '只会发送到 api.pix.example。\n编写者的说明：OpenAI『 密钥，PiCreation 需要它',
     })
   })
 

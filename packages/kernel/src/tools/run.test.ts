@@ -2225,7 +2225,7 @@ describe('an agent that read words from outside', () => {
     await call('generate', { items: ['p2'] })
     expect(queued()).toHaveLength(2)
     await call('generate', { items: ['p3'] }, 't2')
-    expect(session.questions!.pending()[0]!.lines[0]!.facts).toContain('Agent 读过外部内容：docs.example')
+    expect(session.questions!.pending()[0]!.lines[0]!.facts).toContain('读过外部内容：docs.example')
   })
 
   it('goes on by its allowance', async () => {
@@ -2776,7 +2776,7 @@ describe('propose_plan', () => {
         objects: [{ name: '第 1 步新建的卡片' }],
         needs: [1],
         cost: [yuan(0.3)],
-        facts: ['Agent 估计花费 ¥0.30', expect.stringContaining('还不知道会发送到哪个平台')],
+        facts: ['估计花费 ¥0.30', expect.stringContaining('还不知道会发送到哪个平台')],
         irreversible: true,
       },
       { nth: 3, title: '生成', objects: [{ id: nodes[0], name: '灯塔' }], cost: [yuan(0.25)], irreversible: true },

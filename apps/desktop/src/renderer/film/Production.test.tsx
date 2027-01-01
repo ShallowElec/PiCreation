@@ -856,7 +856,7 @@ it('offers what a followed agent wants to show elsewhere while a tool is at work
     heard({ client, account: drafterOf(store.state), agent: 'x', name: 'Codex', title: '查看草稿', manual: false, target }),
   )
   expect([store.state.workspace, page.said().includes('取消')]).toEqual(['edit', false])
-  expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('Codex 建议：查看给 Agent 的草稿')
+  expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('Codex 建议：查看给小派的草稿')
 })
 
 it('says that a tool’s work stopped when another person’s undo took its version away', async () => {

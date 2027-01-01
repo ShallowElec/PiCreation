@@ -303,7 +303,7 @@ describe('Dispatcher', () => {
     expect(await call('remove', { items: ['p1'] }, { tier: 'edit' })).toEqual({ text: 'deleted' })
     expect(session.bus.document.nodes[a]).toBeUndefined()
     expect(waited).toMatchObject([
-      { agent: 'Agent', node: a, lines: [{ title: '删除图片', objects: [{ id: a, name: '灯塔' }], irreversible: true }] },
+      { agent: '小派', node: a, lines: [{ title: '删除图片', objects: [{ id: a, name: '灯塔' }], irreversible: true }] },
     ])
   })
 
@@ -799,7 +799,7 @@ describe('Dispatcher', () => {
       const { call, ran, waited, registry } = await setup(answer)
       registry.register(fetchTool(ran))
       const result = await call('fetch_model', {}, { admin: true })
-      expect(waited).toMatchObject([{ agent: 'Agent', lines: [{ title: '下载', facts: ['Pixel'] }] }])
+      expect(waited).toMatchObject([{ agent: '小派', lines: [{ title: '下载', facts: ['Pixel'] }] }])
       expect({ ran, isError: result.isError === true }).toEqual({ ran: answer === 'accept' ? ['fetch'] : [], isError: answer !== 'accept' })
     },
   )
