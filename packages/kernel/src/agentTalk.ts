@@ -210,24 +210,37 @@ export class AgentTalk {
     await this.#write(session, account)
   }
 
-  /** What was said in the turns before `turn` that are not in `known`, newest kept, for a model that was not there. */
-  async recap(session: Session, account: string, holder: string, turn: string, known: ReadonlySet<string>): Promise<string[]> {
+  /**
+   * What was said in the turns before `turn` that are not in `known`, newest kept, for a model that was not there; and
+   * the turns that are not to be told again, those left out for room included, which would come after newer ones. One
+   * still running is told again with its end.
+   */
+  async recap(
+    session: Session,
+    account: string,
+    holder: string,
+    turn: string,
+    known: ReadonlySet<string>,
+  ): Promise<{ lines: string[]; told: string[] }> {
     const thread = this.#thread(session, account)
     await thread.loaded
     const lines: string[] = []
     let left = RECAP
-    for (const kept of thread.turns.toReversed()) {
-      if (kept.turn === turn || known.has(kept.turn) || kept.forgotten || (kept.private && kept.holder !== holder)) continue
+    const missed = thread.turns.filter(
+      (kept) => kept.turn !== turn && !known.has(kept.turn) && !kept.forgotten && (!kept.private || kept.holder === holder),
+    )
+    const told = missed.filter(({ ended }) => ended).map((kept) => kept.turn)
+    for (const kept of missed.toReversed()) {
       for (const part of kept.parts.toReversed()) {
         if (!('text' in part)) continue
         const line = `${part.is === 'said' ? 'you' : 'person'}: ${part.text}`
         // The newest may be longer than all there is room for; how it began and ended says more than nothing.
-        if (line.length > left) return [...lines, ...(left > SHORTEST ? [middleCut(line, left)] : [])].toReversed()
+        if (line.length > left) return { lines: [...lines, ...(left > SHORTEST ? [middleCut(line, left)] : [])].toReversed(), told }
         left -= line.length
         lines.push(line)
       }
     }
-    return lines.toReversed()
+    return { lines: lines.toReversed(), told }
   }
 
   #thread(session: Session, account: string): Thread {

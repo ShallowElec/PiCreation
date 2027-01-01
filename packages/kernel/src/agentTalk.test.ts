@@ -94,6 +94,62 @@ it('goes on after a restart, and the model is told what was said before', async 
   expect(heard[0]).toContain('主角叫阿澈。')
 })
 
+/** A reply that keeps the last message its request held, as a turn that is new to the model brings it. */
+const hears =
+  (into: string[], reply = '好'): FauxResponseStep =>
+  ({ messages }) => {
+    into.push(JSON.stringify(messages.at(-1)))
+    return fauxAssistantMessage(reply)
+  }
+
+it('tells the model what was said before a restart once, and never what there was no room for', async () => {
+  const first = await start([fauxAssistantMessage('最早说的。'), fauxAssistantMessage(`开头${'长'.repeat(7_000)}结尾`)])
+  for (const [i, text] of ['一', '二'].entries()) {
+    await say(first.kernel, text)
+    await ended(first.kernel, first.documentId, i + 1)
+  }
+  await first.kernel.close()
+
+  const heard: string[] = []
+  const { kernel, documentId } = await start([hears(heard), hears(heard)])
+  for (const [i, text] of ['三', '四'].entries()) {
+    await say(kernel, text)
+    await ended(kernel, documentId, i + 3)
+  }
+  expect(heard.map((words) => [words.includes('结尾'), words.includes('最早说的。')])).toEqual([
+    [true, false],
+    [false, false],
+  ])
+})
+
+it('tells the model of a turn still running on another device again once that is over, and then no more', async () => {
+  const [laptop, tablet] = [editor('laptop'), editor('tablet')]
+  const heard: string[] = []
+  const [asked, reply] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const slow: FauxResponseStep = async () => {
+    asked.resolve()
+    await reply.promise
+    return fauxAssistantMessage('灯塔画好了。')
+  }
+  const { kernel, documentId } = await start([slow, hears(heard), hears(heard), hears(heard)])
+  await say(kernel, '画灯塔', { client: 'l', principal: laptop })
+  await asked.promise
+  const ask = async (text: string, turns: number) => {
+    await say(kernel, text, { client: 't', principal: tablet })
+    await ended(kernel, documentId, turns, tablet)
+  }
+  await ask('一', 1)
+  reply.resolve()
+  await ended(kernel, documentId, 2, tablet)
+  await ask('二', 3)
+  await ask('三', 4)
+  expect(heard.map((words) => [words.includes('画灯塔'), words.includes('灯塔画好了。')])).toEqual([
+    [true, false],
+    [true, true],
+    [false, false],
+  ])
+})
+
 it('is one conversation from every page of a person', async () => {
   const seen: number[] = []
   const answer: FauxResponseStep = ({ messages }) => {
