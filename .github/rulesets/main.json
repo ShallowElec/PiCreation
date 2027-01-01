@@ -29,6 +29,7 @@
           { "context": "Diff hygiene" },
           { "context": "Doc translations" },
           { "context": "Code checks" },
+          { "context": "Unit tests" },
           { "context": "E2E" },
           { "context": "Plugin checks" }
         ]
