@@ -623,7 +623,6 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     await draftAt(window, [0.4, 0.3])
     const card = window.locator('.draft-card')
     await expect(card.locator('.card2d-field')).toBeFocused()
-    await expect(card.locator('.card2d-empty')).toBeVisible()
     await expect(card.locator('[data-tip^="模型："]')).toBeVisible()
     await expect(card.getByRole('button', { name: '生成', exact: true })).toBeVisible()
     // Its button says what it does even in the two tight rows of a model with tiers, as the fake backend's first is.
@@ -725,11 +724,10 @@ test('the sample keeps both 底图 links visible but reveals picture settings on
     const image = night.locator('.card2d-media')
     const title = night.getByText('夜晚灯塔', { exact: true })
     const output = night.locator('[data-port]')
-    const like = night.getByRole('button', { name: /^喜欢/ })
     const missing = night.getByText(/^缺 \d+ 项$/)
     const pictureOnly = async () => {
       await expect(image).toBeInViewport({ ratio: 1 })
-      for (const part of [title, night.locator('.card2d-body'), output, like, missing, inspectorOf(window)]) await expect(part).toBeHidden()
+      for (const part of [title, night.locator('.card2d-body'), output, missing, inspectorOf(window)]) await expect(part).toBeHidden()
     }
     await pictureOnly()
     await image.hover()
@@ -762,7 +760,7 @@ test('the sample keeps both 底图 links visible but reveals picture settings on
     await expect(input.getByText('在这张上重绘')).toBeVisible()
 
     await image.click()
-    for (const part of [title, output, like, missing]) await expect(part).toBeVisible()
+    for (const part of [title, output, missing]) await expect(part).toBeVisible()
     await expect(night.locator('.card2d-prompt')).toHaveText(/at night/)
     await expect((await openParams(window)).getByText('海边灯塔', { exact: true })).toBeVisible()
     await expect(branch).not.toHaveCSS('color', rest)
@@ -836,7 +834,7 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
   }
 })
 
-test('the sample’s 9:7 picture open at 100% keeps 重新生成 and every chip but 模型 whole, each with ⌄, once its estimate arrives', async () => {
+test('the sample’s 9:7 picture open at 100% keeps 重新生成 and every chip whole, each with ⌄, once its estimate arrives', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -857,7 +855,7 @@ test('the sample’s 9:7 picture open at 100% keeps 重新生成 and every chip 
     await expect(word).toHaveText(/^重新生成/)
     const { scrollWidth, clientWidth } = await word.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
-    // Every chip the row keeps reads whole and shows ⌄, but 模型, whose long name is the one cut where room runs out.
+    // Every chip reads whole and shows ⌄, 模型 too: a name that leaves no room for the others has a row of its own.
     const chips = await card.locator('.card2d-row .chip:has(> .card2d-value)').evaluateAll((all) =>
       all.map((chip) => {
         const value = chip.querySelector('.card2d-value')
@@ -869,9 +867,8 @@ test('the sample’s 9:7 picture open at 100% keeps 重新生成 and every chip 
         }
       }),
     )
-    const kept = chips.filter((c) => !c.tip?.startsWith('模型：'))
-    expect(kept.length).toBeGreaterThan(0)
-    expect(kept).toEqual(kept.map((c) => ({ ...c, whole: true, chevron: true })))
+    expect(chips.length).toBeGreaterThan(1)
+    expect(chips).toEqual(chips.map((c) => ({ ...c, whole: true, chevron: true })))
   } finally {
     await app.close()
   }
@@ -1065,6 +1062,7 @@ test('an open card with no room under its picture goes with it as the canvas is 
           apart: [Math.round(body!.left - media!.left), Math.round(body!.top - media!.top)],
           right: media!.right,
           foot: media!.bottom,
+          under: body!.top >= media!.bottom,
           inside: body!.left >= 0 && body!.top >= 0 && body!.right <= innerWidth && body!.bottom <= innerHeight,
           caret: document.activeElement === field && field?.selectionStart,
         }
@@ -1096,8 +1094,8 @@ test('an open card with no room under its picture goes with it as the canvas is 
     await field.press('ArrowRight')
     await expect.poll(async () => (await at()).inside).toBe(true)
     await card.locator('.card2d-body').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
-    const { apart } = await at()
-    expect(apart[1]).toBeLessThan(0)
+    const { apart, under } = await at()
+    expect(under).toBe(false)
 
     expect(await pan(0, -120)).toEqual([apart, apart, apart, apart])
     expect(await at()).toMatchObject({ apart, inside: true, caret: 1 })
@@ -2991,7 +2989,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await draftAt(window, [0.3, 0.2])
     const card = window.locator('.draft-card')
     // The 运行于 chip, beside 模型.
-    const where = card.locator('.card2d-shared .chip').last()
+    const where = card.locator('.card2d-chips .chip').nth(1)
     await expect(where).toHaveText('未选运行位置')
     await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
     await card.locator('[data-tip^="模型："]').click()
@@ -3027,6 +3025,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await window.keyboard.press('Escape')
     await expect(window.locator('.node.selected')).toHaveCount(0)
     await node(window, '灯塔').click()
+    await openCard(node(window, '灯塔'))
     await expect(node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
   } finally {
     await first.close()
@@ -3036,6 +3035,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
   try {
     const window = await second.firstWindow()
     await node(window, '灯塔').click()
+    await openCard(node(window, '灯塔'))
     await expect(node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
     await expect(node(window, '灯塔').locator('.card2d-run')).toBeEnabled()
     await expect(node(window, '灯塔').locator('.card2d-go')).not.toHaveClass(/\bblocked\b/)

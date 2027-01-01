@@ -189,6 +189,7 @@ test('the inspector of a picture with an input and a text for its prompt does no
     const lighthouse = node(window, '雾中灯塔')
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
+    await openCard(cabin)
     await cabin.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     // The new snippet's field takes the keys; left, the drag below types nothing into it.
@@ -224,7 +225,7 @@ test('a model and where it runs, picked in 更多参数 while the card is too sm
     await expect(card).toBeVisible(TWO_RUNS)
     const panel = await openParams(window)
     await openCard(card)
-    const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-shared .chip').last()]
+    const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-chips .chip').nth(1)]
 
     await expect(panel.locator('[data-tip^="模型："]')).toHaveCount(0)
     for (let out = 0; out < 2; out++) await window.keyboard.press('Control+Minus')

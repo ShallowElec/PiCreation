@@ -25,6 +25,7 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
     await lighthouse.click()
+    await openCard(lighthouse)
     await lighthouse.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
@@ -69,6 +70,7 @@ test('a text’s line let go on empty canvas drops a new picture the text adds t
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    await openCard(node(window, '雾中灯塔'))
     await node(window, '雾中灯塔').getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')

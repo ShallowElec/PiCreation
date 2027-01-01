@@ -85,7 +85,7 @@ test('L likes the selected picture, and F fades every picture not liked', async 
     await expect(liked).toBeVisible()
     await media(window, '甲').click()
     await expect(liked).toBeHidden()
-    await expect(node(window, '甲').getByRole('button', { name: /^喜欢/ })).toBeVisible()
+    await expect(window.locator('.toolbar2d').getByRole('button', { name: /^喜欢/ })).toBeVisible()
     await window.keyboard.press('f')
     await expect(node(window, '甲')).toHaveCSS('opacity', '0.16')
     await expect(node(window, '乙')).toHaveCSS('opacity', '1')
