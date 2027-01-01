@@ -35,6 +35,8 @@ export interface ActivityChange {
   title?: string
   before?: ActivityValue
   after?: ActivityValue
+  /** What came, a card or what it shows, is a picture, not a video, a sound or a card of another kind. */
+  still?: true
   /** For a key or a token, of which nothing else is kept. */
   secret?: 'replaced' | 'removed'
 }
@@ -52,6 +54,7 @@ export const changeSchema = z.object({
   title: z.string().optional(),
   before: valueSchema.optional(),
   after: valueSchema.optional(),
+  still: z.literal(true).optional(),
   secret: z.enum(['replaced', 'removed']).optional(),
 })
 
@@ -62,8 +65,8 @@ export function joined(changes: readonly ActivityChange[], later: readonly Activ
     const at = all.findIndex((c) => c.node === change.node && c.field === change.field && c.line === change.line)
     if (at < 0) all.push(change)
     else {
-      const { after: _was, ...first } = all[at]!
-      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }) }
+      const { after: _was, still: _still, ...first } = all[at]!
+      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }), ...(change.still && { still: change.still }) }
     }
   }
   return all
@@ -71,6 +74,9 @@ export function joined(changes: readonly ActivityChange[], later: readonly Activ
 
 /** The `reason` of a run that failed because someone called it off. */
 export const CANCELLED = '已取消'
+
+/** The `title` of a run of a card's edit steps alone, whose results stay when its turn is undone. */
+export const EDIT_RUN = '运行编辑步骤'
 
 export interface ActivityEntry {
   id: string

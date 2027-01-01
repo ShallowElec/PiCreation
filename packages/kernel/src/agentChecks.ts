@@ -382,7 +382,8 @@ export class PictureReview {
     const failed = (message: string) => ({ outcome: 'error' as const, message })
     for (const entry of this.#runs.values()) {
       if (entry.outcome === 'failed') return failed(`有一张没做出来：${entry.reason ?? '请看任务详情'}`)
-      if (entry.outcome !== 'done') return { notes: ['还在生成，做好的会出现在画布上'] }
+      // The conversation says for as long as it is so that some are still being made.
+      if (entry.outcome !== 'done') return {}
     }
     const missing = '生成文件缺失、已更改或无法读取，请检查任务结果。'
     let reviewed = this.#files.size > 0 || this.#selected.size > 0

@@ -1,9 +1,9 @@
 /** What a task came to, for 「任务结果」 and 活动: a line for each card, film record and setting it changed, worked out from 活动 alone. */
-import { equal } from '@picreation/core'
-import { CANCELLED, joined, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
+import { CANCELLED, EDIT_RUN, joined, type ActivityChange, type ActivityValue, type ActivityView } from '@picreation/kernel/shared/activity'
 import { SETTLED } from '@picreation/kernel/shared/api'
 import { readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
+import { isPicture, standingOf } from '@picreation/kernel/shared/turnCounts'
 import type { Cost } from '@picreation/plugin-api'
 import type { State } from '../store'
 import { isAgent, keptOutside, startedRuns, type Task } from './tasks'
@@ -26,10 +26,14 @@ export interface Line {
   /** What it showed before and shows since, where that changed. */
   picture?: { before?: ActivityValue; after?: ActivityValue }
   came?: 'new' | 'deleted'
+  /** The card came or shows something else, which is a picture. */
+  still?: true
   /** Its last run in the task. */
   run?: ActivityView
   /** A run of the task made a picture on it. */
   made: boolean
+  /** Only runs of its edit steps did. */
+  edited?: boolean
   /** What its runs cost. */
   cost: Cost[]
   /** All that `entries` did to it was undone. */
@@ -45,34 +49,6 @@ function undoneOf(entry: ActivityView, id: string, travels: readonly ActivityVie
   const last = mine.find(({ targets }) => !targets || targets.some((target) => target.id === id))
   return { undone: last?.kind === 'undo', kept: !!last?.kept?.includes(id) }
 }
-
-/** `changes` with those of the lines into one role as one, from all it was fed by to all it is. */
-function byRole(changes: readonly ActivityChange[]): ActivityChange[] {
-  const roles = Map.groupBy(changes, ({ line, field }) => (line === undefined ? undefined : field))
-  return changes.flatMap((change): ActivityChange[] => {
-    if (change.line === undefined) return [change]
-    const all = roles.get(change.field)!
-    const side = (when: 'before' | 'after') =>
-      all.flatMap(({ [when]: value }) => (value && 'text' in value ? [value.text || '未命名'] : [])).join('、')
-    const [was, is] = [side('before'), side('after')]
-    // A line it drew and took away again leaves nothing on either side.
-    if (all[0] !== change || (!was && !is)) return []
-    return [
-      {
-        ...(change.node !== undefined && { node: change.node }),
-        field: change.field,
-        ...(was && { before: { text: was } }),
-        ...(is && { after: { text: is } }),
-      },
-    ]
-  })
-}
-
-/** Whether a change leaves things as they were. A text cut short may differ in what is not here, and one without values did change. */
-const isNothing = ({ before, after }: ActivityChange) =>
-  !!before && !!after && equal(before, after) && !('text' in before && before.length !== undefined)
-
-const isPicture = (value: ActivityValue | undefined): value is { asset: string } => !!value && 'asset' in value
 
 /** The lines of `task`, in the order it came to each; `all` are the project's entries, which say what was undone since. */
 export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
@@ -108,6 +84,7 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
     else if (kind === 'run')
       for (const { id, name } of targets) {
         const line = lineOf(id, name)
+        if (changes.length) line.edited = entry.title === EDIT_RUN && (!line.made || !!line.edited)
         Object.assign(line, { run: entry, made: line.made || changes.length > 0, cost: sumCosts([...line.cost, ...cost]) })
         line.changes = joined(line.changes, changes)
       }
@@ -122,15 +99,9 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
       }
   }
   return [...lines.values()].flatMap((line): Line[] => {
-    const card = line.changes.find(({ field }) => field === 'card')
-    const shown = line.changes.find(({ field }) => field === 'picture')
-    // It made it and deleted it again.
-    if (card && !card.before && !card.after) return []
-    const before = [card?.before, shown?.before].find(isPicture)
-    const after = card && !card.after ? undefined : [shown?.after, card?.after].find(isPicture)
-    const changes = byRole(line.changes.filter((change) => change !== card && change !== shown && !isNothing(change)))
-    const came = !card || (card.before && card.after) ? undefined : card.after ? 'new' : 'deleted'
-    const picture = equal(before, after) ? undefined : { ...(before && { before }), ...(after && { after }) }
+    const standing = standingOf(line.changes)
+    if (!standing) return []
+    const { came, still, changes, picture } = standing
     const unlisted = !came && !changes.length && line.entries.some(({ more }) => more)
     if (!came && !picture && !changes.length && !line.run && !line.outside && !unlisted) return []
     const undos = line.entries.map((entry) => undoneOf(entry, line.id, travels))
@@ -140,6 +111,7 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
         ...line,
         changes,
         ...(came && { came }),
+        ...(still && { still }),
         ...(unlisted && { unlisted }),
         ...(picture && { picture }),
         undone,

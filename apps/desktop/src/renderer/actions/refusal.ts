@@ -1,6 +1,7 @@
 /** What the kernel's refusals say to the user. */
 import type { Outcome } from '@picreation/core'
 import type { Declined } from '@picreation/kernel/shared/calls/document'
+import { stepName } from './stepName'
 
 /**
  * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
@@ -24,8 +25,10 @@ export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, tra
   if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return travel === '撤销' ? STEP_BY_STEP : NOT_REDONE
-  if (outcome.code === 'conflict' && outcome.held) return `没有撤销「${outcome.label}」：卡片有生成的图片或正在生成，已保留`
-  if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
+  if (outcome.code === 'conflict') {
+    const step = stepName(outcome.label ?? '')
+    return outcome.held ? `没有撤销${step}：卡片有生成的图片或正在生成，已保留` : `无法${travel}${step}：之后有人改过同一处`
+  }
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   // The call itself failed, which `send` has put into words.
   if (outcome.rev < 0) return outcome.message

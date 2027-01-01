@@ -121,8 +121,8 @@ const isCost = (v: unknown): v is Cost => typeof v === 'object' && v !== null &&
 
 /** `value` of `field` in words; undefined for a picture, and for what has none, as a list. */
 export function valueText(field: string, value: ActivityValue | undefined, names: Names): string | undefined {
-  // An id says nothing to anyone.
-  if (!value || 'asset' in value || field === 'shotId') return undefined
+  // An id says nothing to anyone, nor does it that a card shows something.
+  if (!value || 'asset' in value || field === 'shotId' || field === 'picture') return undefined
   const v = 'text' in value ? value.text : value.value
   if (typeof v === 'boolean') return v ? '开' : '关'
   if (v === null) return field === 'budget' ? '不限' : field.startsWith('agent.') ? '自动' : '无'

@@ -15,6 +15,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import { send, tell } from '../actions/commands'
+import { stepName } from '../actions/stepName'
 import { api, randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
@@ -334,7 +335,7 @@ function History({ store }: { store: Store }) {
         type="button"
         className="home-nav-btn"
         aria-label="撤销"
-        data-tip={undo ? `撤销「${undo}」 ${keyOf('undo')}` : '撤销'}
+        data-tip={undo ? `撤销${stepName(undo)} ${keyOf('undo')}` : '撤销'}
         disabled={!undo}
         onClick={() => void act.undo(store)}
       >
@@ -344,7 +345,7 @@ function History({ store }: { store: Store }) {
         type="button"
         className="home-nav-btn"
         aria-label="重做"
-        data-tip={redo ? `重做「${redo}」 ${keyOf('redo')}` : '重做'}
+        data-tip={redo ? `重做${stepName(redo)} ${keyOf('redo')}` : '重做'}
         disabled={!redo}
         onClick={() => void act.redo(store)}
       >
@@ -362,8 +363,8 @@ function HistoryRows({ store, close }: { store: Store; close(): void }) {
   }
   return (
     <div className="home-menu-rows">
-      {undo && <Item onClick={pick(() => act.undo(store))}>撤销「{undo}」</Item>}
-      {redo && <Item onClick={pick(() => act.redo(store))}>重做「{redo}」</Item>}
+      {undo && <Item onClick={pick(() => act.undo(store))}>撤销{stepName(undo)}</Item>}
+      {redo && <Item onClick={pick(() => act.redo(store))}>重做{stepName(redo)}</Item>}
     </div>
   )
 }

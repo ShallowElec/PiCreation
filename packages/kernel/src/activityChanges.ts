@@ -1,11 +1,12 @@
 /** What an entry of 活动 says of changes and arguments: the names of cards, the fields that changed and their values, cut short. */
 import { equal, type Change, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { z } from 'zod'
-import type { ActivityChange, ActivityEntry, ActivityValue } from './shared/activity'
+import { joined, type ActivityChange, type ActivityEntry, type ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
 import { cardTitle, readImage, RECIPE_TITLES, shownResult } from './shared/image'
-import { stillOf } from './shared/media'
+import { kindOf, stillOf } from './shared/media'
 import { cardSettings } from './shared/shotPlaces'
+import { countWords, standingOf } from './shared/turnCounts'
 import { deref } from './tools/handles'
 
 /** The longest text kept whole, and what is kept of a longer one at each end. */
@@ -66,7 +67,33 @@ const pictureOf = (node: NodeRecord | undefined): ActivityValue | undefined => {
   const p = readImage(node)
   const result = p && shownResult(p)
   const asset = result && stillOf(result)
-  return asset === undefined || !asset ? undefined : { asset }
+  return asset ? { asset } : undefined
+}
+
+/** What card `node` shows: its file, and the value it is kept as, which for a sound or a video without a still is only that there is one. */
+export function shownOn(node: NodeRecord | undefined): { file: string; value: ActivityValue; still: boolean } | undefined {
+  const p = readImage(node)
+  const result = p && shownResult(p)
+  return result ? { file: result.asset, value: pictureOf(node) ?? { value: true }, still: kindOf(result) === 'image' } : undefined
+}
+
+/** That card `node` shows `is` now and not `was`. */
+export function pictureChange(node: string, was: ReturnType<typeof shownOn>, is: ReturnType<typeof shownOn>): ActivityChange[] {
+  if (was?.file === is?.file) return []
+  return [
+    {
+      ...{ node, field: 'picture' },
+      ...(was && { before: was.value }),
+      ...(is && { after: is.value, ...(is.still && { still: true as const }) }),
+    },
+  ]
+}
+
+/** Whether the card is a picture: it shows a still, or with nothing made yet makes one. */
+function isStill(node: NodeRecord | undefined): boolean {
+  const p = readImage(node)
+  const shown = p && shownResult(p)
+  return !!p && (shown ? kindOf(shown) : (p.recipe?.output ?? 'image')) === 'image'
 }
 
 /** The name people know record `id` by, in `document` or as `was` when it is gone from there. */
@@ -116,9 +143,15 @@ function nodeChanges(
   const [was, is] = [pictureOf(before), pictureOf(after)]
   // With no picture there is still a side the card was on, which says whether it came or went.
   if (!before || !after)
-    return [{ node: id, field: 'card', ...(before && { before: was ?? { value: true } }), ...(after && { after: is ?? { value: true } }) }]
+    return [
+      {
+        ...{ node: id, field: 'card' },
+        ...(before && { before: was ?? { value: true } }),
+        ...(after && { after: is ?? { value: true }, ...(isStill(after) && { still: true as const }) }),
+      },
+    ]
   const [old, now] = [readImage(before), readImage(after)]
-  const picture = equal(was, is) ? [] : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
+  const picture = pictureChange(id, shownOn(before), shownOn(after))
   const recipe = Object.keys(old && now ? RECIPE_TITLES : {}).flatMap((key) =>
     differs(id, `recipe.${key}`, old!.recipe?.[key as keyof typeof RECIPE_TITLES], now!.recipe?.[key as keyof typeof RECIPE_TITLES], cut),
   )
@@ -140,6 +173,22 @@ function changedPiece(was: NodeRecord | undefined, now: NodeRecord | undefined):
     const item = after.find((one, index) => !Array.isArray(before) || !equal(one, before[index]))
     if (typeof item?.id === 'string') return item.id
   }
+}
+
+/** What `changes` did to the records of `document`, of which runs drew `redrawn` anew, in a few words, the most first; undefined where they left nothing to count. */
+export function turnWords(changes: readonly Change[], document: ProjectDocument, redrawn?: ReadonlySet<string>): string | undefined {
+  const fields = joined([], changesOf(changes, document, (text) => text).changes ?? [])
+  const records = [...Map.groupBy(fields, ({ node }) => node ?? '')].flatMap(([id, all]) => {
+    const standing = standingOf(all)
+    return standing ? [{ id, ...standing, redrawn: redrawn?.has(id) }] : []
+  })
+  return (
+    countWords(records)
+      .sort(([a], [b]) => b - a)
+      .slice(0, 2)
+      .map(([, text]) => text)
+      .join('，') || undefined
+  )
 }
 
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */

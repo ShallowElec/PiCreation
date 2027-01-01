@@ -458,6 +458,15 @@ it('keeps the new document and its edits when the previous session arrives last 
   expect([store.state.documentId, store.state.rev, Object.keys(store.state.doc.nodes)]).toEqual(['new', 1, ['new picture']])
 })
 
+it('takes the next step to undo as 小派 ends a turn, which changes nothing in the document, and not one from before a change', async () => {
+  const { openOnce, lastSource } = tab()
+  const store = await openOnce()
+  lastSource()!.fire('update', added(1, 'user', 'new picture'))
+  lastSource()!.fire('history', { rev: 1, history: { undo: '小派：加了 1 张图', undoRev: 1 } })
+  lastSource()!.fire('history', { rev: 0, history: { undo: '旧的' } })
+  expect(store.state.history).toEqual({ undo: '小派：加了 1 张图', undoRev: 1 })
+})
+
 it('keeps changes to the document, saving, spending and preferences heard while taking the session again', async () => {
   const { openOnce, lastSource } = tab()
   const store = await openOnce()

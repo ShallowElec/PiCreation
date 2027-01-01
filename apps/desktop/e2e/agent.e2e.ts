@@ -275,6 +275,13 @@ test('what 小派 was asked and said stays in the conversation, over a restart t
     const talk = window.locator('.ask-panel')
     await expect(talk).toContainText('雾中灯塔')
     await expect(talk).toContainText('加好了。')
+    // The bar's undo takes the whole turn and says whose it was; its redo brings that back.
+    const bar = window.locator('.header-history')
+    await bar.getByRole('button', { name: '撤销' }).click()
+    await expect(window.locator('.node')).toHaveCount(0)
+    await expect(window.getByText('已撤销小派的「加了 1 张图」')).toBeVisible()
+    await bar.getByRole('button', { name: '重做' }).click()
+    await expect(window.locator('.node')).toHaveCount(1)
     await endOf(window).click()
     await talk.getByRole('button', { name: '全部撤销' }).click()
     await expect(window.locator('.node')).toHaveCount(0)

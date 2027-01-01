@@ -1,6 +1,8 @@
-import type { NodeRecord } from '@picreation/core'
+import type { Change, NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
-import { atMost, briefly, changesOf } from './activityChanges'
+import { atMost, briefly, changesOf, turnWords } from './activityChanges'
+import { recipe } from './fakeFilm'
+import { IMAGE } from './shared/image'
 
 /** What an entry keeps of a card's text that was `was` and is `is`. */
 function kept(was: string, is: string) {
@@ -36,4 +38,50 @@ it('leaves moves out of an entry before any other change', () => {
   const words = Array.from({ length: 5 }, (_, i) => ({ node: `n${i}`, field: 'text' }))
   const { changes = [], more } = atMost([...moves, ...words])
   expect([changes.length, changes.slice(-5), more]).toEqual([40, words, 25])
+})
+
+const node = (id: string, params: object = {}, type = 'note') => ({ id, type, position: { x: 0, y: 0 }, params: { name: id, ...params } })
+const picture = (id: string, params: object = {}) =>
+  node(id, { recipe: null, results: [], current: 0, size: 260, steps: [], outputs: {}, ...params }, IMAGE)
+const makes = (id: string, output: string) => picture(id, { recipe: { ...recipe, output } })
+type Node = ReturnType<typeof node>
+const change = (before: Node | undefined, after: Node | undefined): Change =>
+  ({ table: 'nodes', id: (after ?? before)!.id, before, after }) as Change
+const edit = (id: string) => change(node(id), node(id, { text: '改' }))
+
+it.each<[string, Change[], string | undefined]>([
+  ['pictures, the most first', [edit('a'), ...['b', 'c'].map((id) => change(undefined, picture(id)))], '加了 2 张图，改了 1 处'],
+  ['cards that are not all pictures', [change(undefined, picture('a')), change(undefined, node('b'))], '加了 2 张卡片'],
+  [
+    'two kinds of three',
+    [edit('a'), edit('b'), change(node('c'), undefined), change(node('d'), undefined), change(undefined, picture('e'))],
+    '删了 2 张卡片，改了 2 处',
+  ],
+  [
+    'a picture card made, then set to make a video',
+    [change(undefined, makes('a', 'image')), change(makes('a', 'image'), makes('a', 'video'))],
+    '加了 1 张卡片',
+  ],
+  ['a card made, then written', [change(undefined, node('a')), edit('a')], '加了 1 张卡片'],
+  ['a card made and deleted again', [change(undefined, node('a')), change(node('a'), undefined)], undefined],
+  ['the first edit of a film’s record', [change(undefined, node('story/episode-1', {}, 'story'))], '改了 1 处'],
+])('names a turn after %s', (_, changes, words) => {
+  const nodes = Object.fromEntries(changes.flatMap(({ id, after }) => (after ? [[id, after]] : [])))
+  expect(turnWords(changes, { nodes, edges: {} } as never)).toBe(words)
+})
+
+it.each([
+  ['pictures', ['png', 'png'], '重画了 2 张图'],
+  ['a picture and a video', ['png', 'mp4'], '重新生成了 2 项'],
+  ['sounds, which have no still,', ['wav', 'wav'], '重新生成了 2 项'],
+])('names a turn that drew %s anew', (_, kinds, words) => {
+  const shows = (id: string, file: string, kind: string) => {
+    const still = { asset: `${file.repeat(64)}.png`, width: 16, height: 16 }
+    const video = { ...still, asset: `${file.repeat(64)}.mp4`, kind: 'video', poster: still.asset }
+    const sound = { ...still, asset: `${file.repeat(64)}.wav`, kind: 'audio' }
+    return picture(id, { results: [{ png: still, mp4: video, wav: sound }[kind]] })
+  }
+  const changes = kinds.map((kind, i) => change(shows(`n${i}`, 'a', kind), shows(`n${i}`, 'b', kind)))
+  const nodes = Object.fromEntries(changes.map(({ id, after }) => [id, after]))
+  expect(turnWords(changes, { nodes, edges: {} } as never, new Set(Object.keys(nodes)))).toBe(words)
 })

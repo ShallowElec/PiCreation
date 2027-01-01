@@ -1,5 +1,5 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
-import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
+import { EDIT_RUN, type ActivityNews, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
@@ -68,7 +68,7 @@ const ran: ActivityView = {
   outcome: 'done',
   cost: [{ amount: 0.12, currency: 'USD' }],
   targets: [{ id: 'dusk', name: '黄昏' }],
-  changes: [{ node: 'dusk', field: 'picture', after: { asset } }],
+  changes: [{ node: 'dusk', field: 'picture', after: { asset }, still: true }],
 }
 
 /** The page of a project whose conversation the kernel has as `kept`. */
@@ -144,6 +144,54 @@ it('gives a screen reader whole sentences, not what is still being said', async 
   const midway = times()
   await view.says({ turn: 't1', at: 2000, parts: [...parts, { is: 'did', title: '检查图片' }] })
   expect([midway, times()]).toEqual([1, 2])
+})
+
+it.each([
+  ['pictures', [true, true], '加了 2 张图'],
+  ['a picture and a note', [true, false], '加了 2 张卡片'],
+])('counts %s that came as the name of the undo step does', async (_, stills, words) => {
+  const changes = stills.map((still, i) => ({
+    node: `n${i}`,
+    field: 'card',
+    after: { value: true },
+    ...(still && { still: true as const }),
+  }))
+  const made: ActivityView = { ...ran, id: 'made', kind: 'tool', title: '添加卡片', effect: 'edit', cost: [], changes }
+  const view = await page([turn()], {}, [made])
+  expect(view.text()).toContain(`用时 38 秒，${words}`)
+})
+
+it('says that pictures are still being made only until they are', async () => {
+  const going: ActivityView = { ...ran, outcome: 'running', changes: [] }
+  const view = await page([turn()], {}, [going])
+  expect(view.text()).toContain('还在生成，做好的会出现在画布上')
+  await view.ends(ran)
+  expect(view.text()).not.toContain('还在生成')
+})
+
+it('says of a picture drawn anew what the undo step says, and that it was undone once its run says so', async () => {
+  const changes = [{ node: 'dusk', field: 'picture', before: { asset: 'old.png' }, after: { asset }, still: true as const }]
+  const again: ActivityView = { ...ran, changes, targets: [{ id: 'dusk', name: '黄昏' }] }
+  const view = await page([turn()], {}, [again])
+  expect(view.text()).toContain('重画了 1 张图')
+  expect(view.text()).not.toMatch(/已撤销|新图/)
+  await view.ends({ ...again, undone: true })
+  expect(view.text()).toContain('重画了 1 张图，已撤销')
+})
+
+it.each([
+  ['drawn anew', { before: { value: true }, after: { value: true } }, '重新生成了 1 项'],
+  ['made', { after: { value: true } }, '生成了 1 项'],
+])('calls no sound a picture that was %s', async (_, sides, words) => {
+  const view = await page([turn()], {}, [{ ...ran, changes: [{ node: 'dusk', field: 'picture', ...sides }] }])
+  expect(view.said()).toContain(`明细：花了 US$0.12，用时 38 秒，${words}`)
+})
+
+it('does not call it drawn anew where only edit steps ran, whose picture an undo leaves', async () => {
+  const sides = { before: { asset: 'old.png' }, after: { asset }, still: true as const }
+  const edit: ActivityView = { ...ran, title: EDIT_RUN, changes: [{ node: 'dusk', field: 'picture', ...sides }] }
+  const view = await page([turn()], {}, [edit])
+  expect(view.said()).toContain('明细：花了 US$0.12，用时 38 秒，出了 1 张新图')
 })
 
 it('ends with the picture, what to do with it, and cost, time and changes in one line', async () => {

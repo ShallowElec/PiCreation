@@ -45,12 +45,17 @@ export interface CutTarget {
 /** A turn may visit the same place twice. Its last step survives on the receipt even if the page never saw it run. */
 export type AgentStep = { index: number; label: string; reason?: string } & (CutTarget | { node: string; rev: number })
 
+/** What the name of a 小派 turn begins with in the undo history. */
+export const PIA = '小派：'
+/** The name of a turn that nobody is told of. */
+export const PRIVATE_TURN = `${PIA}私人对话`
+
 /** A turn of the built-in agent under way. */
 export interface AgentTurn {
   turn: string
   /** The page that asked for it. */
   client?: string
-  /** What the turn is called in the undo history, `小派：` and the start of the prompt. */
+  /** What the turn is called in the undo history while it runs, `PIA` and the start of the prompt. */
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string

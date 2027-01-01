@@ -311,13 +311,16 @@ export function Tips() {
       window.removeEventListener('blur', hide)
     }
   }, [])
-  // Looked at on each frame: a control re-rendered away, or moved by a transform, tells no event the tip hears.
+  // Looked at on each frame: a control re-rendered away or with another tip, or moved by a transform, tells no event the
+  // tip hears.
   useEffect(() => {
     if (!tip) return
     let frame = 0
     const watch = () => {
       const at = tip.element.isConnected && tip.element.getBoundingClientRect()
       if (!at || Math.abs(at.left - tip.anchor.left) > 1 || Math.abs(at.top - tip.anchor.top) > 1) return setTip(null)
+      const text = tip.element.getAttribute('data-tip')
+      if (text !== tip.text) return setTip(text ? { ...tip, text } : null)
       frame = requestAnimationFrame(watch)
     }
     frame = requestAnimationFrame(watch)

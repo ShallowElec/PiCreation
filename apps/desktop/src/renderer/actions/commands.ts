@@ -23,7 +23,7 @@ import { withPreferences, type PreferencesPatch } from '@picreation/kernel/share
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import type { Declined, EditedSince, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Declined, EditedSince, TurnUndone, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import { readFrame } from '@picreation/kernel/shared/frame'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
@@ -45,6 +45,7 @@ import { ASK_TO_EDIT } from '../ui/labels'
 import { allRects } from './added'
 import { changedAt } from './changedAt'
 import { explain, isOutdated, NOT_REDONE, STEP_BY_STEP } from './refusal'
+import { stepName } from './stepName'
 
 /** Only error reporting and its links use the mounted page. Document edits always name their store. */
 let pageStore: Store | undefined
@@ -692,7 +693,7 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
   if (!outcome || !operation.current()) return false
   const { store } = operation
   if (outcome.ok) {
-    const result = outcome.result as Undone
+    const result = outcome.result as Undone & Partial<TurnUndone>
     const { state } = store
     // A frame is kept for the cards somebody added to it since, so it is not offered for deletion.
     const {
@@ -701,25 +702,28 @@ async function undone(operation: Operation, outcome: UndoOutcome | void, what?: 
       made = [],
     } = Object.groupBy(result.held ?? [], (id) => (readFrame(state.doc.nodes[id]) ? 'frames' : isAwaited(state, id) ? 'making' : 'made'))
     const pictures = made.flatMap((id) => state.doc.nodes[id] ?? [])
-    const took = `已撤销${what ?? `「${result.label}」`}`
+    const took = `已撤销${what ?? stepName(result.label)}`
     const kept = [
       ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
       ...(making.length ? [`${making.length} 张卡片正在生成，已保留`] : []),
       ...(pictures.length ? [`保留了 ${howManyNew(pictures)}`] : []),
       ...(frames ? ['画框里还有卡片，已保留'] : []),
+      ...(result.paid ? ['花费不退'] : []),
     ]
     if (result.restored) {
       // What was kept is there no more to be kept: the task is as its agent left it.
       store.set({ keptCards: new Map() })
-      toast(`已恢复「${result.label}」`)
-    } else if (kept.length) {
+      toast(`已恢复${stepName(result.label)}`)
+    } else if (kept.length && !result.turn) {
       const said = [took, ...kept].join('，')
       const drop = () => void (operation.current() && removeCards(store, made, undefined, isListed))
       if (pictures.length) toast(said, UNDO_MS, { label: '删除', run: drop })
       else toast(said)
     }
-    const tell = () => stepNotice(store, took, result.rev, 'redo')
-    if (!isListed) await showChanged(operation, result.nodes, outcome.rev, result.restored || kept.length ? undefined : tell)
+    const tell = () => stepNotice(store, [took, ...kept].join('，'), result.rev, 'redo')
+    // A whole turn of 小派's goes at one press, which the person may not have meant: it always says so, with the way back.
+    if (result.turn) tell()
+    if (!isListed) await showChanged(operation, result.nodes, outcome.rev, result.restored || kept.length || result.turn ? undefined : tell)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
 }
@@ -852,6 +856,8 @@ async function redone(operation: Operation, outcome: UndoOutcome | void): Promis
   if (!outcome || !operation.current()) return
   if (outcome.ok) {
     const result = outcome.result as Undone
-    await showChanged(operation, result.nodes, outcome.rev, () => stepNotice(operation.store, `已重做「${result.label}」`, result.rev))
+    await showChanged(operation, result.nodes, outcome.rev, () =>
+      stepNotice(operation.store, `已重做${stepName(result.label)}`, result.rev),
+    )
   } else if (outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }

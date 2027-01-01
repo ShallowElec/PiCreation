@@ -8,11 +8,12 @@ import type { AgentTurn, Receipt } from '@picreation/kernel/shared/agent'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { money, readImage, sumCosts, titleAt } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
+import { countWords, isRedrawn } from '@picreation/kernel/shared/turnCounts'
 import type { TalkEnd, TalkPart, TalkTurn } from '@picreation/kernel/shared/talk'
 import { memo, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
-import { linesOf, type Line } from '../activity/outcome'
+import { hasSettled, linesOf, type Line } from '../activity/outcome'
 import { tasksOf, undoIdOf, wasUndone, type Task } from '../activity/tasks'
 import type { Read } from '../activity/useActivity'
 import { clock, taskCostText } from '../activity/words'
@@ -247,15 +248,15 @@ function Details({
   const requests = useStore(store, (s) => s.openRequests)
   const names = useNames(store)
   const cost = task ? taskCostText(task, read, requests) : ''
-  const added = lines.filter(({ came }) => came === 'new').length
-  const made = lines.filter(({ made, came }) => made && came !== 'new').length
-  const changed = lines.filter(({ came, changes, unlisted }) => came !== 'new' && (came || changes.length || unlisted)).length
+  const settings = lines.filter(({ setting }) => setting).length
+  const counted = lines.filter(({ setting }) => !setting).map((line) => ({ ...line, redrawn: line.made }))
+  const made = counted.filter((line) => line.made && line.came !== 'new' && !isRedrawn(line))
   const facts = [
     cost === '待确认' ? '花费待确认' : cost && cost !== '无费用记录' ? `花了 ${cost}` : '',
     `用时 ${lasted(end.at - turn.at)}`,
-    added ? `加了 ${added} 张卡片` : '',
-    made ? `出了 ${made} 张新图` : '',
-    changed ? `改了 ${changed} 处` : '',
+    ...countWords(counted).map(([, words]) => words),
+    settings ? `改了 ${settings} 项设置` : '',
+    made.length ? (made.every(({ still }) => still) ? `出了 ${made.length} 张新图` : `生成了 ${made.length} 项`) : '',
     task && wasUndone(task) ? '已撤销' : '',
   ].filter(Boolean)
   // The record is read back only for who asks what an old turn did.
@@ -333,6 +334,7 @@ function HowEnded({ store, turn, end, task, last }: { store: Store; turn: TalkTu
           <SettingsText store={store} text={note} />
         </p>
       ))}
+      {task && !hasSettled(task.entries) && <p className="talk-note">还在生成，做好的会出现在画布上</p>}
       <CutReceipt store={store} end={end} plan={creation} last={last} />
       {last && end.outcome === 'capped' && (
         <button type="button" className="btn small" onClick={() => jump(store, { ...placeAt('external-agents'), setting: 'turnCap' })}>

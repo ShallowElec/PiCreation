@@ -989,6 +989,12 @@ export interface Update {
   history: History
 }
 
+/** Those steps where the document, at revision `rev`, did not change: 小派 began a turn, whose steps are nobody's to undo till then, or ended it. */
+export interface HistoryNews {
+  rev: number
+  history: History
+}
+
 /**
  * Whether the open project's changes are in its file: being written, written, or the last write failed, with why. Sent
  * as it changes, so a burst of changes is one `saving` and one outcome.
@@ -1119,6 +1125,7 @@ export const EVENTS = {
   /** A turn of the hearer's conversation with 小派, as it goes on, or that the conversation was cleared. */
   talk: person<TalkNews>('edit'),
   update: project<Update>('view'),
+  history: project<HistoryNews>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
   openRequests: person<OpenRequest[]>('view'),

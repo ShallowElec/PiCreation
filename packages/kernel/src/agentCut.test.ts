@@ -8,6 +8,7 @@ import { shot } from './fakeFilm'
 import { replying } from './fixtures/decided'
 import { createKernel } from './kernel'
 import { BUILTIN } from './shared/agentMode'
+import type { History } from './shared/api'
 import type { Principal } from './shared/auth'
 import { activeCut, filmId, readFilm } from './shared/film'
 import { followCut } from './shared/followCut'
@@ -62,6 +63,8 @@ it('edits the open version in place, plays to the end of the closing title and u
       return { versions: episode.cuts.map((cut) => cut.id), cut: followCut(document, episode, activeCut(episode), NOTHING_OFFERED) }
     }
     const before = await view()
+    const heard: History[] = []
+    kernel.on('history', ({ history }) => heard.push(history))
     const { turn } = await kernel.agentPrompt('第二镜缩到一秒，片尾接一秒黑底标题「归航」')
     await expect
       .poll(async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn))
@@ -71,6 +74,14 @@ it('edits the open version in place, plays to the end of the closing title and u
     expect(cut.clips.map((clip) => clip.frames)).toEqual([48, 24])
     expect(cut.captions).toMatchObject([{ text: '归航', start: 72, frames: 24 }])
     expect(filmLength(playedCut(cut))).toBe(96)
+    // The page's own undo takes it too, which it heard as the turn ended, and names the cut it changes.
+    const { history } = await kernel.session()
+    expect(heard.at(-1)).toEqual(history)
+    expect(history).toMatchObject({ undo: '小派：改了 1 处', undoCuts: [filmId('cut', 'episode-1', cut.id)] })
+    expect(await kernel.undo()).toMatchObject({ ok: true, result: { turn } })
+    expect(await view()).toEqual(before)
+    expect(await kernel.redo()).toMatchObject({ ok: true })
+    expect(filmLength(playedCut((await view()).cut))).toBe(96)
     expect(await kernel.undoTurn(turn)).toMatchObject({ ok: true })
     expect(await view()).toEqual(before)
   } finally {

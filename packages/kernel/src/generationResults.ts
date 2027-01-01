@@ -1,3 +1,4 @@
+import type { NodeRecord } from '@picreation/core'
 import { studioDataSchema, trajectorySchema, type ExportMeta, type Made, type Output, type StudioData } from '@picreation/plugin-api'
 import { sameGeneration } from './shared/delivery'
 import { studioMedia, studioOutput, type Studio, type StudioMedia, type Layer } from './shared/studio'
@@ -24,6 +25,8 @@ interface GenerationResultsOptions {
   kept: Pick<KeptRuns, 'finish' | 'written'>
   paid: Pick<PaidRequests, 'find' | 'told'>
   error: (error: unknown) => void
+  /** Hears that what the run of `origin` made shows in the place of another result of the card, as `before` shows it. */
+  redrawn: (origin: RunOrigin, before: NodeRecord) => void
 }
 
 /** Validate the entire result before any of its files leave the request directory. */
@@ -385,7 +388,8 @@ export class GenerationResults {
    * run; whether it did. When the node was deleted meanwhile the files stay in assets/ unused, and the turn made nothing.
    */
   #addResults(node: string, results: Result[], origin: RunOrigin | undefined, shown: number): boolean {
-    const p = readImage(this.#use.edits.bus.document.nodes[node])
+    const { bus } = this.#use.edits
+    const p = readImage(bus.document.nodes[node])
     if (this.#use.edits.closed || !p) return false
     // A picture the same as one the node has, as a fixed seed makes again, is that one: shown, but not listed twice.
     const listed = [...p.results]
@@ -396,6 +400,9 @@ export class GenerationResults {
       if (i < shown) current ??= at
     }
     this.#use.edits.system(node, { results: listed, current: current ?? p.current }, origin?.call)
+    const now = bus.document.nodes[node]
+    if (origin && now && p.results.length && now.params['current'] !== p.current)
+      this.#use.redrawn(origin, { ...now, params: { ...now.params, current: p.current } })
     const call = origin?.call === undefined ? undefined : runEntry(origin.call, node)
     for (const by of [origin?.turn, origin?.actor, call]) if (by !== undefined) this.#generated.set(by, this.generated(by) + results.length)
     return true

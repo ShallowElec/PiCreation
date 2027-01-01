@@ -216,6 +216,7 @@ function start(
     },
     {
       update: (update) => {
+        if (!('broadcast' in update)) return emit('history', update)
         emit('update', update)
         // A card pasted, or brought back by an undo, may carry a model a backend here lacks, read for the person who did.
         if (update.broadcast.changes.some(bringsSource)) void parts.carried.ensure(parts.personAt(update.broadcast.actor))

@@ -53,6 +53,72 @@ function setup() {
   }
 }
 
+describe('the undo of a page after a turn of 小派', () => {
+  const over = (s: ReturnType<typeof setup>) => s.bus().endTurn(agent.turn, '小派：改了 2 处')
+  const begun = () => {
+    const s = setup()
+    s.bus().startTurn(agent.turn, agent.actor)
+    return s
+  }
+
+  it.each([
+    ['takes back the rest and keeps it', 'accept', { ok: true, result: { label: '小派：改了 2 处', turn: 't1' } }, 0],
+    ['leaves all of it', 'decline', { ok: false, code: 'declined' }, 5],
+  ] as const)('asks about what the person changed of it since, and %s', async (_, action, outcome, x) => {
+    const s = begun()
+    const tower = s.edited()
+    const moved = s.create('海')
+    s.run('node.move', { moves: [{ id: moved, position: { x: 5, y: 5 } }] }, agent)
+    over(s)
+    s.answer({ answer: action === 'accept' ? { action, values: {} } : { action } })
+    expect(await undoAsking(s.parts, 'user', 'tab-1')).toMatchObject(outcome)
+    expect(s.asked).toMatchObject([
+      { title: '你之后改过其中 1 处', details: [{ text: '「灯塔」' }], accept: '撤销其余', decline: '取消', client: 'tab-1' },
+    ])
+    expect([s.bus().document.nodes[tower]?.params['prompt'], s.bus().document.nodes[moved]?.position.x]).toEqual(['mine', x])
+  })
+
+  it('takes nothing back once 小派 began again while the question was open, least of all the edit that was to stay', async () => {
+    const s = begun()
+    const tower = s.create('灯塔', agent)
+    over(s)
+    s.run('node.setParams', { id: tower, params: { name: 'mine' } })
+    s.bus().startTurn('t2', agent.actor)
+    s.run('node.move', { moves: [{ id: tower, position: { x: 5, y: 5 } }] }, { ...agent, turn: 't2' })
+    s.run('node.setParams', { id: tower, params: { prompt: 'night' } }, { ...agent, turn: 't2' })
+    s.bus().endTurn('t2')
+    s.run('node.setParams', { id: tower, params: { prompt: 'mine' } }, { actor: 'external:codex' })
+    const was = s.bus().document
+    s.answer({ answer: { action: 'accept', values: {} }, meanwhile: () => s.bus().startTurn('t3', agent.actor) })
+    expect(await undoAsking(s.parts, 'user', undefined)).toMatchObject({ ok: false, message: '小派又开始了，停下后再撤销' })
+    expect(s.bus().document).toBe(was)
+    // That change was an external agent's, not the person's.
+    expect(s.asked.map(({ title }) => title)).toEqual(['其中 1 处之后又改过'])
+  })
+
+  it('asks too where the person wrote the same field, and nothing where they changed something else', async () => {
+    const s = begun()
+    const [fog, sea] = [s.create('雾'), s.create('海')]
+    const write = (id: string, params: object, by = {}) => s.run('node.setParams', { id, params }, by)
+    write(fog, { prompt: 'night' }, agent)
+    write(fog, { seed: 7 })
+    write(sea, { prompt: 'night' }, agent)
+    over(s)
+    await undoAsking(s.parts, 'user', 'tab-1')
+    const { nodes } = s.bus().document
+    expect([s.asked, nodes[fog]?.params, nodes[sea]?.params]).toEqual([[], { name: '雾', seed: 7 }, { name: '海' }])
+
+    s.bus().startTurn('t2', agent.actor)
+    const second = { ...agent, turn: 't2' }
+    write(fog, { prompt: 'dawn' }, second)
+    write(fog, { prompt: 'mine' })
+    write(sea, { prompt: 'dawn' }, second)
+    s.bus().endTurn('t2')
+    await undoAsking(s.parts, 'user', 'tab-1')
+    expect([s.asked.length, s.bus().document.nodes[fog]?.params['prompt']]).toEqual([1, 'mine'])
+  })
+})
+
 describe('undoAsking', () => {
   it.each(['undo', 'undoTurn'])('asks about what %s would destroy through the agent gate, never again at the page', async (id) => {
     const { parts, bus, asked, edited } = setup()

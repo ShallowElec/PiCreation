@@ -1,5 +1,5 @@
 /** One observable page. The kernel supplies the session; the film writer overlays edits not yet saved on its document. */
-import type { Session, Update } from '@picreation/kernel/shared/api'
+import type { HistoryNews, Session, Update } from '@picreation/kernel/shared/api'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { PAUSED } from '@picreation/kernel/shared/rpc'
 import type { Cost, Json } from '@picreation/plugin-api'
@@ -79,7 +79,7 @@ export class Store {
   /** A drop invalidates a pending snapshot even if the page was still offline from the previous drop. */
   #session = 0
   /** Keep changes until the snapshot identifies the document. A lost stream leaves only the wait for a fresh one. */
-  #held: { updates: Update[]; slices: Partial<SessionState> } | 'waiting' | null = null
+  #held: { updates: (Update | HistoryNews)[]; slices: Partial<SessionState> } | 'waiting' | null = null
   readonly #leaving = new Set<() => void>()
   /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
   cuts = 0
@@ -200,11 +200,15 @@ export class Store {
     else this.set(patch)
   }
 
-  update(update: Update): void {
+  update(update: Update | HistoryNews): void {
     // Paused, the page hears of another project if of any.
     if (this.#state.paused || this.#state.signedOut || this.#held === 'waiting') return
     if (this.#held) {
       this.#held.updates.push(update)
+      return
+    }
+    if (!('broadcast' in update)) {
+      if (update.rev === this.#state.rev) this.set({ history: update.history })
       return
     }
     const next = projectUpdate(this.#state, update)
@@ -376,11 +380,11 @@ async function loadNext(by: string, home: boolean, store: Store | null, prepare?
  * taken again before the page is online; when another project opens, or was opened meanwhile, the page loads anew.
  */
 export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
-  const early: Update[] = []
+  const early: (Update | HistoryNews)[] = []
   /** What the kept channels pushed before the store existed, merged, to apply once it does. */
   let earlySlices: Partial<SessionState> = {}
   let store: Store | null = null
-  api.on('update', (update) => (store ? store.update(update) : early.push(update)))
+  for (const channel of ['update', 'history'] as const) api.on(channel, (news) => (store ? store.update(news) : early.push(news)))
   keepSlices((patch) => (store ? store.pushed(patch) : Object.assign(earlySlices, patch)))
   api.on('error', toast)
   // What the kernel runs of the plugins is set as it starts; the gateway starts it again once no one is at it.

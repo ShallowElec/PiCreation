@@ -66,6 +66,7 @@ export function documentRoutes(
   const undoing = ({ principal, agent }: CallContext): UndoParts => ({
     bus: () => current().bus,
     ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
+    session: current,
     ...current().stepAccount(accountOf(principal)),
     ...(agent && { grant: () => agent.grant('undo') }),
   })

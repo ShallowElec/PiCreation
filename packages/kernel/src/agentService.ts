@@ -1,6 +1,6 @@
 /**
  * The built-in agent in the kernel: one conversation per project and person, its turns run as the actor
- * `agent:builtin` through the dispatcher, each turn's writes undone as one step under its prompt, what its model calls
+ * `agent:builtin` through the dispatcher, each turn's writes undone as one step under what it did, what its model calls
  * cost put in the project's ledger and weighed against the turn's caps, and its logins asked of the person through
  * Ask. `@picreation/agent` holds no policy; everything a turn may do is decided here, by the dispatcher and by the bus.
  */
@@ -50,6 +50,8 @@ import { askerOf, isNo, titleOf, type Question } from './questions'
 import { inNews } from './tools/questions'
 import type { Session } from './session'
 import {
+  PIA,
+  PRIVATE_TURN,
   builtinAgent,
   type AgentRecovery,
   type AgentState,
@@ -719,6 +721,7 @@ export class AgentService {
     running.status = openingStatus('view', running.checksOnly, conversation.limits.compute)
     conversation.running = running
     this.#turns.set(running.turn, running)
+    session.turnBegan(running.turn, running.actor)
     running.asked = this.#talk.begin(
       session,
       account,
@@ -1574,6 +1577,7 @@ export class AgentService {
     const stopTracking = session.runs.listen((states) => {
       if (!running.stop.signal.aborted && running.pictures.track(session, turn, states)) this.#changed()
     })
+    let changes: readonly Change[]
     let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'notes' | 'detail' | 'failure' | 'recommendation' | 'exportId' | 'evidence'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
@@ -1644,7 +1648,8 @@ export class AgentService {
       stopTracking()
       running.edits?.close()
       stopWatching()
-      session.bus.endTurn(turn)
+      changes = session.bus.turnChanges(turn)
+      session.turnEnded(turn, running.learning || running.learningUnavailable ? PRIVATE_TURN : running.label)
       this.#turns.delete(turn)
       this.#o.live?.turnEnded(turn)
       if (conversation.running === running) {
@@ -1654,7 +1659,6 @@ export class AgentService {
       }
     }
     const { actor, account, label, task } = running
-    const changes = session.bus.turnChanges(turn)
     if (ended.outcome === 'error' && changes.length) ended.outcome = 'partial'
     if (ended.outcome === 'done') {
       const facts = await running.pictures.facts(session, turn)
@@ -1852,9 +1856,7 @@ export class AgentService {
       }
     }
     running.label =
-      running.learning || running.learningUnavailable
-        ? '小派：私人对话'
-        : `小派：${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
+      running.learning || running.learningUnavailable ? PRIVATE_TURN : `${PIA}${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
     if (this.#o.open() !== session || running.stop.signal.aborted) return ''
     const caller = this.#caller(running, running.stop.signal)
     const result = await this.#o.dispatcher.call(
@@ -2155,7 +2157,7 @@ export class AgentService {
     activity?.listen((entry) => {
       if (entry?.kind === 'undo' || entry?.kind === 'redo') {
         // History has moved, but the calls' own amendments come later. A single call can be undone before the rest of its turn.
-        const receipt = this.#ended.get(session)?.find((r) => r.wrote && entry.of?.some((id) => activity.get(id)?.turn === r.turn))
+        const receipt = this.#ended.get(session)?.find((r) => entry.of?.some((id) => activity.get(id)?.turn === r.turn))
         if (!receipt) return
         if (entry.kind === 'undo') {
           if (session.bus.stepsOf(receipt.turn).length) return
