@@ -8,7 +8,7 @@ import { excerpt } from './read'
 const megapixels = (pixels: number) => `${Math.round(pixels / 1e4) / 100} MP`
 const said = (text: string, max: number) => excerpt(shownSaid(text, []), max)
 /** What a person or a page wrote on a card, in marks it cannot close itself, so that it does not pass for a fact beside it. */
-const quoted = (text: string) => `「${said(text, 120).replace(/[「」]/g, '"')}」`
+const quoted = (text: string, max = 120) => `「${said(text, max).replace(/[「」]/g, '"')}」`
 
 /** The sizes `m` draws; none for one that takes no size, such as a workflow that sets its own. */
 function sizeFacts({ limits, takes }: BackendModel): string[] {
@@ -54,11 +54,13 @@ export function modelWords(m: BackendModel, card?: LibraryEntry['card']): string
 /** `card` is that of its file in the library, `item` what its backend offers to download it as; a fact nobody states is left out. */
 export function modelFacts(m: BackendModel, card?: LibraryEntry['card'], item?: LibraryItem): string[] {
   const terms = m.licence ?? item?.licence
-  const licence = terms ? `${terms.name}${terms.commercial ? '' : ' (restricted commercial use)'}` : card?.licence
+  const licence = terms
+    ? said(`${terms.name}${terms.commercial ? '' : ' (restricted commercial use)'}`, 80)
+    : card?.licence && quoted(card.licence, 80)
   return [
     ...sizeFacts(m),
     ...pictureFacts(m),
     // An editing tool's own guide states its terms.
-    ...(licence && !(m.creative?.studio && terms) ? [`licence ${said(licence, 80)}`] : []),
+    ...(licence && !(m.creative?.studio && terms) ? [`licence ${licence}`] : []),
   ]
 }

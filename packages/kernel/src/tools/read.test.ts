@@ -774,10 +774,12 @@ describe('find_models', () => {
     const find = tools(undefined, { ...info, models }, undefined, undefined, [entry])
     const [hint, first, second, third] = (await find('find_models')).text.split('\n')
     expect(hint).toMatch(/^Call find_models with text .*trigger words/)
-    expect(first).toContain('best at 1.05 MP, at most 3.15 MP · longest side 2048 · up to 4 reference pictures · licence Apache-2.0')
+    expect(first).toContain('best at 1.05 MP, at most 3.15 MP · longest side 2048 · up to 4 reference pictures · licence 「Apache-2.0」')
     expect(first).not.toMatch(/about|notes|trigger/)
     const named = (await find('find_models', { text: 'drawn' })).text
-    expect(named).toContain('licence Apache-2.0 · about: Flux · 6.5 GB · notes: 「擅长风景" · free，见 x」 · trigger words: 「ohwx, sks」')
+    expect(named).toContain(
+      'licence 「Apache-2.0」 · about: Flux · 6.5 GB · notes: 「擅长风景" · free，见 x」 · trigger words: 「ohwx, sks」',
+    )
     expect(named).not.toContain('Call find_models')
     expect(second).toContain('sizes 1280×720 · licence Community (restricted commercial use)')
     expect(third).not.toMatch(/about|sizes|side|pictures|trigger|licence/)
