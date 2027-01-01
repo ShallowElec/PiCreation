@@ -12,6 +12,8 @@ import {
   type CastMember,
   type Recipe,
 } from '@picreation/kernel/shared/image'
+import { withEnglish } from '@picreation/kernel/shared/promptLanguage'
+import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
 import type { JobCheck } from '@picreation/kernel/shared/places'
 import { cardSettings } from '@picreation/kernel/shared/shotPlaces'
 import { pickedRecipe, type BoardPick } from '@picreation/kernel/shared/shotRecipe'
@@ -54,6 +56,8 @@ export interface ShotMake {
   /** The card that is to show it, made already; none until its picture is asked for. */
   card?: string
   recipe: Recipe
+  /** `recipe` as it runs, with all the words that go out. */
+  runs: Recipe
   /** Its platform has the job of its last run already, which is waited for at no further cost. */
   ordered?: true
   stop: MakeStop | null
@@ -203,6 +207,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
   const envs = useStore(store, (s) => s.envs)
   const settings = useStore(store, (s) => s.settings)
   const picks = useStore(store, (s) => s.boardPicks)
+  const english = useStore(store, (s) => s.shotEnglish)
   const requests = useStore(store, (s) => s.openRequests)
   const device = useDeviceKey(store)
   const kinds = useEditSteps(store)
@@ -223,8 +228,14 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
         const [isBusy, stopped, left] = states[i] ?? [false, '', 0]
         if (isBusy || shotShows(doc, shot.id)) return []
         if (card === undefined) {
-          const recipe = shotStart(store, doc, episode, shot.id)
+          const start = shotStart(store, doc, episode, shot.id)
           const of = { shotId: shot.id }
+          const settings = newSettings(doc, of, start)
+          const says = {
+            prompt: withSettings(shotPrompt(doc, shot.id, start.output) ?? '', settings),
+            negative: withAvoided(start.negative, settings),
+          }
+          const recipe = withEnglish(start, says, english)
           const inputs = inputsOf(shot)
           const ask: Ask = {
             key: JSON.stringify([
@@ -244,6 +255,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
             {
               shot,
               recipe,
+              runs: { ...recipe, ...says },
               count: recipe.count,
               stop: newStop(store, doc, shot, recipe),
               ask,
@@ -275,17 +287,17 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
           },
         }
         const plan = () => ({ recipe: runs, sockets: runSockets(doc, card, runs, backend) })
-        return [{ shot, card, recipe, count: left, stop: stopOf(store, card), ask, plan }]
+        return [{ shot, card, recipe, runs, count: left, stop: stopOf(store, card), ask, plan }]
       })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest is read of the store: what it tells is of these
-    [store, doc, episode, backend, models, plugins, envs, settings, picks, requests, device, kinds, ran],
+    [store, doc, episode, backend, models, plugins, envs, settings, picks, english, requests, device, kinds, ran],
   )
   const waits = ({ card }: { card?: string }) => card !== undefined && !!lostJob({ openRequests: requests }, card)
   const answers = useChecks(made.map((make) => (make.stop || waits(make) ? undefined : make.ask)))
-  return made.map(({ shot, card, recipe, count, stop, plan }, i) => {
+  return made.map(({ shot, card, recipe, runs, count, stop, plan }, i) => {
     const answer = answers[i]
-    const about = { shot: shot.id, ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }), recipe }
+    const about = { shot: shot.id, ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }), recipe, runs }
     if (!answer) return { ...about, stop, cost: null }
     if (!answer.one.ok) {
       const reason = `无法生成：${answer.one.reason || '引擎不支持当前参数，请检查模型设置。'}`

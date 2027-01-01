@@ -91,6 +91,15 @@ const job = (inputs: Input[], overrides: Partial<Recipe> = {}): Job => ({ node: 
 const files = (asset: string) => `/project/assets/${asset}`
 
 describe('requestFor', () => {
+  it('sends the English kept beside the words of a recipe', () => {
+    const english = [
+      { of: '灯塔', text: 'a lighthouse' },
+      { of: '文字', text: 'text' },
+    ]
+    const sent = requestFor(job([], { negative: '文字', english }), 0, { controls: [] }, files, '/tmp/run')
+    expect(sent).toMatchObject({ prompt: 'a lighthouse', negative: 'text' })
+  })
+
   it('never turns a queued sound into more expensive speech when its model stops offering sound effects', async () => {
     const sound = job([], { output: 'audio', prompt: '风声', duration: 4, tier: 'standard', count: 1 })
     const platform = (amount: number, uses: Record<string, { operation: string }>) =>
@@ -489,7 +498,9 @@ describe('Backends', () => {
       })
       const models = [file('card', { steps: 9, cfg: 1 }), file('model', { steps: 9 }), file('family'), { ...file('other'), family: 'flux' }]
       for (const id of ['local', 'cloud']) backends.catalog(id, { ...offering('m'), samplers: ['euler'], models })
-      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: { steps: 40, cfg: 5 } }, { id: 'flux' }])
+      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: { steps: 40, cfg: 5 }, promptLanguages: ['en'] }, { id: 'flux' }])
+      for (const { family, promptLanguages } of backends.info(OWNER).models)
+        expect(promptLanguages).toEqual(family === 'sdxl' ? ['en'] : undefined)
       backends.libraryModels([
         {
           ...{ id: 'path:/m/card', path: '/m/card', copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0 },
@@ -501,6 +512,25 @@ describe('Backends', () => {
         expect(
           Object.fromEntries(backends.info(OWNER).models.flatMap((m) => (m.backend === backend ? [[m.id, m.samplingDefaults]] : []))),
         ).toEqual(start)
+    })
+
+    it('start with a sampler only where the backend has it with its schedule, and its steps are not those of a faster file', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const start = { steps: 25, cfg: 7, sampler: 'dpmpp_2m', scheduler: 'karras', negative: 'blurry', pixels: 1024 * 1024 }
+      const file = (id: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ id, name: id, tiers: [], family: 'sdxl', ...more })
+      const sizes = [{ width: 1024, height: 1024 }]
+      const models = [file('own'), file('fast', { samplingDefaults: { steps: 4, cfg: 1 } }), file('sized', { limits: { sizes } })]
+      backends.catalog('local', { ...offering('m'), samplers: ['euler', 'dpmpp_2m'], schedulers: ['normal', 'karras'], models })
+      backends.catalog('cloud', { ...offering('m'), samplers: ['dpmpp_2m'], schedulers: ['normal'], models: [file('other')] })
+      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: start }])
+      const { pixels: _, ...unsized } = start
+      expect(Object.fromEntries(backends.info(OWNER).models.map((m) => [m.id, m.samplingDefaults]))).toEqual({
+        own: start,
+        fast: { steps: 4, cfg: 1, pixels: start.pixels },
+        sized: unsized,
+        other: { steps: 25, cfg: 7, negative: 'blurry', pixels: start.pixels },
+      })
     })
 
     it('are listed as each backend reports, none waiting for another, and leave with a backend that drops out', () => {

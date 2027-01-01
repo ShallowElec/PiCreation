@@ -36,6 +36,7 @@ import {
   shownAsset,
   stepChain,
   storedTextMode,
+  startKeys,
   sumCosts,
   takes,
   titleAt,
@@ -46,6 +47,7 @@ import {
   type Result,
   type Role,
   type Socket,
+  type Start,
 } from '@picreation/kernel/shared/image'
 import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
@@ -166,7 +168,7 @@ export interface Draft {
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
   /** A copied or hand-set value stays even when it equals the model's default. Only the draft needs this distinction. */
-  keepSampling?: { steps?: boolean; cfg?: boolean }
+  keepSampling?: { [K in keyof Start]?: boolean }
   /**
    * How the text in `inputs` joins its own prompt, kept from the picture it is made the same as (做同款), as that picture
    * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
@@ -304,10 +306,7 @@ export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: 
   if (rest.creation && !Object.keys(rest.creation).length) delete rest.creation
   const next = source?.model === rest.model ? { ...rest, source } : rest
   // A model pick passes the entire fitted recipe. Individual sampling edits pin only the field the person changed.
-  const keepSampling =
-    patch.model === undefined && (patch.steps !== undefined || patch.cfg !== undefined)
-      ? { ...d.keepSampling, ...(patch.steps !== undefined && { steps: true }), ...(patch.cfg !== undefined && { cfg: true }) }
-      : d.keepSampling
+  const keepSampling = patch.model === undefined ? { ...d.keepSampling, ...startKeys(patch) } : d.keepSampling
   const recipe = startedAgain(d.recipe, draftSampling(d.recipe, next, backend, keepSampling), startOf)
   return { ...d, recipe, ...(keepSampling && { keepSampling }) }
 }

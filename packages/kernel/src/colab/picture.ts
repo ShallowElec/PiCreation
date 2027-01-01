@@ -9,6 +9,7 @@ import type { ColabGpu, ColabPreview } from '../shared/calls/colab'
 import { promptOf, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
 import { isPictureAsset } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
+import { sentRecipe } from '../shared/promptLanguage'
 import { cardSettings } from '../shared/shotPlaces'
 import { colabSd15Recipe as sd } from './recipe'
 
@@ -16,7 +17,7 @@ export function colabPicture(session: Session, node: string, asset: string, seed
   const doc = session.bus.document
   const recipe = readImage(doc.nodes[node])?.recipe
   if (recipe?.output !== 'image') throw new KernelError('invalid', '请选择要生成的图片卡片')
-  const prompt = runRecipe(doc, node, recipe).prompt.trim()
+  const prompt = sentRecipe(runRecipe(doc, node, recipe)).prompt.trim()
   if (!prompt || prompt.length > 2000) throw new KernelError('invalid', '请输入 1 至 2000 字的提示词')
   sourceOf(session, asset)
   return { id: randomUUID(), node, asset, prompt, seed: recipe.seed ?? seed ?? randomInt(2 ** 32) }

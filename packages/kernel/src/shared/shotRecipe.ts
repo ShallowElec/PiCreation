@@ -3,7 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import type { Episode } from './film'
 import { clipsInCut } from './followCut'
-import { fitChange, initialSampling, shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
+import { fitChange, initialSampling, shownResult, takes, usualSizes, type Offering, type Recipe } from './image'
 import { newVideoSeconds } from './shotLength'
 import { shotAt, type ShotPlace } from './shotPlaces'
 import { askedSeconds, cardsOf, shotShows } from './shots'
@@ -31,7 +31,8 @@ const area = ({ width, height }: Size) => width * height
  */
 export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Recipe {
   if (recipe.output === 'audio' || !takes(offering, recipe).size) return recipe
-  const { sizes = [], pixels, side = SIDE.max } = offering.models.find(({ id }) => id === recipe.model)?.limits ?? {}
+  const model = offering.models.find(({ id }) => id === recipe.model)
+  const { sizes = [], pixels, side = SIDE.max } = model?.limits ?? {}
   const nearest = Math.max(SAME_SHAPE, Math.min(...sizes.map((size) => apart(size, cut))))
   const [size] = sizes
     .filter((size) => apart(size, cut) <= nearest)
@@ -39,7 +40,9 @@ export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Rec
   if (size) return { ...recipe, width: size.width, height: size.height }
   if (apart(recipe, cut) <= SAME_SHAPE) return recipe
   const max = pixels?.max ?? Infinity
-  const usual = USUAL_SIZES.find((size) => apart(size, cut) <= SAME_SHAPE && area(size) <= max && Math.max(size.width, size.height) <= side)
+  const usual = usualSizes(model).find(
+    (size) => apart(size, cut) <= SAME_SHAPE && area(size) <= max && Math.max(size.width, size.height) <= side,
+  )
   if (usual) return { ...recipe, ...usual }
   const most = Math.min(area(recipe), max)
   const scale = Math.min(Math.sqrt(most / area(cut)), side / Math.max(cut.width, cut.height))

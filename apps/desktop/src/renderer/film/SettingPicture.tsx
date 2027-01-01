@@ -1,6 +1,7 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
 import { draftSampling, fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { withAvoided } from '@picreation/kernel/shared/shotWords'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useId, useState, type ChangeEvent, type ReactNode } from 'react'
@@ -215,7 +216,7 @@ function FromNotes({
   const notes = typed ?? saved
   const [base, setBase] = useState(() => act.newRecipe(store))
   const change = (update: (recipe: Recipe) => Recipe) => setBase((now) => draftSampling(now, update(now), store.state.backend))
-  const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
+  const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: withAvoided(base.negative, [{ avoid }]) }
   const wordless = !notes.trim()
   // One ordered before the page was loaded anew, or on another page, is known by its words.
   const run = useStore(store, (s) =>

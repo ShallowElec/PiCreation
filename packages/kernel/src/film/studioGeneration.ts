@@ -189,12 +189,12 @@ export function newShotDraft(
       model: model.id,
       output,
       count: 1,
-      negative: withAvoided('', settings),
       ...(output === 'video' && { duration, fps: Math.min(cut.fps, 60) }),
     },
     info,
   )
-  const recipe = shapedRecipe(initialSampling(fitted, info), cut, info)
+  const shaped = shapedRecipe(initialSampling(fitted, info), cut, info)
+  const recipe = { ...shaped, negative: withAvoided(shaped.negative, settings) }
   if (recipe.model !== model.id || recipe.output !== output) throw changed()
   const { images } = modelInputs(info, model.id, output)
   const last = images.some((s) => s.role === 'last' && s.min)

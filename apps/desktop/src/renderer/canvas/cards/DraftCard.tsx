@@ -53,6 +53,7 @@ import {
   useRefusedPick,
 } from '../RecipeBar'
 import { portName } from '../wires'
+import { EnglishPrompt } from '../EnglishPrompt'
 import { CloseCard, placed, SnippetPort, TitleRow } from './CardFrame'
 import { MakingBadge, NotMadeBand } from './CreationStatus'
 
@@ -416,6 +417,14 @@ export function DraftCard({
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={words}
                 setPrompt={setPrompt}
+              />
+            )}
+            {!making && (
+              <EnglishPrompt
+                store={store}
+                own={recipe}
+                runs={{ ...recipe, prompt, negative: withAvoided(recipe.negative, settingsOfDraft) }}
+                set={edit.set}
               />
             )}
             <div className="card2d-controls">

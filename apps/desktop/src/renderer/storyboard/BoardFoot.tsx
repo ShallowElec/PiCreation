@@ -1,6 +1,7 @@
 /** The line under a storyboard while shots lack a picture: how many, what they take and cost together, and making them all. */
 import { useStore, type Store } from '../store'
 import { amounts, runsFree, useServerRate } from '../canvas/RecipeBar'
+import { ChineseUnread, keepEnglish } from '../canvas/EnglishPrompt'
 import { Chip, Stat } from '../ui/labels'
 import { hourly, MakeButton, type MakeWays } from './ShotMake'
 import { makeShots, makingOf, sumMakes, type ShotMake } from './shotMakes'
@@ -43,6 +44,16 @@ export function BoardFoot({
         {known && price && <Stat label="费用">{price}</Stat>}
         {known && rate && <Stat label="显卡费率">{hourly(rate)}</Stat>}
       </span>
+      <ChineseUnread
+        store={store}
+        runs={ready.map(({ runs }) => runs)}
+        put={(english) => {
+          // The cards to come take it from here, and those there keep it themselves.
+          store.set({ shotEnglish: [...english, ...store.state.shotEnglish] })
+          const cards = ready.flatMap(({ card }) => card ?? [])
+          if (cards.length) keepEnglish(store, cards, english)
+        }}
+      />
       <MakeButton
         store={store}
         episode={episode}

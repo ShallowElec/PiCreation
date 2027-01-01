@@ -583,7 +583,7 @@ export class EditSteps implements StepRuns {
             scope.recipe,
             account,
             { model: r.model, named: scope.named, extend: call.extend, lacks: scope.lacks },
-            { ...ask, strength: r.strength },
+            { ...ask, strength: r.strength, ...(r.feather === undefined ? {} : { feather: r.feather }) },
             codec,
             scope.signal,
             scope.progress,

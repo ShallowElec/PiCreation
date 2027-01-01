@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, BackendSummary } from './api'
 import {
+  draftSampling,
   initialSampling,
   connectBlocker,
   fitBlocker,
@@ -445,6 +446,51 @@ it('starts a new video with what its model states, not what suits a picture', ()
   const model = { id: 'v', name: 'V', tiers: [], backend: 'b', capabilities: ['text-to-video'], samplingDefaults: { steps: 50, cfg: 6 } }
   const video: Recipe = { ...recipe, model: 'v', output: 'video' }
   expect(initialSampling(video, { runsOn: {}, backends: [], models: [model] } as BackendInfo)).toMatchObject({ steps: 50, cfg: 6 })
+})
+
+describe('a new picture with a model that says all it starts from', () => {
+  const START = { steps: 25, cfg: 7, sampler: 'dpmpp_2m', scheduler: 'karras', negative: 'blurry' }
+  const info = {
+    runsOn: {},
+    backends: [
+      { id: 'b', offers: { samplers: ['euler', 'dpmpp_2m'], schedulers: ['normal', 'karras'], vaes: [], loras: [], controls: [] } },
+    ],
+    models: [
+      { id: 'small', samplingDefaults: { pixels: 512 * 512 } },
+      { id: 'full', samplingDefaults: { ...START, pixels: 1024 * 1024 } },
+      { id: 'plain' },
+    ].map((m) => ({ name: m.id, tiers: [], backend: 'b', capabilities: ['text-to-image'], ...m })),
+  } as unknown as BackendInfo
+  const PLAIN = { steps: 30, cfg: 3, sampler: 'euler', scheduler: 'normal', negative: '' }
+  const size = (width: number, height: number) => ({ width, height })
+  const asked = { ...recipe, ...PLAIN, ...size(1024, 768) }
+  const start = (model: string, more: Partial<Recipe> = {}, set?: Partial<Recipe>) =>
+    initialSampling({ ...asked, ...more, model }, info, set)
+
+  it.each([
+    ['full', {}, { ...START, ...size(1184, 880) }],
+    ['full', size(1344, 768), size(1344, 768)],
+    ['small', size(768, 1344), { ...PLAIN, ...size(384, 672) }],
+    ['plain', {}, { ...PLAIN, ...size(1024, 768) }],
+  ])('%s from %o', (model, more, expected) => {
+    expect(start(model, more)).toMatchObject(expected)
+  })
+
+  it('takes nothing of the model it was first drafted with, and goes back to the size asked for', () => {
+    expect(initialSampling({ ...start('full'), model: 'plain' }, info)).toEqual(start('plain'))
+    expect(draftSampling(start('full'), { ...start('full'), model: 'plain' }, info)).toEqual(start('plain'))
+  })
+
+  it('keeps what somebody asked for, a size of their own and words to avoid', () => {
+    const set = { ...size(640, 640), sampler: 'euler', negative: '' }
+    expect(start('full', set, set)).toMatchObject({ ...set, steps: 25, scheduler: 'karras' })
+    expect(start('full', { negative: '文字' })).toMatchObject({ negative: '文字' })
+    const own = { ...start('small'), ...size(900, 500), negative: '文字', sampler: 'euler' }
+    expect(draftSampling(own, { ...own, model: 'full' }, info, { sampler: true })).toMatchObject({
+      ...{ ...size(900, 500), negative: '文字', sampler: 'euler' },
+      ...{ steps: 25, scheduler: 'karras' },
+    })
+  })
 })
 
 describe('takes', () => {

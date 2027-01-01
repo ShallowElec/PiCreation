@@ -97,7 +97,7 @@ async function board(
     gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     backend: info,
     settings: { model: 'sketch', tier: 'high', width: 1024, height: 1024, count },
-    preferences: { keys: {}, remoteMachines: false, budget: null },
+    preferences: { keys: {}, remoteMachines: false, budget: null, agent: { provider: null, model: null } },
     llmSpent: [],
     spent: [],
     saved: { state: 'saved' },
@@ -371,4 +371,19 @@ it('names on a card the shot it shows, and goes to it, also in another episode',
   expect(page.text()).toBe('分镜 2')
   await page.click('在分镜中查看镜头 2')
   expect(store.state).toMatchObject({ workspace: 'board', focusShot: 'two-s2', opened: { episode: 'two' } })
+})
+
+it('has the words of all missing pictures put in English at one press, for a model that reads no Chinese, and makes the cards with it', async () => {
+  const provider = { id: 'p', name: '提供商', auth: [], billing: 'metered', loggedIn: 'api_key', models: ['opus'], latest: 'opus' }
+  const { store, page, press, cards } = await board({ info: backend(model('sketch', { promptLanguages: ['en'] })) })
+  await page.settle(() => store.set({ agent: { providers: [provider] } as unknown as State['agent'] }))
+  const translate = vi
+    .spyOn(api, 'agentTranslate')
+    .mockImplementation(async ({ texts }) => texts.map((text) => (text.includes('灯塔') ? 'a lighthouse' : 'a pier')))
+  expect(page.text()).toMatch(/sketch 看不懂中文提示词.*提供商 opus.*可能产生费用/)
+  await press('翻译成英文（2 段）')
+  expect(page.text()).not.toContain('看不懂中文')
+  expect(translate).toHaveBeenCalledTimes(1)
+  await press('生成缺少的画面')
+  expect(cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
 })

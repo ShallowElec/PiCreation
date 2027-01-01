@@ -155,6 +155,32 @@ describe('redraw', () => {
     expect(differs(155 * 512 + 225)).toBe(true)
   })
 
+  it.each([0, 0.04, 0.2])(
+    'what is drawn replaces all of the painted area and fades out past its edge, over %d of the part drawn',
+    async (feather) => {
+      const flat = (v: number) => ({ width: 512, height: 512, data: new Uint8Array(512 * 512 * 4).fill(v) })
+      const painted = mask(512, 512, { x: 200, y: 200, width: 112, height: 112 })
+      // One that draws light only where its mask lets it: past the mask's reach there is nothing new to fade into.
+      const engine: Engine = async (init, m) => ({
+        bitmap: { ...init, data: init.data.map((v, i) => Math.max(v, m!.data[i - (i % 4)]! ? 200 : 0)) },
+      })
+      const [out] = await run(flat(100), painted, engine, engineLimits(), { strength: 0.1, feather })
+      const row = Array.from({ length: 512 }, (_, x) => out!.bitmap.data[(256 * 512 + x) * 4]!)
+      const over = feather * (112 + 2 * 64)
+      const inside = row.slice(200, 312)
+      expect(Math.max(...inside) - Math.min(...inside)).toBeLessThan(3)
+      expect(Math.min(...inside)).toBeGreaterThan(100)
+      expect(row.slice(0, Math.floor(200 - over) - 2).every((v) => v === 100)).toBe(true)
+      const edge = row.slice(Math.floor(200 - over) - 2, 201)
+      const steps = edge.slice(1).map((v, i) => v - edge[i]!)
+      expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
+      // No jump a hard edge has: the whole way is shared out over the fade.
+      const way = inside[0]! - 100
+      expect(Math.max(...steps)).toBeLessThanOrEqual(feather ? (way * 3) / over : way)
+      expect(steps.reduce((sum, step) => sum + step, 0)).toBe(way)
+    },
+  )
+
   it.each([
     [2048, 2048, 1],
     [4096, 2048, 15],

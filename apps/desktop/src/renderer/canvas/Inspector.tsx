@@ -87,6 +87,7 @@ import {
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
 import { paramsOpen, showParams } from './params'
+import { EnglishPrompt } from './EnglishPrompt'
 import { StateRow } from './StateRow'
 import { useCast } from './hooks/useCast'
 import { useFailure } from './hooks/useCheck'
@@ -711,6 +712,8 @@ export function RecipeSections({
             ))}
           {taken.negative && (words ? field('反向提示词', negative) : <div className="field">{negative}</div>)}
           {taken.negative && sent.negative !== recipe.negative && <FullWords label="完整反向提示词" text={sent.negative} />}
+          {/* The card says so itself. */}
+          {!card && !locked && <EnglishPrompt store={store} own={recipe} runs={sent} set={set} />}
         </Section>
       )}
       {/* A chooser asked for shows even where the person folded this, which stays as they left it. */}

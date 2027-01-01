@@ -45,6 +45,7 @@ import { isPictureAsset, mediaKindOf, MESH_ID, SOURCE_ID } from './mediaId'
 import { filmId, filmPlace } from './film'
 import { onCanvas } from './nodeTypes'
 import { cardSettings, settingName, settingsNamed, shotAt, type SettingRef, type ShotSetting } from './shotPlaces'
+import { readsNoChinese, sentRecipe } from './promptLanguage'
 import { shotWords, withAvoided, withSettings } from './shotWords'
 import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, stepsOf, type Link, type StepResult } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
@@ -254,6 +255,11 @@ export const recipeSchema = z.object({
    */
   modelFields: z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), title: z.string() }))).optional(),
   /**
+   * The words a run sends, as it composes them (`runRecipe`), in English for a model that reads no Chinese, each beside
+   * what it is of: words changed since, by whoever it was, no longer match, and go out as they are (`sentRecipe`).
+   */
+  english: z.array(z.strictObject({ of: z.string(), text: z.string() })).optional(),
+  /**
    * The file the recipe's model came from, kept while the recipe keeps the model an importer named for it: a dropped
    * workflow's JSON or the picture that carried one, by asset, with the model and the plugin whose importer read it. The
    * project holds the file, so the model can be read from it again wherever the project goes.
@@ -280,6 +286,7 @@ export const RECIPE_TITLES = {
   speech: { title: '配音', fields: { backend: '运行位置', plugin: '插件' } },
   prompt: '提示词',
   negative: '反向提示词',
+  english: { title: '英文提示词', fields: { of: '原文', text: '译文' } },
   model: '模型',
   tier: '质量',
   loras: { title: 'LoRA', fields: { id: '模型', strength: '权重' } },
@@ -869,7 +876,7 @@ export function madeFrom(
   const { from: _from, ...control } = recipe.control
   const read = readsDepth(recipe) && inputs.some((i) => i.role === 'control')
   return {
-    recipe: { ...recipe, count: 0, control: read ? recipe.control : control },
+    recipe: { ...sentRecipe(recipe), count: 0, control: read ? recipe.control : control },
     inputs: [
       ...inputs.filter((i) => !isSettingNode(i.node)).map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`),
       ...cast.flatMap(({ entityId, pictures }) => pictures.map((asset, i) => `${entityId}|${i ? '' : 'main|'}${asset}`)),
@@ -1209,40 +1216,109 @@ export function connectBlocker(
 
 const BASE_SAMPLING = { steps: 30, cfg: 3 }
 
+/** The sampler and schedule of a new recipe whose model names none. */
+function usualSampler({ samplers, schedulers }: Pick<Offers, 'samplers' | 'schedulers'>): Pick<Recipe, 'sampler' | 'scheduler'> {
+  const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
+  return { sampler: pick(samplers, 'euler'), scheduler: pick(schedulers, 'moss') }
+}
+
 const fittedSteps = (steps: number, range?: { min: number; max: number }) =>
   range ? Math.min(range.max, Math.max(range.min, steps)) : steps
 
-/**
- * A new recipe with the steps and CFG its model starts from: every new recipe takes them here, once its model is final, so
- * that none keeps those of a model it was first drafted with. `set` holds what somebody asked for, which stays. Imports,
- * variants and pictures that are there keep their own values.
- */
-export function initialSampling(recipe: Recipe, info: Offering, set?: Partial<Pick<Recipe, 'steps' | 'cfg'>>): Recipe {
-  const { samplingDefaults, limits } = info.models.find((m) => m.id === recipe.model) ?? {}
+type Size = Pick<Recipe, 'width' | 'height'>
+
+/** What a new recipe takes from its model rather than from the person. */
+export type Start = Pick<Recipe, 'steps' | 'cfg' | 'sampler' | 'scheduler' | 'negative'>
+const START = ['steps', 'cfg', 'sampler', 'scheduler', 'negative'] as const satisfies readonly (keyof Start)[]
+
+/** The fields of `Start` among those of `patch`, which somebody has set by hand. */
+export const startKeys = (patch: Partial<Recipe>): { [K in keyof Start]?: true } =>
+  Object.fromEntries(START.filter((key) => patch[key] !== undefined).map((key) => [key, true]))
+
+/** What `model` starts from, with the app's own where neither it nor its family says. */
+function startOf(info: Offering, id: string): Start {
+  const { samplingDefaults, limits } = info.models.find((m) => m.id === id) ?? {}
+  const offers = offersFor(info, id)
   return {
-    ...recipe,
-    steps: set?.steps ?? samplingDefaults?.steps ?? fittedSteps(BASE_SAMPLING.steps, limits?.steps),
-    cfg: set?.cfg ?? samplingDefaults?.cfg ?? BASE_SAMPLING.cfg,
+    negative: '',
+    cfg: BASE_SAMPLING.cfg,
+    ...usualSampler(offers),
+    ...samplingDefaults,
+    steps: samplingDefaults?.steps ?? fittedSteps(BASE_SAMPLING.steps, limits?.steps),
   }
 }
 
-/** A draft that changes model keeps hand-set values. Never reapply defaults on an existing card or an imported recipe. */
-export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept?: { steps?: boolean; cfg?: boolean }): Recipe {
+/** The size that a new recipe of `model` starts at for one of `size`: in its shape, at what the model draws best. */
+function startSize(size: Size, model: ModelChoice | undefined, info: Offering): Size {
+  if (model?.limits?.sizes?.length) return size
+  const own = usualSizes(model)
+  const same = (a: Size) => a.width === size.width && a.height === size.height
+  if (own.some(same)) return size
+  // One that another model started at goes back to the shape it was of.
+  for (const sizes of [USUAL_SIZES, ...info.models.map(usualSizes)]) {
+    const at = sizes.findIndex(same)
+    if (at >= 0) return own[at] ?? size
+  }
+  return size
+}
+
+/**
+ * A new recipe with what its model starts from (`ModelStart`): every new recipe takes it here, once its model is final, so
+ * that none keeps that of a model it was first drafted with. `set` holds what somebody asked for, which stays, as does a
+ * negative prompt that no model starts with. Imports, variants and pictures that are there keep their own values.
+ */
+export function initialSampling(recipe: Recipe, info: Offering, set: Partial<Recipe> = {}): Recipe {
+  const start = startOf(info, recipe.model)
+  const written = recipe.negative !== '' && !info.models.some((m) => m.samplingDefaults?.negative === recipe.negative)
+  const size =
+    set.width === undefined && set.height === undefined
+      ? startSize(
+          recipe,
+          info.models.find((m) => m.id === recipe.model),
+          info,
+        )
+      : recipe
+  return {
+    ...recipe,
+    width: size.width,
+    height: size.height,
+    steps: set.steps ?? start.steps,
+    cfg: set.cfg ?? start.cfg,
+    sampler: set.sampler ?? start.sampler,
+    scheduler: set.scheduler ?? start.scheduler,
+    negative: set.negative ?? (written ? recipe.negative : start.negative),
+  }
+}
+
+/**
+ * A draft that changes model keeps hand-set values (`kept`) and a size that is not one of its old model's menu. Never
+ * reapply defaults on an existing card or an imported recipe.
+ */
+export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept: { [K in keyof Start]?: boolean } = {}): Recipe {
   if ((before.model === next.model && before.output === next.output) || before.source || before.refs.some((r) => r.kind === 'model'))
     return next
-  const old = info.models.find((m) => m.id === before.model)
-  const model = info.models.find((m) => m.id === next.model)
-  const was = old?.samplingDefaults
-  const now = model?.samplingDefaults
+  const [old, model] = [before, next].map((r) => info.models.find((m) => m.id === r.model))
+  const [was, now] = [old?.samplingDefaults, model?.samplingDefaults]
   if (!was && !now) return next
-  const range = model?.limits?.steps
-  const steps = !kept?.steps && (was?.steps !== undefined || now?.steps !== undefined)
-  const cfg = !kept?.cfg && (was?.cfg !== undefined || now?.cfg !== undefined)
-  return {
-    ...next,
-    ...(steps && next.steps === fittedSteps(before.steps, range) && { steps: fittedSteps(now?.steps ?? BASE_SAMPLING.steps, range) }),
-    ...(cfg && next.cfg === before.cfg && { cfg: now?.cfg ?? BASE_SAMPLING.cfg }),
+  const start = startOf(info, next.model)
+  const { samplers, schedulers } = offersFor(info, next.model)
+  // The draft's own as `fitRecipe` brings it to the new model: anything else was set along with the model.
+  const carried: Start = {
+    steps: fittedSteps(before.steps, model?.limits?.steps),
+    cfg: before.cfg,
+    sampler: listed(samplers, before.sampler),
+    scheduler: listed(schedulers, before.scheduler),
+    negative: before.negative,
   }
+  const given = START.filter(
+    (key) =>
+      !kept[key] &&
+      (was?.[key] !== undefined || now?.[key] !== undefined) &&
+      next[key] === carried[key] &&
+      (key !== 'negative' || before.negative === (was?.negative ?? '')),
+  )
+  const sized = next.width === before.width && next.height === before.height ? startSize(next, model, info) : next
+  return { ...next, ...Object.fromEntries(given.map((key) => [key, start[key]])), width: sized.width, height: sized.height }
 }
 
 /**
@@ -1259,7 +1335,6 @@ export function defaultRecipe(
   // High is fast and close to exact on every GPU MOSS-Image runs on; the exact tier is a choice, not the default.
   const tiers = model?.tiers ?? []
   const tier = tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? settings.tier)
-  const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
   const offers = 'backends' in backend ? offersFor(backend, model?.id ?? '') : backend
   const adapter = controlFor(backend, model?.id ?? '', offers.controls)
   return {
@@ -1270,8 +1345,7 @@ export function defaultRecipe(
     tier,
     vae: '',
     loras: [],
-    sampler: pick(offers.samplers, 'euler'),
-    scheduler: pick(offers.schedulers, 'moss'),
+    ...usualSampler(offers),
     ...BASE_SAMPLING,
     shift: 5,
     seed: null,
@@ -1499,6 +1573,22 @@ export const USUAL_SIZES = [
   { width: 768, height: 1344 },
 ]
 
+/** The pixels that sides worked out for a model go by. */
+const SIDE_GRID = 16
+
+/** The sizes offered for `model`, one for each of `USUAL_SIZES` in their order, at as many pixels as it draws best. */
+export function usualSizes(model: Pick<ModelChoice, 'samplingDefaults'> | undefined): Size[] {
+  const pixels = model?.samplingDefaults?.pixels
+  if (!pixels) return USUAL_SIZES
+  return USUAL_SIZES.map((size) => {
+    const scale = Math.sqrt(pixels / (size.width * size.height))
+    // Near enough already, as SDXL's own 1344×768 is.
+    if (Math.abs(scale - 1) < 0.02) return size
+    const side = (length: number) => Math.round((length * scale) / SIDE_GRID) * SIDE_GRID
+    return { width: side(size.width), height: side(size.height) }
+  })
+}
+
 /**
  * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a
  * model that cannot make the output gives way to the first that can, and size, steps, duration and frame rate move to
@@ -1573,10 +1663,12 @@ export function fitChange(recipe: Recipe, patch: Partial<Recipe>, catalog: Offer
   if (recipe.speech && (changed.output !== recipe.output || changed.model !== recipe.model)) delete changed.speech
   const fitted = fitRecipe(changed, catalog, 'tier' in patch ? changed.model : recipe.model)
   if (fitted.model === recipe.model) return fitted
-  const family = catalog.models.find((m) => m.id === fitted.model)?.family
   const { source, ...rest } = fitted
   const own = source?.model === fitted.model ? fitted : rest
-  return { ...own, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
+  const model = catalog.models.find((m) => m.id === fitted.model)
+  // One that reads Chinese is sent what the person wrote.
+  const chinese = own.english && model && !readsNoChinese(model) ? { english: [] } : {}
+  return { ...own, ...chinese, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, model?.family)) }
 }
 
 /**

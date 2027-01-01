@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "test.reader",
+  "version": "1.0.0",
+  "name": "test.reader",
+  "engines": { "@picreation/plugin-api": "^0.7.16" },
+  "host": "host.ts",
+  "contributes": { "backends": [{ "id": "reader", "name": "英文引擎" }] }
+}

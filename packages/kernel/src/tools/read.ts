@@ -44,6 +44,7 @@ import {
 import { kindOf, stillOf } from '../shared/media'
 import { ASSET_ID } from '../shared/mediaId'
 import { entryOf, type LibraryEntry } from '../shared/models'
+import { sentRecipe } from '../shared/promptLanguage'
 import { letteringOf } from '../shared/regions'
 import { named, pointedLines, selectedFor } from '../pointed'
 import { withoutSecrets } from '../said'
@@ -1065,6 +1066,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const place = placeOf(info, run.model)
         if (place) lines.push(`Runs on: ${excerpt(place, 100)}.`)
         const plan = planOf(doc, item, run, info, place)
+        const sent = sentRecipe(run).prompt
         lines.push(`Creative tools for these inputs: ${JSON.stringify(plan.tools)}.`)
         if (plan.problem) lines.push(`Cannot run: ${excerpt(plan.problem, 500)}.`)
         if (plan.inactive.length) lines.push(`Saved but inactive: ${plan.inactive.join(', ')}.`)
@@ -1074,7 +1076,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           lines.push(
             `Active creative settings only: ${JSON.stringify(plan.creation.studio ? { ...plan.creation, studio: plan.creation.studio.kind } : plan.creation)}`,
           )
-        if (plan.prompt !== run.prompt)
+        if (sent !== run.prompt) lines.push(`Sent to the model in English: ${JSON.stringify(sent)}. New words replace it.`)
+        if (plan.prompt !== sent)
           lines.push(`${studio ? 'Studio prompt' : 'Prompt with motion guidance (not exact tracking)'}: ${JSON.stringify(plan.prompt)}`)
         if (plan.control) lines.push(`Connected control adapter: ${excerpt(plan.control.name)} (${excerpt(plan.control.id)}).`)
         const displayed = refs.length ? visible : recipe
@@ -1326,8 +1329,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           }),
           ...(['sampler', 'scheduler'] as const).flatMap((key) => {
             const choices = sampling?.[key]
-            return choices ? [`${key}: ${excerpt(choices.join(', '), narrowed ? 1600 : 160)}`] : []
+            const value = m.samplingDefaults?.[key]
+            return choices ? [`${key}: ${excerpt(choices.join(', '), narrowed ? 1600 : 160)}${value ? ` (default ${value})` : ''}`] : []
           }),
+          ...(m.promptLanguages ? [`reads prompts in ${m.promptLanguages.join(', ')} only`] : []),
+          ...(m.samplingDefaults?.negative ? [`default negative: ${excerpt(m.samplingDefaults.negative)}`] : []),
           ...(m.creative ? [`creative ${JSON.stringify(m.creative)}`] : []),
           ...(m.creative?.studio ? studioGuide(m, b, why) : []),
           ...modelFacts(

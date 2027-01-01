@@ -3,6 +3,7 @@ import type { CutTarget } from '@picreation/kernel/shared/agent'
 import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import type { EnglishWords } from '@picreation/kernel/shared/promptLanguage'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { BoardPicks } from '@picreation/kernel/shared/shotRecipe'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
@@ -421,6 +422,8 @@ export interface WorkspaceState extends PersonalWorkspace {
   opened: Opened
   /** What the shots of each episode are made with on its storyboard; this device keeps it for each project (`keepBoardPicks`). */
   boardPicks: BoardPicks
+  /** Words of shots without a card yet in English, for the cards to come: once it is there a card keeps its own (`Recipe.english`). */
+  shotEnglish: readonly EnglishWords[]
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
    * inspector's run button or from the one on the picture's page; null once closed.
@@ -491,6 +494,7 @@ export function workspaceState(): WorkspaceState {
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
     boardPicks: {},
+    shotEnglish: [],
     choosingPlace: null,
     choosingModel: null,
     sweeping: null,

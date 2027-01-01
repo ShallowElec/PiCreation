@@ -35,7 +35,7 @@ import {
   type Role,
   type Socket,
   unfitWords,
-  USUAL_SIZES,
+  usualSizes,
 } from '@picreation/kernel/shared/image'
 import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
 import { autoV2 } from '@picreation/kernel/shared/models'
@@ -104,7 +104,7 @@ export function shapeOf(width: number, height: number): string {
 
 /** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
 const sizesOf = (model: BackendModel | undefined) =>
-  (model?.limits?.sizes ?? USUAL_SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
+  (model?.limits?.sizes ?? usualSizes(model)).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
 /** What a chip's menu gets: the recipe's model as its backend has it, how to change the recipe, and how to close. */
 interface ItemsProps {
