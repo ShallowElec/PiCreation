@@ -465,7 +465,7 @@ export async function askFor(window: Page, count: 2 | 3 | 4) {
   await expect(draft.locator('[data-tip="数量"]')).toHaveText(`${count} 张`)
 }
 
-/** Opens 更多参数 of what is selected, unless it is open already: by its button, or its key where that is on a closed card. */
+/** Opens 更多参数 of what is selected, unless it is open already: by its button, or its key where that is on a closed card. Waits until it stands. */
 export async function openParams(window: Page) {
   const panel = window.getByRole('complementary', { name: '更多参数' })
   if (await window.locator('.node.selected button.card2d-prompt').count()) {
@@ -477,6 +477,8 @@ export async function openParams(window: Page) {
       .click()
   }
   await expect(panel).toBeVisible()
+  // Until it stands, a point measured on it is where it slides past, at first outside the window.
+  await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
   return panel
 }
 
