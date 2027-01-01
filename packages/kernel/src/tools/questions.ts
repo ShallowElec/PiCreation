@@ -17,10 +17,12 @@ const AGAIN = 'make that same call again'
 /** What the person decided, one a line; what to do now is said with each, as a small model may read only that. */
 export const inNews = (news: readonly News[]): string =>
   news
-    .map(({ no, nth, title, yes, word, again = AGAIN }) =>
-      yes
-        ? `The person said yes to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): ${again} now, it will go through once.${word === undefined ? '' : ` What they said with it, which holds for that call too: ${JSON.stringify(word)}`}`
-        : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): find another way that serves what they asked for, or ask them about it. That very call gets the same no in this task; a changed one is put to them again.${word === undefined ? '' : ` What they said: ${JSON.stringify(word)}`}`,
+    .map(({ no, nth, title, yes, word, again = AGAIN, held }) =>
+      yes && held
+        ? `The person said yes to q${no} (${title}). The call that asked needed nothing more and went on by itself: do not make it again.${word === undefined ? '' : ` What they said with it: ${JSON.stringify(word)}`}`
+        : yes
+          ? `The person said yes to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): ${again} now, it will go through once.${word === undefined ? '' : ` What they said with it, which holds for that call too: ${JSON.stringify(word)}`}`
+          : `The person said no to q${no}${nth === undefined ? '' : ` line ${nth}`} (${title}): find another way that serves what they asked for, or ask them about it. That very call gets the same no in this task; a changed one is put to them again.${word === undefined ? '' : ` What they said: ${JSON.stringify(word)}`}`,
     )
     .join('\n')
 

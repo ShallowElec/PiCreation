@@ -7,6 +7,7 @@ import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { holdModal } from '../modal'
 import { Store } from '../store'
+import { useToasts, type Toast } from '../toast'
 import { register } from '../unsaved'
 import { useFollowEdits } from './followEdits'
 import { PromptLine } from './PromptLine'
@@ -109,12 +110,17 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
 })
 
 it('asks for 剪辑先审后改 with what it sends, also while another device works, as that may begin a turn of its own', async () => {
-  const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'theirs', unreviewed: true })
   const { store, shown } = line()
   await shown.settle(() => store.set({ agentReview: true, agent: { ...store.state.agent!, running: [{ ...checking, client: 'other' }] } }))
   await shown.type(FIELD, '再亮一点')
   await shown.press(FIELD, 'Enter')
   expect(prompt).toHaveBeenCalledExactlyOnceWith('再亮一点', undefined, true)
+  await shown.settle(() => undefined)
+  let toasts: Toast[] = []
+  const Reads = () => ((toasts = useToasts()), null)
+  shown.show(<Reads />)
+  expect(toasts).toMatchObject([{ text: '已加入另一个窗口正在进行的任务，这次不会先审后改' }])
 })
 
 it('reopening the same draft on the canvas cannot submit it twice while waiting for the first turn', async () => {

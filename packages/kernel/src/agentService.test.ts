@@ -2013,7 +2013,7 @@ describe('AgentService', () => {
     const { agent, release, receipt } = await setup({ models: fauxAgentModels([calls(['hold', {}]), fauxAssistantMessage('好')]) })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     await expect(agent.prompt('快一点', { client: 'tab' }, undefined, true)).rejects.toThrow('开始新一轮')
-    expect(await agent.prompt('快一点', { client: 'other' }, undefined, true)).toEqual({ turn })
+    expect(await agent.prompt('快一点', { client: 'other' }, undefined, true)).toEqual({ turn, unreviewed: true })
     release()
     await receipt(turn)
   })

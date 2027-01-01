@@ -164,6 +164,12 @@ export type AgentRecovery =
       stopped?: string
     }
 
+/** The turn that words began or joined; `unreviewed`, they asked for 先审后改 and joined one that began without it. */
+export interface Begun {
+  turn: string
+  unreviewed?: true
+}
+
 export interface AgentState {
   /** The open project's film, independent of whether the last conversation turn has ended. */
   creation?: CreationProgress

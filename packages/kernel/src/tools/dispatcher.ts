@@ -362,7 +362,9 @@ export class Dispatcher {
   ): Promise<ToolResult> {
     try {
       if (stopped) throw new KernelError('forbidden', STOPPED_BY_PERSON)
-      return await this.#call(name, rawArgs, caller, scope, record)
+      const result = await this.#call(name, rawArgs, caller, scope, record)
+      if (!result.isError && !record.ruled) caller.did?.(this.#options.registry.get(name)?.title ?? name)
+      return result
     } catch (error) {
       failed(error)
       if (error instanceof LimitRefusal) caller.limited?.(this.#options.registry.get(name)?.title ?? name, error.why)
@@ -403,6 +405,7 @@ export class Dispatcher {
       if (record.ruled?.is === 'wait') return { status: 'waiting', reason: result.text }
       if (result.isError) return call.failure ?? { status: 'failed', reason: result.text }
       if (hint) return { status: 'waiting', result: value, reason: 'The person must finish this on their page. Do not retry.' }
+      if (!call.check) caller.did?.(def.title)
       return call.check ? { status: 'check', result: call.preview } : { status: 'done', result: value }
     } catch (error) {
       if (error instanceof LimitRefusal) caller.limited?.(def.title, error.why)

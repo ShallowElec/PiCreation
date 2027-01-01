@@ -779,8 +779,84 @@ it.each([
   await expect.poll(async () => (await receipts()).length).toBe(1)
   if (!runs) await decide()
   await expect.poll(async () => (await receipts()).length).toBe(runs ? 1 : 2)
-  expect((await receipts())[0]?.notes).toContain('按你补充的要求，没有执行「生成」：本次仅允许在本机运行')
+  expect((await receipts())[0]?.notes).toContain('按你的要求，没有执行「生成」：本次仅允许在本机运行')
   expect(queued()).toEqual([])
+})
+
+it.each(['色调暖一点', '导出前检查一下字幕有没有错字'])(
+  'lets a call that waits for its yes go on once by itself, and tells 小派 with its result what was said beside: %s',
+  async (word) => {
+    const { registry, dispatcher } = await setup([])
+    let charged = 0
+    registry.register({
+      name: 'finish',
+      title: '成片',
+      description: 'Joins the film for free, then pays for its sound.',
+      effect: 'run',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      async run(_args, ctx) {
+        const spend = (amount: number) =>
+          ctx.spend({
+            ...{ kind: 'spend', title: '成片', estimate: async () => (amount ? [yuan(amount)] : []) },
+            spend: async () => {
+              charged += amount
+              return []
+            },
+          })
+        // Its free part is done, so the whole call is not to be made again for the rest.
+        await spend(0)
+        await spend(0.5)
+        return { text: 'finished' }
+      },
+    })
+    const heard: string[] = []
+    const agent = serviceFor(
+      registry,
+      dispatcher,
+      fauxAgentModels([
+        fauxAssistantMessage(fauxToolCall('finish', {}), { stopReason: 'toolUse' }),
+        ({ messages }) => {
+          heard.push(...messages.slice(1).map((m) => JSON.stringify(m)))
+          return fauxAssistantMessage(fauxToolCall('add', { name: '夜景' }), { stopReason: 'toolUse' })
+        },
+        fauxAssistantMessage('好了'),
+      ]),
+      'auto',
+    )
+    session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+    const { turn } = await agent.prompt('把灯塔做完')
+    await expect.poll(() => session.questions!.pending()).toHaveLength(1)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, true), word }, { account: OWNER, admin: true })
+    await expect.poll(async () => (await agent.state(OWNER)).receipts.length).toBe(1)
+    expect(heard.filter((message) => message.includes(word))).toEqual([expect.stringMatching(/do not make it again.*finished/)])
+    expect([charged, Object.keys(session.bus.document.nodes).length]).toEqual([0.5, 1])
+    expect(await agent.talk(session.documentId, {})).toMatchObject([
+      { turn, parts: expect.arrayContaining([{ is: 'answered', text: `已允许：成片\n${word}` }]) },
+    ])
+  },
+)
+
+it('does not say that something was not done once 小派 did it within what the person said', async () => {
+  const { registry, dispatcher, queued, nodes } = await setup(['cloud', 'local'], { catalog: computeCatalog() })
+  session.runs.hold(true)
+  const draw = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([draw('p1'), fauxAssistantMessage('等你决定'), draw('p1'), draw('p2'), fauxAssistantMessage('画了')]),
+    'auto',
+  )
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  const receipts = async () => (await agent.state(OWNER)).receipts
+  await agent.prompt('画一张灯塔')
+  await expect.poll(async () => (await receipts()).length).toBe(1)
+  const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+  await session.questions!.answer(id, { ...replying(lines, true), word: '只用本机' }, { account: OWNER, admin: true })
+  await expect.poll(async () => (await receipts()).length).toBe(2)
+  expect([queued(), JSON.stringify((await receipts())[0]?.notes ?? [])]).toEqual([[nodes[1]], expect.not.stringContaining('没有执行')])
 })
 
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {

@@ -1,6 +1,6 @@
 /** Calls of the built-in agent; what it does reaches the pages on the `agent` channel, its questions on `asks`. */
 import { z } from 'zod'
-import type { AgentRecovery, AgentState } from '../agent'
+import type { AgentRecovery, AgentState, Begun } from '../agent'
 import { exportIntentDecisionSchema } from '../exportIntent'
 import { reviewTargetSchema, reviewNoteSchema, reviewSubmissionSchema, type ReviewHistory } from '../reviewArchive'
 import { assistSchema, type Assistance } from '../filmCreation'
@@ -218,7 +218,7 @@ export const agentCalls = {
     z.string().trim().min(1).max(4000),
     z.string().min(1).nullish(),
     z.boolean().nullish(),
-  ).returns<{ turn: string }>({
+  ).returns<Begun>({
     title: '发送',
     at: 'agent',
     risks: ['money', 'send'],

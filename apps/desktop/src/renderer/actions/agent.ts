@@ -8,6 +8,11 @@ import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { allSaved, failed, tell } from './commands'
 
+/** Says that the words joined a turn of another window, which changes the cut without asking first. */
+export function tellUnreviewed({ unreviewed }: { unreviewed?: true }): void {
+  if (unreviewed) tell({ message: '已加入另一个窗口正在进行的任务，这次不会先审后改' })
+}
+
 /**
  * The agent reads the project as the kernel has it. Only words sent from the field can clear the shared draft;
  * a proposal, retry or repair may happen to say the same thing.
@@ -66,13 +71,15 @@ export async function askAgent(
       tell({ message: prompt ? `内容过长，请缩短 ${prompt.length - 4000} 个字符后发送` : '剪辑或选区已变更，请确认位置后重新发送' })
       return false
     }
-    const { turn } = await (active
+    const begun = await (active
       ? api.agentPrompt(prompt, active.turn)
       : // A turn of another window that hears it goes on as it began, which only the kernel can tell.
         store.state.agentReview
         ? api.agentPrompt(prompt, undefined, true)
         : api.agentPrompt(prompt))
     if (!pending()) return false
+    const { turn } = begun
+    tellUnreviewed(begun)
     store.set({
       agentPrompts: [{ turn, text }, ...store.state.agentPrompts],
       ...(store.state.followPrompt === followPrompt ? { followPrompt: { turn } } : { agentManual: turn, agentSeek: null }),

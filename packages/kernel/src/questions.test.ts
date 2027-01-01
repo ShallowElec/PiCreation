@@ -614,6 +614,21 @@ describe('what the person read', () => {
   })
 })
 
+it('takes the answer to one question while an agent is still being told of another', async () => {
+  const questions = await open()
+  for (const digest of ['first', 'second']) await questions.rule(wanted({ digest }, { turn: 't1' }))
+  const [first, second] = questions.pending()
+  await questions.answer(first!.id, replying(first!.lines, false), PERSON)
+  const slow = Promise.withResolvers<void>()
+  const telling = questions.news('external:codex', () => slow.promise)
+  await questions.answer(second!.id, replying(second!.lines, false), PERSON)
+  // Each is told once, whichever telling ends first.
+  expect(await questions.news('external:codex')).toMatchObject([{ no: 2 }])
+  slow.resolve()
+  expect(await telling).toMatchObject([{ no: 1 }])
+  expect(await questions.news('external:codex')).toEqual([])
+})
+
 it('has the agent hear what the person wants instead, also after a restart, and the pages where it was answered', async () => {
   const questions = await open()
   const heard: Change[] = []

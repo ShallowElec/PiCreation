@@ -197,6 +197,8 @@ export interface News {
   yes: boolean
   word?: string | undefined
   again?: string | undefined
+  /** The call that asked goes on by itself, so another would do it twice. */
+  held?: true | undefined
 }
 
 /** What the pages, 活动 and the agent itself hear of a change. */
@@ -453,6 +455,8 @@ export class Questions {
   readonly #loose = new Map<string, number>()
   /** The turns that still waited for an answer when the project was closed, whose questions ended with it. */
   readonly lapsed: ReadonlySet<string>
+  /** The answered lines that `news` is telling their agent of now. */
+  readonly #telling = new Set<string>()
   /** What the pages were last told that changed of the cards that wait. */
   #moved = ''
 
@@ -835,7 +839,8 @@ export class Questions {
         await this.#save(
           this.#with(yes.line, {
             used: true,
-            told: true,
+            // What they said beside it is told with the result of the call, which goes on by itself.
+            ...(yes.line.held && yes.line.answer!.word !== undefined ? {} : { told: true }),
             ran: line.call,
             ...(turn === undefined ? {} : { by: turn }),
           }),
@@ -1143,15 +1148,37 @@ export class Questions {
   }
 
   /** What the person answered that `who` was not told yet, which counts as told once `tell` has said it. */
-  news(who: string, tell?: (news: News[]) => Promise<void>): Promise<News[]> {
-    return this.#inTurn(async () => {
-      const told = (q: Question, line: Line) => q.who === who && !!line.answer && !line.told
-      const news = this.#questions.flatMap((q) => q.lines.filter((line) => told(q, line)).map((line) => newsOf(q, line)))
-      if (news.length) await tell?.(news)
-      if (news.length)
-        await this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (told(q, l) ? { ...l, told: true } : l)) })))
+  async news(who: string, tell?: (news: News[]) => Promise<void>): Promise<News[]> {
+    const ids = new Set<string>()
+    const news = await this.#inTurn(async () => {
+      // A call that is held has its yes from `rule`; only words beside that are news.
+      const fresh = ({ id, answer, told, held }: Line) =>
+        !!answer && !told && !this.#telling.has(id) && !(held && answer.yes && answer.word === undefined)
+      const news = this.#questions.flatMap((q) =>
+        q.who !== who
+          ? []
+          : q.lines.filter(fresh).map((line) => {
+              ids.add(line.id)
+              return newsOf(q, line)
+            }),
+      )
+      if (!tell && news.length) await this.#told(ids)
+      for (const id of tell ? ids : []) this.#telling.add(id)
       return news
     })
+    if (!tell || !news.length) return news
+    // Telling may wait for a login to be read, and nobody else's question is to wait for that.
+    try {
+      await tell(news)
+      await this.#inTurn(() => this.#told(ids))
+    } finally {
+      for (const id of ids) this.#telling.delete(id)
+    }
+    return news
+  }
+
+  #told(ids: ReadonlySet<string>): Promise<void> {
+    return this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (ids.has(l.id) ? { ...l, told: true } : l)) })))
   }
 
   /** How question `no` of `who` stands once nothing of it waits, or `ms`, 24 days at most, have gone by or `signal` aborts. */
@@ -1286,13 +1313,14 @@ const changedIn = ({ q, line }: Had, { line: { cards }, planned }: Comparison): 
   })
 
 /** An answered line as its agent hears of it. */
-const newsOf = ({ no }: Question, { nth, title, answer, again }: Line): News => ({
+const newsOf = ({ no }: Question, { nth, title, answer, again, held }: Line): News => ({
   no,
   nth,
   title,
   yes: !!answer?.yes,
   word: answer?.word,
   again,
+  held,
 })
 
 const howOf = ({ lines }: Question): QuestionOver['how'] => {

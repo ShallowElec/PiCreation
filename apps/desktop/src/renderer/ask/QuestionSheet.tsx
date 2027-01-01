@@ -193,7 +193,8 @@ function Questions({
 
   const answer = (reply: QuestionReply) => {
     if (sending || id === null) return
-    if (reply.word && reply.word.length > WORD) return setProblem(`最多 ${WORD} 字，请缩短 ${reply.word.length - WORD} 个字`)
+    if (reply.word && reply.word.length > WORD)
+      return setProblem(`和回答一起发送的文字最多 ${WORD} 字，请缩短 ${reply.word.length - WORD} 个字`)
     setSending(true)
     setProblem(undefined)
     api.answerQuestion(id, reply).then(
