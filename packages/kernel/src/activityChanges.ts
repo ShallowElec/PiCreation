@@ -67,11 +67,30 @@ const pictureOf = (node: NodeRecord | undefined): ActivityValue | undefined => {
   const p = readImage(node)
   const result = p && shownResult(p)
   const asset = result && stillOf(result)
-  return asset === undefined || !asset ? undefined : { asset }
+  return asset ? { asset } : undefined
+}
+
+/** What card `node` shows: its file, and the value it is kept as, which for a sound or a video without a still is only that there is one. */
+export function shownOn(node: NodeRecord | undefined): { file: string; value: ActivityValue; still: boolean } | undefined {
+  const p = readImage(node)
+  const result = p && shownResult(p)
+  return result ? { file: result.asset, value: pictureOf(node) ?? { value: true }, still: kindOf(result) === 'image' } : undefined
+}
+
+/** That card `node` shows `is` now and not `was`. */
+export function pictureChange(node: string, was: ReturnType<typeof shownOn>, is: ReturnType<typeof shownOn>): ActivityChange[] {
+  if (was?.file === is?.file) return []
+  return [
+    {
+      ...{ node, field: 'picture' },
+      ...(was && { before: was.value }),
+      ...(is && { after: is.value, ...(is.still && { still: true as const }) }),
+    },
+  ]
 }
 
 /** Whether the card is a picture: it shows a still, or with nothing made yet makes one. */
-export function isStill(node: NodeRecord | undefined): boolean {
+function isStill(node: NodeRecord | undefined): boolean {
   const p = readImage(node)
   const shown = p && shownResult(p)
   return !!p && (shown ? kindOf(shown) : (p.recipe?.output ?? 'image')) === 'image'
@@ -132,10 +151,7 @@ function nodeChanges(
       },
     ]
   const [old, now] = [readImage(before), readImage(after)]
-  const still = is && isStill(after) ? { still: true as const } : {}
-  const picture = equal(was, is)
-    ? []
-    : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}), ...still }]
+  const picture = pictureChange(id, shownOn(before), shownOn(after))
   const recipe = Object.keys(old && now ? RECIPE_TITLES : {}).flatMap((key) =>
     differs(id, `recipe.${key}`, old!.recipe?.[key as keyof typeof RECIPE_TITLES], now!.recipe?.[key as keyof typeof RECIPE_TITLES], cut),
   )

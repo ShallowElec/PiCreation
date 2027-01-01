@@ -799,9 +799,9 @@ export class CommandBus {
     this.nameTurn(turn, label)
   }
 
-  /** Has the step of `turn` be called `label` from now on, where given. */
+  /** Has the step of `turn` be called `label` from now on, where given; what was undone of it keeps the name of what a redo brings. */
   nameTurn(turn: string, label: string | undefined): void {
-    if (label !== undefined) for (const entry of [...this.#undo, ...this.#redo]) if (entry.turn === turn) entry.label = label
+    if (label !== undefined) for (const entry of this.#undo) if (entry.turn === turn) entry.label = label
     this.#steps.clear()
   }
 
@@ -958,7 +958,7 @@ export class CommandBus {
     })
     const nodes = applied.flatMap((change) => (change.table === 'nodes' ? change.id : []))
     const result: Undone = {
-      label: entry.label,
+      label,
       rev,
       ...(restores ? { restored: true as const } : {}),
       kept: conflicts.filter((c) => c.kind === 'kept').length,

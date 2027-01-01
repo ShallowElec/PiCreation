@@ -17,7 +17,7 @@ import {
 } from '@picreation/core'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry } from '@picreation/plugin-api'
 import { callUnderWay, type Activity } from './activity'
-import { atMost, changesOf, isStill, nameOf as nameIn, turnWords } from './activityChanges'
+import { atMost, changesOf, nameOf as nameIn, pictureChange, shownOn, turnWords } from './activityChanges'
 import { AgentColours } from './agentColours'
 import type { AgentModes } from './agentModes'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -56,7 +56,6 @@ import {
   madeFrom,
   madeNow,
   readImage,
-  shownResult,
   stepChain,
   type ImageParams,
   type Input,
@@ -64,7 +63,6 @@ import {
   type Provenance,
   type Recipe,
 } from './shared/image'
-import { stillOf } from './shared/media'
 import type { CurrentIds } from './shared/models'
 import type { JobCheck, NamedPlaces, ShownPlaces, ShownPrice } from './shared/places'
 import { KernelError } from './shared/rpc'
@@ -178,14 +176,14 @@ export class Session {
   readonly #stepRevs = new Map<number, number>()
   /** Tells the pages that another step may be the next to undo, though the document is as it was. */
   readonly #stepsMoved: () => void
-  /** The turns of 小派's, with the cards each drew anew, and once it is over whether nobody is told what it did. */
-  readonly #turns = new Map<string, { redrawn: Set<string>; isPrivate?: boolean }>()
+  /** The turns of 小派's, with the cards each drew anew, and once it is over what it is called where what it did has no words. */
+  readonly #turns = new Map<string, { redrawn: Set<string>; label?: string }>()
   /** The cards each step was taken back of one by one (`UndoParts.nodes`). */
   readonly #partsUndone = new Map<number, Set<string>>()
   /** All changes of the entries that leave some out (`atMost`). */
   readonly #long = new Map<string, ActivityChange[]>()
   /** The runs under way that 活动 follows, by their picture, with what that showed as they began. */
-  readonly #runEntries = new Map<string, { call: string; at: number; shown: string | undefined; held: boolean; cancelled?: true }>()
+  readonly #runEntries = new Map<string, { call: string; at: number; shown: ReturnType<typeof shownOn>; held: boolean; cancelled?: true }>()
   readonly #unsubscribe: () => void
   readonly #backends: Pick<SessionBackends, 'priceable' | 'platforms' | 'listed' | 'offering'>
   readonly #kept: KeptRuns
@@ -347,6 +345,9 @@ export class Session {
         .join()
     let told = ''
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
+      const isTravel = broadcast.command === 'undo' || broadcast.command === 'redo'
+      // What is left or back of a turn may be less or more than it was last named after.
+      if (isTravel) for (const [turn, { label }] of this.#turns) if (label !== undefined) this.#nameTurn(turn)
       update({ broadcast, history: this.history() })
       costs.changed(broadcast.changes)
       this.runs.recheck()
@@ -355,8 +356,7 @@ export class Session {
       told = homes
       // A node that is gone has nothing to run for.
       for (const change of broadcast.changes) if (change.table === 'nodes' && !change.after) this.runs.cancel(change.id)
-      if (broadcast.command === 'undo' || broadcast.command === 'redo')
-        for (const change of broadcast.changes) if (change.table === 'nodes') this.#steps.bringBack(change.id)
+      if (isTravel) for (const change of broadcast.changes) if (change.table === 'nodes') this.#steps.bringBack(change.id)
       this.#edits.save()
     })
   }
@@ -398,19 +398,20 @@ export class Session {
     this.#stepsMoved()
   }
 
-  /** Ends `turn`, which is the person's to undo as one step now, called after what it did, or as it was where that is `isPrivate`. */
-  turnEnded(turn: string, isPrivate: boolean): void {
+  /** Ends `turn`, which is the person's to undo as one step now, called after what it did, or `label` for a private one or with nothing to say. */
+  turnEnded(turn: string, label: string): void {
     const known = this.#turns.get(turn)
-    if (known) known.isPrivate = isPrivate
+    if (known) known.label = label
     this.bus.endTurn(turn)
     this.#nameTurn(turn)
+    this.#stepsMoved()
   }
 
+  /** Names what stands of `turn` after what that did. */
   #nameTurn(turn: string): void {
-    const { redrawn, isPrivate } = this.#turns.get(turn) ?? {}
-    const did = isPrivate ? undefined : turnWords(this.bus.turnChanges(turn), this.bus.document, redrawn)
-    this.bus.nameTurn(turn, did && `${PIA}${did}`)
-    this.#stepsMoved()
+    const { redrawn, label } = this.#turns.get(turn) ?? {}
+    const did = label === PRIVATE_TURN ? undefined : turnWords(this.bus.turnChanges(turn), this.bus.document, redrawn)
+    this.bus.nameTurn(turn, did ? `${PIA}${did}` : label)
   }
 
   /** Has the picture a run of 小派's put in the place of another, which `before` shows, go back with its turn, though it comes after. */
@@ -422,12 +423,14 @@ export class Session {
     const step = this.bus.goesWith(
       turn,
       { table: 'nodes', id: before.id, before, after },
-      { label: PRIVATE_TURN, ...this.stepAccount(account) },
+      { label: known.label ?? PIA, ...this.stepAccount(account) },
     )
     if (step === undefined) return
     known.redrawn.add(before.id)
     if (call !== undefined) this.#madeIn(step, runEntry(call, before.id))
-    if (known.isPrivate !== undefined) this.#nameTurn(turn)
+    if (known.label === undefined) return
+    this.#nameTurn(turn)
+    this.#stepsMoved()
   }
 
   history(actor: Actor = 'user', account?: string): History {
@@ -1011,29 +1014,16 @@ export class Session {
   #recordRuns(runs: readonly RunState[], live: ReadonlySet<string>): void {
     const { activity } = this
     if (!activity) return
-    const shows = (node: string) => {
-      const p = readImage(this.bus.document.nodes[node])
-      const result = p && shownResult(p)
-      return (result && stillOf(result)) ?? undefined
-    }
+    const shows = (node: string) => shownOn(this.bus.document.nodes[node])
     for (const [node, run] of this.#runEntries) {
       if (live.has(node) && this.runs.origin(node)?.call === run.call) continue
       this.#runEntries.delete(node)
       const failed = runs.find((r) => r.node === node && r.state === 'failed')
       const is = shows(node)
+      const changes = is ? pictureChange(node, run.shown, is) : []
       activity.end(runEntry(run.call, node), {
         ms: Date.now() - run.at,
-        ...(is !== undefined && is !== run.shown
-          ? {
-              changes: [
-                {
-                  ...{ node, field: 'picture', after: { asset: is } },
-                  ...(run.shown !== undefined && { before: { asset: run.shown } }),
-                  ...(isStill(this.bus.document.nodes[node]) && { still: true as const }),
-                },
-              ],
-            }
-          : {}),
+        ...(changes.length > 0 && { changes }),
         ...(failed?.state === 'failed'
           ? { outcome: 'failed' as const, reason: failed.message }
           : run.cancelled

@@ -145,10 +145,11 @@ export async function undoAsking(
     const at = bus.rev
     const asked = bus.undoRevOf(target)
     const steps = bus.stepsOf(task)
-    // An external agent or a plugin may have made the change, which is not to be put down to the person.
+    // An external agent or a plugin may have made the change, which is not to be put down to the person. Nor is one without a
+    // writer, which a run made, for whoever asked.
     const isTheirs = preview.conflicts.every(({ table, id }) => {
       const writer = bus.writerBut('system', table, id, Math.min(...steps))
-      return !writer || writer === 'user' || writer.startsWith('agent:')
+      return writer === 'user' || !!writer?.startsWith('agent:')
     })
     if (edits.length) {
       const answer = await parts.ask({

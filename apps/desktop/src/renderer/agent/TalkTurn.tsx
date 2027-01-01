@@ -250,13 +250,13 @@ function Details({
   const cost = task ? taskCostText(task, read, requests) : ''
   const settings = lines.filter(({ setting }) => setting).length
   const counted = lines.filter(({ setting }) => !setting).map((line) => ({ ...line, redrawn: line.made }))
-  const made = counted.filter((line) => line.made && line.came !== 'new' && !isRedrawn(line)).length
+  const made = counted.filter((line) => line.made && line.came !== 'new' && !isRedrawn(line))
   const facts = [
     cost === '待确认' ? '花费待确认' : cost && cost !== '无费用记录' ? `花了 ${cost}` : '',
     `用时 ${lasted(end.at - turn.at)}`,
     ...countWords(counted).map(([, words]) => words),
     settings ? `改了 ${settings} 项设置` : '',
-    made ? `出了 ${made} 张新图` : '',
+    made.length ? (made.every(({ still }) => still) ? `出了 ${made.length} 张新图` : `生成了 ${made.length} 项`) : '',
     task && wasUndone(task) ? '已撤销' : '',
   ].filter(Boolean)
   // The record is read back only for who asks what an old turn did.

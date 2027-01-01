@@ -2,6 +2,7 @@
 import { filmPlace } from '@picreation/kernel/shared/film'
 import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
 import { thumbUrl } from '@picreation/kernel/shared/api'
+import { isPicture } from '@picreation/kernel/shared/turnCounts'
 import { useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { showAgentNode } from '../agent/follow'
@@ -237,7 +238,7 @@ function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 
   const name = setting && change ? changeText(change, names) : line.name || '未命名'
   return (
     <li className="task-line">
-      {picture && <Pictures change={{ field: 'picture', ...picture }} more={0} />}
+      {(isPicture(picture?.before) || isPicture(picture?.after)) && <Pictures change={{ field: 'picture', ...picture }} more={0} />}
       <div className="task-line-what">
         <strong>{name}</strong>
         {did.length > 0 && <span className="activity-line">{did.join('，')}</span>}
@@ -380,9 +381,10 @@ export function Pictures({ change: { before, after }, more }: { change: Activity
   )
 }
 
-/** A picture's thumbnail; an empty frame once its file is gone from the project. */
+/** A picture's thumbnail; an empty frame once its file is gone from the project, or for a sound, which has none. */
 function Picture({ value, label }: { value: ActivityValue; label: string }) {
   const [gone, setGone] = useState(false)
-  if (!('asset' in value) || gone) return <span className="activity-picture" role="img" aria-label={`${label}（图片已删除）`} />
+  if (!isPicture(value) || gone)
+    return <span className="activity-picture" role="img" aria-label={`${label}（${isPicture(value) ? '图片已删除' : '无预览图'}）`} />
   return <img className="activity-picture" src={thumbUrl(value.asset)} alt={label} loading="lazy" onError={() => setGone(true)} />
 }

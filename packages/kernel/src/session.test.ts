@@ -600,7 +600,7 @@ describe('Session', () => {
         session.turnBegan('t', 'agent:builtin')
         const pia = { actor: 'agent:builtin', turn: 't', turnLabel: '小派：私人对话' } as const
         session.bus.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params: params() }, ...pia })
-        session.turnEnded('t', true)
+        session.turnEnded('t', '小派：私人对话')
         expect(session.history().undo).toBe('小派：私人对话')
       })
 
@@ -616,7 +616,7 @@ describe('Session', () => {
         session.generate([old], { actor: pia.actor, account: OWNER, turn: 't', call: 'c1' })
         await idle()
         await session.ledger.add({ at: 1, actor: pia.actor, kind: 'run', turn: 't', title: '生成', cost: [yuan(0.2)], estimated: false })
-        session.turnEnded('t', false)
+        session.turnEnded('t', '小派：换成夜景')
         const is = [promptOn(session, old), ...shown(session, old)]
         const undone = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.kind === 'edit' && e.turn === 't')?.undone
         const parts = { bus: () => session.bus, ask: () => expect.fail('nothing was changed since'), session: () => session }
@@ -643,7 +643,7 @@ describe('Session', () => {
           await idle()
         }
         if (!isLate) await draw()
-        session.turnEnded('t', false)
+        session.turnEnded('t', '小派：换成夜景')
         if (isLate) await draw()
         const is = shown(session, old)
         const run = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.kind === 'run' && e.turn === 't')?.undone
@@ -657,6 +657,47 @@ describe('Session', () => {
         expect([shown(session, old), run()]).toEqual([[was[0], is[1]], true])
       })
 
+      it('names what a redo brings back apart from a picture that came once it was undone, and both together after it', async () => {
+        const { session, create, idle } = await open()
+        const old = create(params())
+        session.generate([old], { actor: 'user', account: OWNER, call: 'c0' })
+        await idle()
+        const pia = { actor: 'agent:builtin', turn: 't', turnLabel: '小派：换成夜景' } as const
+        session.turnBegan('t', pia.actor)
+        for (const x of [0, 1])
+          session.bus.execute({ command: 'node.create', args: { type: IMAGE, position: { x, y: 0 }, params: params() }, ...pia })
+        session.turnEnded('t', pia.turnLabel)
+        const undo = () => undoAsking({ bus: () => session.bus, ask: () => expect.fail('nothing was changed since') }, 'user', undefined)
+        await undo()
+        session.generate([old], { actor: pia.actor, account: OWNER, turn: 't', call: 'c1' })
+        await idle()
+        expect(session.history()).toMatchObject({ undo: '小派：重画了 1 张图', redo: '小派：加了 2 张图' })
+        session.redo('user')
+        expect(session.history().undo).toBe('小派：加了 2 张图，重画了 1 张图')
+        expect(await undo()).toMatchObject({ result: { label: '小派：加了 2 张图，重画了 1 张图' } })
+      })
+
+      it('does not say who drew over its picture since, which the app wrote for whoever asked', async () => {
+        const { session, create, idle } = await open()
+        const cards = [create(params()), create(params())]
+        session.turnBegan('t', 'agent:builtin')
+        for (const call of ['c0', 'c1', 'c2']) {
+          const isPia = call === 'c1'
+          session.generate(call === 'c2' ? cards.slice(1) : cards, {
+            actor: isPia ? 'agent:builtin' : 'external:codex',
+            account: OWNER,
+            turn: isPia ? 't' : 'u',
+            call,
+          })
+          await idle()
+          if (isPia) session.turnEnded('t', '小派：换成夜景')
+        }
+        const asked: string[] = []
+        const ask = async ({ title }: { title: string }) => (asked.push(title), { action: 'decline' as const })
+        await undoAsking({ bus: () => session.bus, ask, session: () => session }, 'user', undefined)
+        expect(asked).toEqual(['其中 1 处之后又改过'])
+      })
+
       it('asks before it takes back a turn’s pictures where the person has chosen another since, which stays', async () => {
         const { session, create, idle } = await open()
         const cards = [create(params()), create(params())] as const
@@ -668,7 +709,7 @@ describe('Session', () => {
         const current = () => cards.map((id) => readImage(session.bus.document.nodes[id])?.current)
         const [, drawn] = current()
         session.bus.execute({ command: 'image.setCurrent', args: { id: cards[0], index: 1 }, actor: 'user' })
-        session.turnEnded('t', false)
+        session.turnEnded('t', '小派：换成夜景')
         const asked: string[] = []
         const ask = async ({ title }: { title: string }) => (asked.push(title), { action: 'accept' as const, values: {} })
         await undoAsking({ bus: () => session.bus, ask, session: () => session }, 'user', undefined)

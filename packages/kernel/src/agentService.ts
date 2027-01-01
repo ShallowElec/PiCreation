@@ -1649,7 +1649,7 @@ export class AgentService {
       running.edits?.close()
       stopWatching()
       changes = session.bus.turnChanges(turn)
-      session.turnEnded(turn, !!(running.learning || running.learningUnavailable))
+      session.turnEnded(turn, running.learning || running.learningUnavailable ? PRIVATE_TURN : running.label)
       this.#turns.delete(turn)
       this.#o.live?.turnEnded(turn)
       if (conversation.running === running) {
@@ -2157,7 +2157,7 @@ export class AgentService {
     activity?.listen((entry) => {
       if (entry?.kind === 'undo' || entry?.kind === 'redo') {
         // History has moved, but the calls' own amendments come later. A single call can be undone before the rest of its turn.
-        const receipt = this.#ended.get(session)?.find((r) => r.wrote && entry.of?.some((id) => activity.get(id)?.turn === r.turn))
+        const receipt = this.#ended.get(session)?.find((r) => entry.of?.some((id) => activity.get(id)?.turn === r.turn))
         if (!receipt) return
         if (entry.kind === 'undo') {
           if (session.bus.stepsOf(receipt.turn).length) return

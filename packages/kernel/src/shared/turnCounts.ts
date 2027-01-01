@@ -47,8 +47,10 @@ export function standingOf(all: readonly ActivityChange[]): Standing | undefined
   const card = all.find(({ field }) => field === 'card')
   const shown = all.find(({ field }) => field === 'picture')
   if (card && !card.before && !card.after) return undefined
-  const before = [card?.before, shown?.before].find(isPicture)
-  const after = card && !card.after ? undefined : [shown?.after, card?.after].find(isPicture)
+  const before = isPicture(card?.before) ? card.before : shown?.before
+  const after = card && !card.after ? undefined : (shown?.after ?? [card?.after].find(isPicture))
+  // Of a sound only that there was one is kept, so two of them look the same.
+  const isOther = !equal(before, after) || (!!before && !isPicture(before))
   const came = !card || (card.before && card.after) ? undefined : card.after ? 'new' : 'deleted'
   const output = all.find(({ field }) => field === 'recipe.output')?.after
   const isStill = output && 'text' in output ? output.text === 'image' : card?.still
@@ -56,7 +58,7 @@ export function standingOf(all: readonly ActivityChange[]): Standing | undefined
     changes: byRole(all.filter((change) => change !== card && change !== shown && !isNothing(change))),
     ...(came && { came }),
     ...((came === 'new' ? isStill : shown?.still) && { still: true as const }),
-    ...(!equal(before, after) && { picture: { ...(before && { before }), ...(after && { after }) } }),
+    ...(isOther && { picture: { ...(before && { before }), ...(after && { after }) } }),
   }
 }
 

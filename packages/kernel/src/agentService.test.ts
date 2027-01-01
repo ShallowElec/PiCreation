@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { Activity } from './activity'
+import { Activity, callUnderWay } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { fakeAgentModels } from './fakeAgent'
@@ -255,7 +255,8 @@ async function setup(
     source: 'builtin',
     does: [],
     async run({ id }, ctx) {
-      ctx.session.generate([id], { actor: ctx.actor, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }) })
+      const call = callUnderWay.getStore()!.id
+      ctx.session.generate([id], { actor: ctx.actor, call, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }) })
       return { text: 'started' }
     },
   })
@@ -1845,6 +1846,24 @@ describe('AgentService', () => {
     session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await receipt(turn)).counts).toEqual({ created: 2, changed: 1, generated: 1 })
+  })
+
+  it('marks the receipt of a turn that only drew a picture anew as undone once it is', async () => {
+    const models = fauxAgentModels([calls(['generate', { id: 'node-1' }]), fauxAssistantMessage('好')])
+    const { agent, session, receipt } = await setup({ models })
+    const recipe = defaultRecipe(
+      { model: 'local', tier: 'high', width: 64, height: 64, count: 1 },
+      { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+      '灯塔',
+    )
+    const results = [{ asset: `${'0'.repeat(64)}.png`, width: 64, height: 64, recipe }]
+    const params = { name: '灯塔', recipe, results, current: 0, size: 260, steps: [], outputs: {} }
+    session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await receipt(turn)
+    await expect.poll(() => session.history().undo).toBe('小派：重画了 1 张图')
+    expect(session.bus.undo({ actor: 'user' })).toMatchObject({ ok: true })
+    expect((await receipt(turn)).undone).toBe(true)
   })
 
   it('leaves out of the receipt a node the turn added that the person deleted while it ran', async () => {
