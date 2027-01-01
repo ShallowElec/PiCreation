@@ -1166,6 +1166,15 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
   }).toEqual(copied)
 })
 
+it('做同款 starts with a random seed, keeping that of the result it is the same as for its 种子 to offer', async () => {
+  const recipe = { ...shotRecipe, seed: null }
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3, made: { recipe, inputs: [], seed: 1942 } }]
+  const node = { ...picture, params: { ...picture.params, recipe, results, steps: [], outputs: {} } }
+  const page = making({ nodes: { p: node }, edges: {} }, { models: [], backends: [], runsOn: {} })
+  await act(async () => page.edit.sameAs('p'))
+  expect(page.drafting.draft).toMatchObject({ recipe: { seed: null }, sameSeed: 1942 })
+})
+
 /** Starts a new picture with `start` and leaves it as one not run. */
 const drafted = (start: (m: Making) => unknown) => (m: Making) => {
   start(m)

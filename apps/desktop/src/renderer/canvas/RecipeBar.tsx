@@ -375,14 +375,28 @@ export function Triggers({ words, prompt, setPrompt }: { words: string[]; prompt
   )
 }
 
-/** The 种子 chip's menu: a new seed every run, or one fixed, `lastSeed` to start with, which can be typed. */
-export function SeedItems({ recipe, set, lastSeed }: Omit<ItemsProps, 'model' | 'close'> & { lastSeed: number | undefined }) {
+/**
+ * The 种子 chip's menu: a new seed every run, or one fixed, `lastSeed` to start with, which can be typed; `sameSeed` is that
+ * of the picture a new one is made the same as, which one press takes.
+ */
+export function SeedItems({
+  recipe,
+  set,
+  lastSeed,
+  sameSeed,
+}: Omit<ItemsProps, 'model' | 'close'> & { lastSeed: number | undefined; sameSeed?: number | undefined }) {
+  const same = sameSeed !== undefined && recipe.seed === sameSeed
   return (
     <>
       <MenuItem picked={recipe.seed === null} onPick={() => set({ seed: null })}>
         随机
       </MenuItem>
-      <MenuItem picked={recipe.seed !== null} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
+      {sameSeed !== undefined && (
+        <MenuItem picked={same} onPick={() => set({ seed: sameSeed })}>
+          用原图的种子
+        </MenuItem>
+      )}
+      <MenuItem picked={recipe.seed !== null && !same} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
         固定
       </MenuItem>
       {recipe.seed !== null && <NumberField value={recipe.seed} min={0} max={2 ** 32 - 1} onCommit={(seed) => set({ seed })} />}

@@ -44,8 +44,8 @@ const commands: ReviewCommands = {
   reference: nothing,
 }
 
-/** Review `review` of `of`'s pictures drawn for a page whose token holds `scopes`. */
-function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run'], of = pictures) {
+/** Review `review` of `of`'s pictures drawn for a page whose token holds `scopes`, where their model takes only `takes`. */
+function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run'], of = pictures, takes?: string[]) {
   const store = new Store(
     {
       document: { nodes: {}, edges: {} },
@@ -54,7 +54,7 @@ function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run'], o
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes },
-      backend: { models: [{ id: 'm', name: 'SDXL', backend: 'b', tiers: [''], capabilities: [] }], backends: [], runsOn: {} },
+      backend: { models: [{ id: 'm', name: 'SDXL', backend: 'b', tiers: [''], capabilities: [], takes }], backends: [], runsOn: {} },
       models: { models: [] },
     } as unknown as Session,
     { state: 'idle' },
@@ -115,11 +115,22 @@ it.each([
 })
 
 it('review names the shown result’s model, size and seed, which tell results apart', () => {
-  const recipe = { model: 'm', tier: '', width: 512, height: 384, seed: null, refs: [] }
+  const recipe = { model: 'm', tier: '', width: 512, height: 384, prompt: '', seed: null, refs: [] }
   const made = { ...picture, results: picture.results.map((r, i) => ({ ...r, made: { recipe, inputs: [], seed: 40 + i } })) }
   const of = (id: string) => (id === 'p' ? (made as unknown as ImageParams) : undefined)
   const text = reviewing(openReview(['p'], of)!, undefined, of).text()
   expect(['SDXL', '512 × 384', '种子 41'].filter((said) => text.includes(said))).toEqual(['SDXL', '512 × 384', '种子 41'])
+})
+
+it.each<[string, string[], boolean]>([
+  ['its steps', ['prompt', 'steps'], true],
+  ['no steps where its model takes none', ['prompt', 'size'], false],
+])('review says the prompt the shown result was made with, and %s', (_, takes, steps) => {
+  const recipe = { model: 'm', tier: '', width: 512, height: 384, steps: 28, prompt: '雾中灯塔', seed: null, refs: [] }
+  const results = picture.results.map((r) => ({ ...r, made: { recipe, inputs: [], seed: 41 } }))
+  const of = (id: string) => (id === 'p' ? ({ ...picture, results } as unknown as ImageParams) : undefined)
+  const text = reviewing(openReview(['p'], of)!, undefined, of, takes).text()
+  expect([text.includes('雾中灯塔'), text.includes('步数 28')]).toEqual([true, steps])
 })
 
 it('plays just the selected recording in review and never decodes recordings as grid images', () => {

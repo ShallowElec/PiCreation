@@ -428,7 +428,11 @@ export function useEditMode(m: EditMode) {
       )
       // A line drawn before lines chose stays one.
       const join = text ? (text.mode ?? null) : undefined
-      const of = { ...(cast.length && { cast }), keepSampling: { steps: true, cfg: true } }
+      const of = {
+        ...(cast.length && { cast }),
+        keepSampling: { steps: true, cfg: true },
+        ...(made?.seed !== undefined && { sameSeed: made.seed }),
+      }
       startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, of, undefined, join)
     },
     [byId, items, store, startDraft],

@@ -93,6 +93,7 @@ function drafting(
     inputs = [],
     moves,
     also,
+    sameSeed,
     create = () => undefined,
     cancel = () => undefined,
     leave = () => undefined,
@@ -102,6 +103,7 @@ function drafting(
     inputs?: act.Draft['inputs']
     moves?: string
     also?: act.ModelPick[]
+    sameSeed?: number
     create?: () => void
     cancel?: () => void
     leave?: () => void
@@ -116,6 +118,7 @@ function drafting(
       inputs,
       ...(also && { also }),
       ...(moves && { moves }),
+      ...(sameSeed !== undefined && { sameSeed }),
     }))
     seen.draft = draft
     seen.change = setDraft
@@ -211,6 +214,15 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.
   await page.click('生成')
   expect(create).toHaveBeenCalledOnce()
   expect(seen.draft?.recipe).toMatchObject(made)
+})
+
+it('a new picture made the same as another takes its seed in one press of its ⚙ menu', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const { page, seen } = drafting(store, { sameSeed: 1942 })
+  await page.click(SETTINGS)
+  await page.click('用原图的种子')
+  expect(seen.draft?.recipe.seed).toBe(1942)
 })
 
 it('a new picture’s input is disconnected from its ⚙ menu', async () => {

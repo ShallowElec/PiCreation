@@ -8,7 +8,7 @@
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
-import { canStartFromPicture, shownResult, titleAt, type GenerationRecord, type ImageParams } from '@picreation/kernel/shared/image'
+import { canStartFromPicture, shownResult, takes, titleAt, type GenerationRecord, type ImageParams } from '@picreation/kernel/shared/image'
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { FocusBack } from '../chrome/Header'
@@ -33,8 +33,8 @@ const EASING = 'cubic-bezier(.22,.8,.24,1)'
 const GAP = 16
 const SIDE = 72
 const TOP = 56
-/** Room below the pictures for the name, the buttons and the hint. */
-const BOTTOM = 150
+/** Room below the pictures for the name, the prompt, the buttons and the hint. */
+const BOTTOM = 178
 
 /** What the review's buttons and keys do; the canvas makes them, over its review state. */
 export interface ReviewCommands {
@@ -139,7 +139,8 @@ function TextButton({
 
 /**
  * The settings a result was made with that tell results apart at a glance, a chip each: its model, size, 质量 where its
- * model has more than one (`pickTier`) and seed, which a platform that draws its own tells none of.
+ * model has more than one (`pickTier`), steps where the model takes them and seed, which a platform that draws its own
+ * tells none of.
  */
 function MadeChips({ store, made }: { store: Store; made: GenerationRecord }) {
   const backend = useStore(store, (s) => s.backend)
@@ -157,6 +158,7 @@ function MadeChips({ store, made }: { store: Store; made: GenerationRecord }) {
         </Chip>
       )}
       {tier && <Chip>{tier}</Chip>}
+      {takes(backend, recipe).steps && <Chip>步数 {recipe.steps}</Chip>}
       {made.seed !== undefined && <Chip>种子 {made.seed}</Chip>}
     </>
   )
@@ -332,6 +334,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const at = current ? shown.findIndex((i) => keyOf(i) === keyOf(current)) + 1 : 0
   // The footer names the result the keys are on: the one shown, or in the grid the one marked.
   const named = one ?? (current && drawn(current))
+  const prompt = named?.made?.recipe.prompt.trim()
   const exported = review.grid ? shown.length : 1
 
   // A closer look into the result shown, which the next one shown starts without.
@@ -414,6 +417,11 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           </span>
           {named?.made && <MadeChips store={store} made={named.made} />}
         </span>
+        {prompt && (
+          <p className="review-prompt" data-tip={prompt}>
+            {prompt}
+          </p>
+        )}
         <span className="review-actions">
           <IconButton label={`上一${unit} ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
             <ArrowBack />

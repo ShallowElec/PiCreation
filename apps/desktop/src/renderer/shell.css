@@ -8403,6 +8403,15 @@ p.offline button {
   font-variant-numeric: tabular-nums;
 }
 
+/* On one line, so the pictures above it keep their room; the whole of it is in its tip. */
+.review-prompt {
+  margin: 0;
+  max-width: min(720px, calc(100vw - 32px));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .review-actions {
   display: flex;
   flex-wrap: wrap;
