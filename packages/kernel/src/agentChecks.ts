@@ -115,34 +115,16 @@ function finding(name: string, { computeReport: report, inspection: info }: Tool
   }
 }
 
-/** Name the request, not a predicted action. Only fixed labels can reach the status, never words from an approval. */
-export function openingStatus(
-  phase: 'view' | 'model' | 'approval' | 'steer',
-  text: string,
-  checksOnly: boolean,
-  film: boolean,
-  compute?: ComputeTarget,
-): string {
+/** What the turn is about to do and the bounds it goes by: fixed labels, never words of the person or of an approval. */
+export function openingStatus(phase: 'view' | 'model' | 'approval' | 'steer', checksOnly: boolean, compute?: ComputeTarget): string {
   const stage = {
     view: '正在看你的项目',
     model: '正在想怎么做',
     approval: '已收到答复，等待继续',
     steer: '已收到补充，等待继续',
   }[phase]
-  let subject: string | undefined
-  if (film) subject = '短片'
-  else if (phase !== 'approval') {
-    const picture = /图片|图像|出图|生图|配图|插画|海报|照片|绘制|画[一张个幅]|(?:生成|做|出).{0,6}张|\b(?:images?|pictures?|draw)\b/i
-    if (/分镜|\bstoryboards?\b/i.test(text)) subject = '分镜'
-    else if (/剧本|\b(?:screenplay|script)s?\b/i.test(text)) subject = '剧本'
-    else if (/剪辑|时间线|字幕|\btimeline\b/i.test(text)) subject = '剪辑'
-    else if (/视频|动画|\bvideos?\b/i.test(text)) subject = '视频'
-    else if (picture.test(text)) subject = '图片'
-    else if (/画布|卡片|节点|\bcanvas\b/i.test(text)) subject = '画布'
-    else if (/模型|算力|显卡|\b(?:models?|gpu)\b/i.test(text)) subject = '模型与算力'
-  }
-  const goal = words(subject && `${subject}任务`, checksOnly ? '只检查' : undefined, compute && TARGETS[compute])
-  return goal ? `${stage}\n${goal}` : stage
+  const bounds = words(checksOnly ? '只检查' : undefined, compute && TARGETS[compute])
+  return bounds ? `${stage}\n${bounds}` : stage
 }
 
 /** Stop unchanged loops, not a search that explores new options or sees a changing catalogue. */

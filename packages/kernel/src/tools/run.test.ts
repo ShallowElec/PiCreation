@@ -423,7 +423,7 @@ function serviceFor(
   registry: ToolRegistry,
   dispatcher: Dispatcher,
   models: ReturnType<typeof fauxAgentModels>,
-  mode: AgentMode = 'bypass',
+  mode: AgentMode | (() => AgentMode) = 'bypass',
   emit: (state: AgentState) => void = () => undefined,
 ) {
   if (!registry.get('canvas_view')) registry.register({ ...registry.get('look')!, name: 'canvas_view' })
@@ -437,7 +437,7 @@ function serviceFor(
     dispatcher,
     asks: { ask: unused, cancel: unused },
     preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
-    mode: () => ({ is: mode }),
+    mode: () => ({ is: typeof mode === 'string' ? mode : mode() }),
     systemPrompt: 'Generate the selected picture.',
     emit,
     tell: () => undefined,
@@ -742,6 +742,47 @@ it('a paid approval spends a single-picture order once, not on the question, and
   await agent.prompt('另外画一张')
   await expect.poll(completed).toBe(3)
   expect(session.questions!.pending()).toHaveLength(1)
+})
+
+it.each([
+  ['the picture they said yes to, once the turn that asked is over', true, false],
+  ['the picture they said yes to, while that turn goes on', true, true],
+  ['another picture after a no to all', false, false],
+])('goes by the limits in the words of an answer, even where nothing is asked any more: %s', async (_, yes, runs) => {
+  const { registry, dispatcher, queued } = await setup(['cloud', 'cloud'], { catalog: computeCatalog() })
+  session.runs.hold(true)
+  let mode: AgentMode = 'auto'
+  const draw = (item: string) => fauxAssistantMessage(fauxToolCall('generate', { items: [item] }), { stopReason: 'toolUse' })
+  const decide = async () => {
+    mode = 'bypass'
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    await session.questions!.answer(id, { ...replying(lines, yes), word: '只用本机' }, { account: OWNER, admin: true })
+  }
+  const agent = serviceFor(
+    registry,
+    dispatcher,
+    fauxAgentModels([
+      draw('p1'),
+      async () => {
+        if (!runs) return fauxAssistantMessage('等你决定')
+        await decide()
+        return draw('p1')
+      },
+      ...(runs ? [] : [draw(yes ? 'p1' : 'p2')]),
+      fauxAssistantMessage('没有画'),
+    ]),
+    () => mode,
+  )
+  session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
+  const receipts = async () => (await agent.state(OWNER)).receipts
+  await agent.prompt('画一张灯塔')
+  await expect.poll(async () => (await receipts()).length).toBe(1)
+  if (!runs) {
+    await decide()
+    await expect.poll(async () => (await receipts()).length).toBe(2)
+  }
+  expect((await receipts())[0]?.notes).toContain('按你补充的要求，没有执行「生成」：本次仅允许在本机运行')
+  expect(queued()).toEqual([])
 })
 
 it('does not send a local-only request to the billed machine named in a prohibition, even in bypass mode', async () => {

@@ -142,6 +142,13 @@ export class AgentTalk {
     this.#changed(session, account, turn)
   }
 
+  /** What it last said in `turn`, where every device of the person may read that. */
+  last(session: Session, account: string, turn: string): string | undefined {
+    const kept = this.#find(session, account, turn)
+    const said = kept?.private ? undefined : kept?.parts.findLast(({ is }) => is === 'said')
+    return said && 'text' in said ? said.text : undefined
+  }
+
   /** The message is said anew, as after a broken connection. */
   unsay(session: Session, account: string, turn: string): void {
     this.#thread(session, account).live.delete(turn)

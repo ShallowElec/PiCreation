@@ -102,7 +102,7 @@ const lineSchema = questionLineSchema.extend({
   held: z.literal(true).optional(),
   /** What the agent does after a yes, in place of the same call again, where that would do over what the call had done. */
   again: z.string().optional(),
-  /** `word` is what the person said with a no that the agent is to do otherwise. */
+  /** `word` is what the person said with a no that the agent is to do otherwise, or beside a yes to all. */
   answer: z.object({ yes: z.boolean(), at: z.number(), word: z.string().optional() }).optional(),
   /** A no the person has said more since, so it holds no longer. */
   lifted: z.literal(true).optional(),
@@ -203,7 +203,7 @@ export interface News {
 export interface Change {
   /** How calls that waited stand now, by their entries in 活动. */
   over: { call: string; how: 'yes' | 'no' | 'withdrawn' }[]
-  /** The question the person has just answered the last of, which no call that is held hears itself. */
+  /** The question the person has just answered the last of, which no call that is held hears itself, or said words to. */
   answered?: Question
   /** The page it was answered on. */
   by?: CallContext
@@ -229,6 +229,18 @@ export function askerOf(caller: { actor: Actor; account?: string | undefined; ca
  */
 export const taskOf = ({ turn, loose }: { turn?: string | undefined; loose?: true | undefined }): { turn?: string } =>
   turn === undefined || loose ? {} : { turn }
+
+/**
+ * What `caller` says its task is, beside what it asks: an outside agent the title it gave it. The built-in one has none
+ * but the person's own words, which are not its to say, so what it last said itself stands there.
+ */
+export function saidOf(
+  caller: { actor: Actor; said?(): string | undefined },
+  { task: { task } }: { task: { task?: string | undefined } },
+): { task?: string } {
+  const said = caller.actor.startsWith('agent:') ? caller.said?.() : task
+  return said ? { task: said } : {}
+}
 
 /** Whether `who` is the agent that goes by the mode of `key` (`agentKey`). */
 export const isAgent = (who: string, key: string): boolean => who.split('\n')[0] === key
@@ -1083,12 +1095,14 @@ export class Questions {
       if (question.lines.some((line) => agreed(line) && this.#shown(question, line).as !== yes[line.id]))
         throw new KernelError('conflict', '内容刚刚变了，请重新确认')
       const at = Date.now()
+      // Words said with a yes to all stand once, beside the first.
+      const noted = word === undefined || no.length ? undefined : lines[0]
       const said = (line: Line): Line => {
         if (no.includes(line.id)) return { ...line, answer: { yes: false, at, ...(word === undefined ? {} : { word: plain(word, 500) }) } }
         if (!agreed(line)) return line
         const cards = Object.fromEntries(this.#cardsNow(question, line).map(({ card, is }) => [card, { ...line.cards[card]!, was: is }]))
         // Its runs stay as the question showed them: a yes to one picture is none to four it was set to meanwhile.
-        return { ...line, cards, answer: { yes: true, at } }
+        return { ...line, cards, answer: { yes: true, at, ...(line === noted && { word: plain(word!, 500) }) } }
       }
       const answered: Question = { ...question, lines: question.lines.map(said) }
       const over = waits(answered) ? undefined : [overOf(answered, howOf(answered), on)]
@@ -1099,7 +1113,7 @@ export class Questions {
           over: question.lines.flatMap((line) =>
             line.held || !(agreed(line) || no.includes(line.id)) ? [] : [{ call: line.call, how: agreed(line) ? 'yes' : 'no' }],
           ),
-          ...(waits(answered) || question.lines.some(({ held }) => held) ? {} : { answered, ...(by && { by }) }),
+          ...(word === undefined && (waits(answered) || question.lines.some(({ held }) => held)) ? {} : { answered, ...(by && { by }) }),
           ...(over ? { ended: over } : {}),
         },
       )
@@ -1128,11 +1142,12 @@ export class Questions {
     })
   }
 
-  /** What the person answered that `who` was not told yet, which counts as told from now on. */
-  news(who: string): Promise<News[]> {
+  /** What the person answered that `who` was not told yet, which counts as told once `tell` has said it. */
+  news(who: string, tell?: (news: News[]) => Promise<void>): Promise<News[]> {
     return this.#inTurn(async () => {
       const told = (q: Question, line: Line) => q.who === who && !!line.answer && !line.told
       const news = this.#questions.flatMap((q) => q.lines.filter((line) => told(q, line)).map((line) => newsOf(q, line)))
+      if (news.length) await tell?.(news)
       if (news.length)
         await this.#save(this.#questions.map((q) => ({ ...q, lines: q.lines.map((l) => (told(q, l) ? { ...l, told: true } : l)) })))
       return news
@@ -1257,9 +1272,9 @@ const worded = (side: 'before' | 'after', value: ActivityValue | undefined): Par
 const UNSEEN = /(?!\n)[\p{Cc}\p{Cf}]/gu
 
 /** Who asks and why, as the person reads it (`shown`). */
-const saidBy = ({ agent, task, plan }: Pick<Question, 'agent' | 'task' | 'plan'>): Partial<Question> => ({
+const saidBy = ({ who, agent, task, plan }: Pick<Question, 'who' | 'agent' | 'task' | 'plan'>): Partial<Question> => ({
   agent: nameIn(agent),
-  ...(task === undefined ? {} : { task: nameIn(task) }),
+  ...(task === undefined ? {} : { task: who.startsWith('agent:') ? plain(task, LONGEST) : nameIn(task) }),
   ...(plan ? { plan: { ...plan, summary: plain(plan.summary, LONGEST) } } : {}),
 })
 

@@ -11,7 +11,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { callUnderWay } from './activity'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
-import { computeRefusal, runCompute, targetOf, type ComputeScope } from './computeTarget'
+import { computeRefusal, LimitRefusal, runCompute, targetOf, type ComputeScope } from './computeTarget'
 import type { Ledger } from './ledger'
 import type { Aside, RunOrigin } from './runs'
 import type { AgentMode } from './shared/agentMode'
@@ -484,8 +484,7 @@ function pictureOrder(session: Spending, request: SpendRequest | OutsideSpend, {
     if (job.recipe.output === 'image') count += job.recipe.count
   }
   if (limit.remaining !== undefined && count > limit.remaining)
-    throw new KernelError(
-      'refused',
+    throw new LimitRefusal(
       limit.remaining === 1
         ? '本次只允许生成一张，请只提交一张。'
         : limit.remaining > 0

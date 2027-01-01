@@ -155,6 +155,7 @@ async function setup(
     make?: (secrets: AgentSecrets) => AgentModels
     reply?: (ask: PendingAsk) => AskReply
     error?: (message: string) => void
+    warn?: (message: string) => void
     mode?: AgentMode
     present?: (client: string, account: string) => boolean
     holdRun?: boolean
@@ -327,7 +328,7 @@ async function setup(
     emit: () => undefined,
     tell: () => undefined,
     newId: () => `turn-${++turns}`,
-    warn: (message) => expect.fail(message),
+    warn: o.warn ?? ((message) => expect.fail(message)),
     error: o.error ?? ((message) => expect.fail(message)),
   })
   opened.questions!.listen(({ answered }) => answered && agent.answered(opened, answered))
@@ -1307,7 +1308,7 @@ describe('AgentService', () => {
     try {
       await started.promise
       const active = (await agent.state(OWNER)).running[0]!
-      expect(active.status).toMatch(/正在想怎么做.*图片任务.*本机/s)
+      expect(active.status).toMatch(/正在想怎么做.*本机/s)
       expect(active.status).not.toContain('private')
       expect(active.waitingSince).toBeTypeOf('number')
       await agent.prompt('只检查算力，private-host')
@@ -1992,6 +1993,29 @@ describe('AgentService', () => {
     const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
     await session.questions!.answer(id, { ...replying(lines, false), word: '改成夜景' }, { account: OWNER, admin: true })
     expect(await receipt('turn-2')).toMatchObject({ reply: '看到了：改成夜景', label: '小派：改成夜景' })
+  })
+
+  it('keeps in the conversation what the person wrote beside an answer when no turn can begin, and tells the next one', async () => {
+    const models = fauxAgentModels([calls(['remove', { id: 'node-1' }]), fauxAssistantMessage('等你决定'), replySeeing('said no to q1')])
+    const { agent, session, receipt } = await setup({ models, warn: () => undefined })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
+    const loggedOut = vi.spyOn(models, 'status').mockResolvedValue([])
+    await session.questions!.answer(id, { ...replying(lines, false), word: '改成夜景' }, { account: OWNER, admin: true })
+    const last = async () => (await agent.talk(session.documentId, { client: 'tab' })).at(-1)
+    await expect.poll(last).toMatchObject({ parts: [{ is: 'answered', text: '改成夜景' }], ended: { outcome: 'error' } })
+    loggedOut.mockRestore()
+    expect((await receipt((await agent.prompt('好了', { client: 'tab' })).turn)).reply).toBe('看到了：said no to q1')
+  })
+
+  it('leaves 先审后改 to the turn it was sent with, and not to one of another page that it is added to', async () => {
+    const { agent, release, receipt } = await setup({ models: fauxAgentModels([calls(['hold', {}]), fauxAssistantMessage('好')]) })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect(agent.prompt('快一点', { client: 'tab' }, undefined, true)).rejects.toThrow('开始新一轮')
+    expect(await agent.prompt('快一点', { client: 'other' }, undefined, true)).toEqual({ turn })
+    release()
+    await receipt(turn)
   })
 
   it('hears what the person writes, which lifts their noes, apart from what an answer of theirs has it told', async () => {

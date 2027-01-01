@@ -51,8 +51,19 @@ export function computeModels(info: BackendInfo, target: ComputeTarget): Backend
 
 const locations = { local: '本机', remote: '自有远程机器', owned: '本机或自有远程机器', cloud: '云平台' }
 
+/** Turned down for a limit the person set in words (`TurnLimits`), which a yes of theirs does not lift. */
+export class LimitRefusal extends KernelError {
+  constructor(
+    message: string,
+    /** What the person reads of it, where `message` is for the model. */
+    readonly why = message,
+  ) {
+    super('refused', message)
+  }
+}
+
 export const computeRefusal = (target: ComputeTarget) =>
-  new KernelError('refused', `未执行：本次仅允许在${locations[target]}运行。请检查模型和运行位置。`)
+  new LimitRefusal(`未执行：本次仅允许在${locations[target]}运行。请检查模型和运行位置。`)
 
 const located = (info: Offering | undefined): info is BackendInfo => !!info && 'backends' in info && 'runsOn' in info
 
@@ -105,9 +116,9 @@ export function chooseModel(
   if (first !== undefined && info.models.some((m) => m.id === first && works(m))) return first
   const other = explicit === undefined && info.models.find(works)
   if (other) return other.id
-  throw new KernelError(
-    'refused',
+  throw new LimitRefusal(
     `No runnable ${output} model${explicit ? ` (${explicit})` : ''} for these inputs on ${target} compute. ` +
       'Call find_models. If a backend needs choosing, use runOn via do_actions first; otherwise call prepare_compute. Do not switch compute targets.',
+    computeRefusal(target).message,
   )
 }

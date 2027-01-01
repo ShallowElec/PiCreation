@@ -48,6 +48,10 @@ export interface CallerContext extends TurnLimits {
   filmGoal?: FilmGoal
   checkpoint?: CreationBrief
   reserveDownload?(bytes: number): void
+  /** Hears that what `title` names was turned down for a limit of the person's (`LimitRefusal`), and why. */
+  limited?(title: string, why: string): void
+  /** What the built-in agent last said in this turn, where its question may say it again. */
+  said?(): string | undefined
   /** The agent's name, as its person gave it, for 活动; none for the built-in one. */
   name?: string
   /** The page the caller acts for, which questions go to; any page when left out. */

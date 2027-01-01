@@ -295,3 +295,19 @@ it('tells the model how a last reply too long to repeat began and ended', async 
   await ended(kernel, documentId, 2)
   expect(heard).toMatch(/you: 开头长+…长+结尾/)
 })
+
+it.each([
+  ['its own words before the call', '港口还缺一张，我先加上。', '港口还缺一张，我先加上。'],
+  ['nothing where it said none', '', undefined],
+])('a question of 小派 is explained with %s, never with the words of the person', async (_, text, task) => {
+  const call = fauxToolCall('create_pictures', { pictures: [{ prompt: '雾中的港口' }] })
+  const { kernel } = await start([
+    fauxAssistantMessage([...(text ? [{ type: 'text' as const, text }] : []), call], { stopReason: 'toolUse' }),
+    fauxAssistantMessage('等你回答。'),
+  ])
+  await kernel.setAgentMode({ agent: BUILTIN, mode: 'review', here: false })
+  const asked = Promise.withResolvers<AgentQuestion>()
+  kernel.on('questions', ([question]) => question && asked.resolve(question))
+  await say(kernel, '画港口')
+  expect((await asked.promise).task).toBe(task)
+})

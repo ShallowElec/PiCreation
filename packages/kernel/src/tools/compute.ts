@@ -3,7 +3,7 @@ import { totalmem } from 'node:os'
 import type { GpuDevice, LibraryItem } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
-import { computeModels, computeRefusal, matchesCompute, type ComputeScope } from '../computeTarget'
+import { computeModels, computeRefusal, LimitRefusal, matchesCompute, type ComputeScope } from '../computeTarget'
 import { cudaDevice, diskOf, fits } from '../firstRun'
 import type { Machine } from '../machines/machine'
 import type { KernelParts, LocalCompute } from '../parts'
@@ -729,9 +729,8 @@ export const remaining = (ctx: DownloadContext) => ctx.limits?.downloadLimit ?? 
 export function checkDownload(ctx: DownloadContext, bytes: number | undefined): number | undefined {
   const limit = remaining(ctx)
   if (limit === undefined) return
-  if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || !ctx.reserveDownload)
-    throw new KernelError('refused', unknownSize)
-  if (bytes > limit) throw new KernelError('refused', over(bytes, limit))
+  if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || !ctx.reserveDownload) throw new LimitRefusal(unknownSize)
+  if (bytes > limit) throw new LimitRefusal(over(bytes, limit))
   return bytes
 }
 
