@@ -38,6 +38,7 @@ import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest } from './plan'
 import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
 import { reorderShots } from './shotEditing'
+import { startCast } from './shotMakes'
 import { shotRefStatus } from './shotPresentation'
 import './storyEditor.css'
 
@@ -169,10 +170,14 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
+  // What a shot without a card starts with is of these too.
+  useStore(store, (s) => s.boardPicks)
+  useStore(store, (s) => s.settings)
   const refOf = (shot: StoryShot) => {
     const card = linked(shot.id)
-    const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
-    return shotRefStatus(shot, validChoiceIds, film, card !== undefined && recipe ? castOf(doc, card, recipe, backend) : undefined)
+    if (card === undefined) return shotRefStatus(shot, validChoiceIds, film, startCast(store, doc, episode, shot))
+    const recipe = readImage(doc.nodes[card])?.recipe
+    return shotRefStatus(shot, validChoiceIds, film, recipe ? castOf(doc, card, recipe, backend) : undefined)
   }
   const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 

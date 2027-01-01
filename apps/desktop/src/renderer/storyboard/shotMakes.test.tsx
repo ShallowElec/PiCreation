@@ -15,7 +15,7 @@ import { api } from '../bridge'
 import { ShotBadge } from '../canvas/cards/ShotBadge'
 import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
-import { storyOf } from './fakeStory'
+import { linOf, storyOf } from './fakeStory'
 import { StoryEditor } from './StoryEditor'
 
 vi.hoisted(() => {
@@ -324,6 +324,24 @@ it('makes the shots of an episode with the model chosen for one, but with 仅此
   await press('生成缺少的画面')
   expect(cards().map(({ p }) => p.recipe?.model)).toEqual(['ink', 'flow'])
 })
+
+it.each<[string, string[], string, string]>([
+  ['takes none', ['text-to-image'], '不支持参考图', '参考：林夏'],
+  ['takes them', ['text-to-image', 'references'], '参考：林夏', '不支持参考图'],
+])(
+  'says of a shot without a card whether its model takes the picture of who is in it, as one that %s',
+  async (_, capabilities, says, not) => {
+    // The model usual for new pictures takes references the other way round, so the one picked for the shot is what tells.
+    const usual = model('sketch', { capabilities: says.startsWith('参考') ? ['text-to-image'] : ['text-to-image', 'references'] })
+    const { page, settle } = await board({
+      nodes: linOf(`${'8'.repeat(64)}.png`, 's1'),
+      info: backend(usual, model('ink', { capabilities })),
+      state: { boardPicks: { 'episode-1': { shots: { s1: { model: 'ink', tier: 'high' } } } } },
+    })
+    await settle()
+    expect([page.text().includes(says), page.text().includes(not)]).toEqual([true, false])
+  },
+)
 
 it('leaves the page’s bright button to the shots until an import can be sent', async () => {
   const { page } = await board()

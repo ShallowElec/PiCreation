@@ -2,8 +2,18 @@
 import type { ProjectDocument } from '@picreation/core'
 import { leftOf } from '@picreation/kernel/shared/api'
 import type { Episode } from '@picreation/kernel/shared/film'
-import { readImage, runRecipe, runSockets, shotPrompt, shownAsset, sumCosts, type Recipe } from '@picreation/kernel/shared/image'
+import {
+  readImage,
+  runRecipe,
+  runSockets,
+  shotPrompt,
+  shownAsset,
+  sumCosts,
+  type CastMember,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
 import type { JobCheck } from '@picreation/kernel/shared/places'
+import { cardSettings } from '@picreation/kernel/shared/shotPlaces'
 import { pickedRecipe, type BoardPick } from '@picreation/kernel/shared/shotRecipe'
 import { cardOfShot, shotShows } from '@picreation/kernel/shared/shots'
 import type { StoryShot } from '@picreation/kernel/shared/story'
@@ -33,7 +43,7 @@ import { offered, type SaidCost, type SaidCosts } from '../canvas/prices'
 import type { Estimated } from '../canvas/RecipeBar'
 import { cardsSaved } from '../film/project'
 import { useEditSteps } from '../registry'
-import { lostJob, useStore, type Store } from '../store'
+import { lostJob, useStore, type State, type Store } from '../store'
 
 /** What keeps a shot's picture from being made, as its card's run button tells it. */
 export type MakeStop = NonNullable<ReturnType<typeof stopOf>>
@@ -96,12 +106,32 @@ export function pickAsOthers(store: Store, episode: Episode, shot: string): void
 /** The pictures a new card of `shot` is made from besides those of its settings. */
 const inputsOf = (shot: StoryShot) => [...new Set(shot.imageIds)].map((node) => ({ role: 'reference' as const, node }))
 
+/** The settings a new card of `shot` is made with, and which of their pictures go along. */
+const castOfNew = ({ backend }: State, doc: ProjectDocument, shot: StoryShot, recipe: Recipe): CastMember[] =>
+  newCast(
+    { doc, backend },
+    { shotId: shot.id },
+    inputsOf(shot).map(({ role, node }) => ({ role, from: node })),
+    recipe,
+  )
+
+/**
+ * `castOfNew` with the model the card starts with on this page, so what it does not take is told before anything is made.
+ * Undefined for a shot without settings, and while no model is there to tell by.
+ */
+export function startCast(store: Store, doc: ProjectDocument, episode: Episode, shot: StoryShot): CastMember[] | undefined {
+  if (!cardSettings(doc.nodes, { shotId: shot.id }).length) return undefined
+  const recipe = shotStart(store, doc, episode, shot.id)
+  return store.state.backend.models.some(({ id }) => id === recipe.model) ? castOfNew(store.state, doc, shot, recipe) : undefined
+}
+
 /** What a new card of `shot`, not made yet, is fed by, as its check and its engine read it. */
 export function plannedOf(store: Store, doc: ProjectDocument, shot: StoryShot, recipe: Recipe): PicturePlan {
-  const { backend } = store.state
-  const drafted = inputsOf(shot).map(({ role, node }) => ({ role, from: node }))
-  const cast = newCast({ doc, backend }, { shotId: shot.id }, drafted, recipe)
-  return { recipe, sockets: [...drafted.map(({ role }) => role), ...cast.flatMap(({ adds }) => adds.map(() => 'reference' as const))] }
+  const cast = castOfNew(store.state, doc, shot, recipe)
+  return {
+    recipe,
+    sockets: [...inputsOf(shot).map(({ role }) => role), ...cast.flatMap(({ adds }) => adds.map(() => 'reference' as const))],
+  }
 }
 
 /** Why no new card of `shot` can be made with `recipe`; null when one can. */

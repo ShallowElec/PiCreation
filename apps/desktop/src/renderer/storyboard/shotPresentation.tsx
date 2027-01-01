@@ -28,7 +28,7 @@ export interface ShotRefStatus {
   missing: Entity[]
   /** Those it has an older version of. */
   older: Entity[]
-  /** The model of its card takes no reference. */
+  /** The model of its card, or the one its card will start with, takes no reference. */
   unsupported: boolean
   needsAttention: boolean
   label: string
@@ -36,7 +36,7 @@ export interface ShotRefStatus {
 
 /**
  * Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. `cast`
- * is what its card is made with (`castOf`), where it has one; a shot without one will be made with all it is bound to.
+ * is what its card is made with (`castOf`), or will be (`startCast`); without it, all the shot is bound to counts as sent.
  */
 export function shotRefStatus(
   shot: StoryShot,
