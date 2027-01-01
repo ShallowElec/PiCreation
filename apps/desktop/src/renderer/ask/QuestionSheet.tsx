@@ -1,15 +1,17 @@
 /**
- * What an agent waits for the person to decide, in the sheet at the right: what it wants, why it says it does, each
- * thing it would do with a tick to take it out, what that costs, and one button that says what is agreed to. The pill of
- * the agent opens it (agent/AtWork.tsx); it takes no focus as it does, and closed, the question goes on waiting.
+ * What an agent waits for the person to decide: what it wants, why it says it does, each thing it would do with a tick to
+ * take it out, what that costs, and one button that says what is agreed to. 小派 asks in its conversation (`TalkQuestions`),
+ * an external agent in the sheet at the right, which its pill opens (agent/AtWork.tsx). Neither takes the focus, and
+ * closed, the question goes on waiting.
  */
+import { builtinAgent } from '@picreation/kernel/shared/agent'
 import { money, readImage, shownResult, placeOf } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AgentQuestion, QuestionLine, QuestionOver, QuestionReply } from '@picreation/kernel/shared/question'
 import { spaced } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
 import { worded } from '../actions/commands'
 import { Changed } from '../activity/Changed'
 import { targetOf, useNames } from '../activity/Lines'
@@ -22,7 +24,7 @@ import { placeName } from '../canvas/ModelPicker'
 import { PageSheet } from '../chrome/PageSheet'
 import * as icon from '../icons'
 import { modelTitle } from '../labels'
-import { useStore, type State, type Store } from '../store'
+import { drafterOf, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import {
@@ -49,10 +51,44 @@ const MANY = 6
 /** How many of a line's cards are named before the rest are counted. */
 const NAMED = 3
 
-/** Draws the question that is open, and keeps what was ticked and written of each while it waits. */
+type Where = 'sheet' | 'talk'
+
+/** The question that is open in the sheet. The page of all projects has no conversation, so 小派 asks here too there. */
 export function QuestionSheet({ store }: { store: Store }) {
-  const questions = useStore(store, (s) => s.questions)
+  const home = useStore(store, (s) => s.home)
+  const all = useStore(store, (s) => s.questions)
+  const own = useStore(store, (s) => builtinAgent(s.principal.account))
+  const questions = useMemo(() => (home ? all : all.filter(({ actor }) => actor !== own)), [home, all, own])
   const id = useStore(store, (s) => s.question)
+  const show = useCallback((question: string | null) => store.set({ question }), [store])
+  return <Questions key={String(home)} store={store} where="sheet" questions={questions} id={id} show={show} />
+}
+
+/** What 小派 asks, the oldest first unless another was looked for, in the conversation. */
+export function TalkQuestions({ store }: { store: Store }) {
+  const all = useStore(store, (s) => s.questions)
+  const own = useStore(store, (s) => builtinAgent(s.principal.account))
+  const account = useStore(store, drafterOf)
+  const questions = useMemo(() => all.filter((q) => q.actor === own && q.account === account), [all, own, account])
+  const chosen = useStore(store, (s) => s.talkQuestion)
+  const show = useCallback((talkQuestion: string | null) => store.set({ talkQuestion }), [store])
+  return <Questions store={store} where="talk" questions={questions} id={chosen} show={show} />
+}
+
+/** Draws question `id` of `questions`, and keeps what was ticked and written of each while it waits. */
+function Questions({
+  store,
+  where,
+  questions,
+  id: asked,
+  show,
+}: {
+  store: Store
+  where: Where
+  questions: readonly AgentQuestion[]
+  id: string | null
+  show(id: string | null): void
+}) {
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   const [readings, setReadings] = useState<Readonly<Record<string, Reading>>>({})
   const [overs, setOvers] = useState<Readonly<Record<string, QuestionOver>>>({})
@@ -61,6 +97,11 @@ export function QuestionSheet({ store }: { store: Store }) {
   /** The questions whose answer may have arrived though the page heard of none. */
   const [unheard, setUnheard] = useState<ReadonlySet<string>>(new Set())
   const waiting = useMemo(() => waitingFor(questions, answered), [questions, answered])
+  const id = where === 'sheet' ? asked : ((waiting.find((question) => question.id === asked) ?? waiting[0])?.id ?? null)
+  const latest = useRef({ id, questions })
+  latest.current = { id, questions }
+  /** Whether `of` is still the one shown, which the sheet may be closed on before it is drawn again. */
+  const isAt = useCallback((of: string) => (where === 'sheet' ? store.state.question : latest.current.id) === of, [store, where])
   const index = waiting.findIndex((question) => question.id === id)
   const here = waiting[index]
   // The one last shown stays, to say how it ended.
@@ -84,14 +125,14 @@ export function QuestionSheet({ store }: { store: Store }) {
     (from: string, lines: readonly string[]) => {
       const done = new Set([...answered, ...lines])
       setAnswered(done)
-      const rest = waitingFor(store.state.questions, done)
+      const rest = waitingFor(latest.current.questions, done)
       const next = rest.find((question) => question.id === from) ?? rest[0]
       setReadings(({ [from]: reading, ...others }) =>
         next?.id === from && reading ? { ...others, [from]: goneOn(next.lines, reading) } : others,
       )
-      if (store.state.question === from) store.set({ question: next?.id ?? null })
+      if (isAt(from)) show(next?.id ?? null)
     },
-    [answered, store],
+    [answered, show, isAt],
   )
   const question = here ?? (held?.id === id ? held : undefined)
   const over = id === null ? undefined : overs[id]
@@ -100,11 +141,11 @@ export function QuestionSheet({ store }: { store: Store }) {
   const arrived = id !== null && !here && !sending && unheard.has(id) && isAnswer
   useEffect(() => {
     if (arrived) goOn(id, [])
-    else if (!here && !sending && over && isAnswer && store.state.question === id) {
-      store.set({ question: null })
+    else if (!here && !sending && over && isAnswer) {
+      show(null)
       toast(overText(over.agent, over))
-    } else if (id !== null && !question) store.set({ question: null })
-  }, [arrived, id, question, goOn, store, here, sending, over, isAnswer])
+    } else if (id !== null && !question) show(null)
+  }, [arrived, id, question, goOn, show, here, sending, over, isAnswer])
 
   if (id === null || !question || arrived) return null
   const answer = (reply: QuestionReply) => {
@@ -119,7 +160,7 @@ export function QuestionSheet({ store }: { store: Store }) {
       (error: unknown) => {
         setSending(false)
         if (!(error instanceof KernelError)) setUnheard((all) => new Set([...all, id]))
-        if (store.state.question !== id) return
+        if (!isAt(id)) return
         const { message } = worded(error, 'question')
         if (!(error instanceof KernelError)) setProblem('没有收到回应，你的选择还在，请再试一次')
         else setProblem(error.code === 'unavailable' ? `${message}，你的选择还在` : message)
@@ -135,7 +176,9 @@ export function QuestionSheet({ store }: { store: Store }) {
       question={question}
       over={here || sending ? undefined : overText(question.agent, over)}
       others={waiting.length - (here ? 1 : 0)}
-      toNext={() => store.set({ question: next?.id ?? null })}
+      where={where}
+      toNext={() => show(next?.id ?? null)}
+      close={() => show(null)}
       reading={readings[id] ?? begun(question.lines)}
       setReading={(reading) => setReadings((all) => ({ ...all, [id]: reading }))}
       sending={sending}
@@ -168,7 +211,9 @@ function Sheet({
   question,
   over,
   others,
+  where,
   toNext,
+  close,
   reading,
   setReading,
   sending,
@@ -180,7 +225,9 @@ function Sheet({
   /** How it ended, when nobody needs to answer it any more. */
   over: string | undefined
   others: number
+  where: Where
   toNext(): void
+  close(): void
   reading: Reading
   setReading(reading: Reading): void
   sending: boolean
@@ -222,7 +269,8 @@ function Sheet({
   }, [store, agent, hue, marked])
   // Said with a no alone, it would be lost with a yes to all.
   const lost = reading.word.trim() !== '' && !reply.no.length
-  const why = lost ? `写给 ${spaced(agent)}的话只随拒绝发送：勾掉不要的，或点「拒绝」` : agreed.length ? undefined : '还没有勾选'
+  const named = `${/^\w/.test(agent) ? ' ' : ''}${spaced(agent)}`
+  const why = lost ? `写给${named}的话只随拒绝发送：勾掉不要的，或点「拒绝」` : agreed.length ? undefined : '还没有勾选'
   // The keys would answer what the last answer brought up, unread.
   const still = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return
@@ -250,20 +298,23 @@ function Sheet({
       ))}
     </ul>
   )
+  const more = others > 0 && (
+    <button type="button" className="btn small" data-tip="看下一个" onClick={toNext}>
+      还有 {others} 个
+    </button>
+  )
   return (
-    <PageSheet
-      label="Agent 的询问"
+    <Frame
+      where={where}
+      label={`${spaced(agent)}的询问`}
       name={
         <span className="page-sheet-name">
           <Who name={agent} hue={hue} />
-          {others > 0 && (
-            <button type="button" className="btn small" data-tip="看下一个" onClick={toNext}>
-              还有 {others} 个
-            </button>
-          )}
+          {more}
         </span>
       }
-      close={() => store.set({ question: null })}
+      more={more}
+      close={close}
       foot={
         over === undefined && (
           <button
@@ -292,7 +343,7 @@ function Sheet({
             {agreeText(agreed, doc, price)}
           </button>
         ) : (
-          <button type="button" className="btn" onClick={others ? toNext : () => store.set({ question: null })}>
+          <button type="button" className="btn" onClick={others ? toNext : close}>
             {others ? '下一个' : '关闭'}
           </button>
         )
@@ -351,13 +402,28 @@ function Sheet({
           className="question-word"
           disabled={sending}
           maxLength={500}
-          aria-label={`告诉 ${spaced(agent)}怎么改`}
-          placeholder={`告诉 ${spaced(agent)}怎么改`}
+          aria-label={`告诉${named}怎么改`}
+          placeholder={`告诉${named}怎么改`}
           value={reading.word}
           onChange={(e) => setReading({ ...reading, word: e.currentTarget.value })}
         />
       )}
-    </PageSheet>
+    </Frame>
+  )
+}
+
+/** In the conversation a question is part of it: no head and no way to close it but an answer. */
+function Frame({ where, more, children, ...sheet }: { where: Where; more: ReactNode } & ComponentProps<typeof PageSheet>) {
+  if (where === 'sheet') return <PageSheet {...sheet}>{children}</PageSheet>
+  return (
+    <section className="talk-question" aria-label={sheet.label}>
+      {children}
+      <footer>
+        {sheet.foot}
+        {more}
+        {sheet.action}
+      </footer>
+    </section>
   )
 }
 

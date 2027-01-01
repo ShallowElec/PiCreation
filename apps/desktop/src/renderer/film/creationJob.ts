@@ -58,7 +58,7 @@ export interface CreationJob {
 export function modelBlock(state: State) {
   if (!holds(state, 'edit')) return '当前账号没有编辑权限'
   if (!state.agent) return '正在读取小派账户…'
-  if (!finishModel(state)) return '请先在「设置 › Agent」中登录并选择模型。'
+  if (!finishModel(state)) return '请先在「设置 › 小派」中登录并选择模型。'
   if (state.agentSending || pageTurn(state)) return '请等待小派完成当前任务'
   return ''
 }

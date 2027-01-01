@@ -506,7 +506,7 @@ export class Live {
   }
 
   /** Has the activity of `session` say that `by` did `what` to the agent of `caller`; answers its entry. */
-  #record(by: RunOrigin, session: Session, what: string, { name = 'Agent', turn }: LiveCaller, stopped?: AgentStopped): string {
+  #record(by: RunOrigin, session: Session, what: string, { name = '小派', turn }: LiveCaller, stopped?: AgentStopped): string {
     const id = randomUUID()
     session.activity?.add({
       id,

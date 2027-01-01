@@ -1,0 +1,46 @@
+/* 小派's face and figures (pia.tsx). */
+.pia-face {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+.pia-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.pia-blink {
+  opacity: 0;
+  animation: pia-blink 6.4s infinite;
+}
+
+@keyframes pia-blink {
+  0%,
+  96% {
+    opacity: 0;
+  }
+
+  96.1%,
+  99% {
+    opacity: 1;
+  }
+
+  99.1%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.pia-figure {
+  display: block;
+  height: 120px;
+}
+
+.pia-figure[data-pose='run'] {
+  height: 60px;
+}

@@ -5,6 +5,7 @@ import { SETTLED, type OpenRequest } from '@picreation/kernel/shared/api'
 import type { CreationSnapshot } from '@picreation/kernel/shared/creation'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
+import { spaced } from '@picreation/kernel/shared/reason'
 import { costsText } from '../agent/receiptText'
 import { joinName } from '../canvas/wires'
 import { SETTINGS, type SettingId } from '../chrome/settings/settingsIndex'
@@ -148,7 +149,7 @@ export function changeText(change: ActivityChange, names: Names): string {
 
 /** What was done to what: 「修改提示词「灯塔」」, and of several, how many. */
 export function entryTitle({ title, kind, targets = [], changes, outside }: ActivityView, names: Names): string {
-  if (kind === 'end') return '本轮结束'
+  if (kind === 'end') return '任务结束'
   if (kind === 'run' && outside) return title
   if (kind === 'setting' && changes?.[0]) return `${title}「${fieldName(changes[0], names)}」`
   const verb = kind === 'undo' ? `撤销：${title}` : kind === 'redo' ? `重做：${title}` : title
@@ -194,7 +195,7 @@ export function taskCostText(task: Task, { turns, own, project, again }: Read, r
 }
 
 /** What an agent said it did, told apart from what the record says was done. */
-export const saidText = ({ name = 'Agent', said }: Pick<ActivityView, 'name' | 'said'>): string => `${name} 说：${said ?? ''}`
+export const saidText = ({ name = '小派', said }: Pick<ActivityView, 'name' | 'said'>): string => `${spaced(name)}说：${said ?? ''}`
 
 /** How it ended, for what did not simply come to be done. */
 const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: Tone }>> = {

@@ -225,7 +225,7 @@ function credentialFields(draft: ProviderDraft): Record<string, AskField> {
     Object.entries(draft.credentials).flatMap(([name, field]): [string, AskField][] => {
       const title = titles.get(name)!
       const said = [nameIn(field.title), plain(field.description ?? '', 200)].filter(Boolean).join('，')
-      const about = { description: `只会发送到 ${draft.keyHosts.join('、')}。\nAgent 的说明：${said}` }
+      const about = { description: `只会发送到 ${draft.keyHosts.join('、')}。\n编写者的说明：${said}` }
       if (field.type === 'secret') return field.optional ? [] : [[`credentials.${name}`, { type: 'secret', title, ...about }]]
       return [[`credentials.${name}`, { type: 'text', title, ...about, ...(field.optional ? { default: '' } : {}) }]]
     }),

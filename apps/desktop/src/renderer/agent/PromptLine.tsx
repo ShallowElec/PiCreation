@@ -1,27 +1,27 @@
 /**
- * The built-in agent shares its draft with the studio. Its progress stays when the field folds, even as an edit turns
- * the page. Enter sends or steers, Shift+Enter adds a line, ↑ and ↓ recall earlier prompts, and Escape folds the line.
- * What the turn came to shows at the top right (Receipt.tsx).
+ * Where a person writes to 小派, under the conversation (Talk.tsx). It shares its draft with the studio. Enter sends or
+ * steers, Shift+Enter adds a line, ↑ and ↓ recall earlier prompts, and Escape closes the conversation.
  */
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { AgentTurn } from '@picreation/kernel/shared/agent'
 import * as act from '../actions'
-import { api, client } from '../bridge'
+import { api } from '../bridge'
 import { timecode } from '../film/assemble'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
 import { stayed } from '../modal'
 import { duration } from '../motion'
 import { jump, placeAt } from '../places/places'
-import { holds, useStore, type State, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { Stat } from '../ui/labels'
 import { ChangeLink, CutActivity, useProposal } from './CutControls'
-import { CutReceipt } from './CutReceipt'
 import { editingStep, pageTurn } from './follow'
 import { Progress } from './Progress'
 import { refersToClip, restoreFor, usePromptScope } from './promptScope'
-import { cutOutcome, spendText, walk } from './receiptText'
-import { hasSheet, openResult, receiptOf, resultReason } from './results'
+import { Figure } from './pia'
+import { spendText, walk } from './receiptText'
+import { hasTalk, Talk } from './Talk'
+import { asksPerson } from './conversation'
 import { TaskActions } from './TaskActions'
 import { useCutDesk } from './useCutDesk'
 import './presence.css'
@@ -40,7 +40,7 @@ export function PromptLine({
   close(byKey?: boolean): void
   /** The field, which / puts the keys back in while the line is open. */
   field: RefObject<HTMLTextAreaElement | null>
-  /** A question, export or another panel has the space above the line. */
+  /** An export or a place has the page the cut would be shown on. */
   covered?: boolean
 }) {
   const agent = useStore(store, (s) => s.agent)
@@ -70,8 +70,8 @@ export function PromptLine({
     (s) => s.workspace === 'edit' && !!s.agentVisit && s.agentVisit.turn === (desk ?? refreshing)?.turn && s.panels.edit?.right !== false,
   )
   const work = useStore(store, (s) => running && s.agents.find((a) => a.id === running.turn))
-  const onPage = useStore(store, hasSheet)
-  const issue = useStore(store, issueOf)
+  const talks = useStore(store, hasTalk)
+  const asks = useStore(store, asksPerson)
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const mayLogin = useStore(store, (s) => holds(s, 'own'))
   const canAsk = useStore(store, (s) => s.online && !s.paused && !s.closed && !s.signedOut && holds(s, 'edit'))
@@ -130,7 +130,7 @@ export function PromptLine({
   const status =
     running &&
     !work?.stopped &&
-    (work?.waiting ? <span className="agent-status">等待你确认</span> : <Progress turn={running} surface={shown ? 'prompt' : 'glance'} />)
+    (work?.waiting ? <span className="agent-status">等待你确认</span> : <Progress turn={running} surface="prompt" />)
   const changes = error ? (
     <button className="link agent-desk-error" type="button" data-tip={error} onClick={() => store.set({ agentDesk: null })}>
       改动加载失败 · 重试
@@ -142,28 +142,7 @@ export function PromptLine({
   ) : desk && inspect ? (
     <ChangeLink store={store} desk={desk} visit={inspect} />
   ) : null
-  const turn = prompts[open && at >= 0 ? at : 0]?.turn
-  const inSheet = useStore(store, (s) => !!s.result || !!s.question)
-  const receipt = !running && !inSheet && !covered && !reviewing && agent?.receipts.find((r) => r.client === client && r.turn === turn)
-  // Private answers have no copy in 活动. Link back to the matching sheet while this page still holds the reply.
-  const reply = useStore(store, (s) => {
-    if (!open || !onPage || !receipt || receipt.outcome !== 'done' || receipt.exportId || !receipt.reply) return
-    const previous = s.results.findLast(({ end }) => end.turn === turn && receiptOf(s, end) === receipt)
-    if (previous && !previous.end.said && (previous.gone || at >= 0)) return previous.end.id
-  })
-  const [dismissed, setDismissed] = useState<string>()
-  const result = receipt && ((open && at >= 0) || dismissed !== turn) && (cutOutcome(receipt.outcome) || (open && receipt.exportId)) && (
-    <CutReceipt
-      store={store}
-      receipt={receipt}
-      key={receipt.turn}
-      onDismiss={() => {
-        setDismissed(receipt.turn)
-        setAt(-1)
-      }}
-    />
-  )
-  const editing = running && (editingStep(running.step) || running.desk || running.pause || running.stopping || (shown && onFilm))
+  const editing = running && (editingStep(running.step) || running.desk || running.pause || running.stopping || onFilm)
   const activity = running
     ? status &&
       editing && (
@@ -173,7 +152,6 @@ export function PromptLine({
           turn={running}
           manual={manual}
           recent={work?.waiting ? undefined : recent}
-          compact={!shown && !onFilm}
           changes={changes}
           status={status}
         />
@@ -182,224 +160,183 @@ export function PromptLine({
       changes && (
         <>
           {changes}
-          {shown && !result && recent && <span className="agent-reason">{recent.reason}</span>}
+          {recent && <span className="agent-reason">{recent.reason}</span>}
         </>
       )
   const tasks = canAsk && principal.kind !== 'agent' && !!documentId && agent && !running && !covered && (
     <TaskActions
       key={JSON.stringify([documentId, principal.id, principal.account, store.cuts, agent.receipts[0]?.turn])}
       store={store}
-      folded={!shown && !activity && !result}
+      folded={!shown}
       film={open && onFilm && !signedOut}
       onStarted={() => setAt(-1)}
     />
   )
-  const note = !running && !text && !proposal && !result ? issue : undefined
-  if (!shown) {
-    if (!onPage) return null
-    if (activity || result)
-      return (
-        <div className="agent-line folded">
-          {result}
-          {activity}
-          {tasks}
-        </div>
-      )
-    return (
-      <>
-        {(status || note) && (
-          <div className="agent-glance">
-            <strong>Agent</strong>
-            {status || <span className="agent-status agent-issue">{note}</span>}
-            {status && (
-              <icon.IconButton label="展开小派" small onClick={() => store.set({ openAgent: true })}>
-                <icon.ChevronDown />
-              </icon.IconButton>
-            )}
-          </div>
-        )}
-        {tasks}
-      </>
-    )
-  }
+  if (!shown) return tasks || null
   return (
     <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field}>
-      {proposal && (
-        <div className="agent-proposal">
-          <label>
-            <bdi>{proposal.name}</bdi> 拟稿
-            <textarea
-              autoFocus
-              aria-label={`${proposal.name} 拟稿`}
-              value={proposal.text}
-              rows={3}
-              onChange={(e) => store.set({ agentDrafts: [{ ...proposal, text: e.target.value }, ...proposals.slice(1)] })}
-            />
-          </label>
-          {proposals.length > 1 && <span>还有 {proposals.length - 1} 份</span>}
-          <button type="button" className="link quiet-link" disabled={sending} onClick={dismissDraft}>
-            不用
-          </button>
-          <button
-            type="button"
-            className="btn small"
-            disabled={signedOut || sending || !proposal.text.trim()}
-            onClick={() => void send(proposal)}
-          >
-            发送草稿
-          </button>
-        </div>
-      )}
-      {status && running && !editing && <Running turn={running} status={status} />}
-      {result}
-      {reply && (
-        <button type="button" className="agent-changes-link" data-pending="false" onClick={() => openResult(store, reply)}>
-          {at >= 0 ? '查看回复' : '查看上轮回复'}
-        </button>
-      )}
-      {note && <span className="agent-status agent-issue">{note}</span>}
-      {signedOut ? (
-        <p className="agent-note">
-          {mayLogin ? '先登录一个模型提供商' : '请项目所有者先登录一个模型提供商'}
-          {mayLogin && (
-            <button
-              className="link"
-              onClick={() => {
-                if (stayed()) return
-                close()
-                jump(store, placeAt('agent'))
-              }}
-            >
-              去设置
+      {talks && <Talk store={store} />}
+      <div className="talk-input">
+        {proposal && (
+          <div className="agent-proposal">
+            <label>
+              <bdi>{proposal.name}</bdi> 拟稿
+              <textarea
+                autoFocus
+                aria-label={`${proposal.name} 拟稿`}
+                value={proposal.text}
+                rows={3}
+                onChange={(e) => store.set({ agentDrafts: [{ ...proposal, text: e.target.value }, ...proposals.slice(1)] })}
+              />
+            </label>
+            {proposals.length > 1 && <span>还有 {proposals.length - 1} 份</span>}
+            <button type="button" className="link quiet-link" disabled={sending} onClick={dismissDraft}>
+              不用
             </button>
-          )}
-        </p>
-      ) : (
-        <textarea
-          ref={field}
-          rows={1}
-          className="agent-field"
-          value={text}
-          readOnly={resumed}
-          placeholder={
-            include
-              ? `让小派调整${label}…`
-              : running
-                ? '补充一句，小派会接着做…'
-                : workspace === 'edit'
-                  ? '让小派剪辑当前版本…'
-                  : '告诉小派你想做什么…'
-          }
-          aria-label="让 Agent 做"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => {
-            setAt(-1)
-            const agentDraft = e.target.value
-            const pin = running && !manual && here && (include || refersToClip.test(agentDraft.trimStart()))
-            store.set({ agentDraft, ...(pin && { agentManual: running.turn, agentSeek: null }) })
-          }}
-          onKeyDown={keys}
-        />
-      )}
-      {tasks}
-      {!signedOut && !running && (
-        <button
-          type="button"
-          className="agent-review"
-          disabled={sending}
-          aria-pressed={review}
-          data-tip={review ? '新一轮的每步剪辑先等你确认，再应用' : '默认直接修改，可逐项恢复。开启后，每步剪辑先等你确认'}
-          onClick={() => {
-            store.set({ agentReview: !review })
-            field.current?.focus({ preventScroll: true })
-          }}
-        >
-          <span aria-hidden="true">{review && <icon.Check />}</span>
-          剪辑先审后改
-        </button>
-      )}
-      {!signedOut && scope && at < 0 && !correction && (
-        <button
-          type="button"
-          className="agent-cut-scope"
-          aria-label={`引用${label}`}
-          aria-pressed={include}
-          data-tip={`${include ? '点击取消引用' : '点击引用'} · 只附带位置，不发送画面`}
-          disabled={sending}
-          onClick={() => {
-            setChoice({ scope, include: !include })
-            if (running && !include) store.set({ agentManual: running.turn, agentSeek: null })
-            field.current?.focus({ preventScroll: true })
-          }}
-        >
-          {include ? <icon.Frame /> : <icon.Plus />}
-          {!scope.box && !scope.range && <span>已选 {scope.selectedIds.length} 项</span>}
-          {scope.frame !== undefined && <span>画面选框 {timecode(scope.frame, scope.cut.fps)}</span>}
-          {scope.range && (
-            <span>
-              选段 {timecode(scope.range.start, scope.cut.fps)} – {timecode(scope.range.end, scope.cut.fps)}
-            </span>
-          )}
-        </button>
-      )}
-      <span className="agent-ends">
-        {running && !work?.stopped && !editing && (
-          <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
-            <icon.Stop />
-            停止
-          </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={signedOut || sending || !proposal.text.trim()}
+              onClick={() => void send(proposal)}
+            >
+              发送草稿
+            </button>
+          </div>
         )}
-        {!signedOut && (
-          <button
-            type="button"
-            className="btn small primary"
-            disabled={!text.trim() || !canAsk || resumed || sending || running?.stopping || !!blocked}
-            onClick={() => void send()}
-          >
-            {correction && <icon.Undo />}
-            发送
-          </button>
-        )}
-      </span>
-      {resumed && (
-        <span className="agent-correction" role="status">
-          这是续作记录，不能直接重发。{' '}
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
+        {status && running && !editing && <Running turn={running} status={status} />}
+        {activity}
+        {signedOut ? (
+          <div className="agent-note">
+            {!talks && <Figure pose="hello" />}
+            {mayLogin ? '先登录一个模型提供商' : '请项目所有者先登录一个模型提供商'}
+            {mayLogin && (
+              <button
+                className="link"
+                onClick={() => {
+                  if (stayed()) return
+                  close()
+                  jump(store, placeAt('agent'))
+                }}
+              >
+                去设置
+              </button>
+            )}
+          </div>
+        ) : (
+          <textarea
+            ref={field}
+            rows={1}
+            className="agent-field"
+            value={text}
+            readOnly={resumed}
+            placeholder={
+              asks
+                ? '或者直接说你想怎么做…'
+                : include
+                  ? `让小派调整${label}…`
+                  : running
+                    ? '补充一句，小派会接着做…'
+                    : workspace === 'edit'
+                      ? '让小派剪辑当前版本…'
+                      : '告诉小派你想做什么…'
+            }
+            aria-label="对小派说"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => {
               setAt(-1)
+              const agentDraft = e.target.value
+              const pin = running && !manual && here && (include || refersToClip.test(agentDraft.trimStart()))
+              store.set({ agentDraft, ...(pin && { agentManual: running.turn, agentSeek: null }) })
+            }}
+            onKeyDown={keys}
+          />
+        )}
+        {tasks}
+        {!signedOut && !running && (
+          <button
+            type="button"
+            className="agent-review"
+            disabled={sending}
+            aria-pressed={review}
+            data-tip={review ? '新一轮的每步剪辑先等你确认，再应用' : '默认直接修改，可逐项恢复。开启后，每步剪辑先等你确认'}
+            onClick={() => {
+              store.set({ agentReview: !review })
               field.current?.focus({ preventScroll: true })
             }}
           >
-            返回草稿
+            <span aria-hidden="true">{review && <icon.Check />}</span>
+            剪辑先审后改
           </button>
+        )}
+        {!signedOut && scope && at < 0 && !correction && (
+          <button
+            type="button"
+            className="agent-cut-scope"
+            aria-label={`引用${label}`}
+            aria-pressed={include}
+            data-tip={`${include ? '点击取消引用' : '点击引用'} · 只附带位置，不发送画面`}
+            disabled={sending}
+            onClick={() => {
+              setChoice({ scope, include: !include })
+              if (running && !include) store.set({ agentManual: running.turn, agentSeek: null })
+              field.current?.focus({ preventScroll: true })
+            }}
+          >
+            {include ? <icon.Frame /> : <icon.Plus />}
+            {!scope.box && !scope.range && <span>已选 {scope.selectedIds.length} 项</span>}
+            {scope.frame !== undefined && <span>画面选框 {timecode(scope.frame, scope.cut.fps)}</span>}
+            {scope.range && (
+              <span>
+                选段 {timecode(scope.range.start, scope.cut.fps)} – {timecode(scope.range.end, scope.cut.fps)}
+              </span>
+            )}
+          </button>
+        )}
+        <span className="agent-ends">
+          {running && !work?.stopped && !editing && (
+            <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
+              <icon.Stop />
+              停止
+            </button>
+          )}
+          {!signedOut && (
+            <button
+              type="button"
+              className="btn small primary"
+              disabled={!text.trim() || !canAsk || resumed || sending || running?.stopping || !!blocked}
+              onClick={() => void send()}
+            >
+              {correction && <icon.Undo />}
+              发送
+            </button>
+          )}
         </span>
-      )}
-      {!signedOut && correction && (
-        <span className="agent-correction" role="status">
-          {'message' in correction
-            ? blocked
-            : `仅恢复${correction.target} · ${correction.group.label}。${running ? '其他地方继续' : '不发起新一轮'}`}
-        </span>
-      )}
-      {activity}
+        {resumed && (
+          <span className="agent-correction" role="status">
+            这是续作记录，不能直接重发。{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setAt(-1)
+                field.current?.focus({ preventScroll: true })
+              }}
+            >
+              返回草稿
+            </button>
+          </span>
+        )}
+        {!signedOut && correction && (
+          <span className="agent-correction" role="status">
+            {'message' in correction
+              ? blocked
+              : `仅恢复${correction.target} · ${correction.group.label}。${running ? '其他地方继续' : '不发起新一轮'}`}
+          </span>
+        )}
+      </div>
     </Line>
   )
-}
-
-/** A receipt need not open over the edit it followed. Keep its explanation here until the person has seen it. */
-function issueOf(state: State): string | undefined {
-  const turn = state.agentPrompts[0]?.turn
-  if (!turn || state.question || state.result) return
-  const result = state.results.findLast(({ end }) => end.turn === turn)
-  if (!result || result.gone || result.seen || result.background) return
-  const { end } = result
-  if (end.outcome === 'failed') return resultReason(state, end)
-  const film = state.agent?.creation
-  if (film?.turn === turn && (film.state === 'blocked' || film.state === 'partial' || film.state === 'interrupted'))
-    return [film.reason, film.next && `下一步：${film.next}`].filter(Boolean).join(' · ')
 }
 
 /** Never make the current action compete with the steering field or stop button for space. */

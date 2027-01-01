@@ -1,5 +1,5 @@
 /**
- * 让 Agent 修复, for a provider plugin an agent wrote whose requests keep failing: the fixed instruction its turn starts
+ * 让小派修复, for a provider plugin an agent wrote whose requests keep failing: the fixed instruction its turn starts
  * from, and what that turn is expected to cost. A repair is only ever started by the person, as it costs model calls.
  */
 import { PROPOSE_PROVIDER_TITLE, type Receipt } from '@picreation/kernel/shared/agent'

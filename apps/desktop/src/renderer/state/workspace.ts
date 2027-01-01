@@ -11,6 +11,7 @@ import type { Draft, RunsWith } from '../actions/image'
 import type { Arriving } from '../actions/incoming'
 import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
+import type { Nudge, Peek, Talk } from '../agent/conversation'
 import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import type { DraggedModel } from '../canvas/incoming'
 import type { AiTool } from '../film/toolParts'
@@ -172,6 +173,17 @@ interface PersonalWorkspace {
   agentDrafts: readonly { name: string; text: string }[]
   /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
   agentPrompts: readonly SentPrompt[]
+  /** The conversation with 小派 in the open project (agent/conversation.ts); null until it was read. */
+  talk: Talk | null
+  /** It could not be read. */
+  talkLost: boolean
+  /** The question of 小派 to show in it, by its id; null for the oldest. */
+  talkQuestion: string | null
+  /** 小派 said something while it was closed, which its button marks until it opens; `peek` is the line beside that for a moment. */
+  unread: boolean
+  peek: Peek | null
+  /** What 小派 brought up unasked since the project was opened here. */
+  nudges: readonly Nudge[]
   /** Unsent words shared by the studio and the agent line in this project window. */
   agentDraft: string
   /** Which submission is awaiting acknowledgement, even across a trip back to the studio. */
@@ -272,6 +284,12 @@ export function personalWorkspace(): PersonalWorkspace {
     askFirst: null,
     agentDrafts: [],
     agentPrompts: [],
+    talk: null,
+    talkLost: false,
+    talkQuestion: null,
+    unread: false,
+    peek: null,
+    nudges: [],
     agentDraft: '',
     agentSending: null,
     openAgent: false,

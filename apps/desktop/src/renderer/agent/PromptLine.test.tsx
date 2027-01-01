@@ -19,7 +19,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FIELD = '让 Agent 做'
+const FIELD = '对小派说'
 
 /** The line of a page with a provider logged in. */
 function line(open = true) {
@@ -28,6 +28,8 @@ function line(open = true) {
     rev: 0,
     runs: [],
     agents: [],
+    asks: [],
+    questions: [],
     plugins: { plugins: [] },
     principal: { scopes: ['view', 'edit'] },
   }
@@ -53,31 +55,6 @@ const checking = {
   spent: [amount],
   model: { spent: amount, cap: { ...amount, amount: 1 } },
 }
-
-it('keeps the last check and consecutive count visible on each page with the prompt folded, then clears the count on an edit', async () => {
-  const { store, shown } = line(false)
-  const agent = store.state.agent!
-  for (const workspace of ['canvas', 'script', 'board', 'edit'] as const) {
-    await shown.settle(() => store.set({ workspace, agent: { ...agent, running: [checking] } }))
-    expect(shown.text()).toBe(`Agent${checking.status} · 连续检查 7 次`)
-    expect([...shown.tagged('input'), ...shown.tagged('textarea')]).toEqual([])
-  }
-  await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, status: '编辑分镜', inspections: 0 }] } }))
-  expect(shown.text()).toBe('Agent编辑分镜')
-  await shown.settle(() => store.set({ agent: { ...agent, running: [{ ...checking, client: 'other' }] } }))
-  expect(shown.text()).toBe('')
-})
-
-it('keeps the completed and remaining counts with the current picture when the line folds', async () => {
-  const { store, shown } = line(false)
-  const agent = store.state.agent!
-  const status = '已完成 2/3 · 剩余 1 张\n正在生成 · 借一盏光 · 蓝调时分'
-  const running = { ...checking, status, activePicture: 'third', inspections: 0 }
-  await shown.settle(() => store.set({ agent: { ...agent, running: [running, { ...checking, client: 'other' }] } }))
-  expect(shown.text()).toBe(`Agent${status}`)
-  await shown.settle(() => store.set({ agent }))
-  expect(shown.text()).toBe('')
-})
 
 it('keeps the action, count, model budget, steering and stop available together', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
@@ -111,15 +88,6 @@ it('follows the newest turn on this page while a cancelled call winds down, and 
   await shown.settle(() => store.set({ agents: [{ ...work, stopped }] }))
   expect(shown.text()).not.toMatch(/等待结果|SD 1.5|连续检查/)
   expect(shown.said()).not.toContain('停止')
-})
-
-it('replaces the previous finding with an approval even when the prompt is folded', async () => {
-  const { store, shown } = line(false)
-  const work = { id: checking.turn, actor: 'agent:builtin' as const, colour: 0, runs: 0 }
-  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [checking] }, agents: [{ ...work, waiting: 'q' }] }))
-  expect(shown.text()).toBe('Agent等待你确认')
-  await shown.settle(() => store.set({ agents: [work] }))
-  expect(shown.text()).toContain(`${checking.status} · 连续检查 7 次`)
 })
 
 it('sends a prompt once when Enter is pressed again before the agent has taken it', async () => {

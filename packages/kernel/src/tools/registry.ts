@@ -64,7 +64,7 @@ export interface CallerContext extends TurnLimits {
   /** Their name, as a server's gateway gave it. */
   accountName?: string
   /**
-   * What the turn is called in the undo history, such as `Agent：把这组图换成夜景`. Left out for a task `start_task`
+   * What the turn is called in the undo history, such as `小派：把这组图换成夜景`. Left out for a task `start_task`
    * started, the dispatcher gives the call the task's label.
    */
   turnLabel?: string

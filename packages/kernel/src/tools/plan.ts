@@ -145,7 +145,7 @@ async function readLine({ tool, args: given, why, estimate }: PlanLine, nth: num
     ...acts.flatMap((act) => act.facts),
     ...quotes.flatMap((need) => need.facts),
     ...(guessed
-      ? [`Agent 估计花费 ${money(estimate)}`, '现在还不知道会发送到哪个平台，如果要发送，运行前会再问一次']
+      ? [`估计花费 ${money(estimate)}`, '现在还不知道会发送到哪个平台，如果要发送，运行前会再问一次']
       : unknown
         ? ['现在还不知道花费，运行前会再问一次']
         : []),

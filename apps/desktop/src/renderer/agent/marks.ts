@@ -32,8 +32,8 @@ const HUES = ['0.86 0.13 195', '0.72 0.17 350', '0.86 0.17 125', '0.72 0.17 308'
 export const agentHue = ({ colour }: { colour?: number }): string | undefined => (colour === undefined ? undefined : HUES[colour])
 
 /** What the person at the page calls it; on a server, another's by whose it is. */
-export const agentName = ({ name = 'Agent', person }: Pick<AgentAtWork, 'name' | 'person'>): string =>
-  person === undefined ? name : `${person}的 ${name}`
+export const agentName = ({ name = '小派', person }: Pick<AgentAtWork, 'name' | 'person'>): string =>
+  person === undefined ? name : `${person}的${/^\w/.test(name) ? ' ' : ''}${name}`
 
 /** What a shot, clip or sound of a film is marked by: its own id, as the pages that show it know no more of its record. */
 export const filmPiece = (id: string): string => `film:${id}`

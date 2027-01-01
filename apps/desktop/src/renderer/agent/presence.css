@@ -3,10 +3,15 @@
   gap: 4px;
 }
 
-.ask-agent .agent-companion {
-  width: 25px;
-  height: 25px;
-  object-fit: contain;
+.ask-agent .pia-face {
+  width: 28px;
+  height: 28px;
+}
+
+.ask-waits {
+  color: var(--sr-star);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .frame-header .ask-agent.lit {
@@ -227,32 +232,9 @@
   overflow-wrap: anywhere;
 }
 
-.agent-line .agent-visit {
-  flex: 1 1 100%;
-  min-width: 0;
-  max-height: min(24vh, 8lh);
-  overflow: auto;
-}
-
-.agent-visit .icon-button {
-  margin-inline-start: auto;
-}
-
 .agent-visit .link {
   text-align: left;
   white-space: normal;
-}
-
-.agent-visit .receipt-message {
-  max-height: 8lh;
-  overflow: auto;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  color: var(--sr-t1);
-}
-
-.agent-visit .receipt-next {
-  color: var(--sr-star);
 }
 
 @media (width < 640px) {

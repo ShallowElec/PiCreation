@@ -85,17 +85,17 @@ function writeView(key: string, view: HomeView): void {
   }
 }
 
-/** Only the plush travels. The real button is ready to take a click as soon as the canvas mounts. */
+/** Only her face travels. The real button is ready to take a click as soon as the canvas mounts. */
 function handoff(scroll: HTMLDivElement | null) {
-  const arms = scroll?.querySelector('.home-arms')
-  if (!scroll || !arms || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const eyes = scroll?.querySelector('.home-blink')
+  if (!scroll || !eyes || matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const ms = duration('flight', 510)
   if (!ms) return
-  const from = arms.getBoundingClientRect()
+  const from = eyes.getBoundingClientRect()
   const page = scroll.getBoundingClientRect()
   if (!from.width || from.top < page.top || from.bottom > page.bottom || from.left < page.left || from.right > page.right) return
   requestAnimationFrame(() => {
-    const friend = document.querySelector('img.agent-companion')
+    const friend = document.querySelector('.ask-agent .pia-face')
     if (!friend?.checkVisibility?.({ opacityProperty: true, visibilityProperty: true })) return
     const to = friend.getBoundingClientRect()
     if (!to.width || to.top < 0 || to.bottom > innerHeight || to.left < 0 || to.right > innerWidth) return

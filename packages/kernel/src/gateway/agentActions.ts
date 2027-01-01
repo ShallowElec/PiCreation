@@ -65,7 +65,7 @@ export class AgentActions {
       if (!scopes.includes('edit')) throw refused()
       return {
         account,
-        agent: { id: `agent:${account.id}`, name: '内置 Agent', kind: 'agent', scopes, createdAt: device.createdAt, expiresAt: null },
+        agent: { id: `agent:${account.id}`, name: '小派', kind: 'agent', scopes, createdAt: device.createdAt, expiresAt: null },
       }
     }
     const request = this.#requests.get(ticket)

@@ -33,7 +33,7 @@ export const APP_COMMANDS = [
   { id: 'tidy', title: '整理', category: '画布', effect: 'edit', when: 'scope.edit' },
   { id: 'minimap', title: '展开或收起小地图', category: '画布', effect: 'read' },
   { id: 'search', title: '搜索', category: '画布', effect: 'read' },
-  { id: 'agent', title: '交给 Agent', category: '画布', effect: 'edit', when: 'scope.edit' },
+  { id: 'agent', title: '问小派', category: '画布', effect: 'edit', when: 'scope.edit' },
   // The tool rail's.
   { id: 'add', title: '添加', category: '画布', effect: 'edit', when: 'scope.edit' },
   { id: 'selectTool', title: '选择工具', category: '画布', effect: 'read' },

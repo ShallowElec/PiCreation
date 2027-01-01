@@ -93,10 +93,10 @@ function agentOf(principal: Principal | undefined): Pick<Running, 'actor' | 'acc
 const RECEIPTS = 20
 /** How much of the prompt names the turn in the undo history. */
 const LABEL_LENGTH = 20
-const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
-const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
+const NO_PROVIDER = '先在「设置 › 小派」中登录模型提供商'
+const TAKEN = '小派在这个页面上正在为另一个令牌工作'
 const ELSEWHERE = '小派正在做另一台设备上交代的事，等它做完再说'
-const CHANGED_MODEL = 'Agent 的提供商或模型已变更，请重新确认后再试'
+const CHANGED_MODEL = '小派的提供商或模型已变更，请重新确认后再试'
 type OneShot = '布局规划' | '画面检查' | '看画面' | '剪辑辅助'
 type Send = (
   message: Pick<Parameters<typeof BuiltInAgent.once>[2], 'systemPrompt' | 'text' | 'image'>,
@@ -122,7 +122,7 @@ const FIELD = 'value'
  */
 function failedText({ failure }: Pick<TurnSummary, 'failure'>, name: string, oauth: boolean): string {
   if (failure === 'key')
-    return oauth ? `「${name}」拒绝了登录：在「设置 › Agent」重新登录` : `「${name}」拒绝了 API 密钥：在「设置 › Agent」更换密钥`
+    return oauth ? `「${name}」拒绝了登录：在「设置 › 小派」重新登录` : `「${name}」拒绝了 API 密钥：在「设置 › 小派」更换密钥`
   if (failure) return MESSAGES[failure]
   return `「${name}」没有完成这次请求：稍后重试，原文见明细`
 }
@@ -638,7 +638,7 @@ export class AgentService {
       caller,
       review,
       ...(recovery && { recovery }),
-      label: 'Agent：准备工作',
+      label: '小派：准备工作',
       status: '正在获取项目视图',
       waitingSince: Date.now(),
       checks: new Inspections(),
@@ -1018,7 +1018,7 @@ export class AgentService {
       })
       try {
         const person = this.#person(account)
-        if (person.logins.has(request.provider)) throw new KernelError('conflict', 'Agent 正在登录，请稍后再试')
+        if (person.logins.has(request.provider)) throw new KernelError('conflict', '小派正在登录，请稍后再试')
         const { models } = person
         const { choice, chosen, prefs } = await this.#choose(account)
         check()
@@ -1028,7 +1028,7 @@ export class AgentService {
         if (model.id !== request.model) throw new KernelError('conflict', CHANGED_MODEL)
         const picture = 'task' in request ? request.task.type === 'vision' : 'range' in request || request.asset
         if (picture && !model.input.includes('image'))
-          throw new KernelError('refused', '当前 Agent 模型不支持看图，请在「设置 › Agent」换用支持图片的模型')
+          throw new KernelError('refused', '小派当前的模型不支持看图，请在「设置 › 小派」换用支持图片的模型')
         const verify = () => {
           check()
           const now = this.#o.preferences(account)
@@ -1059,7 +1059,7 @@ export class AgentService {
           verify()
           if (reply.stopReason === 'aborted') throw new KernelError('refused', `已取消${task}`)
           if (this.#reached(running, 'confirmed' in request))
-            throw new KernelError('refused', `${task}已达到每轮模型花费上限，请在「设置 › Agent」调整上限`)
+            throw new KernelError('refused', `${task}已达到每轮模型花费上限，请在「设置 › 小派」调整上限`)
           if (reply.failure) {
             if (reply.failure === 'key') {
               person.refused.add(chosen.id)
@@ -1067,7 +1067,7 @@ export class AgentService {
             }
             throw new KernelError('refused', failedText(reply, chosen.name, chosen.loggedIn === 'oauth'))
           }
-          if (reply.stopReason === 'error') throw new KernelError('unavailable', 'Agent 请求失败，请检查模型设置后重试')
+          if (reply.stopReason === 'error') throw new KernelError('unavailable', '小派请求失败，请检查模型设置后重试')
           return reply.text
         })
         verify()
@@ -1076,7 +1076,7 @@ export class AgentService {
         check()
         if (error instanceof KernelError) throw error
         // Provider and parser errors can quote the request, including the picture.
-        throw new KernelError('unavailable', `${task}失败，请检查「设置 › Agent」后重试`)
+        throw new KernelError('unavailable', `${task}失败，请检查「设置 › 小派」后重试`)
       } finally {
         this.#oneShots.delete(key)
       }
@@ -1585,7 +1585,7 @@ export class AgentService {
       actor,
       account,
       turn,
-      task: label.replace(/^Agent：/, ''),
+      task: label.replace(/^小派：/, ''),
       title: running.checksOnly ? '检查已结束' : '任务结束',
       ...(creation && task && { creation, brief: task.brief }),
       // Stopped by the person, it was their no to the rest.
@@ -1601,7 +1601,7 @@ export class AgentService {
       label: running.label,
       at: Date.now(),
       ...(personal && { privateOwner: holderOf(running.caller.principal) }),
-      ...(running.learningUnavailable && { warning: '本轮未使用记忆与技能。请在「设置 › Agent」检查本机记录。' }),
+      ...(running.learningUnavailable && { warning: '本轮未使用记忆与技能。请在「设置 › 小派」检查本机记录。' }),
       ...ended,
       ...(running.edits?.hint && { edits: running.edits }),
       ...(running.step && { step: running.step }),
@@ -1758,8 +1758,8 @@ export class AgentService {
     }
     running.label =
       running.learning || running.learningUnavailable
-        ? 'Agent：私人对话'
-        : `Agent：${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
+        ? '小派：私人对话'
+        : `小派：${[...withoutFocus(title)].slice(0, LABEL_LENGTH).join('')}`
     if (this.#o.open() !== session || running.stop.signal.aborted) return ''
     const caller = this.#caller(running, running.stop.signal)
     const result = await this.#o.dispatcher.call(

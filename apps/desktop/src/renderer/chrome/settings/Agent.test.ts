@@ -289,7 +289,7 @@ it('mounts project learning and conversation for an editor without loading login
   const page = mount(createElement(Agent, { store }))
   await page.settle()
   expect(page.text()).toContain(memory.text)
-  expect(page.said()).toContain('开始新对话')
+  expect(page.said()).toContain('清空对话')
   expect(page.text()).not.toMatch(/提供商|思考强度|模式|登录/)
   expect(providers).not.toHaveBeenCalled()
   await page.settle(() => store.set({ principal: { ...principal, scopes: ['view'] } }))
@@ -438,9 +438,9 @@ it('does not reset a turn that started before confirmation reached the kernel', 
   const reset = vi.spyOn(api, 'agentNew').mockReset().mockResolvedValue(undefined)
   const cost = { amount: 1, currency: 'USD' }
   const turn = { turn: 'live', client, label: '剪辑', status: '工作中', spent: [], model: { spent: cost, cap: cost } }
-  await page.click('开始新对话')
+  await page.click('清空对话')
   vi.spyOn(api, 'agentState').mockResolvedValueOnce({ ...ended, running: [turn] })
-  await page.click('确认开始新对话')
+  await page.click('确认清空')
   expect(page.text()).toContain('请先停止小派或等当前任务完成')
   expect(reset).not.toHaveBeenCalled()
   expect(store.state.agentSending).toBeNull()
@@ -450,23 +450,19 @@ it('starts over only on confirmation, keeping the draft and receipt but retiring
   const { store, page } = await learning()
   vi.spyOn(api, 'agentState').mockResolvedValue(ended)
   const reset = vi.spyOn(api, 'agentNew').mockReset().mockResolvedValue(undefined)
-  const end = { id: 'result', kind: 'end', actor: 'agent:a', title: '分镜', turn: 'done', at: 100, outcome: 'done' } as const
   await page.settle(() =>
     store.set({
       agent: ended,
       agentDraft: '未发',
       agentPrompts: [{ turn: 'done', text: '已发' }],
-      results: [{ end, word: '本轮结束', tone: 'neutral' }],
-      result: end.id,
     }),
   )
-  await page.click('开始新对话')
+  await page.click('清空对话')
   expect(reset).not.toHaveBeenCalled()
   expect(page.text()).toContain('已发给模型的内容无法撤回')
-  await page.click('确认开始新对话')
+  await page.click('确认清空')
   expect(reset).toHaveBeenCalledTimes(1)
   expect(store.state.agentPrompts).toEqual([])
   expect(store.state.agentDraft).toBe('未发')
-  expect(store.state.result).toBeNull()
   expect(store.state.agent?.receipts).toEqual(ended.receipts)
 })

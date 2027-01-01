@@ -460,7 +460,7 @@ export function origin(actor: Actor, node: string | undefined): AskOrigin {
   if (isPerson(actor)) return { kind: 'budget', label: '预算', ...at }
   if (actor.startsWith('external:')) return { kind: 'external', label: callUnderWay.getStore()?.agent ?? '外部 Agent', ...at }
   if (actor.startsWith('plugin:')) return { kind: 'plugin', label: '插件', ...at }
-  return { kind: 'agent', label: 'Agent', ...at }
+  return { kind: 'agent', label: '小派', ...at }
 }
 
 /** What a request holds of its account's budget, and of its actor's allowance, before its runs are under way. */

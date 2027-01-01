@@ -44,7 +44,7 @@ const FILTERS = [
 
 /** Who did `e`, as the person at the page `account` calls them. */
 const whoOf = (e: ActivityView, account: string): string =>
-  isAgent(e) ? (e.name ?? 'Agent') : isYours(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
+  isAgent(e) ? (e.name ?? '小派') : isYours(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
 
 export function Activity({ store }: { store: Store }) {
   const read = useActivity(store)
@@ -161,10 +161,10 @@ export function Activity({ store }: { store: Store }) {
 function NothingYet({ store }: { store: Store }) {
   const may = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
   return (
-    <Empty title="还没有活动" text="你和 Agent 做的每一步都会记在这里。">
+    <Empty title="还没有活动" text="你和小派做的每一步都会记在这里。">
       {may && (
         <button type="button" className="btn primary" onClick={() => jump(store, placeAt('external-agents'))}>
-          接入 Agent
+          接入外部 Agent
         </button>
       )}
     </Empty>

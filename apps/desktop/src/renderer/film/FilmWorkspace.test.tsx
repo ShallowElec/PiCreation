@@ -616,16 +616,16 @@ it('opens the existing draft and sends the displayed frame, box, selection and e
     </>,
   )
   await shown.click('指哪改哪')
-  await shown.type('让 Agent 做', '把这里调亮')
+  await shown.type('对小派说', '把这里调亮')
   await shown.fire('click', '渡轮，48 帧', { shiftKey: true })
   for (const name of ['下一个切点', '设置入点', '下一个切点', '设置出点', '框选画面']) await shown.click(name)
   const screen = { getBoundingClientRect: () => ({ left: 100, top: 100, width: 400, height: 200 }) }
   await shown.fire('pointerdown', '框选画面区域', { pointerId: 1, button: 0, clientX: 100, clientY: 150 }, screen)
   await shown.fire('pointerup', '框选画面区域', { pointerId: 1, clientX: 300, clientY: 300 })
-  expect(shown.focused()).toBe('让 Agent 做')
-  expect(shown.valueOf('让 Agent 做')).toBe('把这里调亮')
+  expect(shown.focused()).toBe('对小派说')
+  expect(shown.valueOf('对小派说')).toBe('把这里调亮')
   expect(prompt).not.toHaveBeenCalled()
-  await shown.press('让 Agent 做', 'Enter')
+  await shown.press('对小派说', 'Enter')
   expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('把这里调亮'))
   expect(scope()).toEqual({
     episodeId: 'episode',
@@ -636,8 +636,8 @@ it('opens the existing draft and sends the displayed frame, box, selection and e
     box: [0, 0.25, 0.5, 1],
   })
   await shown.fire('change', '剪辑版本', {}, { value: 'alternate' })
-  await shown.type('让 Agent 做', '检查声音')
-  await shown.press('让 Agent 做', 'Enter')
+  await shown.type('对小派说', '检查声音')
+  await shown.press('对小派说', 'Enter')
   expect(scope()).toEqual({ episodeId: 'episode', cutId: 'alternate', frame: 95, selectedIds: ['ferry'] })
 })
 

@@ -204,7 +204,7 @@ export function undoTask(
   if (edits.length && !isAnswered) return { ok: false, code: 'edited', message: 'someone has changed the same since', edits, rev: bus.rev }
   const [run] = runs
   const beside: Beside | undefined = run && {
-    ...{ actor: run.actor, turn: task, label: run.task ? `${run.name ?? 'Agent'}：${run.task}` : run.title },
+    ...{ actor: run.actor, turn: task, label: run.task ? `${run.name ?? '小派'}：${run.task}` : run.title },
     ...(account === undefined || run.account === undefined ? {} : { account: run.account }),
     changes: (doc) => picturesBack(doc, runs, cards),
   }

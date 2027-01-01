@@ -46,7 +46,7 @@ function panel(at: Partial<State>) {
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ home: false, ...at })
   const page = mount(<AskPanel store={store} />)
-  return { store, page, hasLine: () => page.tagged('textarea').some((field) => field['aria-label'] === '让 Agent 做') }
+  return { store, page, hasLine: () => page.tagged('textarea').some((field) => field['aria-label'] === '对小派说') }
 }
 
 it.each(['script', 'board', 'edit'] as const)('opens by its key on %s, but for an IME and one who may only look', async (workspace) => {
@@ -65,13 +65,13 @@ it.each(['script', 'board', 'edit'] as const)('opens by its key on %s, but for a
 
 it('keeps what is not sent yet when it is closed, and stays open from one page to the next', async () => {
   const { store, page, hasLine } = panel({ workspace: 'script', agentLine: true })
-  await page.type('让 Agent 做', '把雨声改小')
+  await page.type('对小派说', '把雨声改小')
   await page.settle(() => store.set({ workspace: 'canvas' }))
-  const turned = page.valueOf('让 Agent 做')
+  const turned = page.valueOf('对小派说')
   await page.settle(() => store.set({ agentLine: false }))
   const closed = hasLine()
   await page.settle(() => store.set({ openAgent: true }))
-  expect([turned, closed, page.valueOf('让 Agent 做')]).toEqual(['把雨声改小', false, '把雨声改小'])
+  expect([turned, closed, page.valueOf('对小派说')]).toEqual(['把雨声改小', false, '把雨声改小'])
 })
 
 it.each([
@@ -112,15 +112,13 @@ it('stays by 去设置 on a page that keeps the window, such as a token shown on
 it('has the caret after the words left unsent as it opens again', async () => {
   const { store, page } = panel({ agentDraft: '把雨声改小' })
   await page.settle(() => store.set({ openAgent: true }))
-  expect([page.focused(), page.caret()]).toEqual(['让 Agent 做', '把雨声改小'.length])
+  expect([page.focused(), page.caret()]).toEqual(['对小派说', '把雨声改小'.length])
 })
 
-it.each([
-  ['a place slides over the page', { place: { place: 'models' } }],
-  ['the project page, which has a field of its own, opens', { home: true }],
-] as const)('closes once %s', async (_, at) => {
+it('stays open as a place slides over the page, and closes once the project page opens, which has a field of its own', async () => {
   const { store, page, hasLine } = panel({ agentLine: true })
-  const before = hasLine()
-  await page.settle(() => store.set(at))
-  expect([before, hasLine(), store.state.agentLine]).toEqual([true, false, false])
+  await page.settle(() => store.set({ place: { place: 'models' } }))
+  const overPlace = hasLine()
+  await page.settle(() => store.set({ home: true }))
+  expect([overPlace, hasLine(), store.state.agentLine]).toEqual([true, false, false])
 })

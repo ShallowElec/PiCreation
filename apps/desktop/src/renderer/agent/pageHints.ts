@@ -16,10 +16,10 @@ import { drafterOf, holds, type Store } from '../store'
 import { dismiss, keep, toast } from '../toast'
 
 function offer(store: Store, command: ViewCommand, importRecipes: () => void): void | (() => void) {
-  const { account, agent, name = 'Agent', target, manual } = command
+  const { account, agent, name = '小派', target, manual } = command
   if (command.client !== client || account !== drafterOf(store.state) || !holds(store.state, 'edit')) return
   const { current } = store.operation()
-  const title = target.kind === 'agent' ? '查看给 Agent 的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
+  const title = target.kind === 'agent' ? '查看给小派的草稿' : target.kind === 'reveal' ? '显示当前项目文件夹' : command.title
   const form = target.kind === 'place' && target.form
   const pending = !form ? '' : form.kind === 'token' ? '（尚未创建）' : '（尚未生成邀请）'
   const suggest = (done?: () => void) =>

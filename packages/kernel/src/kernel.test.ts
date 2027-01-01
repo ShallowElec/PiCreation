@@ -316,7 +316,7 @@ it('holds a mode set among the preferences to all that setting one does, and one
     await kernel.savePreferences({ agentMode: { is: 'review' } })
     await kernel.savePreferences({ agentMode: { is: 'bypass', until: 9 } })
     expect((await kernel.session()).preferences.agentMode).toEqual({ is: 'bypass', until: 9, at: expect.any(Number), then: 'review' })
-    expect(await recorded()).toEqual(['切换「内置 Agent」的模式'])
+    expect(await recorded()).toEqual(['切换「小派」的模式'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -1026,7 +1026,7 @@ it('keeps the agent preferences saved, and refuses a prompt while no provider is
   const kernel = await createKernel(options)
   try {
     await kernel.savePreferences({ ...(await kernel.session()).preferences, agent })
-    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在「设置 › Agent」中登录模型提供商')
+    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在「设置 › 小派」中登录模型提供商')
   } finally {
     await kernel.close()
   }

@@ -133,7 +133,7 @@ type ProjectView = SessionState & Pick<WorkspaceState, 'wrote'>
 
 /** Who wrote as `actor`, by the name the people at pages know them by; undefined for one who is not here. */
 export function writerName({ clients, agents }: Pick<SessionState, 'clients' | 'agents'>, actor: Actor): string | undefined {
-  if (actor.startsWith('agent:')) return 'Agent'
+  if (actor.startsWith('agent:')) return '小派'
   if (actor.startsWith('external:')) return agents.find((agent) => agent.actor === actor)?.name
   return clients.find((c) => (actor === 'user' ? c.kind === 'owner' : actor === `user:${c.principalId}`))?.name
 }

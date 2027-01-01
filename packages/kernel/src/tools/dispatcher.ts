@@ -269,7 +269,7 @@ export class Dispatcher {
     const def = action?.def ?? registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
-      const task = caller.turnLabel?.replace(/^Agent：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
+      const task = caller.turnLabel?.replace(/^小派：/, '') ?? (session && this.#tasks.get(session)?.get(caller.turn))
       record.task = { turn: caller.turn, ...(task === undefined ? {} : { task }) }
     }
     // What it was given that nobody is to read, which the words of an error may hold too.

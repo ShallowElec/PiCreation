@@ -20,7 +20,6 @@ import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { lacksPicture } from '@picreation/kernel/shared/settingPictures'
 import { useFilm, type FilmEditor } from '../film/project'
-import companion from '../home/companion.png'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { isTyping } from '../keys'
@@ -35,7 +34,9 @@ import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AgentsSlot } from '../agent/AtWork'
 import { pageTurn } from '../agent/follow'
+import { Face, moodOf } from '../agent/pia'
 import { turnText } from '../agent/receiptText'
+import { asksPerson } from '../agent/conversation'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
 import { PanelButton } from './PanelButton'
@@ -483,7 +484,7 @@ function useSpend(store: Store): ReactNode {
   )
 }
 
-/** Opens 小派's line under it (AskPanel.tsx), and says what 小派 does while that is closed. */
+/** Opens the conversation with 小派 under it (AskPanel.tsx), and says while that is closed what 小派 does, that it waits for the person or that it has said something new. */
 function AskAgent({ store }: { store: Store }) {
   const available = useStore(store, (s) => !s.home && holds(s, 'edit'))
   const open = useStore(store, (s) => s.agentLine)
@@ -491,8 +492,11 @@ function AskAgent({ store }: { store: Store }) {
     const turn = pageTurn(s)
     if (!turn || s.agentLine) return
     const work = s.agents.find((a) => a.id === turn.turn)
-    if (!work?.stopped) return work?.waiting ? '等待你确认' : turnText(turn)
+    if (!work?.stopped) return turnText(turn)
   })
+  const waits = useStore(store, (s) => !s.agentLine && asksPerson(s))
+  const unread = useStore(store, (s) => s.unread)
+  const mood = useStore(store, moodOf)
   const keyOf = useKeyOf(store)
   if (!available) return null
   return (
@@ -501,8 +505,8 @@ function AskAgent({ store }: { store: Store }) {
       className={`home-nav-btn ask-agent${open ? ' lit' : ''}`}
       aria-expanded={open}
       aria-label="问小派"
-      aria-description={doing && `小派正在做：${doing}`}
-      data-tip={open ? '收起小派' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
+      aria-description={waits ? '小派在等你决定' : doing ? `小派正在做：${doing}` : unread ? '小派有新的话' : undefined}
+      data-tip={open ? '收起小派' : waits ? '小派在等你决定' : doing ? `小派正在做：${doing}` : `问小派 ${keyOf('agent')}`}
       onClick={(e) => {
         const { workspace, place } = store.state
         // On the canvas Space moves the picture again, and would press the button; pressed by a key, it keeps the focus.
@@ -511,9 +515,9 @@ function AskAgent({ store }: { store: Store }) {
       }}
       onKeyDown={open ? closesOnEscape(() => store.set({ agentLine: false })) : undefined}
     >
-      <img className="agent-companion" src={companion} alt="" draggable={false} />
-      <span className="wide-word">问小派</span>
-      {doing && <span className="menu-news busy" />}
+      <Face mood={mood} />
+      {waits ? <span className="ask-waits">等你</span> : <span className="wide-word">问小派</span>}
+      {(doing || waits || unread) && <span className={doing && !waits ? 'menu-news busy' : 'menu-news'} />}
     </button>
   )
 }

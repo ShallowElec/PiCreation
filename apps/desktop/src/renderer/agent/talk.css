@@ -1,0 +1,264 @@
+/* The conversation with 小派 (Talk.tsx, TalkTurn.tsx) and the line it shows while that is closed (AskPanel.tsx). */
+.agent-line > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-height: 32px;
+  padding: 10px 10px 4px 18px;
+  font-size: var(--sr-f14);
+}
+
+.talk-modes {
+  flex-basis: 100%;
+  font-size: var(--sr-f12);
+}
+
+.talk-clear {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t2);
+  font-size: var(--sr-f12);
+}
+
+.talk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 18px 18px;
+  color: var(--sr-t1);
+  font-size: var(--sr-f13);
+  line-height: 1.65;
+  user-select: text;
+}
+
+.talk p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.talk > .link {
+  justify-self: center;
+}
+
+.talk-turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.talk-mine {
+  justify-self: end;
+  max-width: 86%;
+  padding: 8px 14px;
+  border-radius: var(--sr-r16) var(--sr-r16) var(--sr-r4) var(--sr-r16);
+  background: var(--sr-s3);
+  white-space: pre-wrap;
+}
+
+.talk-its {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.talk-its > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 5px;
+}
+
+.talk-its > div > :is(.task-said, .talk-steps, .talk-details, .talk-pictures) {
+  width: 100%;
+}
+
+.talk-fold {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 24px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
+  text-align: left;
+}
+
+.talk-fold:is(:hover, :focus-visible) {
+  color: var(--sr-t1);
+}
+
+.talk-fold > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.talk-fold > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.talk-fold[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+
+.talk-steps > ol {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding-left: 20px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
+}
+
+.talk-ended {
+  color: var(--sr-t2);
+}
+
+.talk-ended.bad,
+.talk-nudge {
+  color: var(--sr-t1);
+}
+
+.talk-note {
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
+}
+
+.talk-pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sr-f12);
+  line-height: 1.45;
+}
+
+.talk-picture {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  color: var(--sr-t2);
+}
+
+.talk-picture > span:not(.talk-still) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.talk-still {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s3);
+}
+
+.talk-picture > button {
+  border-radius: var(--sr-r6);
+}
+
+.talk-picture[data-chosen='true'] > button {
+  box-shadow: 0 0 0 2px var(--sr-t2);
+}
+
+.talk-picture[data-best='true'] > button {
+  box-shadow: 0 0 0 2px var(--sr-star);
+}
+
+.talk-picture > .talk-best {
+  color: var(--sr-star);
+}
+
+.talk-picture.gone {
+  place-content: center;
+  aspect-ratio: 1;
+  border-radius: var(--sr-r6);
+  background: var(--sr-s1);
+  color: var(--sr-t3);
+  text-align: center;
+}
+
+.talk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.talk-actions > .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.talk-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: var(--sr-r10);
+  background: var(--sr-s1);
+}
+
+.talk-record > time {
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
+}
+
+.talk-record > footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.talk-lost {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--sr-t2);
+  text-align: center;
+}
+
+.talk-peek > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: var(--agent-width);
+  padding: 6px 14px 6px 8px;
+  border-radius: var(--sr-r16);
+  background: var(--sr-pop);
+  box-shadow: var(--sr-float);
+  color: var(--sr-t1);
+  font-size: var(--sr-f13);
+  text-align: left;
+}
+
+.talk-peek .pia-face {
+  width: 28px;
+  height: 28px;
+}
+
+.talk-peek span:last-child {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

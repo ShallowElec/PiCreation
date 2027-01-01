@@ -1070,7 +1070,7 @@ describe('AgentService', () => {
     })
     const turn = await agent.prompt(`检查画面${scope}`)
     expect((await receipt(turn.turn)).reply).toBe('看到了：【剪辑定位】')
-    expect(session.bus.undoPreview({ steps: session.bus.stepsOf(turn.turn) })?.label).toBe('Agent：检查画面')
+    expect(session.bus.undoPreview({ steps: session.bus.stepsOf(turn.turn) })?.label).toBe('小派：检查画面')
   })
 
   it('resumes the same paid turn once and undoes both its edits around a manual edit without taking that one', async () => {
@@ -1751,10 +1751,10 @@ describe('AgentService', () => {
     expect(await receipt(turn)).toMatchObject({
       outcome: 'done',
       reply: '加好了。',
-      label: 'Agent：在画布上加两张便签，一张灯塔一张海，然后',
+      label: '小派：在画布上加两张便签，一张灯塔一张海，然后',
     })
     const steps = session.bus.stepsOf(turn)
-    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, 'Agent：在画布上加两张便签，一张灯塔一张海，然后'])
+    expect([steps.length, session.bus.undoPreview({ steps })?.label]).toEqual([1, '小派：在画布上加两张便签，一张灯塔一张海，然后'])
     undoTask(session, { actor: 'user' }, { task: turn })
     expect(session.bus.document.nodes).toEqual({})
   })
@@ -1816,7 +1816,7 @@ describe('AgentService', () => {
     [
       'a key refused, naming the provider and the settings where the key is changed',
       'OpenAI API error (401): {"message":"Incorrect API key provided: sk-test-*****0000.","type":"invalid_request_error"}',
-      '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥',
+      '「Faux」拒绝了 API 密钥：在「设置 › 小派」更换密钥',
       'key',
     ],
     [
@@ -1840,7 +1840,7 @@ describe('AgentService', () => {
     [
       'with why it failed',
       fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): no' }),
-      { outcome: 'failed', reason: '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥', detail: 'OpenAI API error (401): no' },
+      { outcome: 'failed', reason: '「Faux」拒绝了 API 密钥：在「设置 › 小派」更换密钥', detail: 'OpenAI API error (401): no' },
     ],
   ])('has the activity say that a turn is over, %s', async (_, reply, expected) => {
     const { agent, session, receipt } = await setup({ models: fauxAgentModels([reply]) })
@@ -1913,9 +1913,9 @@ describe('AgentService', () => {
       args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '海' } },
       actor: 'agent:builtin',
       turn,
-      turnLabel: 'Agent：后来的',
+      turnLabel: '小派：后来的',
     })
-    expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, 'Agent：后来的'])
+    expect([session.bus.stepsOf(turn).length, session.bus.undoPreview({ turn })?.label]).toEqual([2, '小派：后来的'])
   })
 
   it('stops a turn when its model calls reach the turn cap and says so on its receipt', async () => {
@@ -1979,7 +1979,7 @@ describe('AgentService', () => {
     await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
     const [{ id, lines }] = session.questions!.pending() as [AgentQuestion]
     await session.questions!.answer(id, replying(lines, true), { account: OWNER, admin: true })
-    expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: 'Agent：已允许：删除' })
+    expect(await receipt('turn-2')).toMatchObject({ reply: '删了', label: '小派：已允许：删除' })
     expect(session.bus.document.nodes).toEqual({})
   })
 

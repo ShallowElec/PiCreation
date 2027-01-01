@@ -164,13 +164,15 @@ it.each(['跟随', '在模型库'])('does not take the window from a page that k
 })
 
 it('shows the batch progress and opens the running picture rather than the last edit in the list', async () => {
-  const { store, settle, text, click } = page([agent('Agent', { ...moving, id: 't1', actor: 'agent:builtin', runs: 1 })])
+  const { store, settle, text, click } = page([agent('小派', { ...moving, id: 't1', actor: 'agent:builtin', runs: 1 })])
   const status = '已完成 2/3 · 剩余 1 张\n正在生成 · 蓝调时分'
   const cost = { amount: 0, currency: 'USD' }
   const turn = { turn: 't1', client, label: '画灯塔', status, activePicture: 'b', spent: [], model: { spent: cost, cap: cost } }
-  await settle(() => store.set({ agent: { providers: [], running: [turn], receipts: [] } }))
+  // In the project it is in its own conversation.
+  expect(text()).toBe('')
+  await settle(() => store.set({ home: true, agent: { providers: [], running: [turn], receipts: [] } }))
   expect(text()).toContain(status)
-  await click('Agent：Agent')
+  await click('Agent：小派')
   await click(status)
   expect(store.state.showNode).toBe('b')
 })
@@ -401,7 +403,7 @@ it('can take back a project-only grant for an idle built-in agent at one press',
   const reset = vi.spyOn(api, 'setAgentMode').mockResolvedValue(undefined)
   const view = page([])
   await view.settle()
-  const badge = view.said().find((word) => word.startsWith('Agent：全部放行') && word.includes('改回'))
+  const badge = view.said().find((word) => word.startsWith('小派：全部放行') && word.includes('改回'))
   expect(badge).toContain('仅此项目')
   await view.click(badge!)
   expect(reset).toHaveBeenCalledExactlyOnceWith({ agent: 'builtin', mode: null, here: true })

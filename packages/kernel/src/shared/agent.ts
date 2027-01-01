@@ -50,7 +50,7 @@ export interface AgentTurn {
   turn: string
   /** The page that asked for it. */
   client?: string
-  /** What the turn is called in the undo history, `Agent：` and the start of the prompt. */
+  /** What the turn is called in the undo history, `小派：` and the start of the prompt. */
   label: string
   /** What it does now, such as the title of the tool running. */
   status: string

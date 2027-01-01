@@ -489,6 +489,8 @@ export interface Preferences {
   agent: AgentPreferences
   /** How far the built-in agent goes by itself, where a project has no mode of its own for it. */
   agentMode: ModeSet
+  /** 小派 says a line unasked while its conversation is closed: that it is done, or the few things worth bringing up. */
+  agentSpeaks: boolean
   /** The mode an external agent begins with, one connected from then on. */
   newAgentMode: Exclude<AgentMode, 'bypass'>
   /**

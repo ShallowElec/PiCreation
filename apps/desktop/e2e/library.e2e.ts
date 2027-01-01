@@ -452,13 +452,13 @@ test('cleaning unused files and undoing restores them', async () => {
   }
 })
 
-test('going to the project page folds the agent’s line', async () => {
+test('going to the project page closes the conversation with 小派', async () => {
   const app = await launch(undefined, { PICREATION_FAKE_AGENT: '1' })
   try {
     const page = await app.firstWindow()
     await page.locator('.canvas').waitFor()
     await page.keyboard.press('/')
-    const line = page.getByRole('textbox', { name: '让 Agent 做' })
+    const line = page.getByRole('textbox', { name: '对小派说' })
     await expect(line).toBeFocused()
     await line.blur()
     await page.keyboard.press('Shift+P')

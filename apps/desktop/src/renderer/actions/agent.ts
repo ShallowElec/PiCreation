@@ -5,6 +5,7 @@ import { liveDesk } from '../agent/useCutDesk'
 import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import { holds, type Store } from '../store'
+import { toast } from '../toast'
 import { allSaved, failed, tell } from './commands'
 
 /**
@@ -83,5 +84,41 @@ export async function askAgent(
   } finally {
     if (store.state.agentSending === request)
       store.set({ agentSending: null, ...(store.state.followPrompt === followPrompt && { followPrompt: null }) })
+  }
+}
+
+/**
+ * Starts the conversation with 小派 over: the kernel deletes what was said. A turn would be cut off, so it takes the same
+ * slot as sending and looks again before it does.
+ */
+export async function clearTalk(store: Store): Promise<void> {
+  const { current, here } = store.operation()
+  const { principal } = store.state
+  if (!store.state.online || store.state.agentSending || store.state.agent?.running.length) return
+  const request = Symbol()
+  const pending = () => current() && store.state.principal === principal && store.state.agentSending === request
+  store.set({ agentSending: request })
+  try {
+    await store.takeAgent()
+    if (!pending() || !here() || !store.state.online) return
+    if (store.state.agent?.running.length !== 0) return void toast('请先停止小派或等当前任务完成')
+    await api.agentNew()
+    if (!pending()) return
+    store.set({
+      agentPrompts: [],
+      followPrompt: null,
+      agentEdit: null,
+      agentManual: null,
+      agentSeek: null,
+      agentVisit: null,
+      agentDesk: null,
+      talkLost: false,
+    })
+    toast('已清空和小派的对话')
+    await store.takeAgent()
+  } catch (error) {
+    if (pending()) failed(error)
+  } finally {
+    if (store.state.agentSending === request) store.set({ agentSending: null })
   }
 }

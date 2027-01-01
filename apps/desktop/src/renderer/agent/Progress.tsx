@@ -4,7 +4,7 @@ import { useNow } from '../chrome/settings/Machines'
 import { useStore, type Store } from '../store'
 import { activity, turnText } from './receiptText'
 
-type Surface = 'prompt' | 'glance' | 'bar' | 'list' | 'creation'
+type Surface = 'prompt' | 'bar' | 'list' | 'creation'
 
 const Clock = createContext(0)
 

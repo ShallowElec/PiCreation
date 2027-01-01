@@ -163,7 +163,6 @@
   display: none;
 }
 
-.agent-glance,
 .agent-progress {
   display: flex;
   align-items: baseline;
@@ -171,25 +170,12 @@
   min-width: 0;
 }
 
-.agent-glance {
-  box-sizing: border-box;
-  width: max-content;
-  max-width: var(--agent-width);
-  padding: 9px 14px;
-  border-radius: var(--sr-r10);
-  background: var(--sr-pop);
-  box-shadow: var(--sr-float);
-  color: var(--sr-t2);
-  font-size: var(--sr-f13);
-}
-
 .agent-progress {
   flex-wrap: wrap;
   row-gap: 4px;
 }
 
-.agent-progress,
-.agent-line > .agent-issue {
+.agent-progress {
   flex-basis: 100%;
   padding: 6px 8px 6px 0;
   border-bottom: 1px solid var(--sr-field);
