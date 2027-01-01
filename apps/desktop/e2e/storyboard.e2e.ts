@@ -73,6 +73,19 @@ test('生成画面 makes the picture of a shot in its cell, which one 撤销 on 
     await expect(second.locator('img')).toHaveCount(1)
     await expect(board.getByText('还有 1 镜没有画面')).toBeVisible()
 
+    // The menu of the page lies over the pictures below it.
+    await board.getByRole('button', { name: '列表', exact: true }).click()
+    const menu = board.locator('.board-view-wrap > .flyout')
+    const covered = () =>
+      menu.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        const at = [0.1, 0.3, 0.5, 0.7, 0.9]
+        return at.flatMap((i) => at.filter((j) => !el.contains(document.elementFromPoint(x + width * i, y + height * j)))).length
+      })
+    await expect.poll(covered).toBe(0)
+    await menu.getByRole('button', { name: '列表', exact: true }).click()
+    await expect(menu).toHaveCount(0)
+
     await window.getByRole('button', { name: /^撤销/ }).first().click()
     await expect(second.locator('img')).toHaveCount(0)
     await expect(second.getByRole('button', { name: /^生成画面/ })).toBeEnabled()
