@@ -1167,13 +1167,13 @@ export function mayCharge(info: BackendInfo, model: string): boolean {
 export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
 
 /**
- * The word for running again what failed as `run`, a generation of `recipe`, with how many it makes where that is more
- * than one; what its platform made and charged for already is no retry.
+ * The word for running again what failed as `run`, a generation of `recipe`, with how many it makes where its card asks
+ * for more than one; what its platform made and charged for already is no retry.
  */
 const againLabel = (run: Extract<RunState, { state: 'failed' }>, recipe?: Pick<Recipe, 'count' | 'output'>): string => {
   if (run.code === 'expired') return '重新生成'
-  const left = recipe && run.kind === 'generate' ? leftOf(run, recipe.count) : 1
-  return left > 1 ? `重试 ${left} ${recipe?.output === 'image' ? '张' : '段'}` : '重试'
+  if (!recipe || run.kind !== 'generate' || recipe.count === 1) return '重试'
+  return `重试 ${leftOf(run, recipe.count)} ${recipe.output === 'image' ? '张' : '段'}`
 }
 
 /**

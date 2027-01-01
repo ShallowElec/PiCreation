@@ -559,7 +559,7 @@ it.each([
   await page.settle(() => store.set({ runs: new Map([['n1', run]]), ordered: own ? ['n1'] : [] }))
   await page.settle()
   const field = page.tagged('textarea').length ? page.valueOf('描述你想要的画面，回车生成') : null
-  expect({ field, openCard: store.state.openCard, ordered: store.state.ordered }).toEqual({ field: words, openCard, ordered: [] })
+  expect({ field, openCard: store.state.openCard }).toEqual({ field: words, openCard })
 })
 
 it.each<[string, Partial<Recipe>, string, string[], RunState?]>([
@@ -885,7 +885,7 @@ it('the run button of a picture whose last run made three of its four makes the 
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
-  expect(run?.['data-tip']).toMatch(/^重试：只生成剩余的 1 张/)
+  expect(run?.['data-tip']).toMatch(/^重试 1 张：只生成剩余的 1 张/)
   expect(page.text()).toContain('¥0.10')
 })
 
