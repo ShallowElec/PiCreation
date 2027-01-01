@@ -3,6 +3,7 @@ import type { CutTarget } from '@picreation/kernel/shared/agent'
 import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { BoardPicks } from '@picreation/kernel/shared/shotRecipe'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import type { Added } from '../actions/added'
@@ -22,6 +23,8 @@ export interface AwaitedStart {
   ask: number
   /** The kernel's answer to the ask: none yet, taken, or refused before anything was queued. */
   call: 'asking' | 'taken' | 'failed'
+  /** Why the kernel refused the ask. */
+  refused?: Worded
   /** The plan it starts, whose files the kernel tags with its id; none for the recommended start, which its engine fetches. */
   plan?: string
   /** The Python environment its engine builds: a build that fails fails the start. */

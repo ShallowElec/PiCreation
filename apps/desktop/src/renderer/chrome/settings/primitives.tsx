@@ -8,7 +8,7 @@ import { isEnter } from '../../keys'
 import { Said } from '../../said'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Card, Chip } from '../../ui/labels'
+import { Card, Chip, Stat } from '../../ui/labels'
 import { SETTINGS, type SettingDef, type SettingId } from './settingsIndex'
 
 /** A titled group of settings or of list items, on one quiet field of tone. */
@@ -175,6 +175,18 @@ export function timeLeft(seconds: number): string {
 
 /** Bytes in words: 1.2 GB, 340 MB. */
 export const bytes = (n: number | undefined): string => (n === undefined ? '' : sizeText(n))
+
+/** How long a download still takes and how fast it comes in, each 「—」 until it is known. */
+export const Pace = ({ etaSeconds, bytesPerSecond }: { etaSeconds?: number | undefined; bytesPerSecond?: number | undefined }) => (
+  <>
+    <Stat label="剩余" mono>
+      {etaSeconds === undefined ? '—' : `约 ${timeLeft(etaSeconds)}`}
+    </Stat>
+    <Stat label="速度" mono>
+      {bytesPerSecond === undefined ? '—' : `${bytes(bytesPerSecond)}/s`}
+    </Stat>
+  </>
+)
 
 /**
  * Bytes so far out of the whole, the whole as every other place gives a size (`bytes`), so one file has one size
