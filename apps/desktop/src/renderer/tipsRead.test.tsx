@@ -26,6 +26,7 @@ const store = () =>
       saved: { state: 'saved' },
       runs: [],
       asks: [],
+      questions: [],
       backend: { models: [], backends: [] },
       downloads: { downloads: [] },
       history: {},
