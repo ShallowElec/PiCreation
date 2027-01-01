@@ -132,7 +132,7 @@ test('Shift+1 brings every picture into view, and Shift+2 only the selected one'
     await node(window, '甲').click()
     const inspector = await openParams(window)
     await window.keyboard.press('Shift+Digit2')
-    // ⇧2 fits the card as drawn, title and control row too; the card's wrapper pads that box evenly on every side.
+    // ⇧2 fits the card as drawn, title and line too; the card's wrapper pads that box evenly on every side.
     await expect.poll(async () => offCentre(window, [node(window, '甲')], (await boxOf(inspector)).x)).toBeLessThan(2)
   } finally {
     await app.close()
