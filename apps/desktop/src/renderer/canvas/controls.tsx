@@ -691,6 +691,7 @@ export function IconMenu({
   label,
   icon,
   name,
+  small,
   menuClass,
   children,
 }: {
@@ -698,6 +699,7 @@ export function IconMenu({
   icon?: ReactNode
   /** Shown beside `icon`, as `IconButton`'s is. */
   name?: string
+  small?: boolean
   menuClass?: string
   children: (close: () => void, anchor: HTMLElement | null) => ReactNode
 }) {
@@ -708,7 +710,7 @@ export function IconMenu({
     <span className="chip-wrap icon-menu" ref={root}>
       <button
         ref={button}
-        className={icon ? `icon-button${name ? ' named' : ''}` : 'link'}
+        className={icon ? `icon-button${name ? ' named' : ''}${small ? ' small' : ''}` : 'link'}
         aria-label={label}
         aria-expanded={open}
         data-tip={open || !icon || label === name ? undefined : label}

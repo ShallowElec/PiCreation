@@ -903,14 +903,12 @@
   background: var(--sr-s4);
 }
 
-.board-view-wrap,
-.shot-menu-wrap {
+.board-view-wrap {
   position: relative;
 }
 
 /* Over the shots after them on the page, whose pictures are positioned too, and over the page's foot. */
-.board-view-wrap > .flyout,
-.shot-menu-wrap > .flyout {
+.board-view-wrap > .flyout {
   right: 0;
   left: auto;
   top: calc(100% + 6px);

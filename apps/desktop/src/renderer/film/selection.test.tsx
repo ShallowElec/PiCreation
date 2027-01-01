@@ -263,6 +263,8 @@ it('a shot deleted from its menu leaves another that is selected as it is', asyn
   const store = filmStore()
   store.set({ workspace: 'board', focusShot: 's1' })
   const shown = mount(<Page store={store} />)
+  // The details of the shot selected have a 删除镜头 of their own.
+  await shown.click('关闭镜头详情')
   await shown.click('镜头 3 更多操作')
   await shown.click('删除镜头')
   expect([shown.text().includes('删除镜头 3，同时删除 1 个剪辑片段？'), pages.board.selected(shown, store)]).toEqual([true, ['s1']])

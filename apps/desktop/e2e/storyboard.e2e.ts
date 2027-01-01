@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { answered, answerWith, launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, whose pictures made in 分镜 stand in one frame that one undo removes', async () => {
@@ -76,15 +76,28 @@ test('生成画面 makes the picture of a shot in its cell, which one 撤销 on 
     // The menu of the page lies over the pictures below it.
     await board.getByRole('button', { name: '列表', exact: true }).click()
     const menu = board.locator('.board-view-wrap > .flyout')
-    const covered = () =>
-      menu.evaluate((el) => {
+    const covered = (box: Locator) =>
+      box.evaluate((el) => {
         const { x, y, width, height } = el.getBoundingClientRect()
         const at = [0.1, 0.3, 0.5, 0.7, 0.9]
         return at.flatMap((i) => at.filter((j) => !el.contains(document.elementFromPoint(x + width * i, y + height * j)))).length
       })
-    await expect.poll(covered).toBe(0)
+    await expect.poll(() => covered(menu)).toBe(0)
     await menu.getByRole('button', { name: '列表', exact: true }).click()
     await expect(menu).toHaveCount(0)
+
+    // So does the menu of a shot in every layout, which the strip's scroller would otherwise cut off.
+    const ofShot = window.getByRole('menu')
+    let layout = '列表'
+    for (const next of ['网格', '横排', '列表']) {
+      await board.getByRole('button', { name: layout, exact: true }).click()
+      await menu.getByRole('button', { name: next, exact: true }).click()
+      layout = next
+      await second.getByRole('button', { name: '镜头 2 更多操作' }).click()
+      await expect.poll(() => covered(ofShot)).toBe(0)
+      await ofShot.getByRole('menuitem', { name: '编辑详情' }).click()
+      await expect(ofShot).toHaveCount(0)
+    }
 
     await window.getByRole('button', { name: /^撤销/ }).first().click()
     await expect(second.locator('img')).toHaveCount(0)
