@@ -32,7 +32,8 @@ const shared = (a: Rect, b: Rect): number =>
  * be. Under its `media` first, else at the side where it covers the least of the `others`; over the picture, clear of
  * its result `strip`, last. With `inPlace` it goes where its empty picture is before that. It stays where it is,
  * `present`, while that has `keep` for it, and else at that side. `keyed`, as the person writes in it, it stays there
- * however its words grow, until a `soft` one covers it: Enter pays the price it shows, which must be in sight.
+ * however its words grow, until something else leaves it less than `least` there: Enter pays the price it shows, which
+ * must be in sight.
  */
 export function dock(
   room: Rect,
@@ -54,7 +55,7 @@ export function dock(
     inPlace?: boolean
   },
   size: { w: number; need: number; full: number; keep: number; least: number },
-  present?: { side: Side; x: number; y: number; h: number; keyed?: boolean },
+  present?: { side: Side; x: number; y: number; keyed?: boolean },
 ): Dock {
   const w = Math.min(size.w, room.w)
   const within = (x: number) => Math.max(room.x, Math.min(x, room.x + room.w - w))
@@ -116,8 +117,8 @@ export function dock(
     return Math.max(0, Math.min(room.y + room.h, ...inWay.map((r) => r.y)) - y)
   }
   const stays = ({ side, x, y }: { side: Side; x: number; y: number }, h: number) => ({ side, x, y, w, h, whole: h >= size.need })
-  if (present?.keyed && !soft.some((r) => intersects({ x: present.x, y: present.y, w, h: present.h }, r)))
-    return stays(present, highAt(present, present.x, [...blocks, ...soft]) || Math.max(1, room.y + room.h - present.y))
+  const left = present?.keyed ? highAt(present, present.x, [...blocks, ...soft]) : 0
+  if (present && left >= size.least) return stays(present, left)
   const all = [...blocks, ...soft, ...passing]
   const tries: [readonly Rect[], number][] = [
     [all, size.need],
@@ -296,7 +297,7 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
         room,
         { media: box, blocks, soft, passing, others, strip: strip ? padded(rectOf(strip), 8) : undefined, inPlace: inPlace() },
         { w, ...size },
-        anew || !was || (was === 'place' && !inPlace()) ? undefined : { ...stood, side: was, keyed },
+        anew || !was || (was === 'place' && !inPlace()) ? undefined : { x: stood.x, y: stood.y, side: was, keyed },
       )
       held = {
         side: at.side,

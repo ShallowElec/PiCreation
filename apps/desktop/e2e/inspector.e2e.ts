@@ -228,7 +228,7 @@ test('a model and where it runs, picked in 更多参数 while the card is too sm
     const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-chips .chip').nth(1)]
 
     await expect(panel.locator('[data-tip^="模型："]')).toHaveCount(0)
-    for (let out = 0; out < 2; out++) await window.keyboard.press('Control+Minus')
+    for (let out = 0; out < 2; out++) await window.locator('.zoom-cluster').getByRole('button', { name: /^缩小/ }).click()
     await panel.locator('[data-tip="模型：MOSS-Image Base"]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await window.getByRole('menuitemradio', { name: '第二个演示后端', exact: true }).click()

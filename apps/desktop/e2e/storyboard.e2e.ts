@@ -45,6 +45,8 @@ test('a scene script becomes editable text shots, whose pictures made in 分镜 
     await expect(pictures.first().getByRole('button', { name: '在分镜中查看镜头 1' })).toBeVisible()
     await expect(pictures.first().locator('.card2d-name')).toHaveText('阿遥沿海堤跑向灯塔')
 
+    // Out of the prompt, where Ctrl+Z takes back what was typed.
+    await window.keyboard.press('Escape')
     await window.keyboard.press('Control+z')
     await expect(window.locator('.frame')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)

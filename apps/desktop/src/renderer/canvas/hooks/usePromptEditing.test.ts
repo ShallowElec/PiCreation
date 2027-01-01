@@ -68,13 +68,13 @@ it.each<[string, number, number, Around, { side: 'left' | 'right'; x: number; y:
   ],
   ['takes another side once its own has no room', 100, 100, {}, { side: 'left', x: -236, y: 100 }, { side: 'under', x: 100, y: 346 }],
 ])('an open part that has a place %s', (_, x, y, around, present, expected) => {
-  expect(at(x, y, around, { ...present, h: 260 })).toMatchObject(expected)
+  expect(at(x, y, around, present)).toMatchObject(expected)
 })
 
 it('the open part grows with its words where it is, then scrolls there, and goes elsewhere only once they are not being written', () => {
   // 190 high under the picture to the window's foot: room for three lines, and the words come to seven.
   const present = { side: 'under', x: 500, y: 596 } as const
-  const placed = (keyed: boolean) => at(500, 350, {}, { ...present, h: 190, keyed })
+  const placed = (keyed: boolean) => at(500, 350, {}, { ...present, keyed })
   expect(placed(true)).toMatchObject({ ...present, h: 190 })
   expect(placed(false).side).toBe('right')
 })
@@ -82,6 +82,12 @@ it('the open part grows with its words where it is, then scrolls there, and goes
 const TALK = box(840, 46, 436, 680)
 it.each<[string, Around, { side: 'under' | 'right'; x: number; y: number }, object]>([
   ['comes over it, moves clear of it', { soft: [TALK] }, { side: 'right', x: 836, y: 100 }, { side: 'under', x: 500, y: 346 }],
+  [
+    'comes up to it from below, shows what is left there',
+    { soft: [box(0, 560, 800, 300)] },
+    { side: 'under', x: 500, y: 346 },
+    { side: 'under', x: 500, y: 346, h: 214 },
+  ],
   ['is beside it, stays', { soft: [TALK] }, { side: 'under', x: 500, y: 346 }, { side: 'under', x: 500, y: 346, h: 440 }],
   ['is a toast over it, stays', { passing: [TALK] }, { side: 'right', x: 836, y: 100 }, { side: 'right', x: 836, y: 100 }],
   [
@@ -91,12 +97,17 @@ it.each<[string, Around, { side: 'under' | 'right'; x: number; y: number }, obje
     { side: 'left', y: 56, h: 244 },
   ],
 ])('an open part being written, where what 小派 says %s', (_, around, present, expected) => {
-  expect(at(500, 100, around, { ...present, h: 260, keyed: true })).toMatchObject(expected)
+  expect(at(500, 100, around, { ...present, keyed: true })).toMatchObject(expected)
+})
+
+it('an open part being written moves from where the toolbar comes to leave it no room for a line', () => {
+  const bar = { blocks: [box(560, 348, 200, 44)] }
+  expect(at(500, 100, bar, { side: 'under', x: 500, y: 346, keyed: true })).toMatchObject({ side: 'under', y: 392 })
 })
 
 it('an open part keeps a place with room for a few of its words, where a new one would be found for more', () => {
   const present = { side: 'under', x: 500, y: 546 } as const
-  expect(at(500, 300, {}, { ...present, h: 240 })).toMatchObject({ ...present, h: 240 })
+  expect(at(500, 300, {}, present)).toMatchObject({ ...present, h: 240 })
   expect(at(500, 300).side).toBe('right')
 })
 

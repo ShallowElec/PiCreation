@@ -1053,7 +1053,7 @@ button.card2d-prompt {
   & > .card2d-line textarea.card2d-field {
     flex: 1;
     min-height: 4lh;
-    max-height: none;
+    max-height: max(14lh, calc(var(--media-h) - 60px));
     background: none;
     box-shadow: none;
   }

@@ -847,7 +847,8 @@ test('the sample’s 9:7 picture open at 100% keeps 重新生成 and every chip 
     await card.locator('.card2d-media').click()
     await window.keyboard.press('Control+0')
     await stillCamera(window)
-    await openCard(card)
+    // By its key: at 100% its line is below the window.
+    await window.keyboard.press('p')
     const run = card.locator('button.card2d-run')
     // The estimate is in the tip once the backend has answered, which is when it takes its room in the row.
     await expect(run).toHaveAttribute('data-tip', /预计/)
@@ -1027,7 +1028,8 @@ test('the selected picture expands its prompt without losing a draft or putting 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
     await expect(field).toBeFocused()
-    expect(await visibleLines(field)).toBeGreaterThanOrEqual(7)
+    // It grows where it stands as far as the window's foot and then scrolls.
+    expect(await visibleLines(field)).toBeGreaterThanOrEqual(4)
     for (const control of [field, card.locator('.card2d-run'), card.locator('.card2d-snippet-add')]) {
       await expect
         .poll(() =>
@@ -1071,6 +1073,8 @@ test('an open card with no room under its picture goes with it as the canvas is 
     /** Drags the canvas by the right button, and gives where the open part was at each step and once all stood still. */
     const pan = async (dx: number, dy: number) => {
       const from = { x: size.w * 0.2, y: (size.h - dy) / 2 }
+      // Let go of at speed, it would throw the canvas on.
+      await window.emulateMedia({ reducedMotion: 'reduce' })
       await window.mouse.move(from.x, from.y)
       await window.mouse.down({ button: 'right' })
       const along = []
@@ -1079,6 +1083,7 @@ test('an open card with no room under its picture goes with it as the canvas is 
         along.push((await at()).apart)
       }
       await window.mouse.up({ button: 'right' })
+      await window.emulateMedia({ reducedMotion: 'no-preference' })
       await expect(window.locator('.canvas')).not.toHaveClass(/\bmoving\b/)
       await card.locator('.card2d-body').evaluate(async (el) => {
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))

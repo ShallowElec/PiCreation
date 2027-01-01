@@ -246,6 +246,7 @@ for (const [tool, ink, kind, opposite] of [
       await button(page, '打开「旧稿」').click()
       const card = node(page, '旧画')
       await card.locator('.card2d-media').click()
+      await openCard(card)
       const open = button(card, '构图')
       const panel = studio(page)
       const board = sketch(page)

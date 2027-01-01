@@ -289,7 +289,7 @@ test('weighs a video made with a second priced model against the budget as a who
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-run')).toHaveText(/^生成/)
     const inspector = await openParams(window)
-    await expect(inspector.locator('[data-tip^="质量："]')).toHaveText('高')
+    await expect(inspector.locator('[data-tip="质量"]')).toHaveText('高')
     await inspector.getByRole('button', { name: '对比与网格', exact: true }).click()
     await expect(inspector.locator('[data-tip="同时用其他模型生成"]')).toHaveText('另用 1 个模型')
   } finally {
