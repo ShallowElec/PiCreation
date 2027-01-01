@@ -376,14 +376,19 @@ describe('Dispatcher', () => {
     expect({ ran, started, waits: session.questions!.pending() }).toEqual({ ran: [], started: [], waits: [] })
   })
 
-  it('keeps the other page’s approval for the same picture when one waiting call is cancelled', async () => {
+  it('keeps the other device’s approval for the same picture when one waiting call is cancelled', async () => {
     const { dispatcher, stop, started, a } = await setup('accept', 2)
     const questions = session.questions!
-    const run = (client: string, signal: AbortSignal) =>
+    const run = (device: string, signal: AbortSignal) =>
       dispatcher.call(
         'make_twice',
         { items: ['p1'] },
-        { actor: 'agent:a', client, turn: client, signal, progress: () => undefined },
+        {
+          ...{ actor: 'agent:a', client: device, turn: device, signal, progress: () => undefined },
+          callContext: {
+            principal: { id: device, name: device, kind: 'device', scopes: ['view', 'edit', 'run'], createdAt: 0, expiresAt: null },
+          },
+        },
         { audience: 'builtin', tier: 'run' },
       )
     const first = run('first', stop.signal)

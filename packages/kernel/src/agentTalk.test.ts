@@ -128,10 +128,11 @@ it('neither writes a key down nor leaves the words readable on disk', async () =
   await say(kernel, `我的密钥是 ${key}，灯塔要红色`)
   expect(JSON.stringify(await ended(kernel, documentId, 1))).not.toContain(key)
   await kernel.close()
-  for (const folder of [join(root, 'data'), project.dir])
-    for (const entry of await readdir(folder, { recursive: true, withFileTypes: true }))
-      if (entry.isFile() && entry.name !== 'activity.jsonl')
-        expect(await readFile(join(entry.parentPath, entry.name), 'utf8'), entry.name).not.toContain('灯塔要红色')
+  const folders = [join(root, 'data'), project.dir]
+  const entries = (await Promise.all(folders.map((folder) => readdir(folder, { recursive: true, withFileTypes: true })))).flat()
+  const files = entries.filter((entry) => entry.isFile() && entry.name !== 'activity.jsonl')
+  const words = await Promise.all(files.map(({ parentPath, name }) => readFile(join(parentPath, name), 'utf8')))
+  expect(files.filter((_, i) => words[i]!.includes('灯塔要红色'))).toEqual([])
 })
 
 it('clears for good', async () => {

@@ -1245,9 +1245,8 @@ it.each([
   ])
   const service = serviceFor(registry, dispatcher, models)
   const { turn } = await service.prompt('只用本机，拆分海报图层。')
-  const outcome = damaged
-    ? { outcome: 'error', message: expect.stringContaining('生成文件缺失') }
-    : { outcome: 'done', notes: ['这张它还没看过'] }
+  const missing = expect.stringContaining('生成文件缺失')
+  const outcome = damaged ? { outcome: 'error', message: missing } : { outcome: 'done', notes: ['这张它还没看过'] }
   await expect
     .poll(async () => (await service.state(OWNER)).receipts.find((r) => r.turn === turn))
     .toMatchObject({ ...outcome, counts: { generated: 1 } })
@@ -1270,7 +1269,8 @@ it.each(['p1', 'p2'])('reconciles a failed run only when its own card succeeds n
   const models = fauxAgentModels([draw('p1'), wait('r1'), draw(next), wait('r2'), fauxAssistantMessage('好')])
   const service = serviceFor(registry, dispatcher, models, 'bypass', events.emit)
   const { turn } = await service.prompt('重新生成')
-  const outcome = next === 'p1' ? { outcome: 'done' } : { outcome: 'error', message: expect.stringContaining('首次生成失败') }
+  const first = expect.stringContaining('首次生成失败')
+  const outcome = next === 'p1' ? { outcome: 'done' } : { outcome: 'error', message: first }
   expect(await events.received(1)).toMatchObject({ turn, ...outcome, counts: { generated: 1 } })
 })
 

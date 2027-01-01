@@ -120,31 +120,28 @@ function Head({ store }: { store: Store }) {
             <>
               {mayOwn && (
                 <MenuAction
+                  label={modes ? '收起权限模式' : '权限模式'}
                   onPick={() => {
                     close()
                     setModes(!modes)
                   }}
-                >
-                  {modes ? '收起权限模式' : '权限模式'}
-                </MenuAction>
+                />
               )}
               <MenuAction
+                label="清空对话"
                 {...(busy && { disabled: '等小派做完再清空' })}
                 onPick={() => {
                   close()
                   setAsking(true)
                 }}
-              >
-                清空对话
-              </MenuAction>
+              />
               <MenuAction
+                label="小派设置"
                 onPick={() => {
                   close()
                   if (!stayed()) jump(store, placeAt('agent'))
                 }}
-              >
-                小派设置
-              </MenuAction>
+              />
             </>
           )}
         </IconMenu>

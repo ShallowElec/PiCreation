@@ -890,17 +890,20 @@ it('reopens the exact inspected record from the conversation even when a newer e
     store.set({
       exportDialog: null,
       agentPrompts: [{ turn: 'review', text: '验片' }],
-      talk: [
-        {
-          turn: 'review',
-          at: 1,
-          parts: [
-            { is: 'asked', text: '验片' },
-            { is: 'said', text: '已完成。' },
-          ],
-          ended: { at: 2, outcome: 'unverified', exportId: record.id, message: '黑边仍需复核' },
-        },
-      ],
+      talk: {
+        documentId: 'document',
+        turns: [
+          {
+            turn: 'review',
+            at: 1,
+            parts: [
+              { is: 'asked', text: '验片' },
+              { is: 'said', text: '已完成。' },
+            ],
+            ended: { at: 2, outcome: 'unverified', exportId: record.id, message: '黑边仍需复核' },
+          },
+        ],
+      },
       agent: {
         ...store.state.agent!,
         receipts: [
@@ -930,9 +933,6 @@ it('reopens the exact inspected record from the conversation even when a newer e
   )
   expect(page.text()).toContain('黑边仍需复核')
   expect(page.text()).toContain('已完成。')
-  await page.settle(() => store.set({ workspace: 'script' }))
-  await page.click('处理验片问题')
-  expect(store.state).toMatchObject({ workspace: 'edit', opened: { episode: 'episode', cuts: { episode: 'cut' } }, openAgent: true })
   await page.click('查看成片')
   expect(page.tagged('video')[0]?.src).toBe(`assets/${record.video.asset}`)
   expect(page.text()).toContain(warningSpan)

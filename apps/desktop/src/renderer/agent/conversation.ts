@@ -53,7 +53,7 @@ export const openTalk = (store: Store, question?: string): void =>
   store.set({ openAgent: true, ...(question !== undefined && { talkQuestion: question }) })
 
 /** The start of what 小派 last said in `turn`, for a line. */
-export function lineOf(turn: TalkTurn): string {
+function lineOf(turn: TalkTurn): string {
   const said = turn.parts.findLast(({ is }) => is === 'said')
   const text = (said && 'text' in said && said.text) || turn.ended?.message || ''
   const plain = text.replace(/\*\*|`/g, '').trim()

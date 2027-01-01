@@ -238,8 +238,8 @@ function AtWork({ store, named, inBar }: { store: Store; named: string | undefin
   const everyone = useStore(store, (s) => s.agents)
   const own = useStore(store, (s) => builtinAgent(s.principal.account))
   // In the project the person's own 小派 has its button and its conversation.
-  const isElse = ({ actor }: { actor: string }) => elsewhere !== undefined || actor !== own
-  const all = useMemo(() => everyone.filter(isElse), [everyone, elsewhere, own])
+  const isElse = useCallback(({ actor }: { actor: string }) => elsewhere !== undefined || actor !== own, [elsewhere, own])
+  const all = useMemo(() => everyone.filter(isElse), [everyone, isElse])
   const builtin = useStore(store, (s) => s.agent)
   const turn = builtin?.running.findLast((t) => t.client === client)
   const following = useStore(store, (s) => s.following)
