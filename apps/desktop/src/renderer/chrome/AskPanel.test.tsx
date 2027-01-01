@@ -177,6 +177,32 @@ it('folds off an edit drawn once the turn is over, and its button says that ther
   expect([hasLine(), store.state.unread]).toEqual([false, true])
 })
 
+it.each([
+  ['folds as it grows over the edit while the turn goes on', true, false],
+  ['stays as its answer grows over the edit once the turn is over', false, true],
+])('%s', async (_, runs, stays) => {
+  let grown = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(next: () => void) {
+        grown = next
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  // Clear of the conversation until that grows.
+  const { store, page, hasLine, edits } = following(1000)
+  await page.settle(() => store.set({ agentLine: true, followPrompt: { turn: 't1' } as never }))
+  await edits()
+  const before = hasLine()
+  if (!runs) await page.settle(() => store.set({ agent: { ...store.state.agent!, running: [] } }))
+  await page.fire('laid out', 'ask-panel', {}, { getBoundingClientRect: () => ({ left: 900, right: 1428, top: 54, bottom: 800 }) })
+  await page.settle(() => grown())
+  expect([before, hasLine()]).toEqual([true, stays])
+})
+
 it('folds at 跟随小派, though that is pressed in it', async () => {
   const { store, page, hasLine, edits } = following(1100)
   await page.settle(() => store.set({ agentLine: true, agentManual: 't1' }))

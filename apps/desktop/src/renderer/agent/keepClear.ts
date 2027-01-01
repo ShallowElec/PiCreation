@@ -81,6 +81,8 @@ export function useKeepClear(
   const workspace = useStore(store, (s) => s.workspace)
   /** The turn in which it folds no more. */
   const settled = useRef<string>(undefined)
+  /** The edit it was last held against. */
+  const held = useRef<State['agentEdit']>(undefined)
   const keep = useCallback(() => {
     settled.current = turnOf(store.state)
   }, [store])
@@ -119,9 +121,16 @@ export function useKeepClear(
       const last = pageTurn(store.state) ? undefined : store.state.talk?.turns.find((t) => t.turn === turn)
       if (last) tellEnded(store, last)
     }
+    // Once the turn is over the person reads its answer, which only an edit not seen yet folds away.
+    const runs = () => pageTurn(store.state) !== undefined
     // The page seeks and scrolls to the edit first.
-    const frame = requestAnimationFrame(check)
-    const size = new ResizeObserver(check)
+    const frame = requestAnimationFrame(() => {
+      const { agentEdit } = store.state
+      const fresh = held.current !== agentEdit
+      held.current = agentEdit
+      if (runs() || fresh) check()
+    })
+    const size = new ResizeObserver(() => runs() && check())
     size.observe(talk)
     return () => {
       cancelAnimationFrame(frame)
