@@ -82,6 +82,38 @@ it('hides collaboration until the local owner enables an available service', asy
   expect(shown.said()).not.toContain('协作')
 })
 
+it('shows and copies a saved draft only on request, without joining a room or submitting it', async () => {
+  vi.stubGlobal('navigator', { clipboard })
+  const value = '  渡轮已经离开。\n'
+  const read = vi.spyOn(api, 'peerSavedDrafts').mockResolvedValue({
+    drafts: [{ key: 'story:episode-1', value, status: 'sent' }],
+    unreadable: false,
+  })
+  const store = page(['view', 'edit', 'own', 'admin'])
+  store.set({ principal: { ...store.state.principal, id: 'owner', kind: 'owner', name: 'Owner' } })
+  const shown = mount(
+    <CollaborationProvider store={store}>
+      <CollaborationSettings store={store} />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  expect(read).not.toHaveBeenCalled()
+  await shown.click('查看本机草稿')
+  expect(shown.valueOf('草稿原文')).toBe(value)
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  await shown.click('复制草稿')
+  expect(clipboard.writeText).toHaveBeenCalledWith(value)
+  await shown.click('收起本机草稿')
+  expect(shown.tagged('textarea')).toEqual([])
+  await shown.click('查看本机草稿')
+  await shown.settle(() => store.set({ principal: { ...store.state.principal, account: 'other' } }))
+  expect(shown.tagged('textarea')).toEqual([])
+  expect(shown.said()).not.toContain('查看本机草稿')
+  expect(link).not.toHaveBeenCalled()
+  expect(api.peerDraft).not.toHaveBeenCalled()
+  expect(api.peerSubmit).not.toHaveBeenCalled()
+})
+
 it('offers EasyTier only after its plugin and runtime arrive and saves the local choice in either direction', async () => {
   const store = page()
   const settings = { available: true, enabled: true }
