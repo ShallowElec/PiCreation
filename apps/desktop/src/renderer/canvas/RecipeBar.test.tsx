@@ -409,7 +409,7 @@ const noFavourites = () =>
 
 it.each([
   ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
-  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '未选运行位置'],
+  ['asks where its model runs when several backends offer it', twice(), '在哪里运行', '未选运行位置'],
   ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
   noFavourites()
@@ -421,7 +421,7 @@ it.each([
   await page.click(run)
   expect(create).toHaveBeenCalledTimes(run === '生成' ? 1 : 0)
   // Not made, it opens what fixes it: the chooser of where its model runs.
-  expect(page.text().includes('选择「sketch」的运行位置')).toBe(run !== '生成')
+  expect(page.text().includes('「sketch」在哪里运行')).toBe(run !== '生成')
 })
 
 it('a new picture whose model is kept on a backend that cannot run it is not made, says why and offers the fix', async () => {
@@ -468,7 +468,7 @@ it.each([
   ['asks where a model several backends offer runs', twice(), true],
 ])('picking a model %s', async (_, backend, asks) => {
   const page = await picking(backend)
-  expect(page.text().includes('选择「sketch」的运行位置')).toBe(asks)
+  expect(page.text().includes('「sketch」在哪里运行')).toBe(asks)
 })
 
 it('keeps where a model runs once it is chosen', async () => {
@@ -517,8 +517,7 @@ async function remotely(state: MachineState) {
   } as unknown as BackendInfo
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  await page.click('sketch')
-  await page.fire('click', 'sketch')
+  await page.click('未选运行位置')
   return page
 }
 
@@ -550,7 +549,7 @@ it.each<[string, MachineState, string, string]>([
 
 it('the chooser of where a model runs shows no time where it has none to go by', async () => {
   const page = await picking(twice())
-  expect(page.text()).toContain('选择「sketch」的运行位置')
+  expect(page.text()).toContain('「sketch」在哪里运行')
   expect(page.text()).not.toContain('约')
 })
 
@@ -755,20 +754,57 @@ it('a start whose download runs says how long it still takes and how fast it com
   expect(text).toMatch(/25%.*剩余约 6 分 24 秒.*速度8\S* MB\/s/)
 })
 
-it('a start whose download failed says why, and 重试 on its card asks for it again for the same picture', async () => {
-  const startStarter = vi.spyOn(api, 'startStarter').mockReturnValue(new Promise(() => undefined))
+it('a start whose download failed says why, and 重试 on its card resumes just that download for the same picture', async () => {
+  const startStarter = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const resume = vi.spyOn(api, 'resumeDownload').mockReturnValue(new Promise(() => undefined))
   const store = fetching({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试' })
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
   const { page, text } = await startCard(store, { call: 'taken', plan: 'p/sdxl', backend: 'local' })
   expect(text).toContain('下载失败无法连接下载源：检查网络或代理后重试')
   await page.click('重试')
-  expect(startStarter).toHaveBeenCalledExactlyOnceWith('p/sdxl')
+  expect(resume).toHaveBeenCalledExactlyOnceWith('d', { starter: 'p/sdxl' })
+  expect(startStarter).not.toHaveBeenCalled()
   expect(page.text()).toContain('下载中')
   expect(store.state.awaitingStart).toMatchObject({ call: 'asking', plan: 'p/sdxl', backend: 'local', picture: 'n' })
 })
 
+it('a saved picture on a page without permission to install still shows why the download failed, but not a retry', async () => {
+  const store = fetching({ state: 'failed', problem: '无法连接下载源' })
+  const { page, text } = await startCard(store, { call: 'taken', plan: 'p/sdxl' })
+  expect(text).toContain('下载失败无法连接下载源')
+  expect(page.said()).not.toContain('重试')
+})
+
+it('a download paused while the retry checks space stays paused and shows no stale speed or time', async () => {
+  const disk = Promise.withResolvers<{ free: number; total: number }>()
+  vi.spyOn(api, 'libraryDisk').mockReturnValueOnce(disk.promise)
+  const resume = vi.spyOn(api, 'resumeDownload').mockClear().mockResolvedValue(undefined)
+  const store = fetching({ state: 'failed', size: 1000 })
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
+  const { page } = await startCard(store, { call: 'taken', plan: 'p/sdxl' })
+  await page.click('重试')
+  const before = store.state.downloads
+  const paused = { ...before.downloads[0]!, state: 'paused' as const, etaSeconds: 180, bytesPerSecond: 100 }
+  await page.settle(() => store.set({ downloads: { ...before, downloads: [paused] } }))
+  await page.settle(() => disk.resolve({ free: 2000, total: 5000 }))
+  expect(page.text()).toContain('已暂停')
+  expect(page.text()).not.toMatch(/剩余|速度/)
+  expect(page.said()).not.toContain('重试')
+  expect(resume).not.toHaveBeenCalled()
+})
+
+it('a request refused before anything queued retries the original plan, not a different download', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const store = firstRun()
+  store.set({ backend: reported(false), components: [], principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
+  const { page } = await startCard(store, { call: 'failed', plan: 'p/sdxl', refused: { message: '读不到模型网站' } })
+  await page.click('重试')
+  expect(start).toHaveBeenCalledExactlyOnceWith('p/sdxl')
+})
+
 it('a start that failed has no 重试 once the engine that offered it is gone', async () => {
   const store = firstRun()
-  store.set({ backend: reported(false), components: [] })
+  store.set({ backend: reported(false), components: [], principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
   const { page, text } = await startCard(store, { call: 'failed', refused: { message: '读不到模型网站' } })
   expect(text).toContain('下载失败读不到模型网站')
   expect(page.said()).not.toContain('重试')
@@ -781,7 +817,7 @@ it('重试 on the card of a recommended start fetches again what of it is not th
   model!.state = 'failed'
   model!.problem = '磁盘空间不足'
   const store = firstRun()
-  store.set({ backend: info, components: [] })
+  store.set({ backend: info, components: [], principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
   const { page, text } = await startCard(store, { call: 'taken', backend: 'local' })
   expect(text).toContain('下载失败磁盘空间不足')
   await page.click('重试')

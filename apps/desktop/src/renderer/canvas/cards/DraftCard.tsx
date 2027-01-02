@@ -428,6 +428,7 @@ export function DraftCard({
                   <DraftGo
                     store={store}
                     recipe={recipe}
+                    draft={plan}
                     cost={cost}
                     blocked={blocked}
                     issue={issue}

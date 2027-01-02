@@ -608,7 +608,7 @@ it('the run button over a card too small for its own, for a model not yet told w
   await page.settle()
   const count = (word: string) => page.said().filter((b) => b.includes(word)).length
   // 运行于 in 模型 says what is missing, and the button alone what to do.
-  expect({ place: count('未选运行位置'), fixes: count('选择运行位置'), runs: count('生成') }).toEqual({ place: 1, fixes: 1, runs: 0 })
+  expect({ place: count('未选运行位置'), fixes: count('在哪里运行'), runs: count('生成') }).toEqual({ place: 1, fixes: 1, runs: 0 })
 })
 
 it('its run button opens 运行于 even with 模型设置 folded, unfolding it', async () => {
@@ -616,7 +616,7 @@ it('its run button opens 运行于 even with 模型设置 folded, unfolding it',
   await page.settle()
   await page.click('模型设置')
   const folded = page.text().includes('运行于')
-  await page.click('选择运行位置')
+  await page.click('在哪里运行')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
 })
 
@@ -664,7 +664,7 @@ it('运行于 of a model nothing here can run is greyed as 未安装, opens no c
   const store = storeWith([picture('n1')])
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
-  await page.click('选择运行位置未安装')
+  await page.click('在哪里运行未安装')
   const chooser = page.text().includes('第一次用这个模型时问一次')
   await page.click('去引擎与平台')
   expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: { ...placeAt('engine'), from: CANVAS } })
@@ -745,7 +745,7 @@ it('运行于 of a model while the engines and platforms are still starting says
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
-  expect({ named: page.said().includes('选择运行位置未启动'), tip: place?.['data-tip'] }).toEqual({
+  expect({ named: page.said().includes('在哪里运行未启动'), tip: place?.['data-tip'] }).toEqual({
     named: true,
     tip: '未启动：引擎与平台正在启动',
   })

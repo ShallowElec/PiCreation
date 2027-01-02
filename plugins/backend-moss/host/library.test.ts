@@ -158,6 +158,21 @@ describe('the moss library', () => {
     expect(library.state().items.find((i) => i.id === 'model')).toMatchObject({ size, state })
   })
 
+  it('keeps resumable progress but drops the last speed and estimate as soon as the model is paused or fails', async () => {
+    const file = join(dir, 'models/someone--model/model.safetensors')
+    const part: Partial<DownloadInfo> = { file, state: 'running', bytes: 90, bytesPerSecond: 5, size: 100 }
+    const { library } = await started(['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'], [part])
+    const item = () => library.state().items.find((i) => i.id === 'model')
+    expect(item()?.progress).toEqual({ fraction: 0.9, bytesPerSecond: 5, etaSeconds: 2 })
+    part.state = 'paused'
+    expect(item()?.paused).toBe(true)
+    expect(item()?.progress).toEqual({ fraction: 0.9 })
+    part.state = 'failed'
+    part.problem = '连接中断'
+    expect(item()).toMatchObject({ state: 'failed', size: 100, problem: part.problem })
+    expect(item()?.progress).toEqual({ fraction: 0.9 })
+  })
+
   it.each<[string, DownloadInfo['state'], string[]]>([
     [
       'asks for what it needs that another download still under way holds done, so cancelling that one leaves it',

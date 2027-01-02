@@ -150,11 +150,14 @@ it.each([
 
 it.each<[string, EnvInfo['state'], boolean]>([
   ['builds an environment not built yet', 'absent', true],
+  ['retries a shared environment that failed before this plan started', 'failed', true],
+  ['does not start another build of an environment already installing', 'installing', false],
   ['leaves a ready environment as it is', 'ready', false],
 ])('starting a plan %s', async (_, env, built) => {
-  const { routes, envs } = serve({ env })
+  const { routes, envs, sites } = serve({ env })
   await routes.startStarter('picreation.local/turbo', {})
   expect(envs.install.mock.calls.length > 0).toBe(built)
+  expect(sites.downloadModel).toHaveBeenCalledExactlyOnceWith({ offer: 'offer-1', group: 'model-group' }, {})
 })
 
 it('a plan whose page has no folder named after the model says why and starts nothing', async () => {

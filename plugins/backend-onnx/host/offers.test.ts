@@ -110,6 +110,18 @@ it('says that a download is paused only while none of its files comes in, and st
   expect(pause(0)).toMatchObject({ state: 'downloading', paused: true, progress: { fraction: 4_000_000 / SIZE } })
 })
 
+it('measures the model across running files, keeping only saved progress after they stop', () => {
+  const { offers, item, queue } = library()
+  offers.download(sam!.id)
+  for (const d of queue) Object.assign(d, { bytes: 100, bytesPerSecond: 10 })
+  expect(item()?.progress).toEqual({ fraction: 400 / SIZE, bytesPerSecond: 40, etaSeconds: (SIZE - 400) / 40 })
+  for (const d of queue) d.state = 'paused'
+  expect(item()?.progress).toEqual({ fraction: 400 / SIZE })
+  for (const d of queue) Object.assign(d, { state: 'failed', problem: '连接中断' })
+  expect(item()?.state).toBe('failed')
+  expect(item()?.progress).toEqual({ fraction: 400 / SIZE })
+})
+
 it('says why a download failed, and asks again for the same files, by which the queue knows what went wrong with each', () => {
   const { offers, item, queue, asked } = library()
   offers.download(sam!.id)

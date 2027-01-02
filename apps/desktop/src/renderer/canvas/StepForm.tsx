@@ -15,6 +15,7 @@ import { PluginMount } from '../plugins/PluginMount'
 import { OWN_MACHINE } from '../labels'
 import { useStore, type Store } from '../store'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
+import { PlaceAction } from './cardControls/RecipeChips'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import {
   CropRatios,
@@ -299,6 +300,7 @@ function ModelFields({
   pick,
 }: Pick<FormProps, 'store' | 'check' | 'models'> & { title: string; task: string; id: string; pick(id: string): void }) {
   const able = taskRows(models, task)
+  const eligible = able.find((r) => r.model.id === id)?.places
   const tasks = useMemo(() => [task] as const, [task])
   const need = useTaskNeed(store, tasks)
   const here = useStore(store, (s) => OWN_MACHINE[s.server ? 'server' : 'here'].name)
@@ -345,13 +347,15 @@ function ModelFields({
         </Field>
       ) : where === undefined ? (
         <Field label="运行于">
-          <Chip
-            label={<span className="card2d-value">{at === undefined ? '未选运行位置' : placeName(models, at).name}</span>}
-            warn={at === undefined}
-            wide
-          >
-            {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
-          </Chip>
+          <PlaceAction store={store} model={id} places={eligible ?? []}>
+            <Chip
+              label={<span className="card2d-value">{at === undefined ? '未选运行位置' : placeName(models, at).name}</span>}
+              warn={at === undefined}
+              wide
+            >
+              {(close) => <PlaceChoice store={store} model={id} tier="" {...(eligible && { places: eligible })} close={close} />}
+            </Chip>
+          </PlaceAction>
         </Field>
       ) : (
         // Its place is kept until the first check answers, so nothing moves as that comes.

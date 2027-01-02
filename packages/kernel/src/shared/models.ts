@@ -384,6 +384,8 @@ export interface DownloadGroup {
   page?: string
   /** The first run's starter plan it was queued for, by the plan's id (`StarterPlan`). */
   starter?: string
+  /** Another page may have cancelled this group while it still retains its files for undo. */
+  cancelPending?: true
 }
 
 export interface DownloadsState {

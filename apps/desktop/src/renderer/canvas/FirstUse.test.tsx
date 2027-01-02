@@ -43,6 +43,7 @@ function card(scopes: Scope[] = ['admin'], onCancel?: () => void, onUse?: () => 
   })
   const session = { runs: [], components: [], principal: { scopes }, ...at({}, {}) }
   const store = new Store(session as unknown as Session, { state: 'idle' })
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 10e9, total: 100e9 })
   const install = vi.spyOn(api, 'envInstall').mockResolvedValue(undefined)
   const library = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
   const elsewhere = onUse && { name: 'fal', price: '价格未知', onUse }
@@ -139,6 +140,84 @@ it('a download the person paused says so, and 继续 goes on with it', async () 
     said: '选择对象已暂停93 / 185 MB继续',
     asked: [[], [['download', ['sam'], 'onnx']]],
   })
+})
+
+it('a tool gives a live remaining time, never the last estimate after a pause or while the environment has no estimate', async () => {
+  const { page, stand } = card()
+  const model = { state: 'downloading' as const, progress: { fraction: 0.5, bytesPerSecond: 2e6, etaSeconds: 95 } }
+  await stand({ state: 'installing' }, model)
+  expect(page.text()).not.toContain('剩余')
+  await stand({ state: 'ready' }, model)
+  expect(page.text()).toContain('剩余约 1 分 35 秒')
+  await stand({ state: 'ready' }, { ...model, paused: true })
+  expect(page.text()).not.toContain('剩余')
+  expect(page.said()).toContain('继续')
+})
+
+it('a tool reporting only a fraction can show the queue’s time, but never that of another transfer or an ambiguous match', async () => {
+  const { page, store, stand } = card()
+  const group = { id: 'a', state: 'running' as const, name: 'SAM', size: 184e6, bytes: 92e6, parts: [], etaSeconds: 90 }
+  const queue = (...downloads: (typeof group)[]) => page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads } }))
+  await stand({ state: 'ready' }, { state: 'downloading', ...half })
+  await queue({ ...group, bytes: 46e6 })
+  expect(page.text()).not.toContain('剩余')
+  await queue(group)
+  expect(page.text()).toContain('剩余约 1 分 30 秒')
+  await queue(group, { ...group, id: 'b', etaSeconds: 600 })
+  expect(page.text()).not.toContain('剩余')
+})
+
+it('retrying the failed environment leaves a paused model paused', async () => {
+  const { page, stand, install, library } = card()
+  await stand({ state: 'failed', problem: '安装中断' }, { state: 'downloading', paused: true, ...half })
+  await page.click('重试')
+  expect(install).toHaveBeenCalledExactlyOnceWith('p', 'onnx')
+  expect(library).not.toHaveBeenCalled()
+})
+
+it('a model retry reports insufficient space and waits for the person to retry after making room', async () => {
+  const { page, stand, install, library } = card()
+  await stand({ state: 'ready' }, { state: 'failed', problem: '连接中断' })
+  vi.mocked(api.libraryDisk).mockResolvedValueOnce({ free: 10e6, total: 100e9 })
+  await page.click('重试')
+  expect(page.text()).toContain('磁盘空间不足')
+  expect(library).not.toHaveBeenCalled()
+  await page.click('重试')
+  expect(library).toHaveBeenCalledExactlyOnceWith('download', ['sam'], 'onnx')
+  expect(install).not.toHaveBeenCalled()
+})
+
+it('a tool can resume when the disk only fits the remaining bytes', async () => {
+  const { page, stand, library } = card()
+  await stand({ state: 'ready' }, { state: 'failed', problem: '连接中断', progress: { fraction: 0.75 } })
+  vi.mocked(api.libraryDisk).mockResolvedValueOnce({ free: 46e6, total: 100e9 })
+  await page.click('重试')
+  expect(library).toHaveBeenCalledExactlyOnceWith('download', ['sam'], 'onnx')
+})
+
+it('a failed environment still retries while another engine starts, independently of free space on the models disk', async () => {
+  const { page, store, stand, install, library } = card()
+  await stand({ state: 'failed', problem: '安装中断' }, { state: 'installed' })
+  await page.settle(() => store.set({ backend: { ...store.state.backend, starting: true } }))
+  await page.click('重试')
+  expect(install).toHaveBeenCalledExactlyOnceWith('p', 'onnx')
+  expect(api.libraryDisk).not.toHaveBeenCalled()
+  expect(library).not.toHaveBeenCalled()
+  await stand({ state: 'ready' }, { state: 'installed' }, true)
+  expect(page.text()).toBe('')
+})
+
+it('if the failed environment vanished while another engine starts, the old card does not get stuck after a retry', async () => {
+  const { page, store, stand, install } = card()
+  await stand({ state: 'failed', problem: '安装中断' }, { state: 'installed' })
+  const { backend, envs } = store.state
+  await page.settle(() => store.set({ backend: { ...backend, starting: true }, envs: [] }))
+  await page.click('重试')
+  expect(install).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ backend, envs }))
+  expect(page.said()).toContain('重试')
+  await page.click('重试')
+  expect(install).toHaveBeenCalledExactlyOnceWith('p', 'onnx')
 })
 
 it('once all of it is here, × puts the tool down', async () => {

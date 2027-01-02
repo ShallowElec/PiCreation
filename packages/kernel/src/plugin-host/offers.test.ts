@@ -42,6 +42,7 @@ async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = [], l
   const heard = new Set<(d: DownloadInfo) => void>()
   const asked: string[] = []
   const going = new Map<string, (error?: Error) => void>()
+  const report = new Map<string, (bytes: number, bytesPerSecond: number) => void>()
   const net: Pick<Net, 'download'> = {
     download: async ({ urls, target }, signal, progress) => {
       signal.throwIfAborted()
@@ -49,6 +50,7 @@ async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = [], l
       asked.push(name)
       const { promise, resolve, reject } = Promise.withResolvers<void>()
       going.set(name, (error) => (error ? reject(error) : resolve()))
+      report.set(name, (bytes, bytesPerSecond) => progress({ bytes, bytesPerSecond }))
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
       await promise
       const size = offers.flatMap((o) => o.files).find((f) => f.name === name)!.size
@@ -104,6 +106,7 @@ async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = [], l
     asked,
     queue,
     logged,
+    report,
     deliver: (name: string) => settle(name),
     fail: (name: string, why: string) => settle(name, new Error(why)),
   }
@@ -195,6 +198,19 @@ it('says why a file failed once the others are in, and then fetches that one alo
   await deliver('vae')
   expect(asked).toEqual(['vae'])
   expect(item(lib)).toMatchObject({ state: 'installed' })
+})
+
+it('reports the model’s remaining time from its live queue and the resumable share of a failed file', async () => {
+  const { lib, report, fail, deliver } = await open([EDITOR])
+  lib.download(EDITOR.id)
+  await deliver('encoder')
+  await deliver('vae')
+  await vi.waitFor(() => expect(report.has('model')).toBe(true))
+  report.get('model')!(50, 2)
+  expect(item(lib)?.progress).toEqual({ fraction: 0.9, bytesPerSecond: 2, etaSeconds: 5 })
+  await fail('model', '连接中断')
+  expect(item(lib)).toMatchObject({ state: 'failed', size: 60 })
+  expect(item(lib)?.progress).toEqual({ fraction: 50 / 60 })
 })
 
 it('deletes what it fetched when cancelled, and offers it whole again', async () => {

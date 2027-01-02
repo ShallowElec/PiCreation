@@ -19,11 +19,12 @@ import { EngineForImported } from '../chrome/settings/Models'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { Back, ChevronDown, Close, Download, Folder, Globe, IconButton, Key, Machine, Monitor, Trash } from '../icons'
 import { pasteText } from '../labels'
-import { jump, placeAt, type Where } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
 import { useStore, type AwaitedStart, type Store } from '../store'
 import { SecretInput } from '../ui/inputs'
 import { BLOCKED, Chip, CountBadge, Stat, Status } from '../ui/labels'
+import { localTransfer, mayDownload, planTransfer, startupProblem, type Transfer } from './downloads'
 import { licenceLink } from './licence'
 
 /** What is known of the machine: undefined while it is looked at, or why it could not be. */
@@ -356,9 +357,6 @@ function Platforms({ store }: { store: Store }) {
 
 /* ---- this computer ---- */
 
-/** The states of a download that has yet to come in. */
-export const COMING: ReadonlySet<string> = new Set(['queued', 'running', 'verifying'])
-
 /**
  * What a plan's model site said of its files: undefined while it is being asked, the bytes (absent while the site does
  * not give every file's) or why the files could not be read, which keeps the plan from starting.
@@ -466,6 +464,7 @@ interface Offer {
   id: string
   model: string
   engine: string
+  backend: string
   /** The plugin of its engine, whose card says what became of it. */
   plugin: string
   /** `text` is where the licence is read. */
@@ -478,17 +477,15 @@ interface Offer {
   estimate: { text: string; tip: string }
   /** The source its files come from now, with the speed last seen there. */
   source?: { name: string; bytesPerSecond?: number | undefined } | undefined
-  coming: boolean
-  failed?: { what: string; why: Where } | undefined
+  transfer: Transfer | undefined
+  /** This plan still needs its own download even if another plan failed to build their shared environment. */
+  unbuilt?: { problem?: string } | undefined
   /** Why its files could not be read, which keeps it from starting until they are, read `again`. */
   unread?: { why: Worded; again(): void } | undefined
   /** The site that gives the files only to a person signed in there who accepted the model's terms. */
   signIn?: { site: string; page: string } | undefined
   start(): StartAsk
 }
-
-const engineFailed = (plugin: string) => ({ what: '引擎安装失败', why: placeAt('engine', plugin) })
-const MODEL_FAILED = { what: '模型下载失败', why: placeAt('downloads') }
 
 /**
  * What the machine can be started with: the start recommended on it, as 引擎与平台 and the 模型库 name the same, where
@@ -498,21 +495,22 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const { downloads, upstreams } = useStore(store, (s) => s.downloads)
+  const models = useStore(store, (s) => s.models.models)
   const machine = useStore(store, (s) => (s.server ? '服务器' : '这台电脑'))
   const own = useOwnStart(store)
   const { sizes, reread } = useSizes(known?.plans)
   if (!known) return []
   const { gpu, plans, disk } = known
-  const offer = (o: Omit<Offer, 'total' | 'full' | 'estimate'>, backend: string): Offer => {
+  const offer = (o: Omit<Offer, 'total' | 'full' | 'estimate' | 'backend'>, backend: string): Offer => {
     const total = totalOf(o.parts)
-    return { ...o, total, full: noRoom(total, disk.freeBytes), estimate: perPicture(info, backend, o.model, gpu, machine) }
+    const needed = o.transfer?.state === 'failed' ? o.transfer.size : o.unbuilt ? o.parts.find((p) => p.kind === '模型')?.bytes : total
+    return { ...o, backend, total, full: noRoom(needed, disk.freeBytes), estimate: perPicture(info, backend, o.model, gpu, machine) }
   }
   const offers: Offer[] = []
   if (own?.model) {
-    const { backend, engine, model } = own
+    const { backend, model } = own
     const parts = startParts(own)
-    const items = [engine, model]
-    const failed = items.find((i) => i.state === 'failed')
+    const transfer = localTransfer(own)
     offers.push(
       offer(
         {
@@ -522,10 +520,9 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
           plugin: backend.plugin,
           licence: model.licence,
           parts,
-          coming: items.some((i) => i.state === 'downloading'),
-          failed: failed && (failed === engine ? engineFailed(backend.plugin) : MODEL_FAILED),
+          transfer,
           start: () => ({
-            call: fetchStart(own),
+            call: transfer?.state === 'failed' ? transfer.retry(store.state) : fetchStart(own),
             backend: backend.id,
           }),
         },
@@ -538,7 +535,11 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
     const env = envs.find((e) => e.plugin === engine.plugin && e.id === engine.env)
     const size = sizes.get(plan.id)
     // Only the plan's own model counts, as the kernel tags it: a download of something else leaves this one to start.
-    const files = downloads.filter((d) => d.starter === plan.id)
+    const transfer = planTransfer(plan.id, downloads, env, {
+      models,
+      page: plan.model.page,
+      size: size instanceof Error ? undefined : size?.bytes,
+    })
     // The model's files come from the upstream that owns its page, through the source the download service picks now.
     const upstream = plan.upstream === undefined ? undefined : upstreams.find((u) => u.id === plan.upstream)
     offers.push(
@@ -550,15 +551,14 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
           plugin: engine.plugin,
           licence: { ...plan.licence, text: licenceLink(plan) },
           vramGb: plan.vramGb,
-          parts: planParts(plan, size, env?.state === 'ready'),
+          parts: planParts(plan, size, env?.state === 'ready' || env?.state === 'installing'),
           source: upstream?.sources.find((s) => s.id === upstream.current),
-          coming: env?.state === 'installing' || files.some((d) => COMING.has(d.state)),
-          failed:
-            env?.state === 'failed' ? engineFailed(engine.plugin) : files.some((d) => d.state === 'failed') ? MODEL_FAILED : undefined,
+          transfer,
+          unbuilt: !transfer && env?.state === 'failed' ? env : undefined,
           unread: size instanceof Error ? { why: act.wordsOf(size, '无法读取模型文件，请检查网络'), again: reread } : undefined,
           signIn: plan.signIn && { site: upstream?.name ?? '模型网站', page: plan.model.page },
           start: () => ({
-            call: api.startStarter(plan.id),
+            call: transfer?.state === 'failed' ? transfer.retry(store.state) : api.startStarter(plan.id),
             plan: plan.id,
             env: { plugin: engine.plugin, id: engine.env },
             backend: engine.backend,
@@ -683,6 +683,20 @@ function LocalWay({
 }) {
   const server = useStore(store, (s) => !!s.server)
   const [starting, setStarting] = useState(false)
+  const allowed = useStore(store, mayDownload)
+  const transfer = offer?.transfer
+  const failed = transfer?.state === 'failed' ? transfer : undefined
+  const problem = useStore(store, (s) =>
+    startupProblem(
+      s,
+      s.backend.backends.find((b) => b.id === offer?.backend),
+    ),
+  )
+  const why = offer && (failed || offer.unbuilt) && (
+    <button className="link" onClick={() => jump(store, failed && !failed.engine ? placeAt('downloads') : placeAt('engine', offer.plugin))}>
+      查看原因
+    </button>
+  )
   const gpu = lookup && !(lookup instanceof Error) ? lookup.gpu : undefined
   const download = ({ start }: Offer) => {
     setStarting(true)
@@ -696,16 +710,32 @@ function LocalWay({
   else if (!offer) {
     line = lookup instanceof Error ? <Failed why={act.wordsOf(lookup)} again={again} /> : gpu ? '显存或内存不足' : '没有 NVIDIA 显卡'
     next = { word: '其他模型', run: others }
-  } else if (offer.coming) {
-    line = <Status tone="info">下载中</Status>
+  } else if (transfer?.state === 'paused' || transfer?.state === 'cancelled') {
+    line = transfer.state === 'paused' ? <Status tone="warn">已暂停</Status> : <Status tone="neutral">已取消</Status>
     next = { word: '查看下载', run: () => jump(store, placeAt('downloads')) }
-  } else if (offer.parts.length === 0) {
-    line = <Status tone="ok">已装好</Status>
+  } else if (transfer?.state === 'downloading' || transfer?.state === 'installing') {
+    const left = transfer.pace?.etaSeconds
+    line = (
+      <>
+        <Status tone="info">{transfer.state === 'installing' ? '安装中' : '下载中'}</Status>
+        {left !== undefined && <span className="ui-digits">剩余约 {timeLeft(left)}</span>}
+      </>
+    )
+    next = { word: '查看下载', run: () => jump(store, placeAt('downloads')) }
+  } else if (!failed && !offer.unbuilt && (problem || transfer?.state === 'done' || offer.parts.length === 0)) {
+    line = problem ? (
+      <Status tone="danger" tip={problem}>
+        引擎启动失败
+      </Status>
+    ) : (
+      <Status tone="ok">{transfer?.state === 'done' ? '下载完成' : '已装好'}</Status>
+    )
     next = { word: '引擎与平台', run: () => jump(store, placeAt('engine', offer.plugin)) }
   } else if (offer.full) {
     line = (
       <>
         <Status tone="warn">{offer.full}</Status>
+        {why}
         <button className="link" onClick={recheck}>
           重新检查
         </button>
@@ -713,27 +743,39 @@ function LocalWay({
     )
     // Where a server keeps its models is moved in its settings.
     if (!server) next = { word: '更改', label: '更改模型位置', run: move }
-  } else {
-    const { failed, unread, estimate, total } = offer
-    line = failed ? (
+  } else if (failed) {
+    line = (
       <>
-        <Status tone="danger">{failed.what}</Status>
-        <button className="link" onClick={() => jump(store, failed.why)}>
-          查看原因
-        </button>
+        <Status tone="danger" tip={failed.problem}>
+          {failed.engine ? '引擎' : '模型'}
+          {failed.word}
+        </Status>
+        {why}
       </>
-    ) : unread !== undefined ? (
-      <Failed why={unread.why} again={unread.again} />
-    ) : (
-      <span data-tip={estimate.tip} aria-description={estimate.tip}>
-        免费，{estimate.text}
-      </span>
     )
+    next = { word: '重试', disabled: starting || !allowed, run: () => download(offer) }
+  } else {
+    const { unread, estimate, total } = offer
+    line =
+      unread !== undefined ? (
+        <Failed why={unread.why} again={unread.again} />
+      ) : offer.unbuilt ? (
+        <>
+          <Status tone="danger" tip={offer.unbuilt.problem}>
+            引擎安装失败
+          </Status>
+          {why}
+        </>
+      ) : (
+        <span data-tip={estimate.tip} aria-description={estimate.tip}>
+          免费，{estimate.text}
+        </span>
+      )
     next = {
       word: typeof total === 'number' ? `下载 ${bytes(total)}` : '下载',
       icon: <Download />,
       tip: downloadTip(offer),
-      disabled: starting || unread !== undefined,
+      disabled: !allowed || starting || unread !== undefined,
       run: () => download(offer),
     }
   }

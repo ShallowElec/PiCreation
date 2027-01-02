@@ -54,6 +54,7 @@ export interface ShotMake {
   /** The card that is to show it, made already; none until its picture is asked for. */
   card?: string
   recipe: Recipe
+  plan(): PicturePlan
   /** Its platform has the job of its last run already, which is waited for at no further cost. */
   ordered?: true
   stop: MakeStop | null
@@ -163,7 +164,6 @@ interface Making extends Omit<ShotMake, 'shot' | 'cost'> {
   /** How many pictures a run makes. */
   count: number
   ask: Ask
-  plan(): PicturePlan
 }
 
 /**
@@ -285,7 +285,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
   const answers = useChecks(made.map((make) => (make.stop || waits(make) ? undefined : make.ask)))
   return made.map(({ shot, card, recipe, count, stop, plan }, i) => {
     const answer = answers[i]
-    const about = { shot: shot.id, ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }), recipe }
+    const about = { shot: shot.id, ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }), recipe, plan }
     if (!answer) return { ...about, stop, cost: null }
     if (!answer.one.ok) {
       const reason = `无法生成：${answer.one.reason || '引擎不支持当前参数，请检查模型设置。'}`

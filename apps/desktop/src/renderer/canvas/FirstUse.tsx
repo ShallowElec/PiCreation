@@ -11,10 +11,11 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { backendsFor, engineProblem, platformsFor, SMALL_TOOLS, taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { amount, bytes } from '../chrome/settings/primitives'
+import { amount, bytes, timeLeft } from '../chrome/settings/primitives'
+import { checkRoom, mayDownload, modelBytes, paceOf, toolProgress } from '../firstRun/downloads'
 import { Close, IconButton } from '../icons'
 import { Said } from '../said'
-import { holds, useStore, type State, type Store } from '../store'
+import { useStore, type State, type Store } from '../store'
 import { Meter } from '../ui/meters'
 
 /** What keeps this machine from a tool: what is to be fetched for it, else why no engine here does it (`needOf`). */
@@ -27,9 +28,8 @@ interface TaskNeed {
  * What keeps this machine from `tasks`: what it lacks, on a page that may fetch it, as a server's member may not, else
  * for a small tool, which goes nowhere that costs by itself, why no engine here does it. Undefined where nothing does.
  */
-function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]): TaskNeed | undefined {
+function needOf(s: Pick<State, 'backend' | 'envs' | 'components'>, tasks: readonly string[], mayInstall: boolean): TaskNeed | undefined {
   const { backend } = s
-  const mayInstall = holds(s, 'admin')
   const setup = mayInstall ? taskSetup(tasks, backend, s.envs, s.components) : undefined
   if (setup) return { setup }
   const undone = backend.starting ? undefined : tasks.find((t) => SMALL_TOOLS.has(t) && !backendsFor(backend, t).length)
@@ -44,13 +44,13 @@ function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>,
  * tell what lacks, so what was lacking before stays: another engine that starts takes no card away.
  */
 export function useTaskNeed(store: Store, tasks: readonly string[]): TaskNeed | undefined {
-  const principal = useStore(store, (s) => s.principal)
+  const mayInstall = useStore(store, mayDownload)
   const backend = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const components = useStore(store, (s) => s.components)
-  const need = useMemo(() => needOf({ principal, backend, envs, components }, tasks), [principal, backend, envs, components, tasks])
+  const need = useMemo(() => needOf({ backend, envs, components }, tasks, mayInstall), [backend, envs, components, tasks, mayInstall])
   const last = useRef({ tasks, need })
-  if (!backend.starting || last.current.tasks !== tasks) last.current = { tasks, need }
+  if (!backend.starting || last.current.tasks !== tasks || !mayInstall) last.current = { tasks, need }
   return last.current.need
 }
 
@@ -74,6 +74,7 @@ interface Lacking {
   paused: boolean
   /** How far it is, while any of it comes. */
   bar?: { label: string; max: number; value: number; valueText: string | undefined } | undefined
+  etaSeconds?: number | undefined
   problem?: Worded | undefined
   start(): void
   /** Stops what is on its way; not there with nothing to stop, nor for the moment after a press until all of it is. */
@@ -93,6 +94,7 @@ const stopped = ({ envs, models }: TaskSetup) => [...envs, ...models.map((m) => 
 export function useFirstUse(store: Store, tasks: readonly string[]): Lacking | undefined {
   const need = useTaskNeed(store, tasks)
   const setup = need?.setup
+  const queue = useStore(store, (s) => (setup?.state === 'coming' && !setup.envs.length ? s.downloads : undefined))
   /**
    * The last press of 下载, until the kernel says how it goes: what was lacking then, and why the kernel refused, if it
    * did. One not refused counts as under way, as the kernel takes up one part after another, and tells of one while what
@@ -103,11 +105,11 @@ export function useFirstUse(store: Store, tasks: readonly string[]): Lacking | u
   const isUntold =
     !!press &&
     (press.at === setup ||
-      setup?.state === 'missing' ||
+      (setup?.state === 'missing' && press.at.state !== 'failed') ||
       (setup?.state === 'failed' && stopped(setup).every((part) => stopped(press.at).includes(part))))
   const pressed = isUntold && press.refused === undefined
   const working = pressed || setup?.state === 'coming'
-  const paused = !working && setup?.state === 'paused'
+  const paused = !working && !!setup?.models.some(({ item }) => item.paused)
   // How far it is stays in sight while any of it comes, though the rest failed.
   const bar = working || paused || (setup?.state === 'failed' && setup.moving)
   useEffect(() => {
@@ -121,14 +123,33 @@ export function useFirstUse(store: Store, tasks: readonly string[]): Lacking | u
   if (!setup) return { ...need, title: '', verb: '', ask: 0, working: false, paused: false, pressed: false, start: () => undefined }
 
   const start = () => {
-    setPress({ of: tasks, at: setup })
-    const calls = [
-      ...setup.envs.filter((e) => e.state !== 'installing').map((e) => api.envInstall(e.plugin, e.id)),
-      ...setup.models
-        .filter(({ item }) => item.state !== 'downloading' || item.paused)
-        .map(({ backend, item }) => api.libraryCall('download', [item.id], backend)),
-    ]
-    for (const call of calls) call.catch((error: unknown) => setPress({ of: tasks, at: setup, refused: act.wordsOf(error) }))
+    const attempt = { of: tasks, at: setup }
+    setPress(attempt)
+    const retry = setup.state === 'failed'
+    const models = setup.models.filter(({ item }) => (retry ? item.state === 'failed' : item.state !== 'downloading' || item.paused))
+    const envs = setup.envs.filter((e) => (retry ? e.state === 'failed' : e.state !== 'installing'))
+    const fetch = async () => {
+      if (retry) {
+        const size = models.reduce((sum, { item }) => sum + (modelBytes(item) ?? 0), 0)
+        if (size) await checkRoom(size)
+      }
+      // While another engine starts, taskSetup cannot pick a new offer. Recheck the particular parts the card named.
+      const current = store.state
+      const calls: Promise<unknown>[] = []
+      if (mayDownload(current)) {
+        for (const e of envs) {
+          const now = current.envs.find((n) => n.plugin === e.plugin && n.id === e.id)
+          if (now?.state === e.state) calls.push(api.envInstall(e.plugin, e.id))
+        }
+        for (const { backend, item } of models) {
+          const now = current.backend.backends.find((b) => b.id === backend)?.library?.items.find((i) => i.id === item.id)
+          if (now && now.state === item.state && now.paused === item.paused) calls.push(api.libraryCall('download', [item.id], backend))
+        }
+      }
+      if (!calls.length) setPress((last) => (last === attempt ? undefined : last))
+      else await Promise.all(calls)
+    }
+    void fetch().catch((error: unknown) => setPress((last) => (last === attempt ? { ...attempt, refused: act.wordsOf(error) } : last)))
   }
   const installing = setup.envs.filter((e) => e.state === 'installing')
   const downloading = setup.models.filter(({ item }) => item.state === 'downloading')
@@ -143,7 +164,7 @@ export function useFirstUse(store: Store, tasks: readonly string[]): Lacking | u
   const size = setupSize(whole)
   const come = whole && size * (1 - setup.left / whole)
   const problem: Worded | undefined =
-    setup.state === 'failed' ? { message: setup.problem ?? '下载失败', ...(setup.detail && { detail: setup.detail }) } : press?.refused
+    setup.state === 'failed' ? { message: setup.problem ?? '下载失败', ...(setup.detail && { detail: setup.detail }) } : undefined
   const [title, verb] = setup.update ? ['更新需下载', '更新'] : ['首次使用需下载', '下载']
   return {
     title,
@@ -159,7 +180,11 @@ export function useFirstUse(store: Store, tasks: readonly string[]): Lacking | u
           valueText: whole && !ready ? amount(come, size) : undefined,
         }
       : undefined,
-    problem: working ? undefined : problem,
+    etaSeconds:
+      setup.state === 'coming' && !installing.length
+        ? paceOf(downloading.map(({ item }) => toolProgress(item, queue?.downloads))).etaSeconds
+        : undefined,
+    problem: working ? undefined : (press?.refused ?? problem),
     start,
     // The kernel cannot stop a download it has not queued, which would then come all the same.
     stop: stoppable && !pressed ? stop : undefined,
@@ -176,7 +201,7 @@ export const fetchTip = ({ title, ask, problem }: Lacking): string =>
 
 /** What is `lacking` in words and, while it comes, how far that is, with `cross` beside it; then `children`. */
 export function LackingLine({
-  lacking: { why, title, ask, working, bar, problem },
+  lacking: { why, title, ask, working, bar, problem, etaSeconds },
   name,
   cross,
   children,
@@ -201,6 +226,7 @@ export function LackingLine({
           {cross}
         </span>
       )}
+      {etaSeconds !== undefined && <span className="ui-digits">剩余约 {timeLeft(etaSeconds)}</span>}
       {!working && !bar && !problem && title && (
         <span>
           {title}

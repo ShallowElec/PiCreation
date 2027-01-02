@@ -1,6 +1,7 @@
-import type { DownloadGroup, FoundFolder } from '@picreation/kernel/shared/models'
+import type { DownloadGroup, FoundFolder, LibraryEntry } from '@picreation/kernel/shared/models'
 import type { BackendSummary, CredentialInfo, Session } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
+import type { LibraryItem } from '@picreation/plugin-api'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -125,7 +126,7 @@ function firstRun({
     app: { projects: '/data/projects' },
     gpu: { devices: [] },
     envs: [],
-    downloads: { downloads, upstreams: [] },
+    downloads: { downloads: downloads.map((d) => ({ bytes: 0, parts: [], ...d })), upstreams: [] },
     plugins: {
       plugins: [
         {
@@ -161,6 +162,14 @@ const startOf = (commercial: boolean): Partial<BackendSummary> => ({
     ],
   },
 })
+
+function recommended(engine: Partial<LibraryItem>, model: Partial<LibraryItem>) {
+  const start = startOf(true)
+  const [build, file] = start.library!.items
+  Object.assign(build!, engine)
+  Object.assign(file!, model)
+  return start
+}
 
 /** The ways to start on `machine`, once what they ask for has answered, and the starts asked for there. */
 async function ways(machine: Machine | Store = {}) {
@@ -402,11 +411,201 @@ it.each<[string, Partial<DownloadGroup>, boolean]>([
   expect([page.text().includes('下载中'), page.said().includes('下载 9.0 GB')]).toEqual([own, !own])
 })
 
-it('a plan whose download failed says so, leads to why, and can be started again', async () => {
-  const { page, store } = await ways({ downloads: [{ id: 'a', state: 'failed', starter: 'diffusers/sdxl-turbo' }] })
-  expect([page.text().includes('模型下载失败'), white(page)]).toEqual([true, ['下载 9.0 GB']])
+it('a plan whose download failed leads to why and retries only that group, keeping its place on the picture', async () => {
+  const resume = vi.spyOn(api, 'resumeDownload').mockResolvedValue(undefined)
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const starter = 'diffusers/sdxl-turbo'
+  const { page, store, started } = await ways({
+    downloads: [
+      { id: 'a', state: 'failed', starter },
+      { id: 'b', state: 'done', starter },
+      { id: 'c', state: 'running', starter },
+      { id: 'd', state: 'failed', starter: 'diffusers/other' },
+    ],
+  })
+  expect([page.text().includes('模型下载失败'), white(page)]).toEqual([true, ['重试']])
+  await page.click('重试')
+  expect(resume).toHaveBeenCalledExactlyOnceWith('a', { starter })
+  expect(start).not.toHaveBeenCalled()
+  expect(started).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ plan: starter, backend: 'diffusers' }))
   await page.click('查看原因')
   expect(store.state.place).toMatchObject({ section: 'downloads' })
+})
+
+it('the local card gives the slowest time of the plan’s own transfers, and keeps the jump to downloads', async () => {
+  const starter = 'diffusers/sdxl-turbo'
+  const { page, store } = await ways({
+    downloads: [
+      { id: 'one', state: 'running', starter, etaSeconds: 90 },
+      { id: 'two', state: 'running', starter, etaSeconds: 5400 },
+      { id: 'other', state: 'running', starter: 'diffusers/other', etaSeconds: 9000 },
+    ],
+  })
+  expect(page.text()).toContain('剩余约 1 小时 30 分')
+  await page.click('查看下载')
+  expect(store.state.place).toMatchObject({ section: 'downloads' })
+})
+
+it.each<[string, Partial<DownloadGroup>, string]>([
+  ['paused', { state: 'paused', etaSeconds: 10 }, '已暂停'],
+  ['cancelled', { state: 'cancelled', etaSeconds: 10 }, '已取消'],
+  ['cancelled in another window', { state: 'failed', cancelPending: true }, '已取消'],
+  ['queued', { state: 'queued' }, '下载中'],
+  ['stalled', { state: 'running', bytesPerSecond: 0, etaSeconds: 10 }, '下载中'],
+  ['without an estimate', { state: 'running', bytesPerSecond: 1e6 }, '下载中'],
+  ['with a paused part', { state: 'failed', parts: [{ id: 'p', name: 'p', state: 'paused', bytes: 0 }] }, '已暂停'],
+])('a plan %s offers the queue, not a restart or an old estimate', async (_, transfer, word) => {
+  const { page } = await ways({ downloads: [{ id: 'a', starter: 'diffusers/sdxl-turbo', ...transfer }] })
+  expect(white(page)).toEqual(['查看下载'])
+  expect(page.text()).toContain(word)
+  expect(page.text()).not.toMatch(/剩余|重试/)
+})
+
+it('a failed transfer checks space for what remains and keeps the original explanation reachable', async () => {
+  const resume = vi.spyOn(api, 'resumeDownload').mockClear().mockResolvedValue(undefined)
+  const { page, store } = await ways({
+    free: 2e9,
+    downloads: [{ id: 'a', state: 'failed', starter: 'diffusers/sdxl-turbo', size: 7e9, bytes: 4e9 }],
+  })
+  expect(page.text()).toContain('需要 3.0 GB，只剩 2.0 GB')
+  expect(page.said()).not.toContain('重试')
+  await page.click('查看原因')
+  expect(store.state.place).toMatchObject({ section: 'downloads' })
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 3e9, total: 500e9 })
+  await page.click('重新检查')
+  await page.click('重试')
+  expect(resume).toHaveBeenCalledExactlyOnceWith('a', { starter: 'diffusers/sdxl-turbo' })
+})
+
+it.each(['downloading', 'installed'] as const)('the recommended model retries alone with its engine %s', async (state) => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const engine = recommended({ state }, { state: 'failed', problem: '下载中断' })
+  const { page, started } = await ways({ engines: [engine] })
+  expect(page.text()).toContain('模型下载失败')
+  await page.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['moss-int8'], 'engine-0')
+  expect(started).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ backend: 'engine-0' }))
+})
+
+it('an engine that failed to activate keeps its reason and retries activation without downloading anything', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const engine = recommended({ state: 'installed', problem: '驱动不兼容' }, { state: 'installed' })
+  const { page, store } = await ways({ engines: [engine] })
+  expect(page.text()).toContain('引擎启用失败')
+  expect(page.tagged('span').some((s) => s['aria-description'] === '驱动不兼容')).toBe(true)
+  await page.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('use', ['cu13'], 'engine-0')
+  await page.click('查看原因')
+  expect(store.state.place).toMatchObject({ section: 'engine', plugin: 'engine-0' })
+})
+
+it('an installed engine that cannot start leads to the engine card with its reason, not another model download', async () => {
+  const engine = { ...recommended({ state: 'installed' }, { state: 'installed' }), problem: '找不到运行库' }
+  const { page, store } = await ways({ engines: [engine] })
+  expect(page.text()).toContain('引擎启动失败')
+  expect(page.tagged('span').some((s) => s['aria-description'] === engine.problem)).toBe(true)
+  expect(white(page)).toEqual(['引擎与平台'])
+  await page.click('引擎与平台')
+  expect(store.state.place).toMatchObject({ section: 'engine', plugin: 'engine-0' })
+})
+
+const onDisk: LibraryEntry = {
+  id: 'path:/data/models/sdxl',
+  path: '/data/models/sdxl',
+  copies: [],
+  kind: 'model',
+  format: 'folder',
+  size: 7e9,
+  modified: 0,
+  downloaded: true,
+  source: { page: INFO.plans[0]!.model.page },
+  card: { name: 'SDXL Turbo' },
+}
+
+it('a shared environment failure does not turn a new model’s download into an environment-only repair', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const install = vi.spyOn(api, 'envInstall').mockClear().mockResolvedValue(undefined)
+  const store = firstRun({ free: 7e9, downloads: [{ id: 'other', state: 'failed', starter: 'diffusers/other' }] })
+  store.set({ envs: [{ plugin: 'diffusers', id: 'diffusers', name: '环境', state: 'failed', previous: false, problem: '安装中断' }] })
+  const { page } = await ways(store)
+  expect(page.text()).toContain('引擎安装失败')
+  expect(white(page)).toEqual(['下载 9.0 GB'])
+  await page.click('下载 9.0 GB')
+  expect(start).toHaveBeenCalledExactlyOnceWith('diffusers/sdxl-turbo')
+  expect(install).not.toHaveBeenCalled()
+})
+
+it('removed starter files are offered again, but a completed queue record never downloads them without a press', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const store = firstRun({ downloads: [{ id: 'a', state: 'done', starter: 'diffusers/sdxl-turbo', path: '/data/models/sdxl' }] })
+  store.set({ models: { ...store.state.models, models: [onDisk] } })
+  const { page } = await ways(store)
+  expect(page.text()).toContain('下载完成')
+  await page.settle(() => store.set({ models: { ...store.state.models, models: [] } }))
+  expect(white(page)).toEqual(['下载 9.0 GB'])
+  expect(start).not.toHaveBeenCalled()
+  await page.click('下载 9.0 GB')
+  expect(start).toHaveBeenCalledExactlyOnceWith('diffusers/sdxl-turbo')
+})
+
+it('clearing the download history leaves a model still held by the library out of an environment retry', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const install = vi.spyOn(api, 'envInstall').mockClear().mockResolvedValue(undefined)
+  const store = firstRun({ free: 0 })
+  store.set({
+    models: { ...store.state.models, models: [onDisk] },
+    envs: [{ plugin: 'diffusers', id: 'diffusers', name: '环境', state: 'failed', previous: false }],
+  })
+  const { page } = await ways(store)
+  await page.click('重试')
+  expect(install).toHaveBeenCalledExactlyOnceWith('diffusers', 'diffusers')
+  expect(start).not.toHaveBeenCalled()
+})
+
+it('a failed native model only needs room for the part that has not arrived', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const engine = recommended({ state: 'installed' }, { state: 'failed', size: 5.4e9, progress: { fraction: 4.8 / 5.4 } })
+  const { page } = await ways({ engines: [engine], free: 1e9 })
+  await page.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['moss-int8'], 'engine-0')
+})
+
+it('a native engine retry is not measured against the models disk', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const engine = recommended({ state: 'failed', problem: '安装中断' }, { state: 'installed' })
+  const { page } = await ways({ engines: [engine], free: 0 })
+  await page.click('重试')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['cu13'], 'engine-0')
+})
+
+it('an environment that failed to install retries without queuing the model that already arrived', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const install = vi.spyOn(api, 'envInstall').mockClear().mockResolvedValue(undefined)
+  const store = firstRun({ free: 0, downloads: [{ id: 'a', state: 'done', starter: 'diffusers/sdxl-turbo', path: '/data/models/sdxl' }] })
+  store.set({
+    models: { ...store.state.models, models: [onDisk] },
+    envs: [{ plugin: 'diffusers', id: 'diffusers', name: '环境', state: 'failed', previous: false, problem: '安装中断', bytes: 2e9 }],
+  })
+  const { page } = await ways(store)
+  expect(page.text()).toContain('引擎安装失败')
+  await page.click('重试')
+  expect(install).toHaveBeenCalledExactlyOnceWith('diffusers', 'diffusers')
+  expect(start).not.toHaveBeenCalled()
+})
+
+it('one measured file does not put a time on the whole recommended download', async () => {
+  const engine = recommended({ state: 'downloading' }, { state: 'downloading', progress: { fraction: 0.3, etaSeconds: 90 } })
+  const { page } = await ways({ engines: [engine] })
+  expect(page.text()).toContain('下载中')
+  expect(page.text()).not.toContain('剩余')
+})
+
+it.each([false, true])('the recommendation shows time from live model progress only (paused: %s)', async (paused) => {
+  const item = recommended({ state: 'installed' }, { state: 'downloading', paused, progress: { fraction: 0.4, etaSeconds: 90 } })
+  const { page } = await ways({ engines: [item] })
+  expect(page.text().includes('剩余约 1 分 30 秒')).toBe(!paused)
+  expect(page.text()).toContain(paused ? '已暂停' : '下载中')
+  expect(white(page)).toEqual(['查看下载'])
 })
 
 it('a model’s licence links to its text, and a site that needs a sign-in to the model’s page', async () => {

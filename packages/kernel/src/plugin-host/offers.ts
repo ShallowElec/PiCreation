@@ -96,14 +96,22 @@ export function modelOffers(
     const { parts, own } = queued(offer)
     if (own.length && parts.some(active)) {
       const live = new Set(parts.filter(active).map((d) => d.group))
-      const fetched = new Map(parts.filter((d) => live.has(d.group)).map((d) => [d.file, d.bytes]))
+      const current = parts.filter((d) => live.has(d.group))
+      const fetched = new Map(current.map((d) => [d.file, d.bytes]))
       const size = sizeOf(offer.files.filter((f) => fetched.has(pathOf(f))))
+      const bytes = Math.min(size, sum([...fetched.values()]))
       const paused = own.some((d) => d.state === 'paused')
+      const speed = current.some((d) => d.state === 'paused' || d.state === 'failed')
+        ? 0
+        : sum(current.map((d) => (d.state === 'running' ? (d.bytesPerSecond ?? 0) : 0)))
       return {
         state: 'downloading',
         size,
         ...(paused ? { paused: true } : {}),
-        progress: { fraction: Math.min(1, sum([...fetched.values()]) / size) },
+        progress: {
+          fraction: bytes / size,
+          ...(speed > 0 && bytes < size ? { bytesPerSecond: speed, etaSeconds: (size - bytes) / speed } : {}),
+        },
       }
     }
     const missing = offer.files.filter((f) => !there(f, offer))
@@ -111,7 +119,15 @@ export function modelOffers(
     if (offer.setup && starting.has(offer.id)) return { state: 'downloading', size: sizeOf(missing) }
     if (ready && !missing.length) return { state: 'installed', size: sizeOf(offer.files.filter((f) => f.into === 'models')) }
     const { problem, detail } = refused.get(offer.id) ?? parts.find((d) => d.state === 'failed') ?? {}
-    return { size: sizeOf(missing), ...(problem ? { state: 'failed', problem, ...(detail ? { detail } : {}) } : { state: 'available' }) }
+    const size = sizeOf(missing)
+    if (!problem) return { size, state: 'available' }
+    // A finished file isn't missing. Only credit partial bytes of a failed file, not one rejected at verification.
+    let kept = 0
+    for (const file of missing) {
+      const part = parts.find((d) => d.state === 'failed' && d.file === pathOf(file))
+      if (part && part.bytes < file.size) kept += part.bytes
+    }
+    return { size, state: 'failed', problem, ...(detail && { detail }), ...(kept && { progress: { fraction: kept / size } }) }
   }
 
   /** `offer` as the library shows it; undefined for one that could not be shown or fetched. */

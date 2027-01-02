@@ -110,7 +110,7 @@ export function machineFirstRunRoutes(
       // Read before anything starts, so a site that cannot be read leaves nothing half begun.
       const { offer, group } = await queued(plan, ctx)
       // The build takes minutes and says how it went in the environments' state, which the new picture's card shows.
-      if (engine.state !== 'ready')
+      if (engine.state !== 'ready' && engine.state !== 'installing')
         void envs
           .install(plugin, env)
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not build ${plugin}/${env}: ${String(error)}`))

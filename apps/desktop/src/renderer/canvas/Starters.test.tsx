@@ -53,7 +53,7 @@ const canvas = { make: vi.fn(), wait: vi.fn(), script: vi.fn(), board: vi.fn(), 
  * `scopes`; `fresh` while the canvas has held nothing since it opened. `becomesAble` tells it of an engine that now can,
  * and `again` shows another page in its place and then the panel again, as going to 剧本 and back does.
  */
-async function start(able: boolean | undefined, { fresh = true, scopes = ['view', 'edit', 'run', 'own'] as Scope[] } = {}) {
+async function start(able: boolean | undefined, { fresh = true, scopes = ['view', 'edit', 'run', 'own', 'admin'] as Scope[] } = {}) {
   vi.spyOn(api, 'firstRun').mockResolvedValue(MACHINE)
   vi.spyOn(api, 'starterSize').mockResolvedValue({ bytes: 7e9 })
   const store = new Store(
@@ -162,6 +162,14 @@ it('a download takes along the words typed before it', async () => {
   await page.type('提示词', '海边的灯塔')
   await page.click('下载 9.0 GB')
   expect(canvas.wait.mock.calls).toEqual([['海边的灯塔', expect.objectContaining({ plan: 'diffusers/sdxl-turbo' })]])
+})
+
+it('editing a project without control of its machine gives no way to start a local installation', async () => {
+  const download = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const { page } = await start(false, { scopes: EDITOR })
+  await page.click('下载 9.0 GB')
+  expect(download).not.toHaveBeenCalled()
+  expect(canvas.wait).not.toHaveBeenCalled()
 })
 
 it('Enter in the field where nothing can make a picture leads to the white button and downloads nothing', async () => {
