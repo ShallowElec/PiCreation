@@ -21,6 +21,7 @@ const crop = { crop: null, rotate: 0, flip: false }
 const tone = { brightness: 0, contrast: 0, saturation: 0 }
 const inpaint = { mask: 'm.png', prompt: '', strength: 1, seed: null, count: 1, model: '' }
 const erase = { mask: 'm.png', model: '' }
+const recolor = { mask: 'm.png', color: '#D64c46' }
 const outpaint = { pad: { left: 0, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null, count: 1, model: '' }
 const upscale = { factor: 2, strength: 0.3, seed: null }
 
@@ -33,6 +34,7 @@ describe('the basic steps', () => {
       { output: { width: 70, height: 50 }, calls: [] },
     ],
     ['a change of tone', 'tone', call({ ...tone, contrast: 0.2 }, 100, 70), { output: { width: 100, height: 70 }, calls: [] }],
+    ['a recolour without a description', 'recolor', call(recolor, 70, 50, ''), { output: { width: 70, height: 50 }, calls: [] }],
     [
       'a redraw of a painted area',
       'inpaint',
@@ -90,7 +92,12 @@ describe('the basic steps', () => {
       image: {
         read: async (path: string) => pictures[path] ?? Promise.reject(new Error(`no ${path}`)),
         write: async (b: Bitmap, path: string) => void (pictures[path] = b),
-        resize: async (b: Bitmap, width: number, height: number) => ({ width, height, data: new Uint8Array(width * height * 4) }),
+        // The pictures resized here are solid colours.
+        resize: async (b: Bitmap, width: number, height: number) => ({
+          width,
+          height,
+          data: Uint8Array.from({ length: width * height * 4 }, (_, i) => b.data[i % 4]!),
+        }),
       },
       redraw: async (r: RedrawRequest) => {
         redraws.push(r)
@@ -125,6 +132,23 @@ describe('the basic steps', () => {
       expect(redraws[0]).not.toHaveProperty('model')
     },
   )
+
+  it.each([
+    ['an earlier crop changes size', 2],
+    ['the source file is wider than reported', 1],
+  ])('recolours the full selection when %s, without a redraw', async (_, width) => {
+    const mask = gray(1, 1)
+    mask.data.fill(255)
+    const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(2, 1), [MASK]: mask })
+    const made = await runners()['recolor']!.run(call(recolor, width, 1, ''), ctx)
+    expect(redraws).toEqual([])
+    expect(made.outputs[0]).toMatchObject({ width: 2, height: 1 })
+    expect(pictures[made.outputs[0]!.path]).toEqual({
+      width: 2,
+      height: 1,
+      data: Uint8Array.of(214, 76, 70, 128, 214, 76, 70, 128),
+    })
+  })
 
   it.each([
     ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '' }],

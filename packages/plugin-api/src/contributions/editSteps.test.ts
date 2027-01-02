@@ -18,6 +18,12 @@ const inpaint = {
   defaults: { mask: null, prompt: '', strength: 1, sampler: 'fill', seed: null, count: 1 },
 }
 const mask = '0'.repeat(64) + '.png'
+const tint = {
+  ...inpaint,
+  id: 'tint',
+  settings: { mask: inpaint.settings.mask, ink: { type: 'color', title: '颜色' } },
+  defaults: { mask: null, ink: '#aabbcc' },
+}
 
 /** Where in the declaration, and why, the schema refuses `value`; [] when it parses. */
 const refusals = (value: unknown) =>
@@ -27,6 +33,11 @@ describe('editStepContributionSchema', () => {
   it('the inpaint step parses, and its defaults are valid settings', () => {
     const step = editStepContributionSchema.parse(inpaint)
     expect(settingsSchema(step).parse(step.defaults)).toEqual(inpaint.defaults)
+  })
+
+  it('rejects an invalid colour default at the declared setting', () => {
+    const bad = { ...tint, defaults: { ...tint.defaults, ink: 'red' } }
+    expect(refusals(bad)).toEqual([expect.stringMatching(/^defaults\.ink: .*#RRGGBB/)])
   })
 
   it.each([
@@ -60,6 +71,17 @@ describe('editStepContributionSchema', () => {
 })
 
 describe('settingsSchema', () => {
+  it('keeps a mixed-case RGB colour beside a painted mask', () => {
+    const schema = settingsSchema(editStepContributionSchema.parse(tint))
+    const settings = { mask, ink: '#aB09Ff' }
+    expect(schema.parse(settings)).toEqual(settings)
+  })
+
+  it.each(['#abc', '#aabbccff', 'aabbcc', '#aabbcg', ' #aabbcc', '#aabbcc\n', 123456, null])('rejects %j as a colour', (ink) => {
+    const schema = settingsSchema(editStepContributionSchema.parse(tint))
+    expect(schema.safeParse({ mask, ink }).success).toBe(false)
+  })
+
   it.each([
     ['a number above its max', { strength: 1.5 }],
     ['a number below its min', { strength: -0.1 }],

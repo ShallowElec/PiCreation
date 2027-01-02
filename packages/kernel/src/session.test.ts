@@ -4237,6 +4237,7 @@ describe('Session', () => {
     const settings = { recipe: params().recipe, inputs: [], seed: 7 }
     const [CUT_OUT, ADJUST] = ['picreation.step-background:remove-background', 'picreation.steps-basic:adjust']
     const [UPSCALE, INSTRUCT] = ['picreation.steps-basic:upscale', 'picreation.step-instruct:instruct']
+    const RECOLOR = 'picreation.steps-basic:recolor'
     it.each<[string, { made?: object; kind: string; strength?: number }, string | undefined]>([
       ['a cut-out of what a platform made', { made: { ...settings, provenance: FAL }, kind: CUT_OUT }, 'picreation.fal'],
       ['a cut-out of a photo', { kind: CUT_OUT }, undefined],
@@ -4245,6 +4246,8 @@ describe('Session', () => {
       ['a photo enlarged with new detail', { kind: UPSCALE, strength: 0.3 }, 'PiCreation'],
       ['a photo only enlarged', { kind: UPSCALE, strength: 0 }, undefined],
       ['a photo cropped as format 6 crops, saved for an older app since', { kind: 'picreation.steps-basic:crop' }, undefined],
+      ['a recoloured photo saved for an older app', { kind: RECOLOR }, undefined],
+      ['a recoloured platform result', { made: { ...settings, provenance: FAL }, kind: RECOLOR }, 'picreation.fal'],
     ])('is told by a project of format 5, whose files have none: %s', async (_, { made, kind, strength }, producer) => {
       const [read, drawn] = [`${'a'.repeat(64)}.png`, `${'b'.repeat(64)}.png`]
       const step = { kind, version: 1, settings: strength === undefined ? {} : { strength } }

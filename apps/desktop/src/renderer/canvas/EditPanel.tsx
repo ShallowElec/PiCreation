@@ -24,7 +24,7 @@ import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Percent, Progress, StopAction, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
-import { hinted, marksAlone, maskIn, resets, sameResult, unmasked, weighed, type StepDef } from './editPage'
+import { atOnce, hinted, marksAlone, maskIn, resets, sameResult, unmasked, weighed, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import { fetchTip, fetchWord, LackingLine, useFirstUse } from './FirstUse'
@@ -131,7 +131,12 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const isDrawing = useIsDrawing()
   const isHeld = lacking ? lacking.working : isDrawing || pending || !checks.checked || check?.cause === 'starting' || isBusy(run)
   useEffect(() => {
-    if (!page.due || isHeld) return
+    if (isHeld) return
+    if (page.preview && mayRun && !lost && check && !check.blocker && !check.waits && !check.runs?.length && price && costless(price)) {
+      page.preview()
+      return
+    }
+    if (!page.due) return
     // Nobody saw a price: what costs, or is not weighed, waits for a press of the button that names it.
     if (c?.enabled && !lacking && !lost && offWhy(c) === undefined && price && costless(price)) {
       void page.do.run(price.places).catch(act.failed)
@@ -147,6 +152,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
     // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
     if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
+    // A file alone is no proof that a first stroke left anything selected.
+    if (tool?.type === 'mask' && atOnce(c) && (pending || !checks.checked || !check)) return '正在检查选区…'
     // What was checked before the last change says nothing of what is set now.
     if (pending) return undefined
     if (same !== undefined || !checks.checked) return same
