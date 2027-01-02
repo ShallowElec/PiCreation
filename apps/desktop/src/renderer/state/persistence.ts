@@ -195,7 +195,7 @@ export function keepStart(store: Store, storage: VisitStorage | undefined): void
   // A tab can change accounts while full or offline. Never give the next person the previous person's drafts.
   const pending = new Map<string, KeptStart>()
   const read = () => JSON.parse(storage?.getItem(key) ?? '{}') as Record<string, KeptStart>
-  const take = () => {
+  const take = (initial = false) => {
     const person = personOf(store.state)
     let kept = pending.get(person)
     if (!kept) {
@@ -227,13 +227,9 @@ export function keepStart(store: Store, storage: VisitStorage | undefined): void
       const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
       const renamed = recipe && { runsWith: { ...runsWith, recipe } }
       store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
-      // A cancellation or undo while the page was away is first seen before the subscription below.
-      // Keep it now: the history may be gone by the time the picture is opened again.
+      // The queue may be cleared before the next reload. The first restore precedes our subscription.
       const restored = store.state.awaitingStart
-      if (restored && restored.cancellation !== awaited.cancellation) {
-        kept.awaited = restored
-        write(all)
-      }
+      if (initial && restored && restored.cancellation !== awaited.cancellation) save()
     }
   }
   let warned = false
@@ -279,7 +275,7 @@ export function keepStart(store: Store, storage: VisitStorage | undefined): void
     }
     return undefined
   })
-  take()
+  take(true)
   let last = store.state
   store.subscribe(() => {
     const [before, now] = [last, store.state]

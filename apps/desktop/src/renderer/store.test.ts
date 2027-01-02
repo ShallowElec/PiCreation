@@ -1,6 +1,7 @@
 import type { Actor } from '@picreation/core'
 import { PROTOCOL, type RunState, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
+import type { DownloadGroup } from '@picreation/kernel/shared/models'
 import { act, createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { savePreferences, saveSettings } from './actions/commands'
@@ -367,6 +368,46 @@ it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
   const load = windowed()
   load('/a', 'ann').set({ awaitingStart: awaited })
   expect(load(dir, account).state.awaitingStart).toEqual(shown)
+})
+
+const discarded: DownloadGroup = { id: 'old', starter: 'sdxl', name: 'SDXL', state: 'cancelled', bytes: 0, parts: [] }
+
+it('a cancellation first seen on reopening survives clearing the queue and reopening again, only for that person', () => {
+  const writing = vi.fn()
+  const load = windowed(writing)
+  load('/a', 'ann').set({ awaitingStart: { ...awaited, keepModel: true } })
+  load('/a', 'bob').set({ awaitingStart: awaited })
+  writing.mockClear()
+  const back = load('/a', 'ann', [discarded])
+  expect(back.state.awaitingStart).toMatchObject({ cancellation: 'final', picture: 'p', keepModel: true })
+  back.set({ downloads: { ...back.state.downloads, downloads: [] } })
+  const again = load('/a', 'ann', [{ ...discarded, id: 'new', state: 'running' }])
+  expect(again.state.awaitingStart).toMatchObject({ cancellation: 'final', picture: 'p', keepModel: true })
+  expect(load('/a', 'bob').state.awaitingStart).toEqual({ ...awaited, ask: 0, call: 'taken' })
+  expect(writing).toHaveBeenCalledOnce()
+})
+
+it('a cancellation undone while away stays undone on a second reopening', () => {
+  const load = windowed()
+  load('/a', 'ann', [{ ...discarded, state: 'paused', cancelPending: true }]).set({ awaitingStart: awaited })
+  const back = load('/a', 'ann', [{ ...discarded, state: 'running' }])
+  expect(back.state.awaitingStart).toEqual({ ...awaited, ask: 0, call: 'taken' })
+  expect(load('/a', 'ann').state.awaitingStart).toEqual({ ...awaited, ask: 0, call: 'taken' })
+})
+
+it('a full window store cannot prevent the current page from honouring a cancellation', () => {
+  const writing = vi.fn()
+  const load = windowed(writing)
+  load('/a', 'ann').set({ awaitingStart: awaited })
+  const full = new Error('QuotaExceededError')
+  const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  writing.mockImplementationOnce(() => {
+    throw full
+  })
+  const back = load('/a', 'ann', [discarded])
+  expect(back.state.awaitingStart).toMatchObject({ picture: 'p', cancellation: 'final' })
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining('draft'), full)
+  logged.mockRestore()
 })
 
 it('keeps unsaved pictures and text apart through two sign-ins when the tab has no room', async () => {
