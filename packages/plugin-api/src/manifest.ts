@@ -39,8 +39,9 @@ import { explainIssues } from './issues'
  * 0.7.16 adds input picture counts to edit plans and quotes, and prices for input pictures and output pixel ranges.
  * 0.7.17 lets models and families suggest a whole start (sampler, scheduler, words to avoid, size) and name the languages
  * a model reads, lets downloads and starter plans name the model family, and lets an edit step soften the edge of its mask.
+ * 0.7.18 lets an edit step ask for a colour.
  */
-export const API_VERSION = '0.7.17'
+export const API_VERSION = '0.7.18'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

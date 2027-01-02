@@ -872,7 +872,9 @@ export async function runSteps(
   until?: string,
   { free, again, shown }: { free?: true; again?: true; shown?: ShownPlaces | undefined } = {},
 ): Promise<void> {
+  const preview = free && store.operation()
   if (!(await (free ? written(store, [id]) : ready(store, [id], '运行')))) return
+  if (preview && !preview.current()) return
   const p = again ? readImage(store.state.doc.nodes[id]) : null
   const current = p && stepChain(p).some((l) => l.step.id === until && l.fresh)
   const options = {

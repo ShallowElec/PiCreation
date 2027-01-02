@@ -38,6 +38,8 @@ export const stepFieldSchema = z.discriminatedUnion('type', [
   fieldTypes.choice
     .omit({ default: true })
     .extend({ options: z.array(z.strictObject({ value: z.union([z.string().min(1), z.number()]), title })).min(1) }),
+  /** An opaque sRGB colour, as #RRGGBB. */
+  z.strictObject({ type: z.literal('color'), title, description }),
   z.strictObject({ type: z.literal('seed') }),
   /** How many variants a run makes; the user picks one. */
   z.strictObject({ type: z.literal('count'), title, description, max: z.int().min(1).max(8) }),
@@ -54,6 +56,7 @@ const TOOLS = new Set<StepField['type']>(['mask', 'pad', 'crop', 'trim'])
 
 /** A project asset: the SHA-256 of its bytes and its extension. */
 const asset = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, '请用 #RRGGBB 格式填写颜色，例如 #336699')
 const unit = z.number().min(0).max(1)
 const side = z.int().min(0)
 
@@ -73,6 +76,8 @@ function valueSchema(field: StepField): z.ZodType {
       return z.boolean()
     case 'choice':
       return z.literal(field.options.map((o) => o.value))
+    case 'color':
+      return color
     case 'seed':
       // null lets the engine pick one.
       return z

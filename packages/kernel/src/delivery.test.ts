@@ -966,7 +966,7 @@ describe('recipe files', () => {
     expect({ file: file?.pictures[0]?.recipe.prompt, copied }).toEqual({ file: '猫，水彩', copied: '猫，水彩' })
   })
 
-  it('leave out an inpaint mask, which is a picture and not a setting', async () => {
+  it('leave out painted masks but carry the chosen colour to the imported picture', async () => {
     const mask = await kernel.importImage(
       new Uint8Array(
         await sharp({ create: { width: 64, height: 48, channels: 3, background: '#fff' } })
@@ -975,9 +975,19 @@ describe('recipe files', () => {
       ),
     )
     const a = await picture('甲', recipe('甲', 2))
-    await kernel.execute({ command: 'image.setSteps', args: { id: a, steps: [{ id: 's1', on: true, ...inpaint(mask) }] } })
-    const file = recipeFile((await kernel.session()).document, [a], [], maskOnly)
-    expect(file?.pictures[0]?.edits).toEqual([{ id: 's1', on: true, ...inpaint(null) }])
+    const tint = { id: 's2', on: true, kind: 'acme.steps:tint', version: 1, settings: { mask, ink: '#DC38d4' } }
+    await kernel.execute({ command: 'image.setSteps', args: { id: a, steps: [{ id: 's1', on: true, ...inpaint(mask) }, tint] } })
+    const file = recipeFile((await kernel.session()).document, [a], [], (kind) =>
+      kind === tint.kind ? { settings: { ...maskOnly().settings, ink: { type: 'color', title: '颜色' } } } : maskOnly(),
+    )
+    const edits = [
+      { id: 's1', on: true, ...inpaint(null) },
+      { ...tint, settings: { mask: null, ink: '#DC38d4' } },
+    ]
+    expect(file?.pictures[0]?.edits).toEqual(edits)
+    const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(plan.nodes[0]?.params.steps).toEqual(edits)
   })
 
   it.each([

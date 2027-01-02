@@ -30,7 +30,9 @@ export interface EditPictureOptions {
 /** How the description names a kind: its agent text, the settings a call may give, and those only the person can. */
 function kindLine(c: Contribution<'editSteps'>): string {
   const painted = assetFields(c.data)
-  const settable = Object.keys(c.data.settings).filter((key) => !painted.includes(key))
+  const settable = Object.entries(c.data.settings).flatMap(([key, field]) =>
+    painted.includes(key) ? [] : [field.type === 'color' ? `${key} (#RRGGBB)` : key],
+  )
   return [
     `- ${kindOf(c)} (${c.data.name}): ${c.data.agent?.description ?? c.data.description ?? 'no description'}`,
     settable.length ? `Settings: ${settable.join(', ')}.` : 'No settings.',
