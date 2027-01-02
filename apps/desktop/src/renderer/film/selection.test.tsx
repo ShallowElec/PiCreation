@@ -102,10 +102,7 @@ const pages: Record<Workspace, { choose(shown: Shown, id: string): Promise<void>
     selected: (shown) => shown.tagged('button').flatMap((b, i) => (b.class?.endsWith(' lit') ? [shown.said()[i]!.match(/s\d/)![0]] : [])),
   },
   board: {
-    choose: async (shown, id) => {
-      await shown.click(`镜头 ${id.slice(1)} 更多操作`)
-      await shown.click('编辑详情')
-    },
+    choose: (shown, id) => shown.click(`镜头 ${id.slice(1)}`),
     selected: (shown) => shown.tagged('article').flatMap((row, i) => (row.class?.includes(' selected') ? [`s${i + 1}`] : [])),
   },
   edit: {
@@ -245,7 +242,7 @@ it('keeps a fast script edit readable, then reveals the updated seventh shot and
   expect([shown.valueOf('剧本'), store.state.agentLine, shown.focused()]).toEqual([script, true, undefined])
   await pass(1)
   expect(pages.board.selected(shown, store)).toEqual(['s7'])
-  expect(shown.scrolled().map((s) => s.attrs.class)).toContain('story-shot board-row selected')
+  expect(shown.scrolled().map((s) => s.attrs.class)).toContain('story-shot board-cell selected')
   await paint()
   await pass(LINGER_MS)
   expect(shown.valueOf('字幕文字')).toBe('你看，灯塔。')
@@ -263,33 +260,44 @@ it('a shot deleted from its menu leaves another that is selected as it is', asyn
   const store = filmStore()
   store.set({ workspace: 'board', focusShot: 's1' })
   const shown = mount(<Page store={store} />)
-  // The details of the shot selected have a 删除镜头 of their own.
-  await shown.click('关闭镜头详情')
   await shown.click('镜头 3 更多操作')
   await shown.click('删除镜头')
   expect([shown.text().includes('删除镜头 3，同时删除 1 个剪辑片段？'), pages.board.selected(shown, store)]).toEqual([true, ['s1']])
 })
 
-it('× closes the details of a shot on 分镜, which stays selected, and the head opens them again', async () => {
+it('the wall keeps a shot chosen in the strip, and the switch reopens that shot', async () => {
   const store = filmStore()
   store.set({ workspace: 'board', focusShot: 's2' })
   const shown = mount(<Page store={store} />)
-  const details = () => [shown.headings().includes('镜头 2'), ...pages.board.selected(shown, store)]
-  const seen = [details()]
-  for (const press of ['关闭镜头详情', '镜头详情']) {
-    await shown.click(press)
-    seen.push(details())
-  }
-  expect(seen).toEqual([
-    [true, 's2'],
-    [false, 's2'],
-    [true, 's2'],
-  ])
+  expect(pages.board.selected(shown, store)).toEqual(['s2'])
+  await shown.click('单镜')
+  expect([shown.headings(), shown.valueOf('画面')]).toEqual([['镜头 2'], 's2'])
+  await shown.click('切换到镜头 3')
+  await shown.click('总览')
+  expect(pages.board.selected(shown, store)).toEqual(['s3'])
+  await shown.click('单镜')
+  expect([shown.headings(), shown.valueOf('画面')]).toEqual([['镜头 3'], 's3'])
+})
+
+it('choosing outside the filtered wall in the strip makes the selection visible on return', async () => {
+  const store = filmStore()
+  store.set({ workspace: 'board', focusShot: 's2' })
+  const shown = mount(<Page store={store} />)
+  await shown.click('更多')
+  await shown.click('已上画布')
+  await shown.click('单镜')
+  await shown.click('下一镜')
+  expect(shown.valueOf('画面')).toBe('s4')
+  await shown.click('切换到镜头 3')
+  await shown.click('总览')
+  expect(shown.text()).not.toContain('筛选：已上画布')
+  expect(pages.board.selected(shown, store)).toEqual(['s3'])
+  expect(shown.focused()).toBe('镜头 3')
 })
 
 it.each<[string, Workspace, string]>([
   ['剧本', 'script', 'script-shot-item lit'],
-  ['分镜', 'board', 'story-shot board-row selected'],
+  ['分镜', 'board', 'story-shot board-cell selected'],
   ['剪辑', 'edit', 'film-item film-video selected'],
 ])('%s opens with the shot chosen on another page brought into sight', (_, workspace, shot) => {
   const store = filmStore()

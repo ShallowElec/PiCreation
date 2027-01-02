@@ -5,7 +5,7 @@ import { ease, framing, toWorld, worldTransform, type Camera, type Point, type R
 import { focusTransform } from '../flight'
 import { bounds } from '../geometry'
 import { frameNameScale } from '../lod'
-import type { View } from '../view'
+import { MOVE_REST, type View } from '../view'
 
 interface Binding {
   view: View
@@ -32,8 +32,6 @@ export interface CameraBinding {
   center(): Point
 }
 
-/** How long, in ms, the camera stays still before the canvas counts it as settled and stops being `moving`. */
-const SETTLE_MS = 150
 /** How far, as a factor either way, what keeps one size on screen may drift from that size while the camera moves. */
 const DRIFT = 1.4
 /** How long, in ms, the camera takes to ease to a new layout of the focus view open. */
@@ -42,7 +40,7 @@ const RELAYOUT_MS = 240
 /**
  * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures when
  * the canvas first shows a project; from then on it opens where it was left. The canvas is `in-depth` while a picture is
- * open, and `moving` from a move of the camera until it has been still for SETTLE_MS; the styles draw the world
+ * open, and `moving` from a move of the camera until it has been still for MOVE_REST; the styles draw the world
  * differently in each (shell.css).
  */
 export function useCameraBinding(b: Binding): CameraBinding {
@@ -105,7 +103,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
           settle.current = undefined
           root.classList.remove('moving')
           setInv(world)
-        }, SETTLE_MS)
+        }, MOVE_REST)
       }
       // While the camera moves, what keeps one size on screen grows and shrinks with the world, up to DRIFT, and takes
       // its size back once the camera settles: a new --inv on every frame of a zoom restyled and redrew all of it each

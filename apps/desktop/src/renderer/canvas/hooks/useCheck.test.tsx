@@ -170,6 +170,17 @@ it('checks what another model would make of a shot’s card with the words of th
   expect([kept, check.mock.calls.flatMap(([, recipe]) => (recipe ? [recipe.prompt] : []))]).toEqual(['2', ['船靠岸']])
 })
 
+it('a new picture is made at once where that is free, and says how long it takes once that is known', async () => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'local' }))
+  vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: true, seconds: 7 })
+  const New = () => <p>{JSON.stringify(useNewCost(store, readImage(store.state.doc.nodes['p'])!.recipe!, [], [], {})?.seconds ?? null)}</p>
+  const shown = mount(<New />)
+  const before = shown.text()
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect([before, shown.text()]).toEqual(['null', '7'])
+})
+
 it.each<[string, (props: { store: Store }) => ReactNode]>([
   ['a card’s run button', ({ store }) => <p>{useCheck(store, 'p', [])?.length}</p>],
   ['全部生成', ({ store }) => <p>{useEstimate(store, ['p'])?.costs.length}</p>],

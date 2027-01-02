@@ -1,20 +1,21 @@
-/**
- * Script writing workspace: responsive reading measure (34-40 CJK chars), selection-only sticky extract bar that keeps
- * the writer in place without losing scroll position, lightweight visual shot sidebar when shots exist, on-demand
- * source index, plus split-by-line, external Agent prompt handoff and shot table import.
- */
+/** One continuous manuscript, with the shots of each passage in its margin. */
 import { equal, type ProjectDocument } from '@picreation/core'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { MenuAction } from '../canvas/controls'
+import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { useStore, type Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
-import { ShotImport, ShotImportButton } from './ShotImport'
-import { findSourceRange, isSourceChanged, resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './shotPresentation'
+import { askForScript, ScriptStart } from './ScriptStart'
+import { scriptLayout, type ScriptAdditions } from './scriptShots'
+import { ShotImport } from './ShotImport'
+import { resolveShotMedia, ShotThumbImage, type ShotRefStatus } from './shotPresentation'
 import { ShotState } from './ShotState'
 import { ShotSteps } from './ShotSteps'
+import './scriptWorkspace.css'
 
 export interface SelectionSpan {
   start: number
@@ -32,7 +33,7 @@ export interface StoryRequestAgent {
 }
 
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
-const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || '空白镜头'
+const caption = (shot: StoryShot) => shot.action.trim() || shot.sound.trim() || shot.source.trim() || '空白镜头'
 
 /**
  * What stands in the place of `span` of `was` in `script`, if that is a change of nothing else and leaves words there.
@@ -55,13 +56,14 @@ function revealQuote(shell: HTMLElement, editor: HTMLTextAreaElement, start: num
   lines.className = editor.className
   lines.style.cssText = `position:absolute;visibility:hidden;overflow:hidden;min-height:0;height:0;width:${editor.clientWidth}px`
   lines.value = editor.value.slice(0, start) + '\u200b'
-  shell.appendChild(lines)
+  editor.parentElement!.appendChild(lines)
   const offset = lines.scrollHeight
   lines.remove()
   shell.scrollTop += editor.getBoundingClientRect().top - shell.getBoundingClientRect().top + offset - shell.clientHeight / 2
 }
 
 export function ScriptWorkspace({
+  episode,
   store,
   doc,
   plan,
@@ -70,7 +72,6 @@ export function ScriptWorkspace({
   locked,
   focus,
   writing,
-  showAnchors,
   tools,
   litShotId,
   importOpen,
@@ -80,10 +81,10 @@ export function ScriptWorkspace({
   onChangeTitle,
   onChangeScript,
   onToggleFocus,
-  onToggleAnchors,
   onToggleImport,
   onChangeImported,
   onSplitScript,
+  onAddShots,
   onImportTable,
   onCopyRequest,
   onCopySelection,
@@ -103,6 +104,7 @@ export function ScriptWorkspace({
   onMissingSource,
   onOpenBoard,
 }: {
+  episode: string
   store: Store
   doc: ProjectDocument
   plan: StoryDraft
@@ -113,8 +115,7 @@ export function ScriptWorkspace({
   focus: boolean
   /** It opens to be written in: the script has the caret, after the words already there. */
   writing: boolean
-  showAnchors: boolean
-  /** What stands last in the page's head. */
+  /** The episode's history and suggestions. */
   tools: ReactNode
   litShotId: string | null
   importOpen: boolean
@@ -124,10 +125,10 @@ export function ScriptWorkspace({
   onChangeTitle(title: string): void
   onChangeScript(script: string): void
   onToggleFocus(): void
-  onToggleAnchors(): void
   onToggleImport(): void
   onChangeImported(value: string): void
   onSplitScript(): void
+  onAddShots(additions: ScriptAdditions): void
   onImportTable(): void
   onCopyRequest(): void
   onCopySelection(selection: SelectionSpan): Promise<void>
@@ -151,7 +152,7 @@ export function ScriptWorkspace({
   const shellRef = useRef<HTMLElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const litRef = useRef<HTMLButtonElement>(null)
-  const savedScrollRef = useRef<number | null>(null)
+  const savedScrollRef = useRef<{ top: number; start: number; inline: boolean } | null>(null)
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const jump = useStore(store, (s) => s.scriptJump)
   const lastVisit = useRef<SelectionSpan | null>(null)
@@ -174,25 +175,41 @@ export function ScriptWorkspace({
     onLoadAgents()
   }, [visible, requestSelection, onLoadAgents])
 
-  const hasShots = plan.shots.length > 0
-  const showShotCol = hasShots && !focus
-  const litIndex = showShotCol && litShotId ? plan.shots.findIndex((shot) => shot.id === litShotId) : -1
-  const current = plan.shots[litIndex]
+  const { script, shots } = plan
+  const hasShots = shots.length > 0
+  const [started, setStarted] = useState(writing || !!script || !!plan.title || hasShots)
+  const startWriting = useRef(false)
+  const empty = mayEdit && !script && !plan.title && !hasShots && !requestPending && !importOpen
+  const welcome = empty && !started
+  const layout = useMemo(() => scriptLayout({ script, shots }), [script, shots])
+  const inline = !focus && layout.loose.length < shots.length
+  const litIndex = !focus && litShotId ? shots.findIndex((shot) => shot.id === litShotId) : -1
+  const current = shots[litIndex]
   const stands = selection.text.length > 0 && plan.script.startsWith(selection.text, selection.start)
   const extracting = mayEdit && !locked && stands
 
-  // Fallback for browsers without native textarea sizing. Restore the page after an extraction, not after each selection.
+  // On browsers without field-sizing, reflow when a side panel changes the reading width too.
   useLayoutEffect(() => {
     const editor = editorRef.current
-    if (editor && typeof CSS !== 'undefined' && !CSS.supports('field-sizing', 'content')) {
+    if (!editor || typeof CSS === 'undefined' || CSS.supports('field-sizing', 'content')) return
+    const fit = () => {
       editor.style.height = 'auto'
       editor.style.height = `${editor.scrollHeight}px`
     }
-    if (savedScrollRef.current !== null && shellRef.current) {
-      shellRef.current.scrollTop = savedScrollRef.current
-      savedScrollRef.current = null
-    }
-  }, [plan.script, plan.shots.length, showShotCol, extracting, showAnchors, requestSelection])
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(editor)
+    return () => observer.disconnect()
+  }, [script, welcome, inline])
+
+  useLayoutEffect(() => {
+    const saved = savedScrollRef.current
+    if (!saved || !shellRef.current || !editorRef.current) return
+    savedScrollRef.current = null
+    // The first picture changes the line spacing. The same scroll offset would show a different paragraph.
+    if (saved.inline !== inline) revealQuote(shellRef.current, editorRef.current, saved.start)
+    else shellRef.current.scrollTop = saved.top
+  }, [shots, extracting, inline, focus])
 
   const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'script' ? s.agentEdit : null))
   useLayoutEffect(() => {
@@ -204,17 +221,16 @@ export function ScriptWorkspace({
     litRef.current?.scrollIntoView({ block: 'nearest' })
   }, [])
 
-  // The index scrolls separately on wide screens. Never scroll the selected passage away to reveal its card.
+  // Several shots can share the same line. Reveal the next one without scrolling the manuscript away from the caret.
   useLayoutEffect(() => {
-    const card = litRef.current
-    const column = card?.parentElement
-    if (!card || !column || !(column.scrollHeight > column.clientHeight)) return
-    const rect = card.getBoundingClientRect()
-    const top = column.firstElementChild!.getBoundingClientRect().bottom
-    const bottom = column.getBoundingClientRect().bottom
-    if (rect.top < top) column.scrollTop += rect.top - top - 4
-    else if (rect.bottom > bottom) column.scrollTop += rect.bottom - bottom + 4
-  }, [litShotId, showShotCol])
+    const thumb = litRef.current
+    const strip = thumb?.parentElement
+    if (!thumb || !strip || !(strip.scrollWidth > strip.clientWidth)) return
+    const { left, right } = strip.getBoundingClientRect()
+    const rect = thumb.getBoundingClientRect()
+    if (rect.left < left) strip.scrollLeft += rect.left - left
+    else if (rect.right > right) strip.scrollLeft += rect.right - right
+  }, [litShotId, inline])
 
   const readSelection = () => {
     const editor = editorRef.current
@@ -224,6 +240,16 @@ export function ScriptWorkspace({
     const raw = end > start ? editor.value.slice(start, end) : ''
     if (!raw.trim()) {
       setSelection(EMPTY_SELECTION)
+      if (start === end && inline) {
+        const { covers } = layout.at(start)
+        const match = covers.find((index) => {
+          const range = layout.ranges[index]!
+          return start >= range.start && start < range.end
+        })
+        const index = match ?? covers.find((at) => layout.ranges[at]!.end === start) ?? (covers.includes(litIndex) ? litIndex : covers[0])
+        const id = index === undefined ? null : shots[index]!.id
+        if (id !== litShotId) onLitShot(id)
+      }
       return
     }
     const now = { start, end, text: raw }
@@ -253,16 +279,21 @@ export function ScriptWorkspace({
 
   const locateQuote = (shot: StoryShot) => {
     onLitShot(shot.id)
-    if (shot.source) selectQuote(findSourceRange(plan.script, shot))
+    if (shot.source) selectQuote(layout.ranges[shots.indexOf(shot)] ?? null)
+    else {
+      setSelection(EMPTY_SELECTION)
+      onMissingSource('这个镜头没有对应原文')
+    }
   }
 
   useEffect(() => {
     const editor = editorRef.current
-    if (!writing || !editor) return
+    if ((!writing && !startWriting.current) || !editor) return
+    startWriting.current = false
     // Set first, as taking the keys brings the caret into sight.
     editor.setSelectionRange(editor.textLength, editor.textLength)
     editor.focus()
-  }, [writing])
+  }, [writing, welcome])
 
   useEffect(() => {
     if (!jump || store.state.scriptJump !== jump) return
@@ -274,10 +305,10 @@ export function ScriptWorkspace({
       if (!last || last.start !== selection.start || last.end !== selection.end || last.text !== selection.text) return
     } else if (active?.closest('input,textarea,select,[contenteditable=true]')) return
     if ('shot' in jump) {
-      const target = plan.shots.find((shot) => shot.id === jump.shot)
-      if (target?.source) selectQuote(findSourceRange(plan.script, target), true)
+      const index = shots.findIndex((shot) => shot.id === jump.shot)
+      if (shots[index]?.source) selectQuote(layout.ranges[index] ?? null, true)
     } else selectQuote(plan.script.slice(jump.start, jump.end) === jump.text ? jump : null, true)
-  }, [jump, store, plan.shots, plan.script, selectQuote, selection])
+  }, [jump, store, shots, layout, plan.script, selectQuote, selection])
 
   // What 小派 showed by going there is not what the person selected, and a passage rewritten since is no longer there.
   useEffect(() => {
@@ -294,9 +325,13 @@ export function ScriptWorkspace({
     setSelection(EMPTY_SELECTION)
   }
 
+  const keepPassage = () => {
+    if (shellRef.current && stands) savedScrollRef.current = { top: shellRef.current.scrollTop, start: selection.start, inline }
+  }
+
   const triggerExtract = (openBoard: boolean) => {
     if (!selection.text) return
-    if (shellRef.current) savedScrollRef.current = shellRef.current.scrollTop
+    keepPassage()
     onExtract(selection.text, selection.start, selection.end, openBoard)
     setSelection(EMPTY_SELECTION)
   }
@@ -308,6 +343,7 @@ export function ScriptWorkspace({
 
   const openRequest = () => {
     if (!selection.text || requestPending) return
+    if (importOpen) onToggleImport()
     setRequestSelection(selection)
   }
 
@@ -320,9 +356,63 @@ export function ScriptWorkspace({
     }
   }
 
+  const thumbnail = (index: number) => {
+    const shot = shots[index]!
+    const num = shotDisplayNumber(shot, index)
+    const media = resolveShotMedia(doc, shot, linked(shot.id))
+    const refs = refOf(shot)
+    const changed = shot.source && !layout.ranges[index]
+    const label = `镜头 ${num}：${caption(shot)}`
+    const source = changed ? '原文已修改，分镜未变' : shot.source ? '定位原文' : '无对应原文'
+    const tip = refs.needsAttention ? `${source}。${refs.label}` : source
+    return (
+      <button
+        key={shot.id}
+        ref={index === litIndex ? litRef : undefined}
+        type="button"
+        className={index === litIndex ? 'script-shot-item lit' : 'script-shot-item'}
+        aria-current={index === litIndex ? 'step' : undefined}
+        aria-label={label}
+        aria-description={tip}
+        data-tip={`${tip}，${lengthText(lengthOf(shot).seconds)}。${caption(shot)}`}
+        onClick={() => locateQuote(shot)}
+      >
+        {media.url && <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />}
+        {media.kind === 'ref' && <span className="script-ref-tag">参考图</span>}
+        <span className="script-shot-number">{num}</span>
+        <ShotState store={store} shot={shot.id} className="story-shot-state" lacks={refs.needsAttention ? refs.label : undefined} />
+        {changed && <span className="script-changed">剧本已改</span>}
+      </button>
+    )
+  }
+
+  const nextGap =
+    layout.gaps.find(({ start }) => start > selection.start || (start === selection.start && !selection.text)) ?? layout.gaps[0]
+  const split = () => {
+    if (!hasShots || layout.invalid) onSplitScript()
+    else onAddShots(layout.additions())
+  }
+
+  if (welcome)
+    return (
+      <main ref={shellRef} className="story-main script-shell" aria-label="剧本">
+        <ScriptStart
+          episode={episode}
+          store={store}
+          tools={tools}
+          onBoard={onOpenBoard}
+          onWrite={(text) => {
+            startWriting.current = true
+            setStarted(true)
+            if (text) onChangeScript(text)
+          }}
+        />
+      </main>
+    )
+
   return (
     <main ref={shellRef} className="story-main script-shell" aria-label="剧本">
-      <div className={showShotCol ? 'script-container' : 'script-container single'}>
+      <div className="script-container">
         <header className="script-head">
           <input
             className="scene-title-input"
@@ -333,48 +423,113 @@ export function ScriptWorkspace({
             onChange={(event) => onChangeTitle(event.target.value)}
           />
           <div className="script-head-actions">
-            {hasShots && (
-              <>
-                <button
-                  type="button"
-                  className={showAnchors ? 'story-btn sm quiet active' : 'story-btn sm quiet'}
-                  aria-pressed={showAnchors}
-                  onClick={onToggleAnchors}
-                >
-                  <icon.Link />
-                  <span>原文索引</span>
-                </button>
-                <button
-                  type="button"
-                  className={focus ? 'story-btn sm quiet active' : 'story-btn sm quiet'}
-                  aria-pressed={focus}
-                  onClick={onToggleFocus}
-                >
-                  {focus ? <icon.Eye /> : <icon.Off />}
-                  <span>{focus ? '显示对照' : '专注'}</span>
-                </button>
-              </>
-            )}
-            {mayEdit && (
-              <button type="button" className="story-btn sm" onClick={onSplitScript}>
-                按行拆分
-              </button>
-            )}
-            <button type="button" className="story-btn sm" onClick={onCopyRequest}>
-              <icon.Copy />
-              <span>复制指令</span>
-            </button>
-            {mayEdit && <ShotImportButton open={importOpen} set={onToggleImport} />}
             {tools}
+            <MenuButton
+              look="icon-button"
+              label="剧本更多"
+              role="menu"
+              menuClass="menu script-menu"
+              menu={(close) => {
+                const pick = (action: () => void) => () => {
+                  close()
+                  action()
+                }
+                return (
+                  <>
+                    {empty && <MenuAction icon={<icon.Back />} label="返回开始" onPick={pick(() => setStarted(false))} />}
+                    {(hasShots || nextGap || focus) && (
+                      <MenuAction
+                        icon={focus ? <icon.Eye /> : <icon.Off />}
+                        label={focus ? '显示对照' : '专注'}
+                        onPick={pick(() => {
+                          keepPassage()
+                          onToggleFocus()
+                        })}
+                      />
+                    )}
+                    {hasShots && (
+                      <>
+                        <MenuAction icon={<icon.Film />} label="查看分镜" onPick={pick(onOpenBoard)} />
+                        {!focus && (
+                          <ShotSteps
+                            shots={shots}
+                            index={litIndex}
+                            onStep={(shot) => {
+                              close()
+                              locateQuote(shot)
+                            }}
+                          />
+                        )}
+                        <hr />
+                      </>
+                    )}
+                    <MenuAction icon={<icon.Copy />} label="复制指令" onPick={pick(onCopyRequest)} />
+                    {mayEdit && (
+                      <MenuAction
+                        icon={<icon.Import />}
+                        label="导入分镜"
+                        onPick={pick(() => {
+                          setRequestSelection(null)
+                          onToggleImport()
+                        })}
+                      />
+                    )}
+                    {mayEdit && hasShots && script.trim() && (
+                      <MenuAction icon={<icon.Redo />} label="重新拆分全部" onPick={pick(onSplitScript)} />
+                    )}
+                  </>
+                )
+              }}
+            >
+              <icon.More />
+            </MenuButton>
+            {mayEdit && (
+              <MenuButton
+                look={extracting || importOpen || requestSelection ? 'story-btn' : 'story-btn primary'}
+                label="拆成分镜"
+                tip={false}
+                description={layout.complete ? (script.trim() ? '每段都有镜头' : '请先输入剧本') : undefined}
+                disabled={locked || layout.complete}
+                role="menu"
+                menuClass="menu script-menu"
+                menu={(close) => (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      aria-label="按行拆"
+                      onClick={() => {
+                        close()
+                        split()
+                      }}
+                    >
+                      按行拆 <span className="quiet-inline">免费</span>
+                    </button>
+                    <MenuAction
+                      label="让小派拆"
+                      onPick={() => {
+                        close()
+                        askForScript(store, 'split')
+                      }}
+                    />
+                  </>
+                )}
+              >
+                拆成分镜
+              </MenuButton>
+            )}
           </div>
         </header>
 
         {requestPending && (
           <div className="script-request-pending" role="status">
             <span>{requestStale ? '原文已修改' : '等待助手处理'}</span>
-            <button type="button" className="story-btn xs quiet" disabled={locked} onClick={onCancelRequest}>
-              取消请求
-            </button>
+            {requestEnabled && (
+              <button type="button" className="story-btn xs quiet" disabled={locked} onClick={onCancelRequest}>
+                取消请求
+              </button>
+            )}
           </div>
         )}
 
@@ -382,43 +537,80 @@ export function ScriptWorkspace({
           <ShotImport text={importedText} onChange={onChangeImported} onEntry={onToggleImport} onSubmit={onImportTable} />
         )}
 
-        <div className="script-spread">
-          <article className="script-paper">
-            <label className="sr-only" htmlFor={scriptId}>
-              剧本
-            </label>
-            <div className="script-sheet">
-              {meant && (
-                <div className="script-meant" aria-hidden="true">
-                  {plan.script.slice(0, meant.start)}
-                  <mark>{plan.script.slice(meant.start, meant.end)}</mark>
-                  {plan.script.slice(meant.end)}
-                </div>
-              )}
-              <textarea
-                id={scriptId}
-                ref={editorRef}
-                aria-label="剧本"
-                className="script-editor"
-                rows={1}
-                spellCheck={false}
-                readOnly={!mayEdit || locked}
-                value={plan.script}
-                placeholder="输入剧本，选中文字可添加到分镜"
-                onChange={(event) => {
-                  setSelection(EMPTY_SELECTION)
-                  onChangeScript(event.target.value)
-                }}
-                onSelect={readSelection}
-                onMouseDown={(event) => {
-                  // Drawn by hand, the same passage is the person's.
-                  if (event.button === 0) lastVisit.current = null
-                }}
-                onMouseUp={readSelection}
-                onKeyUp={readSelection}
-              />
-            </div>
+        <article className="script-paper">
+          <label className="sr-only" htmlFor={scriptId}>
+            剧本
+          </label>
+          <div className={inline ? 'script-sheet with-shots' : 'script-sheet'}>
+            {meant && (
+              <div className="script-meant" aria-hidden="true">
+                {plan.script.slice(0, meant.start)}
+                <mark>{plan.script.slice(meant.start, meant.end)}</mark>
+                {plan.script.slice(meant.end)}
+              </div>
+            )}
+            <textarea
+              id={scriptId}
+              ref={editorRef}
+              aria-label="剧本"
+              className="script-editor"
+              rows={1}
+              spellCheck={false}
+              readOnly={!mayEdit || locked}
+              value={plan.script}
+              placeholder={mayEdit ? '输入剧本，选中文字可添加到分镜' : '还没有剧本'}
+              onChange={(event) => {
+                setSelection(EMPTY_SELECTION)
+                if (!started) setStarted(true)
+                onChangeScript(event.target.value)
+              }}
+              onSelect={readSelection}
+              onMouseDown={(event) => {
+                // Drawn by hand, the same passage is the person's.
+                if (event.button === 0) lastVisit.current = null
+              }}
+              onMouseUp={readSelection}
+              onKeyUp={readSelection}
+            />
+            {inline && (
+              <div className="script-lines" role="group" aria-label="分镜对照">
+                <span className="sr-only">分镜（{shots.length}）</span>
+                {layout.lines.map((line, index) => (
+                  <div className="script-line" key={index}>
+                    <span aria-hidden="true">{line.text}</span>
+                    {line.starts.length > 0 && (
+                      <div className="script-figures" role="group" aria-label={`原文：${line.text.trim()}`}>
+                        {line.starts.map(thumbnail)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          {!focus && layout.loose.length > 0 && (
+            <section className="script-loose" aria-label="无对应原文">
+              <h2>无对应原文</h2>
+              <div>{layout.loose.map(thumbnail)}</div>
+            </section>
+          )}
 
+          <div className="script-foot">
+            {!focus && nextGap && (
+              <div className="script-gaps">
+                <b>{layout.gaps.length} 段还没有镜头</b>
+                <button
+                  type="button"
+                  className="story-btn sm"
+                  onClick={() => {
+                    onLitShot(null)
+                    selectQuote(nextGap)
+                  }}
+                >
+                  定位
+                </button>
+              </div>
+            )}
             {extracting && (
               <div className="script-extract-bar" role="region" aria-label="选区操作">
                 {current && current.source === selection.text && caption(current) === selection.text && (
@@ -426,7 +618,11 @@ export function ScriptWorkspace({
                 )}
                 <span className="script-extract-hint">已选 {selection.text.length} 字</span>
                 <div className="story-inline-row">
-                  <button type="button" className="story-btn xs primary" onClick={() => triggerExtract(false)}>
+                  <button
+                    type="button"
+                    className={requestSelection || importOpen ? 'story-btn xs' : 'story-btn xs primary'}
+                    onClick={() => triggerExtract(false)}
+                  >
                     <icon.Scissors />
                     <span>添加到分镜</span>
                   </button>
@@ -458,7 +654,7 @@ export function ScriptWorkspace({
               </div>
             )}
 
-            {requestSelection && (
+            {requestSelection && requestEnabled && (
               <section className="script-request-panel" aria-label="请求分镜">
                 <p>选中 {requestSelection.text.length} 字和关联参考 · 仅返回建议</p>
                 {requestLoading && <small>正在读取已授权的外部 Agent…</small>}
@@ -510,85 +706,8 @@ export function ScriptWorkspace({
                 </div>
               </section>
             )}
-
-            {showAnchors && hasShots && (
-              <div className="script-anchor-bar" aria-label="原文索引">
-                <span className="script-anchor-label">原文索引</span>
-                {plan.shots.map((shot, index) => {
-                  const changed = isSourceChanged(plan.script, shot)
-                  const raw = shot.source.trim() || shot.action.trim() || '空白镜头'
-                  const label = raw.length > 10 ? `${raw.slice(0, 10)}…` : raw
-                  return (
-                    <button
-                      key={shot.id}
-                      type="button"
-                      className={`anchor-pill${litShotId === shot.id ? ' lit' : ''}${changed ? ' changed' : ''}`}
-                      data-tip={changed ? '原文已修改，分镜未变' : '定位原文'}
-                      onClick={() => locateQuote(shot)}
-                    >
-                      <span className="mono">{shotDisplayNumber(shot, index)}</span> <span>{changed ? '剧本已改' : label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </article>
-
-          {showShotCol && (
-            <aside className="script-shot-col" aria-label="分镜对照">
-              <div className="script-shot-col-head">
-                <span>分镜（{plan.shots.length}）</span>
-                <ShotSteps shots={plan.shots} index={litIndex} onStep={locateQuote} />
-                <button type="button" className="story-btn xs quiet" onClick={onOpenBoard}>
-                  查看分镜
-                </button>
-              </div>
-              {plan.shots.map((shot, index) => {
-                const num = shotDisplayNumber(shot, index)
-                const linkedId = linked(shot.id)
-                const media = resolveShotMedia(doc, shot, linkedId)
-                const refStatus = refOf(shot)
-                return (
-                  <button
-                    key={shot.id}
-                    ref={litShotId === shot.id ? litRef : undefined}
-                    type="button"
-                    className={litShotId === shot.id ? 'script-shot-item lit' : 'script-shot-item'}
-                    aria-current={litShotId === shot.id ? 'step' : undefined}
-                    data-tip="定位原文"
-                    onClick={() => locateQuote(shot)}
-                  >
-                    <div
-                      className={`script-shot-thumb${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
-                    >
-                      {media.url ? (
-                        <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无封面" />
-                      ) : refStatus.needsAttention ? (
-                        <icon.Alert />
-                      ) : (
-                        <span className="story-thumb-empty">暂无封面</span>
-                      )}
-                      {media.kind === 'ref' && <span className="script-ref-tag">参考图</span>}
-                    </div>
-                    <div className="script-shot-copy">
-                      <div className="script-shot-top">
-                        <span className="mono story-num">{num}</span>
-                        <ShotState
-                          store={store}
-                          shot={shot.id}
-                          className="story-shot-state"
-                          rest={lengthText(lengthOf(shot).seconds)}
-                          lacks={refStatus.needsAttention ? refStatus.label : undefined}
-                        />
-                      </div>
-                      <p>{caption(shot)}</p>
-                    </div>
-                  </button>
-                )
-              })}
-            </aside>
-          )}
-        </div>
+          </div>
+        </article>
       </div>
     </main>
   )

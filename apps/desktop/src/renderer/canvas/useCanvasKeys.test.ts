@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
+import { defaultRecipe, IMAGE, NOTHING_OFFERED } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -70,6 +71,33 @@ it('Ctrl+Enter while a new picture is written runs it, as its 生成 button does
   expect(ran).toEqual(['draft'])
 })
 
+it.each([true, false])('Ctrl+Enter uses the draft price, not the selected picture’s opposite price (paid draft: %s)', (paid) => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set({ agentLine: true })
+  const sent: string[] = []
+  const draftRun = { current: () => void sent.push('draft') }
+  const runPicture = (id: string) => sent.push(id)
+  const targets = { store, scene: { solo: 'other' }, draftRun, runPicture }
+  const { handlers } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  mount(null)
+  const box = { getBoundingClientRect: () => ({ left: 900, top: 300, right: 980, bottom: 328, width: 80, height: 28 }) }
+  // The node is drawn before the draft, both with their run buttons under the conversation.
+  const drawn = [
+    ['.node', { ...box, hasAttribute: () => !paid }],
+    ['.draft-card', { ...box, hasAttribute: () => paid }],
+    ['.ask-panel', box],
+  ] as const
+  Object.assign(document, { querySelector: (query: string) => drawn.find(([name]) => query.includes(name))?.[1] ?? null })
+  const press = (repeat: boolean) => {
+    handlers.run({ repeat, ctrlKey: true, key: 'Enter' } as KeyboardEvent)
+    return [store.state.agentLine, ...sent]
+  }
+  const first = paid ? [false] : [true, 'draft']
+  expect([press(false), press(true)]).toEqual([first, first])
+  if (paid) press(false)
+  expect([store.state.agentLine, ...sent]).toEqual([!paid, 'draft'])
+})
+
 it('Ctrl+E on a picture’s page exports the state looked at, as its button does', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const asset = `${'a'.repeat(64)}.png`
@@ -89,6 +117,49 @@ it('Shift+P goes to the project page', async () => {
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.library({} as KeyboardEvent)
   await vi.waitFor(() => expect(store.state.home).toBe(true))
+})
+
+it('P writes in the one picture selected, keeping its letter, and Escape closes its card before it lets go of it', () => {
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, NOTHING_OFFERED, '灯塔')
+  const n1 = { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '灯塔', recipe, results: [], current: 0, size: 320 } }
+  const backend = { models: [], backends: [], runsOn: {} }
+  const document = { nodes: { n1 }, edges: {} }
+  const store = new Store({ runs: [], preferences: {}, document, backend } as unknown as Session, { state: 'idle' })
+  const setSelection = vi.fn()
+  const scene = { selected: new Set(['n1']), solo: 'n1' }
+  const view = { tiers: { of: () => 'full' } }
+  const targets = { store, scene, view, setSelection, setEdgeSelected: vi.fn() }
+  const { handlers, deselect } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  const preventDefault = vi.fn()
+  handlers.prompt({ preventDefault } as unknown as KeyboardEvent)
+  const pressed = { writes: store.state.writePrompt, kept: preventDefault.mock.calls.length }
+  store.set({ writePrompt: null, openCard: 'n1' })
+  deselect()
+  const once = { open: store.state.openCard, letGo: setSelection.mock.calls.length }
+  deselect()
+  expect({ pressed, once, twice: setSelection.mock.calls.length }).toEqual({
+    pressed: { writes: 'n1', kept: 1 },
+    once: { open: null, letGo: 0 },
+    twice: 1,
+  })
+})
+
+it.each([
+  ['too small for its controls opens 更多参数', 'compact', false],
+  ['not made yet leaves its card, whose controls show already, as it is', 'full', true],
+])('P on a picture whose workflow takes no words, %s', (_, tier, folded) => {
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, NOTHING_OFFERED, '')
+  const n1 = { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '', recipe, results: [], current: 0, size: 320 } }
+  const backend = { models: [{ id: 'm', backend: 'b', takes: ['size'] }], backends: [{ id: 'b', ready: true }], runsOn: {} }
+  const store = new Store({ runs: [], preferences: {}, document: { nodes: { n1 }, edges: {} }, backend } as unknown as Session, {
+    state: 'idle',
+  })
+  store.set({ inspectorFolded: true })
+  const targets = { store, scene: { selected: new Set(['n1']), solo: 'n1' }, view: { tiers: { of: () => tier } } }
+  const { handlers } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.prompt({ preventDefault: () => undefined } as unknown as KeyboardEvent)
+  const { inspectorFolded, openCard, writePrompt } = store.state
+  expect({ inspectorFolded, openCard, writePrompt }).toEqual({ inspectorFolded: folded, openCard: null, writePrompt: null })
 })
 
 it('I opens 更多参数, and closes it again', () => {

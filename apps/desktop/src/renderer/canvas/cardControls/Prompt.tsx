@@ -8,6 +8,7 @@ import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, Text } from '../controls'
 import { JoinItems } from '../EdgeChip'
+import { revealRunPrice } from '../prices'
 import { joinName, templateJoin } from '../wires'
 
 /** Leaving one field must not clear the preview of the next, even on the same card. */
@@ -27,7 +28,8 @@ export function useWordDraft(store: Store, id: string, text: string, negative = 
 }
 
 /**
- * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
+ * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field
+ * and, on the card, closes it.
  * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`). With `line`, the card's,
  * it expands in place. A card that follows its shot shows the shot's words (`promptOf`), which a change makes its own;
  * left blank, or by 恢复为分镜文字, it follows them again.
@@ -77,7 +79,11 @@ export function PromptField({
         onCommit={commit}
         onDraft={change}
         onSubmit={() => run?.()}
-        onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
+        deferSubmit={() => !!run && revealRunPrice(store, 'picture')}
+        onEscape={() => {
+          ;(document.activeElement as HTMLElement | null)?.blur()
+          if (line) store.set({ openCard: null })
+        }}
       />
       {shot && text !== shot && (
         <button

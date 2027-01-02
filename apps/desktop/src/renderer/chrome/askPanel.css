@@ -36,6 +36,34 @@
   }
 }
 
+/* Keep the board's view switch above even an open conversation. */
+body:has(.stage:not(.away) .board-actions) .ask-panel {
+  --ask-top: 124px;
+}
+
+@media (width >= 760px) {
+  /* Leave the menu its 246px, the wall's inset and the scrollbar. */
+  body:has(.stage:not(.away) .board-view-pop) .ask-panel {
+    right: 320px;
+  }
+}
+
+@media (width < 760px) {
+  /* The view switch can wrap below the title. */
+  body:has(.stage:not(.away) .board-actions) .ask-panel {
+    --ask-top: 180px;
+  }
+
+  /* Where the two don't fit side by side, the menu scrolls above the conversation. */
+  body:has(.stage:not(.away) .board-view-pop) .ask-panel {
+    --ask-top: 55dvh;
+  }
+
+  body:has(.ask-panel > .agent-line, .talk-peek > button) .board-view-wrap > .flyout {
+    max-height: calc(55dvh - 180px);
+  }
+}
+
 /* Closed, what shows there keeps clear of a page's tools along its top. */
 body:has(.film-commandbar) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   --ask-top: 100px;

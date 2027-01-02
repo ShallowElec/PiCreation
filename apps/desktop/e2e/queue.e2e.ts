@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { answered, answerWith, draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test } from './app'
+import { answered, answerWith, draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test, askFor } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -57,6 +57,37 @@ test('a running picture shows its progress where its picture will be, not the em
   }
 })
 
+test('what is typed in a picture’s prompt stays there as a run of it is begun elsewhere, and Backspace deletes a letter, not the picture', async () => {
+  const app = await launch(undefined, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    const card = window.locator('.node.selected')
+    await expect(card.locator('.card2d-state')).toContainText(/\d+%/)
+    await openQueue(window)
+    await line(window, '雾中灯塔').getByRole('button', { name: '取消' }).click()
+    // Not made, it is written in its picture's place.
+    const field = card.locator('.card2d-field')
+    await field.click()
+    await window.keyboard.press('End')
+    await window.keyboard.type('夜里')
+    const id = await card.getAttribute('data-node')
+    // As 小派 or another member does.
+    const status = await window.evaluate(async (id) => {
+      const headers = { 'content-type': 'application/json' }
+      return (await fetch('/rpc/run', { method: 'POST', headers, body: JSON.stringify([[id]]) })).status
+    }, id)
+    expect(status).toBe(200)
+    await expect(card.locator('.card2d-state')).toBeVisible()
+    await expect(field).toBeFocused()
+    await window.keyboard.press('Backspace')
+    await expect(field).toHaveValue('雾中灯塔夜')
+    await expect(window.locator('.node')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('Ctrl+Enter on a picture already queued says so and queues it no second time', async () => {
   const app = await launch(undefined, SLOW)
   try {
@@ -101,7 +132,7 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     // One run of four pictures going and one waiting: the queue counts the runs, as its rows do.
     await draftAt(window, [0.3, 0.3])
     const draft = window.locator('.draft-card')
-    for (let i = 0; i < 3; i++) await draft.getByRole('button', { name: '多一张' }).click()
+    await askFor(window, 4)
     await draft.locator('.card2d-field').fill('雾中灯塔')
     await draft.locator('.card2d-field').press('Enter')
     await expect(draft).toHaveCount(0)

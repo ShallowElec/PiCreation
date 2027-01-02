@@ -32,13 +32,15 @@ import { openPanel, usePanel, useUnsent } from '../panels'
 import { Said } from '../said'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
+import type { ShotActions } from './boardRows'
+import { BoardWorkspace, type BoardFilter } from './BoardWorkspace'
 import { ConfirmBar, type Question } from './ConfirmBar'
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest } from './plan'
+import { addScriptShots, scriptShots } from './scriptShots'
 import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
 import { reorderShots } from './shotEditing'
-import { startCast } from './shotMakes'
+import { drawingCard, startCast } from './shotMakes'
 import { shotRefStatus } from './shotPresentation'
 import './storyEditor.css'
 
@@ -55,7 +57,7 @@ const boardToReplace = (doc: ProjectDocument, episode: Episode, shots = episode.
 interface Replacement {
   kind: 'split' | 'import'
   input: string
-  parsed: ReturnType<typeof readShots>['shots']
+  parsed: ReturnType<typeof readShots>
   board: ReturnType<typeof boardToReplace>
 }
 
@@ -92,13 +94,10 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
   const side = usePanel(store, 'right')
 
   const [scriptFocus, setScriptFocus] = useState(false)
-  const [showAnchors, setShowAnchors] = useState(false)
-  const [boardLayout, setBoardLayout] = useState<BoardLayout>('read')
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
   const shotId = useStore(store, (s) => shotAmong(s, plan.shots)?.id ?? null)
-  const [rulerOpen, setRulerOpen] = useState(false)
   const [entry, setEntry] = useState<'table' | 'lines' | null>(() =>
     mode === 'board' && mayEdit && store.state.homeAction === 'board' ? 'lines' : null,
   )
@@ -142,7 +141,10 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
   useEffect(() => {
     if (store.state.firstShot) {
       store.set({ firstShot: false })
-      if (firstShot) change((prev) => (prev.shots.length > 0 ? prev : { ...prev, shots: [firstShot] }))
+      if (firstShot && !plan.shots.length) {
+        change((prev) => (prev.shots.length > 0 ? prev : { ...prev, shots: [firstShot] }))
+        chooseShot(store, firstShot.id)
+      }
     }
     if (firstShot && plan.shots.length) setFirstShot(null)
   }, [store, firstShot, change, plan.shots.length])
@@ -174,10 +176,10 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
   useStore(store, (s) => s.boardPicks)
   useStore(store, (s) => s.settings)
   const refOf = (shot: StoryShot) => {
-    const card = linked(shot.id)
+    const card = mode === 'board' ? drawingCard(doc, shot) : linked(shot.id)
     if (card === undefined) return shotRefStatus(shot, validChoiceIds, film, startCast(store, doc, episode, shot))
     const recipe = readImage(doc.nodes[card])?.recipe
-    return shotRefStatus(shot, validChoiceIds, film, recipe ? castOf(doc, card, recipe, backend) : undefined)
+    return shotRefStatus(shot, validChoiceIds, film, recipe ? castOf(doc, card, recipe, backend) : startCast(store, doc, episode, shot))
   }
   const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 
@@ -365,7 +367,9 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
       if (!sameSource(current) || !equal(request.board, boardToReplace(store.state.doc, current)))
         return setLocalError('分镜或原文已更新，请重试')
       active.sent = true
-      const args = { episode: current.id, shots: request.parsed.map((shot) => newShot(shot)) }
+      const shots =
+        request.kind === 'split' ? scriptShots(request.input, request.parsed) : request.parsed.shots.map((shot) => newShot(shot))
+      const args = { episode: current.id, shots }
       const outcome = await send('shot.replace', args, store.operation())
       if (!outcome.ok) {
         if (outcome.code === 'stale' && here()) setLocalError('项目已更新，请重试')
@@ -376,6 +380,7 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
         setEntry(null)
         setEntryText('')
       }
+      setBoardFilter('all')
       goTo(store, { workspace: 'board' })
     } finally {
       if (replacing.current === active) replacing.current = null
@@ -386,7 +391,7 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
     if (!mayEdit || busy) return
     let parsed
     try {
-      parsed = readShots(input).shots
+      parsed = readShots(input, kind === 'split' ? 'script' : 'auto')
     } catch (reason) {
       setProblem(wordsOf(reason, '无法读取分镜表，请检查格式'))
       return
@@ -433,6 +438,7 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
     const fresh = newShot()
     change((prev) => withShotAdded(prev, fresh, afterIndex))
     setLocalError('')
+    return fresh.id
   }
 
   const editShot = (id: string, edit: (shot: StoryShot) => StoryShot) => {
@@ -475,19 +481,23 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
     return (await store.received(documentId, outcome.rev)) && here()
   }
 
-  const setLength = (id: string, text: string) => {
+  const setLength = (id: string, text: string, source?: 'strip') => {
     const shot = plan.shots.find((shot) => shot.id === id)
-    if (!shot || !lengthOf(shot).inCut) return editShot(id, (shot) => withLength(shot, text))
+    if (!shot) return
+    if (source !== 'strip' && !lengthOf(shot).inCut) return editShot(id, (shot) => withLength(shot, text))
     const seconds = text.trim() ? readSeconds(text) : null
     if (seconds === undefined) return setLocalError(`无法识别时长「${text.trim()}」`)
-    editEpisode((doc, episode) => ({ episode: withShotLength(doc, episode, id, seconds) }))
+    editEpisode((doc, episode) => ({ episode: withShotLength(doc, episode, id, seconds), separate: source === 'strip' }))
   }
 
   const reorderShot = (from: number, to: number) => {
     const shot = plan.shots[from]
     const order = reorderShots(plan.shots, from, to).map(({ id }) => id)
     const at = shot ? order.indexOf(shot.id) : from
-    if (shot && at !== from) editEpisode((doc, episode) => ({ episode: withShotMoved(doc, episode, shot.id, order[at - 1] ?? null) }))
+    if (!shot || at === from) return
+    // A board starts on its first shot implicitly. Keep that same shot selected if it changes position.
+    if (store.state.focusShot === undefined && shotId) chooseShot(store, shotId)
+    editEpisode((doc, episode) => ({ episode: withShotMoved(doc, episode, shot.id, order[at - 1] ?? null) }))
   }
 
   const splitBoardShot = (id: string, at: number) => {
@@ -537,7 +547,17 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
     doRemove()
   }
 
-  const chooseVersion = (shot: string, { card, result }: Version) => editShots('shot.use', { shot, card, asset: result.asset }, '未选用')
+  const [usingVersion, setUsingVersion] = useState<ShotActions['usingVersion']>(null)
+  const chooseVersion = (shot: string, version: Version) => {
+    if (usingVersion) return
+    const done = editShots('shot.use', { shot, card: version.card, asset: version.result.asset }, '未选用')
+      .catch((error: unknown) => {
+        setProblem(wordsOf(error))
+        return false
+      })
+      .finally(() => setUsingVersion(null))
+    setUsingVersion({ shot, version, done })
+  }
 
   const question =
     pendingConfirm && 'request' in pendingConfirm
@@ -578,6 +598,7 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
             key={film.activeEpisode}
+            episode={film.activeEpisode}
             store={store}
             doc={doc}
             plan={plan}
@@ -586,7 +607,6 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
             locked={busy}
             focus={scriptFocus}
             writing={writing}
-            showAnchors={showAnchors}
             tools={tools}
             litShotId={shotId}
             importOpen={entry === 'table'}
@@ -596,10 +616,17 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
             onChangeTitle={(title) => mayEdit && !busy && change({ ...plan, title })}
             onChangeScript={(script) => mayEdit && !busy && change({ ...plan, script })}
             onToggleFocus={() => setScriptFocus((v) => !v)}
-            onToggleAnchors={() => setShowAnchors((v) => !v)}
             onToggleImport={() => setEntry(entry === 'table' ? null : 'table')}
             onChangeImported={setEntryText}
             onSplitScript={() => replaceShotsFromText(plan.script, 'split')}
+            onAddShots={(additions) => {
+              const [first] = additions.added
+              if (!mayEdit || busy || !first) return
+              change((prev) => addScriptShots(prev, additions))
+              setBoardFilter('all')
+              setLocalError('')
+              goTo(store, { workspace: 'board', shot: first.id })
+            }}
             onImportTable={() => replaceShotsFromText(entryText, 'import')}
             onCopyRequest={copyAgentRequest}
             onCopySelection={copySelectionForAgent}
@@ -621,6 +648,7 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
           />
         ) : (
           <BoardWorkspace
+            key={film.activeEpisode}
             store={store}
             doc={doc}
             plan={plan}
@@ -630,25 +658,19 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}
             applying={busy}
-            layout={boardLayout}
             hideStills={hideStills}
             hideNotes={hideNotes}
             filter={boardFilter}
             detailShotId={shotId}
-            detailOpen={side}
             firstShotId={firstShot?.id}
-            rulerOpen={rulerOpen}
             entry={entry}
             entryText={entryText}
             linked={linked}
             lengthOf={lengthOf}
-            onChangeLayout={setBoardLayout}
             onToggleHideStills={() => setHideStills((v) => !v)}
             onToggleHideNotes={() => setHideNotes((v) => !v)}
             onChangeFilter={setBoardFilter}
             onSelectDetail={(id) => chooseShot(store, id)}
-            onDetail={(open) => openPanel(store, 'right', open)}
-            onToggleRuler={() => setRulerOpen((v) => !v)}
             onEntry={(next) => {
               setPendingConfirm(null)
               setEntry(next)
@@ -663,7 +685,9 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
             onSplitShot={splitBoardShot}
             onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
-            onUse={(shot, version) => void chooseVersion(shot, version)}
+            onUse={chooseVersion}
+            usingVersion={usingVersion}
+            saveForVideo={flush}
             onLocateCanvas={(card) => goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={(shot) => goTo(store, { workspace: 'script', shot })}

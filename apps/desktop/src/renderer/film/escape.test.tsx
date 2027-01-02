@@ -94,19 +94,14 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
   /** What is open over or beside the page, by what it is read out as. */
   const open = () => [
     ...page.tagged('aside').map((aside) => (aside.class?.endsWith('expanded') ? '设定与素材（展开）' : aside['aria-label'])),
-    ...(page.said().includes('编辑详情') ? ['菜单'] : []),
+    ...page.tagged('article').flatMap((row) => (row['aria-label'] === '单镜' ? ['单镜'] : [])),
+    ...(page.said().includes('打开单镜') || page.said().includes('已上画布') ? ['菜单'] : []),
   ]
   return { store, page, press, pressOn, open }
 }
 
 it.each<[string, 'board' | 'edit', string[], string, string[][]]>([
-  [
-    'a menu, then the panel with the focus, on 分镜',
-    'board',
-    ['镜头 1 更多操作'],
-    'side-panel',
-    [['镜头详情', '菜单'], ['镜头详情'], [], []],
-  ],
+  ['the shot menu, then the single shot, on 分镜', 'board', ['单镜', '更多'], 'board-shot', [['单镜', '菜单'], ['单镜'], [], []]],
   [
     'the widened 设定与素材, then that panel, which has the focus, in 剪辑',
     'edit',
@@ -130,9 +125,9 @@ it.each<[string, 'board' | 'edit', string[], string, string[][]]>([
 
 it.each<['script' | 'board' | 'edit', string]>([
   ['script', '版本与建议'],
-  ['script', '导入分镜'],
-  ['board', '镜头详情'],
-  ['board', '详情'],
+  ['script', '剧本更多'],
+  ['board', '更多'],
+  ['board', '镜头 1 更多操作'],
   ['edit', '检视器'],
   ['edit', '剪辑设置'],
   ['edit', '版本'],
@@ -177,8 +172,8 @@ it('a press on a row while the menu of another is open closes that and selects t
   store.set({ focusShot: 's2' })
   await page.click('镜头 2 更多操作')
   const before = open().length
-  await pressOn('board-row')
-  expect([before, open(), store.state.focusShot]).toEqual([2, ['镜头详情'], 's1'])
+  await pressOn('镜头 1')
+  expect([before, open(), store.state.focusShot]).toEqual([1, [], 's1'])
 })
 
 it('the keys of 剪辑 go to a menu open over it', async () => {
@@ -201,16 +196,42 @@ it('Space plays in 剪辑 with the focus on the button whose panel Escape closed
 })
 
 it.each([
-  ['镜头详情', '镜头详情'],
-  ['详情', '详情'],
-  // It was open as the page came. The one in the list can be far out of the window.
-  [undefined, '镜头详情'],
-])('on 分镜 the details opened by %s give the focus back to %s', async (opener, focused) => {
-  const { store, page, press } = filmPage('board')
-  if (opener) {
-    await page.settle(() => openPanel(store, 'right', false))
-    await page.click(opener)
+  ['the switch', ['单镜']],
+  ['the cell menu', ['镜头 1 更多操作', '打开单镜']],
+  ['the clock', ['编辑镜头 1 时长']],
+] as const)('Escape from a shot opened with %s focuses the corresponding wall cell', async (_, opening) => {
+  const { page, press } = filmPage('board')
+  for (const name of opening) await page.click(name)
+  expect(page.headings()).toContain('镜头 1')
+  await press('Escape', 'board-shot')
+  expect(page.focused()).toBe('镜头 1')
+})
+
+it('leaves a tag editor before returning to the wall', async () => {
+  const { page, press } = filmPage('board')
+  await page.click('单镜')
+  await page.click('添加')
+  await page.click('景别')
+  expect(page.focused()).toBe('景别')
+  await press('Escape', '景别', true)
+  expect(page.headings()).toContain('镜头 1')
+  expect(page.tagged('input').some((input) => input['aria-label'] === '景别')).toBe(false)
+  await press('Escape', 'board-shot')
+  expect(page.focused()).toBe('镜头 1')
+})
+
+it('the script menu toggles and cancels its table import without discarding the pasted draft', async () => {
+  const { page } = filmPage('script')
+  const toggle = async () => {
+    await page.click('剧本更多')
+    await page.click('导入分镜')
   }
-  await press('Escape', 'side-panel')
-  expect(page.focused()).toBe(focused)
+  await toggle()
+  await page.type('粘贴分镜表', '镜号\t画面\n1\t海面')
+  await toggle()
+  expect(page.said()).not.toContain('确认导入')
+  await toggle()
+  expect(page.valueOf('粘贴分镜表')).toBe('镜号\t画面\n1\t海面')
+  await page.click('取消')
+  expect(page.said()).not.toContain('确认导入')
 })

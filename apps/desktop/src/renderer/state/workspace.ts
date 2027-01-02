@@ -264,6 +264,8 @@ interface PersonalWorkspace {
   promptDraft: { id: string; text: string; negative?: true } | null
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
+  /** The still chosen on the storyboard to start a video from, until the canvas takes it or another page opens. */
+  draftVideo: { card: string; shot: string; asset: string } | null
   /**
    * What was typed on 添加机器's first step, kept when the page is left by ‹ or Escape so going back finds it, and
    * cleared by its 取消 or once the machine is added. Not saved.
@@ -330,6 +332,7 @@ export function personalWorkspace(): PersonalWorkspace {
     starting: new Map(),
     promptDraft: null,
     draftModel: null,
+    draftVideo: null,
     machineDraft: { name: '', command: '' },
     stopped: new Map(),
   }
@@ -425,8 +428,16 @@ export interface WorkspaceState extends PersonalWorkspace {
   inspectorLent: string | null
   /** The panel of a picture's own page is folded: open on every new page, where it holds what the page is for. */
   pageFolded: boolean
-  /** What the control row of the one picture selected, `id`, has no room for, which 更多参数 then holds. */
-  rowLeft: { id: string; shape: boolean; tier: boolean } | null
+  /**
+   * The picture whose card shows its prompt and settings under its picture (`cardOpen`); null once the person closes it
+   * or selects something else. This page's alone: neither saved nor undone.
+   */
+  openCard: string | null
+  /**
+   * The pictures this page has asked the kernel to run, each until that run is over: a run of one of them is
+   * the person's own, not someone else's.
+   */
+  ordered: readonly string[]
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
   /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
@@ -499,7 +510,8 @@ export function workspaceState(): WorkspaceState {
     inspectorFolded: true,
     inspectorLent: null,
     pageFolded: false,
-    rowLeft: null,
+    openCard: null,
+    ordered: [],
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
     boardPicks: {},

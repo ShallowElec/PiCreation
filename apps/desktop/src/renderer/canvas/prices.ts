@@ -4,7 +4,7 @@
  */
 import type { RunState } from '@picreation/kernel/shared/api'
 import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, type MouseEventHandler } from 'react'
 import type { ModelPick } from '../actions'
 import type { Store } from '../store'
 
@@ -40,6 +40,49 @@ export function useDrawn(store: Store, said: SaidCosts | null | undefined): void
 /** What the run button of picture `id` says that running it costs as it is drawn now; undefined while it names no price. */
 export const drawnCost = (store: Store, id: string): SaidCost | undefined =>
   [...(drawn.get(store) ?? [])].findLast((said) => id in said)?.[id]
+
+type RunTarget = 'draft' | 'picture' | 'set'
+
+/** Ctrl+A can select a picture behind a draft. The empty canvas's field also stays mounted, hidden behind its draft. */
+function runButton(target: RunTarget): Element | null {
+  if (target === 'draft') return document.querySelector('.draft-card .card2d-run') ?? document.querySelector('.start-row .card2d-run')
+  if (target === 'picture') {
+    const own = document.querySelector('.node.card2d.selected .card2d-run')
+    if (own) return own
+  }
+  // A set and a picture drawn too small for its own controls run from the selection toolbar.
+  return document.querySelector('.selection-run .card2d-run')
+}
+
+/**
+ * A drawn price can still be under the conversation. Check the button and its separate estimate on activation, or
+ * before even committing a prompt. Folding keeps the keys there; the next press reads the price anew.
+ */
+export function revealRunPrice(store: Store, target: RunTarget | Element): boolean {
+  if (!store.state.agentLine || store.state.workspace !== 'canvas' || store.state.edited) return false
+  const run = typeof target === 'string' ? runButton(target) : target
+  if (!run?.hasAttribute('data-may-charge')) return false
+  const talk = document.querySelector('.ask-panel')?.getBoundingClientRect()
+  if (!talk?.width || !talk.height) return false
+  const covered = (el: Element) => {
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0 && r.left < talk.right && talk.left < r.right && r.top < talk.bottom && talk.top < r.bottom
+  }
+  if (!covered(run)) {
+    const price = run.closest('.card2d-row, .card2d-line, .selection-run')?.querySelector('.card2d-estimate, .run-estimate')
+    if (!price || !covered(price)) return false
+  }
+  store.set({ agentLine: false })
+  return true
+}
+
+/** Space clicks on release, Enter on keydown. A pointer or assistive technology can also press a button beside a covered price. */
+export function runClick(store: Store, go: () => void): MouseEventHandler<HTMLButtonElement> {
+  return (event) => {
+    if (revealRunPrice(store, event.currentTarget)) event.preventDefault()
+    else go()
+  }
+}
 
 /** What the 继续 of each of `runs` that is held says that it costs, but for what it was held to as it was started (`RunState.asks`). */
 export const saidOf = (...runs: (RunState | undefined)[]): SaidCosts =>

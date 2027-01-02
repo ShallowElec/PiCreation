@@ -25,6 +25,8 @@ import {
   startWire,
   openProjects,
   openParams,
+  askFor,
+  openCard,
 } from './app'
 
 /** The panel of the selection's settings along the right edge. */
@@ -595,7 +597,7 @@ test("the inspector never scrolls sideways, with an input's tip at its right edg
     await draftAt(window, [0.55, 0.4])
     await window.keyboard.type('成图')
     const card = window.locator('.draft-card')
-    for (let more = 0; more < 3; more++) await card.getByRole('button', { name: '多一张' }).click()
+    await askFor(window, 4)
     await card.getByRole('button', { name: '生成', exact: true }).click()
     const target = node(window, '成图')
     await expect(target).toBeVisible(TWO_RUNS)
@@ -624,7 +626,6 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     await draftAt(window, [0.4, 0.3])
     const card = window.locator('.draft-card')
     await expect(card.locator('.card2d-field')).toBeFocused()
-    await expect(card.locator('.card2d-empty')).toBeVisible()
     await expect(card.locator('[data-tip^="模型："]')).toBeVisible()
     await expect(card.getByRole('button', { name: '生成', exact: true })).toBeVisible()
     // Its button says what it does even in the two tight rows of a model with tiers, as the fake backend's first is.
@@ -726,11 +727,10 @@ test('the sample keeps both 底图 links visible but reveals picture settings on
     const image = night.locator('.card2d-media')
     const title = night.getByText('夜晚灯塔', { exact: true })
     const output = night.locator('[data-port]')
-    const like = night.getByRole('button', { name: /^喜欢/ })
     const missing = night.getByText(/^缺 \d+ 项$/)
     const pictureOnly = async () => {
       await expect(image).toBeInViewport({ ratio: 1 })
-      for (const part of [title, night.locator('.card2d-body'), output, like, missing, inspectorOf(window)]) await expect(part).toBeHidden()
+      for (const part of [title, night.locator('.card2d-body'), output, missing, inspectorOf(window)]) await expect(part).toBeHidden()
     }
     await pictureOnly()
     await image.hover()
@@ -763,8 +763,8 @@ test('the sample keeps both 底图 links visible but reveals picture settings on
     await expect(input.getByText('在这张上重绘')).toBeVisible()
 
     await image.click()
-    for (const part of [title, output, like, missing]) await expect(part).toBeVisible()
-    await expect(night.getByPlaceholder('描述你想要的画面，回车生成')).toHaveValue(/at night/)
+    for (const part of [title, output, missing]) await expect(part).toBeVisible()
+    await expect(night.locator('.card2d-prompt')).toHaveText(/at night/)
     await expect((await openParams(window)).getByText('海边灯塔', { exact: true })).toBeVisible()
     await expect(branch).not.toHaveCSS('color', rest)
     await expect(watercolour).toHaveCSS('color', rest)
@@ -837,7 +837,7 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
   }
 })
 
-test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but 模型 whole, each with ⌄, once its estimate arrives', async () => {
+test('the sample’s 9:7 picture open at 100% keeps 重新生成 and every chip whole, each with ⌄, once its estimate arrives', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -850,14 +850,16 @@ test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but �
     await card.locator('.card2d-media').click()
     await window.keyboard.press('Control+0')
     await stillCamera(window)
+    // By its key: at 100% its line is below the window.
+    await window.keyboard.press('p')
     const run = card.locator('button.card2d-run')
-    // The estimate is in the tip once the backend has answered, which is when the row makes room for it or not.
+    // The estimate is in the tip once the backend has answered, which is when it takes its room in the row.
     await expect(run).toHaveAttribute('data-tip', /预计/)
     const word = run.locator('.card2d-value')
     await expect(word).toHaveText(/^重新生成/)
     const { scrollWidth, clientWidth } = await word.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
-    // Every chip the row keeps reads whole and shows ⌄, but 模型, whose long name is the one cut where room runs out.
+    // Every chip reads whole and shows ⌄, 模型 too: a name that leaves no room for the others has a row of its own.
     const chips = await card.locator('.card2d-row .chip:has(> .card2d-value)').evaluateAll((all) =>
       all.map((chip) => {
         const value = chip.querySelector('.card2d-value')
@@ -869,9 +871,8 @@ test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but �
         }
       }),
     )
-    const kept = chips.filter((c) => !c.tip?.startsWith('模型：'))
-    expect(kept.length).toBeGreaterThan(0)
-    expect(kept).toEqual(kept.map((c) => ({ ...c, whole: true, chevron: true })))
+    expect(chips.length).toBeGreaterThan(1)
+    expect(chips).toEqual(chips.map((c) => ({ ...c, whole: true, chevron: true })))
   } finally {
     await app.close()
   }
@@ -925,12 +926,10 @@ test('fitting a compact picture keeps the toolbar clear of the prompt when it op
     await expect(street).toHaveAttribute('data-tier', 'compact')
     await stillCamera(window)
     await window.keyboard.press('Shift+Digit2')
-    const prompt = street.getByPlaceholder('描述你想要的画面，回车生成')
-    await expect(prompt).toBeVisible()
     await stillCamera(window)
+    await openCard(street)
+    await expect(street.getByPlaceholder('描述你想要的画面，回车生成')).toBeFocused()
     await expect(window.locator('.toolbar2d-pill')).toBeInViewport({ ratio: 1 })
-    await prompt.click()
-    await expect(prompt).toBeFocused()
   } finally {
     await app.close()
   }
@@ -1022,17 +1021,19 @@ test('the selected picture expands its prompt without losing a draft or putting 
     const field = card.locator('.card2d-line .card2d-field')
     const words = '雨夜小巷\n灯光\n雨丝\n行人\n冷雾\n胶片\n留白'
     await stillCamera(window)
+    await openCard(card)
+    await expect(field).toBeFocused()
     expect(await visibleLines(field)).toBeGreaterThanOrEqual(3)
-    await field.click()
     await field.fill(words)
+    await expect.poll(() => visibleLines(field)).toBeGreaterThanOrEqual(7)
     await field.press('Control+End')
     await field.press('Shift+Enter')
     await window.keyboard.insertText('远景')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
     await expect(field).toBeFocused()
-    expect(await visibleLines(field)).toBeGreaterThanOrEqual(7)
-    for (const control of [field, card.locator('.card2d-run'), card.locator('.card2d-snippet-add')]) {
+    const run = card.locator('button.card2d-run')
+    for (const control of [field, run, card.locator('.card2d-snippet-add')]) {
       await expect
         .poll(() =>
           control.evaluate((el) => {
@@ -1042,8 +1043,101 @@ test('the selected picture expands its prompt without losing a draft or putting 
         )
         .toBe(true)
     }
-    await field.press('Escape')
+    // It grows where it stands as far as the window's foot and then scrolls.
+    await run.click({ trial: true })
+    expect(await visibleLines(field)).toBeGreaterThanOrEqual(4)
+    const atEnd = () =>
+      field.evaluate(
+        (el: HTMLTextAreaElement) =>
+          document.activeElement === el && el.selectionStart === el.textLength && el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+      )
+    await expect.poll(atEnd).toBe(true)
     await expect(field).toHaveValue(`${words}\n远景`)
+    // Enough to scroll even if a change of sides left room for all eight lines.
+    await window.keyboard.insertText(`\n${words}`)
+    await field.press('Control+Home')
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBe(0)
+    await field.press('Control+End')
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    await expect.poll(atEnd).toBe(true)
+    await run.click({ trial: true })
+    await field.press('Escape')
+    await expect(field).toHaveCount(0)
+    await expect(card.locator('.card2d-prompt')).toHaveText(`${words}\n远景\n${words}`)
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 971))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 971])
+    await stillCamera(window)
+    await openCard(card)
+    await expect.poll(() => visibleLines(field)).toBeGreaterThanOrEqual(7)
+  } finally {
+    await app.close()
+  }
+})
+
+test('an open card with no room under its picture goes with it as the canvas is panned, and changes sides only after', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '黄昏灯塔')
+    const card = window.locator('.node.selected')
+    await stillCamera(window)
+    const at = () =>
+      card.evaluate((el) => {
+        const [media, body] = ['.card2d-media', '.card2d-body'].map((s) => el.querySelector(s)!.getBoundingClientRect())
+        const field = el.querySelector('textarea')
+        return {
+          // Under the eye, to the pixel.
+          apart: [Math.round(body!.left - media!.left), Math.round(body!.top - media!.top)],
+          right: media!.right,
+          foot: media!.bottom,
+          under: body!.top >= media!.bottom,
+          inside: body!.left >= 0 && body!.top >= 0 && body!.right <= innerWidth && body!.bottom <= innerHeight,
+          caret: document.activeElement === field && field?.selectionStart,
+        }
+      })
+    const size = await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))
+    /** Drags the canvas by the right button, and gives where the open part was at each step and once all stood still. */
+    const pan = async (dx: number, dy: number) => {
+      const from = { x: size.w * 0.2, y: (size.h - dy) / 2 }
+      // Let go of at speed, it would throw the canvas on.
+      await window.emulateMedia({ reducedMotion: 'reduce' })
+      await window.mouse.move(from.x, from.y)
+      await window.mouse.down({ button: 'right' })
+      const along = []
+      for (const k of [0.25, 0.5, 0.75, 1]) {
+        await window.mouse.move(from.x + dx * k, from.y + dy * k)
+        along.push((await at()).apart)
+      }
+      await window.mouse.up({ button: 'right' })
+      await window.emulateMedia({ reducedMotion: 'no-preference' })
+      await expect(window.locator('.canvas')).not.toHaveClass(/\bmoving\b/)
+      await card.locator('.card2d-body').evaluate(async (el) => {
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+        await Promise.all(el.getAnimations().map((a) => a.finished))
+      })
+      return along
+    }
+    // Down to where only its line has room under it.
+    await pan(0, size.h - 70 - (await at()).foot)
+    await openCard(card)
+    const field = card.locator('.card2d-line .card2d-field')
+    await field.press('Home')
+    await field.press('ArrowRight')
+    await expect.poll(async () => (await at()).inside).toBe(true)
+    await card.locator('.card2d-body').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined))
+    const { apart, under } = await at()
+    expect(under).toBe(false)
+
+    expect(await pan(0, -120)).toEqual([apart, apart, apart, apart])
+    expect(await at()).toMatchObject({ apart, inside: true, caret: 1 })
+
+    // Half out of the window, its side there holds it no more.
+    expect(await pan(size.w + 160 - (await at()).right, 0)).toEqual([apart, apart, apart, apart])
+    await expect.poll(async () => (await at()).inside).toBe(true)
+    const moved = await at()
+    expect(moved.apart).not.toEqual(apart)
+    expect(moved.caret).toBe(1)
   } finally {
     await app.close()
   }
@@ -1215,6 +1309,56 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
   }
 })
 
+test('a card being written moves out from under 小派’s conversation only once as it grows, and the next letter lands in it', async () => {
+  const app = await launch(newHome(), { PICREATION_FAKE_AGENT: '1' })
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '黄昏灯塔')
+    const card = window.locator('.node.selected')
+    await window.getByRole('button', { name: '问小派', exact: true }).click()
+    await expect(window.getByRole('textbox', { name: '对小派说' })).toBeVisible()
+    await openCard(card)
+    await stillCamera(window)
+    const field = card.locator('.card2d-line .card2d-field')
+    await field.press('Home')
+    await field.press('ArrowRight')
+    const steps = await field.evaluate(async (el: HTMLTextAreaElement) => {
+      const body = el.closest('.card2d-body')!
+      const talk = document.querySelector<HTMLElement>('.ask-panel')!
+      const line = talk.querySelector<HTMLElement>('.agent-line')!
+      const settled = async () => {
+        // The resize observer asks for placement on the next frame. Count destinations, not frames of the slide.
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+        await Promise.all(body.getAnimations().map((a) => a.finished))
+        return body.getBoundingClientRect()
+      }
+      let last = await settled()
+      // Grow a reply in the card's column, up to the real conversation's limit.
+      Object.assign(talk.style, { left: `${last.left}px`, right: 'auto' })
+      const touch = last.top - talk.getBoundingClientRect().top
+      const limit = parseFloat(getComputedStyle(line).maxHeight)
+      const samples = []
+      let moves = 0
+      for (const height of [touch / 2, touch - 1, touch + 1, touch + 16, touch + 32, touch + 48, limit]) {
+        line.style.height = `${height}px`
+        const a = await settled()
+        const b = talk.getBoundingClientRect()
+        if (Math.abs(a.left - last.left) > 0.5 || Math.abs(a.top - last.top) > 0.5) moves++
+        const clear = a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom
+        samples.push({ moves, clear, caret: document.activeElement === el && el.selectionStart })
+        last = a
+      }
+      return samples
+    })
+    expect(steps.map((s) => s.moves)).toEqual([0, 0, 1, 1, 1, 1, 1])
+    for (const step of steps) expect(step).toMatchObject({ clear: true, caret: 1 })
+    await window.keyboard.type('的')
+    await expect(field).toHaveValue('黄的昏灯塔')
+  } finally {
+    await app.close()
+  }
+})
+
 test('choosing a reference on a new picture’s card opens its popover, whose 从画布选 feeds it the picture clicked', async () => {
   const app = await launch()
   try {
@@ -1304,6 +1448,7 @@ test("Enter in a picture's description sends the new description and makes the p
     await makePicture(window, [0.4, 0.3], '灯塔')
     await node(window, '灯塔').click()
     const inspector = await openParams(window)
+    await openCard(node(window, '灯塔'))
     await node(window, '灯塔').locator('.card2d-field').fill('夜里的灯塔')
     await window.keyboard.press('Enter')
     await expect(node(window, '夜里的灯塔')).toBeVisible()
@@ -2696,8 +2841,7 @@ async function makeFour(window: Page, prompt: string) {
   await draftAt(window, [0.4, 0.3])
   await window.keyboard.type(prompt)
   const card = window.locator('.draft-card')
-  for (let more = 0; more < 3; more++) await card.getByRole('button', { name: '多一张' }).click()
-  await expect(card.locator('.card2d-count-step b')).toHaveText('4')
+  await askFor(window, 4)
   await card.getByRole('button', { name: '生成', exact: true }).click()
   // The four show two by two on the card once they are made, until one is picked: the first, which the picture shows.
   const picture = node(window, prompt)
@@ -2927,7 +3071,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await draftAt(window, [0.3, 0.2])
     const card = window.locator('.draft-card')
     // The 运行于 chip, beside 模型.
-    const where = card.locator('.card2d-shared .chip').last()
+    const where = card.locator('.card2d-chips .chip').nth(1)
     await expect(where).toHaveText('未选运行位置')
     await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
     await card.locator('[data-tip^="模型："]').click()
@@ -2963,6 +3107,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     await window.keyboard.press('Escape')
     await expect(window.locator('.node.selected')).toHaveCount(0)
     await node(window, '灯塔').click()
+    await openCard(node(window, '灯塔'))
     await expect(node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
   } finally {
     await first.close()
@@ -2972,6 +3117,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
   try {
     const window = await second.firstWindow()
     await node(window, '灯塔').click()
+    await openCard(node(window, '灯塔'))
     await expect(node(window, '灯塔').getByRole('button', { name: '第二个演示后端', exact: true })).toBeVisible()
     await expect(node(window, '灯塔').locator('.card2d-run')).toBeEnabled()
     await expect(node(window, '灯塔').locator('.card2d-go')).not.toHaveClass(/\bblocked\b/)
@@ -3114,7 +3260,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
   }
 })
 
-test('a selected picture with results or a failure keeps to its footprint and control row, clear of the cell below', async () => {
+test('a selected picture with results or a failure keeps to its footprint, clear of the cell below, and its open strip to its picture', async () => {
   // A picture, a copy that fails and a grid of six make it.
   test.slow()
   const app = await launch()
@@ -3126,7 +3272,7 @@ test('a selected picture with results or a failure keeps to its footprint and co
     await draftAt(window, [0.4, 0.3])
     await window.keyboard.type('海边的灯塔')
     const draft = window.locator('.draft-card')
-    await draft.getByRole('button', { name: '多一张' }).click()
+    await askFor(window, 2)
     await draft.getByRole('button', { name: '生成', exact: true }).click()
     await node(window, '海边的灯塔').locator('.card2d-media').click()
     await expect((await openParams(window)).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2, TWO_RUNS)
@@ -3174,6 +3320,7 @@ test('a selected picture with results or a failure keeps to its footprint and co
     await window.getByRole('button', { name: /^缩小/ }).click()
     await stillCamera(window)
     await expect(cell).toHaveAttribute('data-tier', 'full')
+    await openCard(cell)
     // Its two show side by side once they are made, until one is picked, and its strip then lists them; if they are
     // listed already, this shows the first, which the cell shows already.
     await cell.getByRole('button', { name: '第 1 张', exact: true }).click()
@@ -3182,9 +3329,11 @@ test('a selected picture with results or a failure keeps to its footprint and co
     const box = async (locator: Locator) => (await locator.boundingBox())!
     const next = node(window, 'CFG 3 种子 2')
     // Check the whole card and its reserved title row, excluding the transparent padding around the node.
-    const [shown, picture, card, below, titleTop] = await Promise.all([
-      box(strip),
-      box(cell.locator('.card2d-media')),
+    const [shown, picture] = await Promise.all([box(strip), box(cell.locator('.card2d-media'))])
+    await window.keyboard.press('Escape')
+    await expect(strip).toHaveCount(0)
+    await expect(cell).toHaveClass(/\bselected\b/)
+    const [card, below, titleTop] = await Promise.all([
       box(cell.locator('.card2d-box')),
       box(next.locator('.card2d-stack')),
       next.locator('.card2d-title').evaluate((el) => el.getBoundingClientRect().top),

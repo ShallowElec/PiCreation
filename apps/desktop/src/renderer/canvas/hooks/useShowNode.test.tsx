@@ -131,11 +131,11 @@ function selecting() {
   const navigation = new Navigation(view)
   navigation.setScope('project')
   let setSelected: (ids: ReadonlySet<string>) => void = () => undefined
-  function Canvas() {
+  function Canvas({ draftShot }: { draftShot?: string }) {
     const [selection, setSelection] = useSelection(store)
     const { doc, added } = useStore(store, (s) => s)
     const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, added)
-    useKeepSelection(store, selected, byId)
+    useKeepSelection(store, selected, byId, draftShot)
     useShowNode({
       store,
       rootRef: { current: null },
@@ -170,6 +170,19 @@ it.each<[string, string[], Partial<State>, string[], string[]]>([
   const first = [...store.state.selected]
   await shown.settle()
   expect([first, [...store.state.selected]]).toEqual([opens, then])
+})
+
+it('the shot stays selected while its video draft takes the keys and after it is cancelled', () => {
+  const { store, Canvas, select } = selecting()
+  const page = mount(<Canvas />)
+  select('d')
+  page.show(<Canvas draftShot="s5" />)
+  select()
+  expect(store.state.focusShot).toBe('s5')
+  page.show(<Canvas />)
+  expect(store.state.focusShot).toBe('s5')
+  select('a')
+  expect(store.state.focusShot).toBeNull()
 })
 
 it('a text selected as it is added is there for commands only once the kernel has made it', () => {

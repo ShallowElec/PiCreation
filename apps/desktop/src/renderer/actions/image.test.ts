@@ -133,6 +133,17 @@ async function masked() {
   return { store, lost, ran: () => sent.mock.calls.map(([ids]) => ids) }
 }
 
+it.each([
+  ['refused, is not theirs', new KernelError('invalid', '提示词为空'), ['before']],
+  ['whose answer was lost, may be theirs yet', new TypeError('Failed to fetch'), ['before', 's']],
+])('a run the person asked for, %s, and what they ran before it stays so', async (_, error, ordered) => {
+  const { store } = await masked()
+  store.set({ ordered: ['before'] })
+  vi.spyOn(api, 'run').mockRejectedValue(error)
+  await run(store, ['s'])
+  expect(store.state.ordered).toEqual(ordered)
+})
+
 it('masks that could not be stored keep back their pictures and what those feed of a press, and no other, and one toast names them all', async () => {
   const { store, lost, ran } = await masked()
   await run(store, ['r', 'q', 'p', 's'])

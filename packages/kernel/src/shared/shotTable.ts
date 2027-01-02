@@ -102,22 +102,31 @@ function nameOf(heading: string): string | undefined {
 /** 林晚：船要开了。 */
 const spokenLine = /^([^：:]{1,24})\s*[:：]\s*(.+)$/u
 
-function pipeCells(line: string): string[] {
+function pipeCells(line: string, offsets?: number[]): string[] {
   const edge = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  let cursor = 0
+  if (offsets) {
+    cursor = offsets[0]! + line.indexOf('|') + 1
+    offsets.length = 0
+    offsets.push(cursor)
+  }
   const cells: string[] = []
   let current = ''
   let escaped = false
   for (const character of edge) {
+    if (offsets) cursor += character.length
     if (escaped) {
       current += character === '|' ? character : `\\${character}`
       escaped = false
     } else if (character === '\\') escaped = true
     else if (character === '|') {
+      offsets?.push(cursor)
       cells.push(normalize(current))
       current = ''
     } else current += character
   }
   if (escaped) current += '\\'
+  offsets?.push(cursor + 1)
   cells.push(normalize(current))
   return cells
 }
@@ -138,6 +147,8 @@ interface Column {
 
 interface ShotTable {
   shots: Shot[]
+  /** Only for a table used as the manuscript: each exact source cell, or the original row when it has no source. */
+  sourceCells?: (NonNullable<StoryShot['anchor']> | null)[]
   /** Headings of what the table says and a shot has no place for. */
   leftOut: string[]
 }
@@ -265,21 +276,47 @@ function manualShots(text: string, literal = false): Shot[] {
 }
 
 /** A spreadsheet copies a cell of several lines in quotes, with the quotes inside it doubled. */
-const joinQuoted = (text: string): string =>
-  text.replace(/(?<=^|\t)"((?:[^"\n\t]|"")*\n(?:[^"\t]|"")*)"(?=\t|$)/gm, (_, cell: string) =>
-    cell.replaceAll('""', '"').replaceAll('\n', '<br>'),
-  )
+const quoted = /(?<=^|\t)"((?:[^"\n\t]|"")*\n(?:[^"\t]|"")*)"(?=\t|$)/gm
+const joinQuoted = (text: string): string => text.replace(quoted, (_, cell: string) => cell.replaceAll('""', '"').replaceAll('\n', '<br>'))
+
+/** Keep UTF-16 offsets while hiding only the line endings inside quoted cells. Pipe rows replace these tab boundaries. */
+function cellOffsets(text: string) {
+  const rows: { start: number; end: number; cells: number[] }[] = []
+  let start = 0
+  let cells = [start]
+  const flat = text.replace(quoted, (cell) => cell.replace(/[\r\n]/g, ' '))
+  for (const separator of flat.matchAll(/\r\n?|\n|\t/g)) {
+    cells.push(separator.index + 1)
+    if (separator[0] !== '\t') {
+      rows.push({ start, end: separator.index, cells })
+      start = separator.index + separator[0].length
+      cells = [start]
+    }
+  }
+  cells.push(text.length + 1)
+  rows.push({ start, end: text.length, cells })
+  return rows
+}
+
+function sourceIn(text: string, offsets: number[], column: number, source: string) {
+  const from = offsets[column]!
+  const within = text.slice(from, offsets[column + 1]! - 1).indexOf(source)
+  if (within < 0) return null
+  const start = from + within
+  return { start, end: start + source.length }
+}
 
 /** Reads an editable external-Agent table or turns source lines into a conservative first pass. */
-export function readShots(text: string, format: 'auto' | 'lines' = 'auto'): ShotTable {
+export function readShots(text: string, format: 'auto' | 'lines' | 'script' = 'auto'): ShotTable {
   // One shot per line includes table headings, scene names and cast lists in the manuscript.
   if (format === 'lines') return { shots: manualShots(text, true), leftOut: [] }
   // Count lines before removing Markdown separators, titles and blank lines.
   const rows: TableRow[] = []
+  const offsets = format === 'script' && /[\t|]/.test(text) ? cellOffsets(text) : undefined
   for (const [index, line] of joinQuoted(text.replace(/\r\n?/g, '\n')).split('\n').entries()) {
     const markdown = /^\s*\|/.test(line)
     if (!markdown && !line.includes('\t')) continue
-    const cells = markdown ? pipeCells(line) : line.split('\t').map(normalize)
+    const cells = markdown ? pipeCells(line, offsets?.[index]?.cells) : line.split('\t').map(normalize)
     if (cells.some(Boolean) && !isDivider(cells.join('|'))) rows.push({ line: index + 1, cells })
   }
   const header = rows.find(isHeader) ?? rows.find(({ cells }) => cells.some(isNumber))
@@ -288,14 +325,32 @@ export function readShots(text: string, format: 'auto' | 'lines' = 'auto'): Shot
   const across = isNumber(heading) && !header.cells.slice(1).some(nameOf)
   // An Agent gives a long sequence in several tables, one below the other.
   const starts = rows.flatMap((row, index) => (row === header || (heading && row.cells[0] === heading) ? [index] : []))
+  const sourceCells: NonNullable<ShotTable['sourceCells']> = []
   const read = starts.flatMap((start, index) => {
     const body = rows.slice(start + 1, starts[index + 1])
-    return body.length ? shotsOf((across ? columnsAcross : columnsDown)(rows[start]!, body)) : []
+    if (!body.length) return []
+    const columns = (across ? columnsAcross : columnsDown)(rows[start]!, body)
+    const table = shotsOf(columns)
+    if (offsets) {
+      const column = columns.indexOf(columnsFor(columns, 'source')[0]!)
+      for (const [i, shot] of table.shots.entries()) {
+        const row = across ? body[column - 1] : body[i]
+        const origin = row && offsets[row.line - 1]
+        if (origin && shot.source) sourceCells.push(sourceIn(text, origin.cells, across ? i + 1 : column, shot.source))
+        else if (origin && !across) {
+          // A description can be rewritten after splitting. Its row in the manuscript remains the quotation.
+          const { start, end } = origin
+          shot.source = text.slice(start, end)
+          sourceCells.push({ start, end })
+        } else sourceCells.push(null)
+      }
+    }
+    return table
   })
   if (!read.length) throw new Error('分镜表只有表头，请添加镜头')
   const shots = read.flatMap((table) => table.shots)
   if (!shots.some(hasContent)) throw new Error('分镜表缺少画面、原文或声音')
-  return { shots, leftOut: [...new Set(read.flatMap((table) => table.leftOut))] }
+  return { shots, leftOut: [...new Set(read.flatMap((table) => table.leftOut))], ...(offsets && { sourceCells }) }
 }
 
 export function storyShot(id: string, fields: Partial<Shot> = {}): StoryShot {

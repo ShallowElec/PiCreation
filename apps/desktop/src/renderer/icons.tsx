@@ -151,7 +151,7 @@ export const Minimap = () => (
   </Icon>
 )
 
-export const Queue = () => (
+const Queue = () => (
   <Icon>
     <path d="M5 6.5h14M5 12h14M5 17.5h8" />
   </Icon>
@@ -228,6 +228,12 @@ export const Minus = () => (
 )
 
 /** A chevron pointing down: what opens a menu under or over it. */
+export const ChevronUp = () => (
+  <Icon size={14}>
+    <path d="m7 14 5-5 5 5" />
+  </Icon>
+)
+
 export const ChevronDown = () => (
   <Icon size={14}>
     <path d="m7 10 5 5 5-5" />

@@ -48,9 +48,9 @@ function sides(at: Workspace, width: number, kept = new Map<string, string>()) {
 it.each<[Workspace, string[]]>([
   ['canvas', []],
   ['script', []],
-  ['board', ['right']],
+  ['board', []],
   ['edit', ['right']],
-])('%s opens the first time with what is selected at its right, if it selects, and nothing at its left', (at, open) => {
+])('%s opens the first time with an inspector only on the cut page and nothing at its left', (at, open) => {
   expect(sides(at, 1600).open()).toEqual(open)
 })
 
@@ -59,7 +59,7 @@ it.each([
   [1280, ['+left', '-right', '+right', '-left'], [['left', 'right'], ['left'], ['left', 'right'], ['right']]],
   [1600, ['+left', '-right', '+right', '-left'], [['left', 'right'], ['left'], ['left', 'right'], ['right']]],
 ])('%d px wide, a page shows both of its sides only from 1200 px on', async (width, steps, seen) => {
-  const { open, press } = sides('board', width)
+  const { open, press } = sides('edit', width)
   const shown: string[][] = []
   for (const step of steps) {
     await press(step)
@@ -104,7 +104,12 @@ it('keeps what is open for each page, on this device', async () => {
 })
 
 it('starts anew from what it cannot read', () => {
-  expect(sides('board', 1600, new Map([['picreation.panels', '{"board":{"right":"no"}}']])).open()).toEqual(['right'])
+  expect(sides('edit', 1600, new Map([['picreation.panels', '{"edit":{"right":"no"}}']])).open()).toEqual(['right'])
+})
+
+it('keeps the storyboard library visible even on a narrow device that had the old inspector open', () => {
+  const kept = new Map([['picreation.panels', '{"board":{"left":true,"right":true}}']])
+  expect(sides('board', 1100, kept).open()).toEqual(['left'])
 })
 
 it('two windows on one project keep the forms of two items, until each is saved', async () => {

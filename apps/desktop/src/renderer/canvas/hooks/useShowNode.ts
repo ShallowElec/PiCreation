@@ -40,17 +40,20 @@ export function useKeepSelection(
   store: Store,
   selected: ReadonlySet<string>,
   byId: ReadonlyMap<string, { p: Pick<ImageParams, 'shotId'> }>,
+  draftShot?: string,
 ): void {
   const asked = useRef(store.state.focusShot)
   const shots = new Set([...selected].map((id) => byId.get(id)?.p.shotId))
   const shot = shots.size === 1 ? [...shots][0] : undefined
   useLayoutEffect(() => {
     if (selected.size > 0) asked.current = null
+    // The video draft takes the selection from its source, not the person away from that shot.
+    else if (draftShot) asked.current = draftShot
     const focusShot = shot ?? asked.current
     // A clip chosen in 剪辑 stays so with a card of its own shot, and while nothing is selected here.
     const same = focusShot === store.state.focusShot && (shot !== undefined || selected.size === 0)
     store.set({ selected, focusShot, focusClip: same ? store.state.focusClip : undefined })
-  }, [store, selected, shot])
+  }, [store, selected, shot, draftShot])
 }
 
 /** Keeps for the other parts of the window which picture's page is open, on which state, and what of it `byId` has drawn. */

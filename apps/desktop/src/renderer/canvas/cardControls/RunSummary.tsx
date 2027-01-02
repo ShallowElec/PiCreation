@@ -12,10 +12,10 @@ import { lostJob, useProjectSpent, useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { useEstimate } from '../hooks/useCheck'
-import { useDrawn } from '../prices'
+import { runClick, useDrawn } from '../prices'
 import { Estimate, ReadinessChip, runsFree, useServerRate, waiting, isDone, waitLabel, waitTip } from '../RecipeBar'
 import { busy, declinedOf, lacksOf, offTierOf, runAll, runnableOf, startsFrom, stopOf, type CardActions } from './run'
-import { useLacking, useRunCheck } from './runCheck'
+import { mayCost, useLacking, useRunCheck } from './runCheck'
 import { DeclinedMenu, TierMenu, useNeeding } from './RunMenus'
 import { cancelLabel, isStopping, isUnanswered, RESTART, RESTART_TIP } from './RunButtons'
 
@@ -204,6 +204,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
         ),
       ].map(([model, of]) => ({ model, ids: of }))
     : []
+  const go = () => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })
   const tip =
     first !== undefined && stop
       ? stop === 'lacking'
@@ -232,9 +233,10 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
       <span className={`card2d-go${runnable.length ? '' : ' blocked'}`} ref={at}>
         <button
           className="card2d-run"
+          data-may-charge={(!waits && mayCost(backend, models, estimated, rate)) || undefined}
           aria-description={tip}
           data-tip={tip}
-          onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
+          onClick={runClick(store, go)}
         >
           {again || waits ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>

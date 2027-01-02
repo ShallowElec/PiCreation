@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { launch, test } from './app'
+import { launch, splitLines, test } from './app'
 
 test('previews the frame under the ruler at two zooms without moving the playhead', async () => {
   const app = await launch()
@@ -9,8 +9,9 @@ test('previews the frame under the ruler at two zooms without moving the playhea
     const views = page.getByRole('navigation', { name: '视图' })
     await views.getByRole('button', { name: '剧本', exact: true }).click()
     const script = page.getByRole('main', { name: '剧本' })
+    await script.getByRole('button', { name: '自己写', exact: true }).click()
     await script.getByLabel('剧本', { exact: true }).fill('林夏穿过小巷。\n她走到海边，灯塔亮了。')
-    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+    await splitLines(page)
     await expect(page.getByLabel('分镜列表').getByRole('article')).toHaveCount(2)
     await views.getByRole('button', { name: '剪辑', exact: true }).click()
     const editor = page.getByRole('main', { name: '剪辑' })
