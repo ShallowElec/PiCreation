@@ -2,6 +2,7 @@ import type { Receipt } from '@picreation/kernel/shared/agent'
 import { EDIT_RUN, type ActivityNews, type ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
+import { learningStateSchema, type LearningState } from '@picreation/kernel/shared/learning'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import type { AgentQuestion, QuestionOver } from '@picreation/kernel/shared/question'
 import { KernelError } from '@picreation/kernel/shared/rpc'
@@ -12,6 +13,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api, client } from '../bridge'
 import { AskPanel } from '../chrome/AskPanel'
 import { Header } from '../chrome/Header'
+import { Agent } from '../chrome/settings/Agent'
 import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
 import * as notices from '../toast'
@@ -80,6 +82,7 @@ async function page(kept: TalkTurn[] | Promise<TalkTurn[]> = [], on: Partial<Sta
     return () => void all.delete(listener)
   }) as never)
   vi.spyOn(api, 'agentRecoveries').mockResolvedValue([])
+  const learning = vi.spyOn(api, 'agentLearning').mockResolvedValue({ enabled: false, revision: 0, entries: [] })
   const read = vi.spyOn(api, 'agentTalk').mockImplementation(async () => [...(await kept)])
   vi.spyOn(api, 'activity').mockResolvedValue({ entries, more: false, turns: { t1: [{ amount: 0.12, currency: 'USD' }] }, unsaved: false })
   const session = {
@@ -117,6 +120,7 @@ async function page(kept: TalkTurn[] | Promise<TalkTurn[]> = [], on: Partial<Sta
     ...view,
     store,
     read,
+    learning,
     says: (now: TalkTurn) => tell('talk', { documentId: 'd', account: 'owner', turn: now } satisfies TalkNews),
     cleared: (left: string[]) => tell('talk', { documentId: 'd', account: 'owner', turn: null, kept: left } satisfies TalkNews),
     overs: (over: QuestionOver) => tell('questionOver', over),
@@ -341,6 +345,207 @@ it.each([
   expect(view.store.state.unread).toBe(false)
 })
 
+const suggestion = { id: 'aspect-landscape', text: '偏爱横版画面', count: 5 }
+const pending = learningStateSchema.parse({ enabled: true, revision: 7, entries: [], suggestions: [suggestion] })
+const resolved = learningStateSchema.parse({ enabled: true, revision: 8, entries: [] })
+
+it('asks privately once, beside the original turn, and remembers only after an explicit choice', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'unexpected' })
+  const learned = Promise.withResolvers<LearningState>()
+  const write = vi.spyOn(api, 'agentLearn').mockReturnValue(learned.promise)
+  const view = await page([turn()], { agentLine: false })
+  view.learning.mockResolvedValue(pending)
+  expect(view.learning).not.toHaveBeenCalled()
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.focused()).toBe('对小派说')
+  await view.type('对小派说', '别动这段草稿')
+  const next = turn({ turn: 't2', at: 48_000, parts: [{ is: 'said', text: '这是下一轮。' }] })
+  await view.says({ turn: next.turn, at: next.at, parts: [{ is: 'said', text: '这是' }] })
+  expect(view.learning).toHaveBeenCalledExactlyOnceWith('d')
+  await view.says(next)
+  expect(view.learning).toHaveBeenCalledTimes(2)
+  expect(view.text()).toMatch(/偏爱横版画面.*要我记住吗？.*这是下一轮/)
+  expect(view.said().filter((s) => s === '记住')).toHaveLength(1)
+  expect(view.store.state.talk?.turns).toEqual([turn(), next])
+  await view.click('仅此项目')
+  expect(write).not.toHaveBeenCalled()
+  await view.click('记住')
+  await view.click('不记')
+  expect(write).toHaveBeenCalledExactlyOnceWith('d', 7, { op: 'accept', id: suggestion.id, scope: 'project' })
+  expect(view.text()).not.toContain('已保存为项目记忆')
+  const entry = {
+    kind: 'memory',
+    scope: 'project',
+    text: suggestion.text,
+    id: '572c375d-d4f5-4e15-956b-037aee728408',
+    source: 'user',
+    via: 'suggestion',
+    updatedAt: 50_000,
+  }
+  await view.settle(() => learned.resolve(learningStateSchema.parse({ ...resolved, entries: [entry] })))
+  expect(view.text()).toContain('已保存为项目记忆')
+  expect(view.said()).not.toContain('不记')
+  expect(view.valueOf('对小派说')).toBe('别动这段草稿')
+  expect(prompt).not.toHaveBeenCalled()
+})
+
+it('keeps a rejected preference out of the conversation after reopening, without answering a model question', async () => {
+  const write = vi.spyOn(api, 'agentLearn').mockResolvedValue(resolved)
+  const answer = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const view = await page([], { agentLine: false })
+  view.learning.mockResolvedValueOnce(pending).mockResolvedValue(resolved)
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.text()).toContain('5 次')
+  await view.click('不记')
+  expect(write).toHaveBeenCalledExactlyOnceWith('d', 7, { op: 'dismiss', id: suggestion.id })
+  expect(answer).not.toHaveBeenCalled()
+  await view.settle(() => view.store.set({ agentLine: false }))
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.learning).toHaveBeenCalledTimes(2)
+  expect(view.text()).not.toContain(suggestion.text)
+})
+
+it('leaves an unanswered proposal in settings without asking it again or treating a closed conversation as a decision', async () => {
+  const write = vi.spyOn(api, 'agentLearn').mockResolvedValue(resolved)
+  const view = await page([], { agentLine: false })
+  view.learning.mockResolvedValue(pending)
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.said()).toContain('记住')
+  await view.settle(() => view.store.set({ agentLine: false }))
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.said()).not.toContain('记住')
+  view.show(<Agent store={view.store} />)
+  await view.settle()
+  expect(view.text()).toContain(suggestion.text)
+  expect(view.said()).toContain('不记')
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('refreshes the open notebook when a local note ends without a task receipt', async () => {
+  const view = await page([], { agentLine: false })
+  view.show(
+    <>
+      <AskPanel store={view.store} />
+      <Agent store={view.store} />
+    </>,
+  )
+  await view.settle()
+  const entry = {
+    id: '320761e9-3afe-4545-8f8a-56d86b76eeff',
+    kind: 'memory',
+    scope: 'personal',
+    text: '不要紫色调',
+    source: 'user',
+    via: 'chat',
+    updatedAt: 50_000,
+  }
+  view.learning.mockResolvedValue(learningStateSchema.parse({ enabled: false, revision: 1, entries: [entry] }))
+  await view.says(
+    turn({
+      parts: [
+        { is: 'asked', text: '记住，不要紫色调' },
+        { is: 'said', text: '已记为个人偏好。' },
+      ],
+    }),
+  )
+  expect(view.text()).toContain('不要紫色调你在对话中说的')
+  expect(view.text()).toContain('个人（跨项目）')
+})
+
+it('retires a pending question in both open views as soon as this project opts out', async () => {
+  const write = vi.spyOn(api, 'agentLearn').mockResolvedValue({ ...resolved, enabled: false })
+  const view = await page([], { agentLine: false })
+  view.learning.mockResolvedValue(pending)
+  view.show(
+    <>
+      <AskPanel store={view.store} />
+      <Agent store={view.store} />
+    </>,
+  )
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.said().filter((label) => label === '记住')).toHaveLength(2)
+  await view.click('在此项目使用记忆与技能')
+  expect(write).toHaveBeenCalledExactlyOnceWith('d', 7, { op: 'enable', enabled: false })
+  expect(view.text()).not.toContain(suggestion.text)
+  expect(view.said()).not.toContain('记住')
+})
+
+it.each([
+  ['a conflict', new KernelError('conflict', '偏好已更新'), '偏好已更新'],
+  ['a lost reply', new Error('Failed to fetch'), '未收到保存结果'],
+] as const)('rereads a retired suggestion after %s without replaying the decision', async (_, reason, message) => {
+  const write = vi.spyOn(api, 'agentLearn').mockRejectedValue(reason)
+  const view = await page([], { agentLine: false })
+  view.learning.mockResolvedValueOnce(pending).mockResolvedValue(resolved)
+  await view.settle(() => view.store.set({ openAgent: true }))
+  await view.click('记住')
+  expect(write).toHaveBeenCalledExactlyOnceWith('d', 7, { op: 'accept', id: suggestion.id, scope: 'personal' })
+  expect(view.text()).toContain(message)
+  expect(view.text()).not.toContain(suggestion.text)
+  expect(view.said()).not.toContain('记住')
+})
+
+it('does not write or ask from a read-only notebook, then unlocks on an in-place retry at the same revision', async () => {
+  const write = vi.spyOn(api, 'agentLearn').mockResolvedValue(resolved)
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'note', remembered: true })
+  const view = await page([], { agentLine: false })
+  view.learning.mockResolvedValueOnce({ ...pending, warning: '迁移失败，请先备份' }).mockResolvedValue(pending)
+  await view.settle(() => view.store.set({ openAgent: true }))
+  expect(view.text()).toContain('记忆与技能暂时只读')
+  expect(view.text()).not.toContain(suggestion.text)
+  await view.type('对小派说', '记住，分镜用铅笔稿')
+  await view.press('对小派说', 'Enter')
+  expect(prompt).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  await view.click('重新读取记忆')
+  expect(view.text()).not.toContain('迁移失败')
+  expect(view.text()).toContain(suggestion.text)
+  await view.click('不记')
+  expect(write).toHaveBeenCalledExactlyOnceWith('d', 7, { op: 'dismiss', id: suggestion.id })
+})
+
+it.each([
+  ['disabled', { ...pending, enabled: false }],
+  ['limited to project memory', { ...pending, projectOnly: true }],
+] as const)('retires pending reads offline and ignores suggestions while %s and after losing edit access', async (_, limited) => {
+  const first = Promise.withResolvers<LearningState>()
+  const last = Promise.withResolvers<LearningState>()
+  const view = await page([], { agentLine: false })
+  view.learning.mockReturnValueOnce(first.promise).mockResolvedValueOnce(limited).mockReturnValueOnce(last.promise)
+  await view.settle(() => view.store.set({ openAgent: true }))
+  await view.settle(() => view.store.set({ online: false }))
+  await view.settle(() => view.store.set({ online: true }))
+  await view.settle(() => first.resolve(pending))
+  expect(view.text()).not.toContain(suggestion.text)
+  await view.settle(() => void window.dispatchEvent(new Event('focus')))
+  expect(view.learning).toHaveBeenCalledTimes(3)
+  await view.settle(() => view.store.set({ principal: { ...view.store.state.principal, scopes: ['view'] } }))
+  await view.settle(() => last.resolve(pending))
+  await view.settle(() => void window.dispatchEvent(new Event('focus')))
+  expect(view.learning).toHaveBeenCalledTimes(3)
+  expect(view.said()).not.toContain('记住')
+})
+
+it('can reread suggestions after an error without interrupting the draft or showing a different device’s reply', async () => {
+  const late = Promise.withResolvers<LearningState>()
+  const principal: Session['principal'] = { id: 'here', name: '本机', kind: 'device', scopes: ['edit'], account: 'me' }
+  const view = await page([], { principal, agentLine: false })
+  view.learning
+    .mockReturnValueOnce(late.promise)
+    .mockRejectedValueOnce(new KernelError('unavailable', '暂时无法读取'))
+    .mockResolvedValue(resolved)
+  await view.settle(() => view.store.set({ openAgent: true }))
+  await view.settle(() => view.store.set({ principal: { ...principal, id: 'another' } }))
+  await view.settle(() => view.store.set({ openAgent: true }))
+  await view.type('对小派说', '还没发')
+  await view.settle(() => late.resolve(pending))
+  expect(view.text()).toContain('暂时无法读取')
+  expect(view.text()).not.toContain(suggestion.text)
+  await view.click('重新读取记忆')
+  expect(view.text()).not.toContain('暂时无法读取')
+  expect(view.valueOf('对小派说')).toBe('还没发')
+})
+
 it('brings up a picture that failed twice in a row once, and not at the third time', async () => {
   const view = await page([], { agentLine: false })
   const fails = (id: string): ActivityView => ({ ...ran, id, actor: 'user', outcome: 'failed', reason: '显存不足' })
@@ -535,6 +740,22 @@ it('lets go of a recalled prompt once it was sent as an answer', async () => {
   await view.press('对小派说', 'ArrowUp')
   await view.click('先不做，发送')
   expect(view.valueOf('对小派说')).toBe('')
+})
+
+it('never uses a direct memory as an answer to a pending approval', async () => {
+  const answer = vi.spyOn(api, 'answerQuestion').mockResolvedValue(undefined as never)
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'note', remembered: true })
+  const view = await page([turn()], { questions: await two() })
+  const words = '记住，天空不要太亮'
+  await view.type('对小派说', words)
+  await view.press('对小派说', 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith(words)
+  expect(answer).not.toHaveBeenCalled()
+  await view.type('对小派说', '记住，保留环境声')
+  await view.click('同意 2 项')
+  expect(answer).toHaveBeenCalledOnce()
+  expect(answer.mock.lastCall?.[1]).not.toHaveProperty('word')
+  expect(view.valueOf('对小派说')).toBe('记住，保留环境声')
 })
 
 it('says no to nothing unseen: a draft left in the line is no part of a yes while nobody is logged in', async () => {

@@ -1,7 +1,7 @@
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
-import type { LearningEntry, LearningState } from '@picreation/kernel/shared/learning'
+import { LEARNING_LIMIT, learningStateSchema, type LearningEntry, type LearningState } from '@picreation/kernel/shared/learning'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -253,7 +253,13 @@ it('says once what a login’s question is about, as its caption and title are t
 
 const principal: Session['principal'] = { kind: 'device', id: 'here', account: 'me', name: '本机', scopes: ['edit'] }
 const empty: LearningState = { enabled: false, revision: 0, entries: [] }
-const memory: LearningEntry = { id: 'entry', source: 'agent', updatedAt: 123, kind: 'memory', text: '分镜用铅笔稿' }
+const memory: LearningEntry = {
+  id: '1d46e3b1-b0ff-4146-a894-911c22744907',
+  source: 'agent',
+  updatedAt: Date.UTC(2026, 5, 14, 12),
+  kind: 'memory',
+  text: '分镜用铅笔稿',
+}
 const saved: LearningState = { enabled: true, revision: 2, entries: [memory] }
 const ended: AgentState = {
   providers: [],
@@ -294,7 +300,7 @@ it('mounts project learning and conversation for an editor without loading login
   expect(providers).not.toHaveBeenCalled()
   await page.settle(() => store.set({ principal: { ...principal, scopes: ['view'] } }))
   expect(page.text()).not.toContain(memory.text)
-  expect(page.said()).not.toContain('允许小派学习')
+  expect(page.said()).not.toContain('在此项目使用记忆与技能')
 })
 
 it('does not open a private list at home and ignores old project and same-account device responses', async () => {
@@ -322,7 +328,7 @@ it('does not present a failed read as learning being off, and allows retry', asy
   const { store, page } = await settings([])
   await page.settle(() => store.set({ documentId: 'project', principal }))
   expect(page.text()).toContain('设备未就绪')
-  expect(page.said()).not.toContain('允许小派学习')
+  expect(page.said()).not.toContain('在此项目使用记忆与技能')
   await page.click('重新读取')
   expect(page.text()).toContain(memory.text)
 })
@@ -331,8 +337,9 @@ it('shows readable notes while migration is blocked and unlocks the same revisio
   const warning = '迁移失败，请先备份'
   const { page, read, write } = await learning({ ...saved, warning })
   expect(page.text()).toContain(memory.text)
+  expect(page.text()).toContain('记忆与技能暂时只读')
   expect(page.text()).toContain(warning)
-  await page.click('允许小派学习')
+  await page.click('在此项目使用记忆与技能')
   expect(write).not.toHaveBeenCalled()
   read.mockResolvedValue(saved)
   await page.click('重新读取')
@@ -345,11 +352,17 @@ it('explains model disclosure before opting in and reflects only a successful ch
   const { page, write } = await learning()
   const checked = () => String(page.tagged('button').find((b) => b.role === 'switch')?.['aria-checked'])
   expect(checked()).toBe('false')
-  expect(page.text()).toContain('对话时会把相关内容发给所选模型')
+  expect(page.headings()).toContain('小派记得的')
+  expect(page.text()).toContain('保存在本机')
+  expect(page.text()).toContain('由网关按人保存')
+  expect(page.text()).toContain('个人记忆可跨项目使用')
+  expect(page.text()).toContain('相关内容会随提问发给所选模型平台')
+  expect(page.text()).toContain('点「记住」才保存')
+  expect(page.text()).toContain('关闭后不再观察或发送记忆')
   expect(page.text()).toContain('不会撤回已发给模型的内容')
   write.mockResolvedValueOnce(saved).mockRejectedValueOnce(new KernelError('refused', '请先停止小派'))
-  await page.click('允许小派学习')
-  await page.click('允许小派学习')
+  await page.click('在此项目使用记忆与技能')
+  await page.click('在此项目使用记忆与技能')
   expect(write.mock.calls).toEqual([
     ['project', 0, { op: 'enable', enabled: true }],
     ['project', 2, { op: 'enable', enabled: false }],
@@ -358,11 +371,40 @@ it('explains model disclosure before opting in and reflects only a successful ch
   expect(page.text()).toContain('未能保存')
 })
 
+it('keeps a legacy project on local consent until the person explicitly allows personal memory and observation', async () => {
+  const suggestion = { id: 'aspect-landscape', text: '偏爱横版画面', count: 5 }
+  const personal = { ...memory, id: '9f393f84-55fb-4130-b735-6634bb1d6d76', scope: 'personal' as const, text: '不要紫色调' }
+  const notes = { ...saved, entries: [memory, personal], suggestions: [suggestion] }
+  const { page, write } = await learning({ ...notes, projectOnly: true })
+  expect(page.text()).toContain(memory.text)
+  expect(page.text()).toContain(personal.text)
+  expect(page.text()).toContain('当前仅使用项目记忆和技能')
+  expect(page.text()).toContain('不会发送个人记忆，也不会观察你的偏好')
+  expect(page.text()).toContain('同意后，相关个人记忆也会随提问发给所选模型平台')
+  expect(page.text()).not.toContain(suggestion.text)
+  expect(write).not.toHaveBeenCalled()
+  write.mockResolvedValueOnce({ ...notes, revision: 3 })
+  await page.click('同意并开启')
+  expect(write).toHaveBeenCalledExactlyOnceWith('project', 2, { op: 'enable', enabled: true })
+  expect(page.said()).not.toContain('同意并开启')
+  expect(page.text()).toContain(suggestion.text)
+})
+
+it('can turn legacy project learning off without first consenting to broader use', async () => {
+  const { page, write } = await learning({ ...saved, projectOnly: true })
+  write.mockResolvedValueOnce({ ...saved, revision: 3, enabled: false })
+  await page.click('在此项目使用记忆与技能')
+  expect(write).toHaveBeenCalledExactlyOnceWith('project', 2, { op: 'enable', enabled: false })
+  expect(page.text()).toContain(memory.text)
+  expect(page.said()).not.toContain('同意并开启')
+})
+
 it('keeps manual editing available while off and forgets only after explicit confirmation', async () => {
   const { page, write } = await learning()
-  const revised = { ...memory, text: '分镜用水彩', source: 'user' as const }
+  const personal = { ...memory, scope: 'personal' as const, source: 'user' as const }
+  const revised = { ...personal, scope: 'project' as const, text: '分镜用水彩' }
   write
-    .mockResolvedValueOnce({ ...empty, revision: 1, entries: [memory] })
+    .mockResolvedValueOnce({ ...empty, revision: 1, entries: [personal] })
     .mockResolvedValueOnce({ ...empty, revision: 2, entries: [revised] })
     .mockResolvedValueOnce({ ...empty, revision: 3 })
   await page.click('添加记忆')
@@ -374,19 +416,111 @@ it('keeps manual editing available while off and forgets only after explicit con
   await page.click('修改')
   expect(page.valueOf('记忆内容')).toBe(memory.text)
   await page.type('记忆内容', revised.text)
+  expect(
+    page
+      .tagged('button')
+      .filter((b) => b.role === 'radio')
+      .map((b) => String(b['aria-checked'])),
+  ).toEqual(['true', 'false'])
+  await page.click('仅此项目')
   await page.click('保存记忆')
-  await page.click('忘记')
-  expect(page.text()).toContain('忘记后无法恢复')
+  await page.click('删除')
+  expect(page.text()).toContain('删除后无法恢复')
   await page.click('取消')
   expect(page.text()).toContain(revised.text)
   expect(write.mock.calls).toEqual([
-    ['project', 0, { op: 'save', item: { kind: 'memory', text: memory.text } }],
-    ['project', 1, { op: 'save', id: memory.id, item: { kind: 'memory', text: revised.text } }],
+    ['project', 0, { op: 'save', item: { kind: 'memory', scope: 'personal', text: memory.text } }],
+    ['project', 1, { op: 'save', id: memory.id, item: { kind: 'memory', scope: 'project', text: revised.text } }],
   ])
-  await page.click('忘记')
-  await page.click('确认忘记')
+  await page.click('删除')
+  await page.click('确认删除')
   expect(write).toHaveBeenLastCalledWith('project', 2, { op: 'forget', id: memory.id })
   expect(page.text()).not.toContain(revised.text)
+})
+
+it('shows where and when memories were saved, with old notes restricted to this project until explicitly moved', async () => {
+  const viaChat = {
+    ...memory,
+    id: '360b7167-45eb-45b1-8769-69ed3b5f2f64',
+    source: 'user',
+    via: 'chat',
+    scope: 'personal',
+    text: '画面不要紫色',
+  }
+  const { page, write } = await learning(learningStateSchema.parse({ ...saved, entries: [memory, viaChat] }))
+  expect(page.text()).toMatch(/分镜用铅笔稿小派保存的，.*2026.*仅此项目/)
+  expect(page.text()).toMatch(/画面不要紫色你在对话中说的，.*2026.*个人（跨项目）/)
+  await page.click('修改')
+  expect(
+    page
+      .tagged('button')
+      .filter((b) => b.role === 'radio')
+      .map((b) => String(b['aria-checked'])),
+  ).toEqual(['false', 'true'])
+  await page.click('个人（跨项目）')
+  expect(write).not.toHaveBeenCalled()
+  const moved = { ...memory, source: 'user', scope: 'personal' }
+  write.mockResolvedValueOnce(learningStateSchema.parse({ ...saved, revision: 3, entries: [moved, viaChat] }))
+  await page.click('保存记忆')
+  expect(page.text()).toContain('个人记忆 2/')
+  expect(write).toHaveBeenCalledExactlyOnceWith('project', 2, {
+    op: 'save',
+    id: memory.id,
+    item: { kind: 'memory', text: memory.text, scope: 'personal' },
+  })
+})
+
+it('offers all pending preferences and uses a new revision for each explicit decision', async () => {
+  const wide = { id: 'aspect-landscape', text: '偏爱横版画面', count: 5 }
+  const muted = { id: 'saturation-low', text: '偏爱低饱和度的画面', count: 5 }
+  const { page, write } = await learning(learningStateSchema.parse({ ...saved, suggestions: [wide, muted] }))
+  expect(page.text()).toContain(wide.text)
+  expect(page.text()).toContain(muted.text)
+  expect(page.said().filter((label) => label === '记住')).toHaveLength(2)
+  expect(write).not.toHaveBeenCalled()
+  const accepted = {
+    ...memory,
+    id: 'fc53cfee-9b19-4f31-bd34-f3367878579f',
+    text: muted.text,
+    scope: 'project',
+    source: 'user',
+    via: 'suggestion',
+  }
+  write
+    .mockResolvedValueOnce({ ...saved, revision: 3, suggestions: [muted] })
+    .mockResolvedValueOnce(learningStateSchema.parse({ ...saved, revision: 4, entries: [memory, accepted] }))
+  await page.click('不记')
+  expect(page.text()).not.toContain(wide.text)
+  expect(page.text()).toContain(muted.text)
+  await page.click('仅此项目')
+  await page.click('记住')
+  expect(write.mock.calls).toEqual([
+    ['project', 2, { op: 'dismiss', id: wide.id }],
+    ['project', 3, { op: 'accept', id: muted.id, scope: 'project' }],
+  ])
+  expect(page.text()).toContain('你确认的偏好')
+  expect(page.said()).not.toContain('记住')
+})
+
+it('does not send an over-limit personal memory, but can add it to this project without widening old ones', async () => {
+  const personal = Array.from({ length: LEARNING_LIMIT }, (_, i) => ({
+    ...memory,
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    text: `偏好 ${i}`,
+    scope: 'personal',
+  }))
+  const { page, write } = await learning(learningStateSchema.parse({ ...saved, entries: personal }))
+  await page.click('添加记忆')
+  await page.type('记忆内容', '不要渐变')
+  await page.press('记忆内容', 'Enter')
+  expect(page.text()).toContain('记忆已满')
+  expect(write).not.toHaveBeenCalled()
+  await page.click('仅此项目')
+  const added = { ...memory, source: 'user', text: '不要渐变', scope: 'project' }
+  write.mockResolvedValueOnce(learningStateSchema.parse({ ...saved, revision: 3, entries: [...personal, added] }))
+  await page.press('记忆内容', 'Enter')
+  expect(page.text()).toContain('项目记忆 1/')
+  expect(write).toHaveBeenCalledExactlyOnceWith('project', 2, { op: 'save', item: { kind: 'memory', scope: 'project', text: '不要渐变' } })
 })
 
 it('keeps a skill draft while a turn finishes, validates the name and saves the multiline body at the new revision', async () => {
@@ -423,14 +557,18 @@ it('keeps conflicting edits separate and requires a fresh decision before overwr
   await page.press('记忆内容', 'Enter')
   expect(write).toHaveBeenCalledTimes(1)
   await page.click('确认覆盖')
-  expect(write).toHaveBeenLastCalledWith('project', 3, { op: 'save', id: memory.id, item: { kind: 'memory', text: '我的修改' } })
+  expect(write).toHaveBeenLastCalledWith('project', 3, {
+    op: 'save',
+    id: memory.id,
+    item: { kind: 'memory', scope: 'project', text: '我的修改' },
+  })
 })
 
 it('never replaces a completed turn’s new memory with the older reply of a pending save', async () => {
   const { page, store, read, write } = await learning()
   const earlier = Promise.withResolvers<LearningState>()
   write.mockReturnValueOnce(earlier.promise)
-  await page.click('允许小派学习')
+  await page.click('在此项目使用记忆与技能')
   read.mockResolvedValue(saved)
   await page.settle(() => store.set({ agent: ended }))
   await page.settle(() => earlier.resolve({ ...empty, enabled: true, revision: 1 }))
@@ -439,10 +577,10 @@ it('never replaces a completed turn’s new memory with the older reply of a pen
 
 it('retires the original confirmation when another device changes the entry to forget', async () => {
   const { page, store, read, write } = await learning(saved)
-  await page.click('忘记')
+  await page.click('删除')
   read.mockResolvedValue({ ...saved, revision: 3, entries: [{ ...memory, text: '新偏好' }] })
   await page.settle(() => store.set({ agent: ended }))
-  expect(page.said()).not.toContain('确认忘记')
+  expect(page.said()).not.toContain('确认删除')
   expect(page.text()).toContain('新偏好')
   expect(write).not.toHaveBeenCalled()
 })

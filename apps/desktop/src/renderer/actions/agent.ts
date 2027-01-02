@@ -2,7 +2,10 @@
 import { pageTurn } from '../agent/follow'
 import { scopeStillHere, type Restore, type Scope } from '../agent/promptScope'
 import { liveDesk } from '../agent/useCutDesk'
+import { learningOwner, mayLearn } from '../agent/useLearning'
+import { directMemory } from '@picreation/kernel/shared/learning'
 import type { Pointed } from '@picreation/kernel/shared/pointed'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import { reportBeforePrompt } from '../canvas/viewReport'
 import { holds, type Store } from '../store'
@@ -17,25 +20,43 @@ export function tellUnreviewed({ unreviewed }: { unreviewed?: true }): void {
 /**
  * The agent reads the project as the kernel has it. Only words sent from the field can clear the shared draft;
  * a proposal, retry or repair may happen to say the same thing. `pointed` is what the words point at, and `location` the
- * place in the cut it is of, which must still be there once all is saved.
+ * place in the cut it is of, which must still be there once all is saved. A local note starts no task to follow.
  */
 export async function askAgent(
   store: Store,
   text: string,
   field?: { location: Scope | undefined; restore: Restore | undefined },
   pointed?: Pointed,
-): Promise<boolean> {
+): Promise<boolean | 'remembered'> {
   const running = pageTurn(store.state)
-  if (store.state.agentSending || !store.state.online || !holds(store.state, 'edit') || running?.stopping) return false
+  const note = directMemory(text) !== undefined
+  if (store.state.agentSending || !store.state.online) return false
+  if (note ? !mayLearn(store.state) : !holds(store.state, 'edit') || running?.stopping) return false
   const { current } = store.operation()
   const connection = store.cuts
   const request = Symbol()
-  const pending = () => current() && store.cuts === connection && store.state.agentSending === request
+  const owner = note ? learningOwner(store.state) : undefined
+  const pending = () =>
+    current() &&
+    store.cuts === connection &&
+    store.state.agentSending === request &&
+    (owner === undefined || (mayLearn(store.state) && learningOwner(store.state) === owner))
   const { location, restore } = field ?? {}
   // Taking over while saving or awaiting the reply cancels the camera, not the submission.
-  const followPrompt = {}
-  store.set({ agentSending: request, ...(!restore && { followPrompt, agentEdit: null }) })
+  const followPrompt = !note && !restore ? {} : undefined
+  store.set({ agentSending: request, ...(followPrompt && { followPrompt, agentEdit: null }) })
   try {
+    if (note) {
+      // Neither the selection, a review nor a steer belongs to an explicit note, even during a running turn.
+      const saved = await api.agentPrompt(text)
+      if (!pending()) return false
+      if (!saved.remembered) {
+        toast('未确认保存结果，请在「设置 › 小派」核对。')
+        return false
+      }
+      if (field && store.state.agentDraft.trim() === text) store.set({ agentDraft: '' })
+      return 'remembered'
+    }
     if (!(await allSaved('发送')) || !pending()) return false
     if (!restore) await reportBeforePrompt(store)
     if (!pending()) return false
@@ -87,7 +108,10 @@ export async function askAgent(
     })
     return true
   } catch (error) {
-    if (pending()) failed(error)
+    if (pending()) {
+      if (note) toast(wordsOf(error, '未确认保存结果，请在「设置 › 小派」核对。').message)
+      else failed(error)
+    }
     return false
   } finally {
     if (store.state.agentSending === request)

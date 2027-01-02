@@ -1,6 +1,7 @@
 /** The film stays in the header as the person edits. Only a press opens the plan, changes pages or asks for another turn. */
 import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { ComputeTarget, CreationProgress, CreationSnapshot } from '@picreation/kernel/shared/creation'
+import { directMemory } from '@picreation/kernel/shared/learning'
 import { useState } from 'react'
 import { askAgent } from '../actions'
 import { CREATION_STATUS, creationStatus, deliveryOf } from '../activity/words'
@@ -118,10 +119,13 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
   // Keep the draft and the in-flight guard even if the flyout closes before the kernel answers.
   const [draft, setDraft] = useState<string>()
   const [sending, setSending] = useState(false)
+  const memory = draft !== undefined && directMemory(draft) !== undefined
   const send = async () => {
     if (!resume || !draft?.trim() || sending || !online) return
     setSending(true)
-    if (!(await askAgent(store, draft.trim()))) setSending(false)
+    const result = await askAgent(store, draft.trim())
+    if (result !== true) setSending(false)
+    if (result === 'remembered') setDraft(undefined)
   }
   return (
     <MenuButton
@@ -219,7 +223,7 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
                   onChange={(event) => setDraft(event.target.value)}
                 />
                 <footer>
-                  <span>{online ? '新一轮可能产生模型费用' : '未连接'}</span>
+                  <span>{!online ? '未连接' : memory ? '只保存个人记忆，不会开始续作' : '新一轮可能产生模型费用'}</span>
                   <button type="button" className="btn small" disabled={sending} onClick={() => setDraft(undefined)}>
                     取消
                   </button>
@@ -229,7 +233,7 @@ function Turn({ store, agent, progress }: { store: Store; agent: AgentState; pro
                     disabled={!online || sending || !draft.trim()}
                     onClick={() => void send()}
                   >
-                    {sending ? '发送中…' : '发送并继续'}
+                    {sending ? '发送中…' : memory ? '保存个人记忆' : '发送并继续'}
                   </button>
                 </footer>
               </>
