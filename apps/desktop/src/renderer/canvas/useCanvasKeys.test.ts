@@ -98,6 +98,55 @@ it.each([true, false])('Ctrl+Enter uses the draft price, not the selected pictur
   expect([store.state.agentLine, ...sent]).toEqual([!paid, 'draft'])
 })
 
+it.each([false, true])('a held run key cannot press the newly focused option (submitted by a prompt: %s)', (prompt) => {
+  class Target {
+    tagName = 'BUTTON'
+    matches = (selector: string) => this.tagName === 'BUTTON' && selector.includes('button')
+  }
+  vi.stubGlobal('HTMLElement', Target)
+  const run = vi.fn()
+  const keys = {
+    handlers: { run },
+    keymap: APP_KEYBINDINGS.filter((b) => b.command === 'run').map((b) => ({ ...b, plugin: APP, label: '生成' })),
+    context: { canvas: true, edit: true, 'scope.run': true },
+    editing: true,
+  } as unknown as CanvasKeys
+  const page = mount(
+    createElement(() => {
+      useCanvasKeys(keys, { current: null })
+      return null
+    }),
+  )
+  const enter = (repeat: boolean, mod: boolean) => {
+    const mac = navigator.platform.startsWith('Mac')
+    const event = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'Enter',
+      code: 'Enter',
+      repeat,
+      ctrlKey: mod && !mac,
+      metaKey: mod && mac,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+    })
+    const target = new Target()
+    if (prompt && mod) {
+      target.tagName = 'TEXTAREA'
+      event.preventDefault()
+    }
+    Object.defineProperty(event, 'target', { value: target })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(enter(false, true)).toBe(true)
+  // Let go of Ctrl first. Enter is still held over the new button.
+  expect(enter(true, false)).toBe(true)
+  window.dispatchEvent(Object.assign(new Event('keyup'), { code: 'Enter' }))
+  expect(enter(false, false)).toBe(false)
+  expect(run).toHaveBeenCalledTimes(prompt ? 0 : 1)
+  page.show(null)
+})
+
 it('Ctrl+E on a picture’s page exports the state looked at, as its button does', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const asset = `${'a'.repeat(64)}.png`

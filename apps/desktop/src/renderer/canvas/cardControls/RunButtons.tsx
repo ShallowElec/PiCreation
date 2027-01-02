@@ -57,7 +57,7 @@ export function RunGo({
 /** The run key still opens the full chooser; only pressing a named target can authorize a location. */
 function WhereToRun({ store, model, stop, go, ...context }: ForRun & { store: Store; model: string; stop: PlaceBlocker; go(): void }) {
   return (
-    <span className="card2d-go blocked">
+    <span className="card2d-go blocked" data-choose-place>
       <PlaceAction store={store} model={model} look="card2d-run" {...context}>
         <button type="button" className="card2d-run" aria-description={stop.reason} data-tip={stop.reason} onClick={runClick(store, go)}>
           <Generate />
