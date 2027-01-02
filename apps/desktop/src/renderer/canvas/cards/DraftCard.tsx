@@ -424,6 +424,18 @@ export function DraftCard({
                 setPrompt={setPrompt}
               />
             )}
+            {!making && (
+              <EnglishPrompt
+                store={store}
+                runs={runs}
+                unreadBy={awaited?.unreadBy}
+                target={{
+                  key: target,
+                  put: (words) => keepDraftEnglish(store, draft.at, runs, words, change),
+                  drop: () => edit.set({ english: [] }),
+                }}
+              />
+            )}
             {!addsInChips && inputs}
             <div className="card2d-controls">
               <ControlRow

@@ -81,7 +81,7 @@ import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import { ModelTools, planForCard } from './ModelTools'
 import { runBlocker } from './ModelPicker'
-import { begun, cardOpen, openCard } from './params'
+import { begun, cardOpen, openCard, paramsOpen } from './params'
 import { InputPorts } from './Ports'
 import { runLabel, saysCount, staleWhy } from './RecipeBar'
 import { runLook } from './runLook'
@@ -381,6 +381,7 @@ function PictureCardView(props: CardProps) {
   const [inHand, setInHand] = useState(false)
   const writing = solo && (free ? tier === 'full' : inHand && !mine)
   const asked = useStore(store, (s) => cardOpen(s, id))
+  const noticeInPanel = useStore(store, (s) => solo && paramsOpen(s, id))
   const kept = useStore(store, (s) => s.openCard === id)
   // What asked for a setting lets go of it once it is made; the card stays open until the person closes it. Drawn too
   // small for its controls, it closes.
@@ -687,6 +688,7 @@ function PictureCardView(props: CardProps) {
                 {!controls && solo && recipe && <SettingTags store={store} recipe={recipe} count={counted} />}
                 {!controls && runSlot('price')}
               </div>
+              {((solo && (open || !noticeInPanel)) || awaited) && recipe && !studio && <CardEnglish store={store} ids={id} />}
               {!addsInChips && inputs}
               {controls && recipe && (
                 <div className="card2d-controls">
@@ -786,7 +788,10 @@ function ClosedLine({
   mode: TextMode | undefined
 }) {
   const key = useKeyOf(store)
-  const text = useStore(store, (s) => (from ? readText(s.doc.nodes[from])?.text : undefined))
+  const text = useStore(store, ({ doc, promptDraft }) => {
+    if (!from) return
+    return promptDraft?.id === from ? promptDraft.text : readText(doc.nodes[from])?.text
+  })
   const title = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
   const takesWords = useStore(store, (s) => modelInputs(s.backend, recipe.model, recipe.output).prompt)
   const said = takesWords ? (text === undefined ? words : composePrompt(words, text, mode)).trim() : title

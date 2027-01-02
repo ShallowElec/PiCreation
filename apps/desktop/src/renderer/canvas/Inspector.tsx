@@ -88,6 +88,8 @@ import {
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
 import { begun, cardOpen, paramsOpen, showParams } from './params'
+import { useWordDraft } from './cardControls/Prompt'
+import { CardEnglish } from './EnglishPrompt'
 import { StateRow } from './StateRow'
 import { useCast } from './hooks/useCast'
 import { useFailure } from './hooks/useCheck'

@@ -384,6 +384,22 @@ const leveledHere = {
   runsOn: {},
 } as unknown as BackendInfo
 
+it('editing the negative prompt in the inspector immediately updates the card notice without touching its positive prompt', async () => {
+  const info = { ...leveledHere, models: leveledHere.models.map((model) => ({ ...model, promptLanguages: ['en'] })) }
+  const own = made({ prompt: 'a lighthouse', tier: 'high', negative: '文字', english: [{ of: '文字', text: 'lettering' }] })
+  const { page, store } = selectedCard(info, null, picture('n1', own))
+  const execute = vi.spyOn(api, 'execute').mockClear().mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await page.settle(() => store.set({ openCard: 'n1' }))
+  expect(page.text()).toContain('lettering')
+  await page.type('反向提示词', '水印')
+  expect(page.text()).toContain('SDXL 看不懂中文提示词')
+  expect(page.text()).not.toContain('lettering')
+  expect(page.valueOf('描述你想要的画面，回车生成')).toBe('a lighthouse')
+  expect(execute).not.toHaveBeenCalled()
+  await page.fire('focusout', '反向提示词')
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({ command: 'image.setRecipe', args: { id: 'n1', recipe: { negative: '水印' } } })
+})
+
 const ON_CARD = ['描述你想要的画面', '运行于', '比例']
 const BESIDE = ['反向提示词', '质量', '输入', '数量', '自定义尺寸', '步数', '种子']
 

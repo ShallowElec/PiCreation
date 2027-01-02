@@ -1347,7 +1347,6 @@ export function defaultRecipe(
   const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
   const model = pictures.find((m) => m.id === settings.model) ?? pictures[0]
   const tier = startingTier(model?.tiers ?? [], settings.tier)
-  const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
   const offers = 'backends' in backend ? offersFor(backend, model?.id ?? '') : backend
   const adapter = controlFor(backend, model?.id ?? '', offers.controls)
   return {

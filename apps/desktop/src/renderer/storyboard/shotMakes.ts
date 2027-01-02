@@ -95,10 +95,11 @@ export function translatedShots(store: Store, episode: string, makes: readonly S
   const { doc, shotEnglish } = store.state
   const board = readFilm(doc.nodes).film.episodes.find((one) => one.id === episode)
   if (!board) return
-  const shots = new Set(board.story.shots.map(({ id }) => id))
+  const shots = new Map(board.story.shots.map((shot) => [shot.id, shot]))
   const kept = { ...shotEnglish }
   const cards = makes.flatMap(({ shot, card, runs }) => {
-    if (!shots.has(shot) || cardOfShot(doc, shot) !== card) return []
+    const target = shots.get(shot)
+    if (!target || drawingCard(doc, target) !== card) return []
     if (card !== undefined) return [{ id: card, runs }]
     const now = shotStart(store, doc, board, shot)
     const source = { ...now, ...shotWords(doc, shot, now) }
@@ -352,7 +353,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
       })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest is read of the store: what it tells is of these
-    [store, doc, episode, shots, cards, single, backend, models, plugins, envs, settings, picks, requests, device, kinds, ran],
+    [store, doc, episode, shots, cards, single, backend, models, plugins, envs, settings, picks, english, requests, device, kinds, ran],
   )
   const waits = ({ card }: { card?: string }) => card !== undefined && !!lostJob({ openRequests: requests }, card)
   const answers = useChecks(made.map((make) => (make.stop || waits(make) ? undefined : make.ask)))
@@ -365,6 +366,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
       ...(card === undefined && cardsOf(doc.nodes, shot.id).length > 0 && { separate: true as const }),
       ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }),
       recipe,
+      runs,
     }
     if (!answer) return { ...about, stop, cost: null }
     if (!answer.one.ok) {
@@ -412,8 +414,7 @@ export async function makeShots(store: Store, episode: string, makes: readonly S
   const keys = new Set(goes.map(({ shot }) => makingOf(shot)))
   store.set({ starting: new Map([...store.state.starting, ...[...keys].map((key) => [key, '生成中'] as const)]) })
   try {
-    if (!(await allSaved('生成', []))) return
-    const { documentId } = store.state
+    if (!(await allSaved('生成', [])) || !current() || translating(store, targets)) return
     const how = makes.length === 1 && makes[0]?.again ? {} : { missing: true as const }
     const added = goes.filter(({ card }) => card === undefined)
     const cards = new Map(goes.flatMap(({ shot, card }) => (card === undefined ? [] : [[shot, card] as const])))
