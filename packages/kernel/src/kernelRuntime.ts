@@ -195,7 +195,14 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
       const chosen = settings?.model
       const model = chosen && renamedDefault(chosen, (kind, id) => backends.current(kind, id), server)
       if (model !== undefined && model !== chosen) patch.settings = { model }
-      if (favourites?.some((id) => cloud(id) !== id)) patch.favourites = [...new Set(favourites.map(cloud))]
+      if (favourites?.length) {
+        const rename: [string, string][] = []
+        for (const id of favourites) {
+          const current = cloud(id)
+          if (current !== id) rename.push([id, current])
+        }
+        if (rename.length) patch.favourites = { rename }
+      }
       if (preferences?.taskModels) {
         const changed = Object.entries(preferences.taskModels).flatMap(([task, place]) => {
           const model = backends.cloudIdentity(place.model, place.on)

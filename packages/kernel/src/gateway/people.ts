@@ -39,10 +39,12 @@ export class People {
    * Sets what `patch` names on the person's latest state (`patched`); answers the state after, once it is saved. One
    * that cannot be saved changes nothing: what is known here is what the file holds.
    */
-  patch(account: string, patch: PersonPatch): Promise<Person> {
+  patch(account: string, patch: PersonPatch | ((person: Person) => PersonPatch | undefined)): Promise<Person> {
     const apply = async () => {
-      await this.#load(account)
-      const person = personSchema.parse(patched(this.#people.get(account) ?? {}, patch))
+      const current = await this.get(account)
+      const change = typeof patch === 'function' ? patch(current) : patch
+      if (!change) return current
+      const person = personSchema.parse(patched(current, change))
       await writeAtomic(this.#file(account), JSON.stringify(person, null, 2), 0o600)
       this.#people.set(account, person)
       return person
