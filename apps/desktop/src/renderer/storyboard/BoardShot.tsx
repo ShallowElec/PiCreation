@@ -11,6 +11,7 @@ import { Flyout } from '../chrome/Flyout'
 import * as icon from '../icons'
 import { videoFromShot } from '../pages'
 import { moveInMenu } from '../popover'
+import type { VideoSetup } from '../state/workspace'
 import { holds, useStore } from '../store'
 import { toast } from '../toast'
 import { BoardReferences } from './BoardReferences'
@@ -451,7 +452,7 @@ export function BoardShot(props: Props) {
     },
     [],
   )
-  const openVideo = async (from: Version, canvas: boolean) => {
+  const openVideo = async (from: Version, canvas?: VideoSetup) => {
     if (!editable || opening.current || starting || running) return
     opening.current = true
     setWaiting(true)
@@ -473,7 +474,7 @@ export function BoardShot(props: Props) {
         toast('镜头画面已更改，请重新选择')
         return
       }
-      if (canvas) videoFromShot(store, from.card)
+      if (canvas) videoFromShot(store, from.card, canvas)
       else setVideo(JSON.stringify([documentId, shown.card, shown.result.asset, shown.source.asset]))
     } finally {
       if (opening.current) setWaiting(false)

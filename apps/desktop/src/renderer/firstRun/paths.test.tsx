@@ -477,6 +477,19 @@ it('a failed transfer checks space for what remains and keeps the original expla
   expect(resume).toHaveBeenCalledExactlyOnceWith('a', { starter: 'diffusers/sdxl-turbo' })
 })
 
+it('a checksum retry needs room for the entire discarded file, but not the sibling already saved', async () => {
+  const parts = [
+    { id: 'a', name: 'encoder', state: 'done' as const, size: 2e9, bytes: 2e9 },
+    { id: 'b', name: 'weights', state: 'failed' as const, size: 5e9, bytes: 0 },
+  ]
+  const { page } = await ways({
+    free: 4e9,
+    downloads: [{ id: 'a', state: 'failed', starter: 'diffusers/sdxl-turbo', problem: '文件校验失败', size: 7e9, bytes: 2e9, parts }],
+  })
+  expect(page.text()).toContain('需要 5.0 GB，只剩 4.0 GB')
+  expect(page.said()).not.toContain('重试')
+})
+
 it.each(['downloading', 'installed'] as const)('the recommended model retries alone with its engine %s', async (state) => {
   const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
   const engine = recommended({ state }, { state: 'failed', problem: '下载中断' })

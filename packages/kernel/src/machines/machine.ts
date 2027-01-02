@@ -23,7 +23,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { Starting, STARTING, type BackendCalls, type Backends, type Call } from '../backend'
+import { Starting, STARTING, Unsubmitted, type BackendCalls, type Backends, type Call } from '../backend'
 import { followInstall, workUnderWay } from '../downloadWork'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
@@ -261,11 +261,12 @@ export function connectionPrice(name: string, rate: Cost, idleMinutes: number): 
 }
 
 /** What a run handed over (`Handed`). */
-function handedOf(state: JobState): Handed {
+function handedOf(state: JobState, expected?: string): Handed {
   const { machine, key, job, rate } = typeof state === 'object' && state !== null && !Array.isArray(state) ? state : {}
   if (typeof machine !== 'string' || typeof key !== 'string' || !(job === undefined || typeof job === 'string')) {
     throw new Error('这次运行交给远程机器的记录不完整')
   }
+  if (expected !== undefined && machine !== expected) throw new RunFailure('原来的远程机器已更改，未重新提交任务')
   return { machine, key, ...(job === undefined ? {} : { job }), ...(rate !== undefined && { rate: checked(rateSchema, rate) }) }
 }
 
@@ -598,6 +599,8 @@ export class Machine {
   #gone: string | null = null
   /** The jobs of the runs following them now. */
   readonly #following = new Set<string>()
+  /** Keys not yet handed off to `#following`, and any submit whose answer is still on its way. */
+  readonly #ordering = new Map<string, Promise<{ job: string }> | undefined>()
   /** The worker's downloads as last heard, and its network settings, which its mirror choice is sent within. */
   #downloads: DownloadGroup[] = []
   #net: NetSettings | null = null
@@ -898,21 +901,27 @@ export class Machine {
     this.#gone = reason
     for (const read of this.#transfers) read()
     const client = this.#client
-    const cancels = [...this.#following].map((job): Pending => ({ op: 'cancel', job }))
-    try {
-      if (!client) throw new Unreachable(problemOf(this.#state))
-      await this.#flush(client)
-      while (cancels.length) {
-        await this.#tell(client, cancels[0] as Pending)
-        cancels.shift()
+    // A submit may already be running on the worker with its answer still in flight. Capture both sets before waiting.
+    const jobs = [...this.#following]
+    const keys = [...this.#ordering]
+    if (client) {
+      try {
+        await this.#flush(client)
+      } catch (error) {
+        if (!(error instanceof Unreachable)) throw error
+        this.#lost(client)
       }
-    } catch (error) {
-      if (!(error instanceof Unreachable)) throw error
-      // No run follows these jobs any more, so they are cancelled once the machine is connected again, if it ever is.
-      this.#record = { ...this.#record, pending: [...(this.#record.pending ?? []), ...cancels] }
-      this.#d.changed()
     }
+    await Promise.all([
+      ...jobs.map((job) => this.#send({ op: 'cancel', job })),
+      ...keys.map(([key, answer]) => this.#send({ op: 'cancel', key }, answer)),
+    ])
+    // Removing the record would also discard the only way to cancel a submit that lost its receipt.
+    const uncertain = forget && this.#record.pending?.some((pending) => 'key' in pending)
+    const warning = '尚未确认在途任务已取消，已保留远程机器。请重新连接后再移除'
+    if (uncertain) this.#gone = warning
     await this.stop()
+    if (uncertain) throw new KernelError('unavailable', warning)
     for (const id of this.#declared) this.#d.backends.undeclare(id, forget)
     this.#declared.clear()
     this.#d.held(this.id, null)
@@ -2048,11 +2057,13 @@ export class Machine {
    * Tells the worker `pending`; one it refuses, such as a job it no longer has, is only logged, as is a key it made no
    * job for.
    */
-  async #tell(client: WorkerClient, pending: Pending): Promise<void> {
+  async #tell(client: WorkerClient, pending: Pending, answer?: Promise<{ job: string }>): Promise<void> {
     const { op } = pending
     const named = 'job' in pending ? pending.job : `under key ${pending.key}`
     try {
-      const job = 'job' in pending ? pending.job : (await client.call<JobList>('jobsList', [])).jobs.find((j) => j.key === pending.key)?.job
+      // Prefer a receipt already visible to the worker; the reply may be blocked. A submit still being accepted
+      // can instead become visible after the lookup, in which case wait for its reply before dropping the machine.
+      const job = 'job' in pending ? pending.job : ((await this.#byKey(client, pending.key)) ?? (await answer)?.job)
       if (job === undefined) return this.#d.log(`machine ${this.id}: the worker has no job ${named} to ${op}`)
       await client.call(op === 'cancel' ? 'jobsCancel' : 'jobsAck', [job])
     } catch (error) {
@@ -2065,11 +2076,11 @@ export class Machine {
   readonly #diskFull = (): string => (this.#d.kernelClient ? DISK_FULL : `「${this.#record.name}」${NO_ROOM}`)
 
   /** Tells the worker `pending` now, or once the machine is connected again. */
-  async #send(pending: Pending): Promise<void> {
+  async #send(pending: Pending, answer?: Promise<{ job: string }>): Promise<void> {
     const client = this.#client
     if (client) {
       try {
-        await this.#tell(client, pending)
+        await this.#tell(client, pending, answer)
         return
       } catch (error) {
         if (!(error instanceof Unreachable)) throw error
@@ -2102,6 +2113,10 @@ export class Machine {
       else await client.call('libraryCall', [method, args, id])
     },
     generate: (backend, request, call) => this.#generate(this.#remote(backend), request, call),
+    cancelMachine: async (state) => {
+      const { job, key } = handedOf(state, this.id)
+      await this.#send(job === undefined ? { op: 'cancel', key } : { op: 'cancel', job })
+    },
     taken: async (_backend, state) => {
       const job = jobOf(state)
       await this.#send({ op: 'ack', job })
@@ -2130,7 +2145,7 @@ export class Machine {
   }
 
   async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
-    let handed = call.state === undefined ? undefined : handedOf(call.state)
+    let handed = call.state === undefined ? undefined : handedOf(call.state, this.id)
     let job: string | undefined
     try {
       if (handed === undefined) {
@@ -2152,8 +2167,18 @@ export class Machine {
         await call.submitted({ machine: this.id, key } satisfies Handed)
         handed = { machine: this.id, key }
       }
-      job = handed.job ?? (await this.#submitted(remote, request, handed, call))
-      // Before anything is waited for, so a machine taken away meanwhile cancels it (`hide`).
+      if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
+      job = handed.job
+      if (job === undefined) {
+        // A new key cannot have reached the worker until jobsSubmit. A restored key may already be there.
+        if (call.state !== undefined) this.#ordering.set(handed.key, undefined)
+        try {
+          job = await this.#submitted(remote, request, handed, call)
+        } finally {
+          this.#ordering.delete(handed.key)
+        }
+      }
+      // Switch from key to job without a wait in between, so `hide` cannot miss either.
       this.#following.add(job)
       if (handed.job === undefined) {
         // The job is on the machine now, so a phase shown while waiting to submit is no longer true; the job's own
@@ -2161,7 +2186,7 @@ export class Machine {
         call.progress({ fraction: 0 })
         await call.submitted({ ...handed, job })
       }
-      return await this.#followed(job, remote, request, call, handed.rate)
+      return await this.#followed(job, remote, request, call, handed.rate === undefined ? call.serverRate : handed.rate)
     } finally {
       if (job !== undefined) this.#following.delete(job)
       void this.#tryUpdate()
@@ -2191,7 +2216,7 @@ export class Machine {
         this.#submitting += 1
         try {
           job = await this.#submit(client, remote, request, handed, call)
-          // The machine is being taken away: `hide` listed the jobs to cancel before this one was known.
+          // `hide` is cancelling this submission under its key.
           if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
           return job
         } catch (error) {
@@ -2205,7 +2230,8 @@ export class Machine {
         }
       }
     } catch (error) {
-      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', ...(job === undefined ? { key } : { job }) })
+      if (this.#gone === null && this.#ordering.has(key) && !(error instanceof Unsubmitted) && !(this.#closing && call.resumes))
+        await this.#send({ op: 'cancel', ...(job === undefined ? { key } : { job }) })
       throw error
     }
   }
@@ -2240,6 +2266,10 @@ export class Machine {
     }
   }
 
+  async #byKey(client: WorkerClient, key: string, signal?: AbortSignal): Promise<string | undefined> {
+    return (await client.call<JobList>('jobsList', [], signal)).jobs.find((j) => j.key === key)?.job
+  }
+
   /**
    * Puts `request`'s files into the worker's store, skipping those it has, and submits it under `key`; resolves with its
    * job. `signal` does not cut the submit itself short: the worker may make the job all the same, which is then known,
@@ -2248,12 +2278,14 @@ export class Machine {
   async #submit(client: WorkerClient, remote: string, request: GenerateRequest, handed: Handed, call: Call): Promise<string> {
     const { signal, account, serverRate } = call
     const { key } = handed
-    const named = this.#named(account)
-    if (handed.rate !== undefined) {
-      // A receipt may have gone missing. A price change cannot revoke a job the worker already accepted.
-      const existing = (await client.call<JobList>('jobsList', [], signal)).jobs.find((j) => j.key === key)
-      if (existing) return existing.job
+    if (call.ifMissing || handed.rate !== undefined) {
+      // Look up the key before pricing or uploading. A saved key, even one with a frozen rate, is not a receipt.
+      const existing = await this.#byKey(client, key, signal)
+      if (existing) return existing
+      if (call.ifMissing === 'hold') throw new Unsubmitted('远程机器尚未接收视频任务，请确认后继续')
+      await call.ifMissing?.()
     }
+    const named = this.#named(account)
     const files = new Map<string, { sha256: string; size: number }>()
     for (const file of inputsOf(request)) if (!files.has(file)) files.set(file, await hashOf(file))
     const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
@@ -2273,11 +2305,13 @@ export class Machine {
         throw new RunFailure('显卡费率已变，请重新确认视频')
       handed.rate = rate
       await call.submitted({ ...handed })
-      signal.throwIfAborted()
     }
+    signal.throwIfAborted()
+    if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
     call.beforeSubmit?.()
-    const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, key, ...named])
-    return job
+    const answer = client.call<{ job: string }>('jobsSubmit', [remote, asked, key, ...named])
+    this.#ordering.set(key, answer)
+    return (await answer).job
   }
 
   /**

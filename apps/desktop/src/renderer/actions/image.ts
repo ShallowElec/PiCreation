@@ -23,6 +23,7 @@ import {
   keptRecipe,
   nameFromPrompt,
   OUT,
+  pictureTargets,
   placeOf,
   PROMPT,
   promptSource,
@@ -53,6 +54,7 @@ import {
   type Socket,
   type Start,
 } from '@picreation/kernel/shared/image'
+import { currentValues, droppedFields, fieldsProblem } from '@picreation/kernel/shared/modelFields'
 import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
@@ -77,6 +79,7 @@ import { amounts, mayCharge, priceText } from '../canvas/RecipeBar'
 import { variantCost } from '../canvas/hooks/useCheck'
 import { offerOf } from '../canvas/stepState'
 import { cardsSaved, savedDoc } from '../film/project'
+import type { VideoSetup } from '../state/workspace'
 import type { State, Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { leftFiles, LONGEST, lostMasks, lostSoFar, saveAll } from '../unsaved'
@@ -92,6 +95,22 @@ export function newRecipe(store: Store, prompt = '', pick?: Pick<Recipe, 'model'
   const { settings, backend } = store.state
   const base = newPictureRecipe(settings, backend, prompt)
   return pick ? initialSampling(fitRecipe({ ...base, ...pick }, backend), backend) : base
+}
+
+/** Check the exact offer again after saving the shot and on arrival. Fitting a draft silently could change what it costs. */
+export function videoDraftIssue(info: State['backend'], { recipe, on }: VideoSetup): string | null {
+  if (!recipe || info.starting) return null
+  if (placeOf(info, recipe.model) !== on)
+    return info.models.some((m) => m.id === recipe.model) ? '视频模型的运行位置已更改，请重新选择' : '找不到所选视频模型，请重新选择'
+  for (const { model, input } of pictureTargets(info, 'video')) {
+    if (input.role !== 'first' || model.id !== recipe.model || (on !== undefined && model.backend !== on)) continue
+    const offer = { models: [model], backends: info.backends }
+    if (recipe.output !== 'video' || !equal(fitRecipe(recipe, offer), recipe) || droppedFields(recipe, offer.models).length)
+      return '当前模型不再支持这组视频参数，请重新选择'
+    const plugin = info.backends.find((b) => b.id === model.backend)!.plugin
+    return fieldsProblem(model, currentValues(recipe)?.[plugin])
+  }
+  return '所选视频模型不可用或不支持首帧，请重新选择'
 }
 
 /** The model that redraws a part of a picture made with `recipe`, none for one brought in, while the step names none. */

@@ -42,8 +42,18 @@ const press = vi.hoisted(() => {
   vi.stubGlobal('Element', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   return (key: string, modifiers: Partial<KeyboardEvent> = {}) => {
-    const event = { key, ...modifiers, preventDefault: () => undefined, stopPropagation: () => undefined }
-    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener(event)
+    let stopped = false
+    const event = {
+      key,
+      ...modifiers,
+      preventDefault: () => undefined,
+      stopPropagation: () => undefined,
+      stopImmediatePropagation: () => (stopped = true),
+    }
+    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) {
+      listener(event)
+      if (stopped) break
+    }
   }
 })
 vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))

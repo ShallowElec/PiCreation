@@ -374,6 +374,27 @@ describe('Downloads', () => {
     expect(queue.list()[0]).toMatchObject({ state: 'failed', problem: expect.stringContaining('校验失败') })
   })
 
+  it('retries only the discarded file of a starter after verification, keeping the completed sibling and its bytes', async () => {
+    const { queue } = await open(viaMirror)
+    const group = { id: 'g', name: 'Model' }
+    const starter = 'engine/plan'
+    const good = queue.add('test', { ...request('good', { sha256 }), group })
+    await queue.finished(good)
+    corrupt = true
+    const bad = queue.add('test', { ...request('bad', { sha256 }), group })
+    queue.forStarter([good, bad], starter)
+    await expect(queue.finished(bad)).rejects.toThrow('校验失败')
+    expect(queue.groups(dir)).toMatchObject([
+      { state: 'failed', bytes: content.length, size: 2 * content.length, parts: [{ bytes: content.length }, { bytes: 0 }] },
+    ])
+    seen = []
+    queue.resume(good, starter)
+    await queue.finished(bad)
+    expect(new Set(seen.map((s) => s.url))).toEqual(new Set(['/bad']))
+    expect(await readFile(join(dir, 'good'))).toEqual(content)
+    expect(await readFile(join(dir, 'bad'))).toEqual(content)
+  })
+
   it('starts the download of the highest priority next, and equal ones in the order asked', async () => {
     hold = true
     const { queue, until } = await open()
@@ -857,7 +878,7 @@ describe('Downloads as pages see them', () => {
     const b = queue.add('test', { ...request('b'), group })
     await queue.finished(a)
     await expect(queue.finished(b)).rejects.toThrow()
-    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: 'Site' })
+    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: 'Site', bytes: content.length + CHUNK })
     queue.resume(b)
     expect(queue.groups(dir)[0]).toMatchObject({ state: 'running' })
     expect(queue.groups(dir)[0]?.source).toBeUndefined()

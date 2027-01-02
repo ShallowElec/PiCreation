@@ -561,6 +561,8 @@ it.each([
   ['someone else begins, their words as they were', false, '夜里的灯塔', 'n1'],
   ['they begin, as what they wrote is being made', true, null, null],
 ])('a picture being written keeps its field open through a run only where %s', async (_, own, words, openCard) => {
+  // A field leaving with unsent words saves them, even when it leaves as the test ends.
+  vi.spyOn(api, 'execute').mockResolvedValueOnce({ ok: true, rev: 0, result: null })
   const store = storeWith(picture({ results: [] }))
   const page = mount(soloCard(store))
   await page.settle()
@@ -570,9 +572,11 @@ it.each([
   await page.settle()
   const field = page.tagged('textarea').length ? page.valueOf('描述你想要的画面，回车生成') : null
   expect({ field, openCard: store.state.openCard }).toEqual({ field: words, openCard })
+  await page.settle(() => page.show(null))
 })
 
 it('after a refusal before queueing, a collaborator starting the corrected picture leaves the prompt being written open', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValueOnce({ ok: true, rev: 0, result: null })
   const store = storeWith(picture({ results: [] }))
   const refused: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '参考图还没有结果' }
   store.set({ ordered: ['n1'] })
@@ -585,6 +589,7 @@ it('after a refusal before queueing, a collaborator starting the corrected pictu
   await page.type(field, '雾中的渡轮')
   await page.settle(() => store.pushed({ runs: new Map([['n1', waits]]) }))
   expect(page.valueOf(field)).toBe('雾中的渡轮')
+  await page.settle(() => page.show(null))
 })
 
 it.each<[string, Partial<Recipe>, string, string[], RunState?]>([
@@ -3446,6 +3451,24 @@ it.each<[string, Scope[], Partial<ImageParams>]>([
   expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1', draftVideo: null })
 })
 
+it('keeps the chosen video model when it disappears instead of substituting another one in the draft', async () => {
+  const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
+  const draft: act.Draft = {
+    at: { x: 0, y: 0 },
+    recipe: { ...recipe, output: 'video' },
+    inputs: [{ from: 'n1', role: 'first' }],
+    moves: 'n1',
+  }
+  const change = vi.fn()
+  const create = vi.fn()
+  const page = mount(drafted(store, { draft, change, create }))
+  const { backend } = store.state
+  await page.settle(() => store.set({ backend: { ...backend, models: backend.models.map((model) => ({ ...model, id: 'other' })) } }))
+  expect(page.said()).toContainEqual(expect.stringContaining('找不到所选模型'))
+  expect(change).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('a video draft has a way back to the shot it follows without asking to run', async () => {
   const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
   store.set({ doc: { nodes: { ...store.state.doc.nodes, ...storyOf('s1', '船靠岸') }, edges: {} } })
@@ -3962,8 +3985,12 @@ it.each<[string, Partial<ImageParams>, object]>([
   store.set({ doc: { nodes: { ...nodes, [lin.id]: { ...lin, params } }, edges: {} } })
   const page = mount(soloCard(store, { id: 'n2' }))
   expect(page.text()).toContain('旧版')
+  execute.mockClear()
   await page.click('更新「林夏」')
-  await vi.waitFor(() => expect(execute.mock.lastCall?.[0]).toMatchObject(want))
+  await vi.waitFor(() => {
+    const updates = commandsOf(execute).filter(({ command }) => command === 'film.save' || command === 'image.updateSetting')
+    expect(updates).toMatchObject([want])
+  })
 })
 
 it('a card whose model takes no reference says that of her, with the way to another model', async () => {

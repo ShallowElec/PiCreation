@@ -11,6 +11,7 @@ import { Store } from '../store'
 import { openDelivery } from '../chrome/ExportCard'
 import { toast } from '../toast'
 import { runAll } from './CardControls'
+import { Text } from './controls'
 import { underWay } from './gesture'
 import type { Incoming } from './incoming'
 import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
@@ -98,26 +99,37 @@ it.each([true, false])('Ctrl+Enter uses the draft price, not the selected pictur
   expect([store.state.agentLine, ...sent]).toEqual([!paid, 'draft'])
 })
 
-it.each([false, true])('a held run key cannot press the newly focused option (submitted by a prompt: %s)', (prompt) => {
+it.each([
+  ['the editor shortcut', false, true],
+  ['the editor shortcut submitted by a prompt', true, true],
+  ['plain Enter in a draft prompt', true, false],
+  ['plain Enter on the location chip', false, false],
+] as const)('holding %s cannot press the newly focused option', async (_, prompt, modified) => {
+  const chip = !prompt && !modified
   class Target {
     tagName = 'BUTTON'
-    matches = (selector: string) => this.tagName === 'BUTTON' && selector.includes('button')
+    attrs: Record<string, string> = {}
+    option = false
+    hasAttribute = (name: string) => name in this.attrs
+    matches = (selector: string) =>
+      this.tagName === 'BUTTON' && (selector.includes('button') || (this.option && selector === '.place-pick'))
   }
   vi.stubGlobal('HTMLElement', Target)
   const run = vi.fn()
   const keys = {
     handlers: { run },
     keymap: APP_KEYBINDINGS.filter((b) => b.command === 'run').map((b) => ({ ...b, plugin: APP, label: '生成' })),
-    context: { canvas: true, edit: true, 'scope.run': true },
-    editing: true,
+    context: { canvas: true, edit: modified, 'scope.run': true },
+    editing: modified,
   } as unknown as CanvasKeys
+  const submit = vi.fn()
   const page = mount(
     createElement(() => {
       useCanvasKeys(keys, { current: null })
-      return null
+      return prompt ? createElement(Text, { name: '描述', value: '雾', onCommit: vi.fn(), onSubmit: submit }) : null
     }),
   )
-  const enter = (repeat: boolean, mod: boolean) => {
+  const enter = async (repeat: boolean, mod: boolean, submitted = false) => {
     const mac = navigator.platform.startsWith('Mac')
     const event = Object.assign(new Event('keydown', { cancelable: true }), {
       key: 'Enter',
@@ -130,20 +142,63 @@ it.each([false, true])('a held run key cannot press the newly focused option (su
       isComposing: false,
     })
     const target = new Target()
-    if (prompt && mod) {
+    target.option = chip && repeat
+    if (submitted) {
       target.tagName = 'TEXTAREA'
-      event.preventDefault()
+      target.attrs = page.tagged('textarea')[0]!
+      // React's input polyfill needs focusin before the first keydown, even when the prompt is already filled.
+      await page.enter('描述', '')
+      await page.fire('keydown', '描述', { ...event, preventDefault: () => event.preventDefault() })
     }
     Object.defineProperty(event, 'target', { value: target })
     window.dispatchEvent(event)
     return event.defaultPrevented
   }
-  expect(enter(false, true)).toBe(true)
-  // Let go of Ctrl first. Enter is still held over the new button.
-  expect(enter(true, false)).toBe(true)
+  expect(await enter(false, modified, prompt)).toBe(!chip)
+  // Even after releasing Ctrl, Enter is still held over the new button.
+  expect(await enter(true, false)).toBe(true)
   window.dispatchEvent(Object.assign(new Event('keyup'), { code: 'Enter' }))
-  expect(enter(false, false)).toBe(false)
-  expect(run).toHaveBeenCalledTimes(prompt ? 0 : 1)
+  expect(await enter(false, false)).toBe(false)
+  expect(submit).toHaveBeenCalledTimes(prompt ? 1 : 0)
+  expect(run).toHaveBeenCalledTimes(!prompt && modified ? 1 : 0)
+  page.show(null)
+})
+
+it.each([false, true])('a letter bound to run still repeats in a text field (editing: %s)', (editing) => {
+  class Field {
+    tagName = 'INPUT'
+    matches = () => false
+  }
+  vi.stubGlobal('HTMLElement', Field)
+  const run = vi.fn()
+  const keys = {
+    handlers: { run },
+    keymap: [{ command: 'run', keys: ['G'], plugin: APP, label: '生成', when: 'canvas' }],
+    context: { canvas: true, edit: editing, 'scope.run': true },
+    editing,
+  } as unknown as CanvasKeys
+  const page = mount(
+    createElement(() => {
+      useCanvasKeys(keys, { current: null })
+      return null
+    }),
+  )
+  const field = new Field()
+  for (const repeat of [false, true]) {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'g',
+      code: 'KeyG',
+      repeat,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+    })
+    Object.defineProperty(event, 'target', { value: field })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+  }
+  expect(run).not.toHaveBeenCalled()
   page.show(null)
 })
 

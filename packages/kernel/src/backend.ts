@@ -256,7 +256,13 @@ export interface GenerateHooks {
    * Where to start after a restart: the first request not finished, with the state its backend handed over, or the paid
    * request it was `sent` as, which is collected where it went.
    */
-  from?: { index: number; state?: JobState; sent?: Pick<PaidRequest, 'request'> & { to: Platform } }
+  from?: {
+    index: number
+    state?: JobState
+    sent?: Pick<PaidRequest, 'request'> & { to: Platform }
+    /** A clip's saved key belongs to this worker. Only an explicit continuation may order when it finds no receipt. */
+    machine?: { on: string; collect: boolean }
+  }
   /**
    * Request `index`, which costs money, is about to be sent for the first time: throws where whoever started the run did
    * not agree to what `check` says that one of a recipe costs there now.
@@ -282,6 +288,8 @@ export interface GenerateHooks {
 /** What runs a picture's jobs. */
 export interface Runner {
   generate(job: Job, hooks: GenerateHooks): Promise<void>
+  /** A restored run can be cancelled before its turn to look up a receipt. Only its original worker can cancel it. */
+  cancelMachine?(backend: string, state: JobState): Promise<void> | undefined
 }
 
 /** One call to a backend's `generate` (or its `resume`, with `state`). */
@@ -304,6 +312,8 @@ export interface Call {
   serverRate?: Cost | null
   /** A machine can still be uploading inputs after the local checks have passed. */
   beforeSubmit?(): void
+  /** What a worker lookup that finds no job may do: leave the run held, or recheck an explicit continuation. */
+  ifMissing?: 'hold' | (() => Promise<void>)
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
@@ -328,6 +338,8 @@ export interface BackendCalls {
    * machine's worker keeps them until it hears this. Absent where nothing waits for it.
    */
   taken?(backend: string, state: JobState): Promise<void>
+  /** Cancels a saved machine handover that has no active call to abort. */
+  cancelMachine?(state: JobState): Promise<void>
   /**
    * Why `backend` cannot run `model`, which it was chosen for and does not have, with what would get the model there, as
    * a machine's worker downloading it. Absent where nothing would.
@@ -804,6 +816,9 @@ export class Starting extends KernelError {
     super('unavailable', message)
   }
 }
+
+/** A worker lookup found no job under a saved key. Recovery leaves the unsubmitted request in the queue. */
+export class Unsubmitted extends Error {}
 
 export class Backends {
   /** Each backend's catalog as it reported it, in its own ids. */
@@ -1940,7 +1955,10 @@ export class Backends {
 
   /** A runner that reads input pictures from a project's assets. */
   runner(assetPath: (asset: string) => string | null): Runner {
-    return { generate: (job, hooks) => this.#generate(job, assetPath, hooks) }
+    return {
+      generate: (job, hooks) => this.#generate(job, assetPath, hooks),
+      cancelMachine: (backend, state) => this.#proxies.get(backend)?.cancelMachine?.(state),
+    }
   }
 
   /**
@@ -3268,6 +3286,7 @@ export class Backends {
     for (let i = from?.index ?? 0; i < count; i++) {
       const state = i === from?.index ? from.state : undefined
       const sent = i === from?.index ? from.sent : undefined
+      const machine = i === from?.index ? from.machine : undefined
       // Followed before its backend is there, so that a wait in vain leaves the job kept as well.
       const collected = sent && hooks.paid?.(i, sent.to)
       let on: Ready
@@ -3278,6 +3297,12 @@ export class Backends {
           on = await this.#holder(sent.to, asked.account, signal)
           // What it reads was sent with it.
           job = { ...asked, inputs: [] }
+        } else if (machine) {
+          // Retrieve from the original worker even after the model moved or the project no longer has the first frame.
+          await this.#settled(signal, () => this.#proxies.has(machine.on))
+          if (!this.#proxies.has(machine.on)) throw new RunFailure('原来的远程机器不可用，未重新提交视频')
+          on = this.#reach(machine.on, asked.account, true)
+          job = machine.collect ? { ...asked, inputs: [] } : { ...asked, recipe: this.currentRecipe(asked.recipe) }
         } else {
           ;({ on, job } = place ??= await this.#placed(asked, signal, state !== undefined))
           if (state === undefined && job.bound) {
@@ -3357,6 +3382,18 @@ export class Backends {
               ...(hooks.account ? { account: hooks.account } : {}),
               ...(hooks.serverRate !== undefined && { serverRate: hooks.serverRate }),
               ...(hooks.verifyVideo && this.#proxies.has(on.backend) && { beforeSubmit: () => hooks.verifyVideo!(job, on.backend) }),
+              ...(machine && {
+                ifMissing: machine.collect
+                  ? ('hold' as const)
+                  : async () => {
+                      // A saved key alone skipped the normal first-submission check. Reprice before uploading anything.
+                      hooks.verifyVideo?.(job, on.backend)
+                      const here = this.#reach(on.backend, job.account)
+                      const refused = this.#unfitOn(on.backend, here.catalog, job.recipe) ?? this.#inputIssue(here.catalog, job)
+                      if (refused) throw new RunFailure(refused)
+                      await this.#agreed(i, here, job, assetPath, hooks)
+                    },
+              }),
               submitted: (s) => {
                 kept = s
                 return hooks.submitted(i, s)

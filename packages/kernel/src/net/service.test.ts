@@ -145,6 +145,22 @@ describe('Net', () => {
     expect(Math.min(...speeds)).toBeGreaterThanOrEqual(4)
   })
 
+  it('drops the speed and remaining time when verification discards the partial file', async () => {
+    let clock = 0
+    const samples: Progress[] = []
+    const request = { urls: [`${base}/bad`], target: join(dir, 'bad'), size: content.length, sha256: 'f'.repeat(64) }
+    const service = net({ mirrors: 'off' }, { now: () => clock })
+    const measure = (p: Progress) => {
+      samples.push(p)
+      clock += 1000
+    }
+    await expect(service.download(request, new AbortController().signal, measure, { chunk: 8 })).rejects.toThrow('校验失败')
+    expect(samples.some((s) => (s.bytesPerSecond ?? 0) > 0)).toBe(true)
+    expect(samples.at(-1)).toMatchObject({ bytes: 0, total: content.length })
+    expect(samples.at(-1)?.bytesPerSecond).toBeUndefined()
+    expect(samples.at(-1)?.etaSeconds).toBeUndefined()
+  })
+
   it('names as current the source a download under way comes from, though a new measure would start one elsewhere', async () => {
     stall = true
     const health = measured({ m: 2 })

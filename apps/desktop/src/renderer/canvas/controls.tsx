@@ -106,6 +106,7 @@ export function Text({
       style={sizeToWords}
       rows={1}
       value={draft}
+      data-submit-on-enter={onSubmit ? true : undefined}
       aria-label={name}
       placeholder={placeholder}
       autoFocus={autoFocus}

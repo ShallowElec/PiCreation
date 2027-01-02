@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { equal, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
-import type { GenerateHooks, Job, Runner } from './backend'
+import { Unsubmitted, type GenerateHooks, type Job, type Runner } from './backend'
 import { dearer, stoppedWords } from './estimate'
 import type { GenerationResults } from './generationResults'
 import type { KeptRun, KeptRuns, PaidRequest } from './keptRuns'
@@ -10,7 +10,7 @@ import { drawingOf, forAccount, videoKey, type PictureJobs } from './pictureJobs
 import type { ProjectEdits } from './projectEdits'
 import type { RunCosts } from './runCosts'
 import { spentOn, type RunEstimates } from './runEstimates'
-import { sentOf } from './runRecovery'
+import { machineState, sentOf } from './runRecovery'
 import {
   LOCAL_LANE,
   orEnded,
@@ -268,6 +268,7 @@ export class GenerationRuns {
       this.#keep(kept)
       const { index: first, state, origin, told, press } = kept
       const sent = sentOf(kept, this.#use.costs.paid.all())
+      const machine = !sent && told?.video && machineState(state) ? { on: told.video.on, collect: mode.kind === 'collect' } : undefined
       // A platform order is fetched as sent, even if the person has since picked another version.
       const clip = !sent && mode.kind !== 'collect' ? told?.video : undefined
       const video = state === undefined ? clip : undefined
@@ -291,6 +292,7 @@ export class GenerationRuns {
             index: first,
             state: state === undefined ? sent?.state : state,
             ...(sent?.to ? { sent: { to: sent.to, ...(sent.request ? { request: sent.request } : {}) } } : {}),
+            ...(machine && { machine }),
           },
           ...(account ? { account } : {}),
           ...(capped
@@ -378,6 +380,13 @@ export class GenerationRuns {
           },
         })
       } catch (error) {
+        if (mode.kind === 'collect' && machine && error instanceof Unsubmitted) {
+          signal.throwIfAborted()
+          // Keep the same key in case a late receipt arrives, but a second restart must still wait for the person.
+          const { sent: _sent, ...waiting } = kept
+          mode.hold(waiting, run)
+          return
+        }
         this.#use.costs.ends(kept.job.node, signal)
         // What the requests before it made was paid for, so it stays when a later one fails or is cancelled.
         if (kept.results.length && !this.#use.results.finishGeneration(kept, kept.results.length - unseen)) throw error
@@ -607,6 +616,11 @@ export class GenerationRuns {
   callOff(node: string): void {
     const kept = this.#use.kept.list().find((entry) => entry.job.node === node)
     if (kept?.results.length) this.#use.results.finishGeneration(kept)
+    if (kept?.sent && kept.told?.video && machineState(kept.state)) {
+      const cancel = this.#use.runner.cancelMachine?.(kept.told.video.on, kept.state)
+      if (cancel) this.#use.alongside(cancel.catch(this.#use.error))
+      return
+    }
     const cancelled = AbortSignal.abort(new Error('cancelled'))
     const sent = this.#use.costs.paid.all().filter((r) => r.node === node && r.status === 'sent')
     for (const request of sent) this.fetch({ ...request, status: 'cancelling', at: Date.now() }, cancelled)
@@ -628,7 +642,7 @@ export class GenerationRuns {
     { job, index, state, origin }: KeptRun,
     to = this.#use.backends.platforms.platformOf(job.recipe.model, origin?.account),
   ): PaidRequest | undefined {
-    if (state === undefined) return undefined
+    if (state === undefined || machineState(state)) return undefined
     // The form the app's own platforms keep a job in; a machine's and an engine's are others.
     const platform = typeof state === 'object' && state !== null && 'operation' in state
     if (to === null || (!to && !platform)) return undefined

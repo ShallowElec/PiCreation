@@ -3,7 +3,6 @@
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
-import { placeOf } from '@picreation/kernel/shared/image'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { failed } from '../actions'
 import { api } from '../bridge'
@@ -233,11 +232,18 @@ export function AddPanel({
   const select = async (row: AddRow, id: string, where: string) => {
     if (saving) return
     const { here } = store.operation()
+    const live = () => {
+      const s = store.state
+      return !!ref.current && here() && s.online && !s.paused && !s.signedOut && holds(s, 'edit') && holds(s, 'run')
+    }
+    const chosen = () => store.state.backend.runsOn[id]
     setSaving(true)
     try {
       await api.runOn(id, where)
-      if (!ref.current || !here() || !holds(store.state, 'edit')) return
-      if (placeOf(store.state.backend, id) === where) pick(row)
+      // The RPC and the backend channel arrive independently. An inferred default is not a saved choice.
+      await store.until(() => !live() || chosen() !== undefined)
+      if (!live()) return
+      if (chosen() === where) pick(row)
       else toast('运行位置已更改，请重新选择')
       setAsking(null)
     } finally {
@@ -263,7 +269,7 @@ export function AddPanel({
       // What the row adds takes the focus before the key's default lands, as a new picture's description does, which
       // would start with a new line.
       e.preventDefault()
-      choose(current)
+      if (!e.repeat) choose(current)
     } else if (e.key === 'Tab') {
       e.preventDefault()
       if (current) setQuery(current.name)
@@ -299,7 +305,7 @@ export function AddPanel({
           if (e.key === 'Escape') {
             e.stopPropagation()
             if (!saving) setAsking(null)
-          } else if (moveInMenu(e.currentTarget, e.key)) e.preventDefault()
+          } else if ((e.key === 'Enter' && e.repeat) || moveInMenu(e.currentTarget, e.key)) e.preventDefault()
         }}
       >
         <button className="menu-item" autoFocus disabled={saving} onClick={() => setAsking(null)}>

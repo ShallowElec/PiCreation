@@ -23,6 +23,7 @@ import { mount } from '../../fakeDom'
 import { goTo, videoFromShot } from '../../pages'
 import { Store } from '../../store'
 import { linOf, storyOf } from '../../storyboard/fakeStory'
+import * as notices from '../../toast'
 import { register } from '../../unsaved'
 import type { AddRow } from '../addRows'
 import { stateBox, toScreen, type Camera, type Rect } from '../camera'
@@ -1348,6 +1349,68 @@ it('the board opens the shown version as a video draft once, without creating or
     },
     ({ store }) => goTo(store, { cards: ['p'], shot: 's3' }),
     ({ drafting }) => expect(drafting.draft).toBeNull(),
+  )
+})
+
+const chosenVideo = {
+  on: 'local',
+  recipe: {
+    ...shotRecipe,
+    model: 'n',
+    output: 'video' as const,
+    prompt: '',
+    negative: '电线',
+    width: 768,
+    height: 512,
+    duration: 8,
+    fps: 12,
+    seed: 42,
+    plugins: { test: { camera: 'pan' } },
+  },
+  castOut: ['lin'],
+}
+
+it('keeps the storyboard’s full video recipe instead of fitting the canvas default to the shot again', async () => {
+  await fromBoard(
+    'm',
+    ({ store }) => videoFromShot(store, 'p', chosenVideo),
+    ({ drafting, adding }) => {
+      expect(adding.opened).toBeNull()
+      expect(drafting.draft).toMatchObject({ moves: 'p', inputs: videoDraft.inputs, castOut: ['lin'] })
+      expect(drafting.draft?.recipe).toEqual(chosenVideo.recipe)
+      drafting.cancelDraft()
+    },
+  )
+})
+
+it.each(['frame', 'place', 'model', 'tier', 'duration', 'fps'] as const)('refuses a stale video %s on arrival', async (change) => {
+  const warning = vi.spyOn(notices, 'toast')
+  await fromBoard(
+    'm',
+    ({ store }) => {
+      videoFromShot(store, 'p', chosenVideo)
+      expect(store.state.workspace).toBe('canvas')
+      const { backend, doc } = store.state
+      if (change === 'frame') {
+        const results = [{ asset: `${'b'.repeat(64)}.png`, width: 4, height: 3 }]
+        const p = { ...picture, params: { ...picture.params, ...same, results } }
+        store.set({ doc: { ...doc, nodes: { ...doc.nodes, p } } })
+      } else if (change === 'place') store.set({ backend: { ...backend, runsOn: { n: 'other' } } })
+      else {
+        const models = backend.models.map((model) => {
+          if (model.id !== 'n') return model
+          if (change === 'model') return { ...model, capabilities: ['text-to-video' as const] }
+          if (change === 'tier') return { ...model, tiers: ['turbo'] }
+          return { ...model, limits: change === 'duration' ? { durations: [5] } : { fps: [24] } }
+        })
+        store.set({ backend: { ...backend, models } })
+      }
+    },
+    ({ drafting, adding }) => {
+      expect(drafting.draft).toBeNull()
+      expect(adding.opened).toBeNull()
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('重新选择'))
+    },
   )
 })
 
