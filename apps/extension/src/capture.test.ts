@@ -125,4 +125,43 @@ it.each([
     { site: 'liblib', page: PAGE, url: START, filename: 'style.safetensors', ...(row.cookie ? { cookie: row.cookie } : {}) },
   ])
   expect(cancelled).toEqual(row.cancelled)
+  expect(notes).toEqual([{ id: 'taken-over:3', title: row.refuse ? '加入下载队列失败' : '已加入下载队列' }])
+})
+
+it.each([
+  ['checking the page again', (error: Error) => vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(error)],
+  ['checking the remembered permission', (error: Error) => vi.spyOn(chrome.permissions, 'contains').mockRejectedValueOnce(error)],
+  ['reading the login', (error: Error) => vi.spyOn(chrome.cookies, 'getAll').mockRejectedValueOnce(error)],
+] as const)('reports the failure and leaves the browser downloading when %s fails after the offer', async (_, fail) => {
+  const item = download()
+  items = [item]
+  await remember(LIBLIB, KERNEL, true)
+  on.created?.(item)
+  await settled()
+  expect(notes).toEqual([{ id: 'take-over:3', title: '改用 PiCreation 下载' }])
+
+  const tell = vi.spyOn(chrome.notifications, 'create')
+  fail(new Error('服务不可用'))
+  on.clicked?.(notes[0]!.id)
+  await settled()
+
+  expect(tell).toHaveBeenCalledExactlyOnceWith(
+    'taken-over:3',
+    expect.objectContaining({ title: '加入下载队列失败', message: expect.stringContaining('服务不可用') }),
+  )
+  expect([captured, cancelled]).toEqual([[], []])
+})
+
+it('reports a browser cancellation failure without calling a queued download a failure', async () => {
+  items = [download()]
+  vi.spyOn(chrome.downloads, 'cancel').mockRejectedValueOnce(new Error('下载已结束'))
+  const tell = vi.spyOn(chrome.notifications, 'create')
+  on.clicked?.('take-over:3')
+  await settled()
+
+  expect(captured).toHaveLength(1)
+  expect(tell).toHaveBeenCalledExactlyOnceWith(
+    'taken-over:3',
+    expect.objectContaining({ title: '已加入下载队列', message: expect.stringContaining('未能取消浏览器下载：下载已结束') }),
+  )
 })
