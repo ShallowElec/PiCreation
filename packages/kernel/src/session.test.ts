@@ -43,7 +43,7 @@ import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
 import { shownPriceSchema, type NamedPlaces, type ShownPrice } from './shared/places'
-import { Backends, nothing, requestFor, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
+import { Backends, nothing, requestFor, Unsubmitted, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
@@ -6528,7 +6528,7 @@ describe('a card of a shot, made with the people and places of the shot', () => 
       if (!outcome.ok) throw new Error(outcome.message)
     }
     const fresh = () => freshness(session.bus.document, id)
-    return { ...opened, id, at, run, put, fresh, save, entity, record, checked }
+    return { ...opened, id, at, run, put, fresh, save, entity, record, checked, using }
   }
 
   async function clipOrder(settings: Record<string, Setting> = {}, submit?: (hooks: GenerateHooks) => Promise<void>) {
@@ -6611,6 +6611,91 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     expect(at().results[0]?.made?.inputs).toEqual(refusal ? undefined : [{ role: 'first', node, asset: file('a') }])
     if (!refusal) return
     expect(failures[0]).toMatchObject({ message: expect.stringContaining(refusal) })
+  })
+
+  /** Quit during the first upload. No remote order exists yet, although the key has been saved. */
+  async function heldClip(waitForLane = false) {
+    const uploading = Promise.withResolvers<void>()
+    const { id, node, start, session, using } = await clipOrder({ dock: DOCK }, async (hooks) => {
+      await hooks.submitted(0, { machine: 'remote', key: 'clip' })
+      return new Promise<never>((_, reject) => {
+        hooks.signal.addEventListener('abort', () => reject(hooks.signal.reason), { once: true })
+        uploading.resolve()
+      })
+    })
+    start()
+    await uploading.promise
+    await session.close(true)
+    const lookups: string[] = []
+    const cancelled: JobState[] = []
+    const remote: SessionBackends = {
+      ...using,
+      runner: (path) => ({
+        cancelMachine: async (_, state) => void cancelled.push(state),
+        generate: async (job, hooks) => {
+          const { state, machine } = hooks.from ?? {}
+          if (machine?.collect) {
+            lookups.push((state as { key: string }).key)
+            throw new Unsubmitted('远程机器尚未接收视频任务')
+          }
+          hooks.verifyVideo?.(job, 'fal')
+          await backends.runner(path).generate(job, hooks)
+        },
+      }),
+    }
+    const reopen = async (hold = false) => {
+      const next = await open(APP_NODE_TYPES, remote)
+      next.session.runs.hold(hold)
+      next.session.resume()
+      await next.session.runs.settled()
+      return next
+    }
+    return { ...(await reopen(waitForLane)), id, node, lookups, cancelled, reopen }
+  }
+
+  it.each([
+    ['same terms', null],
+    ['first frame', '镜头画面已更改'],
+    ['model field', '视频参数已更改'],
+    ['setting', '视频参数已更改'],
+    ['higher price', '运行前显示的是 ¥0.25'],
+  ] as const)(
+    'holds a machine clip with just a key across restarts, then checks the explicit continuation: %s',
+    async (change, refusal) => {
+      const first = await heldClip()
+      const { id, node, lookups } = first
+      const paused = [{ node: id, state: 'queued', paused: true }]
+      expect(first.runs()).toMatchObject(paused)
+      await first.session.close(true)
+      const { session, runs, idle } = await first.reopen()
+      expect(lookups).toEqual(['clip'])
+      expect(runs()).toMatchObject(paused)
+      expect(session.ledger.total()).toEqual([])
+      if (change === 'first frame') session.execute({ command: 'image.setCurrent', args: { id: node, index: 1 } }, undefined)
+      if (change === 'model field')
+        session.execute({ command: 'image.setRecipe', args: { id, recipe: { plugins: { workflow: { fast: true } } } } }, undefined)
+      if (change === 'setting') session.execute({ command: 'image.takeSettingOff', args: { id, entityId: 'dock' } }, undefined)
+      if (change === 'higher price') price = 0.251
+      session.continueRuns([id], undefined)
+      await idle()
+      const failures = runs()
+      expect(failures).toMatchObject(refusal ? [{ node: id, state: 'failed' }] : [])
+      expect(readImage(session.bus.document.nodes[id])?.results.length).toBe(refusal ? 0 : 1)
+      expect(session.ledger.total()).toEqual(refusal ? [] : [yuan(0.2)])
+      if (!refusal) return
+      expect(failures[0]).toMatchObject({ message: expect.stringContaining(refusal) })
+    },
+  )
+
+  it.each([true, false])('does not resurrect a cancelled upload on the next restart (before lookup: %s)', async (queued) => {
+    const { id, session, reopen, lookups, cancelled } = await heldClip(queued)
+    session.runs.cancel(id)
+    await session.close(true)
+    const after = await reopen()
+    expect(cancelled).toEqual(queued ? [{ machine: 'remote', key: 'clip' }] : [])
+    expect(lookups).toEqual(queued ? [] : ['clip'])
+    expect([after.runs(), after.session.ledger.total()]).toEqual([[], []])
+    expect(readImage(after.session.bus.document.nodes[id])?.results).toEqual([])
   })
 
   it.each(['refused', 'unanswered', 'accepted'] as const)('allows a provider retry only after a definite refusal (%s)', async (status) => {

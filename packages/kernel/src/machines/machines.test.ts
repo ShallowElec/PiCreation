@@ -9,7 +9,7 @@ import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-ap
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
-import { Backends, Starting, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
+import { Backends, Starting, Unsubmitted, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type WorkerKernel } from '../kernel'
@@ -371,6 +371,7 @@ function generate(
     account?: Account
     serverRate?: Cost | null
     verifyVideo?: GenerateHooks['verifyVideo']
+    agreed?: GenerateHooks['agreed']
     made?: (made: Made) => Promise<void>
     progress?: () => void
     init?: string
@@ -394,6 +395,7 @@ function generate(
       ...(options.account ? { account: options.account } : {}),
       ...(options.serverRate !== undefined && { serverRate: options.serverRate }),
       ...(options.verifyVideo && { verifyVideo: options.verifyVideo }),
+      ...(options.agreed && { agreed: options.agreed }),
       submitted: (_, state) => {
         ran.states.push(state)
         if (jobOf(state)) {
@@ -1737,6 +1739,103 @@ it('recovers an accepted clip at its submitted rate after losing the receipt, wi
   })
 })
 
+/** Stop the client after saving its key, either before submitting or just after the worker accepted the clip. */
+async function interruptedClip(cut: 'upload' | 'receipt') {
+  relay = await startRelay(server.port)
+  const first = await client()
+  const machine = await added(first)
+  const on = `fake@${machine.id}`
+  const init = join(dir, `${machine.id}.png`)
+  const data = new Uint8Array(64 * 64 * 4).fill(cut === 'upload' ? 94 : 93)
+  await writeFile(init, await codec.encode({ width: 64, height: 64, data }))
+  const clip: Job = { ...video(), inputs: [{ role: 'first', node: 'still', asset: `${'a'.repeat(64)}.png` }] }
+  const put = worker.files.put.bind(worker.files)
+  const upload = vi.spyOn(worker.files, 'put').mockImplementationOnce((...args) => {
+    if (cut === 'upload') relay.cut()
+    return put(...args)
+  })
+  const dispatch = worker.dispatch.bind(worker)
+  const submits: unknown[] = []
+  const calls = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const answer = await dispatch(name, args, ctx)
+    if (name === 'jobsSubmit') submits.push((args as unknown[])[2])
+    if (cut === 'receipt' && name === 'jobsSubmit') relay.cut()
+    return answer
+  })
+  const stop = new AbortController()
+  const { ran, done } = generate(first, clip, { init, serverRate: null, signal: stop.signal })
+  await reaches(first, machine.id, 'lost')
+  // Even if only the initial handover made it to disk, the key still identifies an accepted job.
+  const state = ran.states[0]!
+  const key = (state as { key: string }).key
+  await first.close()
+  stop.abort(new Error('应用退出'))
+  await expect(done).rejects.toThrow('应用退出')
+  calls.mockRestore()
+  upload.mockRestore()
+  relay.restore()
+
+  const next = await client(first.folder)
+  await reaches(next, machine.id, 'connected')
+  let dropLookup = cut === 'receipt'
+  const lookups = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const result = await dispatch(name, args, ctx)
+    if (dropLookup && name === 'jobsList') {
+      dropLookup = false
+      relay.cut()
+    }
+    return result
+  })
+  const from = { index: 0, state, machine: { on, collect: true } }
+  const orders = () => [
+    ...submits,
+    ...lookups.mock.calls.flatMap(([name, args]) => (name === 'jobsSubmit' ? [(args as unknown[])[2]] : [])),
+  ]
+  const heard = () => lookups.mock.calls.map(([name]) => name)
+  return { next, clip, from, on, init, heard, orders, key, machine }
+}
+
+it('collects an accepted clip by its saved key after restart and a second disconnect without uploading or submitting again', async () => {
+  const { next, clip, from, heard, orders, key, machine } = await interruptedClip('receipt')
+  const found = generate(next, clip, { from, serverRate: null })
+  await reaches(next, machine.id, 'lost')
+  relay.restore()
+  await found.done
+  expect(found.ran.made.map((made) => made.outputs[0]?.kind)).toEqual(['video'])
+  expect(heard().filter((name) => name === 'jobsList').length).toBeGreaterThanOrEqual(2)
+  expect(heard()).not.toContain('storeHas')
+  expect(orders()).toEqual([key])
+})
+
+it('holds a restarted upload with no receipt and reprices before explicit continuation under the original key', async () => {
+  const { next, clip, from, on, init, heard, orders, key } = await interruptedClip('upload')
+  await expect(generate(next, clip, { from, serverRate: null }).done).rejects.toBeInstanceOf(Unsubmitted)
+  expect(heard()).toContain('jobsList')
+  expect(heard()).not.toContain('storeHas')
+  expect(orders()).toEqual([])
+  const resume = { ...from, machine: { on, collect: false } }
+  const verifyVideo = (job: Job, backend: string) => {
+    if (job.inputs[0]?.asset !== clip.inputs[0]?.asset || backend !== on) throw new RunFailure('视频输入已变')
+  }
+  const continueAt = (limit: number) =>
+    generate(next, clip, {
+      init,
+      from: resume,
+      serverRate: null,
+      verifyVideo,
+      agreed: async (_, check) => {
+        const quote = await check(clip.recipe)
+        if (!quote.cost || quote.cost.amount > limit) throw new RunFailure('视频价格已变')
+      },
+    })
+  await expect(continueAt(0).done).rejects.toThrow('视频价格已变')
+  expect(orders()).toEqual([])
+  const confirmed = continueAt(1)
+  await confirmed.done
+  expect(confirmed.ran.made[0]?.outputs[0]?.kind).toBe('video')
+  expect(orders()).toEqual([key])
+})
+
 it('waits to submit while the connection went during an upload, then submits and runs', async () => {
   relay = await startRelay(server.port)
   const c = await client()
@@ -2050,6 +2149,52 @@ it('keeps a worker’s token in the vault, taking it out of a machines.json that
   await c.close()
   // Read back from the vault at the next start.
   await reaches(await client(folder), old.id, 'connected')
+})
+
+it('removes a machine only after cancelling its sole accepted job even when its submit receipt has not arrived', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const accepted = Promise.withResolvers<string>()
+  const receipt = Promise.withResolvers<void>()
+  const dispatch = worker.dispatch.bind(worker)
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const answer = await dispatch(name, args, ctx)
+    if (name === 'jobsSubmit') {
+      accepted.resolve((answer as { job: string }).job)
+      await receipt.promise
+    }
+    return answer
+  })
+  const { done } = generate(c, job(400))
+  const ending = expect(done).rejects.toThrow('远程机器已移除')
+  try {
+    const events = ended(await accepted.promise)
+    await c.machines.remove(machine.id)
+    expect((await events).at(-1)?.type).toBe('cancelled')
+  } finally {
+    receipt.resolve()
+  }
+  await ending
+})
+
+it('keeps the cancellation key when a machine loses the submission reply and is removed while offline', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const jobs = firstSubmitAnswerLost()
+  const { done } = generate(c, job(400))
+  await reaches(c, machine.id, 'lost')
+  const events = ended(jobs[0]!)
+  const ending = expect(done).rejects.toThrow('尚未确认在途任务已取消')
+  await expect(c.machines.remove(machine.id)).rejects.toThrow('请重新连接后再移除')
+  await ending
+  relay.restore()
+  await c.machines.connect(machine.id)
+  await reaches(c, machine.id, 'connected')
+  expect((await events).at(-1)?.type).toBe('cancelled')
+  await c.machines.remove(machine.id)
+  expect(c.machines.list()).toEqual([])
 })
 
 it('ends a run and cancels its job when its machine is removed', async () => {
@@ -2786,7 +2931,7 @@ it('cancels a job whose submit is answered while its machine is being removed', 
   const c = await client()
   const liar = await lyingWorker([])
   const [submitted, cancelled] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
-  Object.assign(liar.answers, { '/rpc/jobsCancel': null })
+  Object.assign(liar.answers, { '/rpc/jobsCancel': null, '/rpc/jobsList': { jobs: [] } })
   liar.going.push({ seq: 0, at: 0, type: 'running' })
   relay = await startRelay(Number(new URL(liar.url).port))
   const calls = (name: string) => liar.calls.filter((url) => url === `/rpc/${name}`).length

@@ -47,6 +47,15 @@ interface HeldRun {
 
 const INTERRUPTED_PAID = '已中断：平台可能已经计费'
 
+/** A remote worker's handover, not a platform order even if the model now runs on one. */
+export const machineState = (state: KeptRun['state']): state is { machine: string; key: string } =>
+  typeof state === 'object' &&
+  state !== null &&
+  'machine' in state &&
+  typeof state['machine'] === 'string' &&
+  'key' in state &&
+  typeof state['key'] === 'string'
+
 /** The request kept separately from its generation, if a platform has it. */
 export function sentOf({ job, index, sent }: KeptRun, requests: readonly PaidRequest[]): PaidRequest | undefined {
   return sent
@@ -170,7 +179,10 @@ export class RunRecovery {
         if (recovery !== 'finished' && this.#use.edits.bus.document.nodes[node]) this.#use.runs.restore(recovery)
         continue
       }
-      const run = this.#use.generation.restore(kept, { kind: 'collect', hold: (made, after) => this.#hold(restOf(made), after) })
+      const run = this.#use.generation.restore(kept, {
+        kind: 'collect',
+        hold: (next, after) => this.#hold(next.sent ? restOf(next) : next, after),
+      })
       const { node, recipe, inputs, cast } = kept.job
       // It runs the recipe it was queued with, whose model may not be its picture's now.
       this.#use.runs.add(
@@ -388,7 +400,7 @@ export class RunRecovery {
       if (!sent || open || index >= job.recipe.count) continue
       const { sent: _, ...unsent } = kept
       // With nothing kept of the request it is on, that never left for its platform, so the run is held as one not started.
-      if (this.#use.generation.lane(job.node, job.recipe.model, origin).id.startsWith('cloud:'))
+      if (!machineState(kept.state) && this.#use.generation.lane(job.node, job.recipe.model, origin).id.startsWith('cloud:'))
         this.#use.kept.set(unsent).catch(this.#use.error)
       else if (!quitting) over.add(job.node)
     }

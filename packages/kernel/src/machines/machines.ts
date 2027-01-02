@@ -380,8 +380,8 @@ export class Machines {
   }
 
   /**
-   * Removes a machine, ending the runs on it (`Machine.hide`), and charges what it still owes; what it could not tell the
-   * worker is dropped with it, and so are the host keys pinned for it, as no machine has its id again.
+   * Removes a machine, ending its runs (`Machine.hide`) and charging what it still owes. A submit with a lost receipt
+   * must be reconciled first. The host keys pinned for the machine go with it, as no machine has its id again.
    */
   async remove(id: string): Promise<void> {
     const machine = this.#get(id)

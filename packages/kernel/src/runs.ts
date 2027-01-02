@@ -619,7 +619,7 @@ export class RunQueue {
     const job = this.#jobOf(run)
     if (!job) return
     const { cost: _, ...same } = job
-    job.rest = { ...same, ...held, run: rest, paused: true, initial: false }
+    job.rest = { ...same, ...held, run: rest, paused: true, initial: held.kind === 'generate' && !held.partial }
   }
 
   /** While `held`, no run that waits starts: the session is closing, or goes on after all once it is not. */
