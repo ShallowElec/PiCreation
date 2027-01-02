@@ -914,7 +914,7 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
         })
       }
     },
-    [store, setDraft, select, keepWords, dropStart],
+    [store, setDraft, select, keepWords, dropStart, changeDraft],
   )
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is

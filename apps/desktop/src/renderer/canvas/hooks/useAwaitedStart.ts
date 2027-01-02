@@ -31,7 +31,7 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
   }, [store, waiting])
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (!waiting || !ready || asked?.picture !== waiting) return
+    if (!waiting || !ready || translating || asked?.picture !== waiting) return
     const { current } = store.operation()
     const { isChanged, stop } = act.watchChanges(store, (doc) => act.runsWith(doc, waiting), { since: asked.runsWith })
     store.set({ awaitingStart: null })

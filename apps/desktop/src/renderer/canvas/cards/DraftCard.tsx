@@ -144,8 +144,11 @@ export function DraftCard({
   const joined = fromText ? composePrompt(words, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft)) : words
   const settingsOfDraft = cast.length ? act.newSettings(doc, of, recipe) : cast
   const prompt = settingsOfDraft.length ? withSettings(joined, settingsOfDraft) : joined
-  const planned = planForCard(backend, prompt === recipe.prompt ? recipe : { ...recipe, prompt }, linkedInputs, cast)
+  const runs = { ...recipe, prompt, negative: withAvoided(recipe.negative, settingsOfDraft) }
+  const planned = planForCard(backend, runs, linkedInputs, cast)
   const modelMenu = useState(false)
+  const target = draftKey(draft)
+  const translating = useStore(store, (s) => s.translating.has(target))
   const {
     blocked,
     issue,

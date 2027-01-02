@@ -447,7 +447,7 @@ export function useEditMode(m: EditMode) {
       const join = text ? (text.mode ?? null) : undefined
       const of = {
         ...(cast.length && { cast }),
-        keepSampling: { steps: true, cfg: true },
+        keepSampling: startKeys(recipe),
         sameSeed: copy.seed,
       }
       startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, of, undefined, join)
