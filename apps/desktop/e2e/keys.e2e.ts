@@ -63,6 +63,13 @@ test('Ctrl+D makes a variant of the selected picture beside it', async () => {
     await makePicture(window, [0.4, 0.3], '灯塔')
     await node(window, '灯塔').click()
     await window.keyboard.press('Control+d')
+    const variant = window.getByRole('dialog', { name: '生成变体' })
+    const one = variant.getByRole('radio', { name: '1 张' })
+    await expect(one).toBeFocused()
+    await expect(variant.getByRole('button', { name: '生成 1 张' })).toBeEnabled()
+    await expect(node(window, '灯塔')).toHaveCount(1)
+    await window.keyboard.press('Tab')
+    await window.keyboard.press('Enter')
     await expect(node(window, '灯塔')).toHaveCount(2)
     const [a, b] = await Promise.all([boxOf(media(window, '灯塔').first()), boxOf(media(window, '灯塔').last())])
     const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y

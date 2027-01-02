@@ -17,6 +17,7 @@ import {
   shotPrompt,
   shownResult,
   wordedRecipe,
+  type Recipe,
 } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
@@ -33,10 +34,12 @@ import {
   type SetStateAction,
 } from 'react'
 import * as act from '../../actions'
+import { fixedSeed, type VariantOrder } from '../../actions/image'
 import { isNarrow, isSheet } from '../../narrow'
 import { goTo } from '../../pages'
 import { usePanel } from '../../panels'
 import { drafterOf, holds, NO_FOCUS, useStore, type PictureAsked, type Store } from '../../store'
+import { toast } from '../../toast'
 import { fit, fitInto, sameSight, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
@@ -180,7 +183,8 @@ export function useEditMode(m: EditMode) {
     [store],
   )
   const variant = useCallback(
-    (id: string) => void act.createVariant(store, id).then((created) => created && setSelection(new Set([created]))),
+    (id: string, order: VariantOrder) =>
+      void act.createVariant(store, id, order).then((created) => created && setSelection(new Set([created]))),
     [store, setSelection],
   )
   const unfolded = useStore(store, (s) => paramsOpen(s))
@@ -396,27 +400,38 @@ export function useEditMode(m: EditMode) {
    * the text's words are not in it twice; unless the line no longer makes that result (`snippetDifference`), as it was
    * made before the line or with other words or another join: the new one then takes the prompt the result was made
    * with, and no line, so it makes another like it. It is of no shot, so the words of a shot the picture follows are its
-   * own.
+   * own. For a single exact copy, freeze the complete prompt instead: a later change of a snippet must not change it.
    */
   const sameAs = useCallback(
-    (id: string, result?: number) => {
+    (id: string, result?: number, seed?: 'fixed') => {
       const item = byId.get(id)
       if (!item?.p.recipe) return
       const { doc } = store.state
-      const made = item.p.results[result ?? item.p.current]?.made
+      const index = result ?? item.p.current
+      const original = item.p.results[index]
+      const made = original?.made
       if ((made?.recipe ?? item.p.recipe).creation?.studio) {
-        store.set({ studio: { id, result: result ?? item.p.current, reuse: true } })
+        store.set({ studio: { id, result: index, reuse: true } })
         return
       }
-      const source = promptSource(doc, id)
+      const edited = index === item.p.current && shownResult(item.p)?.asset !== original?.asset
+      const copy = fixedSeed(store.state, made, edited)
+      const source = seed === 'fixed' ? undefined : promptSource(doc, id)
       const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
-      const was =
-        made && source && !text
-          ? { ...made.recipe, negative: made.ownNegative ?? made.recipe.negative }
-          : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
-      // What its settings look like comes with them again, so taking one off takes that away too.
-      const follows = promptOf(doc, id, { ...was, prompt: '' }).text === was.prompt
-      const recipe = { ...was, prompt: (follows && shotPrompt(doc, item.p.shotId, was.output, [])) || was.prompt }
+      let recipe: Recipe
+      if (seed === 'fixed') {
+        if (!made || copy.seed === null) return
+        recipe = { ...made.recipe, count: 1, seed: copy.seed }
+        toast(`已固定原图种子 ${copy.seed}${copy.caution ? `，${copy.caution}` : ''}`)
+      } else {
+        const was =
+          made && source && !text
+            ? { ...made.recipe, negative: made.ownNegative ?? made.recipe.negative }
+            : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
+        // What its settings look like comes with them again, so taking one off takes that away too.
+        const follows = promptOf(doc, id, { ...was, prompt: '' }).text === was.prompt
+        recipe = { ...was, prompt: (follows && shotPrompt(doc, item.p.shotId, was.output, [])) || was.prompt }
+      }
       const cast = (made ? (made.cast ?? []) : settingsFor(doc, id, recipe)).map(({ entityId, revisionId }) => ({ entityId, revisionId }))
       const pictures = made
         ? made.inputs.flatMap((i) => (doc.nodes[i.node] && !isSettingNode(i.node) ? [{ from: i.node, role: i.role }] : []))
@@ -433,7 +448,7 @@ export function useEditMode(m: EditMode) {
       const of = {
         ...(cast.length && { cast }),
         keepSampling: startKeys(recipe),
-        ...(made?.seed !== undefined && { sameSeed: made.seed }),
+        sameSeed: copy.seed,
       }
       startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, of, undefined, join)
     },

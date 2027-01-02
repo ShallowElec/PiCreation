@@ -1,7 +1,16 @@
-import { thumbUrl, type EnvInfo, type OpenRequest, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
+import {
+  previewUrl,
+  thumbUrl,
+  type EnvInfo,
+  type OpenRequest,
+  type PluginInfo,
+  type RunState,
+  type Session,
+} from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
-import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { likedPicks, resolvePick } from '@picreation/kernel/shared/delivery'
+import { defaultRecipe, IMAGE, readImage, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { workload } from '@picreation/kernel/shared/performance'
 import type { JobCheck, NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
@@ -2248,6 +2257,127 @@ it('the one picture selected lists its results under its picture, one to show on
 
 /** Three results of the picture, each its own file, as a run lists them. */
 const three = [1, 2, 3].map((n) => ({ ...result, asset: `${String(n).repeat(64)}.png` }))
+
+const paint = { ...step('s1'), kind: 'test.steps:inpaint', settings: { mask: `${'b'.repeat(64)}.png` } }
+const painted = { ...result, asset: `${'c'.repeat(64)}.png`, made: { input: ASSET, step: callOf(paint) } }
+const cut = { ...step('s2'), settings: { background: 'transparent' } }
+const cutOut = { ...result, asset: `${'d'.repeat(64)}.png`, width: 256, made: { input: painted.asset, step: callOf(cut) } }
+const editedPicture = {
+  results: [three[0]!, { ...result, liked: true }],
+  current: 1,
+  steps: [paint, cut],
+  outputs: { s1: painted, s2: cutOut },
+}
+
+it.each<[string, typeof card]>([
+  ['at rest', card],
+  ['selected', soloCard],
+  ['open', opened],
+])('an edited card %s likes the whole result and exports the finished picture even while previewing the original', async (_, draw) => {
+  const store = storeWith(picture(editedPicture))
+  const execute = vi.spyOn(api, 'execute').mockClear().mockRejectedValue(new Error('Unexpected edit'))
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const steps = vi.spyOn(api, 'runSteps').mockClear().mockRejectedValue(new Error('Unexpected run'))
+  actions.run.mockClear()
+  const page = mount(draw(store))
+  await page.settle()
+  const image = (name: string) => page.tagged('img').find((i) => i.alt === name)?.src
+  const original = () => page.tagged('button').find((b) => b['aria-label'] === '查看原图')
+  expect([image('原图'), image('成图'), image('黄昏灯塔')]).toEqual([thumbUrl(ASSET), thumbUrl(cutOut.asset), thumbUrl(cutOut.asset)])
+  expect(original()?.['aria-description']).toContain('喜欢标记属于整条结果，导出当前结果时使用成图')
+  expect(page.tagged('img').some((i) => i.src?.includes(paint.settings.mask))).toBe(false)
+  expect(page.said().includes('第 2 张，喜欢')).toBe(draw === opened)
+
+  await page.click('查看原图')
+  expect(image('黄昏灯塔（原图）')).toBe(thumbUrl(ASSET))
+  expect(String(original()?.['aria-pressed'])).toBe('true')
+  expect(said(page)).toContain('已喜欢此结果')
+  const { doc } = store.state
+  const [pick] = likedPicks(doc)
+  const current = readImage(doc.nodes['n1'])
+  expect(current && pick && resolvePick(current, pick)?.file.asset).toBe(cutOut.asset)
+  expect(page.tagged('div').some((d) => d.class?.includes('see-through'))).toBe(false)
+  await page.fire('keydown', '查看原图', { key: 'Escape' })
+  expect(image('黄昏灯塔')).toBe(thumbUrl(cutOut.asset))
+  await page.click('查看原图')
+  await page.click('查看成图')
+  expect(image('黄昏灯塔')).toBe(thumbUrl(cutOut.asset))
+  expect(page.tagged('div').some((d) => d.class?.includes('see-through'))).toBe(true)
+  expect(store.state.doc.nodes['n1']?.params).toMatchObject({ current: 1, results: [{}, { asset: ASSET, liked: true }] })
+  expect([commandsOf(execute), actions.run.mock.calls, run.mock.calls, steps.mock.calls]).toEqual([[], [], [], []])
+})
+
+it('shows the original thumbnail immediately while the full original decodes', async () => {
+  const decoded = Promise.withResolvers<void>()
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => decoded.promise
+    },
+  )
+  const page = mount(soloCard(storeWith(picture(editedPicture)), { thumb: 1024 }))
+  await page.click('查看原图')
+  const preview = () => page.tagged('img').find((i) => i.alt === '黄昏灯塔（原图）')?.src
+  expect(preview()).toBe(thumbUrl(ASSET))
+  await page.settle(() => decoded.resolve())
+  expect(preview()).toBe(thumbUrl(ASSET, 1024))
+})
+
+it('previewing an imported original as a viewer leaves the edited picture at the other end of its wire', async () => {
+  const source = picture({ ...editedPicture, recipe: null, results: [{ asset: ASSET, width: 512, height: 384 }], current: 0 })
+  const store = storeWith(source, [], ['view'])
+  store.set({
+    doc: {
+      nodes: { n1: source, n2: { ...picture({ name: '海岸' }), id: 'n2' } },
+      edges: { e1: { id: 'e1', from: { node: 'n1', port: 'out' }, to: { node: 'n2', port: 'init' } } },
+    },
+  })
+  const page = mount(
+    <>
+      {card(store, { feeds: true })}
+      {opened(store, { id: 'n2', wired: 'init:e1' })}
+    </>,
+  )
+  await page.click('查看原图')
+  expect(page.tagged('img')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ alt: '黄昏灯塔（原图）', src: thumbUrl(ASSET) }),
+      expect.objectContaining({ alt: '黄昏灯塔', src: thumbUrl(cutOut.asset) }),
+    ]),
+  )
+  await page.fire('focusout', '查看原图')
+  expect(page.tagged('img').some((i) => i.alt === '黄昏灯塔（原图）')).toBe(false)
+})
+
+it.each<[string, Partial<ImageParams>]>([
+  ['a step that has not run', { steps: [paint] }],
+  ['a disabled step', { steps: [{ ...paint, on: false }], outputs: { s1: painted } }],
+  ['an output made from a different result', { ...editedPicture, current: 0 }],
+  ['a step that returned its input', { steps: [paint], outputs: { s1: { ...painted, asset: ASSET } } }],
+  ['a picture with no original', { ...editedPicture, results: [], current: 0 }],
+])('offers no original comparison for %s', async (_, params) => {
+  const page = mount(soloCard(storeWith(picture(params))))
+  await page.settle()
+  expect(page.said()).not.toContain('查看原图')
+  expect(page.tagged('img').some((i) => i.src?.includes(paint.settings.mask))).toBe(false)
+})
+
+it('a live preview takes over from the original, and a newly chosen edit comes back as the card picture', async () => {
+  const store = storeWith(picture(editedPicture))
+  const page = mount(soloCard(store))
+  await page.click('查看原图')
+  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, preview: 2 }
+  await page.settle(() => store.set({ runs: new Map([['n1', run]]) }))
+  expect(page.said()).not.toContain('查看原图')
+  expect(page.tagged('img').map((i) => i.src)).toEqual([thumbUrl(cutOut.asset), previewUrl('n1', 2)])
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect(page.tagged('img').find((i) => i.alt === '黄昏灯塔')?.src).toBe(thumbUrl(cutOut.asset))
+  await page.click('查看原图')
+  const next = picture({ ...editedPicture, steps: [paint, { ...cut, on: false }] })
+  await page.settle(() => store.set({ doc: { nodes: { n1: next }, edges: {} } }))
+  expect(page.tagged('img').find((i) => i.alt === '黄昏灯塔')?.src).toBe(thumbUrl(painted.asset))
+})
 
 it('the strip shows the result shown as its edit steps made it, as the card shows it, and the others as made', async () => {
   const edited = `${'e'.repeat(64)}.png`

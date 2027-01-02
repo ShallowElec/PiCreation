@@ -43,7 +43,7 @@ export const APP_COMMANDS = [
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
   // Opens the selected picture's grid form in the inspector, whose cells it then makes and runs.
-  { id: 'sweep', title: '参数网格…', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
+  { id: 'sweep', title: '对比参数…', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
   { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
   // A step through the selected card's results.
   { id: 'previousResult', title: '上一个结果', category: '图片', effect: 'edit', when: 'scope.edit' },
@@ -143,7 +143,7 @@ export const APP_COMMAND_ACTIONS: Record<AppCommand, Omit<Action, 'title'> | { o
     at: 'canvas',
     risks: ['money', 'send', 'code'],
     undo: 'step',
-    note: '每种组合新建一张图片并生成；撤销会去掉新图片，已花的钱不退；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
+    note: '打开对比参数，点击生成网格后每种组合新建一张卡片，按原数量生成；撤销会去掉新卡片，已花的钱不退；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
   },
   like: { of: 'image.like' },
   previousResult: { of: 'image.setCurrent' },

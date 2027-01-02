@@ -103,6 +103,7 @@ export function ControlRow({
   recipe,
   run,
   choosing,
+  modelMenu,
   tools,
   settings,
   locked = false,
@@ -117,6 +118,7 @@ export function ControlRow({
   recipe: Recipe
   run?: ReactNode
   choosing?: readonly [boolean, (open: boolean) => void]
+  modelMenu?: readonly [boolean, (open: boolean) => void]
   tools?: ReactNode
   /** ⚙ of a new picture not made yet, a menu: 更多参数 of one that is opens from its toolbar. */
   settings?: ReactNode
@@ -171,7 +173,7 @@ export function ControlRow({
               recipe={recipe}
               node={node}
               draft={draft}
-              {...(node !== undefined && { shown: choosingModel })}
+              shown={node === undefined ? modelMenu : choosingModel}
             />
             {placed && <PlaceChip store={store} recipe={recipe} node={node} draft={draft} choosing={choosing} />}
             {sized && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} custom={node === undefined} />}

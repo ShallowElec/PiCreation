@@ -698,6 +698,7 @@ test.describe('on a phone', () => {
       await makePicture(page, [0.5, 0.3], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       await page.keyboard.press('Control+d')
+      await page.getByRole('dialog', { name: '生成变体' }).getByRole('button', { name: '生成 1 张' }).tap()
       await expect(node(page, '雾中灯塔')).toHaveCount(2)
       await page.keyboard.press('Control+a')
       await expect(page.locator('.selection-bar')).toContainText('已选 2 张')
@@ -717,7 +718,7 @@ test.describe('on a phone', () => {
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const sheet = await openParams(page)
       // The models to compare with, the longest and widest menu there.
-      await sheet.getByRole('button', { name: '对比与网格', exact: true }).tap()
+      await sheet.getByRole('button', { name: '对比模型', exact: true }).tap()
       await sheet.locator('[data-tip="同时用其他模型生成"]').tap()
       const menu = page.locator('.menu')
       await expect(menu).toBeVisible()

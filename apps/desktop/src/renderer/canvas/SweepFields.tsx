@@ -1,5 +1,5 @@
 /**
- * The sweep fields inside a picture's recipe bar: one or two axes, each a kind and its values, how many pictures the
+ * The sweep fields at the top of the inspector: one or two axes, each a kind and its values, how many pictures the
  * grid makes with about how long and what it would take, and 生成网格. The grid itself is `sweep` (shared/sweep.ts).
  */
 import { useState, type ReactNode } from 'react'
@@ -39,7 +39,7 @@ import { recipeStop } from './CardControls'
 import { Chip, MenuItem, NameChip } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { keyWanted } from './ModelPicker'
-import { mayCharge, useServerRate } from './RecipeBar'
+import { mayCharge, runsFree, useServerRate } from './RecipeBar'
 
 const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'quality', 'lora', 'prompt', 'sampler']
 
@@ -72,6 +72,17 @@ function fitDrafts([first, second]: [Draft, Draft], kinds: AxisKind[]): [Draft, 
   return [across, down]
 }
 
+// The compact names stay on the resulting cards, whose columns need to line up.
+const PARAMETER = { ...axisName, cfg: '提示词强度（CFG）' }
+const HELP: Partial<Record<AxisKind, string>> = {
+  cfg: '数值越大，画面通常越贴近提示词。',
+  seed: '换个种子，试试不同的构图和细节。',
+  steps: '步数越多，细化画面的时间通常越长。',
+  lora: '权重越大，LoRA 对画面的影响越强。',
+  sampler: '用不同的方法逐步生成画面，比较纹理和细节。',
+  prompt: '每次用一个新词替换提示词里的原词。',
+}
+
 // A hint opens with 「例如」, so an empty field never reads as values already set.
 const PLACEHOLDER: Record<AxisKind, string> = {
   seed: '例如 1, 2, 3 或 随机 4',
@@ -102,7 +113,8 @@ const empty = (kind: AxisKind | null): Draft => ({ kind, text: '', search: '', l
  */
 const untouched = ({ kind, picks }: Draft) => (kind === 'model' || kind === 'sampler' || kind === 'quality') && !picks?.length
 
-const WAITING = blockedTip('unset', '每条轴至少两个值')
+const MORE_VALUES = '至少选两个值，输入时用逗号隔开'
+const WAITING = blockedTip('unset', MORE_VALUES)
 
 /** The 质量 a model axis makes model `model`'s cells at: the recipe's own where the model has it, as fitting keeps it. */
 const tierFor = (recipe: Recipe, model: string, backend: BackendInfo) => fitChange(recipe, { model }, backend).tier
@@ -265,10 +277,11 @@ function AxisFields({
   const lora = draft.lora || recipe.loras[0]?.id || loras[0]?.id || ''
   const listed = kind === 'model' || kind === 'sampler' || kind === 'quality' ? kind : null
   const picks = draft.picks ?? (listed ? ownPicks(listed, recipe, backend) : [])
+  const help = kind ? HELP[kind] : undefined
   return (
-    <div className="sweep-axis">
+    <div className="sweep-axis" role="group" aria-label={label} aria-description={help}>
       <span className="sweep-label">{label}</span>
-      <Chip label={kind ? axisName[kind] : '无'} title={`${label}参数`}>
+      <Chip label={kind ? PARAMETER[kind] : '无'} title={`${label}参数`}>
         {(close) =>
           [...(optional ? [null] : []), ...kinds].map((k) => (
             <MenuItem
@@ -280,7 +293,7 @@ function AxisFields({
               }}
               {...(k && k !== kind && k === other.kind && { taken: `已用于${otherLabel}` })}
             >
-              {k ? axisName[k] : '无'}
+              {k ? PARAMETER[k] : '无'}
             </MenuItem>
           ))
         }
@@ -351,6 +364,7 @@ function AxisFields({
           onChange={(e) => set({ text: e.target.value })}
         />
       )}
+      {help && <span className="sweep-help">{help}</span>}
     </div>
   )
 }
@@ -393,7 +407,7 @@ export function SweepFields({
       const [first, second] = fitDrafts(d, kinds)
       return i === 0 ? [draft, second] : [first, draft]
     })
-  const checks = useCheck(store, id, 'cells' in plan ? othersIn(fitting(plan.cells), recipe) : [])
+  const checks = useCheck(store, id, 'cells' in plan ? othersIn(plan.runs, recipe) : [])
   const library = useStore(store, (s) => s.models)
   const plugins = useStore(store, (s) => s.plugins)
   const envs = useStore(store, (s) => s.envs)
@@ -404,16 +418,25 @@ export function SweepFields({
     const why = recipeStop({ backend, models: library, plugins, envs, principal }, r)
     return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? null)
   }
-  const rate = useServerRate(store, 'cells' in plan ? fitting(plan.cells).map((c) => c.recipe.model) : [])
+  const models = 'cells' in plan ? plan.runs.map((c) => c.recipe.model) : []
+  const rate = useServerRate(store, models)
   // The picture's own lack, not a model's: with no words none of its cells would be made.
   const wordless = useStore(store, (s) => wordsBlocker(s.doc, id, s.backend))
+  const unit = recipe.output === 'video' ? '段' : '张'
   const status =
     'cells' in plan
-      ? summary(plan, recipe, { backend, rate, wordless }, checks, stop, (r) => modelName(backend, library.models, r))
-      : // An axis waiting for its values is not a mistake: its empty field already hints what goes there.
-        { facts: [], prices: [], lacks: null, unsupported: null, notes: 'refused' in plan ? plan.refused : '', bad: 'refused' in plan }
+      ? summary(plan, recipe.count, unit, { backend, rate, wordless, models }, checks, stop, (r) => modelName(backend, library.models, r))
+      : {
+          facts: [],
+          prices: [],
+          lacks: null,
+          unsupported: null,
+          notes: 'refused' in plan ? plan.refused : MORE_VALUES,
+          bad: 'refused' in plan,
+        }
   return (
     <div className="sweep">
+      <span>{`选 1–2 项参数，每种组合生成 ${recipe.count} ${unit}。`}</span>
       <AxisFields
         label="横轴"
         otherLabel="纵轴"
@@ -433,7 +456,7 @@ export function SweepFields({
         change={change(1)}
       />
       <div className="sweep-foot">
-        <span className={`bar-status${status.bad ? ' bad' : ''}`}>
+        <span className={`bar-status${status.bad ? ' bad' : ''}`} aria-live="polite" aria-atomic="true">
           {status.facts.map(({ text, tip }) => (
             <Tag key={text} tip={tip}>
               {text}
@@ -467,7 +490,8 @@ export function SweepFields({
   )
 }
 
-type Plan = { refused: string } | { waiting: true } | { cells: Cell[]; skipped: string[]; title: string }
+type Grid = { cells: Cell[]; runs: Cell[]; skipped: string[]; title: string }
+type Plan = { refused: string } | { waiting: true } | Grid
 
 /** The grid the drafts make, with its title; or that an axis has no values yet, or why they make none. */
 function planOf(drafts: [Draft, Draft], recipe: Recipe, backend: BackendInfo, roles: readonly Role[], random: () => number): Plan {
@@ -482,11 +506,10 @@ function planOf(drafts: [Draft, Draft], recipe: Recipe, backend: BackendInfo, ro
   // An untouched axis waits only while the grid lacks the second cell it would give; beside two values it is the grid.
   if (drafts.some(untouched) && axes.reduce((n, a) => n * a.values.length, 1) < 2) return { waiting: true }
   const made = sweep(recipe, axes, backend, roles, random)
-  return 'cells' in made ? { ...made, title: `参数网格：${axes.map((a) => axisName[a.kind]).join(' × ')}` } : made
+  if (!('cells' in made)) return made
+  const runs = made.cells.filter((c) => !c.blocked)
+  return { ...made, runs, title: `对比参数：${axes.map((a) => axisName[a.kind]).join(' × ')}` }
 }
-
-/** The cells that are what their names say, which a grid starts where they can run. */
-const fitting = (cells: Cell[]) => cells.filter((c) => !c.blocked)
 
 const samePick = (a: act.ModelPick, b: act.ModelPick) => a.model === b.model && a.tier === b.tier
 
@@ -507,21 +530,19 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
  * make added unstarted in its place, and one that cannot run here left to run once fixed.
  */
 function summary(
-  { cells, skipped }: { cells: Cell[]; skipped: string[] },
-  recipe: Recipe,
-  { backend, rate, wordless }: { backend: BackendInfo; rate: Cost | null; wordless: string | null },
+  { cells, skipped, runs }: Grid,
+  count: number,
+  unit: string,
+  { backend, rate, wordless, models }: { backend: BackendInfo; rate: Cost | null; wordless: string | null; models: string[] },
   checks: ModelCheck[] | null,
   stop: (r: Recipe) => string | null,
   nameOf: (r: Recipe) => string,
 ) {
-  const { count } = recipe
-  const unit = recipe.output === 'video' ? '段' : '张'
   const cols = Math.max(...cells.map((c) => c.col)) + 1
   const rows = Math.max(...cells.map((c) => c.row)) + 1
   // Each cell makes the source's count, so a grid of 2 × 1 at 3 each is 2 × 1 × 3 = 6, as many as the budget weighs.
   const shape = count > 1 ? [cols, rows, count] : rows > 1 ? [cols, rows] : []
   const total = `${cells.length * count} ${unit}`
-  const runs = fitting(cells)
   const answers = checks?.filter((c) => !c.unavailable) ?? null
   const { seconds, partial, costs: sum, refused } = estimateSweep(runs, answers, count)
   const answerOf = (r: Recipe) => answers?.find(({ pick, result }) => samePick(pick, r) && result.ok)?.result
@@ -546,10 +567,15 @@ function summary(
   // A cell its model cannot make is named by its values, one its model cannot run by that model, each once.
   const outNames = [...new Set(out.map((c) => (c.blocked ? c.name : nameOf(c.recipe))))]
   const time = seconds === null ? null : Math.max(1, Math.round(seconds))
+  // No amount alone does not mean free: a metered machine or a platform may not have quoted a total.
+  let price = '花费未知'
+  if (costs?.length) price = `预计花费 ${costs.map(money).join(' + ')}`
+  else if (costs && (rate || out.length === cells.length)) price = ''
+  else if (costs && runsFree(backend, models)) price = '免费'
   const facts = [
     { text: shape.length ? `${shape.join(' × ')} = ${total}` : total },
     ...(time === null ? [] : [partial ? { text: `至少 ${time} 秒`, tip: '部分格子没有预计时间，未计入' } : { text: `约 ${time} 秒` }]),
-    ...(!costs ? [{ text: '花费未知' }] : costs.length ? [{ text: `预计花费 ${costs.map(money).join(' + ')}` }] : []),
+    ...(price ? [{ text: price }] : []),
     ...(rate ? [{ text: `${money(rate)}/显卡小时` }] : []),
   ]
   const notes = [

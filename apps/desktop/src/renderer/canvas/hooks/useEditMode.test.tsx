@@ -10,6 +10,7 @@ import {
   promptSource,
   readImage,
   runRecipe,
+  settingNode,
   storedTextMode,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
@@ -1225,6 +1226,63 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
   }).toEqual(copied)
 })
 
+it.each([0, 4294967295])(
+  '一模一样 drafts the selected result with its actual seed %i, not the card or the batch’s first seed',
+  async (seed) => {
+    const recipe = {
+      ...shotRecipe,
+      prompt: '夜里的海，水彩',
+      negative: '白天',
+      width: 768,
+      height: 512,
+      count: 4,
+      seed: 42,
+      steps: 30,
+      cfg: 3,
+      shift: 5,
+      sampler: 'euler',
+    }
+    const now = { ...shotRecipe, model: 'another', prompt: '已修改', seed: 999 }
+    const results = [
+      { asset: `${'a'.repeat(64)}.png`, width: 768, height: 512, made: { recipe, inputs: [], seed } },
+      { asset: `${'b'.repeat(64)}.png`, width: 512, height: 384, made: { recipe: now, inputs: [], seed: 81 } },
+    ]
+    const node = { ...picture, params: { ...picture.params, recipe: now, results, current: 1 } }
+    const page = making({ nodes: { p: node }, edges: {} }, imageReferenceBackend)
+    const run = vi.spyOn(api, 'run').mockResolvedValue({})
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c' } })
+    await act(async () => page.edit.sameAs('p', 0, 'fixed'))
+    expect(page.drafting.draft?.recipe).toEqual({ ...recipe, seed, count: 1 })
+    expect(readImage(page.store.state.doc.nodes.p)?.current).toBe(1)
+    expect([execute.mock.calls, run.mock.calls]).toEqual([[], []])
+  },
+)
+
+it('一模一样 submits a required reference supplied only by the recorded setting when explicitly started', async () => {
+  const asset = `${'c'.repeat(64)}.png`
+  const cast = [{ entityId: 'lin', revisionId: 'v1', pictures: [asset] }]
+  const inputs = [{ node: settingNode('lin'), role: 'reference', asset }]
+  const made = { recipe: shotRecipe, inputs, cast, seed: 42 }
+  const results = [{ ...picture.params.results[0], made }]
+  const node = { ...picture, params: { ...picture.params, recipe: shotRecipe, results } }
+  const model = {
+    ...imageReferenceBackend.models[0],
+    capabilities: ['image-to-image', 'references'],
+    imageInputs: { mode: 'references', references: 1 },
+  }
+  const page = making({ nodes: { p: node, ...linOf(asset) }, edges: {} }, { ...imageReferenceBackend, models: [model] })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c' } })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  await act(async () => page.edit.sameAs('p', 0, 'fixed'))
+  expect(run).not.toHaveBeenCalled()
+  await act(() => page.drafting.finishDraft(true))
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({
+    command: 'node.create',
+    args: { params: { recipe: { model: 'm', seed: 42 }, cast: [{ entityId: 'lin', revisionId: 'v1' }] } },
+  })
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([['c']])
+})
+
 it('做同款 starts with a random seed, keeping that of the result it is the same as for its 种子 to offer', async () => {
   const recipe = { ...shotRecipe, seed: null }
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3, made: { recipe, inputs: [], seed: 1942 } }]
@@ -1233,6 +1291,8 @@ it('做同款 starts with a random seed, keeping that of the result it is the sa
   await act(async () => page.edit.sameAs('p'))
   expect(page.drafting.draft).toMatchObject({ recipe: { seed: null }, sameSeed: 1942 })
 })
+
+const variant = (m: Making) => m.edit.variant('p', { count: 1, said: { steps: {} } })
 
 /** Starts a new picture with `start` and leaves it as one not run. */
 const drafted = (start: (m: Making) => unknown) => (m: Making) => {
@@ -1359,7 +1419,7 @@ const startingOn = (id: string) => (m: Making) => {
 it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   ['图生视频 shows that shot, under its name', drafted((m) => m.edit.imageToVideo('p')), same],
   ['图生视频 through its panel does too, whichever input is picked', drafted(picked('last', 'video')), same],
-  ['变体 does too', (m) => m.edit.variant('p'), same],
+  ['变体 does too', variant, same],
   ['对比 with another model does too', (m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }]), same],
   [
     '参数网格 shows that shot, each cell under its values',
@@ -1396,7 +1456,7 @@ it.each<[string, (m: Making) => unknown, unknown]>([
   ['what 图生视频 makes of the picture it shows', drafted((m) => m.edit.imageToVideo('p')), ['new']],
   ['what 图生视频 makes of that through its panel', drafted(picked('last', 'video')), ['new']],
   ['nothing 图生视频 makes of another picture of it', drafted(startingOn('q')), []],
-  ['nothing 变体 makes', (m) => m.edit.variant('p'), []],
+  ['nothing 变体 makes', variant, []],
 ])('from then on a shot shows %s', async (_, make, use) => {
   await madeBy(make, '')
   expect(vi.mocked(api.execute).mock.calls.flatMap(([{ args }]) => (args as { use?: unknown[] }).use ?? [])).toEqual(use)
@@ -1404,7 +1464,7 @@ it.each<[string, (m: Making) => unknown, unknown]>([
 
 it.each<[string, (m: Making) => unknown, string]>([
   ['图生视频 follows it too', drafted((m) => m.edit.imageToVideo('p')), ''],
-  ['变体 follows it too', (m) => m.edit.variant('p'), ''],
+  ['变体 follows it too', variant, ''],
   [
     'a cell of 参数网格 for other words has them as its own',
     (m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: '1', recipe: { ...shotRecipe, prompt: '船离岸' } }], '网格', () => false),
@@ -1418,7 +1478,7 @@ it.each<[string, (m: Making) => unknown, string]>([
 it.each<[string, (m: Making) => unknown, object]>([
   ['做同款, as its own, and leaves what she looks like to her', drafted((m) => m.edit.sameAs('p')), { cast: ['lin'], prompt: '船靠岸' }],
   ['图生视频, by the shot', drafted((m) => m.edit.imageToVideo('p')), { shot: 's3', prompt: '' }],
-  ['变体, by the shot', (m) => m.edit.variant('p'), { shot: 's3', prompt: '' }],
+  ['变体, by the shot', variant, { shot: 's3', prompt: '' }],
 ])('of a card with 林夏 of its shot, she stays with %s', async (_, make, kept) => {
   const story = { ...storyOf('s3', '船靠岸'), ...linOf(`${'8'.repeat(64)}.png`, 's3') }
   const [p] = await madeBy(make, '', { story })
@@ -1441,7 +1501,7 @@ it('对比 weighs what another model would make of a card that follows its shot 
 })
 
 it.each<[string, ((m: Making) => unknown)[]]>([
-  ['变体', [(m) => m.edit.variant('p')]],
+  ['变体', [variant]],
   [
     '生成 with a model picked in 对比',
     [(m) => m.drafting.setPicks({ p: [{ model: 'n', tier: 'high' }] }), (m) => m.drafting.runPicture('p')],
