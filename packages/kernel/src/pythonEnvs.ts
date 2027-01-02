@@ -642,6 +642,14 @@ export class PythonEnvs {
     }
   }
 
+  /** Join an existing build without queuing a replacement if it was just cancelled. */
+  joinInstall(plugin: string, id: string): void {
+    const env = this.#env(plugin, id)
+    if (!env.installing) throw new KernelError('conflict', `运行环境「${env.spec.name}」已停止安装，请重试`)
+    env.share?.()
+    followInstall(env.installing, () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`)
+  }
+
   /**
    * Builds the environment for the plugin's lock; resolves when done, and rejects when the build failed, which the state
    * says too. A cancelled install resolves: whoever cancelled it knows.
@@ -675,10 +683,7 @@ export class PythonEnvs {
         signal.addEventListener('abort', stop, { once: true })
       }
       followInstall(installing, status, stop)
-    } else {
-      env.share?.()
-      followInstall(env.installing, status)
-    }
+    } else this.joinInstall(plugin, id)
     await env.installing
   }
 
@@ -749,12 +754,17 @@ export class PythonEnvs {
       if (again === 'failed') throw unbuilt(env)
       return again
     })
+    env.installing = repair
     followInstall(
       repair,
       () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`,
       () => this.cancel(plugin, id),
     )
-    await repair
+    try {
+      await repair
+    } finally {
+      if (env.installing === repair) delete env.installing
+    }
   }
 
   /** Makes the previous environment the active one; the one it replaces becomes the previous, to go forward again. */

@@ -210,6 +210,12 @@ export class Net {
     let first: number | undefined
     const received = (bytes: number, total = request.size) => {
       const now = this.#now()
+      // Discarding a corrupt partial file is not a negative transfer or a measurement of the next attempt.
+      if (bytes === 0) {
+        first = undefined
+        meter = undefined
+        bytesPerSecond = undefined
+      }
       first ??= bytes
       // Metered from the first byte fetched: what was on disk already is told at once, and the time to connect after
       // it is no measure of the speed.
