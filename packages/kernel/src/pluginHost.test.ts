@@ -10,6 +10,7 @@ import { callUnderWay, CallRecord } from './activity'
 import { Ask, shownTo } from './ask'
 import { Clients } from './clients'
 import { workUnderWay } from './downloadWork'
+import { Downloads } from './downloads'
 import type { LedgerEntry } from './ledger'
 import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
@@ -682,6 +683,52 @@ export function activate(context) {
         expect([host!.status().state, await read('fine')]).toEqual(['active', 'fine'])
       })
     })
+  })
+
+  it('reports shared requests without a byte change and withdraws them through the plugin queue', async () => {
+    const queue = new Downloads(
+      join(dir, 'downloads.json'),
+      {
+        changed: (list) => host?.event('downloads', list),
+        finished: async () => {},
+        error: (message) => {
+          throw new Error(message)
+        },
+      },
+      { download: async () => Promise.reject(new Error('unexpected download')) },
+    )
+    queue.limit(0)
+    const api = pluginApi({ queue } as PluginApiOptions)
+    const source = `export function activate({ downloads, log }) {
+  downloads.onProgress((d) => {
+    const request = downloads.list().find((item) => item.id === d.id)?.shared?.[0]
+    log(d.name + ':' + (request?.group ?? d.group ?? d.state))
+    if (request) downloads.cancel(request.id)
+    if (!d.group && d.state === 'queued') downloads.cancel(d.id)
+  })
+}`
+    const seen: string[] = []
+    const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
+    const plugin = await start(
+      source,
+      events({
+        api: (_, method, args) => api.call(caller, method, args),
+        log: (from, _, line) => from === caller.id && seen.push(line),
+      }),
+    )
+    try {
+      await expect.poll(() => plugin.status().state, { timeout: 10_000 }).toBe('active')
+      const file = { file: join(dir, 'encoder'), urls: ['https://example.org/m'], name: 'encoder' }
+      const id = queue.add(caller.id, { ...file, group: { id: 'base', name: 'Base' } })
+      queue.add(caller.id, { ...file, group: { id: 'sft', name: 'SFT' } })
+      await expect.poll(() => seen).toEqual(['encoder:base', 'encoder:sft', 'encoder:base'])
+      expect(queue.list()).toMatchObject([{ id, state: 'queued', group: 'base' }])
+      expect(queue.list()[0]?.shared).toBeUndefined()
+      queue.add(caller.id, { ...file, file: join(dir, 'single'), name: 'single' })
+      await expect.poll(() => seen.at(-1)).toBe('single:cancelled')
+    } finally {
+      await queue.close()
+    }
   })
 
   it('keeps simultaneous plugin downloads in the agent tool calls that asked for them', async () => {

@@ -388,6 +388,25 @@ it.each([
   expect((await calls()).filter((c) => c.args[0] === 'venv')).toHaveLength(1)
 })
 
+it.each([true, false])('a repair being prepared can be stopped by its agent only until a starter joins (shared: %s)', async (shared) => {
+  const { envs, declare } = make()
+  await declare()
+  const stop = new AbortController()
+  const watched: Promise<unknown>[] = []
+  const repair = workUnderWay.run({ signal: stop.signal, agent: 'agent', file: () => {}, follow: (job) => watched.push(job) }, () =>
+    envs.repair(PLUGIN, SPEC.id),
+  )
+  // Let the queued repair enter its first filesystem operation, before it starts uv.
+  await Promise.resolve()
+  const user = shared && envs.install(PLUGIN, SPEC.id)
+  const followed = Promise.allSettled(watched)
+  stop.abort()
+  await Promise.all([repair, user])
+  expect(await followed).toMatchObject([{ status: shared ? 'fulfilled' : 'rejected' }])
+  expect(state(envs)).toBe(shared ? 'ready' : 'absent')
+  expect((await calls()).filter((c) => c.args[0] === 'venv')).toHaveLength(shared ? 1 : 0)
+})
+
 it('a starter joining a cancelled install never starts another build', async () => {
   const started = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()

@@ -195,6 +195,8 @@ export interface DownloadInfo {
   owner: string
   /** The `id` of the `group` it is a part of now: of another one when that asked for the file first. */
   group?: string
+  /** Other groups of this plugin that asked for the same file. Each id withdraws only that group's request via `cancel`. */
+  shared?: readonly { group: string; id: string }[]
   /** Where it goes, as an absolute path. */
   file: string
   state: DownloadState
@@ -223,6 +225,6 @@ export interface DownloadQueue {
   list(): DownloadInfo[]
   /** Calls `listener` with each of the plugin's downloads that moved on, a few times a second at most; returns how to stop. */
   onProgress(listener: (download: DownloadInfo) => void): () => void
-  /** Cancels the download, and with it the other files still to come of its `group`. */
+  /** Cancels the download's group. A `shared` id instead withdraws that group, leaving other requesters' files alone. */
   cancel(id: string): void
 }

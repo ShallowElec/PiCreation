@@ -585,6 +585,8 @@ A plugin writes to the app's log with `context.log(message, level)`, `debug`, `i
 
 ## Models and downloads
 
+A file needed by several models downloads once. A plugin sees its own additional requests in `DownloadInfo.shared`. Passing one of their IDs to `context.downloads.cancel` withdraws just that request. The file keeps downloading while another group still needs it.
+
 Cancelling a queued download stops it immediately but keeps its partial file for an eight-second, kernel-owned undo window. The deadline is stored in `downloads.json`, so closing the page or restarting the kernel neither loses the undo nor leaves the partial file indefinitely; undo restores only work that cancellation stopped. Uploads to a remote machine have no durable partial transfer and cancel immediately without undo.
 
 The kernel keeps one model library and one download queue for every backend and plugin.

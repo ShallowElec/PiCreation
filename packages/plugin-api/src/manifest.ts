@@ -41,8 +41,9 @@ import { explainIssues } from './issues'
  * a model reads, lets downloads and starter plans name the model family, and lets an edit step soften the edge of its mask.
  * 0.7.18 lets an edit step ask for a colour.
  * 0.7.19 adds model sheets with sourced guidance and starting settings, and lets a model offer name its repository.
+ * 0.7.20 lets a plugin identify and withdraw its own requests for a file shared by several download groups.
  */
-export const API_VERSION = '0.7.19'
+export const API_VERSION = '0.7.20'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

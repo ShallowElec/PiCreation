@@ -793,6 +793,110 @@ describe('Downloads as pages see them', () => {
     ])
   })
 
+  it('restores unique shared requests and withdraws only the plugin and group that asked, even with no primary file', async () => {
+    const first = await open()
+    first.queue.limit(0)
+    const ask = (file: string, group: string, plugin = 'moss') =>
+      first.queue.add(plugin, { ...request(file), group: { id: group, name: group } })
+    const a = ask('encoder', 'base')
+    const b = ask('vae', 'base')
+    const joined = first.until((list) => list[0]?.shared?.[0]?.group === 'sft')
+    expect(ask('encoder', 'sft')).toBe(a)
+    await joined
+    expect(ask('encoder', 'sft')).toBe(a)
+    expect(ask('vae', 'sft')).toBe(b)
+    expect(ask('encoder', 'another')).toBe(a)
+    expect(ask('encoder', 'sft', 'foreign')).toBe(a)
+    first.queue.pause(a)
+    const saved = first.queue.list()
+    expect(saved.map((d) => d.shared?.map((r) => r.group))).toEqual([['sft', 'another'], ['sft']])
+    const [sft, another] = saved[0]!.shared!
+    expect(new Set(saved.flatMap((d) => [d.id, ...d.shared!.map((r) => r.id)])).size).toBe(5)
+    expect(() => first.queue.add('foreign', request('unrelated'), sft!.id)).toThrow('下载标识重复')
+    expect(() => first.queue.add('foreign', request('unrelated'), a)).toThrow('下载标识重复')
+    await first.queue.close()
+
+    const { queue } = await open()
+    queue.limit(0)
+    expect(queue.list()).toEqual(saved)
+    await queue.cancel(sft!.id, { owner: 'foreign', group: 'sft' })
+    await queue.cancel(sft!.id, { owner: 'moss', group: 'another' })
+    await queue.cancel(a, { owner: 'moss', group: 'sft' })
+    expect(queue.list()).toEqual(saved)
+    queue.resume(a)
+    await queue.cancel(sft!.id, { owner: 'moss', group: 'sft' })
+    expect(queue.list().map((d) => [d.state, d.shared])).toEqual([
+      ['queued', [another]],
+      ['queued', undefined],
+    ])
+    await queue.cancel(a, { owner: 'moss', group: 'base' })
+    expect(queue.list()).toMatchObject([
+      { id: a, group: 'another', state: 'queued' },
+      { id: b, state: 'cancelled' },
+    ])
+    // A request in flight before the handoff must not cancel the new owner. The promoted request's own id still works.
+    await queue.cancel(a, { owner: 'moss', group: 'base' })
+    expect(queue.list()[0]?.group).toBe('another')
+    await queue.cancel(another!.id, { owner: 'moss', group: 'another' })
+    expect(queue.list()[0]).toMatchObject({ id: a, owner: 'foreign', group: 'sft', state: 'queued' })
+    await queue.cancel(a, { owner: 'moss' })
+    expect(queue.list()[0]?.state).toBe('queued')
+  })
+
+  it('keeps a completed weight while only its shared encoder is active, then withdraws both with the same request', async () => {
+    const base = { id: 'base', name: 'Base' }
+    const sft = { id: 'sft', name: 'SFT' }
+    const { queue } = await open()
+    const weight = queue.add('moss', { ...request('weights'), group: sft })
+    await queue.finished(weight)
+    queue.limit(0)
+    const encoder = queue.add('moss', { ...request('encoder'), group: base })
+    queue.add('moss', { ...request('encoder'), group: sft })
+    queue.clear()
+    expect(queue.list().map((d) => d.id)).toEqual([weight, encoder])
+    const claim = queue.list()[1]!.shared![0]!
+    await queue.cancel(claim.id, { owner: 'moss', group: sft.id })
+    expect(queue.list().map((d) => [d.state, d.shared])).toEqual([
+      ['cancelled', undefined],
+      ['queued', undefined],
+    ])
+    await expect(stat(join(dir, 'weights'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('upgrades shared groups saved without cancellation ids and retains them when a secondary retries a failed transfer', async () => {
+    const base = { id: 'base', name: 'Base' }
+    const sft = { id: 'sft', name: 'SFT' }
+    const file = request('encoder', { sha256 })
+    await writeFile(
+      join(dir, 'downloads.json'),
+      JSON.stringify([
+        {
+          ...file,
+          id: 'old',
+          owner: 'moss',
+          group: base,
+          also: [{ owner: 'moss', group: sft }],
+          bytes: 0,
+          order: 1,
+          priority: 0,
+          state: 'failed',
+          problem: '校验失败',
+        },
+      ]),
+    )
+    const { queue } = await open()
+    const [claim] = queue.list()[0]!.shared!
+    expect(claim).toMatchObject({ group: sft.id, id: expect.any(String) })
+    queue.limit(0)
+    const id = queue.add('moss', { ...file, group: sft })
+    expect(queue.list()).toMatchObject([{ id, state: 'queued', group: base.id, shared: [claim] }])
+    await queue.cancel(claim!.id, { owner: 'moss', group: sft.id })
+    expect(queue.list()[0]?.shared).toBeUndefined()
+    queue.limit(1)
+    await queue.finished(id)
+    expect(await readFile(file.file)).toEqual(content)
+  })
+
   it('clears a download in parts only once none of its files is still to finish', async () => {
     const { queue } = await open()
     await queue.finished(queue.add('test', { ...request('a'), group: M }))
