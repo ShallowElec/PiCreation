@@ -256,6 +256,14 @@ describe('trial_provider', () => {
       'over the cap of',
     ],
     [
+      'an edit whose input picture takes it over the cap',
+      [model('pix-edit', { inputPrice: 0.08, uses: { 'image-to-image': { operation: 'edit' } } })],
+      undefined,
+      undefined,
+      0,
+      'US$0.12, over the cap of',
+    ],
+    [
       'an estimate over the cap the person sets',
       [model('pix-1')],
       undefined,
@@ -573,6 +581,17 @@ describe('propose_provider_install', () => {
         ],
       }),
     ])
+  })
+
+  const edit = (id: string, inputPrice: number) =>
+    model(id, { price: [{ amount: 0 }], inputPrice, uses: { 'image-to-image': { operation: 'edit' } } })
+  it.each([
+    [[edit('pix-edit', 0.03)], '每次 US$0.00。每张输入图另收约 US$0.03。'],
+    [[model('pix-1'), edit('pix-edit', 0.03), edit('pix-pro', 0.05)], '部分模型每张输入图另收约 US$0.03–US$0.05。'],
+  ])('discloses the input picture charge before installing: %j', async (models, charge) => {
+    const { trial, asks } = await setup(models, { ...answers(), 'https://api.pix.example/v1/edits': answers()[SUBMIT]! })
+    await trial()
+    expect((await asks())[0]?.facts).toContainEqual(expect.stringContaining(charge))
   })
 
   it("activates as the draft's backend", async () => {

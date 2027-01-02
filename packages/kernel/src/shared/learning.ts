@@ -29,7 +29,8 @@ export const learningStateSchema = z.strictObject({
   revision: z.int().nonnegative(),
   entries: z.array(entry).max(LEARNING_LIMIT * 2),
 })
-export type LearningState = z.infer<typeof learningStateSchema>
+/** A read-only migration warning belongs to this read, never to the saved notebook. */
+export type LearningState = z.infer<typeof learningStateSchema> & { warning?: string }
 
 export const learningChangeSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('enable'), enabled: z.boolean() }),

@@ -15,7 +15,8 @@ import { undo } from '../actions/commands'
 import { api } from '../bridge'
 import { ShotBadge } from '../canvas/cards/ShotBadge'
 import { mount } from '../fakeDom'
-import { Store, type State } from '../store'
+import { signedInAgent } from '../fakeProject'
+import { keepShotEnglish, Store, type State } from '../store'
 import { linOf, storyOf } from './fakeStory'
 import { StoryEditor } from './StoryEditor'
 
@@ -106,7 +107,7 @@ async function board(
     gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     backend: info,
     settings: { model: 'sketch', tier: 'high', width: 1024, height: 1024, count },
-    preferences: { keys: {}, remoteMachines: false, budget: null },
+    preferences: { keys: {}, remoteMachines: false, budget: null, agent: { provider: null, model: null } },
     llmSpent: [],
     spent: [],
     saved: { state: 'saved' },
@@ -243,6 +244,31 @@ it('makes one card for each shot and starts it once where its button and the one
   ])
 })
 
+it('a kernel restart releases the old shot order and its late answer cannot start or release the new order', async () => {
+  const { page, store, execute, run, cards, press, bus } = await board()
+  const old = Promise.withResolvers<void>()
+  const next = Promise.withResolvers<void>()
+  execute
+    .mockImplementationOnce(async () => {
+      await old.promise
+      return { ok: true, rev: 0, result: { ids: ['old'] } }
+    })
+    .mockImplementationOnce(async ({ command, args }) => {
+      await next.promise
+      return bus.execute({ command, args, actor: 'user' })
+    })
+  await press('生成画面')
+  await page.settle(() => store.set({ documentId: 'restarted' }))
+  await press('生成画面')
+  expect(execute).toHaveBeenCalledTimes(2)
+  await page.settle(() => old.resolve())
+  expect(run).not.toHaveBeenCalled()
+  expect(page.said()).toContain('生成中')
+  await page.settle(() => next.resolve())
+  expect(cards().map(({ shot }) => shot)).toEqual(['s1'])
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[cards()[0]!.id]])
+})
+
 it('goes on with the card it made where the answer to making it was lost', async () => {
   const { bus, run, cards, press, execute } = await board()
   execute.mockImplementationOnce(async ({ command, args, id }) => {
@@ -357,7 +383,7 @@ it.each<[string, string[], string, string]>([
       state: { boardPicks: { 'episode-1': { shots: { s1: { model: 'ink', tier: 'high' } } } } },
     })
     await settle()
-    if (says === '不支持参考图') expect(page.text()).toContain(says)
+    expect(page.text().includes('不支持参考图')).toBe(says === '不支持参考图')
     await page.click('单镜')
     expect([page.text().includes(says), page.text().includes(not)]).toEqual([true, false])
   },
@@ -508,9 +534,11 @@ it.each(['online', 'after reconnecting'] as const)('a video waits for the new sh
   if (when === 'after reconnecting') {
     await page.settle(() => store.set({ online: true }))
     await settle()
-    expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
-    await press('生成视频')
   }
+  expect(store.state).toMatchObject(
+    when === 'after reconnecting' ? { workspace: 'board', draftVideo: null } : { workspace: 'canvas', draftVideo: { shot: 's1' } },
+  )
+  if (when === 'after reconnecting') await press('生成视频')
   stop()
   expect(seconds).toBe(8)
   expect(run).not.toHaveBeenCalled()
@@ -544,9 +572,11 @@ it.each(['chosen', 'refused', 'left the shot'] as const)('a video waits for a ve
   }
   pick.resolve()
   await settle()
-  if (how === 'chosen') {
-    expect(store.state).toMatchObject({ workspace: 'canvas', draftVideo: { card: 'still', shot: 's1', asset: results[1]!.asset } })
-  } else expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  expect(store.state).toMatchObject(
+    how === 'chosen'
+      ? { workspace: 'canvas', draftVideo: { card: 'still', shot: 's1', asset: results[1]!.asset } }
+      : { workspace: 'board', draftVideo: null },
+  )
   expect(run).not.toHaveBeenCalled()
 })
 
@@ -572,4 +602,163 @@ it('names on a card the shot it shows, and goes to it, also in another episode',
   expect(page.text()).toBe('分镜 2')
   await page.click('在分镜中查看镜头 2')
   expect(store.state).toMatchObject({ workspace: 'board', focusShot: 'two-s2', opened: { episode: 'two' } })
+})
+
+it('has the words of all missing pictures put in English at one press, for a model that reads no Chinese, and makes the cards with it', async () => {
+  const { page, press, cards } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const translate = vi
+    .spyOn(api, 'agentTranslate')
+    .mockImplementation(async ({ texts }) => texts.map((text) => (text.includes('灯塔') ? 'a lighthouse' : 'a pier')))
+  expect(page.text()).toMatch(/sketch 看不懂中文提示词.*提供商 opus.*可能产生费用/)
+  expect(page.said().filter((name) => name.startsWith('翻译成英文'))).toEqual(['翻译成英文（2 段）'])
+  await press('翻译成英文（2 段）')
+  expect(page.text()).not.toContain('看不懂中文')
+  await press('单镜')
+  expect(page.text()).not.toContain('看不懂中文')
+  await page.key('ArrowRight')
+  expect(page.valueOf('画面')).toBe('灯塔')
+  expect(page.said()).not.toContain('翻译成英文')
+  await page.key('Escape')
+  expect(page.focused()).toBe('镜头 2')
+  expect(translate).toHaveBeenCalledTimes(1)
+  await press('生成缺少的画面')
+  expect(cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
+})
+
+it('neither a shot nor the whole board spends while translating, and the missing shots keep their English after reload', async () => {
+  const state = { agent: signedInAgent }
+  const info = backend(model('sketch', { promptLanguages: ['en'] }))
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  const { store, press, page, run, cards } = await board({ info, state })
+  keepShotEnglish(store, storage)
+  const answer = Promise.withResolvers<string[]>()
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  await press('翻译成英文（2 段）')
+  await press('生成画面')
+  await press('单镜')
+  expect(page.text()).toContain('小派正在翻译')
+  expect(page.said()).not.toContain('翻译成英文')
+  await press('生成画面')
+  await press('下一镜')
+  expect(page.text()).toContain('小派正在翻译')
+  await press('总览')
+  await press('生成缺少的画面')
+  expect(translate).toHaveBeenCalledOnce()
+  expect(cards()).toEqual([])
+  expect(run).not.toHaveBeenCalled()
+  page.show(null)
+  await page.settle(() => answer.resolve(['a pier', 'a lighthouse']))
+  const back = await board({ info, state })
+  await back.page.settle(() => keepShotEnglish(back.store, storage))
+  expect(back.page.text()).not.toContain('看不懂中文')
+  await back.press('单镜')
+  expect(back.page.text()).not.toContain('看不懂中文')
+  await back.press('总览')
+  await back.press('生成缺少的画面')
+  expect(back.cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
+})
+
+it('a stopped board translation cannot change cards made in the original Chinese', async () => {
+  const { page, press, cards, run } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const answer = Promise.withResolvers<string[]>()
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const abort = vi.spyOn(api, 'agentTranslateAbort').mockResolvedValue(undefined)
+  await press('翻译成英文（2 段）')
+  await press('单镜')
+  await press('停止')
+  expect(abort).toHaveBeenCalledExactlyOnceWith(translate.mock.calls[0]![0].id)
+  await press('总览')
+  await press('生成缺少的画面')
+  await page.settle(() => answer.resolve(['a pier', 'a lighthouse']))
+  expect(run).toHaveBeenCalledOnce()
+  expect(cards().map(({ p }) => p.recipe?.english)).toEqual([undefined, undefined])
+})
+
+it('translates only the chosen shot and keeps the same paid request across the wall and single shot', async () => {
+  const { page, press, cards, run, settle } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const answer = Promise.withResolvers<string[]>()
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  await page.click('镜头 2')
+  await press('单镜')
+  expect(page.text()).toMatch(/sketch 看不懂中文提示词.*提供商 opus.*可能产生费用/)
+  expect(page.said().filter((name) => name.startsWith('翻译成英文'))).toEqual(['翻译成英文'])
+  await press('翻译成英文')
+  expect(translate.mock.calls).toMatchObject([[{ provider: 'p', model: 'opus', texts: [expect.stringContaining('灯塔')] }]])
+  await press('总览')
+  expect(page.text()).toContain('小派正在翻译')
+  await press('生成缺少的画面')
+  await press('单镜')
+  expect(page.text()).toContain('小派正在翻译')
+  await press('生成画面')
+  expect(run).not.toHaveBeenCalled()
+  expect(cards()).toEqual([])
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  await settle()
+  expect(page.text()).not.toContain('看不懂中文')
+  await press('上一镜')
+  expect(page.said()).toContain('翻译成英文')
+  await press('下一镜')
+  expect(page.valueOf('画面')).toBe('灯塔')
+  await press('生成画面')
+  expect(cards().map(({ shot, p }) => [shot, p.recipe?.english?.map(({ text }) => text)])).toEqual([['s2', ['a lighthouse']]])
+  expect(translate).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it('puts the single shot’s English on its existing card without starting another version', async () => {
+  const info = backend(model('sketch', { promptLanguages: ['en'] }))
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, info)
+  const made = { ...still, params: { ...still.params, recipe, shotId: 's1' } }
+  const { press, cards, page, run } = await board({ info, nodes: { still: made }, state: { agent: signedInAgent } })
+  const translate = vi.spyOn(api, 'agentTranslate').mockResolvedValue(['a pier'])
+  await press('单镜')
+  await press('翻译成英文')
+  expect(translate).toHaveBeenCalledOnce()
+  expect(run).not.toHaveBeenCalled()
+  expect(cards().map(({ id, p }) => [id, p.recipe?.english?.map(({ text }) => text)])).toEqual([[still.id, ['a pier']]])
+  expect(page.text()).not.toContain('看不懂中文')
+  await press('再来一张')
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[still.id]])
+})
+
+it('reconnects to an already ordered shot instead of offering to translate or pay for it again', async () => {
+  const { store, page, cards, press, run } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const translate = vi.spyOn(api, 'agentTranslate').mockResolvedValue([])
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  await press('生成画面')
+  const { id } = cards()[0]!
+  const job = { id: 'job', title: '生成', node: id, kind: 'generate' as const, at: 1, status: 'lost' as const, reconnects: true as const }
+  await page.settle(() => store.set({ openRequests: [job] }))
+  await press('单镜')
+  expect(page.said()).not.toContain('翻译成英文')
+  await press('重新连接')
+  expect(reconnect).toHaveBeenCalledExactlyOnceWith('job')
+  expect(translate).not.toHaveBeenCalled()
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it.each(['unsupported', 'viewer', 'cannot run'])('offers no paid translation for an unavailable single shot: %s', async (reason) => {
+  const { page, press, run } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+    scopes: reason === 'unsupported' ? ['view', 'edit', 'run'] : reason === 'viewer' ? ['view'] : ['view', 'edit'],
+    answer: reason === 'unsupported' ? { ok: false, reason: '不支持当前尺寸' } : priced(0.23),
+  })
+  await press('单镜')
+  expect(page.said()).not.toContain('翻译成英文')
+  expect(page.text()).toContain(reason === 'unsupported' ? '无法生成' : '仅查看')
+  expect(run).not.toHaveBeenCalled()
 })

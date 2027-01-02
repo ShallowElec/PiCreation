@@ -496,7 +496,10 @@ it.each([
     Object.assign(target, { closest: (query: string) => (query.split(/,\s*/).includes(region) ? target : null) })
     return shown.tell(event, { target, defaultPrevented: true })
   }
-  store.set({ workspace: area === '.canvas' ? 'canvas' : area === '.board-strip' ? 'board' : 'edit', agent: { ...store.state.agent!, running: [turn] } })
+  store.set({
+    workspace: area === '.canvas' ? 'canvas' : area === '.board-strip' ? 'board' : 'edit',
+    agent: { ...store.state.agent!, running: [turn] },
+  })
   shown.show(<Watching store={store} />)
   await gesture('pointermove', area)
   await gesture('wheel', '.ask-panel')

@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { json as readJson } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -73,12 +74,17 @@ const FRESH = { ...platform }
  * The plugin of that platform. Its waits take a thousandth of their time, but for those of 14 s, which bound an answer:
  * no look at a job (`max`) waits that long. It sends for model S without a word, as a plugin made before `sending` was,
  * model U has no price, model Q answers with the picture itself, or its address, with no job to ask about,
- * model M asks for an edit by the size of the picture, and the others `amount` each.
+ * model M asks for an edit by the size of the picture, R charges for references too, and the others `amount` each.
  */
 const plugin = (url: string, amount = 0.6) => `
 const { setTimeout } = globalThis
 globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 14000 ? ms / 1000 : ms, ...args)
 const make = (operation) => ({ operation })
+const once = (inputs = {}) => ({
+  submit: { url: 'once', json: { prompt: '{{prompt}}', ...inputs } },
+  outputs: { list: 'outputs[]', base64: 'data', url: 'url' },
+  cost: [{ path: 'response.charged', rate: 1 }],
+})
 const price = [{ amount: ${amount} }]
 const silent = (cloud) => ({ ...cloud, generate: (r, job) => cloud.generate(r, r.model === 's' ? { ...job, sending: undefined } : job) })
 export const activate = (context) => context.backends.register(silent(context.providers.define({
@@ -90,8 +96,9 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture'), 'instruct-edit': make('picture') } },
     { id: 'm', name: 'M', tiers: ['standard'], price: [{ amount: 0.04, per: 'megapixel' }], uses: { 'instruct-edit': make('picture') } },
     { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once'), 'instruct-edit': make('once') } },
+    { id: 'r', name: 'R', tiers: ['standard'], price: [{ amount: 0.13 }], inputPrice: 0.05, uses: { 'text-to-image': make('once'), references: make('reference') } },
   ],
-  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data', url: 'url' }, cost: [{ path: 'response.charged', rate: 1 }] }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
+  operations: { once: once(), reference: once({ images: [{ $each: 'references', do: '{{item.base64}}' }] }), ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
     job: { id: 'id' },
     poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
@@ -211,7 +218,7 @@ type Thing = 'picture' | 'video' | 'step'
 const ready = () =>
   soon(async () => {
     const { backend, plugins } = await kernel.session()
-    expect(backend.models).toHaveLength(6)
+    expect(backend.models).toHaveLength(7)
     expect(plugins.plugins.map((p) => p.state)).toEqual(['active', 'active'])
   })
 
@@ -1947,6 +1954,32 @@ it('a run that makes the picture larger pays for its edit step at once where the
   await make(id, { shown: { [id]: shownOf(checks) } })
   await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
   expect({ asked: checks[0]?.costs, orders: platform.orders }).toEqual({ asked: [{ amount: 0.16, currency: 'USD' }], orders: 2 })
+}, 60_000)
+
+it('the quote, budget and ledger count the reference once for each picture ordered', async () => {
+  const from = { node: await add('step'), port: 'image' }
+  const id = await add('picture', 2, 'R')
+  const args = { from, to: { node: id, port: 'reference' } }
+  expect(await kernel.execute({ command: 'edge.connect', args })).toMatchObject({ ok: true })
+  expect(await saidOf(id)).toEqual({ cost: usd(0.36) })
+
+  const { preferences } = await kernel.session()
+  await kernel.savePreferences({ ...preferences, budget: usd(0.31) })
+  await expect(make(id)).rejects.toThrow('未生成：需要确认花费')
+  expect(platform.orders).toBe(0)
+
+  const orders: Promise<unknown>[] = []
+  server.on('request', (req) => {
+    if (req.method === 'POST') orders.push(readJson(req))
+  })
+  platform.differs = true
+  await kernel.savePreferences({ ...preferences, budget: usd(0.36) })
+  await make(id)
+  await soon(async () => expect(await kernel.session()).toMatchObject({ runs: [], spent: [usd(0.36)] }))
+  expect((await card(id)).results).toHaveLength(2)
+  expect(platform.orders).toBe(2)
+  const sent = { images: [Buffer.from(png(64, 64)).toString('base64')] }
+  expect(await Promise.all(orders)).toMatchObject([sent, sent])
 }, 60_000)
 
 /** What the press on a picture said it costs, for one of model P at US$0.6 each, and what is changed before or after it. */

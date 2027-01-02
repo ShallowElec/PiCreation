@@ -112,6 +112,7 @@ function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown
   if (p.recipe.speech && (merged['output'] !== 'audio' || (merged['model'] !== p.recipe.model && !recipe['speech'])))
     delete merged['speech']
   for (const key of ['plugins', 'modelFields', 'creation']) if (equal(merged[key], {})) delete merged[key]
+  if (equal(merged['english'], [])) delete merged['english']
   const { source, ...rest } = merged
   const left = typeof source === 'object' && source !== null && (source as { model?: unknown }).model !== merged['model']
   const { lastWords, ...params } = node.params

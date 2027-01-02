@@ -290,6 +290,7 @@ it.each([
 
 it.each([
   ['a simulated check', { planning: true }],
+  ['a planned input count instead of the files', { inputPictures: 2 }],
   ['a private draft', { creation: { regions: [{ label: 'object', caption: '海鸥', bbox: [0, 0, 1, 1], hidden: true }] } }],
   ['a drawing source', { creation: { drawing: { kind: 'pose', people: [] } } }],
   ['a retired plugin setting', { plugins: { 'picreation.backend-ncnn': { transparent: true } } }],
@@ -950,7 +951,7 @@ it('tells a check that its engine is still starting, apart from one that cannot 
   const data = join(dir, 'starts')
   const { kernel } = await pathsWorker(data, undefined, undefined, { ready: false, busy: '正在加载模型' })
   try {
-    const checked = await kernel.dispatch('backendCheck', ['paths', { ...request, model: 'any' }], {})
+    const checked = await kernel.dispatch('backendCheck', ['paths', { ...request, model: 'any', inputPictures: 2 }], {})
     expect(checked).toEqual({ ok: false, reason: '正在加载模型', starting: true })
   } finally {
     await kernel.close()

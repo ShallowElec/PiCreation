@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RunState } from './api'
 import {
+  asksNoMore,
   callOf,
   chain,
   failedStep,
@@ -142,6 +143,14 @@ describe('failedStep', () => {
     expect(failedStep(chain(asset(0), [step('s')], { s: ran([0, 1]) }), run())?.step).toBe('s')
     expect(failedStep(chain(asset(picture), [step('s', true, brightness)], {}), run())?.step).toBe(failed)
   })
+})
+
+it.each([
+  [1.02, true],
+  [1.03, false],
+] as const)('allows the same 2% leeway on an input picture quoted at 1 and now priced at %s', (inputPrice, allowed) => {
+  const price = { tier: '', per: 'run' as const, currency: 'CNY', amount: 2, inputPrice: 1 }
+  expect(asksNoMore([price], [{ ...price, inputPrice }])).toBe(allowed)
 })
 
 describe('sizeBlocker', () => {

@@ -381,7 +381,11 @@ it('discloses only active designs to the person and requires new approval if the
   const box = { label: 'text', caption: '标题', text: '海风', bbox: [0.1, 0.1, 0.8, 0.3] }
   const creation = { regions: [box, { ...box, hidden: true, text: '未公开的草稿' }] }
   const chosen = parts.backends.info('owner').models.find((m) => m.backend === backend.id)!
-  const recipe = { ...defaults, model: chosen.id, prompt: board.action, creation }
+  const english = [
+    { of: board.action, text: 'foam on the waves' },
+    { of: '杂色', text: 'color noise' },
+  ]
+  const recipe = { ...defaults, model: chosen.id, prompt: board.action, negative: '杂色', english, creation }
   const params = { name: '开场', shotId: board.id, recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
   const result = await kernel.execute({ command: 'node.create', args: { type: 'image', position: { x: 0, y: 0 }, params } })
   if (!result.ok) throw new Error(result.message)
@@ -389,6 +393,9 @@ it('discloses only active designs to the person and requires new approval if the
   expect(checked[0]?.prompt).toBe('画面')
   expect(checked[0]?.creation).toBeUndefined()
   expect(approved.disclosure).toContain('海风')
+  expect(approved.disclosure).toContain('提示词：foam on the waves')
+  expect(approved.disclosure).toContain('负面提示词：color noise')
+  expect(approved.disclosure).not.toContain('杂色')
   expect(approved.disclosure).not.toContain('未公开的草稿')
   expect(approved.description).not.toContain('海风')
   parts.backends.catalog(backend.id, { ...catalog, models: [model] })

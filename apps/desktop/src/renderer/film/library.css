@@ -594,6 +594,10 @@
   align-items: center;
   gap: 6px;
 }
+.setting-picture-ways > :is(.chinese-unread, .english-sent) {
+  flex-basis: 100%;
+  min-width: 0;
+}
 .setting-picture-ways > button,
 .setting-picture-ways > label {
   position: relative;

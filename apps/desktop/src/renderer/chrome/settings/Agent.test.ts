@@ -327,6 +327,20 @@ it('does not present a failed read as learning being off, and allows retry', asy
   expect(page.text()).toContain(memory.text)
 })
 
+it('shows readable notes while migration is blocked and unlocks the same revision on retry', async () => {
+  const warning = '迁移失败，请先备份'
+  const { page, read, write } = await learning({ ...saved, warning })
+  expect(page.text()).toContain(memory.text)
+  expect(page.text()).toContain(warning)
+  await page.click('允许小派学习')
+  expect(write).not.toHaveBeenCalled()
+  read.mockResolvedValue(saved)
+  await page.click('重新读取')
+  expect(page.text()).not.toContain(warning)
+  await page.click('修改')
+  expect(page.valueOf('记忆内容')).toBe(memory.text)
+})
+
 it('explains model disclosure before opting in and reflects only a successful change', async () => {
   const { page, write } = await learning()
   const checked = () => String(page.tagged('button').find((b) => b.role === 'switch')?.['aria-checked'])

@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Backend, CancelSignal, Credentials, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
+import type { Backend, CancelSignal, Cost, Credentials, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { decodePng, encodePng } from '../src/png.ts'
 
 export { decodePng, encodePng }
@@ -161,7 +161,7 @@ export async function runOn(
     credentials?: Credentials
     state?: JobState
     signal?: AbortSignal
-    sending?: () => Promise<void>
+    sending?: (cost?: Cost) => Promise<void>
     heard?: string[]
     submitted?: JobState[]
     /** Writes a job down, which the backend waits for. */
@@ -180,8 +180,8 @@ export async function runOn(
       options.heard?.push('submitted')
       return options.kept?.()
     },
-    sending: async () => {
-      await options.sending?.()
+    sending: async (cost?: Cost) => {
+      await options.sending?.(cost)
       options.heard?.push('sending')
     },
     ended: () => void options.heard?.push('ended'),

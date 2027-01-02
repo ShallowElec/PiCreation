@@ -28,8 +28,8 @@ const shared = (a: Rect, b: Rect): number =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
 
 /**
- * Where a card's open part goes in `room`, on screen, `w` wide, at least `need` high and at most `full`, clear of each
- * of `blocks`, and of the `soft` and `passing` ones too where there is room for that, with a line of its words if need
+ * Where a card's open part goes in `room`, on screen, `w` wide, with room for `need` or all its words (`full`) if
+ * taller, clear of `blocks`, and of the `soft` and `passing` ones too where there is room for that, with a line if need
  * be. Under its `media` first, else at the side where it covers the least of the `others`; over the picture, clear of
  * its result `strip`, last. With `inPlace` it goes where its empty picture is before that. It stays where it is,
  * `present`, while that has `keep` for it, and else at that side. `keyed`, as the person writes in it, it stays there
@@ -61,6 +61,8 @@ export function dock(
   present?: { side: Side; x: number; y: number; keyed?: boolean },
 ): Dock {
   const w = Math.min(size.w, room.w)
+  // A short prompt must have room to grow before focus pins it to this spot.
+  const preferred = Math.max(size.need, size.full)
   const within = (x: number) => Math.max(room.x, Math.min(x, room.x + room.w - w))
   /** At `x`, as near to `y` as the gaps between `away` leave, no lower than `last`; none of them holds it, or is next to the picture. */
   const spot = (side: Side, x: number, y: number, away: readonly Rect[], least: number, last = Infinity) => {
@@ -73,7 +75,7 @@ export function dock(
       from = Math.max(from, r.y + r.h)
     }
     return gaps.flatMap(([top, foot]): (Dock & { off: number })[] => {
-      const h = Math.min(size.full, foot - top)
+      const h = Math.min(preferred, foot - top)
       if (h < least) return []
       // Under its picture it can only be lower.
       const at = side === 'under' ? Math.max(top, y) : Math.max(top, Math.min(y, foot - Math.min(h, size.need)))
@@ -261,10 +263,11 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
     const style = getComputedStyle(field)
     const line = parseFloat(style.lineHeight)
     const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-    const words = Math.min(field.scrollHeight, LINES.most * line + padding)
+    const words = field.scrollHeight
     const rows = body.scrollHeight - field.offsetHeight
+    const need = Math.ceil(rows + LINES.least * line + padding)
     const high = (lines: number) => Math.ceil(rows + Math.min(words, lines * line + padding))
-    return { need: high(LINES.least), full: high(LINES.most), keep: high(LINES.keep), least: high(1), rows }
+    return { need, full: high(LINES.most), keep: high(LINES.keep), least: high(1), rows }
   }
   /** Places it in the window, clear of what else stands over the canvas. */
   const place = (anew: boolean) => {

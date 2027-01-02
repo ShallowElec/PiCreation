@@ -5,6 +5,7 @@ import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/
 import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadGroup, LibraryEntry } from '@picreation/kernel/shared/models'
 import type { JobCheck, ShownPrice } from '@picreation/kernel/shared/places'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
@@ -14,6 +15,7 @@ import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { OFFERED } from '../chrome/settings/Models'
 import { commandsOf, mount } from '../fakeDom'
+import { signedInAgent } from '../fakeProject'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
@@ -65,6 +67,7 @@ const reported = (ready: boolean) =>
 /** A first run's page: no model saved as the default yet, as none was offered when the settings were made. */
 function firstRun() {
   const session = {
+    project: { dir: '/projects/sea', name: '海' },
     document: { nodes: {}, edges: {} },
     rev: 0,
     runs: [],
@@ -73,7 +76,7 @@ function firstRun() {
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
     models: { models: [] },
     plugins: { plugins: [], problems: [] },
-    preferences: { depthView: true },
+    preferences: { depthView: true, agent: { provider: null, model: null } },
     gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     contributions: { entries: [] },
     downloads: { downloads: [] },
@@ -214,6 +217,85 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.
   await page.click('生成')
   expect(create).toHaveBeenCalledOnce()
   expect(seen.draft?.recipe).toMatchObject(made)
+})
+
+function englishOnly() {
+  const info = reported(true)
+  return { ...info, models: info.models.map((m) => ({ ...m, promptLanguages: ['en'] })) }
+}
+
+it('keeps Enter from sending a draft mid-translation and previews both prompts as they will be sent', async () => {
+  const store = firstRun()
+  store.set({ backend: englishOnly(), agent: signedInAgent })
+  const create = vi.fn()
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const recipe = { ...act.newRecipe(store, '灯塔'), negative: '水印' }
+  const { page, seen } = drafting(store, { recipe, create })
+  await page.click('翻译成英文（2 段）')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  expect(create).not.toHaveBeenCalled()
+  await page.settle(() => answer.resolve(['a lighthouse', 'watermark']))
+  await page.click(SETTINGS)
+  await page.click('提交内容')
+  expect(page.text().split('提交内容').at(-1)).toContain('提示词a lighthouse反向提示词watermark')
+  await page.click(SETTINGS)
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  expect(create).toHaveBeenCalledOnce()
+  expect(seen.draft?.recipe).toMatchObject({
+    prompt: '灯塔',
+    negative: '水印',
+    english: [
+      { of: '灯塔', text: 'a lighthouse' },
+      { of: '水印', text: 'watermark' },
+    ],
+  })
+})
+
+it('discards the old translation when a draft is edited and still permits generation with the new original', async () => {
+  const store = firstRun()
+  store.set({ backend: englishOnly(), agent: signedInAgent })
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const create = vi.fn()
+  const { page, seen } = drafting(store, { create, recipe: act.newRecipe(store, '灯塔') })
+  await page.click('翻译成英文')
+  await page.type('描述你想要的画面，回车生成', '码头')
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
+  expect(seen.draft?.recipe.prompt).toBe('码头')
+  expect(seen.draft?.recipe.english).toBeUndefined()
+})
+
+it('a draft learns that a newly installed model cannot read its words before an automatic run but can run as written', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(false), agent: signedInAgent })
+  const create = vi.fn()
+  const { page } = drafting(store, { create, recipe: act.newRecipe(store, '灯塔') })
+  await page.settle(() => awaitStart(store, { call: Promise.resolve() }))
+  await page.settle(() => store.set({ backend: englishOnly() }))
+  expect(create).not.toHaveBeenCalled()
+  expect(page.text()).toContain('sketch 看不懂中文提示词')
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('a draft waiting for installation can translate before the model arrives and starts with that English only once', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(false), agent: signedInAgent })
+  const create = vi.fn()
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const { page, seen } = drafting(store, { create, recipe: act.newRecipe(store, '灯塔') })
+  await page.settle(() => awaitStart(store, { call: Promise.resolve(), unreadBy: 'SD 1.5' }))
+  expect(page.text()).toContain('SD 1.5 看不懂中文提示词')
+  await page.click('翻译成英文')
+  await page.settle(() => store.set({ backend: englishOnly() }))
+  expect(create).not.toHaveBeenCalled()
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] })
+  expect(create.mock.calls).toEqual([[true, []]])
 })
 
 it('a new picture made the same as another takes its seed in one press of its ⚙ menu', async () => {
@@ -1284,6 +1366,119 @@ function Drafts({ store, see }: { store: Store; see(now: DraftState): void }) {
     />
   ) : null
 }
+
+it('leaving a translating draft saves its English on the picture it becomes, not on the next draft', async () => {
+  const store = firstRun()
+  store.set({ rev: 1, agent: signedInAgent, backend: englishOnly() })
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  let drafting = {} as DraftState
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await page.click('翻译成英文')
+  await page.settle(() => {
+    void drafting.finishDraft(false)
+    drafting.startDraft({ x: 400, y: 0 }, [], act.newRecipe(store, '灯塔'))
+  })
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  expect(commandsOf(execute)).toMatchObject([
+    { command: 'node.create', args: { params: { recipe: { prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] } } } },
+  ])
+  expect(drafting.draft?.recipe.english).toBeUndefined()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each<[string, boolean]>([
+  ['before the preceding draft fails', false],
+  ['after the preceding draft fails and the canvas reopens', true],
+])('a paid translation follows a queued draft back to its field when it arrives %s', async (_, reopen) => {
+  const store = firstRun()
+  store.set({ agent: signedInAgent, backend: englishOnly() })
+  const first = Promise.withResolvers<never>()
+  const execute = vi.spyOn(api, 'execute').mockClear().mockReturnValue(first.promise)
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  let drafting = {} as DraftState
+  const canvas = () => <Drafts store={store} see={(now) => (drafting = now)} />
+  const page = mount(canvas())
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, 'the sea')))
+  await page.settle(() => void drafting.finishDraft(false))
+  await page.settle(() => drafting.startDraft({ x: 500, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await page.click('翻译成英文')
+  await page.settle(() => void drafting.finishDraft(false))
+  if (reopen) page.show(null)
+  else await page.settle(() => answer.resolve(['a lighthouse']))
+  await page.settle(() => first.reject(new KernelError('unavailable', '未连接')))
+  if (reopen) {
+    page.show(canvas())
+    await page.settle(() => answer.resolve(['a lighthouse']))
+  }
+  expect(execute).toHaveBeenCalledOnce()
+  expect(drafting.draft?.recipe).toMatchObject({ prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] })
+  expect(page.text()).toContain('a lighthouse')
+})
+
+it.each<[string, 'early' | 'late' | 'left' | 'away', boolean, string[][]]>([
+  ['before translation finishes', 'late', false, [['a']]],
+  ['after translation finishes', 'early', false, [['a']]],
+  ['but the English cannot be saved', 'late', true, []],
+  ['after the draft was left on the canvas', 'left', false, []],
+  ['after the draft was left, with no canvas open', 'away', false, []],
+])('a lost creation reply recovered %s waits for the same card to have the saved translation', async (_, timing, refuse, runs) => {
+  const store = firstRun()
+  store.set({ documentId: 'open', rev: 1, agent: signedInAgent, backend: englishOnly() })
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const save = Promise.withResolvers<void>()
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockImplementation(async ({ command, args }) => {
+      if (command === 'node.create') throw new TypeError('Failed to fetch')
+      await save.promise
+      if (refuse) throw new KernelError('invalid', '未保存')
+      const node = store.state.doc.nodes.a!
+      const patch = (args as { recipe: Partial<Recipe> }).recipe
+      const recipe = { ...readImage(node)!.recipe!, ...patch }
+      const after = { ...node, params: { ...node.params, recipe } }
+      const changes = [{ table: 'nodes' as const, id: 'a', after }]
+      store.update({ broadcast: { rev: 2, command, actor: 'user', changes }, history: {} })
+      return { ok: true, result: null, rev: 2 }
+    })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  let drafting = {} as DraftState
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await page.settle(() => void drafting.finishDraft(true))
+  const { position, params } = execute.mock.calls[0]![0].args as NodeRecord
+  const a = { id: 'a', type: IMAGE, position, params }
+  await page.click('翻译成英文')
+  if (timing === 'early') await page.settle(() => answer.resolve(['a lighthouse']))
+  const left = timing === 'left' || timing === 'away'
+  if (left) await page.settle(() => void drafting.finishDraft(false))
+  if (timing === 'away') page.show(null)
+  await page.settle(() => store.set({ doc: { nodes: { a }, edges: {} } }))
+  if (left) await page.settle(() => void act.run(store, ['a']))
+  expect(run).not.toHaveBeenCalled()
+  if (timing !== 'early') await page.settle(() => answer.resolve(['a lighthouse']))
+  expect(run).not.toHaveBeenCalled()
+  expect(commandsOf(execute).at(-1)).toMatchObject({
+    command: 'image.setRecipe',
+    args: { id: 'a', recipe: { english: [{ of: '灯塔', text: 'a lighthouse' }] } },
+  })
+  await page.settle(() => save.resolve())
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(runs)
+  // Leaving the draft did not request a run, but a new press once the translation is saved is valid.
+  if (left) await page.settle(() => void act.run(store, ['a']))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(refuse ? [] : [['a']])
+})
 
 const yuan = (amount: number): ShownPrice => ({ cost: { amount, currency: 'CNY' } })
 const other = { model: 'other', tier: 'high' }

@@ -4,7 +4,7 @@ import { createServer, type AddressInfo, type Server, type Socket } from 'node:n
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NotAllowed } from './http'
 import { createProvider } from './provider'
-import type { JobState, Json } from '@picreation/plugin-api'
+import type { GenerateRequest, JobState, Json } from '@picreation/plugin-api'
 import { fakeProvider, inputPicture, mp4, png, requestFor, runOn, type FakeProvider, type Routes } from '../test/fake'
 
 /** A small provider: a sync image call and an async video job, with every template form in its bodies. */
@@ -35,6 +35,20 @@ const definition = {
       limits: { sizes: [{ width: 1024, height: 1024 }] },
       price: [{ amount: 0.2, when: { sizes: ['2048x2048'] } }, { amount: 0.1 }],
       uses: { 'text-to-image': { operation: 'image' } },
+    },
+    {
+      id: 'charged',
+      name: 'Charged',
+      price: [{ amount: 0.1, when: { maxPixels: 1024 * 1024 } }, { amount: 0.3 }],
+      inputPrice: 0.02,
+      uses: {
+        'text-to-image': { operation: 'image' },
+        'image-to-image': { operation: 'image' },
+        inpaint: { operation: 'image' },
+        references: { operation: 'image' },
+        'remove-background': { operation: 'image' },
+        erase: { operation: 'image' },
+      },
     },
   ],
   operations: {
@@ -109,6 +123,77 @@ describe('a provider definition', () => {
     expect(made.cost).toEqual({ amount: 0.05, currency: 'USD' })
   })
 
+  it.each([
+    ['no picture', {}, 0.1],
+    ['a base picture and two references', { init: { path: 'a.png', strength: 1 }, references: ['b.png', 'c.png'] }, 0.16],
+    ['a base picture and its mask', { init: { path: 'a.png', strength: 1 }, mask: 'm.png' }, 0.14],
+    ['an edit checked before its picture is there', { task: 'remove-background' }, 0.12],
+    ['a masked edit checked before its pictures are there', { task: 'erase' }, 0.14],
+    ['one pixel over the first price', { init: { path: 'a.png', strength: 1 }, width: 1025 }, 0.32],
+  ])('estimates a run with %s from its output and each input picture', async (_, request, amount) => {
+    const backend = await provider({})
+    expect(await backend.check!({ ...base, model: 'charged', ...request }, {})).toMatchObject({ cost: { amount, currency: 'USD' } })
+  })
+
+  it.each<[string, Partial<GenerateRequest>, number]>([
+    ['a video to extend', { kind: 'video', task: 'video-extend', media: ['clip.mp4'] }, 0.1],
+    ['an audio repair before the file is ready', { kind: 'audio', task: 'restore-audio' }, 0.1],
+    ['a soundtrack to restore', { kind: 'audio', task: 'restore-audio', media: ['sound.wav'] }, 0.1],
+    ['a custom task without pictures', { task: 'custom', inputPictures: 0 }, 0.1],
+    ['a planned custom edit', { task: 'custom', inputPictures: 2 }, 0.14],
+    ['a planned video edit with a picture', { kind: 'video', task: 'custom', inputPictures: 1 }, 0.12],
+    ['a video with a first frame', { kind: 'video', firstFrame: 'a.png' }, 0.12],
+    ['both frames of a video', { kind: 'video', firstFrame: 'a.png', lastFrame: 'b.png' }, 0.14],
+    ['a camera move with a reference', { task: 'camera-angle', media: ['a.png'], references: ['b.png'] }, 0.14],
+    ['an instruction edit before the picture is ready', { task: 'instruct-edit' }, 0.12],
+  ])('charges only for picture inputs on a mixed model: %s', async (_, request, amount) => {
+    const uses = {
+      'video-extend': { operation: 'video' },
+      'image-to-video': { operation: 'video' },
+      'last-frame': { operation: 'video' },
+      'restore-audio': { operation: 'audio' },
+      'camera-angle': { operation: 'image' },
+      references: { operation: 'image' },
+      'instruct-edit': { operation: 'image' },
+      custom: { operation: 'image' },
+    }
+    const mixed = { id: 'mixed', name: 'Mixed', price: [{ amount: 0.1 }], inputPrice: 0.02, uses }
+    const audio = { submit: { url: '/audio', json: { sound: '{{media.0.dataUrl}}' } }, outputs: { list: 'audio', url: 'url' } }
+    const backend = createProvider({ ...definition, models: [mixed], operations: { ...definition.operations, audio } })
+    expect(await backend.check!({ ...base, model: 'mixed', ...request }, {})).toMatchObject({ cost: { amount, currency: 'USD' } })
+  })
+
+  it('reports an unknown price for an old custom edit plan that omits the number of pictures', async () => {
+    const model = { id: 'mix', name: 'Mix', price: [{ amount: 0.1 }], inputPrice: 0.02, uses: { mix: { operation: 'image' } } }
+    const backend = createProvider({ ...definition, models: [model] })
+    expect(await backend.check!({ ...base, model: 'mix', task: 'mix' }, {})).toEqual({ ok: true })
+  })
+
+  it('bills a custom edit for the pictures sent, not the count in its plan', async () => {
+    const model = { id: 'mix', name: 'Mix', price: [{ amount: 0.1 }], inputPrice: 0.02, uses: { mix: { operation: 'image' } } }
+    const submit = { url: '/images', json: { images: [{ $each: 'media', do: '{{item.dataUrl}}' }] } }
+    const image = { ...definition.operations.image, submit }
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': picture })
+    const backend = createProvider({ ...definition, models: [model], operations: { image } }, {}, fake)
+    const request = { model: 'mix', task: 'mix', inputPictures: 1 }
+    const none = await runOn(backend, request)
+    const source = await inputPicture()
+    const two = await runOn(backend, { ...request, media: [source, await inputPicture()] })
+    const mixed = await runOn(backend, { ...request, inputPictures: 0, kind: 'video', media: [await inputPicture(1, 1, mp4()), source] })
+    expect([none.made.cost?.amount, two.made.cost?.amount, mixed.made.cost?.amount]).toEqual([0.1, 0.14, 0.12])
+  })
+
+  it('weighs and records the input pictures of a run as its check did', async () => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    const weighed: unknown[] = []
+    const request = await requestFor({ model: 'charged', references: [await inputPicture(), await inputPicture()] })
+    const { made } = await runOn(backend, request, { sending: async (cost) => void weighed.push(cost) })
+    expect([...weighed, made.cost]).toEqual([
+      { amount: 0.14, currency: 'USD' },
+      { amount: 0.14, currency: 'USD' },
+    ])
+  })
+
   it('sends a request to the base URL of the region the credentials name', async () => {
     const backend = await provider({ 'POST cn.demo.test/v1/images': picture })
     await runOn(backend, { model: 'pic' }, { credentials: { apiKey: 'k', region: 'cn' } })
@@ -168,6 +253,21 @@ describe('a provider definition', () => {
   const running = { json: { status: 'running' } }
   const done = { json: { status: 'done', video: { url: 'https://files.demo.test/clip.mp4' } } }
   const finished: Routes = { [POST]: submitted, [GET]: done, [FILE]: { bytes: mp4() } }
+
+  it('keeps the original picture charge when a job reports only part of its bill after a restart', async () => {
+    const cost = [
+      { path: 'response.output', rate: 1 },
+      { path: 'response.inputs', rate: 1 },
+    ]
+    const model = { id: 'clip', name: 'Clip', uses: { 'image-to-video': { operation: 'video' } }, price: [{ amount: 0.5 }], cost }
+    fake = await fakeProvider({ ...finished, [GET]: { json: { ...done.json, output: 0.5 } } })
+    const at = (inputPrice: number) => createProvider({ ...definition, models: [{ ...model, inputPrice }] }, {}, fake)
+    const request = { ...video, firstFrame: await inputPicture() }
+    const first = await runOn(at(0.02), request)
+    const again = await runOn(at(0.04), request, { state: first.submitted[0] })
+    expect(again.made.cost).toEqual({ amount: 0.52, currency: 'USD' })
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+  })
 
   it.each<[string, Routes, string[]]>([
     ['made', finished, ['sending', 'submitted']],
@@ -838,6 +938,11 @@ describe('a provider definition', () => {
       ['pic', ['text-to-image', 'references'], [{ tier: 'standard', amount: 0.03, currency: 'USD', per: 'megapixel' }]],
       ['clip', ['text-to-video'], [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'second' }]],
       ['big', ['text-to-image'], [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'run' }]],
+      [
+        'charged',
+        ['text-to-image', 'image-to-image', 'inpaint', 'references', 'remove-background', 'erase'],
+        [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'run', inputPrice: 0.02 }],
+      ],
     ])
   })
 

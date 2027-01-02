@@ -50,6 +50,8 @@ export interface EngineCall {
   duration?: number
   /** Variants it makes in one call. */
   count?: number
+  /** Pictures sent in `TaskRequest.media` per engine request. Set to zero for none; omit when not known. */
+  inputPictures?: number
   /** A redraw through a mask; `mask`, when known, is that mask's file, which tells the region it draws. */
   masked?: boolean
   /** A redraw in `extend` mode. */
@@ -80,6 +82,12 @@ export interface RedrawRequest {
   prompt: string
   /** How far the redrawn area may move from what is there, 0–1; an instruction edit does not use it. */
   strength: number
+  /**
+   * For a redraw through a mask, how far what is drawn fades into the picture past the mask's edge: 0–0.2 of the shorter
+   * side of the part drawn. 0 and left out change exactly what the mask says. A model that takes no mask
+   * (`ModelChoice.selection`) does not use it.
+   */
+  feather?: number
   /** `null` lets the engine pick one. */
   seed: number | null
   /**

@@ -13,6 +13,7 @@ import { BusyRun } from '../canvas/cardControls/RunButtons'
 import { estimateTip, inputShortLabel } from '../canvas/cardControls/runCheck'
 import { Failed, OVER_STYLE } from '../canvas/cardControls/Results'
 import { RunMenu } from '../canvas/controls'
+import { ChineseUnread } from '../canvas/EnglishPrompt'
 import { useRunStep } from '../canvas/hooks/useCheck'
 import { aboutSeconds, amounts, statusOf, useQueuePlace, useServerRate, waitLabel, waitTip, type Estimated } from '../canvas/RecipeBar'
 import { RunStatus } from '../canvas/RunStatus'
@@ -22,7 +23,7 @@ import { goTo } from '../pages'
 import { holds, lostJob, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Unavailable } from '../ui/labels'
-import { makeShots, makingOf, takePicture, type MakeStop, type ShotMake } from './shotMakes'
+import { makeShots, makingOf, shotTarget, takePicture, translatedShots, type MakeStop, type ShotMake } from './shotMakes'
 import { ShotThumbImage, stillUrl } from './shotPresentation'
 import { runOf } from './ShotState'
 import './shotMake.css'
@@ -75,6 +76,7 @@ export function MakeButton({
   press,
   starting,
   words,
+  offerTranslation = false,
   children = '生成画面',
 }: {
   store: Store
@@ -86,6 +88,8 @@ export function MakeButton({
   /** Whether what `press` makes is on its way already. */
   starting?: boolean
   words?: string
+  /** On the wall the footer offers a single translation for all the missing shots instead. */
+  offerTranslation?: boolean
   children?: string
 }) {
   const at = useRef<HTMLSpanElement>(null)
@@ -125,33 +129,42 @@ export function MakeButton({
   const waits = !press && lost ? waitLabel(lost) : null
   const tip = told?.tip ?? (waits && lost ? waitTip(lost) : `${children}${estimateTip(make.cost, !!make.cost?.unpriced, rate)}`)
   return (
-    <span className="shot-make-go" ref={at}>
-      <button
-        type="button"
-        className={told ? `${look} blocked` : look}
-        disabled={isMaking}
-        aria-description={press ? undefined : tip}
-        data-tip={press ? undefined : tip}
-        onClick={go}
-      >
-        <icon.Generate />
-        {place?.fix !== 'choose' && <span>{isMaking ? '生成中' : (waits ?? children)}</span>}
-        {told && <span className={place?.fix === 'choose' ? '' : 'shot-make-stop'}>{told.label}</span>}
-        {!told && !waits && !isMaking && says && <span className="shot-make-price">{says}</span>}
-      </button>
-      {stop === 'lacking' && card !== undefined && <LacksMenu store={store} id={card} recipe={recipe} made={undefined} shown={menu} />}
-      {place?.fix === 'swap' && (
-        <DeclinedMenu
+    <>
+      {offerTranslation && !stop && !isMaking && !lost && !make.ordered && (
+        <ChineseUnread
           store={store}
-          anchor={at}
-          shown={menu}
-          rows={[{ model: recipe.model, ids: card === undefined ? [] : [card] }]}
-          {...(card === undefined && { put: (model: string) => ways.swap(shot, model) })}
+          items={[{ key: shotTarget(make), runs: make.runs }]}
+          put={(words) => translatedShots(store, episode, [make], words)}
         />
       )}
-      {place?.fix === 'tier' && card !== undefined && <TierMenu store={store} anchor={at} shown={menu} ids={[card]} />}
-      {startsFrom(backend, place) && <StartMenu store={store} anchor={at} shown={menu} />}
-    </span>
+      <span className="shot-make-go" ref={at}>
+        <button
+          type="button"
+          className={told ? `${look} blocked` : look}
+          disabled={isMaking}
+          aria-description={press ? undefined : tip}
+          data-tip={press ? undefined : tip}
+          onClick={go}
+        >
+          <icon.Generate />
+          {place?.fix !== 'choose' && <span>{isMaking ? '生成中' : (waits ?? children)}</span>}
+          {told && <span className={place?.fix === 'choose' ? '' : 'shot-make-stop'}>{told.label}</span>}
+          {!told && !waits && !isMaking && says && <span className="shot-make-price">{says}</span>}
+        </button>
+        {stop === 'lacking' && card !== undefined && <LacksMenu store={store} id={card} recipe={recipe} made={undefined} shown={menu} />}
+        {place?.fix === 'swap' && (
+          <DeclinedMenu
+            store={store}
+            anchor={at}
+            shown={menu}
+            rows={[{ model: recipe.model, ids: card === undefined ? [] : [card] }]}
+            {...(card === undefined && { put: (model: string) => ways.swap(shot, model) })}
+          />
+        )}
+        {place?.fix === 'tier' && card !== undefined && <TierMenu store={store} anchor={at} shown={menu} ids={[card]} />}
+        {startsFrom(backend, place) && <StartMenu store={store} anchor={at} shown={menu} />}
+      </span>
+    </>
   )
 }
 
@@ -273,6 +286,7 @@ export function ShotCell({
   ways,
   choices,
   primary = false,
+  offerTranslation = false,
 }: {
   store: Store
   episode: string
@@ -281,6 +295,7 @@ export function ShotCell({
   ways: MakeWays
   choices: readonly { id: string; name: string }[]
   primary?: boolean
+  offerTranslation?: boolean
 }) {
   const run = useStore(store, (s) => runOf(s, shot, make?.card))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -299,6 +314,7 @@ export function ShotCell({
               episode={episode}
               make={make}
               ways={ways}
+              offerTranslation={offerTranslation}
               look={primary && !make.stop ? 'story-btn primary' : 'story-btn sm'}
             >
               {make.count > 1 ? `${make.again ? '再来' : '生成画面'} ${make.count} 张` : make.again ? '再来一张' : '生成画面'}

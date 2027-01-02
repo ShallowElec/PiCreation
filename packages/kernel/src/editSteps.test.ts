@@ -18,6 +18,7 @@ import {
   type StepInvoke,
 } from './editSteps'
 import { runFailure } from './gpu/fixes'
+import { requestKey } from './paid'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
@@ -26,7 +27,7 @@ import type { LedgerEntry } from './ledger'
 import { STRUCK_REASON, type GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
-import type { Offer } from './shared/places'
+import { offerSchema, placesShown, type Offer } from './shared/places'
 import { UNKNOWN } from './shared/reason'
 import { NOTHING, SpendGate, type Estimate, type Spending } from './spend'
 import type { StepCause, Unpriced } from './shared/steps'
@@ -461,6 +462,12 @@ describe('EditSteps.check', () => {
     expect(check).toMatchObject({ costs: [{ amount: 0.75, currency: 'USD' }], runs: [{ model: 'BiRefNet', backend: 'fal' }] })
     expect(check?.blocker).toBeUndefined()
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
+  })
+
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])('refuses a plan with an invalid picture count of %s', async (inputPictures) => {
+    const output = { width: 8, height: 6 }
+    const plan = () => ({ output, calls: [{ task: 'mix', ...output, inputPictures }] })
+    expect(await editSteps({ 'cut.plan': plan }).check(job([step('s')]))).toMatchObject([{ cause: 'fault' }])
   })
 
   const PRICE = { cost: { amount: 0.25, currency: 'USD' }, seconds: 20, runs: { model: 'SDXL', backend: 'fal' } }
@@ -1132,6 +1139,135 @@ describe('EditSteps.run', () => {
   })
 
   const refused = '未抠图调用估算之外的模型：没有同意这笔花费'
+  it('weighs the pictures a video step declares, then asks before sending an extra one', async () => {
+    const { gate, asked } = budgeted(null, 'decline')
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
+    const output = { width: 8, height: 6 }
+    const steps: EditSteps = editSteps(
+      {
+        'clip.plan': () => ({ output, calls: [{ task: 'mix', ...output, inputPictures: 1 }] }),
+        'clip.run': async (args) => {
+          const [call, { run, dir }] = args as [StepCall, StepRunScope]
+          const still = join(dir, 'still')
+          await writeFile(still, await codec.encode(picture))
+          await steps.engine(PLUGIN, run, 'mix', { media: [call.input.path, still, still] })
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async ({ inputPictures = 0 }) => ({ ok: true, cost: usd(0.25 * inputPictures) }) },
+      gate,
+    )
+    await writeFile(join(ROOT, 'clip.mp4'), Buffer.from('\0\0\0\x18ftypisom'))
+    const edit = job([{ ...step('s', {}, `${PLUGIN}:clip`), settings: {} }])
+    edit.input = { ...input, kind: 'video', asset: 'clip.mp4' }
+    const [check] = await steps.check(edit)
+    expect(check?.costs).toEqual([usd(0.25)])
+    const hooks = { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), named: {} }
+    const weighed = { cost: check!.costs, unpriced: [] }
+    await expect(steps.run(edit, { ...hooks, weighed, origin: { actor: 'agent:a' } })).rejects.toThrow('没有同意这笔花费')
+    expect(asked[0]?.message).toContain('US$0.25')
+    expect(task).not.toHaveBeenCalled()
+  })
+
+  /** An old call omits its count but sends two pictures. No project budget triggers a second estimate. */
+  async function blendStep(counts: (number | undefined)[], replaceVideo = false) {
+    const real = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    const check: BackendCalls['check'] = async (_, { inputPictures }) => ({
+      ok: true,
+      ...(inputPictures === undefined ? {} : { cost: usd(inputPictures * 0.25) }),
+    })
+    real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check } as BackendCalls)
+    const model = 'cloud:fal:blend'
+    const blend = { id: 'blend', name: 'Mix', tiers: ['standard'], capabilities: ['mix'] }
+    real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models: [blend] })
+    const output = { width: 8, height: 6 }
+    const calls = counts.map((inputPictures) => ({ ...output, task: 'mix', model, inputPictures }))
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output, calls }),
+        'cut.run': async (args) => {
+          const [call, { run, dir }] = args as [StepCall, StepRunScope]
+          for (const n of counts) {
+            const media = Array<string>(n ?? 2).fill(call.input.path)
+            if (replaceVideo && n === 1) {
+              const clip = join(dir, 'clip')
+              await writeFile(clip, Buffer.from('\0\0\0\x18ftypisom'))
+              media.push(clip)
+            }
+            await steps.engine(PLUGIN, run, 'mix', { model, media })
+          }
+          return doubles(args)
+        },
+      },
+      {
+        checkTask: (call) => real.checkTask(call),
+        task: async (call, ...args) => {
+          const last = call.media?.at(-1)
+          if (last?.endsWith('clip')) await writeFile(last, await codec.encode(picture))
+          return real.task(call, ...args)
+        },
+      },
+    )
+    const keys: string[] = []
+    const pay: StepHooks['pay'] = () => async (_, request) => {
+      keys.push(await requestKey(request))
+      return { made: { outputs: [] } }
+    }
+    const edit = job([step('s')])
+    const [shown] = await steps.check(edit)
+    const run = async (retry?: Offer) => {
+      const places = retry?.places ?? placesShown(shown!.shown)
+      const cost = retry?.cost ? [retry.cost] : shown!.costs
+      const [again] = await steps.check({ ...edit, named: { s: { places, cost } } })
+      expect(again?.blocker).toBeUndefined()
+      const planned = { s: { cost: again!.costs, unpriced: again!.unpriced ?? [] } }
+      const hooks = { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), origin: PERSON }
+      await steps.run(edit, { ...hooks, planned, named: { s: places } })
+    }
+    return { shown, run, keys }
+  }
+
+  it.each([false, true])('holds the second request to one picture even when its video changes while waiting (%s)', async (change) => {
+    const { run, keys } = await blendStep([2, 1], change)
+    const result = await run().then(
+      () => null,
+      (error: unknown) => error,
+    )
+    const higherPrice = expect.objectContaining({ message: expect.stringContaining('US$0.50') })
+    expect(result).toEqual(change ? higherPrice : null)
+    expect(keys).toHaveLength(change ? 1 : 2)
+  })
+
+  it.each<[(number | undefined)[], number[]]>([
+    [[1, undefined], [0.75]],
+    [[undefined, 1], [0.75]],
+    [
+      [1, undefined, undefined],
+      [0.75, 1.25],
+    ],
+  ])('confirms each missing price without losing the other approvals for %j pictures', async (counts, totals) => {
+    const { shown, run, keys } = await blendStep(counts)
+    expect(shown?.unpriced).toHaveLength(totals.length)
+    let retry: Offer | undefined
+    for (const total of totals) {
+      const offered = await run(retry).then(
+        () => undefined,
+        (e: RunFailure) => e.retry,
+      )
+      expect(offered?.cost).toEqual(usd(total))
+      expect(offerSchema.parse(offered)).toEqual(offered)
+      retry = offered
+    }
+    await run(retry)
+    // Paid requests are looked up by the same key on the next attempt.
+    expect(keys[1] === keys[0]).toBe(counts[0] !== undefined)
+    expect(new Set(keys).size).toBe(2)
+  })
+
   it.each([
     ['two calls of a run weighed for one, by the person past the budget, who agrees', 'user', 0.4, 'accept', [usd(0.5)], 2, 1, 'done'],
     ['two calls of a run weighed for one, by the person past the budget, who declines', 'user', 0.4, 'decline', [usd(0.5)], 2, 1, refused],

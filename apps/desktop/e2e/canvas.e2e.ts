@@ -419,14 +419,17 @@ test('the heading of an empty canvas keeps its place as the panel grows below it
 test('下载 on an empty canvas makes a new picture of the words typed so far, which waits for what is downloaded', async () => {
   const { app, window, start } = await smallFirstRun()
   try {
-    await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12)])
+    const offered = plan('sdxl', 'SDXL Base 1.0', 12)
+    await offerPlans(app, window, [{ ...offered, model: { ...offered.model, promptLanguages: ['en'] } }])
     // Taken, as the kernel answers, with nothing downloaded in a test.
     await app.context().route('**/rpc/startStarter', (route) => route.fulfill({ json: null }))
     await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await expect(start.getByText('SDXL Base 1.0 看不懂中文提示词')).toBeVisible()
     await start.getByRole('button', { name: /^下载/ }).click()
     const card = window.locator('.draft-card')
     await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
     await expect(card.locator('.draft-start')).toBeVisible()
+    await expect(card.getByText('SDXL Base 1.0 看不懂中文提示词')).toBeVisible()
     await expect(start).toHaveCount(0)
   } finally {
     await app.close()
@@ -1307,7 +1310,7 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
 })
 
 test('a card being written moves out from under 小派’s conversation only once as it grows, and the next letter lands in it', async () => {
-  const app = await launch()
+  const app = await launch(newHome(), { PICREATION_FAKE_AGENT: '1' })
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '黄昏灯塔')

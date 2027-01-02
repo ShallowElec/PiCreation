@@ -670,6 +670,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     billed,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
+    currentSettings: (step, kind) => steps.currentSettings(step, kind),
   }))
     tools.register(tool)
   const skills = skillsIn(SKILLS_DIR, (message) => logs.add('kernel', 'warn', message))

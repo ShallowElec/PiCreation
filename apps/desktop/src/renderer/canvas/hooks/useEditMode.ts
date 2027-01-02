@@ -2,6 +2,7 @@ import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
   initialSampling,
+  startKeys,
   fitChange,
   inputEdges,
   isSettingNode,
