@@ -39,7 +39,7 @@ export function translating(store: Store, keys: readonly PromptKey[]): boolean {
   return true
 }
 
-export function stopTranslation(store: Store, job: Translation): void {
+export function stopTranslation(job: Translation): void {
   job.finish()
   void api.agentTranslateAbort(job.id).catch(failed)
 }

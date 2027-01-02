@@ -126,7 +126,7 @@ function Translate({
       {busy ? (
         <>
           <span role="status">小派正在翻译</span>
-          <button type="button" className="link" onClick={() => stopTranslation(store, busy)}>
+          <button type="button" className="link" onClick={() => stopTranslation(busy)}>
             停止
           </button>
         </>

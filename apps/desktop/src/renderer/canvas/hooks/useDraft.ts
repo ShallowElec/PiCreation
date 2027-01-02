@@ -956,7 +956,7 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
     feedDraft,
     cancelDraft: () => {
       const pending = draftRef.current && store.state.translating.get(draftKey(draftRef.current))
-      if (pending) stopTranslation(store, pending)
+      if (pending) stopTranslation(pending)
       keepWords(draftRef.current)
       setDraft(null)
       dropStart()

@@ -1452,7 +1452,7 @@ it.each<[string, 'early' | 'late' | 'left' | 'away', boolean, string[][]]>([
   let drafting = {} as DraftState
   const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
   await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
-  await page.settle(() => drafting.finishDraft(true))
+  await page.settle(() => void drafting.finishDraft(true))
   const { position, params } = execute.mock.calls[0]![0].args as NodeRecord
   const a = { id: 'a', type: IMAGE, position, params }
   await page.click('翻译成英文')
@@ -1461,7 +1461,7 @@ it.each<[string, 'early' | 'late' | 'left' | 'away', boolean, string[][]]>([
   if (left) await page.settle(() => void drafting.finishDraft(false))
   if (timing === 'away') page.show(null)
   await page.settle(() => store.set({ doc: { nodes: { a }, edges: {} } }))
-  if (left) await page.settle(() => act.run(store, ['a']))
+  if (left) await page.settle(() => void act.run(store, ['a']))
   expect(run).not.toHaveBeenCalled()
   if (timing !== 'early') await page.settle(() => answer.resolve(['a lighthouse']))
   expect(run).not.toHaveBeenCalled()
@@ -1472,7 +1472,7 @@ it.each<[string, 'early' | 'late' | 'left' | 'away', boolean, string[][]]>([
   await page.settle(() => save.resolve())
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(runs)
   // Leaving the draft did not request a run, but a new press once the translation is saved is valid.
-  if (left) await page.settle(() => act.run(store, ['a']))
+  if (left) await page.settle(() => void act.run(store, ['a']))
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(refuse ? [] : [['a']])
 })
 
