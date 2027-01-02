@@ -1,6 +1,7 @@
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import { openedSchema } from '@picreation/kernel/shared/film'
 import { recipeSchema } from '@picreation/kernel/shared/image'
+import { hasChinese } from '@picreation/kernel/shared/promptLanguage'
 import { boardPicksSchema } from '@picreation/kernel/shared/shotRecipe'
 import { pathsOf, renamedRecipe } from '@picreation/kernel/shared/models'
 import { readWords } from '@picreation/kernel/shared/text'
@@ -15,26 +16,42 @@ type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
  * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
  * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
  */
-function keep<P extends 'foldedSections' | 'inspectorFolded' | 'opened' | 'panels' | 'boardPicks'>(
+function keep<P extends 'foldedSections' | 'inspectorFolded' | 'opened' | 'panels' | 'boardPicks' | 'shotEnglish'>(
   store: Store,
   storage: DeviceStorage,
-  key: string,
+  name: string | (() => string),
   part: P,
   read: (kept: unknown) => State[P] | undefined,
 ): void {
   // Damaged, it only costs the user some clicks: the part starts as it does on a new device.
-  let kept: State[P] | undefined
-  try {
-    kept = read(JSON.parse(storage.getItem(key) ?? 'null'))
-  } catch (error) {
-    console.error(`[store] ${key} kept on this device is damaged:`, error)
-  }
-  if (kept !== undefined) store.set({ [part]: kept })
+  let key = typeof name === 'string' ? name : name()
   let last = store.state[part]
+  const take = () => {
+    let kept: State[P] | undefined
+    try {
+      kept = read(JSON.parse(storage.getItem(key) ?? 'null'))
+    } catch (error) {
+      console.error(`[store] ${key} kept on this device is damaged:`, error)
+    }
+    last = kept ?? store.state[part]
+    if (kept !== undefined) store.set({ [part]: kept })
+  }
+  take()
   store.subscribe(() => {
     if (store.state[part] === last) return
+    if (typeof name === 'function') {
+      const next = name()
+      if (next !== key) {
+        key = next
+        return take()
+      }
+    }
     last = store.state[part]
-    storage.setItem(key, JSON.stringify(last))
+    try {
+      storage.setItem(key, JSON.stringify(last))
+    } catch (error) {
+      console.error(`[store] ${key} could not be kept on this device:`, error)
+    }
   })
 }
 
@@ -69,6 +86,21 @@ export const keepOpened = (store: Store, storage: DeviceStorage): void =>
 /** Keeps what the shots of each storyboard are made with on this device, for each project. */
 export const keepBoardPicks = (store: Store, storage: DeviceStorage): void =>
   keep(store, storage, projectKey('boardPicks', store.state), 'boardPicks', (kept) => boardPicksSchema.safeParse(kept).data)
+
+/** Words of shots without a card yet are private to the person and project, like drafts. */
+export function keepShotEnglish(store: Store, storage: DeviceStorage): void {
+  const key = () => projectKey(`shotEnglish:${JSON.stringify(personOf(store.state))}`, store.state)
+  keep(store, storage, key, 'shotEnglish', (kept) => {
+    if (!isRecord(kept) || Array.isArray(kept)) return undefined
+    const read = Object.entries(kept).flatMap(([id, value]) => {
+      const words = recipeSchema.shape.english.safeParse(value).data
+      return words?.length && words.every(({ of, text }) => hasChinese(of) && text.trim() && !hasChinese(text))
+        ? [[id, words] as const]
+        : []
+    })
+    return Object.fromEntries(read)
+  })
+}
 
 /** Keeps the shot selected for this visit to each project, as the page loads anew with every project it opens. */
 export function keepShot(store: Store, storage: DeviceStorage): void {
@@ -295,6 +327,7 @@ export function bindStorage(store: Store, device: DeviceStorage, visit: VisitSto
   keepPanels(store, device)
   keepOpened(store, device)
   keepBoardPicks(store, device)
+  keepShotEnglish(store, device)
   keepStart(store, visit)
   keepShot(store, visit)
   keepUnsent(store, device)

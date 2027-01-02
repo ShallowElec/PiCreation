@@ -11,6 +11,7 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { OWNER, requireScope } from '../auth'
 import { chooseModel, computeRefusal, matchesCompute, selectedOffering } from '../computeTarget'
+import type { EditSteps } from '../editSteps'
 import { nameIn } from '../plain'
 import type { PreparedDownloads } from '../routes/delivery'
 import type { BackendInfo, Contribution } from '../shared/api'
@@ -118,6 +119,7 @@ export interface EditToolsOptions {
   newId(): string
   /** The edit steps of the plugins turned on. */
   steps(): Contribution<'editSteps'>[]
+  currentSettings: EditSteps['currentSettings']
 }
 
 const MEDIA_WORDS = { image: '图片', video: '视频', audio: '音频' }
@@ -887,7 +889,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     return prompts.map((prompt, i) => ({ ...base, prompt, name: `${title} · ${i + 1}`, count: 1 }))
   }
 
-  function recipeFor(picture: NewPicture, offering: Offering, ctx: ToolContext): Recipe {
+  function recipeFor(picture: NewPicture, offering: Offering, ctx: ToolContext, available: Offering): Recipe {
     const {
       changes,
       fields: { prompt, inputs, name: _name, runsOn, variantOf, ...fields },
@@ -909,11 +911,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     }
     const recipe = original ? changedRecipe(base, patch, offering) : fitted(base, patch, offering)
     checkSelection(offering, recipe, runsOn, patch, !ctx.compute && !original && !inputs?.length && !!prompt?.trim())
-    return withCreation(variantOf === undefined ? initialSampling(recipe, offering, patch) : recipe, changes, ctx)
+    return withCreation(original ? recipe : initialSampling(recipe, offering, patch, available.models), changes, ctx)
   }
 
   function atPlace(picture: NewPicture, backend: string, available: Offering, ctx: ToolContext) {
-    return recipeFor(picture, ctx.compute ? selectedOffering(available, ctx.compute, backend) : onBackend(available, backend), ctx)
+    const offering = ctx.compute ? selectedOffering(available, ctx.compute, backend) : onBackend(available, backend)
+    return recipeFor(picture, offering, ctx, available)
   }
 
   /** Keep pinned settings without letting an independent candidate take over a following shot. */
@@ -970,7 +973,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const offering = ctx.compute ? selectedOffering(available, ctx.compute, placed) : { ...available }
       if (!ctx.compute && placed.size) offering.models = available.models.filter((m) => !placed.has(m.id) || placed.get(m.id) === m.backend)
       const recipes = wanted.map((picture, i) => {
-        const recipe = explicit.get(i) ?? recipeFor(picture, offering, ctx)
+        const recipe = explicit.get(i) ?? recipeFor(picture, offering, ctx, available)
         if (forCut) {
           const { model, variantOf, duration, fps } = picture
           const requested = model ?? (variantOf && pictureOf(ctx, variantOf).recipe?.model)
@@ -1903,13 +1906,17 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           steps.splice(index, 0, changedStep(added, kind, op.settings, index + 1))
         } else if ('change' in op) {
           const index = at(op.change)
-          const step = changedStep(
-            steps[index]!,
-            kinds.find((c) => kindOf(c) === steps[index]?.kind),
-            op.settings,
-            op.change,
-          )
-          steps[index] = op.on === undefined ? step : { ...step, on: op.on }
+          let step = steps[index]!
+          const kind = kinds.find((c) => kindOf(c) === step.kind)
+          if (op.settings && kind && step.version !== kind.data.version) {
+            const current = await options.currentSettings(step, kind)
+            ctx.signal.throwIfAborted()
+            if ('blocker' in current)
+              throw new KernelError('unavailable', `Step ${op.change} (${step.kind}): ${current.blocker}`, { detail: current.detail })
+            step = { ...step, version: kind.data.version, settings: current.settings }
+          }
+          const changed = changedStep(step, kind, op.settings, op.change)
+          steps[index] = op.on === undefined ? changed : { ...changed, on: op.on }
         } else steps.splice(at(op.remove), 1)
       }
       write(ctx, 'image.setSteps', { id: item, steps }, [item])

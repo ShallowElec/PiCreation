@@ -42,7 +42,7 @@ export function builtinTools() {
   const { trialProvider, proposeProviderInstall } = providerTrialTools({ net, drafts, ask: unused, plugins })
   const edits = editTools({
     ...{ views, catalog: unused, newRecipe: unused, runOn: unused, pluginOf: unused, keptSource: unused, billed: unused },
-    ...{ newId: unused, steps: () => [step] },
+    ...{ newId: unused, steps: () => [step], currentSettings: unused },
     prepared: { add: unused },
     mediaInfo: unused,
   })

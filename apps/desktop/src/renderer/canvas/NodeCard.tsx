@@ -41,6 +41,7 @@ import { Film, Generate, Headphones, Picture } from '../icons'
 import { creationTitle } from '../labels'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
+import { CardEnglish } from './EnglishPrompt'
 import {
   BusyRun,
   cardInputIssue,
@@ -633,6 +634,7 @@ function PictureCardView(props: CardProps) {
                   />
                 )}
               </div>
+              {(solo || awaited) && recipe && !studio && <CardEnglish store={store} ids={id} />}
               {controls && recipe && (
                 <div className="card2d-controls">
                   {solo && mayRun ? (

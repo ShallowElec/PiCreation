@@ -94,7 +94,10 @@ function generate(store: Store, id: string): void {
   if (!p?.recipe) return
   const { doc, promptDraft: draft } = store.state
   // A card of a shot goes on following it: its words are the picture's own only once they say something else.
-  if (draft?.id === id && draft.text !== promptOf(doc, id, p.recipe).text) act.setRecipe(store, id, { prompt: draft.text })
+  if (draft?.id === id) {
+    if (draft.negative) act.setRecipe(store, id, { negative: draft.text })
+    else if (draft.text !== promptOf(doc, id, p.recipe).text) act.setRecipe(store, id, { prompt: draft.text })
+  }
   runOrFix(
     store,
     id,

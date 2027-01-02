@@ -3,9 +3,9 @@ import { worded } from '@picreation/kernel/shared/reason'
 import type { Region } from '@picreation/kernel/shared/regions'
 import { failed } from '../actions'
 import { api, randomId } from '../bridge'
-import { providerInUse } from '../chrome/settings/Agent'
 import { Spark } from '../icons'
-import { useStore, type Store } from '../store'
+import type { Store } from '../store'
+import { usePiaModel } from './EnglishPrompt'
 import './layoutAssistant.css'
 
 type Plan = { prompt: string; regions: Region[] }
@@ -27,18 +27,14 @@ export function LayoutAssistant({
   asset: string | undefined
   onPlan(plan: Plan, fromPicture: boolean): void
 }) {
-  const prefs = useStore(store, (s) => s.preferences.agent)
-  const agent = useStore(store, (s) => s.agent)
-  const provider = providerInUse(agent?.providers ?? [], prefs)
-  const model = prefs.provider && prefs.model ? prefs.model : provider?.latest
+  const { provider, model, ready } = usePiaModel(store)
   const [mode, setMode] = useState<Mode>()
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [plan, setPlan] = useState<Plan>()
   const pending = useRef<string | undefined>(undefined)
   const picture = mode === 'picture'
-  const missing = !provider?.loggedIn || provider.refused || !model
-  const issue = missing
+  const issue = !ready
     ? '请先在「设置 › 小派」中登录并选择模型'
     : picture && !asset
       ? '请先选择描图底板'

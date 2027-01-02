@@ -33,6 +33,7 @@ const file = (
  */
 const SD15: ModelOffer & Pick<LibraryItem, 'capabilities'> = {
   id: 'model:sd15-q8',
+  family: 'sd1',
   capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
   name: 'Stable Diffusion 1.5',
   note: 'Q8_0 量化，只用 CPU 也能运行',

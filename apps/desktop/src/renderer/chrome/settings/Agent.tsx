@@ -11,6 +11,8 @@ import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { OwnMode } from '../../agent/ModeControl'
+import { Face } from '../../agent/pia'
+import { learningOwner, learningProject, mayLearn } from '../../agent/useLearning'
 import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
@@ -271,23 +273,31 @@ function ClearTalk({ store }: { store: Store }) {
 }
 
 export function Agent({ store }: { store: Store }) {
-  const documentId = useStore(store, (s) => (s.home || s.closed || s.paused || s.signedOut ? '' : s.documentId))
+  const documentId = useStore(store, learningProject)
   const principal = useStore(store, (s) => s.principal)
   const own = holds(store.state, 'own')
-  const allowed = principal.kind !== 'agent' && holds(store.state, 'edit')
+  const allowed = mayLearn(store.state)
   if (!own && !allowed) return null
-  const owner = JSON.stringify([documentId, principal.account, principal.kind, principal.id])
+  const owner = learningOwner({ documentId, principal })
   const conversation = documentId && allowed && <ClearTalk key={owner} store={store} />
   return (
     <>
       {own ? <Personal store={store}>{conversation}</Personal> : conversation && <Group title="对话">{conversation}</Group>}
-      <Group title="记忆与技能">
+      <Group
+        title={
+          <>
+            <Face mood="calm" />
+            小派记得的
+          </>
+        }
+        note="记忆与技能保存在本机，连接服务器时由网关按人保存，不随项目分享。个人记忆可跨项目使用，同一服务器账号的设备共用个人记忆和待确认的偏好。项目记忆、技能和开关只用于当前设备上的这个项目。"
+      >
         {!documentId ? (
           <Row label="打开项目后，可在这里管理小派的记忆与技能。" />
         ) : !allowed ? (
           <Row label="需要项目编辑权限才能管理自己的记忆与技能。" />
         ) : (
-          <Learning key={owner} store={store} documentId={documentId} />
+          <Learning key={owner} store={store} />
         )}
       </Group>
     </>

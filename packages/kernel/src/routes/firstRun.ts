@@ -48,7 +48,9 @@ export function machineFirstRunRoutes(
   /** `plan` as the page shows it. */
   async function shown(plan: Plan): Promise<StarterPlan> {
     const { plugin } = plan
-    const { name, page, backend, env, vramGb, ramGb, licence, signIn } = plan.data
+    const { name, page, backend, env, vramGb, ramGb, licence, signIn, family } = plan.data
+    const promptLanguages =
+      family && contributions.list('modelFamilies', { enabled: true }).findLast((m) => m.id === family)?.data.promptLanguages
     const envBytes = contributions.get('pythonEnvs', plugin, env)?.data.bytes
     const upstream = await network.upstreamOf(page)
     return {
@@ -64,7 +66,7 @@ export function machineFirstRunRoutes(
         name: contributions.get('backends', plugin, backend)?.data.name ?? backend,
         ...(envBytes !== undefined ? { bytes: envBytes } : {}),
       },
-      model: { name, page },
+      model: { name, page, ...(promptLanguages && { promptLanguages }) },
       ...(upstream ? { upstream } : {}),
     }
   }

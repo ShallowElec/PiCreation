@@ -27,6 +27,7 @@ import {
   type ImageParams,
   type Result,
 } from '@picreation/kernel/shared/image'
+import { sentRecipe } from '@picreation/kernel/shared/promptLanguage'
 import { regionsOf, styleOf, type Creation, type Motion, type Region } from '@picreation/kernel/shared/regions'
 import { settingsNamed } from '@picreation/kernel/shared/shotPlaces'
 import { studioSummary } from '@picreation/kernel/shared/studio'
@@ -140,7 +141,7 @@ function castDifferences(then: Cast | undefined, now: Cast | undefined, name: Na
 export function differences(then: Result | undefined, now: Result | undefined, name: Names): Difference[] {
   const [a, b] = [then?.made, now?.made]
   if (!a || !b) return []
-  const [r, s] = [a.recipe, b.recipe]
+  const [r, s] = [sentRecipe(a.recipe), sentRecipe(b.recipe)]
   const out: Difference[] = []
   if (r.prompt !== s.prompt) out.push({ kind: 'prompt', field: 'prompt', label: `${RECIPE_TITLES.prompt}不同` })
   if (r.model !== s.model)
@@ -288,7 +289,8 @@ export function settingsPatch(doc: ProjectDocument, id: string, made: Generation
   const patch: Record<string, unknown> = {}
   for (const key of new Set([...Object.keys(own), ...Object.keys(then)] as (keyof Recipe)[])) {
     if (equal(own[key], then[key])) continue
-    const value = then[key] === undefined && SETS.includes(key) ? {} : then[key]
+    const none = key === 'english' ? [] : SETS.includes(key) ? {} : undefined
+    const value = then[key] === undefined ? none : then[key]
     if (value !== undefined) patch[key] = value
   }
   return patch as Partial<Recipe>

@@ -36,17 +36,20 @@ const layout = z.object({
 })
 const INVALID_LAYOUT = '小派没有返回有效的布局，请重试或简化画面描述'
 
-export function parseLayout(text: string) {
+/** The JSON a model replied with, in a code block or not; `invalid` says that it is none. */
+export function replyJson(text: string, invalid: string): unknown {
   const raw = text.trim()
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw)
-  let value: unknown
   try {
-    value = JSON.parse(fenced?.[1] ?? raw)
+    return JSON.parse(fenced?.[1] ?? raw)
   } catch {
     // SyntaxError may quote the model's output. It is not a diagnostic to send or log.
-    throw new KernelError('refused', INVALID_LAYOUT)
+    throw new KernelError('refused', invalid)
   }
-  const parsed = layout.safeParse(value)
+}
+
+export function parseLayout(text: string) {
+  const parsed = layout.safeParse(replyJson(text, INVALID_LAYOUT))
   if (!parsed.success) throw new KernelError('refused', INVALID_LAYOUT)
   return parsed.data
 }

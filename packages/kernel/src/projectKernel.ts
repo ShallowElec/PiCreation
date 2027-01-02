@@ -631,6 +631,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   const agent = new AgentService({
     dataDir,
+    ...(gateway && { gateway }),
     open: () => session,
     present: (client, account, principalId) => clients.present(client, 'edit', account, principalId),
     continuityInput: (request, session, signal, caller) => continuityInput(parts, processes, request, session, signal, caller),
@@ -670,6 +671,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     billed,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
+    currentSettings: (step, kind) => steps.currentSettings(step, kind),
   }))
     tools.register(tool)
   const skills = skillsIn(SKILLS_DIR, (message) => logs.add('kernel', 'warn', message))
@@ -1000,7 +1002,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   const handlers = {
     ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
-    ...documentRoutes(parts, takeNotice),
+    ...documentRoutes(parts, takeNotice, agent),
     ...assetsRoutes(parts),
     ...projectRoutes(parts, setAgentMode, agent),
     ...target.runtimes(parts),

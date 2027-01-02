@@ -24,6 +24,7 @@ import {
   type Made,
   type MediaKind,
   type ModelChoice,
+  type ModelStart,
   type ModelFamily,
   type ModelField,
   type Output,
@@ -87,6 +88,7 @@ import { studioNativeSize } from './shared/studio'
 import { annotate } from './annotation'
 import { withoutLegacyDesign } from './shared/creationMigration'
 import type { Drawing } from './shared/drawing'
+import { readsNoChinese, sentWords } from './shared/promptLanguage'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -480,12 +482,20 @@ function selectionProblem({ selection }: ModelChoice): string | undefined {
   return undefined
 }
 
-/** Values to start sampling from, as a plugin, a worker or a model's card may give them. */
-type SamplingSource = { steps?: unknown; cfg?: unknown } | undefined
+type FamilyFacts = Pick<ModelFamily, 'samplingDefaults' | 'promptLanguages'>
+
+function languagesOf(model: ModelChoice, family: FamilyFacts | undefined) {
+  const promptLanguages = Array.isArray(model.promptLanguages) ? model.promptLanguages : family?.promptLanguages
+  return promptLanguages && { promptLanguages }
+}
+
+/** What to start from, as a plugin, a worker or a model's card may give it. */
+type SamplingSource = { [K in keyof ModelStart]?: unknown } | undefined
 
 /**
- * `model` with the first value for each of steps and CFG that `sources` give, best first, and that it and the recipe can
- * use: a plugin or worker may report arbitrary data.
+ * `model` with what a new recipe of it starts from: of each setting the first value that `sources` give, best first, and
+ * that it and the recipe can use, as a plugin or worker may report arbitrary data. The sampler and schedule are those of
+ * the source whose steps are used: what suits 25 steps spoils the 4 that the card of a fast model states.
  */
 function withSampling(
   model: ModelChoice,
@@ -495,7 +505,7 @@ function withSampling(
   if (sources.every((s) => s === undefined)) return model
   const { samplingDefaults: _, ...rest } = model
   const controls = samplingControls(model, catalog)
-  const kept: NonNullable<ModelChoice['samplingDefaults']> = {}
+  const kept: ModelStart = {}
   for (const key of ['steps', 'cfg'] as const) {
     const range = controls[key]
     if (!range) continue
@@ -504,7 +514,17 @@ function withSampling(
     const value = sources.map((s) => s?.[key]).find(fits)
     if (value !== undefined) kept[key] = value
   }
-  return kept.steps === undefined && kept.cfg === undefined ? rest : { ...rest, samplingDefaults: kept }
+  const timed = sources.find((s) => s?.steps !== undefined || s?.sampler !== undefined)
+  const sampler = controls.sampler?.find((id) => id === timed?.sampler)
+  const scheduler = controls.scheduler?.find((id) => id === timed?.scheduler)
+  if (sampler && scheduler) Object.assign(kept, { sampler, scheduler })
+  const negative = sources.map((s) => s?.negative).find((n) => typeof n === 'string' && n.length <= 500)
+  // At CFG 1 the words to avoid are not read at all.
+  if (typeof negative === 'string' && controls.cfg && (kept.cfg ?? 0) > 1 && model.takes?.includes('negative') !== false)
+    kept.negative = negative
+  const pixels = sources.map((s) => s?.pixels).find((n) => Number.isInteger(n) && Number(n) >= 64 ** 2 && Number(n) <= 4096 ** 2)
+  if (typeof pixels === 'number' && !model.limits?.sizes?.length && model.takes?.includes('size') !== false) kept.pixels = pixels
+  return Object.keys(kept).length ? { ...rest, samplingDefaults: kept } : rest
 }
 
 /** `m`, of a catalog whose models can do `all` unless they say, shown a selection only for what it cannot do itself. */
@@ -656,7 +676,7 @@ function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[
 /** A recipe's model and sampling in a request's terms. */
 const sampling = (r: Recipe) => ({
   prompt: r.prompt,
-  negative: r.negative,
+  negative: sentWords(r, r.negative),
   model: r.model,
   tier: r.tier,
   vae: r.vae,
@@ -776,7 +796,8 @@ function editRequest(recipe: Recipe, o: EngineAsk, size: Size, mask: boolean, di
   return {
     kind: 'image',
     ...sampling(recipe),
-    prompt: o.prompt,
+    // A step that says nothing of its own draws the picture's words.
+    prompt: sentWords(recipe, o.prompt),
     seed: o.seed,
     width: size.width,
     height: size.height,
@@ -1036,8 +1057,8 @@ export class Backends {
   readonly #updates: (backend: string) => UpdatePolicy
   /** The app's model library, which tells the hash and family of a model whose file a backend names. */
   #files: LibraryEntry[] = []
-  /** What new pictures and videos start from with a model of each family that says so, by family. */
-  #families: ReadonlyMap<string, ModelFamily['samplingDefaults']> = new Map()
+  /** What is known of the models of each family, by family. */
+  #families: ReadonlyMap<string, FamilyFacts> = new Map()
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
@@ -1510,13 +1531,19 @@ export class Backends {
   }
 
   /** `backend`'s library as the page sees it: a `pinned` engine shows no newer build, only the one it has. */
-  #shownLibrary(backend: string): LibraryState | undefined {
+  #shownLibrary(backend: string): BackendSummary['library'] {
     const library = this.#libraries.get(backend)
-    if (!library || this.#updates(backend) !== 'pinned') return library
+    if (!library) return
+    const pinned = this.#updates(backend) === 'pinned'
+    if (!pinned && !library.items.some((i) => i.recommended && i.family)) return library
     return {
       ...library,
       items: library.items.map((item) => {
-        if (item.kind !== 'engine' || item.state !== 'update') return item
+        if (item.kind === 'model' && item.recommended && item.family) {
+          const promptLanguages = this.#families.get(item.family)?.promptLanguages
+          if (promptLanguages) return { ...item, promptLanguages }
+        }
+        if (!pinned || item.kind !== 'engine' || item.state !== 'update') return item
         // A pinned version must not offer to activate a newer build whose download failed.
         const { problem: _problem, detail: _detail, size: _download, ...current } = item
         return { ...current, state: 'installed' as const }
@@ -1525,8 +1552,8 @@ export class Backends {
   }
 
   /** The model families the plugins turned on contribute may have changed. */
-  modelFamilies(families: readonly Pick<ModelFamily, 'id' | 'samplingDefaults'>[]): void {
-    this.#families = new Map(families.flatMap((f) => (f.samplingDefaults ? [[f.id, f.samplingDefaults] as const] : [])))
+  modelFamilies(families: readonly (Pick<ModelFamily, 'id'> & FamilyFacts)[]): void {
+    this.#families = new Map(families.map((f) => [f.id, f]))
     this.#emit()
   }
 
@@ -1787,13 +1814,11 @@ export class Backends {
           const entry = entryOf(m, this.#files)
           const sha256 = entry?.sha256
           const family = familyOf(m, this.#files)
+          const known = family === undefined ? undefined : this.#families.get(family)
           const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
           return {
-            ...withSampling(m, c, [
-              entry?.card.settings,
-              m.samplingDefaults,
-              family === undefined ? undefined : this.#families.get(family),
-            ]),
+            ...withSampling(m, c, [entry?.card.settings, m.samplingDefaults, known?.samplingDefaults]),
+            ...languagesOf(m, known),
             capabilities: capabilitiesOf(c, m.id),
             backend: id,
             ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
@@ -2076,9 +2101,9 @@ export class Backends {
     pay?: Paying,
   ): Promise<Redrawn[]> {
     const { model, named } = going
-    const recipe = model ? { ...asked, model } : asked
-    // The limits are the model's, known once its backend has started.
-    await this.#started(signal, recipe, account?.id)
+    // Both the limits and the prompt languages are known once the chosen backend has started.
+    await this.#started(signal, model ? { model, refs: asked.refs } : asked, account?.id)
+    const recipe = this.#redrawRecipe(asked, model, account?.id)
     const goes = this.#redrawCall(asked, account?.id, going, spec.input, spec.mask !== null)
     if (goes && shownFor(goes.chosen.model, goes.call.task)) {
       if (going.lacks) throw new RunFailure(going.lacks)
@@ -2096,6 +2121,21 @@ export class Backends {
     const seeded = goes?.chosen.model.takes?.includes('seed') ?? true
     const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, seeded, signal, report, pay)
     return redraw(seeded ? spec : { ...spec, seed: null }, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
+  }
+
+  /** A step can choose a model that reads the original words even when the card's model needs English. */
+  #redrawRecipe(asked: Recipe, model: string | undefined, account: string | undefined): Recipe {
+    if (!model) return asked
+    if (asked.english?.length) {
+      const choice = this.modelOf(model, account)
+      const family = choice && familyOf(choice, this.#files)
+      const known = family === undefined ? undefined : this.#families.get(family)
+      if (!readsNoChinese(choice && languagesOf(choice, known))) {
+        const { english: _, ...original } = asked
+        return { ...original, model }
+      }
+    }
+    return model === asked.model ? asked : { ...asked, model }
   }
 
   /** What `model` draws well and at most where it runs for `account`, as its catalog says. */
@@ -2181,8 +2221,7 @@ export class Backends {
     masked = mask !== null,
     going: Going = {},
   ): Promise<CallCheck> {
-    const own = going.model
-    const recipe = own ? { ...asked, model: own } : asked
+    const recipe = this.#redrawRecipe(asked, going.model, account)
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)

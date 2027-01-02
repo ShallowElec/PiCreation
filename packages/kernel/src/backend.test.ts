@@ -24,6 +24,7 @@ import { runCompute, type TurnLimits } from './computeTarget'
 import { LOCAL_LANE, RunQueue } from './runs'
 import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
+import { localStart } from './shared/standing'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placeOf, placesOf, studioRecipe, type Input, type Recipe } from './shared/image'
 import { creativePlan } from './shared/creativePlan'
@@ -91,6 +92,15 @@ const job = (inputs: Input[], overrides: Partial<Recipe> = {}): Job => ({ node: 
 const files = (asset: string) => `/project/assets/${asset}`
 
 describe('requestFor', () => {
+  it('sends the English kept beside the words of a recipe', () => {
+    const english = [
+      { of: '灯塔', text: 'a lighthouse' },
+      { of: '文字', text: 'text' },
+    ]
+    const sent = requestFor(job([], { negative: '文字', english }), 0, { controls: [] }, files, '/tmp/run')
+    expect(sent).toMatchObject({ prompt: 'a lighthouse', negative: 'text' })
+  })
+
   it('never turns a queued sound into more expensive speech when its model stops offering sound effects', async () => {
     const sound = job([], { output: 'audio', prompt: '风声', duration: 4, tier: 'standard', count: 1 })
     const platform = (amount: number, uses: Record<string, { operation: string }>) =>
@@ -458,6 +468,21 @@ describe('Backends', () => {
       )
     const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
 
+    it('reports the recommended model’s prompt languages before the engine is installed', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      backends.library('local', {
+        items: [
+          { kind: 'engine', id: 'cpu', name: 'CPU', recommended: true, state: 'available' },
+          { kind: 'model', id: 'small', name: 'Small', recommended: true, state: 'available', family: 'ink' },
+        ],
+      })
+      const start = () => localStart(backends.info(OWNER).backends, [])?.model
+      expect(start()?.promptLanguages).toBeUndefined()
+      backends.modelFamilies([{ id: 'ink', promptLanguages: ['en'] }])
+      expect(start()?.promptLanguages).toEqual(['en'])
+    })
+
     it('keeps only supported sampling defaults that fit both the recipe and the model', () => {
       const backends = make()
       backends.attach(declared, {} as BackendCalls)
@@ -489,7 +514,9 @@ describe('Backends', () => {
       })
       const models = [file('card', { steps: 9, cfg: 1 }), file('model', { steps: 9 }), file('family'), { ...file('other'), family: 'flux' }]
       for (const id of ['local', 'cloud']) backends.catalog(id, { ...offering('m'), samplers: ['euler'], models })
-      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: { steps: 40, cfg: 5 } }, { id: 'flux' }])
+      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: { steps: 40, cfg: 5 }, promptLanguages: ['en'] }, { id: 'flux' }])
+      for (const { family, promptLanguages } of backends.info(OWNER).models)
+        expect(promptLanguages).toEqual(family === 'sdxl' ? ['en'] : undefined)
       backends.libraryModels([
         {
           ...{ id: 'path:/m/card', path: '/m/card', copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0 },
@@ -501,6 +528,25 @@ describe('Backends', () => {
         expect(
           Object.fromEntries(backends.info(OWNER).models.flatMap((m) => (m.backend === backend ? [[m.id, m.samplingDefaults]] : []))),
         ).toEqual(start)
+    })
+
+    it('start with a sampler only where the backend has it with its schedule, and its steps are not those of a faster file', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const start = { steps: 25, cfg: 7, sampler: 'dpmpp_2m', scheduler: 'karras', negative: 'blurry', pixels: 1024 * 1024 }
+      const file = (id: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ id, name: id, tiers: [], family: 'sdxl', ...more })
+      const sizes = [{ width: 1024, height: 1024 }]
+      const models = [file('own'), file('fast', { samplingDefaults: { steps: 4, cfg: 1 } }), file('sized', { limits: { sizes } })]
+      backends.catalog('local', { ...offering('m'), samplers: ['euler', 'dpmpp_2m'], schedulers: ['normal', 'karras'], models })
+      backends.catalog('cloud', { ...offering('m'), samplers: ['dpmpp_2m'], schedulers: ['normal'], models: [file('other')] })
+      backends.modelFamilies([{ id: 'sdxl', samplingDefaults: start }])
+      const { pixels: _, ...unsized } = start
+      expect(Object.fromEntries(backends.info(OWNER).models.map((m) => [m.id, m.samplingDefaults]))).toEqual({
+        own: start,
+        fast: { steps: 4, cfg: 1, pixels: start.pixels },
+        sized: unsized,
+        other: { steps: 25, cfg: 7, negative: 'blurry', pixels: start.pixels },
+      })
     })
 
     it('are listed as each backend reports, none waiting for another, and leave with a backend that drops out', () => {
@@ -3388,6 +3434,42 @@ describe('Backends', () => {
 
     it('gives with a redraw what the engine said of it', async () => {
       expect((await redrawn(64, null)).made.map((m) => m.note)).toEqual(['没有使用 ControlNet'])
+    })
+
+    it.each<[string, Partial<ModelChoice>, string, string]>([
+      ['reads Chinese despite its family', { promptLanguages: ['en', 'zh'] }, '灯塔', '文字'],
+      ['reads only English like its family', {}, 'a lighthouse', 'text'],
+    ])('checks and draws with the right words when the step’s own model %s', async (_, model, prompt, negative) => {
+      const english = [
+        { of: '灯塔', text: 'a lighthouse' },
+        { of: '文字', text: 'text' },
+      ]
+      const card = { ...recipe, model: 'other', negative: '文字', english }
+      const requests: GenerateRequest[] = []
+      const backends = editing(
+        {
+          check: async (_backend, request) => {
+            requests.push(request)
+            return { ok: true }
+          },
+          generate: async (_backend, request) => {
+            requests.push(request)
+            const file = join(request.dir, 'picture.png')
+            await copyFile(request.init!.path, file)
+            return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }] }
+          },
+        },
+        ['inpaint'],
+        { ...model, family: 'ink', limits: { pixels: { native: 64 * 64, max: 64 * 64 } } },
+      )
+      backends.modelFamilies([{ id: 'ink', promptLanguages: ['en'] }])
+      const spec = { input: square(64), mask: painted(64), strength: 1, prompt: card.prompt, seed: 7 }
+      await backends.checkRedraw(card, OWNER, spec.input, spec.mask, true, { model: 'm' })
+      await backends.redraw(card, OWNER_ACCOUNT, { model: 'm' }, spec, codec, new AbortController().signal, () => {})
+      expect(requests.map((r) => [r.model, r.prompt, r.negative])).toEqual([
+        ['m', prompt, negative],
+        ['m', prompt, negative],
+      ])
     })
 
     it('lets an engine decode both planned image inputs until its masked redraw check ends', async () => {

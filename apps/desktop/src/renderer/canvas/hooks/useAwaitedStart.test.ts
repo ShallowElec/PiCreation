@@ -94,6 +94,16 @@ it.each<[string, object, object]>([
   expect({ ...own, ...recipe }).toMatchObject({ model: 'sketch', ...expected })
 })
 
+it('asks for a choice before a newly installed model would automatically run a saved card in unreadable Chinese', async () => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  vi.mocked(toast).mockClear()
+  const { store, page } = waiting({ ...defaultRecipe(start, backend(false), '雾中灯塔'), model: 'sketch' })
+  await page.settle(() => store.set({ backend: backend(true, [{ ...sketch, promptLanguages: ['en'] }]) }))
+  expect(run).not.toHaveBeenCalled()
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('sketch 看不懂中文提示词'))
+  expect(store.state.awaitingStart).toBeNull()
+})
+
 it('a start that something can run while the connection is lost is kept until that is back', async () => {
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()

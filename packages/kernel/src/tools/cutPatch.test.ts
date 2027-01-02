@@ -8,6 +8,7 @@ import sharp from 'sharp'
 import { expect, it, onTestFinished } from 'vitest'
 import { shot } from '../fakeFilm'
 import { createKernel } from '../kernel'
+import { agent, modern } from '../mcp/testing'
 import type { Principal } from '../shared/auth'
 import { filmEdit, readFilm, replaceEpisode } from '../shared/film'
 import type { Box } from '../shared/finish'
@@ -239,6 +240,36 @@ it('inverts interpolated translation, scale and 45-degree rotation at the local 
   const { step, at } = await candidate()
   expect(step).toMatchObject({ kind: 'picreation.steps-basic:inpaint', settings: { prompt: '一盏灯' } })
   expect([at(80, 40), at(60, 40), at(100, 40), at(60, 20), at(56, 40), at(100, 60)]).toEqual([255, 255, 255, 0, 0, 0])
+})
+
+async function editOldPatch(strength: number, patch: object) {
+  const { kernel, original, result } = await open()
+  const settings = { mask: result.asset, prompt: 'fog', strength, seed: 42, model: 'paint', count: 2 }
+  const before = { id: 'paint', kind: 'picreation.steps-basic:inpaint', version: 2, on: true, settings }
+  const saved = await kernel.execute({ command: 'image.setSteps', args: { id: original, steps: [before] } })
+  if (!saved.ok) throw new Error(saved.message)
+  const caller = agent(['view', 'edit'])
+  const tool = async (name: string, args: object) =>
+    (await modern({ fetch: (request, by) => kernel.mcp(request, by) }, caller, 'tools/call', { name, arguments: args })).body.result
+  await tool('find_items', {})
+  const reply = await tool('edit_steps', { item: 'p1', ops: [{ change: 1, settings: patch }] })
+  const after = readImage((await kernel.session()).document.nodes[original])!.steps[0]
+  return { before, after, reply }
+}
+
+it.each([
+  [{ prompt: 'sunlight' }, 0],
+  [{ feather: 0.12 }, 0.12],
+] as const)('migrates a saved inpaint before applying the agent’s changes: %j', async (patch, feather) => {
+  const { before, after } = await editOldPatch(0.65, patch)
+  expect(after).toEqual({ ...before, version: 3, settings: { ...before.settings, ...patch, feather } })
+})
+
+it('reports a failed migration and leaves the patch untouched even when the agent supplied all the missing settings', async () => {
+  const { before, after, reply } = await editOldPatch(2, { strength: 0.65, feather: 0.12 })
+  expect(reply?.['isError']).toBe(true)
+  expect(reply?.['content']).toContainEqual(expect.objectContaining({ text: expect.stringContaining('Step 1') }))
+  expect(after).toEqual(before)
 })
 
 it('rejects a box drawn on a picture that the shot has shown another in place of since', async () => {
