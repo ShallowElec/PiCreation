@@ -366,14 +366,21 @@ test("a video fine-tuned on the canvas from a shot's picture is among that shot'
       .click()
     await expect(board.getByLabel('分镜列表').locator('img')).toHaveCount(1)
     await board.getByRole('button', { name: '镜头 1', exact: true }).dblclick()
-    // Only the explicit handoff opens a draft on the canvas. Nothing runs until we choose the model and confirm.
+    // The explicit handoff carries the shot's choices into one editable draft, without ordering a video.
     await board.getByRole('button', { name: /^生成视频/ }).click()
-    await board.getByRole('button', { name: '去画布细调', exact: true }).click()
+    const settings = board.getByRole('region', { name: '视频参数' })
+    await settings.getByRole('button', { name: '4 秒', exact: true }).click()
+    await window.getByRole('menuitemradio', { name: '2 秒', exact: true }).click()
+    await settings.getByRole('button', { name: '去画布细调', exact: true }).click()
+    const draft = window.locator('.draft-card')
+    await expect(draft.getByRole('button', { name: '演示视频', exact: true })).toBeVisible()
+    await expect(draft.getByRole('button', { name: '2 秒', exact: true })).toBeVisible()
+    await expect(draft.getByText('首帧', { exact: true })).toBeVisible()
     await expect(window.locator('.node.card2d:not(.text)')).toHaveCount(1)
-    await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
-    await window.locator('.draft-card .card2d-field').click()
-    await window.keyboard.type('他回头')
-    await makeAt(window, '¥')
+    const field = draft.locator('.card2d-field')
+    await expect(field).toHaveValue('阿遥提着录音机跑向灯塔')
+    await field.fill('阿遥提着录音机跑向灯塔，他回头')
+    await makeAt(window, '¥0.50')
     await expect(window.locator('.node video[aria-label="阿遥提着录音机跑向灯塔"]')).toBeVisible()
 
     // 分镜 opens at the shot of the video just made, the card selected.
