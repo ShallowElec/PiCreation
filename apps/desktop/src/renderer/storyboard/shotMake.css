@@ -1,26 +1,30 @@
-/* Making the pictures of shots on the storyboard: in a shot's cell, in the line below them all, and in a shot's details. */
-.board-still-col {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* A picture's making stands in the empty picture's place, and under one the shot has. */
-.still-box.empty + .shot-cell {
+/* A pending run stands in the picture's place, never taking space from the next row of the wall. */
+.still-box > .shot-cell {
   position: absolute;
+  z-index: 1;
   inset: 0;
   display: grid;
-  align-content: center;
-  justify-items: center;
-  padding: 10px;
+  align-content: safe center;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+  padding: 32px 10px;
+  pointer-events: none;
 }
 
-.board-still-col:has(> .still-box.empty) {
-  position: relative;
+.still-box > .shot-cell > :not(.shot-ways),
+.still-box .shot-make-go {
+  pointer-events: auto;
 }
 
-.board-still-col:has(> .shot-cell) > .still-box.empty > * {
+.still-box:has(> .shot-cell) > .story-thumb-empty {
   visibility: hidden;
+}
+
+.still-box:has(> img) > .shot-cell > * {
+  padding: 6px;
+  border-radius: var(--sr-r6);
+  background: var(--sr-shade);
 }
 
 /* What a card's own controls measure by, which stand here at their full size. */
@@ -31,6 +35,9 @@
 
 .shot-cell {
   min-width: 0;
+}
+
+.still-box > .shot-cell {
   container-type: inline-size;
 }
 
@@ -66,6 +73,10 @@
   &.primary {
     min-height: 36px;
   }
+}
+
+.story-btn.primary .shot-make-price {
+  color: inherit;
 }
 
 .shot-make-price {
@@ -160,16 +171,13 @@
 }
 
 .board-foot {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  padding: 10px clamp(24px, 3.8vw, 68px);
+  padding: 10px var(--board-inset);
   border-top: 1px solid var(--sr-hair);
-  background: var(--sr-s1);
+  background: var(--sr-s2);
   font-size: var(--sr-f14);
 }
 

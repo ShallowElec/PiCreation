@@ -13,6 +13,7 @@ import { marksOf } from '../agent/marks'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { commandsOf, mount } from '../fakeDom'
+import { videoFromShot } from '../pages'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { linOf, storyOf } from '../storyboard/fakeStory'
@@ -560,6 +561,21 @@ it.each([
   await page.settle()
   const field = page.tagged('textarea').length ? page.valueOf('描述你想要的画面，回车生成') : null
   expect({ field, openCard: store.state.openCard }).toEqual({ field: words, openCard })
+})
+
+it('after a refusal before queueing, a collaborator starting the corrected picture leaves the prompt being written open', async () => {
+  const store = storeWith(picture({ results: [] }))
+  const refused: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '参考图还没有结果' }
+  store.set({ ordered: ['n1'] })
+  store.pushed({ runs: new Map([['n1', refused]]) })
+  // Correcting the input dismisses the failure.
+  store.pushed({ runs: new Map() })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const field = '描述你想要的画面，回车生成'
+  await page.type(field, '雾中的渡轮')
+  await page.settle(() => store.pushed({ runs: new Map([['n1', waits]]) }))
+  expect(page.valueOf(field)).toBe('雾中的渡轮')
 })
 
 it.each<[string, Partial<Recipe>, string, string[], RunState?]>([
@@ -2826,6 +2842,19 @@ it.each<[TextMode | undefined, string, string, string]>([
   expect(page.text().includes('原提示词已保留')).toBe(label === '替换')
 })
 
+it.each<[TextMode | undefined, string, boolean]>([
+  ['replace', '有雾', false],
+  [undefined, '远景，{prompt}', false],
+  ['replace', '远景，{prompt}', true],
+])('a card fed by %s with %s focuses only its own field and closes again', async (mode, text, own) => {
+  const page = mount(soloCard(fed(mode, text), { wired: 'prompt:e1' }))
+  await page.fire('click', 'card2d-prompt')
+  expect(page.said()).toContain('完整提示词')
+  expect(page.focused() !== undefined).toBe(own)
+  await page.click(page.said().find((b) => b.startsWith('收起')) ?? '')
+  expect(page.said()).not.toContain('完整提示词')
+})
+
 it('typing updates the full prompt before blur without sending a project edit', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
@@ -3073,6 +3102,91 @@ const drafted = (store: Store, props: Partial<ComponentProps<typeof DraftCard>>)
     {...props}
   />
 )
+
+it.each<[string, boolean, number | null | undefined, number, boolean, 'button'?]>([
+  ['a paid draft with the button partly covered', true, 0.4, 999, true],
+  ['native activation of a covered draft button', true, 0.4, 900, true, 'button'],
+  ['native activation of a button beside a covered price', false, 0.4, 750, true, 'button'],
+  ['native activation of a free button', false, 0, 900, false, 'button'],
+  ['a made picture with just the price covered', false, 0.4, 750, true],
+  ['a platform with no known price', true, null, 900, true],
+  ['a free local draft', true, undefined, 900, false],
+  ['an explicit zero price', false, 0, 900, false],
+  ['a paid picture clear of the conversation', false, 0.4, 1000, false],
+])('a press reveals a covered price before starting a paid run: %s', async (_, draft, amount, left, defer, activate) => {
+  vi.useFakeTimers()
+  const check: JobCheck = { ok: true, ...(typeof amount === 'number' && { cost: { amount, currency: 'USD' } }) }
+  vi.spyOn(api, 'check').mockResolvedValue(check)
+  vi.spyOn(api, 'checkNew').mockResolvedValue(check)
+  const sent = vi.spyOn(api, 'execute').mockClear().mockResolvedValue({ ok: true, rev: 1, result: null })
+  const info = amount === undefined ? backend : { ...backend, backends: [{ ...backend.backends[0], cloud: true }] }
+  const store = caughtUp(storeWith(picture(), [], undefined, info))
+  store.set({ agentLine: true })
+  const run = vi.fn()
+  const change = vi.fn()
+  const page = mount(draft ? drafted(store, { create: run, change }) : opened(store, { actions: { ...actions, run } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  // The fake DOM has no layout. Give the rendered button and the estimate before it separate places.
+  const at = (x: number) => ({
+    getBoundingClientRect: () => ({ left: x, right: x + 100, width: 100, top: 200, bottom: 228, height: 28 }),
+  })
+  const button = {
+    ...at(900),
+    hasAttribute: (name: string) => page.tagged('button').some((b) => b.class === 'card2d-run' && name in b),
+    closest: () => ({ querySelector: () => at(700) }),
+  }
+  Object.assign(document, {
+    querySelector: (selector: string) => (selector === '.ask-panel' ? at(left) : selector.includes('.card2d-run') ? button : null),
+  })
+  const field = '描述你想要的画面，回车生成'
+  const press = () => (activate ? page.fire('click', 'card2d-run', { detail: 0 }, button) : page.press(field, 'Enter'))
+  await page.type(field, '海上的雾')
+  await press()
+  if (defer) {
+    expect(store.state.agentLine).toBe(false)
+    expect(page.valueOf(field)).toBe('海上的雾')
+    expect(sent).not.toHaveBeenCalled()
+    expect(change).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    await press()
+  }
+  expect(store.state.agentLine).toBe(!defer)
+  expect(run).toHaveBeenCalledOnce()
+})
+
+const boardVideoBackend = { ...backend, models: [{ ...backend.models[0], capabilities: ['image-to-video'] }] }
+it.each<[string, Scope[], Partial<ImageParams>]>([
+  ['the viewer is read-only', ['view'], {}],
+  ['there is no picture yet', ['view', 'edit'], { results: [] }],
+  [
+    'the shot already shows a video',
+    ['view', 'edit'],
+    { results: [{ ...result, kind: 'video', asset: `${'c'.repeat(64)}.mp4`, poster: ASSET, duration: 4 }] },
+  ],
+])('the storyboard keeps its selection instead of opening a video draft when %s', (_, scopes, params) => {
+  const store = storeWith(picture({ shotId: 's1', ...params }), [], scopes, boardVideoBackend)
+  const nodes = { ...store.state.doc.nodes, ...storyOf('s1', '船靠岸') }
+  store.set({ workspace: 'board', focusShot: 's1', doc: { nodes, edges: {} } })
+  videoFromShot(store, 'n1')
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1', draftVideo: null })
+})
+
+it('a video draft has a way back to the shot it follows without asking to run', async () => {
+  const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
+  store.set({ doc: { nodes: { ...store.state.doc.nodes, ...storyOf('s1', '船靠岸') }, edges: {} } })
+  const create = vi.fn()
+  const draft: act.Draft = {
+    at: { x: 0, y: 0 },
+    recipe: { ...recipe, output: 'video' },
+    inputs: [{ from: 'n1', role: 'first' }],
+    moves: 'n1',
+  }
+  const page = mount(drafted(store, { draft, create }))
+  await page.click('在分镜中查看镜头 1')
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1' })
+  expect(create).not.toHaveBeenCalled()
+})
 
 it('creative tools title an unnamed wordless card from visible lettering without replacing a custom name', () => {
   const own: Recipe = {

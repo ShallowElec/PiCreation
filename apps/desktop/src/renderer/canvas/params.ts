@@ -1,4 +1,5 @@
-import { modelInputs, readImage } from '@picreation/kernel/shared/image'
+import { modelInputs, promptSource, readImage } from '@picreation/kernel/shared/image'
+import { replacesOwn } from '@picreation/kernel/shared/text'
 import type { State, Store } from '../store'
 
 /** Whether 更多参数 shows: the person opened it, or what asked for a setting of picture `id` did (`inspectorLent`). */
@@ -18,16 +19,26 @@ export const cardOpen = (s: State, id: string): boolean => [s.openCard, s.writeP
 export const begun = (s: State, id: string): boolean => s.runs.has(id) || s.starting.has(id) || s.awaitingStart?.picture === id
 
 /**
- * Opens the card of picture `id`, the one selected, as a click on its line and `P` do: the keys go to its prompt. Drawn
- * in `full` or not, as `P` may be pressed of one too small for its controls.
+ * Opens the selected picture's card on a click on its line or `P`, focusing its own prompt if it has one. `P` also
+ * works on a card drawn too small for its controls.
  */
 export function openCard(store: Store, id: string, full = true): void {
-  const p = readImage(store.state.doc.nodes[id])
+  const { doc, backend, foldedSections } = store.state
+  const p = readImage(doc.nodes[id])
   const recipe = p?.recipe
   if (!recipe) return
-  if (recipe.creation?.studio) store.set({ studio: { id } })
-  else if (modelInputs(store.state.backend, recipe.model, recipe.output).prompt) store.set({ writePrompt: id })
-  // A workflow that takes no words has none to ask for; its settings show on its card already while that has no picture.
-  else if (!full) showParams(store, true)
+  if (recipe.creation?.studio) return store.set({ studio: { id } })
+  if (modelInputs(backend, recipe.model, recipe.output).prompt) {
+    const source = promptSource(doc, id)
+    if (!source || !replacesOwn(source.text.text, source.mode)) {
+      // On smaller cards the inspector must mount the field before it can take the keys.
+      return store.set({
+        writePrompt: id,
+        ...(!full && foldedSections.includes('提示词') && { foldedSections: foldedSections.filter((n) => n !== '提示词') }),
+      })
+    }
+  }
+  // Without its own field nothing would consume a focus request. An unstarted card already shows its settings.
+  if (!full) showParams(store, true)
   else if (p.results.length || begun(store.state, id)) store.set({ openCard: id })
 }

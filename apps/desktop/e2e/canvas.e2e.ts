@@ -1022,15 +1022,15 @@ test('the selected picture expands its prompt without losing a draft or putting 
     await expect(field).toBeFocused()
     expect(await visibleLines(field)).toBeGreaterThanOrEqual(3)
     await field.fill(words)
+    await expect.poll(() => visibleLines(field)).toBeGreaterThanOrEqual(7)
     await field.press('Control+End')
     await field.press('Shift+Enter')
     await window.keyboard.insertText('远景')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
     await expect(field).toBeFocused()
-    // It grows where it stands as far as the window's foot and then scrolls.
-    expect(await visibleLines(field)).toBeGreaterThanOrEqual(4)
-    for (const control of [field, card.locator('.card2d-run'), card.locator('.card2d-snippet-add')]) {
+    const run = card.locator('button.card2d-run')
+    for (const control of [field, run, card.locator('.card2d-snippet-add')]) {
       await expect
         .poll(() =>
           control.evaluate((el) => {
@@ -1040,9 +1040,33 @@ test('the selected picture expands its prompt without losing a draft or putting 
         )
         .toBe(true)
     }
+    // It grows where it stands as far as the window's foot and then scrolls.
+    await run.click({ trial: true })
+    expect(await visibleLines(field)).toBeGreaterThanOrEqual(4)
+    const atEnd = () =>
+      field.evaluate(
+        (el: HTMLTextAreaElement) =>
+          document.activeElement === el && el.selectionStart === el.textLength && el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+      )
+    await expect.poll(atEnd).toBe(true)
+    await expect(field).toHaveValue(`${words}\n远景`)
+    // Enough to scroll even if a change of sides left room for all eight lines.
+    await window.keyboard.insertText(`\n${words}`)
+    await field.press('Control+Home')
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBe(0)
+    await field.press('Control+End')
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    await expect.poll(atEnd).toBe(true)
+    await run.click({ trial: true })
     await field.press('Escape')
     await expect(field).toHaveCount(0)
-    await expect(card.locator('.card2d-prompt')).toHaveText(`${words}\n远景`)
+    await expect(card.locator('.card2d-prompt')).toHaveText(`${words}\n远景\n${words}`)
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 971))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 971])
+    await stillCamera(window)
+    await openCard(card)
+    await expect.poll(() => visibleLines(field)).toBeGreaterThanOrEqual(7)
   } finally {
     await app.close()
   }
@@ -1282,7 +1306,7 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
   }
 })
 
-test('a card being written moves out from under 小派’s conversation as that grows over it, and the next letter lands in it', async () => {
+test('a card being written moves out from under 小派’s conversation only once as it grows, and the next letter lands in it', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1295,18 +1319,36 @@ test('a card being written moves out from under 小派’s conversation as that 
     const field = card.locator('.card2d-line .card2d-field')
     await field.press('Home')
     await field.press('ArrowRight')
-    // As a long answer does, whatever side the card stands at.
-    await card.locator('.card2d-body').evaluate((el) => {
-      const r = el.getBoundingClientRect()
+    const steps = await field.evaluate(async (el: HTMLTextAreaElement) => {
+      const body = el.closest('.card2d-body')!
       const talk = document.querySelector<HTMLElement>('.ask-panel')!
-      Object.assign(talk.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` })
+      const line = talk.querySelector<HTMLElement>('.agent-line')!
+      const settled = async () => {
+        // The resize observer asks for placement on the next frame. Count destinations, not frames of the slide.
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+        await Promise.all(body.getAnimations().map((a) => a.finished))
+        return body.getBoundingClientRect()
+      }
+      let last = await settled()
+      // Grow a reply in the card's column, up to the real conversation's limit.
+      Object.assign(talk.style, { left: `${last.left}px`, right: 'auto' })
+      const touch = last.top - talk.getBoundingClientRect().top
+      const limit = parseFloat(getComputedStyle(line).maxHeight)
+      const samples = []
+      let moves = 0
+      for (const height of [touch / 2, touch - 1, touch + 1, touch + 16, touch + 32, touch + 48, limit]) {
+        line.style.height = `${height}px`
+        const a = await settled()
+        const b = talk.getBoundingClientRect()
+        if (Math.abs(a.left - last.left) > 0.5 || Math.abs(a.top - last.top) > 0.5) moves++
+        const clear = a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom
+        samples.push({ moves, clear, caret: document.activeElement === el && el.selectionStart })
+        last = a
+      }
+      return samples
     })
-    const isClear = () =>
-      card.locator('.card2d-body').evaluate((el) => {
-        const [a, b] = [el, document.querySelector('.ask-panel')!].map((it) => it.getBoundingClientRect())
-        return a!.right <= b!.left || a!.left >= b!.right || a!.bottom <= b!.top || a!.top >= b!.bottom
-      })
-    await expect.poll(isClear).toBe(true)
+    expect(steps.map((s) => s.moves)).toEqual([0, 0, 1, 1, 1, 1, 1])
+    for (const step of steps) expect(step).toMatchObject({ clear: true, caret: 1 })
     await window.keyboard.type('的')
     await expect(field).toHaveValue('黄的昏灯塔')
   } finally {

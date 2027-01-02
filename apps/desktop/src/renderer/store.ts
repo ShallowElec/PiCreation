@@ -205,8 +205,12 @@ export class Store {
     }
     const { runs: before, ordered } = this.#state
     const { runs } = patch
-    // One that ended, by failing too, is no longer theirs: the next may be someone else's.
-    const isOver = (id: string) => !!runs && underWay(before, id) && !underWay(runs, id)
+    if (!runs || !ordered.length) return this.set(patch)
+    // A refusal can be the first and last news of a run. Absence alone says nothing until it was in the queue.
+    const isOver = (id: string) => {
+      const run = runs.get(id)
+      return run ? run.state === 'failed' : underWay(before, id)
+    }
     this.set(ordered.some(isOver) ? { ...patch, ordered: ordered.filter((id) => !isOver(id)) } : patch)
   }
 

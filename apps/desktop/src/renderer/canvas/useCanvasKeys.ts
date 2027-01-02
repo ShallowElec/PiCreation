@@ -19,6 +19,7 @@ import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
 import { openCard, paramsOpen, showParams } from './params'
+import { revealRunPrice } from './prices'
 import { copy, transfer } from './clipboard'
 import { pickOf } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
@@ -122,7 +123,11 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const behind = () => k.reviewing && (e.target as HTMLElement).closest('.review, .canvas')?.matches('.canvas')
       const presses = isPressable(e.target) && !behind()
       const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
-      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && presses && !ends) return
+      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && presses && !ends) {
+        // Enter repeats native clicks. Holding the key that uncovered a price must never accept it.
+        if (e.repeat && !k.editing && !k.reviewing && (e.target as HTMLElement).matches('.card2d-run')) e.preventDefault()
+        return
+      }
       if (e.code === 'Space') {
         // A button reached by Tab keeps its native press, in particular a question's answer, which ignores Enter.
         if (presses) return
@@ -291,10 +296,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         if (edgeSelected) void act.disconnect(store, edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.removeCards(store, [...selected])
       },
-      run: () => {
+      run: (e) => {
         if (t.page) return t.pressBright()
-        // The new picture being written is the one in hand, whatever was selected before it.
-        if (t.draftRun.current) t.draftRun.current()
+        // Check the price of the same button the key presses: a draft takes precedence over any selection.
+        const draft = t.draftRun.current
+        if (e.repeat || revealRunPrice(store, draft ? 'draft' : solo ? 'picture' : 'set')) return
+        if (draft) draft()
         else if (solo) t.runPicture(solo)
         // As a click on 全部生成 does: what the first lacks opens in its menu, and its words are asked for. A frame runs
         // the pictures it holds, as its own 生成 button does.

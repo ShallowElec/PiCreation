@@ -39,7 +39,7 @@ import type { DropZones } from '../ImageNode'
 import { ModelTools, planForCard } from '../ModelTools'
 import { placeName } from '../ModelPicker'
 import { InputPorts } from '../Ports'
-import type { SaidCost } from '../prices'
+import { revealRunPrice, type SaidCost } from '../prices'
 import {
   CompareMenu,
   CountItems,
@@ -56,6 +56,7 @@ import {
 import { portName } from '../wires'
 import { CloseCard, placed, SnippetPort, TitleRow } from './CardFrame'
 import { MakingBadge, NotMadeBand } from './CreationStatus'
+import { ShotBadge } from './ShotBadge'
 
 /**
  * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, for a
@@ -190,6 +191,7 @@ export function DraftCard({
       onCommit={setPrompt}
       onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}
+      deferSubmit={() => revealRunPrice(store, 'draft')}
       onEscape={leave}
     />
   )
@@ -371,6 +373,7 @@ export function DraftCard({
       style={placed(rect, 'full')}
     >
       <TitleRow icon={video ? <Film /> : <Picture />} name={creationTitle(recipe) ?? (video ? '新建视频' : '新建图片')}>
+        {!making && of.shotId && <ShotBadge store={store} shot={of.shotId} />}
         {!making && <CloseCard close={cancel} />}
       </TitleRow>
       <div className="card2d-stack">

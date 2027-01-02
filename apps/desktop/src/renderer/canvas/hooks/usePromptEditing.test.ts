@@ -4,6 +4,7 @@ import { dock } from './usePromptEditing'
 
 const box = (x: number, y: number, w: number, h: number): Rect => ({ x, y, w, h })
 const ROOM = box(64, 56, 1200, 730)
+const TALK = box(840, 46, 436, 680)
 const OPEN = { w: 320, need: 260, full: 260, keep: 220, least: 160 }
 type Around = Partial<Parameters<typeof dock>[1]>
 /** Where the open part of a card whose picture is 320 by 240 with its corner at `x`, `y` stands. */
@@ -37,6 +38,13 @@ it.each<[string, number, number, Around, { side: string; x?: number; y?: number;
   ['clear of what stands at the window’s foot', 500, 500, { blocks: [box(820, 700, 400, 80)] }, { side: 'right', y: 440 }],
   ['clear of a notice, where another side has room', 500, 100, { soft: [box(480, 400, 300, 300)] }, { side: 'right' }],
   ['over a notice, where nothing else has room', 500, 100, { soft: [box(0, 0, 1400, 900)] }, { side: 'under' }],
+  [
+    'at the free window edge when every side will be covered by the conversation',
+    100,
+    100,
+    { talk: { ...TALK, x: 64, h: 100, maxHeight: TALK.h } },
+    { side: 'over', x: 944 },
+  ],
   [
     'over its picture, last',
     500,
@@ -79,7 +87,6 @@ it('the open part grows with its words where it is, then scrolls there, and goes
   expect(placed(false).side).toBe('right')
 })
 
-const TALK = box(840, 46, 436, 680)
 it.each<[string, Around, { side: 'under' | 'right'; x: number; y: number }, object]>([
   ['comes over it, moves clear of it', { soft: [TALK] }, { side: 'right', x: 836, y: 100 }, { side: 'under', x: 500, y: 346 }],
   [
@@ -96,8 +103,37 @@ it.each<[string, Around, { side: 'under' | 'right'; x: number; y: number }, obje
     { side: 'under', x: 500, y: 346 },
     { side: 'left', y: 56, h: 244 },
   ],
+  [
+    'leaves only a short place under a toast, takes it rather than hide behind the conversation',
+    { talk: { ...TALK, maxHeight: TALK.h }, soft: [box(0, 300, 1400, 600)], passing: [box(300, 150, 300, 60)] },
+    { side: 'right', x: 836, y: 100 },
+    { side: 'left', y: 56, h: 244 },
+  ],
 ])('an open part being written, where what 小派 says %s', (_, around, present, expected) => {
   expect(at(500, 100, around, { ...present, keyed: true })).toMatchObject(expected)
+})
+
+it('a growing conversation moves the focused prompt only once, on the first line that covers it', () => {
+  let present = at(650, 100)
+  const moves: number[] = []
+  // The prompt starts at 346. At 300 the conversation touches it but does not cover it yet.
+  for (let h = 260; h <= TALK.h; h += 10) {
+    const next = at(650, 100, { talk: { ...TALK, h, maxHeight: TALK.h } }, { ...present, keyed: true })
+    if (next.x !== present.x || next.y !== present.y) moves.push(h)
+    present = next
+  }
+  expect(moves).toEqual([310])
+  expect(present.x + present.w).toBeLessThanOrEqual(TALK.x)
+})
+
+it.each([
+  ['below the tallest the conversation can grow', 240, 240],
+  ['below it as it stands when nowhere stays clear', TALK.h, 100],
+] as const)('a prompt being written finds room %s', (_, maxHeight, clear) => {
+  const talk = { ...box(0, 46, 1400, 100), maxHeight }
+  const moved = at(500, 100, { talk }, { side: 'right', x: 836, y: 100, keyed: true })
+  expect(moved.y).toBeGreaterThanOrEqual(talk.y + clear)
+  expect(moved.y + OPEN.need).toBeLessThanOrEqual(ROOM.y + ROOM.h)
 })
 
 it('an open part being written moves from where the toolbar comes to leave it no room for a line', () => {

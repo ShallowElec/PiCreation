@@ -3,6 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { leftOf } from '@picreation/kernel/shared/api'
 import type { Episode } from '@picreation/kernel/shared/film'
 import {
+  inputEdges,
   readImage,
   runRecipe,
   runSockets,
@@ -15,7 +16,7 @@ import {
 import type { JobCheck } from '@picreation/kernel/shared/places'
 import { cardSettings } from '@picreation/kernel/shared/shotPlaces'
 import { pickedRecipe, type BoardPick } from '@picreation/kernel/shared/shotRecipe'
-import { cardOfShot, shotShows } from '@picreation/kernel/shared/shots'
+import { cardsOf, shotShows } from '@picreation/kernel/shared/shots'
 import type { StoryShot } from '@picreation/kernel/shared/story'
 import { useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -48,9 +49,14 @@ import { lostJob, useStore, type State, type Store } from '../store'
 /** What keeps a shot's picture from being made, as its card's run button tells it. */
 export type MakeStop = NonNullable<ReturnType<typeof stopOf>>
 
-/** A shot without a picture, and what making one goes by. */
+/** A shot awaiting its first picture, or the one a person can explicitly make another version of. */
 export interface ShotMake {
   shot: string
+  again?: true
+  /** An older card has different inputs. Keep it, but never let shot.edit reuse its lines. */
+  separate?: true
+  /** The quantity priced and requested, including only the remainder of an interrupted run. */
+  count: number
   /** The card that is to show it, made already; none until its picture is asked for. */
   card?: string
   recipe: Recipe
@@ -104,7 +110,8 @@ export function pickAsOthers(store: Store, episode: Episode, shot: string): void
 }
 
 /** The pictures a new card of `shot` is made from besides those of its settings. */
-const inputsOf = (shot: StoryShot) => [...new Set(shot.imageIds)].map((node) => ({ role: 'reference' as const, node }))
+const referencesOf = (shot: StoryShot) => [...new Set(shot.imageIds)]
+const inputsOf = (shot: StoryShot) => referencesOf(shot).map((node) => ({ role: 'reference' as const, node }))
 
 /** The settings a new card of `shot` is made with, and which of their pictures go along. */
 const castOfNew = ({ backend }: State, doc: ProjectDocument, shot: StoryShot, recipe: Recipe): CastMember[] =>
@@ -160,8 +167,6 @@ interface Ask {
 /** A shot that lacks a picture, before its check is in. */
 interface Making extends Omit<ShotMake, 'shot' | 'cost'> {
   shot: StoryShot
-  /** How many pictures a run makes. */
-  count: number
   ask: Ask
   plan(): PicturePlan
 }
@@ -195,8 +200,29 @@ function useChecks(asks: readonly (Ask | undefined)[]): (Answer | undefined)[] {
   return asks.map((ask) => ask && answered(ask))
 }
 
-/** The shots of `episode`, as `doc` has it, that lack a picture and have none under way, with what making each takes and costs. */
-export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episode): ShotMake[] {
+/** Canvas cards read their lines, not the shot's current references. Never rewrite the lines of another version. */
+export function drawingCard(doc: ProjectDocument, shot: StoryShot): string | undefined {
+  const cards = cardsOf(doc.nodes, shot.id)
+  if (!cards.length) return
+  const shown = shotShows(doc, shot.id)
+  const current = shown ? cards.find(({ id }) => id === shown.card)! : cards[0]!
+  if (!shown && current.p.recipe?.output === 'video') return current.id
+  const wanted = referencesOf(shot)
+  const matches = ({ id, p }: (typeof cards)[number]) => {
+    if (p.recipe?.output !== 'image') return false
+    let index = 0
+    for (const { edge, role } of inputEdges(doc, id)) {
+      if (role === 'reference' && edge.from.node !== wanted[index++]) return false
+    }
+    return index === wanted.length
+  }
+  if (matches(current)) return current.id
+  // A failed or interrupted attempt is still the one to continue if the inputs have not changed.
+  return cards.findLast((card) => !card.source && matches(card))?.id
+}
+
+/** The wall asks only for missing pictures. A single shot also offers another version, at its own checked price. */
+export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episode, single?: string): ShotMake[] {
   const backend = useStore(store, (s) => s.backend)
   const models = useStore(store, (s) => s.models)
   const plugins = useStore(store, (s) => s.plugins)
@@ -206,7 +232,11 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
   const requests = useStore(store, (s) => s.openRequests)
   const device = useDeviceKey(store)
   const kinds = useEditSteps(store)
-  const cards = episode.story.shots.map(({ id }) => cardOfShot(doc, id))
+  const shots = useMemo(
+    () => (single === undefined ? episode.story.shots : episode.story.shots.filter(({ id }) => id === single)),
+    [episode, single],
+  )
+  const cards = useMemo(() => shots.map((shot) => drawingCard(doc, shot)), [shots, doc])
   const ran = useStore(store, (s) =>
     JSON.stringify(
       cards.map(
@@ -218,10 +248,10 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
   const made = useMemo(
     () => {
       const states = JSON.parse(ran) as ([boolean, string, number] | null)[]
-      return episode.story.shots.flatMap((shot, i): Making[] => {
-        const card = cardOfShot(doc, shot.id)
+      return shots.flatMap((shot, i): Making[] => {
+        const card = cards[i]
         const [isBusy, stopped, left] = states[i] ?? [false, '', 0]
-        if (isBusy || shotShows(doc, shot.id)) return []
+        if (isBusy || (single === undefined && shotShows(doc, shot.id))) return []
         if (card === undefined) {
           const recipe = shotStart(store, doc, episode, shot.id)
           const of = { shotId: shot.id }
@@ -279,13 +309,20 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
       })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest is read of the store: what it tells is of these
-    [store, doc, episode, backend, models, plugins, envs, settings, picks, requests, device, kinds, ran],
+    [store, doc, episode, shots, cards, single, backend, models, plugins, envs, settings, picks, requests, device, kinds, ran],
   )
   const waits = ({ card }: { card?: string }) => card !== undefined && !!lostJob({ openRequests: requests }, card)
   const answers = useChecks(made.map((make) => (make.stop || waits(make) ? undefined : make.ask)))
   return made.map(({ shot, card, recipe, count, stop, plan }, i) => {
     const answer = answers[i]
-    const about = { shot: shot.id, ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }), recipe }
+    const about = {
+      shot: shot.id,
+      count,
+      ...(single !== undefined && shotShows(doc, shot.id) && { again: true as const }),
+      ...(card === undefined && cardsOf(doc.nodes, shot.id).length > 0 && { separate: true as const }),
+      ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }),
+      recipe,
+    }
     if (!answer) return { ...about, stop, cost: null }
     if (!answer.one.ok) {
       const reason = `无法生成：${answer.one.reason || '引擎不支持当前参数，请检查模型设置。'}`
@@ -322,7 +359,7 @@ export function sumMakes(makes: readonly ShotMake[]) {
  * Makes the pictures of `makes`, at what the button pressed said of each: cards for the shots that have none, in the
  * storyboard's frame as one step to undo, then all of them started together, which asks once about what they cost. A
  * shot whose making is still on its way is left out; one that somebody else gave a card meanwhile gets no second, and one
- * that has a picture by its turn is not paid for again.
+ * that has a picture by its turn is not paid for again unless the person explicitly asked for another version.
  */
 export async function makeShots(store: Store, episode: string, makes: readonly ShotMake[]): Promise<void> {
   const goes = makes.filter(({ shot, stop }) => !stop && !store.state.starting.has(makingOf(shot)))
@@ -332,10 +369,16 @@ export async function makeShots(store: Store, episode: string, makes: readonly S
   try {
     if (!(await allSaved('生成', []))) return
     const { documentId } = store.state
+    const how = makes.length === 1 && makes[0]?.again ? {} : { missing: true as const }
     const added = goes.filter(({ card }) => card === undefined)
     const cards = new Map(goes.flatMap(({ shot, card }) => (card === undefined ? [] : [[shot, card] as const])))
     if (added.length) {
-      const args = { episode, steps: [], removing: [], cards: added.map(({ shot, recipe }) => ({ shot, recipe, missing: true })) }
+      const args = {
+        episode,
+        steps: [],
+        removing: [],
+        cards: added.map(({ shot, recipe, separate }) => ({ shot, recipe, ...(!separate && how) })),
+      }
       const outcome = await send('shot.edit', args, { store, documentId, id: randomId() })
       if (!outcome.ok || !(await store.received(documentId, outcome.rev))) return
       const { ids } = outcome.result as { ids: string[] }
@@ -351,7 +394,7 @@ export async function makeShots(store: Store, episode: string, makes: readonly S
     for (const { id } of lost) void api.reconnect(id).catch(act.failed)
     const said: SaidCosts = Object.fromEntries(goes.flatMap(({ shot, cost }) => (cost ? [[cards.get(shot)!, cost.said]] : [])))
     const starts = [...cards.values()].filter((card) => !lost.some(({ node }) => node === card) && !busy(store.state.runs.get(card)))
-    if (starts.length) await act.run(store, starts, said, { missing: true })
+    if (starts.length) await act.run(store, starts, said, how)
   } finally {
     store.set({ starting: new Map([...store.state.starting].filter(([key]) => !keys.has(key))) })
   }

@@ -34,9 +34,11 @@ export function BoardFoot({
   const priced = costs.filter(({ amount }) => amount !== 0)
   const price = amounts(priced, unpriced) || (!rate && runsFree(backend, models) ? '免费' : '')
   const held = makes.length - ready.length
+  const pictures = paid.reduce((sum, make) => sum + make.count, 0)
   return (
     <footer className="board-foot" aria-label="缺少的画面">
       <span>还有 {makes.length} 镜没有画面</span>
+      {pictures > paid.length && <Chip>生成 {pictures} 张</Chip>}
       {held > 0 && ready.length > 0 && <Chip tone="warn">{held} 镜暂不能生成</Chip>}
       <span className="board-foot-sum">
         {known && seconds !== undefined && <Stat label="时间">{about(seconds, longer)}</Stat>}

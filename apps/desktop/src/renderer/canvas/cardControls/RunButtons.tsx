@@ -9,11 +9,11 @@ import { useKeyOf } from '../../registry'
 import { awaitStart, StartMenu } from '../../firstRun/start'
 import { holds, useStore, type Store } from '../../store'
 import type { useNewCost } from '../hooks/useCheck'
-import { saidOf, useDrawn } from '../prices'
+import { runClick, saidOf, useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
 import { heldCost, ReadinessChip, useServerRate } from '../RecipeBar'
 import { busy, startsFrom, type CardActions } from './run'
-import { estimateText, estimateTip, inputShortLabel, timingOf, useRunGo } from './runCheck'
+import { estimateText, estimateTip, inputShortLabel, mayCost, timingOf, useRunGo } from './runCheck'
 import { DeclinedMenu, TierMenu } from './RunMenus'
 
 /**
@@ -96,6 +96,7 @@ export function RunButton({
     <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
       <button
         className="card2d-run"
+        data-may-charge={said.charge || undefined}
         aria-description={tip}
         data-tip={tip}
         onClick={
@@ -103,7 +104,7 @@ export function RunButton({
             ? () => store.set({ studio: { id } })
             : needs || declined || offTier || starts
               ? () => shown[1](true)
-              : go
+              : runClick(store, go)
         }
       >
         {label === '生成' ? <Generate /> : <Again />}
@@ -182,7 +183,8 @@ export function DraftGo({
   put(model: string): void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const rate = useServerRate(store, [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)])
+  const models = [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)]
+  const rate = useServerRate(store, models)
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
@@ -195,17 +197,20 @@ export function DraftGo({
     (typeof wordless === 'string' ? wordless : null) ??
     `生成${estimateTip(estimated, unknownCost, rate)}${keyless ? '' : ` ${key('run')}`}`
   const took = estimate && <Estimate text={estimate} timing={timingOf(estimated)} />
+  // useNewCost waits only for checks of models that may charge, including a comparison copy.
+  const charge = !keyless && !wordless && !blocked && !issue && (!cost || mayCost(backend, models, cost, rate))
   return (
     <>
       {apart && took}
       <span className={`card2d-go${blocked || inputLabel ? ' blocked' : ''}`} ref={at}>
         <button
           className="card2d-run"
+          data-may-charge={charge || undefined}
           aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
           aria-description={tip}
           data-tip={tip}
           disabled={!!wordless}
-          onClick={go}
+          onClick={runClick(store, go)}
         >
           <Generate />
           {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
@@ -271,7 +276,12 @@ export function BusyRun({ store, id, run, actions }: { store: Store; id: string;
   if (held)
     return (
       <span className="card2d-go">
-        <button className="card2d-run" data-tip={estimate ? `继续，预计${estimate}` : undefined} onClick={go}>
+        <button
+          className="card2d-run"
+          data-may-charge={(run?.state === 'queued' && (run.unpriced || !!run.cost?.amount || !!run.asks?.price?.hourly)) || undefined}
+          data-tip={estimate ? `继续，预计${estimate}` : undefined}
+          onClick={runClick(store, go)}
+        >
           <Play playing={false} />
           <span className="card2d-value">继续</span>
           {estimate && <span className="card2d-estimate">{estimate}</span>}

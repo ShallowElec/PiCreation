@@ -280,7 +280,10 @@ test('turns an annotated manga panel into a shot with reviewed dialogue', async 
     await expect(field(page, '说话人')).toHaveValue('小舟')
     await field(page, '对白文字').fill('今天出发')
     await button(studio, '追加到分镜').click()
-    await expect(page.locator('.shot-sound-line').filter({ hasText: '今天出发' })).toBeVisible()
+    const board = page.getByRole('main', { name: '分镜' })
+    await button(board, '单镜').click()
+    await button(board, '声音').click()
+    await expect(board.getByRole('textbox', { name: '声音', exact: true })).toHaveValue(/小舟：今天出发/)
   } finally {
     await app.close()
   }

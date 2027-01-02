@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { answered, answerWith, launch, makePicture, openSample, stillCamera, newHome, test, TWO_RUNS, openSidebar } from './app'
+import { answered, answerWith, draftAt, launch, makePicture, openSample, stillCamera, newHome, test, TWO_RUNS, openSidebar } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
@@ -297,6 +297,130 @@ test('what 小派 was asked and said stays in the conversation, over a restart t
     await again.locator('.canvas').waitFor()
     await again.getByRole('button', { name: '问小派', exact: true }).click()
     await expect(again.locator('.ask-panel')).toContainText('加好了。')
+  } finally {
+    await app.close()
+  }
+})
+
+/** Leave no other dock for the prompt, whatever the window size. The conversation still folds normally. */
+async function coverRuns(window: Page) {
+  await window.addStyleTag({
+    content: `
+      .ask-panel:has(> .agent-line:not([inert])) { inset: 0; max-width: none; --agent-width: 100vw; }
+      .ask-panel > .agent-line:not([inert]) { height: 100vh; max-height: none; }
+    `,
+  })
+}
+
+function underConversation(button: Element): boolean {
+  const r = button.getBoundingClientRect()
+  return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.ask-panel')
+}
+
+test('selecting a free picture behind a paid draft does not let the run shortcut accept the covered draft price', async () => {
+  const app = await launch(undefined, FAKE_AGENT)
+  try {
+    const window = await app.firstWindow()
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await makePicture(window, [0.2, 0.3], '晴空')
+    await expect(window.locator('.node.selected .card2d-media img')).toBeVisible()
+    await draftAt(window, [0.65, 0.45])
+    const draft = window.locator('.draft-card')
+    await draft.locator('[data-tip="更多设置"]').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    const prompt = draft.locator('.card2d-field')
+    await prompt.fill('渡轮靠岸')
+    const button = draft.locator('button.card2d-run')
+    await button.focus()
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await window.keyboard.press(`${mod}+a`)
+    await expect(draft.locator('.card2d-estimate')).toHaveText('¥1.00')
+    await window.keyboard.press('/')
+    const line = window.getByRole('textbox', { name: '对小派说' })
+    await expect(line).toBeFocused()
+    await coverRuns(window)
+    await button.focus()
+    await expect(window.locator('.node.selected button.card2d-run')).toBeVisible()
+    await expect.poll(() => button.evaluate(underConversation)).toBe(true)
+
+    await window.keyboard.press(`${mod}+Enter`)
+    await expect(line).toHaveCount(0)
+    await expect(button).toBeFocused()
+    await expect(prompt).toHaveValue('渡轮靠岸')
+    await expect(window.locator('.node')).toHaveCount(1)
+    await window.keyboard.press(`${mod}+Enter`)
+    await expect(window.locator('.node video[aria-label="渡轮靠岸"]')).toBeVisible()
+    await expect(window.locator('.node')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})
+
+test('Enter on a draft, the run shortcut and Space on its finished card uncover a paid run before starting it once', async () => {
+  const { app, window, line } = await beside()
+  try {
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    let runs = 0
+    window.on('request', (request) => {
+      if (request.url().endsWith('/rpc/run')) runs++
+    })
+    await line.fill('留到下一轮')
+    await draftAt(window, [0.22, 0.3])
+    const draft = window.locator('.draft-card')
+    await draft.locator('[data-tip="更多设置"]').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    const prompt = draft.locator('.card2d-field')
+    await prompt.fill('海边的灯塔')
+    await expect(draft.locator('.card2d-estimate')).toHaveText('¥1.00')
+    await coverRuns(window)
+    const covered = () => window.locator('.card2d.selected .card2d-run').evaluate(underConversation)
+    await expect.poll(covered).toBe(true)
+    await window.keyboard.down('Enter')
+    await window.keyboard.down('Enter') // Holding the key is not a second press.
+    await window.keyboard.up('Enter')
+    await expect(line).toHaveCount(0)
+    await expect.poll(covered).toBe(false)
+    await expect(prompt).toBeFocused()
+    await expect(prompt).toHaveValue('海边的灯塔')
+    await expect(window.locator('.node')).toHaveCount(0)
+    expect(runs).toBe(0)
+    await window.keyboard.press('Enter')
+    const made = window.locator('.node.selected')
+    await expect(made.locator('video')).toBeVisible()
+    expect(runs).toBe(1)
+
+    await window.keyboard.press('/')
+    await expect(line).toHaveValue('留到下一轮')
+    await line.evaluate((field: HTMLElement) => field.blur())
+    await expect(made.locator('.card2d-estimate')).toHaveText('¥1.00')
+    await expect.poll(covered).toBe(true)
+    const key = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter'
+    await window.keyboard.press(key)
+    await expect(line).toHaveCount(0)
+    await expect.poll(covered).toBe(false)
+    expect(runs).toBe(1)
+    await window.keyboard.press(key)
+    await expect(made.getByRole('button', { name: '浏览全部 2 个结果' })).toBeVisible()
+    expect(runs).toBe(2)
+
+    // Holding Enter can repeat a native click. Space clicks on release. Either way the button keeps the focus.
+    await expect(made.locator('.card2d-estimate')).toHaveText('¥1.00')
+    const button = made.locator('button.card2d-run')
+    for (const activation of ['Enter', 'Space']) {
+      await window.keyboard.press('/')
+      await expect(line).toBeFocused()
+      await button.focus()
+      await expect.poll(covered).toBe(true)
+      await window.keyboard.down(activation)
+      await window.keyboard.down(activation)
+      await window.keyboard.up(activation)
+      await expect(line).toHaveCount(0)
+      await expect(button).toBeFocused()
+      expect(runs).toBe(2)
+    }
+    await window.keyboard.press('Space')
+    await expect(made.getByRole('button', { name: '浏览全部 3 个结果' })).toBeVisible()
+    expect(runs).toBe(3)
   } finally {
     await app.close()
   }

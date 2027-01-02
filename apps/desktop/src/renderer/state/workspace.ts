@@ -255,6 +255,8 @@ interface PersonalWorkspace {
   promptDraft: { id: string; text: string } | null
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
+  /** The still chosen on the storyboard to start a video from, until the canvas takes it or another page opens. */
+  draftVideo: { card: string; shot: string; asset: string } | null
   /**
    * What was typed on 添加机器's first step, kept when the page is left by ‹ or Escape so going back finds it, and
    * cleared by its 取消 or once the machine is added. Not saved.
@@ -318,6 +320,7 @@ export function personalWorkspace(): PersonalWorkspace {
     starting: new Map(),
     promptDraft: null,
     draftModel: null,
+    draftVideo: null,
     machineDraft: { name: '', command: '' },
     stopped: new Map(),
   }

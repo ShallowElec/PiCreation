@@ -451,6 +451,12 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
   await expect(window.locator('.node.selected')).toBeVisible()
 }
 
+/** Split the script without asking an agent to write shots. */
+export async function splitLines(page: Page) {
+  await page.getByRole('main', { name: '剧本' }).getByRole('button', { name: '拆成分镜', exact: true }).click()
+  await page.getByRole('menuitem', { name: '按行拆', exact: true }).click()
+}
+
 /** Opens the one picture selected, `card`, for its prompt and controls, by its line: closed, that and its run button are all it shows. */
 export async function openCard(card: Locator) {
   await card.locator('button.card2d-prompt').click()

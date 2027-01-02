@@ -1,5 +1,5 @@
 import type { Cost } from '@picreation/plugin-api'
-import { leftOf, type RunState } from '@picreation/kernel/shared/api'
+import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import { money, type Freshness, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { stepsToRun } from '@picreation/kernel/shared/steps'
@@ -9,7 +9,18 @@ import { lostJob, ordersAgain, quietSample, useStore, type Store } from '../../s
 import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../../ui/labels'
 import { pressCost, useCheck, useStepsCost } from '../hooks/useCheck'
 import { useDrawn } from '../prices'
-import { aboutSeconds, amounts, runLabel, useServerRate, waitLabel, waitTip, type Estimated, type RunCost } from '../RecipeBar'
+import {
+  aboutSeconds,
+  amounts,
+  mayCharge,
+  runLabel,
+  runsFree,
+  useServerRate,
+  waitLabel,
+  waitTip,
+  type Estimated,
+  type RunCost,
+} from '../RecipeBar'
 import { remadeLinks } from '../stepState'
 import { awayStop, placeStop, unsupported } from './run'
 
@@ -26,7 +37,13 @@ export function estimateText(e: Estimated | null, unknownCost = false): string |
 }
 
 /** Whether what `estimateText` says is a price, not a time or 免费, which a closed card says too. */
-const priced = (e: Estimated | null, unknownCost = false): boolean => unknownCost || !!e?.costs.some((c) => c.amount !== 0)
+const priced = (e: Estimated | null): boolean => !!e?.unpriced || !!e?.costs.some((c) => c.amount !== 0)
+
+/** A platform or a metered engine can charge even when its check has not named a price. An explicit zero is free. */
+export function mayCost(info: BackendInfo, models: readonly string[], estimate: Estimated | null, rate: Cost | null): boolean {
+  if (rate?.amount || priced(estimate)) return true
+  return !estimate?.costs.length && (!runsFree(info, models) || models.some((model) => mayCharge(info, model)))
+}
 
 /** Why the time an estimate says is what it is. An edit step might be priced though the picture is free: that is no time. */
 export const timingOf = (e: Estimated | null): string | undefined => (e && !e.unpriced && !e.costs.length ? e.timing : undefined)
@@ -127,14 +144,27 @@ export function useRunCheck(store: Store, id: string, recipe: Recipe, made: Prov
     ...(answered.seconds === undefined ? {} : { seconds: answered.seconds + (steps?.seconds ?? 0) }),
     said: { [id]: answered.said },
   }
-  const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
+  const models = [recipe.model, ...others.map((o) => o.model)]
+  const rate = useServerRate(store, models)
   // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
   const lost = useStore(store, (s) => lostJob(s, id))
   useDrawn(store, lost ? null : estimated?.said)
   if (lost) {
-    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false, rate: null }
+    return {
+      lost,
+      blocked: awayStop(lost),
+      needs: null,
+      input: null,
+      refusal: undefined,
+      estimated: null,
+      unknownCost: false,
+      rate: null,
+      charge: false,
+    }
   }
-  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, rate, stop: steps?.stop }
+  const stepsMayCost = !estimated && (!steps || priced(steps))
+  const charge = !blocked && !needs && !input && (stepsMayCost || mayCost(backend, models, estimated, rate))
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, rate, stop: steps?.stop, charge }
 }
 
 /** What RunGo's button says of picture `id`, and what it goes by: its word, its estimate and what keeps it from running. */
@@ -158,5 +188,5 @@ export function useRunGo(
   const steps = useStore(store, (s) => stepsToRun(remadeLinks(s.doc, id)).length)
   const does = [rest, steps > 0 && `包含 ${steps} 个编辑步骤`, again && ORDERS_AGAIN].filter(Boolean).join('，')
   const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost, rate)}`
-  return { ...check, label, about, estimate, paid: priced(estimated, unknownCost), timing: timingOf(estimated), inputLabel }
+  return { ...check, label, about, estimate, paid: priced(estimated), timing: timingOf(estimated), inputLabel }
 }

@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type ElectronApplication, type Locator } from '@playwright/test'
-import { launch, newHome, startOf, test } from './app'
+import { launch, newHome, splitLines, startOf, test } from './app'
 
 const dockStill = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4EBQEAAOaAYXYH7PuAAAAAElFTkSuQmCC', 'base64')
 const lighthouseStill = Buffer.from(
@@ -197,7 +197,7 @@ test('traces a script passage through the cut and returns to that exact line', a
     const text = script.getByRole('textbox', { name: '剧本', exact: true })
     const second = '灯塔亮起。'
     await text.fill(`海浪拍打礁石。\n${second}`)
-    await script.getByRole('button', { name: '按行拆分' }).click()
+    await splitLines(page)
     await expect(page.getByRole('main', { name: '分镜' })).toBeVisible()
     await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剪辑', exact: true }).click()
     const editor = page.getByRole('main', { name: '剪辑' })
@@ -571,13 +571,20 @@ test('exports a two-shot episode with inspected previews after switching episode
     await page.getByRole('region', { name: '设置', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
     await script.getByLabel('场景名称').fill('第一集 · 码头')
     await script.getByLabel('剧本', { exact: true }).fill('阿遥在码头听见船笛。\n她握紧录音机，跑向灯塔。')
-    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+    await splitLines(page)
 
     const board = page.getByRole('main', { name: '分镜' })
     const shots = board.getByLabel('分镜列表').getByRole('article')
     await expect(shots).toHaveCount(2)
-    await shots.nth(0).getByLabel('画面', { exact: true }).fill('码头上的阿遥')
-    await shots.nth(1).getByLabel('画面', { exact: true }).fill('灯塔前的阿遥')
+    for (const [i, action] of ['码头上的阿遥', '灯塔前的阿遥'].entries()) {
+      await shots
+        .nth(i)
+        .getByRole('button', { name: `镜头 ${i + 1}`, exact: true })
+        .press('Enter')
+      await board.getByLabel('画面', { exact: true }).fill(action)
+      await board.getByRole('button', { name: '总览', exact: true }).click()
+      await expect(shots.nth(i)).toContainText(action)
+    }
 
     await views.getByRole('button', { name: '剪辑', exact: true }).click()
     const editor = page.getByRole('main', { name: '剪辑' })
@@ -600,6 +607,7 @@ test('exports a two-shot episode with inspected previews after switching episode
     await expect(editor.locator('.film-video')).toHaveCount(0)
     await views.getByRole('button', { name: '剧本', exact: true }).click()
     const secondScript = page.getByRole('main', { name: '剧本' })
+    await secondScript.getByRole('button', { name: '自己写', exact: true }).click()
     await secondScript.getByLabel('剧本', { exact: true }).fill('第二集独立剧本。')
     await expect(secondScript.getByLabel('剧本', { exact: true })).toHaveValue('第二集独立剧本。')
     await views.getByRole('button', { name: '剪辑', exact: true }).click()

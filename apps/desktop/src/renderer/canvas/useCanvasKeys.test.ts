@@ -71,6 +71,32 @@ it('Ctrl+Enter while a new picture is written runs it, as its 生成 button does
   expect(ran).toEqual(['draft'])
 })
 
+it.each([true, false])('Ctrl+Enter uses the draft price, not the selected picture’s opposite price (paid draft: %s)', (paid) => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set({ agentLine: true })
+  const sent: string[] = []
+  const draftRun = { current: () => void sent.push('draft') }
+  const runPicture = (id: string) => sent.push(id)
+  const targets = { store, scene: { solo: 'other' }, draftRun, runPicture }
+  const { handlers } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  mount(null)
+  const box = { getBoundingClientRect: () => ({ left: 900, top: 300, right: 980, bottom: 328, width: 80, height: 28 }) }
+  // The node is drawn before the draft, both with their run buttons under the conversation.
+  const drawn = [
+    ['.node', { ...box, hasAttribute: () => !paid }],
+    ['.draft-card', { ...box, hasAttribute: () => paid }],
+    ['.ask-panel', box],
+  ] as const
+  Object.assign(document, { querySelector: (query: string) => drawn.find(([name]) => query.includes(name))?.[1] ?? null })
+  const press = (repeat: boolean) => {
+    handlers.run({ repeat, ctrlKey: true, key: 'Enter' } as KeyboardEvent)
+    return [store.state.agentLine, ...sent]
+  }
+  const first = paid ? [false] : [true, 'draft']
+  expect([press(false), press(true)]).toEqual([first, first])
+  if (paid) expect(press(false)).toEqual([false, 'draft'])
+})
+
 it('Ctrl+E on a picture’s page exports the state looked at, as its button does', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const asset = `${'a'.repeat(64)}.png`

@@ -19,6 +19,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createSweep } from '../../actions/image'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { goTo, videoFromShot } from '../../pages'
 import { Store } from '../../store'
 import { linOf, storyOf } from '../../storyboard/fakeStory'
 import { register } from '../../unsaved'
@@ -616,6 +617,17 @@ it.each<[string, (view: View, grow: () => void) => Camera, number]>([
   expect(rounded(view.camera)).toEqual(rounded(back))
 })
 
+it('coming back to a different shot’s draft at the same size brings it close enough to write in', () => {
+  const { view, write, select } = atDraft()
+  moved(view, { z: 0.5 })
+  select(null, true)
+  frames(21)
+  expect(view.camera.z).toBeCloseTo(0.5)
+  write({ ...DRAFT_AT, x: 1800 })
+  frames(21)
+  expect(view.camera.z).toBeCloseTo(1)
+})
+
 it('leaving a new picture already in sight keeps the camera, which came to the one made before it', async () => {
   const { view, modes, write } = atDraft()
   const { camera } = view
@@ -1118,7 +1130,15 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
       startDraft,
       steps: new Map(),
     })
-    seen.adding = useAdding({ store, view, startDraft } as unknown as Parameters<typeof useAdding>[0])
+    seen.adding = useAdding({
+      store,
+      view,
+      scene: { byId: items },
+      startDraft,
+      draftRef,
+      imageToVideo: seen.edit.imageToVideo,
+      drawFrom: seen.edit.drawFrom,
+    } as unknown as Parameters<typeof useAdding>[0])
     return null
   }
   mount(<Probe />)
@@ -1231,6 +1251,108 @@ const shotRecipe = defaultRecipe(
   '雨夜',
 )
 const same = { name: '镜头 3', shotId: 's3' }
+
+/** Another version of the same shot was selected when the canvas was last open. Neither opening nor cancelling submits anything. */
+async function fromBoard(model: string, ...steps: ((m: Making) => unknown)[]) {
+  await madeBy(
+    [
+      ({ store }) =>
+        store.set({
+          workspace: 'board',
+          focusShot: 's3',
+          selected: new Set(['q']),
+          principal: { ...store.state.principal, scopes: ['view', 'edit', 'run'] },
+          settings: { ...store.state.settings, model },
+        }),
+      ...steps,
+    ],
+    '',
+    { story: storyOf('s3', '船靠岸', { duration: '7s', held: true }) },
+  )
+  expect(api.execute).not.toHaveBeenCalled()
+  expect(api.run).not.toHaveBeenCalled()
+}
+
+const videoDraft = { moves: 'p', inputs: [{ from: 'p', role: 'first' }], recipe: { model: 'm', output: 'video', duration: 7 } }
+it('the board opens the shown version as a video draft once, without creating or running a card', async () => {
+  await fromBoard(
+    'm',
+    ({ store }) => {
+      videoFromShot(store, 'p')
+      expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's3', selected: new Set(['p']), showNode: null })
+    },
+    ({ drafting, adding }) => {
+      expect(adding.opened).toBeNull()
+      expect(drafting.draft).toMatchObject(videoDraft)
+      drafting.cancelDraft()
+    },
+    ({ store }) => goTo(store, { cards: ['p'], shot: 's3' }),
+    ({ drafting }) => expect(drafting.draft).toBeNull(),
+  )
+})
+
+it.each(['picked', 'cancelled', 'replaced'] as const)('the board asks for a compatible video model: %s', async (how) => {
+  await fromBoard(
+    'other',
+    ({ store }) => videoFromShot(store, 'p'),
+    ({ store, drafting, adding }) => {
+      expect(drafting.draft).toBeNull()
+      const panel = adding.opened
+      if (panel?.kind !== 'add') throw new Error('no model chooser')
+      expect(panel.from).toEqual({ from: 'output', node: 'p', category: 'video' })
+      if (how === 'cancelled') return adding.close()
+      if (how === 'replaced') {
+        const { doc } = store.state
+        const results = [{ asset: `${'b'.repeat(64)}.png`, width: 4, height: 3 }]
+        const p = { ...picture, params: { ...picture.params, ...same, results } }
+        store.set({ doc: { ...doc, nodes: { ...doc.nodes, p } } })
+      }
+      adding.pick(panel, {
+        key: 'model:m:video:first',
+        section: 'models',
+        name: 'm · 首帧',
+        tile: 'video',
+        action: { do: 'picture', output: 'video', model: 'm', role: 'first' },
+        about: {},
+      })
+    },
+    ({ drafting, adding }) => {
+      expect(adding.opened).toBeNull()
+      if (how === 'picked') {
+        expect(drafting.draft).toMatchObject(videoDraft)
+        drafting.cancelDraft()
+      } else expect(drafting.draft).toBeNull()
+    },
+  )
+})
+
+it.each(['no suitable model', 'another shot opened', 'a previous start is waiting'] as const)(
+  'the storyboard cannot start or replace a draft when %s',
+  async (reason) => {
+    await fromBoard(
+      'm',
+      ({ store }) => {
+        const { backend } = store.state
+        if (reason === 'no suitable model') store.set({ backend: { ...backend, models: [] } })
+        if (reason === 'another shot opened') store.set({ backend: { ...backend, starting: true } })
+        if (reason === 'a previous start is waiting') store.set({ awaitingStart: { ask: 1, call: 'taken' } })
+        videoFromShot(store, 'p')
+      },
+      ({ store }) => {
+        if (reason !== 'another shot opened') return
+        goTo(store, { workspace: 'board', shot: 's5' })
+        goTo(store, { shot: 's3', cards: ['p'] })
+        const { starting: _starting, ...backend } = store.state.backend
+        store.set({ backend })
+      },
+      ({ drafting, adding }) => {
+        expect(drafting.draft).toBeNull()
+        expect(adding.opened).toBeNull()
+      },
+    )
+  },
+)
+
 /** Has 图生视频 of card `p` start on card `id` instead. */
 const startingOn = (id: string) => (m: Making) => {
   m.edit.imageToVideo('p')

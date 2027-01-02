@@ -472,7 +472,8 @@ export function useEditMode(m: EditMode) {
   if (!drafting) draftMove.current = null
   const seenShape = useRef('')
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
-  const shape = seenShape.current
+  // A return from the storyboard can open a draft of the same size beside a different shot.
+  const shape = ghost ? `${ghost.x},${ghost.y} ${seenShape.current}` : seenShape.current
   const watched = useStore(store, (s) => (s.agentEdit?.workspace === 'canvas' ? s.agentEdit : null))
   const result = useStore(store, (s) => s.result)
   // The receipt slides in over the inspector. Offsets give its final bounds even on the first frame of that slide.

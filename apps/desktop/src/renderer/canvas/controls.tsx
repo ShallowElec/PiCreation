@@ -58,6 +58,7 @@ export function Text({
   onCommit,
   onDraft,
   onSubmit,
+  deferSubmit,
   onEscape,
 }: {
   value: string
@@ -70,6 +71,8 @@ export function Text({
   onCommit: (v: string, was: string) => void
   onDraft?: (v: string, was: string, composing: boolean) => void
   onSubmit?: (v: string) => void
+  /** Keep the draft and the caret when the key only reveals what submitting would cost. */
+  deferSubmit?: () => boolean
   onEscape?: () => void
 }) {
   /** What is being written, and what it was begun on; null while it is what `value` says. */
@@ -118,6 +121,7 @@ export function Text({
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {
           e.preventDefault()
+          if (e.repeat || deferSubmit?.()) return
           commit()
           onSubmit(draft)
         } else if (e.key === 'Escape' && onEscape) {

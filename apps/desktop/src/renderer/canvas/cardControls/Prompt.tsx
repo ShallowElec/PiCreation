@@ -8,6 +8,7 @@ import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, Text } from '../controls'
 import { JoinItems } from '../EdgeChip'
+import { revealRunPrice } from '../prices'
 import { joinName, templateJoin } from '../wires'
 
 /**
@@ -71,6 +72,7 @@ export function PromptField({
         onCommit={commit}
         onDraft={change}
         onSubmit={() => run?.()}
+        deferSubmit={() => !!run && revealRunPrice(store, 'picture')}
         onEscape={() => {
           ;(document.activeElement as HTMLElement | null)?.blur()
           if (line) store.set({ openCard: null })

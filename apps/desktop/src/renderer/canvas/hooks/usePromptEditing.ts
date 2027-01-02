@@ -10,6 +10,7 @@ import { MOVE_REST, type View } from '../view'
  * sides, or over the picture where no side is free.
  */
 type Side = 'place' | 'under' | 'right' | 'left' | 'over'
+type Conversation = Rect & { maxHeight: number }
 /** Where it stands on screen: `h` is how far it may grow there, and `whole` that it shows all it has to. */
 export interface Dock extends Rect {
   side: Side
@@ -41,6 +42,7 @@ export function dock(
     media,
     blocks,
     soft,
+    talk,
     passing = [],
     others,
     strip,
@@ -49,6 +51,7 @@ export function dock(
     media: Rect
     blocks: readonly Rect[]
     soft: readonly Rect[]
+    talk?: Conversation | undefined
     passing?: readonly Rect[]
     others: readonly Rect[]
     strip?: Rect | undefined
@@ -103,9 +106,10 @@ export function dock(
     return (part < TOUCHES ? 0 : part) + (d.h < size.full ? 0.001 : 0)
   }
   const over = (away: readonly Rect[], least: number) => {
-    // Beside what is in its way where that covers the picture's own corner.
-    for (const x of [media.x, ...away.map((r) => r.x - w)]) {
-      const spots = spot('over', within(x), below - size.need, strip ? [...away, strip] : away, least)
+    // A free spot can slide right until it meets an obstacle or the window's edge.
+    const clear = strip ? [...away, strip] : away
+    for (const x of [media.x, ...clear.map((r) => r.x - w), room.x + room.w - w]) {
+      const spots = spot('over', within(x), below - size.need, clear, least)
       if (spots.length) return spots
     }
     return []
@@ -117,14 +121,26 @@ export function dock(
     return Math.max(0, Math.min(room.y + room.h, ...inWay.map((r) => r.y)) - y)
   }
   const stays = ({ side, x, y }: { side: Side; x: number; y: number }, h: number) => ({ side, x, y, w, h, whole: h >= size.need })
-  const left = present?.keyed ? highAt(present, present.x, [...blocks, ...soft]) : 0
-  if (present && left >= size.least) return stays(present, left)
-  const all = [...blocks, ...soft, ...passing]
-  const tries: [readonly Rect[], number][] = [
-    [all, size.need],
-    [all, size.least],
-    [blocks, size.need],
-  ]
+  const fixed = soft.length ? [...blocks, ...soft] : blocks
+  if (present?.keyed) {
+    // Wait for the conversation itself, not its margin or where it might grow.
+    const left = highAt(present, present.x, talk ? [...fixed, talk] : fixed)
+    if (left >= size.least) return stays(present, left)
+  }
+  const tries: [readonly Rect[], number][] = []
+  const avoid = (line?: Rect) => {
+    const lasting = line ? [...fixed, padded(line, TOOLBAR_EDGE.gap)] : fixed
+    if (passing.length) {
+      const all = [...lasting, ...passing]
+      tries.push([all, size.need], [all, size.least])
+    }
+    // A toast will go by itself. Never hide behind the conversation just to keep clear of it.
+    tries.push([lasting, size.need], [lasting, size.least])
+  }
+  // Move beyond the whole answer once, not down a line at a time as it arrives.
+  if (talk && talk.maxHeight > talk.h) avoid({ ...talk, h: talk.maxHeight })
+  avoid(talk)
+  if (talk || soft.length) tries.push([blocks, size.need])
   for (const [away, least] of tries) {
     const sides = offers(away, least)
     const own = sides.find((d) => d.side === present?.side) ?? (present?.side === 'over' ? nearest(over(away, least)) : undefined)
@@ -185,6 +201,16 @@ const rectOf = (el: Element): Rect => {
   return { x: r.left, y: r.top, w: r.width, h: r.height }
 }
 const padded = ({ x, y, w, h }: Rect, by: number): Rect => ({ x: x - by, y: y - by, w: w + 2 * by, h: h + 2 * by })
+
+/** The open line sets the conversation's limit, which changes with the viewport and the tools at its foot. */
+function conversation(page: Document): Conversation | undefined {
+  const panel = page.querySelector('.ask-panel:not(:has(> .agent-line[inert]))')
+  if (!panel) return
+  const box = rectOf(panel)
+  if (!box.w || !box.h) return
+  const line = panel.querySelector(':scope > .agent-line:not(.folded)')
+  return { ...box, maxHeight: line ? parseFloat(getComputedStyle(line).maxHeight) : box.h }
+}
 
 /**
  * Keeps what is written on a card, `body`, in the window, at its size on screen whatever the camera's zoom: under its
@@ -268,12 +294,14 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
     ]
     // A conversation on its way out covers nothing by the time this has moved, nor does a notice folded away.
     const spaced = (selector: string) => shown(page, selector).map((r) => padded(r, TOOLBAR_EDGE.gap))
-    const soft = spaced('.ask-panel:not(:has(> .agent-line[inert])), .import-notice:not(.folded)')
+    const talk = conversation(page)
+    const soft = spaced('.import-notice:not(.folded)')
     const passing = spaced('.toasts > *')
     const box = rectOf(media)
     const zoom = box.w / media.offsetWidth
     const isSame = !isMoved && placedIn === JSON.stringify(room)
-    const keyed = isSame && body.contains(page.activeElement)
+    const focused = body.contains(page.activeElement) ? page.activeElement : null
+    const keyed = isSame && !!focused
     placedIn = JSON.stringify(room)
     isMoved = false
     if (body.dataset.prompt !== 'docked') rest = body.getBoundingClientRect().height
@@ -282,7 +310,8 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
     // Moved off its picture's place as it is written in, it does not go back there under the hand.
     const isAway = keyed && !!held && held.side !== 'place'
     const own = { ...box, h: rest }
-    if (inPlace() && !isAway && zoom >= 1 && holds(own) && ![...blocks, ...soft].some((r) => intersects(own, r))) {
+    const touches = (r: Rect) => intersects(own, r)
+    if (inPlace() && !isAway && zoom >= 1 && holds(own) && !(talk && touches(talk)) && !blocks.some(touches) && !soft.some(touches)) {
       held = undefined
       clear()
     } else {
@@ -290,12 +319,17 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
       // What is written in its picture's place grows out of the window from there.
       const was = held?.side ?? (keyed && inPlace() ? 'place' : undefined)
       const stood = rectOf(body)
+      // A smaller field need not scroll to its caret on resize. Don't pull someone reading earlier lines back down.
+      const atEnd =
+        focused instanceof HTMLTextAreaElement &&
+        focused.selectionStart === focused.textLength &&
+        focused.scrollTop + focused.clientHeight >= focused.scrollHeight - 1
       const { rows, ...size } = measure(w)
       const strip = media.querySelector('.card2d-over')
       const others = [...canvas.querySelectorAll('.card2d-box')].filter((el) => !card.contains(el)).map(rectOf)
       const at = dock(
         room,
-        { media: box, blocks, soft, passing, others, strip: strip ? padded(rectOf(strip), 8) : undefined, inPlace: inPlace() },
+        { media: box, blocks, soft, talk, passing, others, strip: strip ? padded(rectOf(strip), 8) : undefined, inPlace: inPlace() },
         { w, ...size },
         anew || !was || (was === 'place' && !inPlace()) ? undefined : { x: stood.x, y: stood.y, side: was, keyed },
       )
@@ -307,6 +341,7 @@ function follow(canvas: HTMLElement, view: View, body: HTMLElement, leave: () =>
       hold()
       set('height', at.h)
       set('room', Math.max(at.h - rows, 0))
+      if (atEnd && focused.scrollTop + focused.clientHeight < focused.scrollHeight) focused.scrollTop = focused.scrollHeight
     }
     last = body.getBoundingClientRect()
   }

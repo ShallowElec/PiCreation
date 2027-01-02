@@ -1,4 +1,5 @@
 /** Making the picture of a shot where the shot is: the button that does it, what keeps it from going, and its run. */
+import type { RunState } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { money, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { mediaOf } from '@picreation/kernel/shared/media'
@@ -237,8 +238,7 @@ const actionsOf = (store: Store): CardActions => ({
 })
 
 /** The run of shot `shot`, while it waits, is under way or failed: how far it is with its stop, or why it failed with what helps. */
-function ShotRun({ store, shot }: { store: Store; shot: string }) {
-  const run = useStore(store, (s) => runOf(s, shot))
+function ShotRun({ store, run }: { store: Store; run: RunState | undefined }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const queue = useQueuePlace(store, run?.node ?? '')
@@ -264,7 +264,7 @@ function ShotRun({ store, shot }: { store: Store; shot: string }) {
   )
 }
 
-/** What stands in shot `shot`'s cell under its picture, or in that one's place while it has none: its run, or the ways to a picture. */
+/** The shot's run, or the ways to make a picture. Only a single shot can ask for another version. */
 export function ShotCell({
   store,
   episode,
@@ -272,6 +272,7 @@ export function ShotCell({
   make,
   ways,
   choices,
+  primary = false,
 }: {
   store: Store
   episode: string
@@ -279,8 +280,9 @@ export function ShotCell({
   make: ShotMake | undefined
   ways: MakeWays
   choices: readonly { id: string; name: string }[]
+  primary?: boolean
 }) {
-  const run = useStore(store, (s) => runOf(s, shot))
+  const run = useStore(store, (s) => runOf(s, shot, make?.card))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const failed = run?.state === 'failed' && !run.interrupted
   // A card whose run failed is made again by the ways of its failure, but another picture will do as well.
@@ -288,11 +290,21 @@ export function ShotCell({
   if (!make && !failed && !busy(run)) return null
   return (
     <div className="shot-cell" style={OVER_STYLE}>
-      <ShotRun store={store} shot={shot} />
+      <ShotRun store={store} run={run} />
       {make && (!again || mayEdit) && (
         <div className="shot-ways">
-          {!again && <MakeButton store={store} episode={episode} make={make} ways={ways} />}
-          {mayEdit && <PictureChoice store={store} episode={episode} shot={shot} choices={choices} />}
+          {!again && (
+            <MakeButton
+              store={store}
+              episode={episode}
+              make={make}
+              ways={ways}
+              look={primary && !make.stop ? 'story-btn primary' : 'story-btn sm'}
+            >
+              {make.count > 1 ? `${make.again ? '再来' : '生成画面'} ${make.count} 张` : make.again ? '再来一张' : '生成画面'}
+            </MakeButton>
+          )}
+          {mayEdit && (!make.again || again) && <PictureChoice store={store} episode={episode} shot={shot} choices={choices} />}
         </div>
       )}
     </div>

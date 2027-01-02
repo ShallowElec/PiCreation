@@ -14,7 +14,8 @@ import { mount } from '../fakeDom'
 import { makePicture } from '../film/assemble'
 import { useCutFollow } from '../film/useCutFollow'
 import { holdModal } from '../modal'
-import { Store, useStore } from '../store'
+import { chooseShot, Store, useStore } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { register } from '../unsaved'
 import { useAgentFollow } from './follow'
 import { useFollowEdits } from './followEdits'
@@ -429,6 +430,22 @@ it('opts in to review on a new turn only, with the current selection even withou
   expect(prompt.mock.lastCall).toEqual(['其他继续', turn.turn, undefined, { page: 'edit', follows: true }])
 })
 
+it('keeps a shot chosen on the board through the next tool visit and sends that choice with the next instruction', async () => {
+  const { store, shown } = line(undefined, storyOf('mine', '潮水退去'))
+  Object.assign(document, { hasFocus: () => true })
+  vi.spyOn(api, 'reportView').mockResolvedValue(undefined)
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: turn.turn })
+  store.set({ workspace: 'board', focusShot: null, agent: { ...store.state.agent!, running: [turn] } })
+  shown.show(<Watching store={store} />)
+  await shown.settle(() => chooseShot(store, 'mine'))
+  const next = { ...turn, step: { ...step, workspace: 'script' as const, shot: 'mine' } }
+  await shown.settle(() => store.set({ agent: { ...store.state.agent!, running: [next] } }))
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 'mine', agentManual: turn.turn })
+  await shown.type(FIELD, '这一镜换成特写')
+  await shown.press(FIELD, 'Enter')
+  expect(prompt.mock.lastCall?.[3]).toMatchObject({ page: 'board', shot: { id: 'mine' }, chips: ['分镜 1'] })
+})
+
 it('visits board and script shots, then leaves manual page navigation alone through the final receipt', async () => {
   const { store, shown } = line()
   Object.assign(document, { hasFocus: () => true })
@@ -465,6 +482,7 @@ it('visits board and script shots, then leaves manual page navigation alone thro
 
 it.each([
   ['scrubbing the timeline', 'pointerdown', '.film-timeline'],
+  ['trimming a storyboard shot', 'pointerdown', '.board-strip'],
   ['typing in the editor', 'input', 'textarea'],
   ['moving the canvas', 'wheel', '.canvas'],
 ])('yields only the view when %s, not on hover or scrolling the dock', async (_, type, area) => {
@@ -478,7 +496,7 @@ it.each([
     Object.assign(target, { closest: (query: string) => (query.split(/,\s*/).includes(region) ? target : null) })
     return shown.tell(event, { target, defaultPrevented: true })
   }
-  store.set({ workspace: area === '.canvas' ? 'canvas' : 'edit', agent: { ...store.state.agent!, running: [turn] } })
+  store.set({ workspace: area === '.canvas' ? 'canvas' : area === '.board-strip' ? 'board' : 'edit', agent: { ...store.state.agent!, running: [turn] } })
   shown.show(<Watching store={store} />)
   await gesture('pointermove', area)
   await gesture('wheel', '.ask-panel')

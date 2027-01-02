@@ -429,6 +429,21 @@ it.each([
   expect({ panels: page.tagged('aside').length, folded: store.state.inspectorFolded }).toEqual({ panels, folded: true })
 })
 
+it.each<[string, number, string[]]>([
+  ['on a full card without unfolding the inspector’s sections', 1, ['提示词', '模型设置']],
+  ['in the inspector of a compact card, unfolding only the prompt', 0.5, ['模型设置']],
+])('P focuses the prompt %s', async (_, z, folded) => {
+  const { page, store, view } = selectedCard(leveledHere)
+  await page.settle(() => store.set({ inspectorFolded: true, foldedSections: ['提示词', '模型设置'] }))
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
+  await page.settle(() => vi.advanceTimersByTime(120))
+  const { handlers } = keyHandlers({ store, view, scene: { solo: 'n1' } } as unknown as Parameters<typeof keyHandlers>[0])
+  await page.settle(() => handlers.prompt({ preventDefault: none } as unknown as KeyboardEvent))
+  expect(page.caret()).toBe('海边的灯塔'.length)
+  expect(store.state.writePrompt).toBeNull()
+  expect(store.state.foldedSections).toEqual(folded)
+})
+
 it('a chooser open on a card goes with its controls as the person zooms out, opening no panel', async () => {
   const { page, store, view } = selectedCard(twoPlaces())
   await page.settle(() => store.set({ inspectorFolded: true }))

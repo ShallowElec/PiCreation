@@ -8,13 +8,12 @@ import { useStore, type State, type Store } from './store'
 
 export type Side = 'left' | 'right'
 
-/** Until the person closes it, 分镜 and 剪辑 show what is selected. */
-const opensWithRight = ({ workspace }: State) => workspace === 'board' || workspace === 'edit'
-
 const asked = (state: State): Record<Side, boolean> => ({
   left: false,
-  right: opensWithRight(state),
+  right: state.workspace === 'edit',
   ...state.panels[state.workspace],
+  // The old storyboard inspector may still be marked open on this device. It must not displace the library.
+  ...(state.workspace === 'board' && { right: false }),
   // A picture's page is on 画布, and has a panel of its own.
   ...(state.edited && { right: !state.pageFolded }),
 })

@@ -7,7 +7,16 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, modelInputs, nodeRect, PROMPT, readImage, socketsFor, type Socket } from '@picreation/kernel/shared/image'
+import {
+  connectBlocker,
+  modelInputs,
+  nodeRect,
+  PROMPT,
+  readImage,
+  setInMotion,
+  socketsFor,
+  type Socket,
+} from '@picreation/kernel/shared/image'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
@@ -214,7 +223,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     focus: focus?.frame ?? null,
   })
-  const openedCard = useStore(store, (s) => (solo !== null && cardOpen(s, solo) ? solo : null))
+  // Editing replaces the selected card without changing its ID. Bind the dock to the new card on return.
+  const openedCard = useStore(store, (s) => (solo !== null && solo !== editing?.node && cardOpen(s, solo) ? solo : null))
   const over = useStore(store, (s) => `${paramsOpen(s, solo)} ${s.agentLine}`)
   const writing = usePromptEditing(view, rootRef, openedCard, gesture === null, over)
 
@@ -463,7 +473,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       },
     })
   }, [store, inDepth, anySelected, inEdit, inMask, inReview, inCompare])
-  useKeepSelection(store, selected, byId)
+  const source = draft?.moves && setInMotion(draft.recipe.output, draft.inputs, draft.moves)
+  useKeepSelection(store, selected, byId, source ? byId.get(source)?.p.shotId : undefined)
   // The header stays on the canvas tab while the picture is open.
   const looked = page?.at.card ?? null
   useKeepEdited(store, editing?.node ?? null, looked, byId)
@@ -531,25 +542,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [draft, draftAsked, port])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
-  /** Asks what to make of picture `id`, by the control `from`, or where its right-click menu stood, `menu`. */
-  const chooseFrom = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point): void => {
-    const item = byId.get(id)
-    if (!item) return
-    const { x, y, w, h } = item.rect
-    const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
-    const by = from ? layout.measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
-    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }, by)
-  }
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
   const verbsOf = (id: string, menu?: Point): PictureVerbs => ({
     variant: () => variant(id),
     same: (result) => sameAs(id, result),
-    reference: (from) => {
-      if (!drawFrom(id)) chooseFrom(id, 'image', from, menu)
-    },
-    imageToVideo: (from) => {
-      if (!imageToVideo(id)) chooseFrom(id, 'video', from, menu)
-    },
+    reference: (from) => adding.fromPicture(id, 'image', from, menu),
+    imageToVideo: (from) => adding.fromPicture(id, 'video', from, menu),
     compare: () => void compareResults(id),
     ...(canEdit(id) && { focus: () => openDepth(id), edit: () => enterEdit(id) }),
   })
@@ -562,6 +560,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setSelection,
     setEdgeSelected,
     startDraft,
+    draftRef,
+    drawFrom,
+    imageToVideo,
+    measured: layout.measured,
     bring,
     openPicture: edit.openPicture,
     verbs: verbsOf,

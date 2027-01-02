@@ -2,11 +2,12 @@
 import { useLayoutEffect } from 'react'
 import { UNTITLED } from '@picreation/kernel/shared/calls/project'
 import { activeEpisode, filmId, openFilm, readFilm, type Opened } from '@picreation/kernel/shared/film'
+import { shotShows } from '@picreation/kernel/shared/shots'
 import { bringIntoSight, failed } from './actions'
 import { stayed } from './modal'
 import { CANVAS } from './places/places'
 import { shotSelection } from './state/workspace'
-import { holds, personOf, type State, type Store, type Workspace } from './store'
+import { holds, personOf, shotAmong, type State, type Store, type Workspace } from './store'
 import { toast } from './toast'
 
 export interface Target {
@@ -30,6 +31,8 @@ export interface Target {
   card?: string
   /** The cards the canvas selects. */
   cards?: readonly string[]
+  /** Open the canvas's 图生视频 draft or its model chooser, never a run. */
+  video?: NonNullable<State['draftVideo']>
   /** What the canvas brings into sight as a whole. */
   sight?: readonly string[]
   /** The episode and cuts to have open there; left out, those open now stay so. */
@@ -47,6 +50,17 @@ export const pageOf = (action: Start | 'agent'): Workspace => (action === 'scrip
 /** Opens an editor on the loaded project. Only the editor's own submit action starts work. */
 export function startFromHome(store: Store, action: Start | 'agent'): void {
   if (holds(store.state, 'edit')) open(store, { workspace: pageOf(action) }, action)
+}
+
+/** Select the shot's still on arrival. A later camera reveal would take the selection back from the draft. */
+export function videoFromShot(store: Store, card: string): void {
+  const { state } = store
+  if (state.workspace !== 'board' || !holds(state, 'edit')) return
+  const episode = activeEpisode(openFilm(readFilm(state.doc.nodes).film, state.opened))
+  const shot = shotAmong(state, episode.story.shots)?.id
+  const shown = shot && shotShows(state.doc, shot)
+  if (!shot || !shown || shown.card !== card || shown.source.kind !== 'image') return
+  goTo(store, { shot, cards: [card], video: { card, shot, asset: shown.source.asset } })
 }
 
 /** Where a page keeps, over the reload, what the new project it opens starts with; per tab, as the reload is. */
@@ -209,6 +223,7 @@ function open(store: Store, target: Target, action?: Start | 'agent'): boolean {
     firstShot: target.firstShot ?? false,
     showNode: card ?? null,
     editNode: edit ?? null,
+    draftVideo: target.video ?? null,
     bringIntoSight: null,
     ...((cards || shot !== undefined) && shotSelection(store.state, shot ?? null, target.clip)),
     ...(cards && { selected: new Set(cards) }),

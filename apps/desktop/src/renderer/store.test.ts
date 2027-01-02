@@ -132,6 +132,16 @@ it.each<[string, RunState[]]>([
   expect(store.state.ordered).toEqual(['b'])
 })
 
+it('a refusal before queueing releases only that picture, not one awaiting its first reply or one still running', () => {
+  const { store } = page()
+  const running: RunState = { node: 'c', state: 'running', kind: 'generate', progress: 0.3 }
+  const refused: RunState = { node: 'a', state: 'failed', kind: 'generate', message: '参考图还没有结果' }
+  store.set({ ordered: ['a', 'b', 'c'] })
+  store.pushed({ runs: new Map([['c', running]]) })
+  store.pushed({ runs: new Map([refused, running].map((run) => [run.node, run])) })
+  expect(store.state.ordered).toEqual(['b', 'c'])
+})
+
 const settings = { model: 'm', tier: '', width: 1024, height: 1024, count: 1 }
 const offered = { capabilities: [], models: [], samplers: [], schedulers: [], controls: [] }
 /** What was written on an empty canvas: `prompt`, and the models picked for it and to start with. */
