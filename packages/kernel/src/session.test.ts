@@ -7055,12 +7055,18 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     },
   )
 
-  it.each([true, false])('does not resurrect a cancelled upload on the next restart (before lookup: %s)', async (queued) => {
+  it.each(['before lookup', 'after an empty lookup', 'after a second restart'])('cancels a retained machine key %s', async (when) => {
+    const queued = when === 'before lookup'
     const { id, session, reopen, lookups, cancelled } = await heldClip(queued)
-    session.runs.cancel(id)
-    await session.close(true)
+    let current = session
+    if (when === 'after a second restart') {
+      await current.close(true)
+      current = (await reopen()).session
+    }
+    current.runs.cancel(id)
+    await current.close(true)
     const after = await reopen()
-    expect(cancelled).toEqual(queued ? [{ machine: 'remote', key: 'clip' }] : [])
+    expect(cancelled).toEqual([{ machine: 'remote', key: 'clip' }])
     expect(lookups).toEqual(queued ? [] : ['clip'])
     expect([after.runs(), after.session.ledger.total()]).toEqual([[], []])
     expect(readImage(after.session.bus.document.nodes[id])?.results).toEqual([])

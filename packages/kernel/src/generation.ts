@@ -619,7 +619,8 @@ export class GenerationRuns {
   callOff(node: string): void {
     const kept = this.#use.kept.list().find((entry) => entry.job.node === node)
     if (kept?.results.length) this.#use.results.finishGeneration(kept)
-    if (kept?.sent && kept.told?.video && machineState(kept.state)) {
+    // A held clip loses `sent` after an empty lookup, not its key. The worker could have accepted it since.
+    if (kept?.told?.video && machineState(kept.state)) {
       const cancel = this.#use.runner.cancelMachine?.(kept.told.video.on, kept.state)
       if (cancel) this.#use.alongside(cancel.catch(this.#use.error))
       return

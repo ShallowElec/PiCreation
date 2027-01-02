@@ -1743,8 +1743,8 @@ it('recovers an accepted clip at its submitted rate after losing the receipt, wi
   })
 })
 
-/** Stop the client after saving its key, either before submitting or just after the worker accepted the clip. */
-async function interruptedClip(cut: 'upload' | 'receipt') {
+/** Stop the client during upload, with the submit still in flight, or after the worker accepted the clip. */
+async function interruptedClip(cut: 'upload' | 'late' | 'receipt') {
   relay = await startRelay(server.port)
   const first = await client()
   const machine = await billedMachine(first)
@@ -1762,9 +1762,15 @@ async function interruptedClip(cut: 'upload' | 'receipt') {
   })
   const dispatch = worker.dispatch.bind(worker)
   const submits: unknown[] = []
+  const arriving = Promise.withResolvers<() => Promise<{ job: string }>>()
   const calls = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
-    const answer = await dispatch(name, args, ctx)
     if (name === 'jobsSubmit') submits.push((args as unknown[])[2])
+    if (name === 'jobsSubmit' && cut === 'late') {
+      arriving.resolve(() => dispatch(name, args, ctx) as Promise<{ job: string }>)
+      relay.cut()
+      return
+    }
+    const answer = await dispatch(name, args, ctx)
     if (cut === 'receipt' && name === 'jobsSubmit') relay.cut()
     return answer
   })
@@ -1798,8 +1804,23 @@ async function interruptedClip(cut: 'upload' | 'receipt') {
     ...lookups.mock.calls.flatMap(([name, args]) => (name === 'jobsSubmit' ? [(args as unknown[])[2]] : [])),
   ]
   const heard = () => lookups.mock.calls.map(([name]) => name)
-  return { next, clip, from, on, init, heard, orders, key, machine }
+  return { next, clip, from, on, init, heard, orders, key, machine, arriving: arriving.promise }
 }
+
+it('finds and cancels an order accepted after recovery had already held the clip', async () => {
+  const { next, clip, from, on, orders, key, arriving } = await interruptedClip('late')
+  await expect(generate(next, clip, { from, serverRate: null }).done).rejects.toBeInstanceOf(Unsubmitted)
+  worker.jobs.pause()
+  try {
+    const { job } = await (await arriving)()
+    const events = ended(job)
+    await next.backends.runner(() => null).cancelMachine!(on, from.state)
+    expect((await events).map((event) => event.type)).toEqual(['queued', 'cancelled'])
+    expect(orders()).toEqual([key])
+  } finally {
+    worker.jobs.resume()
+  }
+})
 
 it('collects an accepted clip by its saved key after restart and a second disconnect without uploading or submitting again', async () => {
   const { next, clip, from, heard, orders, key, machine } = await interruptedClip('receipt')
