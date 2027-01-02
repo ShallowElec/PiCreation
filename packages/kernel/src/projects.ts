@@ -11,7 +11,7 @@ import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { FORMAT, mayBeExperimental, newerStudio, type RawProject } from './formats'
-import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
+import { LOCK, lockProject, refuseInUse, sameDirectory, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import {
@@ -535,7 +535,7 @@ export class Projects {
     const { gateway } = this.#o
     if (gateway) {
       // Its own kernel, which would be stopped, is this one, still to answer the page.
-      if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
+      if (await this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
       await gateway.ask('forget', { account, dir: at })
       return
     }
@@ -686,7 +686,7 @@ export class Projects {
     const moved: MovedProject[] = []
     for (const dir of dirs) {
       const from = resolve(dir)
-      if (this.isOpen(from) || dirname(from) === folder || this.#moving.has(from) || this.#exports.includes(from)) continue
+      if ((await this.isOpen(from)) || dirname(from) === folder || this.#moving.has(from) || this.#exports.includes(from)) continue
       this.#moving.add(from)
       let to: string | undefined
       try {
@@ -924,8 +924,9 @@ export class Projects {
     return plan
   }
 
-  isOpen(dir: string): boolean {
-    return this.#open() === resolve(dir)
+  async isOpen(dir: string): Promise<boolean> {
+    const open = this.#open()
+    return open !== null && (await sameDirectory(open, resolve(dir))) && open === this.#open()
   }
 
   /**
@@ -966,7 +967,7 @@ export class Projects {
    */
   async other(dir: string, app: string, change?: { rename: string }): Promise<Project> {
     const at = resolve(dir)
-    if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
+    if (await this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     this.refuseMoving(at)
     await holdsProject(at)
     const folder = this.#o.gateway ? 'home' : 'shared'
@@ -998,7 +999,7 @@ export class Projects {
    */
   async trash(dir: string, account: string): Promise<{ batch: string }> {
     const at = resolve(dir)
-    if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
+    if (await this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
     this.refuseMoving(at)
     if (this.#exports.includes(at)) throw new KernelError('refused', EXPORTING_NOW)
     if (this.#o.gateway) return this.#o.gateway.ask('trash', { account, dir: at })
@@ -1029,7 +1030,7 @@ export class Projects {
    */
   async removeEmpty(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
-    if (this.isOpen(at) || this.#o.gateway || !this.#inProjectsFolder(at)) return
+    if (this.#o.gateway || !this.#inProjectsFolder(at) || (await this.isOpen(at))) return
     if (!(await deleteEmpty(at))) return
     const recent = this.#recent(account)
     if (recent.includes(at))

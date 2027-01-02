@@ -51,7 +51,7 @@ export async function unpackProject(
     .catch(async (error: unknown) => {
       // Imported once more, it is to be the only copy. One that is open by now stays, as only what follows failed, and so
       // does one on a server, whose gateway may have it on its list.
-      if (!gateway && !projects.isOpen(dir))
+      if (!gateway && !(await projects.isOpen(dir)))
         await rm(dir, { recursive: true, force: true }).catch((left: unknown) =>
           logs.add('kernel', 'warn', `could not remove ${dir}: ${String(left)}`),
         )
@@ -77,7 +77,7 @@ export function bundleRoutes(
 
   /** The project in `dir`, and its document as its file has it: a bundle is read from the file. */
   async function saved(dir: string): Promise<{ project: Project; document: ProjectDocument }> {
-    if (!projects.isOpen(dir)) {
+    if (!(await projects.isOpen(dir))) {
       const project = await projects.other(dir, version)
       const kept = await KeptRuns.read(KeptRuns.fileOf(dataDir, project.dir), (error) =>
         logs.add(

@@ -44,7 +44,7 @@ import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { expand } from './net/mirrors'
 import { NodeTypes } from './nodeTypes'
-import { lockProject } from './lock'
+import { lockProject, sameDirectory } from './lock'
 import { openSession } from './openSession'
 import { personalViews, type Personal } from './personal'
 import type { KernelParts, Leaving } from './parts'
@@ -848,10 +848,12 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     // one its gateway made.
     if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
     else await refuseMissing(at)
-    if (projects.isOpen(at)) return
+    if (await projects.isOpen(at)) return
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
-    const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
+    const beforeOpen = locked
+    const held = !session && beforeOpen && (await sameDirectory(beforeOpen.dir, at)) && locked === beforeOpen
+    const unlock = held ? null : await lockProject(at, gateway ? 'home' : 'shared')
     let opened: Session
     let takeBack: (() => Promise<void>) | undefined
     try {
@@ -903,7 +905,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     async openProject(dir, name, by, leaving) {
       const { principal, client } = by
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
-      await openProject(dir, name, accountOf(principal), leaving ?? (projects.isOpen(dir) ? undefined : await parts.leave(by)))
+      await openProject(dir, name, accountOf(principal), leaving ?? ((await projects.isOpen(dir)) ? undefined : await parts.leave(by)))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },

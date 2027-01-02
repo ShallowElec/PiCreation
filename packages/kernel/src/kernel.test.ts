@@ -1933,6 +1933,34 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
+it('renames an open project through its other path without surrendering its lock to another kernel', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const projectsDir = join(dir, 'projects')
+  const start = (name: string) => createKernel({ dataDir: join(dir, name), projectsDir, version: '1.2.3', fakeBackend: true })
+  const one = await start('one')
+  const two = await start('two')
+  try {
+    const project = join(projectsDir, '灯塔')
+    const alias = join(dir, 'link')
+    await withProject(project)
+    await symlink(project, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    await one.openProject(alias)
+    const { documentId } = await one.session()
+    await one.renameProject('海边', project)
+    await one.openProject(project)
+    expect(await one.session()).toMatchObject({ documentId, project: { name: '海边' } })
+    await expect(two.openProject(project)).rejects.toMatchObject({ code: 'refused' })
+    await expect(two.renameProject('山间', alias)).rejects.toMatchObject({ code: 'refused' })
+    await expect(two.exportProject({ dir: alias, folder: dir })).rejects.toMatchObject({ code: 'refused' })
+    await one.newProject()
+    await two.openProject(project)
+    expect((await two.session()).project.name).toBe('海边')
+  } finally {
+    await Promise.all([one.close(), two.close()])
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each(['succeeds', 'fails'])('keeps another kernel out until an offline rename %s', async (result) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const projectsDir = join(dir, 'projects')
