@@ -8,6 +8,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Activity, callUnderWay } from './activity'
+import { AgentLearning } from './agentLearning'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { fakeAgentModels } from './fakeAgent'
@@ -377,6 +378,30 @@ describe('private project learning', () => {
   const preference = '水面只留一条铜色反光'
   const skill = { kind: 'skill', name: '逆光', description: '核对剪影时', text: '逐镜检查轮廓是否与暗部粘连。' }
   const saved = calls(['learn', { item: { kind: 'memory', text: preference } }], ['learn', { item: skill }])
+
+  it('reports an interruption without sending a prompt when the project closes while opening the notebook', async () => {
+    const models = fauxAgentModels([])
+    const sent = vi.spyOn(models, 'stream')
+    const error = vi.fn()
+    const { agent, session, receipt } = await setup({ models, error })
+    const reading = Promise.withResolvers<void>()
+    const start = AgentLearning.prototype.start
+    const watch = vi.spyOn(AgentLearning.prototype, 'start').mockImplementationOnce(function (this: AgentLearning, ...args) {
+      const pending = start.apply(this, args)
+      reading.resolve()
+      return pending
+    })
+    try {
+      const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+      await reading.promise
+      await session.close(true)
+      expect(await receipt(turn)).toMatchObject({ outcome: 'aborted', wrote: false })
+      expect(sent).not.toHaveBeenCalled()
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      watch.mockRestore()
+    }
+  })
 
   it('saves a direct preference without a model call or disclosing it while learning is off', async () => {
     const { agent, session, receipt } = await setup({ models: fauxAgentModels([replySeeing(preference), replySeeing(preference)]) })
@@ -2269,7 +2294,8 @@ describe('AgentService', () => {
       await session.questions!.answer(id, replying(lines, i > 0), { account: OWNER, admin: true })
     await receipt('turn-2')
     expect(heard).not.toHaveBeenCalled()
-    await agent.prompt('还是删掉吧', { client: 'tab' })
+    const { turn } = await agent.prompt('还是删掉吧', { client: 'tab' })
+    await receipt(turn)
     expect(heard).toHaveBeenCalledOnce()
   })
 

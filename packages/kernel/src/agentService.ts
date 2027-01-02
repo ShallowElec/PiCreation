@@ -1966,6 +1966,8 @@ export class AgentService {
           this.#talk.usedNotes(session, account, running.turn, contextOf(state))
         }
       } catch (error) {
+        // Closing the project cancels an in-flight notebook read. Let the turn report the interruption, not a model failure.
+        if (running.stop.signal.aborted && error instanceof KernelError && error.code === 'refused') return ''
         if (!(error instanceof KernelError) || error.code !== 'unavailable') throw error
         running.learningUnavailable = true
         await this.#forgetHistory(session, running.caller)
