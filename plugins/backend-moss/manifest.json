@@ -8,7 +8,7 @@
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-moss",
   "engines": {
-    "@picreation/plugin-api": "^0.7.19"
+    "@picreation/plugin-api": "^0.7.20"
   },
   "host": "host/index.ts",
   "contributes": {

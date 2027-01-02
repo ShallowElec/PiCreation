@@ -65,7 +65,7 @@ import { NOTHING } from './useScene'
 export const DRAFT = 'draft'
 
 /** A start may fill in a default model, but not replace a choice made before the draft opened. */
-export const draftKeepsModel = (d: act.Draft): boolean => d.sameSeed !== undefined || d.moves !== undefined
+export const draftKeepsModel = (d: act.Draft): boolean => d.sameSeed !== undefined || d.boardChoice === true
 
 /** The words of text `id`. */
 const wordsOf = (store: Store, id: string): string => readText(store.state.doc.nodes[id])?.text ?? ''
@@ -384,7 +384,7 @@ export interface DraftState {
     at: Point,
     inputs?: act.Draft['inputs'],
     recipe?: act.Draft['recipe'],
-    of?: Pick<act.Draft, 'feeds' | 'moves' | 'cast' | 'castOut' | 'replaceCast' | 'keepSampling' | 'sameSeed'>,
+    of?: Pick<act.Draft, 'feeds' | 'moves' | 'cast' | 'castOut' | 'boardChoice' | 'keepSampling' | 'sameSeed'>,
     suggested?: string,
     textMode?: act.Draft['textMode'],
     exact?: boolean,
@@ -753,7 +753,7 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
         if (translating(store, [draftKey(d)])) return
         const inputs = d.inputs.map((input) => input.role)
         // Setting pictures can satisfy required reference slots without any input lines.
-        const planned = d.replaceCast || d.cast?.length || d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
+        const planned = d.boardChoice || d.cast?.length || d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
         const issue =
           act.goneInputs(doc, d, names.current) ??
           [d.recipe, ...others.map((other) => fitChange(d.recipe, other, backend))]
@@ -890,7 +890,7 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       at: Point,
       inputs: act.Draft['inputs'] = [],
       recipe: act.Draft['recipe'] = act.newRecipe(store),
-      of?: Pick<act.Draft, 'feeds' | 'moves' | 'cast' | 'castOut' | 'replaceCast' | 'keepSampling' | 'sameSeed'>,
+      of?: Pick<act.Draft, 'feeds' | 'moves' | 'cast' | 'castOut' | 'boardChoice' | 'keepSampling' | 'sameSeed'>,
       suggested = '',
       textMode?: act.Draft['textMode'],
       exact = false,

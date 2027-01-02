@@ -734,11 +734,12 @@ export class PythonEnvs {
    */
   async repair(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
-    const signal = workUnderWay.getStore()?.signal
-    signal?.throwIfAborted()
+    workUnderWay.getStore()?.signal.throwIfAborted()
     this.cancel(plugin, id)
+    // Only followInstall still knows whether the first requester owns cancellation after somebody joins.
+    let stopped = false
     const repair = this.#queue(env, async (): Promise<Outcome> => {
-      signal?.throwIfAborted()
+      if (stopped) return 'cancelled'
       const { active, previous } = env.pointer
       if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
       env.markers.delete(active ?? '')
@@ -746,9 +747,10 @@ export class PythonEnvs {
       await mkdir(this.#folder(env), { recursive: true })
       await writeJson(this.#pointerFile(env), env.pointer)
       await this.#prune(env)
-      signal?.throwIfAborted()
+      if (stopped) return 'cancelled'
       const first = await this.#start(env, false)
       if (first !== 'failed') return first
+      if (stopped) return 'cancelled'
       console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
       const again = await this.#start(env, true)
       if (again === 'failed') throw unbuilt(env)
@@ -758,7 +760,13 @@ export class PythonEnvs {
     followInstall(
       repair,
       () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`,
-      () => this.cancel(plugin, id),
+      () => {
+        stopped = true
+        if (env.installing === repair) {
+          this.cancel(plugin, id)
+          delete env.installing
+        }
+      },
     )
     try {
       await repair

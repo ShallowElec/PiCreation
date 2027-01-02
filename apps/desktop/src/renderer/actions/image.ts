@@ -189,8 +189,8 @@ export interface Draft {
   /** The settings it is made with and those taken off it, where they are its own (`ImageParams`). */
   cast?: ImageParams['cast']
   castOut?: ImageParams['castOut']
-  /** The storyboard supplied both settings, even when the video follows the shot with no exclusions. */
-  replaceCast?: true
+  /** The storyboard supplied a specific video recipe. Keep its model and its full cast, even when it cleared both overrides. */
+  boardChoice?: true
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
   /** A copied or hand-set value stays even when it equals the model's default. Only the draft needs this distinction. */
@@ -274,7 +274,7 @@ export function goneInputs(doc: ProjectDocument, d: Draft, names?: ReadonlyMap<s
  */
 const draftShows = (doc: ProjectDocument, d: Draft) => {
   const shown: ReturnType<typeof videoOf> = d.moves === undefined ? {} : videoOf(doc, d.recipe.output, d.inputs, d.moves)
-  if (d.replaceCast) {
+  if (d.boardChoice) {
     delete shown.cast
     delete shown.castOut
   }

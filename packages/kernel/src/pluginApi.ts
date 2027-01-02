@@ -482,10 +482,8 @@ export function pluginApi(s: PluginApiOptions): PluginApi & {
       run: () => project().read(),
     },
     'downloads.cancel': {
-      args: z.tuple([z.string()]),
-      run: async ({ id }, [download]) => {
-        if (s.queue.list().some((d) => d.id === download && d.owner === id)) await s.queue.cancel(download)
-      },
+      args: z.tuple([z.string(), z.string().optional()]),
+      run: ({ id }, [download, group]) => s.queue.cancel(download, { owner: id, ...(group !== undefined && { group }) }),
     },
     /** Queues a download under the id given, unless the file is downloading already; answers the download's id. */
     'downloads.enqueue': {

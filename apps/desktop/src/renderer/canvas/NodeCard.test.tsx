@@ -3451,13 +3451,14 @@ it.each<[string, Scope[], Partial<ImageParams>]>([
   expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1', draftVideo: null })
 })
 
-it('keeps the chosen video model when it disappears instead of substituting another one in the draft', async () => {
+it('keeps the video model chosen on the storyboard when it disappears instead of substituting another in the draft', async () => {
   const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
   const draft: act.Draft = {
     at: { x: 0, y: 0 },
     recipe: { ...recipe, output: 'video' },
     inputs: [{ from: 'n1', role: 'first' }],
     moves: 'n1',
+    boardChoice: true,
   }
   const change = vi.fn()
   const create = vi.fn()

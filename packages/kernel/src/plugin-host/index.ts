@@ -249,7 +249,16 @@ function receiveDownloads(next: DownloadInfo[]): void {
   downloads = next
   for (const d of next) {
     const was = before.get(d.id)
-    if (was && was.state === d.state && was.bytes === d.bytes) continue
+    if (
+      was &&
+      was.state === d.state &&
+      was.bytes === d.bytes &&
+      was.owner === d.owner &&
+      was.group === d.group &&
+      was.shared?.length === d.shared?.length &&
+      !d.shared?.some((a, i) => a.id !== was.shared?.[i]?.id || a.group !== was.shared?.[i]?.group)
+    )
+      continue
     for (const listener of progressListeners.get(d.owner) ?? []) listener(d)
     settle(d.id)
   }
@@ -328,7 +337,12 @@ function downloadsFor(plugin: string): DownloadQueue {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    cancel: (download) => notify('downloads.cancel', download),
+    cancel: (download) => {
+      // A file can change hands between the click and the kernel's receipt of it.
+      const part = downloads.find((d) => d.owner === plugin && (d.id === download || d.shared?.some((a) => a.id === download)))
+      const group = part && part.id === download ? part.group : part?.shared?.find((a) => a.id === download)?.group
+      notify('downloads.cancel', download, ...(group === undefined ? [] : [group]))
+    },
   }
 }
 
