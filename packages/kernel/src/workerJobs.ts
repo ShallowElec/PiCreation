@@ -8,7 +8,7 @@
  * The queue takes turns between accounts, as one person's many jobs would otherwise shut out another's one (see `next`).
  */
 import { randomBytes } from 'node:crypto'
-import { link, mkdir, readdir, readFile, rm, truncate } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, rename, rm, truncate } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { appendWhole } from './append'
@@ -40,6 +40,12 @@ import { RUN_FAILURE_CODES, type RunFailureCode } from './shared/api'
 const ACKED_MS = 24 * 3600_000
 const ENDED: ReadonlySet<JobStatus> = new Set(['done', 'failed', 'cancelled', 'interrupted'])
 const INTERRUPTED = '远程机器重启时任务正在运行，已中断'
+const BLOCKED = '远程机器无法保存任务状态，任务没有启动。请检查磁盘后重新提交'
+const UNSETTLED = '远程机器无法保存停止记录，任务已挂起。请勿重启或重新提交，请检查磁盘后再次取消'
+/** If even the last line cannot be appended, the existing journal's name carries the end, including its replay position. */
+const STOPPED = /^(.+)\.(\d+)\.(\d+)\.jsonl\.(cancelled|blocked)$/
+const stopped = (why: 'cancelled' | 'blocked', seq: number, at: number): JobEvent =>
+  why === 'cancelled' ? { type: 'cancelled', seq, at, gpuSeconds: 0 } : { type: 'failed', seq, at, reason: BLOCKED, gpuSeconds: 0 }
 /** How long after a job of a model ended the queued jobs of that model go first, so it is not loaded again. */
 const SAME_MODEL_MS = 60_000
 /** A job queued longer than this ends the same model's precedence, so nobody waits long for another's convenience. */
@@ -114,6 +120,7 @@ export interface JobsDeps {
 
 interface Job {
   id: string
+  file: string
   n: number
   client: string
   account: Account
@@ -132,6 +139,12 @@ interface Job {
   unwritten: JobEvent[]
   /** The first line reserves the key, but earns a receipt only once written. False if withdrawn meanwhile. */
   submitting?: Promise<boolean>
+  withdrawn?: true
+  /** A cancellation or a refusal before the engine starts must survive a restart before it is reported. */
+  stopping?: Promise<void>
+  startFailures?: number
+  /** Neither the last line nor its fallback name could be saved. Only another explicit cancellation may finish it. */
+  suspended?: true
   /** When to try the journal again, or take another turn to start. */
   retry?: NodeJS.Timeout
   next: number
@@ -229,10 +242,13 @@ export class WorkerJobs {
     await mkdir(this.#deps.dir, { recursive: true })
     const loaded: Job[] = []
     for (const name of await readdir(this.#deps.dir)) {
-      if (!name.endsWith('.jsonl')) continue
+      const mark = name.match(STOPPED)
+      if (!mark && !name.endsWith('.jsonl')) continue
       const file = join(this.#deps.dir, name)
+      const id = mark?.[1] ?? name.slice(0, -'.jsonl'.length)
+      const end = mark ? stopped(mark[4] === 'cancelled' ? 'cancelled' : 'blocked', Number(mark[2]), Number(mark[3])) : undefined
       // One journal that cannot be read costs its own job, not the worker.
-      await this.#load(file, name.slice(0, -'.jsonl'.length)).then(
+      await this.#load(file, id, end).then(
         (job) => loaded.push(job),
         (error: unknown) => this.#deps.log(`could not read the job journal ${file}: ${String(error)}`),
       )
@@ -248,7 +264,7 @@ export class WorkerJobs {
   }
 
   /** A job as its journal tells it; a line cut off by the worker stopping mid-write is cut from the file. */
-  async #load(file: string, id: string): Promise<Job> {
+  async #load(file: string, id: string, end?: JobEvent): Promise<Job> {
     const text = await readFile(file, 'utf8')
     const lines = text.split('\n')
     // Each line ends with its newline, so anything after the last one is a line the worker did not finish writing.
@@ -270,6 +286,7 @@ export class WorkerJobs {
     first.request = migrateSubmitted(first.request) as JobRequest
     const job: Job = {
       id,
+      file,
       n: first.n,
       client: first.client,
       account: first.account ?? OWNER,
@@ -286,6 +303,13 @@ export class WorkerJobs {
       listeners: new Set(),
     }
     for (const event of events) this.#apply(job, event)
+    if (end && !ENDED.has(job.status)) {
+      // A later acknowledgement appends both lines. After that the name alone is no longer needed to replay the end.
+      this.#apply(job, end)
+      job.events.push(end)
+      job.unwritten.push(end)
+      job.next = end.seq + 1
+    }
     return job
   }
 
@@ -335,13 +359,13 @@ export class WorkerJobs {
     const written = job.writing.then(async () => {
       // Close drains an acceptance and a result already being kept, never a retry. A run stopped by closing
       // stays running in the journal, so the next start says it was interrupted rather than failed.
-      if (this.#closed && recording !== 'queued' && recording !== 'done') return
+      if (this.#closed && !job.stopping && recording !== 'queued' && recording !== 'done') return
       const events = job.unwritten.splice(0)
       const [first] = events
       if (!first) return
       const lines = (some: JobEvent[]) => some.map((event) => `${JSON.stringify(event)}\n`).join('')
       try {
-        await appendWhole(this.#file(job.id), lines(events), {
+        await appendWhole(job.file, lines(events), {
           mode: 0o600,
           sync: events.some(lasting),
           // One that was taken away is written anew from its first line, which says what the job is.
@@ -353,7 +377,7 @@ export class WorkerJobs {
         else job.unwritten.unshift(...events.filter(lasting))
         throw error
       }
-      if (first.type === 'running') this.#apply(job, first)
+      if (first.type === 'running' || job.stopping) this.#apply(job, first)
       this.#tell(job, events)
     })
     // The next write goes ahead after one that failed; that one's caller hears why.
@@ -369,10 +393,6 @@ export class WorkerJobs {
       job.events.push(event)
       for (const listener of job.listeners) listener(event)
     }
-  }
-
-  #file(id: string): string {
-    return join(this.#deps.dir, `${id}.jsonl`)
   }
 
   /** Job `id` if `caller` may reach it; another client's is not found, so that it is not known to be there. */
@@ -392,23 +412,31 @@ export class WorkerJobs {
    * the client submitted before answers the job that made, as the client submits again when it did not hear the
    * answer: it may have been lost with the connection, after the job was made.
    */
-  async submit(backend: string, request: JobRequest, key: string, caller: Caller, account: Account): Promise<string> {
+  async submit(
+    backend: string,
+    request: JobRequest,
+    key: string,
+    caller: Caller,
+    account: Account,
+    roomLeft?: () => Promise<void>,
+  ): Promise<string> {
     const { client } = caller
     const made = [...this.#jobs.values()].find((job) => job.client === client && job.key === key)
-    const job = made ?? this.#submission(backend, request, key, client, account)
+    const job = made ?? this.#submission(backend, request, key, client, account, roomLeft)
     if (job.submitting && !(await job.submitting)) throw new KernelError('refused', '任务已取消')
     return job.id
   }
 
-  /** Reserve the key before even checking the store, so retries share the outcome, including a refusal. */
-  #submission(backend: string, request: JobRequest, key: string, client: string, account: Account): Job {
+  /** Reserve the key and queue place before checking disk space or inputs, so retries share even a refusal. */
+  #submission(backend: string, request: JobRequest, key: string, client: string, account: Account, roomLeft?: () => Promise<void>): Job {
     if (this.#closed || this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
     const line = this.#deps.processorOnly(backend, request.model) ? this.#processor : this.#gpu
-    if (this.#waiting(line).filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
+    if (this.#waiting(line, 'reserved').filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
       throw new KernelError('refused', '你的排队任务已达上限')
     const id = `j-${randomBytes(8).toString('hex')}`
     const job: Job = {
       id,
+      file: join(this.#deps.dir, `${id}.jsonl`),
       n: this.#n++,
       client,
       account,
@@ -425,37 +453,51 @@ export class WorkerJobs {
       listeners: new Set(),
     }
     this.#jobs.set(id, job)
-    job.submitting = this.#enqueue(job, key)
+    job.submitting = Promise.resolve().then(() => this.#enqueue(job, key, roomLeft))
+    this.#queue.push(job)
+    this.#deps.activity?.()
     return job
   }
 
-  async #enqueue(job: Job, key: string): Promise<boolean> {
+  async #enqueue(job: Job, key: string, roomLeft?: () => Promise<void>): Promise<boolean> {
     const { id, client, account, backend, request } = job
     let accepted = false
     try {
+      if (roomLeft) await roomLeft()
+      if (job.withdrawn) return false
       const inputs = storedIn(request)
       const held = new Set(await this.#deps.store.has(inputs))
       if (this.#closed || this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
       const missing = inputs.filter((sha256) => !held.has(sha256))
       if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
-      if (job.status !== 'cancelled') await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request })
-      if (job.status === 'cancelled') return false
+      if (job.withdrawn) return false
+      await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request })
       accepted = true
+    } catch (error) {
+      // A rejected check made no order for an account being disabled to cancel.
+      if (job.withdrawn && !job.next) return false
+      throw error
     } finally {
       if (!accepted) {
         try {
-          // A refused or withdrawn first line must not turn into a job on restart.
-          if (job.next) await rm(this.#file(id), { force: true })
+          // A refused first line must not turn into a job on restart.
+          if (job.next) await rm(job.file, { force: true })
         } finally {
           this.#jobs.delete(id)
+          this.#queue = this.#queue.filter((queued) => queued !== job)
+          this.#deps.activity?.()
         }
       }
     }
-    delete job.submitting
-    this.#queue.push(job)
-    this.#pump()
-    this.#deps.activity?.()
-    return true
+    try {
+      // Withdrawn during the write: it did reach disk, so a later submit must still find its key.
+      if (job.withdrawn) await this.#stopQueued(job, 'cancelled')
+    } finally {
+      delete job.submitting
+      this.#pump()
+      this.#deps.activity?.()
+    }
+    return !job.withdrawn
   }
 
   /** What a backend offers changed, as once it told it after a start: a queued job may be the processor's line's only now. */
@@ -469,27 +511,35 @@ export class WorkerJobs {
   }
 
   /** The queued jobs of `line`. */
-  #waiting(line: Line, readyOnly = false): Job[] {
+  #waiting(line: Line, which: 'ready' | 'reserved' | 'visible' = 'visible'): Job[] {
     const beside = line === this.#processor
     return this.#queue.filter((job) => {
-      if (readyOnly && job.retry) return false
+      if (which !== 'reserved' && job.submitting) return false
+      if (which === 'ready' && (job.retry || job.suspended)) return false
       return this.#deps.processorOnly(job.backend, job.request.model) === beside
     })
   }
 
   /** Whether a job runs, or waits its turn in a queue that is not closing. */
   busy(): boolean {
-    return this.#running().length > 0 || (!this.#closing && this.#queue.length > 0)
+    return this.#running().length > 0 || (!this.#closing && this.#queue.some((job) => !job.suspended))
   }
 
   #pump(): void {
     for (const line of this.#lines) this.#start(line)
   }
 
+  /** A failed start gives the line back, not the job's place among the others still waiting. */
+  #putBack(job: Job): void {
+    const later = this.#queue.findIndex((other) => other.n > job.n)
+    if (later < 0) this.#queue.push(job)
+    else this.#queue.splice(later, 0, job)
+  }
+
   #start(line: Line): void {
     if (line.running || this.#closed || this.#paused) return
     const now = this.#deps.now()
-    const job = next(this.#waiting(line, true), line.started, line.ended, now)
+    const job = next(this.#waiting(line, 'ready'), line.started, line.ended, now)
     if (!job) return
     this.#queue = this.#queue.filter((queued) => queued !== job)
     line.started.set(job.account.id, now)
@@ -501,7 +551,7 @@ export class WorkerJobs {
       .finally(() => {
         delete line.running
         if (job.status === 'queued') {
-          if (job.retry && !this.#closed && this.#jobs.has(job.id)) this.#queue.push(job)
+          if (job.retry && !this.#closed) this.#putBack(job)
         } else line.ended = this.#ended(line, job)
         this.#pump()
         this.#deps.activity?.()
@@ -523,10 +573,16 @@ export class WorkerJobs {
     try {
       await this.#record(job, { type: 'running' })
     } catch (error) {
+      if (job.stopping || this.#closed) return
+      job.startFailures = (job.startFailures ?? 0) + 1
+      if (job.startFailures >= HEARD_AFTER) {
+        this.#deps.failed('could not record the start of a job, so it did not run', error)
+        return this.#stopQueued(job, 'blocked')
+      }
       this.#again(job, error)
       return
     }
-    if (this.#closed || !this.#jobs.has(job.id)) return
+    if (this.#closed || job.stopping) return
     const { signal } = running.stop
     if (signal.aborted) return this.#recordSurely(job, { type: 'cancelled', gpuSeconds: 0 })
     this.gpuChanged()
@@ -676,31 +732,66 @@ export class WorkerJobs {
     return this.#owned(id, caller)?.files[index] ?? null
   }
 
-  /** Removes a queued job, journal and all; stops a running one, which then ends as cancelled. */
+  /** Accepted jobs keep their keys even when cancelled: a lost receipt must never turn a retry into a new order. */
   async cancel(id: string, caller: Caller): Promise<void> {
     const job = this.#job(id, caller)
     if (job.submitting) {
-      job.status = 'cancelled'
+      job.withdrawn = true
       await job.submitting
       return
     }
+    if (job.stopping) return job.stopping
     const running = this.#running().find((r) => r.job === job)
     if (running && job.status !== 'queued') return running.stop.abort(new Error('已取消'))
-    if (job.status !== 'queued') return
-    this.#queue = this.#queue.filter((queued) => queued !== job)
-    const removed = this.#remove(job)
-    this.#deps.activity?.()
-    await removed
-    // Those following it hear it end; the journal that would number the event is gone.
-    const event: JobEvent = { type: 'cancelled', gpuSeconds: 0, seq: job.next, at: this.#deps.now() }
-    for (const listener of job.listeners) listener(event)
+    if (job.status === 'queued') await this.#stopQueued(job, 'cancelled')
   }
 
-  /** A start or an acknowledgement may still be on its way to disk. */
+  #stopQueued(job: Job, why: 'cancelled' | 'blocked'): Promise<void> {
+    clearTimeout(job.retry)
+    delete job.retry
+    this.#queue = this.#queue.filter((queued) => queued !== job)
+    job.stopping = this.#seal(job, why).finally(() => {
+      delete job.stopping
+      this.#deps.activity?.()
+    })
+    return job.stopping
+  }
+
+  /** Unlike a running job, one still queued on disk would start on reboot. Do not announce its end until that is impossible. */
+  async #seal(job: Job, why: 'cancelled' | 'blocked'): Promise<void> {
+    // A pending start either took its number or gave it back. In neither case can the engine start now.
+    await job.writing
+    const end = stopped(why, job.next++, this.#deps.now())
+    job.unwritten.push(end)
+    try {
+      await this.#write(job, end.type)
+      return
+    } catch (error) {
+      this.#deps.failed('could not append the end of an unstarted job, so its journal is renamed', error)
+    }
+    // A full disk may still allow a rename in the same directory. Preserve the event's time and sequence for replay.
+    const file = join(this.#deps.dir, `${job.id}.${end.seq}.${end.at}.jsonl.${why}`)
+    try {
+      await rename(job.file, file)
+    } catch (error) {
+      this.#deps.failed('could not mark a job as stopped; it may still be queued on disk', error)
+      job.unwritten.length = 0
+      job.status = 'queued'
+      job.suspended = true
+      this.#putBack(job)
+      this.#tell(job, [{ type: 'progress', phase: UNSETTLED, seq: end.seq, at: end.at }])
+      throw new KernelError('unavailable', UNSETTLED)
+    }
+    job.file = file
+    this.#apply(job, end)
+    this.#tell(job, [end])
+  }
+
+  /** An acknowledgement may still be on its way to disk. */
   #remove(job: Job): Promise<void> {
     this.#jobs.delete(job.id)
     clearTimeout(job.retry)
-    const removed = job.writing.then(() => rm(this.#file(job.id), { force: true }))
+    const removed = job.writing.then(() => rm(job.file, { force: true }))
     this.#removing.add(removed)
     return removed.finally(() => this.#removing.delete(removed))
   }
@@ -853,7 +944,7 @@ export class WorkerJobs {
     const writing: Promise<unknown>[] = [...this.#removing]
     for (const job of this.#jobs.values()) {
       clearTimeout(job.retry)
-      writing.push(job.submitting ?? job.writing)
+      writing.push(job.submitting ?? job.stopping ?? job.writing)
     }
     await Promise.allSettled(writing)
   }

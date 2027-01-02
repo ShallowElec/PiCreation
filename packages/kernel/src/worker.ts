@@ -726,8 +726,7 @@ export function workerRoutes({
       const named = accountFor(account, ctx)
       const refused = unapproved(backend, request.model, ctx)
       if (refused !== undefined) throw new KernelError('refused', refused)
-      await roomLeft()
-      return { job: await jobs.submit(backend, request, key, caller, named) }
+      return { job: await jobs.submit(backend, request, key, caller, named, roomLeft) }
     },
     jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),

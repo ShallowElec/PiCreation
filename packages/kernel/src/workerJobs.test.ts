@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import type * as FsPromises from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -15,6 +16,10 @@ import type { UsageLine } from './workerUsage'
 
 // As it is, but for a test that has the journal refuse a line.
 vi.mock('./append', { spy: true })
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>()
+  return { ...fs, rename: vi.fn(fs.rename) }
+})
 
 const HOUR = 3600_000
 /** Hears what the worker could not do. */
@@ -89,6 +94,7 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((jobs) => jobs.close()))
   vi.useRealTimers()
   vi.mocked(appendWhole).mockReset()
+  vi.mocked(rename).mockReset()
   failed.mockClear()
   await rm(dir, { recursive: true, force: true })
 })
@@ -322,6 +328,29 @@ it.each(['job', 'account'])('withdraws both submissions when the %s is cancelled
     { status: 'rejected', reason: { code: 'refused' } },
   ])
   expect(jobs.list(ADMIN).queue).toEqual([])
+  const again = await restart(jobs)
+  expect(again.list(C).jobs).toMatchObject([{ job: id, key: 'k', status: 'cancelled' }])
+  expect(await again.submit('b', REQUEST, 'k', C, ALICE)).toBe(id)
+  expect((await events(again, id)).map((event) => event.type)).toEqual(['queued', 'cancelled'])
+  expect(asked).toEqual([])
+})
+
+it.each(['account cancellation', 'cost cap'])('withdraws a submit still checking disk space on %s', async (stop) => {
+  const jobs = await start()
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const submitted = jobs.submit('b', REQUEST, 'k', C, ALICE, () => {
+    checking.resolve()
+    return release.promise
+  })
+  await checking.promise
+  const busy = jobs.busy()
+  const stopping = stop === 'account cancellation' ? jobs.cancelAccount(ALICE.id) : jobs.closing()
+  release.resolve()
+  await expect(submitted).rejects.toMatchObject({ code: 'refused' })
+  await stopping
+  expect(busy).toBe(true)
+  expect(jobs.busy()).toBe(false)
   expect((await restart(jobs)).list(C).jobs).toEqual([])
   expect(asked).toEqual([])
 })
@@ -352,6 +381,31 @@ it.each(['retry', 'restart'])('only runs a job whose start could not be recorded
   expect(asked.map((job) => job.request.prompt)).toEqual(['另一张', REQUEST.prompt])
 })
 
+it.each(['writable', 'full'])(
+  'ends repeated failed starts without holding the worker on, even with the disk %s at the end',
+  async (disk) => {
+    const jobs = await start()
+    jobs.pause()
+    const id = await jobs.submit('b', REQUEST, 'k', C, ALICE)
+    const ended = events(jobs, id)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    for (let i = 0; i < (disk === 'full' ? 4 : 3); i++) vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+    const refused = Promise.withResolvers<void>()
+    failed.mockImplementationOnce(() => refused.resolve())
+    jobs.resume()
+    await refused.promise
+    await vi.advanceTimersByTimeAsync(10_000)
+    const heard = await ended
+    expect(heard.at(-1)).toMatchObject({ type: 'failed', reason: expect.stringContaining('磁盘'), gpuSeconds: 0 })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(jobs.busy()).toBe(false)
+    const again = await restart(jobs)
+    expect(await again.submit('b', REQUEST, 'k', C, ALICE)).toBe(id)
+    expect(await events(again, id)).toEqual(heard)
+    expect(asked).toEqual([])
+  },
+)
+
 it.each(['close', 'cancel'])('does not start the engine after a %s while recording the start', async (action) => {
   const jobs = await start()
   jobs.pause()
@@ -368,7 +422,12 @@ it.each(['close', 'cancel'])('does not start the engine after a %s while recordi
   await Promise.all([closed, cancelled])
   expect(order).toEqual(['written', 'closed'])
   expect(asked).toEqual([])
-  expect((await restart(jobs)).list(C).jobs).toMatchObject(action === 'cancel' ? [] : [{ job: id, status: 'interrupted' }])
+  const again = await restart(jobs)
+  const status = action === 'cancel' ? 'cancelled' : 'interrupted'
+  expect(again.list(C).jobs).toMatchObject([{ job: id, key: 'k', status }])
+  expect(await again.submit('b', REQUEST, 'k', C, ALICE)).toBe(id)
+  expect((await events(again, id)).at(-1)?.type).toBe(status)
+  expect(asked).toEqual([])
 })
 
 it('runs one job at a time while the refusal of another is being recorded', async () => {
@@ -581,14 +640,50 @@ it('keeps nothing an engine hands over after the worker closed, whose job the ne
   expect(await store.has([sha('picture')])).toEqual([])
 })
 
-it('removes a queued job that is cancelled, journal and all', async () => {
+it.each(['writable', 'full'])('keeps a cancelled queue entry’s key until acknowledged and swept, with the disk %s', async (disk) => {
   const jobs = await start()
-  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const first = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
-  const queued = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
-  await jobs.cancel(queued, C)
-  expect(jobs.list(C).jobs.map((job) => job.job)).not.toContain(queued)
-  expect(await readdir(join(dir, 'jobs'))).toHaveLength(1)
+  const queued = await jobs.submit('b', REQUEST, 'k', C, ALICE)
+  const ended = events(jobs, queued)
+  if (disk === 'full') vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  await jobs.cancel(queued, ADMIN)
+  expect(jobs.list(ADMIN).queue).toMatchObject([{ id: first }])
+  expect(await jobs.submit('b', REQUEST, 'k', C, ALICE)).toBe(queued)
+  expect((await ended).at(-1)).toMatchObject({ type: 'cancelled', gpuSeconds: 0 })
+  const again = await restart(jobs)
+  expect(again.list(C).jobs).toContainEqual(expect.objectContaining({ key: 'k', job: queued, status: 'cancelled' }))
+  expect(await again.submit('b', REQUEST, 'k', C, ALICE)).toBe(queued)
+  expect(await events(again, queued)).toEqual(await ended)
+  await again.ack(queued, C)
+  const acked = await restart(again)
+  expect((await events(acked, queued)).map((event) => event.type)).toEqual(['queued', 'cancelled', 'acked'])
+  clock += 25 * HOUR
+  await acked.sweep()
+  expect(await readdir(join(dir, 'jobs'))).toEqual([`${first}.jsonl`])
+  expect(asked).toHaveLength(1)
+})
+
+it('keeps a cancellation pending and warns the client if neither the end nor the fallback can be saved', async () => {
+  const jobs = await start()
+  jobs.pause()
+  const id = await jobs.submit('b', REQUEST, 'k', C, ALICE)
+  const told = vi.fn()
+  const ended = vi.fn()
+  jobs.events(id, 0, C, told, ended)
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  vi.mocked(rename).mockRejectedValueOnce(FULL)
+  await expect(jobs.cancel(id, C)).rejects.toMatchObject({ code: 'unavailable', message: expect.stringContaining('请勿') })
+  expect(told).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'progress', phase: expect.stringContaining('再次取消') }))
+  expect(ended).not.toHaveBeenCalled()
+  jobs.resume()
+  expect(jobs.busy()).toBe(false)
+  expect(jobs.list(C).jobs).toMatchObject([{ job: id, key: 'k', status: 'queued' }])
+  expect(await jobs.submit('b', REQUEST, 'k', C, ALICE)).toBe(id)
+  await jobs.cancel(id, C)
+  expect(ended).toHaveBeenCalledOnce()
+  expect((await events(await restart(jobs), id)).at(-1)?.type).toBe('cancelled')
+  expect(asked).toEqual([])
 })
 
 it('lists to a client its own jobs, and to the admin every account’s queue as whose and what only', async () => {
@@ -750,7 +845,14 @@ it('refuses an account a job past twenty queued in its line, saying why, and tak
   const jobs = await start()
   await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
-  for (let n = 0; n < 20; n++) await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  for (let n = 0; n < 19; n++) await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const { writing, release } = holdLine()
+  const twentieth = jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await writing
+  const pastLimit = jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  release.resolve()
+  await expect(pastLimit).rejects.toMatchObject({ code: 'refused', message: '你的排队任务已达上限' })
+  await twentieth
   await expect(jobs.submit('b', REQUEST, randomUUID(), C, ALICE)).rejects.toMatchObject({
     code: 'refused',
     message: '你的排队任务已达上限',
