@@ -146,6 +146,7 @@ export function DraftCard({
   const prompt = settingsOfDraft.length ? withSettings(joined, settingsOfDraft) : joined
   const runs = { ...recipe, prompt, negative: withAvoided(recipe.negative, settingsOfDraft) }
   const planned = planForCard(backend, runs, linkedInputs, cast)
+  const modelMenu = useState(false)
   const target = draftKey(draft)
   const translating = useStore(store, (s) => s.translating.has(target))
   const {
@@ -162,6 +163,8 @@ export function DraftCard({
     store,
     target,
     recipe,
+    picked: draft.sameSeed !== undefined,
+    chooseModel: () => modelMenu[1](true),
     others,
     inputs: draft.inputs,
     of,
@@ -265,7 +268,7 @@ export function DraftCard({
           )}
           {taken.seed && (
             <MenuGroup name="种子">
-              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} sameSeed={draft.sameSeed} />
+              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} sameSeed={draft.sameSeed ?? undefined} />
             </MenuGroup>
           )}
           {pictures.length > 0 && (
@@ -457,6 +460,7 @@ export function DraftCard({
                 }
                 draft={plan}
                 choosing={choosing}
+                modelMenu={modelMenu}
                 tools={
                   <>
                     {addsInChips && inputs}

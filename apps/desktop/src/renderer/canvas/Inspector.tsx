@@ -67,6 +67,7 @@ import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Stat } from '../ui/labels'
 import {
+  BudgetLeft,
   choosePlace,
   FullWords,
   hasPlace,
@@ -173,6 +174,7 @@ function Panel({
   store,
   icon,
   mark,
+  sweep,
   foot,
   children,
 }: {
@@ -180,17 +182,31 @@ function Panel({
   icon: ReactNode
   /** What is selected, counted, where that is several cards. */
   mark?: string
+  sweep?: { id: string; open: boolean }
   foot?: ReactNode
   children?: ReactNode
 }) {
   const key = useKeyOf(store)
   const close = `关闭更多参数 ${key('inspector')}`
+  const shortcut = sweep && key('sweep')
   return (
     <>
       <header className="inspector-head">
         {icon}
         <span className="inspector-name">更多参数</span>
         {mark && <span className="quiet">{mark}</span>}
+        {sweep && (
+          <button
+            className="chip sweep-toggle"
+            aria-expanded={sweep.open}
+            aria-description={shortcut || undefined}
+            data-tip={shortcut ? `对比参数 ${shortcut}` : undefined}
+            onClick={() => (sweep.open ? store.set({ sweeping: null }) : openSweep(store, sweep.id))}
+          >
+            对比参数
+            <ChevronDown />
+          </button>
+        )}
         <button
           className="card2d-icon"
           aria-label={close}
@@ -217,6 +233,7 @@ function Panel({
 function Section({
   store,
   name,
+  foldKey = name,
   icon,
   locked = false,
   open,
@@ -224,18 +241,20 @@ function Section({
 }: {
   store: Store
   name: string
+  /** Keep the device's fold setting when a section changes its visible name. */
+  foldKey?: string
   icon?: ReactNode
   locked?: boolean
   open?: readonly [boolean, (open: boolean) => void]
   children: ReactNode
 }) {
-  const kept = useStore(store, (s) => s.foldedSections.includes(name))
+  const kept = useStore(store, (s) => s.foldedSections.includes(foldKey))
   const folded = open ? !open[0] : kept
   if (!Children.toArray(children).length) return null
   const toggle = () => {
     if (open) return open[1](folded)
     const all = store.state.foldedSections
-    store.set({ foldedSections: folded ? all.filter((n) => n !== name) : [...all, name] })
+    store.set({ foldedSections: folded ? all.filter((n) => n !== foldKey) : [...all, foldKey] })
   }
   return (
     <section className="inspector-section">
@@ -259,16 +278,9 @@ function Section({
   )
 }
 
-/**
- * Opens picture `id`'s 参数网格 form in the inspector, as its card's 参数网格… and the command do: the panel unfolds if
- * folded, and its 对比与网格 section with it, which a page starts with folded.
- */
+/** The inspector, card menu and shortcut all open the same form without changing any section's fold setting. */
 export function openSweep(store: Store, id: string): void {
-  store.set({
-    inspectorFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '对比与网格'),
-    sweeping: id,
-  })
+  store.set({ inspectorFolded: false, sweeping: id })
 }
 
 function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, editStep }: Props & { id: string; tier: Tier | undefined }) {
@@ -289,6 +301,13 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
   const sweeping = useStore(store, (s) => s.sweeping === id)
+  const grid = useRef<HTMLElement>(null)
+  useEffect(() => {
+    // The shortcut can open the form while the inspector is scrolled to a later section.
+    if (!sweeping || !grid.current) return
+    grid.current.scrollIntoView({ block: 'start' })
+    if (document.activeElement === document.body) grid.current.focus({ preventScroll: true })
+  }, [sweeping])
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
   const away = useAway(store, run?.state === 'running' ? run.machine : undefined)
@@ -317,10 +336,38 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const output = recipe?.output ?? p.results[p.current]?.kind
   const made = p.results[p.current]?.made?.provenance
-  // Beside a smaller card, the bar over it says what a run takes, with its run button (RunOne).
-  const foot = recipe && mayRun && tier === 'full' && <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
+  const comparable = mayEdit && mayRun && !recipe?.creation?.studio ? recipe : undefined
+  // The form quotes all combinations. Don't put the price of a regular run underneath as if it were that total.
+  const foot =
+    recipe &&
+    mayRun &&
+    tier === 'full' &&
+    (comparable && sweeping ? (
+      <span className="inspector-summary">
+        <BudgetLeft store={store} />
+      </span>
+    ) : (
+      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
+    ))
   return (
-    <Panel store={store} icon={output === 'audio' ? <Headphones /> : output === 'video' ? <Film /> : <Picture />} foot={foot}>
+    <Panel
+      store={store}
+      icon={output === 'audio' ? <Headphones /> : output === 'video' ? <Film /> : <Picture />}
+      {...(comparable && { sweep: { id, open: sweeping } })}
+      foot={foot}
+    >
+      {comparable && sweeping && (
+        <section className="inspector-section" aria-label="对比参数" ref={grid} tabIndex={-1}>
+          <SweepFields
+            store={store}
+            id={id}
+            recipe={runRecipe(doc, id, comparable)}
+            backend={backend}
+            roles={roles}
+            create={(...plan) => sweep(id, ...plan)}
+          />
+        </section>
+      )}
       {status && (
         <Section store={store} name="状态">
           <RunStatus
@@ -363,8 +410,6 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
               recipe={recipe}
               others={others}
               setOthers={(also) => setPicks(id, also)}
-              sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
-              sweep={(...grid) => sweep(id, ...grid)}
               locked={!mayEdit}
             />
           }
@@ -567,15 +612,15 @@ function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
 }
 
 /**
- * The sections of a picture's recipe: 提示词, 模型设置, 输入, LoRA, 输出, 高级, the model's own fields under its name, 对比与网格,
+ * The sections of a picture's recipe: 提示词, 模型设置, 输入, LoRA, 输出, 高级, the model's own fields under its name, 对比模型,
  * then the plugins' fields, each setting only where its model takes it (`takes`), as a workflow takes only those it
  * maps, and says what it keeps in 模型设置 instead (Fixed). 高级 holds the sampler's settings, the seed and the VAE, which
  * a first picture needs none of: it starts folded, and stays as the person last left it, wherever they sign in
  * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
  * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`, `vae` and `lackedVae` are its detail cards'
  * settings by layer, its VAE field and whether that field is such a VAE (useDetailBodies); `go` runs it, as Enter in its
- * description does, on a page that may run. What the picture's own card shows, `card` leaves out here. `compare` is 对比与网格; without it, as on the page of one picture, which
- * makes no others beside it, all after 模型设置 waits folded under 更多参数.
+ * description does, on a page that may run. What the picture's own card shows, `card` leaves out here. Without `compare`
+ * (对比模型), as on the page of one picture, all after 模型设置 waits folded under 更多参数.
  */
 export function RecipeSections({
   store,
@@ -860,19 +905,13 @@ export function RecipeSections({
   )
 }
 
-/**
- * How a result was made, each a label over its value: its seed when it has one, how long it took and
- * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported. Under them, what it did not
- * follow of its request.
- */
+/** Extra models for the card's own run, independent of the inspector's parameter comparison. */
 function CompareSection({
   store,
   id,
   recipe,
   others,
   setOthers,
-  sweeping,
-  sweep,
   locked,
 }: {
   store: Store
@@ -880,8 +919,6 @@ function CompareSection({
   recipe: Recipe
   others: ModelPick[]
   setOthers(others: ModelPick[]): void
-  sweeping: readonly [boolean, (on: boolean) => void]
-  sweep(cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
   locked: boolean
 }) {
   const doc = useStore(store, (s) => s.doc)
@@ -890,14 +927,8 @@ function CompareSection({
   // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
   const refused = useRefusedPick(store, id, others)
   const roles = inputEdges(doc, id).map((e) => e.role)
-  // The form opened from the card's menu or the command is at the panel's foot, out of sight under the sections above it.
-  const grid = useRef<HTMLSpanElement>(null)
-  const swept = sweeping[0]
-  useEffect(() => {
-    if (swept) grid.current?.scrollIntoView({ block: 'start' })
-  }, [swept])
   return (
-    <Section store={store} name="对比与网格" locked={locked}>
+    <Section store={store} name="对比模型" foldKey="对比与网格" locked={locked}>
       <Field label="对比">
         <Chip
           label={others.length ? `另用 ${others.length} 个模型` : '不对比'}
@@ -924,21 +955,6 @@ function CompareSection({
           )}
         </Chip>
       </Field>
-      <span className="chip-wrap" ref={grid}>
-        <button
-          className="chip"
-          aria-expanded={sweeping[0]}
-          aria-description="按参数取值生成网格"
-          data-tip="按参数取值生成网格"
-          onClick={() => sweeping[1](!sweeping[0])}
-        >
-          <Value>参数网格</Value>
-        </button>
-      </span>
-      {/* A sweep of a picture a text feeds varies the prompt it runs with, which a cell it changes then holds as its own. */}
-      {sweeping[0] && (
-        <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
-      )}
     </Section>
   )
 }

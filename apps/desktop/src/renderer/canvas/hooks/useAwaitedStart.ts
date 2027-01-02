@@ -30,9 +30,10 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
     return act.watchChanges(store, (doc) => act.runsWith(doc, waiting), { since: store.state.awaitingStart?.runsWith, knows }).stop
   }, [store, waiting])
   useEffect(() => {
-    if (!waiting || !ready || translating) return
+    const asked = store.state.awaitingStart
+    if (!waiting || !ready || translating || asked?.picture !== waiting) return
     const { current } = store.operation()
-    const { isChanged, stop } = act.watchChanges(store, (doc) => act.runsWith(doc, waiting), { since: store.state.awaitingStart?.runsWith })
+    const { isChanged, stop } = act.watchChanges(store, (doc) => act.runsWith(doc, waiting), { since: asked.runsWith })
     store.set({ awaitingStart: null })
     void (async () => {
       // A picture made a moment ago may not have reached the page's copy yet.
@@ -43,7 +44,9 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
       if (!p?.recipe || p.results.length > 0 || store.state.runs.has(waiting)) return
       if (isChanged()) return void toast('参数刚有变化，未生成')
       const { backend, doc } = store.state
-      if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
+      const available = runnableModels(backend).some((m) => m.id === p.recipe?.model)
+      if (!available && asked.keepModel) return void toast('所选模型不可用，未生成，请换个模型')
+      if (!available && !p.recipe.refs.some((r) => r.kind === 'model')) {
         const { model, tier } = act.newRecipe(store)
         const now = p.recipe
         const { model: old } = now

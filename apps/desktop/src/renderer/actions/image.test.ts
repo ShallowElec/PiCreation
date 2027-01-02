@@ -278,6 +278,35 @@ function paidVariants() {
   return { store, sent, added }
 }
 
+it('a variant uses the confirmed quantity and price for both the budget and the new card, not the toolbar’s batch', async () => {
+  const { store, sent, added } = paidVariants()
+  const source = store.state.doc.nodes.p!
+  const recipe = { ...readImage(source)!.recipe!, count: 4, seed: 71 }
+  store.set({ doc: { nodes: { p: { ...source, params: { ...source.params, recipe } } }, edges: {} } })
+  drawing(store, saying({ cost: usd(1) }))
+  const price = { cost: usd(0.5) }
+  await createVariant(store, 'p', { count: 2, said: { price, steps: {} } })
+  const batch = { ...recipe, count: 2, seed: null }
+  expect(sent.mock.calls).toEqual([
+    [[], { planned: [{ on: 'p', recipe: batch, price }] }],
+    [['v'], { prices: { v: price } }],
+  ])
+  expect(added.mock.calls[0]?.[0]).toMatchObject({ command: 'node.create', args: { params: { recipe: batch, from: 'p', steps: [] } } })
+  expect(readImage(store.state.doc.nodes.p)?.recipe).toEqual(recipe)
+})
+
+it('a variant approved for a previous document cannot add a card or start it in the replacement', async () => {
+  const { store, sent, added } = paidVariants()
+  sent.mockImplementationOnce(async () => {
+    store.set({ documentId: 'another' })
+    return {}
+  })
+  const price = { cost: usd(0.8) }
+  await createVariant(store, 'p', { count: 1, said: { price, steps: {} } })
+  expect(sent.mock.calls.map(([ids]) => ids)).toEqual([[]])
+  expect(added).not.toHaveBeenCalled()
+})
+
 it('a paid variant whose price is not in sight starts nothing but says it, and the next press pays that', async () => {
   const { store, sent, added } = paidVariants()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.8) })
@@ -285,7 +314,7 @@ it('a paid variant whose price is not in sight starts nothing but says it, and t
   expect([sent.mock.calls, added.mock.calls, vi.mocked(toast).mock.calls.map(([said]) => said)]).toEqual([
     [],
     [],
-    ['变体：US$0.80，再按一次生成'],
+    ['变体 1 张：US$0.80，再按一次生成'],
   ])
   expect(await createVariant(store, 'p')).toBe('v')
   expect(sent.mock.lastCall).toEqual([['v'], { prices: { v: { cost: usd(0.8) } } }])

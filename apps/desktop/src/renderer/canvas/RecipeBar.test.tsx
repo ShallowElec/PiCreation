@@ -307,6 +307,23 @@ it('a new picture made the same as another takes its seed in one press of its �
   expect(seen.draft?.recipe.seed).toBe(1942)
 })
 
+it('a copy with a missing model opens the model picker instead of submitting until a replacement is chosen', async () => {
+  noFavourites()
+  const store = firstRun()
+  const recipe = { ...act.newRecipe(store), model: 'original', prompt: '灯塔', seed: 0 }
+  const create = vi.fn()
+  const { page, seen } = drafting(store, { recipe, sameSeed: 0, create })
+  await page.settle(() => store.set({ backend: reported(true) }))
+  expect(seen.draft?.recipe).toEqual(recipe)
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  expect(create).not.toHaveBeenCalled()
+  await page.fire('click', 'sketch')
+  expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', prompt: '灯塔', seed: 0 })
+  expect(create).not.toHaveBeenCalled()
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
+})
+
 it('a new picture’s input is disconnected from its ⚙ menu', async () => {
   const store = firstRun()
   const source = { name: '灯塔', recipe: null, results: [], current: 0, size: 320 }
