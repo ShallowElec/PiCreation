@@ -151,7 +151,7 @@ describe('the basic steps', () => {
   })
 
   it.each([
-    ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '' }],
+    ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '', feather: 0 }],
     ['outpaint', { pad: outpaint.pad, prompt: '', seed: null }, { count: 1, model: '' }],
   ])('%s brings the settings of version 1 up to date, which then run as they did', (step, settings, added) => {
     expect(runners()[step]?.migrate?.(settings, 1)).toEqual({ ...settings, ...added })
