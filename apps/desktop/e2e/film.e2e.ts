@@ -311,9 +311,11 @@ test('pre-renders an ordered stack on demand, plays the cached file and hands of
     }
     await expect(dialog.getByText(/未剪入成片的内容也会交付/)).toBeVisible()
     await dialog.getByRole('button', { name: '保存 ZIP' }).click()
-    const zip = () => readdirSync(folder).find((name) => name.endsWith('.zip'))
-    await expect.poll(zip).toBeTruthy()
-    const file = readFileSync(join(folder, zip()!))
+    // The exporter reserves an empty file under the final name before publishing the complete archive.
+    await expect(dialog.getByRole('status').filter({ hasText: '已保存' })).toContainText(/\.zip$/)
+    const zip = readdirSync(folder).find((name) => name.endsWith('.zip'))
+    expect(zip).toBeTruthy()
+    const file = readFileSync(join(folder, zip!))
     expect(file.includes('.otio')).toBe(true)
     expect(file.includes(dockStill)).toBe(true)
     expect(file.includes(lighthouseStill)).toBe(true)
