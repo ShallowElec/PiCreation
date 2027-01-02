@@ -746,11 +746,29 @@ a.link {
   color: var(--sr-t1);
 }
 
-/* The sweep fields under the chips: a row per axis, then how many pictures and 生成网格. */
+/* The inspector header stays visible even when a recipe's fields need to scroll. */
+.inspector-head .sweep-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: var(--sr-f13);
+  color: var(--sr-t1);
+  background: var(--sr-s4);
+}
+
+.inspector-head .sweep-toggle:is(:hover, [aria-expanded='true']) {
+  background: var(--sr-field);
+}
+
+.sweep-toggle[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+
 .sweep {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .sweep-axis {
@@ -760,22 +778,43 @@ a.link {
   gap: 6px;
 }
 
-.sweep-label {
+.sweep-label,
+.sweep-help {
   font-size: var(--sr-f12);
-  color: var(--sr-t3);
+  color: var(--sr-t2);
+}
+
+.sweep-help {
+  flex-basis: 100%;
+}
+
+.sweep-axis > .chip-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sweep-axis .chip {
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: middle;
+  text-overflow: ellipsis;
 }
 
 /* A field as the canvas's other inputs are (input.number), so a hint in it never reads as values already set. */
 .sweep-values {
-  flex: 1;
-  min-width: 120px;
+  box-sizing: border-box;
+  flex: 1 1 100px;
+  min-width: min(100px, 100%);
   padding: 6px 10px;
   border: 0;
   border-radius: var(--sr-r6);
-  background: var(--sr-s2);
-  outline: none;
+  background: var(--sr-field);
   font-size: var(--sr-f13);
-  color: var(--sr-t2);
+  color: var(--sr-t1);
+}
+
+.sweep-values:focus-visible {
+  outline: 2px solid var(--sr-star);
 }
 
 .sweep-values::placeholder {
@@ -784,17 +823,25 @@ a.link {
 
 .sweep-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+}
+
+.sweep-foot > .chip {
+  margin-inline-start: auto;
+  min-height: 30px;
 }
 
 .sweep-foot .bar-status {
+  flex: 1 1 170px;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  color: var(--sr-t3);
+  overflow-wrap: anywhere;
+  color: var(--sr-t2);
 }
 
 .sweep-foot .bar-status.bad {

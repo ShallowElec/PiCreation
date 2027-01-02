@@ -61,6 +61,13 @@ it('clears a shortcut, leaving its command without a key until 恢复默认', as
   expect(ownKeys(page, 'minimap')).toBeUndefined()
 })
 
+it('finds the sweep shortcut by the name of the inspector action', async () => {
+  const page = keys(['view', 'edit', 'run', 'own'])
+  await page.type('搜索快捷键', '对比参数')
+  await page.click('清除「对比参数…」的快捷键')
+  expect(ownKeys(page, 'sweep')).toEqual([])
+})
+
 it('writes a pointer gesture as words, not as key caps', async () => {
   const page = keys(['view', 'edit', 'run'])
   await page.type('搜索快捷键', '双击空白处')

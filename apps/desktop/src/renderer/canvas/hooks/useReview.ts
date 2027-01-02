@@ -87,11 +87,11 @@ export function useReview(
         void act.removeResult(store, item.node, shown.asset, shown.made?.at)
         if (shownOf(r, pictures).length === 1) change(leave)
       },
-      same: () => {
+      same: (seed) => {
         const item = reviewRef.current && currentOf(reviewRef.current, pictures)
         if (!item) return
         change(leave)
-        verbs.current?.(item.node).same(item.result)
+        verbs.current?.(item.node).same(item.result, seed)
       },
       reference: () => {
         const item = reviewRef.current && currentOf(reviewRef.current, pictures)

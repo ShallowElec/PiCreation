@@ -4,7 +4,9 @@ import * as act from '../../actions'
 import { jump } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
+import { BLOCKED, blockedTip } from '../../ui/labels'
 import { cardInputIssue, draftBlocker, engineWay, startsFrom } from '../CardControls'
+import type { PlaceBlocker } from '../ModelPicker'
 import type { SaidCost } from '../prices'
 import { useNewCost } from './useCheck'
 
@@ -22,6 +24,7 @@ export function useNewPicture({
   store,
   recipe,
   picked,
+  chooseModel,
   others = [],
   inputs,
   of = OF_NOTHING,
@@ -33,6 +36,7 @@ export function useNewPicture({
   store: Store
   recipe: Recipe
   picked?: boolean | undefined
+  chooseModel?(): void
   others?: readonly act.ModelPick[]
   inputs: readonly { from: string; role: Socket }[]
   of?: Pick<ImageParams, 'shotId' | 'cast' | 'castOut'>
@@ -60,7 +64,15 @@ export function useNewPicture({
     given.current = model
     latest.current((r) => fitChange(r, { model, tier }, store.state.backend))
   }, [refill, store])
-  const blocked = draftBlocker(backend, recipe, envs)
+  // A model with no provider has no place blocker. A copy must wait for a deliberate replacement instead of running it.
+  const missing = picked && !backend.models.some((m) => m.id === recipe.model)
+  const blocked: PlaceBlocker | null =
+    draftBlocker(backend, recipe, envs) ??
+    (missing
+      ? backend.starting
+        ? { reason: '正在读取模型', label: '加载中', fix: 'wait' }
+        : { reason: blockedTip('uninstalled', '找不到所选模型，请换个模型'), label: BLOCKED.uninstalled, fix: 'model' }
+      : null)
   const sockets = inputs.map((i) => i.role)
   const sent = useStore(store, (s) => act.newCast(s, of, inputs, recipe).reduce((n, one) => n + one.adds.length, 0))
   for (let i = 0; i < sent; i++) sockets.push('reference')
@@ -89,6 +101,7 @@ export function useNewPicture({
       }
       create(cost?.said)
     } else if (blocked.fix === 'choose') choosing[1](true)
+    else if (blocked.fix === 'model' && chooseModel) chooseModel()
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
     else if (blocked.fix !== 'wait') jump(store, engineWay(store.state.plugins.plugins, blocked).at)

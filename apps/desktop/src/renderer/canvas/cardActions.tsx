@@ -4,7 +4,7 @@
  * and 导出 (SelectionBar.tsx), and a card's right-click menu, as labelled rows (hooks/useAdding.ts). Each place adds only
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { assetUrl, leftOf, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
@@ -25,6 +25,7 @@ import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/sh
 import { staleSteps, stepsToRun } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
+import { fixedSeed, type VariantOrder } from '../actions/image'
 import { api } from '../bridge'
 import { takesPictures } from '@picreation/kernel/shared/settingPictures'
 import { givePicture } from '../film/settingPictures'
@@ -33,15 +34,18 @@ import { exportName, openDelivery } from '../chrome/ExportCard'
 import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
+import { place, Popover } from '../popover'
 import { canDragOut, dragOut, serverShell, shell } from '../shell'
-import { holds, lostJob, type Store } from '../store'
+import { holds, lostJob, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
+import type { Point } from './camera'
 import { copy, transfer } from './clipboard'
+import { Choice } from './controls'
 import { openSweep } from './Inspector'
-import { pressCost, variantCost, type ModelCheck } from './hooks/useCheck'
-import { aboutSeconds, amounts, awayTip, waitLabel, waitTip } from './RecipeBar'
+import { pressCost, useCheck, variantCost, type ModelCheck } from './hooks/useCheck'
+import { aboutSeconds, amounts, awayTip, Estimate, mayCharge, runsFree, waitLabel, waitTip } from './RecipeBar'
 import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
@@ -55,19 +59,110 @@ const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
 
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {
-  variant(): void
+  variant(from: Element | null): void
   /** Opens the picture's page as a double-click on it does; absent for a sound, which has none. */
   focus?: () => void
   /** Opens the page flat, to edit it; absent for a sound too. */
   edit?: () => void
   /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
-  same(result?: number): void
+  same(result?: number, seed?: 'fixed'): void
   /** 用作参考: starts a new draft with it as the reference, or asks by `from`, the control picked, which model to use. */
   reference(from: Element | null): void
   /** 图生视频: starts a video draft, or asks by `from` how the picture should be used. It never runs the draft. */
   imageToVideo?: (from: Element | null) => void
   /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
   compare?: () => void
+}
+
+/** A variant always starts a full batch, even if the source card has a partially completed run. */
+export function VariantMenu({
+  store,
+  id,
+  recipe,
+  from,
+  at,
+  current,
+  close,
+  generate,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  from: HTMLElement | null
+  at: Point
+  current(): boolean
+  close(): void
+  generate(order: VariantOrder): void
+}) {
+  const button = useRef(from)
+  const point = useRef<HTMLSpanElement>(null)
+  const [count, setCount] = useState(recipe.count)
+  const backend = useStore(store, (s) => s.backend)
+  // A reconnect can give the same card id to another person without remounting the canvas.
+  const active = useStore(store, current)
+  const check = useCheck(store, active ? id : '', [])
+  useEffect(() => {
+    if (!active) close()
+  }, [active, close])
+  if (!active) return null
+  const answer = check?.[0]?.result
+  const quote = variantCost({ ...recipe, count, seed: null }, check, backend)
+  const unit = recipe.output === 'image' ? '张' : '段'
+  const dismiss = () => {
+    close()
+    from?.focus({ preventScroll: true })
+  }
+  return (
+    <>
+      {!from && <span ref={point} style={{ position: 'absolute', left: at.x, top: at.y }} />}
+      <Popover anchor={from ? button : point} where={(a, s, v) => place(a, s, v, 'below', 'center', 8)} className="menu" close={dismiss}>
+        <div className="menu-group" role="dialog" aria-label="生成变体">
+          <div className="menu-head">
+            变体数量
+            <span>{`当前 ${recipe.count} ${unit}`}</span>
+          </div>
+          <div className="menu-field">
+            <Choice
+              label="变体数量"
+              options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n} ${unit}` }))}
+              value={String(count)}
+              onChange={(n) => setCount(Number(n))}
+            />
+          </div>
+          <div className="menu-field" role="status">
+            {quote ? (
+              <Estimate
+                estimate={quote}
+                free={runsFree(backend, [recipe.model]) && !mayCharge(backend, recipe.model)}
+                rate={answer?.rate ?? null}
+              />
+            ) : answer ? (
+              answer.reason || '无法估价，请检查模型和运行位置'
+            ) : (
+              '正在估价…'
+            )}
+          </div>
+          <hr />
+          <div className="menu-custom">
+            <button
+              className="pill primary"
+              disabled={!quote}
+              onClick={() => {
+                if (!quote || !current()) return
+                close()
+                generate({ count, said: quote.said })
+              }}
+            >
+              生成 {count} {unit}
+            </button>
+            <button className="pill" onClick={dismiss}>
+              取消
+            </button>
+          </div>
+        </div>
+      </Popover>
+    </>
+  )
 }
 
 /** What several cards selected can be made to do that the canvas knows how: 对比 their pictures, 编组 them all. */
@@ -194,7 +289,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, with 重新生成 while its run button waits for a job it lost, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
+ * `verbs`, first and on the toolbar, with 重新生成 while its run button waits for a job it lost, then 对比 of its results, 做同款, 用作参考 and 对比参数…; for several cards, with
  * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
  * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
@@ -223,6 +318,10 @@ export function cardActions(
   const result = p?.results[p.current]
   const liked = !!result?.liked
   const shown = p && shownResult(p)
+  const fixed =
+    mayEdit && p?.recipe && result && kindOf(result) === 'image' && !result.made?.recipe.creation?.studio
+      ? fixedSeed(store.state, result.made, shown?.asset !== result.asset)
+      : null
   const mayUseImage = mayEdit && !!shown && kindOf(shown) === 'image'
   // What takes the card's picture stands in its place, greyed, before a run makes one: put in as that arrives, it would
   // move the buttons after it under the pointer.
@@ -245,6 +344,7 @@ export function cardActions(
   const after = countSteps(remade, made?.checks ?? new Map())
   const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
   const another = p?.recipe && variantCost(p.recipe, check, backend)
+  const batch = p?.recipe && p.recipe.count > 1 ? ` ${p.recipe.count} ${p.recipe.output === 'image' ? '张' : '段'}` : ''
   const takes = another?.seconds
   const price = another ? about(another) : ''
   const time = takes ? aboutSeconds(takes) : ''
@@ -270,9 +370,9 @@ export function cardActions(
       !!one.p.recipe && {
         id: 'variant',
         // Not how long it takes: each run on this computer measures that anew, and the label would change its width with it.
-        label: `变体${price}`,
+        label: `变体${batch}${price}`,
         group: 'make',
-        about: ['换种子重新生成', steps > 0 && `不包含 ${steps} 个编辑步骤`, time].filter(Boolean).join('，'),
+        about: ['换种子重新生成，先选择数量', steps > 0 && `不包含 ${steps} 个编辑步骤`, time].filter(Boolean).join('，'),
         icon: <icon.Variant />,
         hint: key('variant'),
         paid: !!price,
@@ -403,6 +503,15 @@ export function cardActions(
         icon: <icon.Recipe />,
         run: () => one.verbs.same(),
       },
+    one &&
+      fixed && {
+        id: 'sameFixed',
+        label: fixed.label,
+        group: 'make',
+        icon: <icon.Lock />,
+        ...(fixed.seed === null ? { disabled: blockedTip('unsupported', fixed.hint), badge: BLOCKED.unsupported } : { hint: fixed.hint }),
+        run: () => one.verbs.same(one.p.current, 'fixed'),
+      },
     one?.verbs.focus && {
       id: 'focus',
       label: '聚焦',
@@ -419,7 +528,7 @@ export function cardActions(
       !one.p.recipe.creation?.studio &&
       first !== undefined && {
         id: 'sweep',
-        label: '参数网格…',
+        label: '对比参数…',
         group: 'make',
         icon: <icon.Grid />,
         hint: key('sweep'),

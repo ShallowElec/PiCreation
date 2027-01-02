@@ -1,7 +1,8 @@
 import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import type { Entity } from '@picreation/kernel/shared/film'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, readImage, settingNode } from '@picreation/kernel/shared/image'
+import type { JobCheck } from '@picreation/kernel/shared/places'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
@@ -15,6 +16,7 @@ import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
 import { linOf } from '../storyboard/fakeStory'
+import { VariantMenu } from './cardActions'
 import { SelectionBar } from './SelectionBar'
 import { CardTools } from './SelectionToolbar'
 import { noteStepChecks } from './stepState'
@@ -167,6 +169,92 @@ it.each<[string, { cost?: ReturnType<typeof usd>; seconds?: number }, string, st
   const button = toolbar.tagged('button').find((b) => String(b['aria-label'] ?? b['data-tip']).startsWith('变体'))
   expect(toolbar.text()).toBe(`${label}`)
   expect(String(button?.['data-tip'])).toContain(tip)
+})
+
+function variation(store: Store) {
+  const recipe = readImage(store.state.doc.nodes.p)!.recipe!
+  const close = vi.fn()
+  const generate = vi.fn()
+  const page = mount(
+    <VariantMenu
+      store={store}
+      id="p"
+      recipe={recipe}
+      from={null}
+      at={{ x: 5, y: 5 }}
+      current={store.operation().current}
+      close={close}
+      generate={generate}
+    />,
+  )
+  return { page, close, generate }
+}
+
+it('变体 quotes the chosen batch before generating, without changing the source quantity', async () => {
+  const store = withInputs()
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 4 }, store.state.backend, '灯塔')
+  setParams(store, { recipe })
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.25) })
+  const { page, generate } = variation(store)
+  await page.click('生成 4 张')
+  expect(generate).not.toHaveBeenCalled()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.text()).toContain('当前 4 张')
+  expect(page.text()).toContain('US$1.00')
+  expect(page.saidIn('choice')).toEqual(['1 张', '2 张', '3 张', '4 张'])
+  await page.click('2 张')
+  expect(page.text()).toContain('US$0.50')
+  expect(generate).not.toHaveBeenCalled()
+  await page.click('生成 2 张')
+  expect(generate.mock.calls).toEqual([[{ count: 2, said: { price: { cost: usd(0.5) }, steps: {} } }]])
+  expect(readImage(store.state.doc.nodes.p)?.recipe?.count).toBe(4)
+})
+
+it.each<[string, JobCheck, string]>([
+  ['an unpriced platform', { ok: true }, '价格未知'],
+  ['a server rate', { ok: true, rate: usd(3) }, 'US$3.00/显卡小时'],
+  ['a refused check', { ok: false, reason: '此模型不支持该尺寸' }, '此模型不支持该尺寸'],
+])('变体 never describes %s as free and can be cancelled without generating', async (_, answer, expected) => {
+  const store = withInputs()
+  const backend = store.state.backend
+  store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, cloud: true })) } })
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue(answer)
+  const { page, close, generate } = variation(store)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.text()).toContain(expected)
+  expect(page.text()).not.toContain('免费')
+  if (!answer.ok) await page.click('生成 1 张')
+  await page.click('取消')
+  expect(close).toHaveBeenCalledOnce()
+  expect(generate).not.toHaveBeenCalled()
+})
+
+it.each<[string, (store: Store) => void]>([
+  ['someone else signs in', (store) => store.set({ principal: { ...store.state.principal, account: 'other' } })],
+  ['the document is replaced', (store) => store.set({ documentId: 'reopened' })],
+])('变体 discards the quantity and quote when %s without changing the card id', async (_, switchTo) => {
+  const store = withInputs()
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check')
+    .mockResolvedValueOnce({ ok: true, cost: usd(1) })
+    .mockResolvedValue({ ok: true, cost: usd(3) })
+  const { page, close, generate } = variation(store)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('2 张')
+  expect(page.text()).toContain('US$2.00')
+  await page.settle(() => switchTo(store))
+  expect(page.said()).toEqual([])
+  expect(close).toHaveBeenCalledOnce()
+  expect(generate).not.toHaveBeenCalled()
+  const next = variation(store)
+  await next.page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(next.page.said()).toContain('生成 1 张')
+  expect(next.page.text()).toContain('US$3.00')
 })
 
 it('变体 says in its tip that it leaves out the edit steps of the picture', () => {
@@ -416,14 +504,18 @@ it.each<[string, () => Promise<string | null>, 'given' | 'file']>([
   },
 )
 
-it('参数网格… in the toolbar’s ⋯ opens the folded inspector at 对比与网格, with the picture’s grid form open', async () => {
+it('对比参数… opens the folded inspector at the grid without unfolding model comparison', async () => {
   const store = page(['view', 'edit', 'run'], true)
   store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
   const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
   await toolbar.click('更多')
-  await toolbar.click(toolbar.said().find((name) => name.startsWith('参数网格…')) ?? '')
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('对比参数…')) ?? '')
   const { inspectorFolded, foldedSections, sweeping } = store.state
-  expect({ inspectorFolded, foldedSections, sweeping }).toEqual({ inspectorFolded: false, foldedSections: ['提示词'], sweeping: 'p' })
+  expect({ inspectorFolded, foldedSections, sweeping }).toEqual({
+    inspectorFolded: false,
+    foldedSections: ['提示词', '对比与网格'],
+    sweeping: 'p',
+  })
 })
 
 it.each([
@@ -454,6 +546,72 @@ async function menuOf(store: Store, selected: string[], extra: object = {}): Pro
   return got.menu ?? []
 }
 const entry = (menu: (MenuEntry | 'line')[], label: string) => menu.find((e): e is MenuEntry => e !== 'line' && e.label === label)
+
+/** The second result is selected; the card now uses another model. */
+function withSeed(seed: number | undefined) {
+  const store = withInputs()
+  const recipe = { ...readImage(store.state.doc.nodes.p)!.recipe!, seed: 72 }
+  const results = [43, seed].map((value, i) => ({
+    asset: `${String(i).repeat(64)}.png`,
+    width: 512,
+    height: 512,
+    made: { recipe, inputs: [], ...(value !== undefined && { seed: value }) },
+  }))
+  setParams(store, { recipe: { ...recipe, model: 'other' }, results, current: 1 })
+  return store
+}
+
+it('更多 keeps 做同款 and offers 一模一样 for the selected result even with seed zero', async () => {
+  const same = vi.fn()
+  const toolbar = mount(<CardTools store={withSeed(0)} id="p" verbs={{ variant: none, same, reference: none }} />)
+  await toolbar.click('更多')
+  await toolbar.click('做同款')
+  await toolbar.click('更多')
+  const fixed = toolbar.said().find((label) => label.startsWith('一模一样'))
+  expect(fixed).toContain('固定原图种子')
+  await toolbar.click(fixed!)
+  expect(same.mock.calls).toEqual([[], [1, 'fixed']])
+})
+
+it.each<[number | undefined, boolean, string]>([
+  [undefined, true, '原图没有记录种子'],
+  [2 ** 32, true, '原图种子超出可用范围'],
+  [12, false, '模型不支持固定种子'],
+])('the menu explains why a requested batch seed cannot replace an unusable result seed: %s, supported %s', async (seed, takes, why) => {
+  const store = withSeed(seed)
+  const backend = store.state.backend
+  if (!takes) store.set({ backend: { ...backend, models: backend.models.map((m) => ({ ...m, takes: ['prompt' as const] })) } })
+  const menu = await menuOf(store, ['p'])
+  expect(entry(menu, '一模一样')?.disabled).toContain(why)
+  expect(entry(menu, '做同款')).toBeDefined()
+})
+
+it('一模一样 becomes 用原图种子 when the same setting revision now supplies a different reference', async () => {
+  const store = withInputs()
+  const recipe = readImage(store.state.doc.nodes.p)!.recipe!
+  const asset = `${'c'.repeat(64)}.png`
+  const cast = [{ entityId: 'lin', revisionId: 'v1', pictures: [asset] }]
+  const inputs = [{ node: settingNode('lin'), role: 'reference', asset }]
+  const result = { asset: `${'a'.repeat(64)}.png`, width: 512, height: 512, made: { recipe, inputs, cast, seed: 43 } }
+  setParams(store, { results: [result] })
+  const { nodes, edges } = store.state.doc
+  store.set({ doc: { nodes: { ...nodes, ...linOf(asset) }, edges } })
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.click('更多')
+  expect(toolbar.said()).toContain('一模一样固定原图种子')
+  await toolbar.settle(() => store.set({ doc: { nodes: { ...nodes, ...linOf(`${'d'.repeat(64)}.png`) }, edges } }))
+  expect(toolbar.said()).toContain('用原图种子输入图片已变')
+  expect(toolbar.said().some((label) => label.startsWith('一模一样'))).toBe(false)
+})
+
+it('a platform seed is offered without promising an identical result', async () => {
+  const store = withSeed(28)
+  const backend = store.state.backend
+  store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, cloud: true })) } })
+  const menu = await menuOf(store, ['p'])
+  expect(entry(menu, '一模一样')).toBeUndefined()
+  expect(entry(menu, '用原图种子')?.hint).toBe('结果可能不同')
+})
 
 it('the right-click menu of several pictures offers 对比, 编组 and what the selection bar’s 导出 does', async () => {
   const store = page(['view', 'edit', 'run', 'own'], true)

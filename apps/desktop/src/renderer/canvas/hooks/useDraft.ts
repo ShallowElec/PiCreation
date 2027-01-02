@@ -313,7 +313,7 @@ export interface DraftState {
    * Runs picture `id` as its run button does, Ctrl+Enter too: with the other models picked in its bar, when it has any,
    * or to what fixes what keeps it from running (`runOrFix`). One held after a restart goes on; one already queued or
    * under way is not queued again, and says so. One refused for a model picked in 对比 that needs words it lacks opens
-   * alone in the inspector at 对比与网格, whose 对比 marks that model.
+   * alone in the inspector at 对比模型, whose 对比 marks that model.
    */
   runPicture(id: string): void
   /**
@@ -576,7 +576,9 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       store.set({
         drafts: [...drafts.filter((other) => other !== draft), d],
         making: [...making, d],
-        ...(own && { awaitingStart: carried && { ...carried, picture: '' } }),
+        ...(own && {
+          awaitingStart: carried && { ...carried, picture: '', ...(d.sameSeed !== undefined && { keepModel: true as const }) },
+        }),
       })
       const mark = moves.current
       const id = await made
@@ -619,7 +621,8 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       const { doc, backend } = store.state
       if (start) {
         const inputs = d.inputs.map((input) => input.role)
-        const planned = d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
+        // Setting pictures can satisfy required reference slots without any input lines.
+        const planned = d.cast?.length || d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
         const issue =
           act.goneInputs(doc, d, names.current) ??
           [d.recipe, ...others.map((other) => fitChange(d.recipe, other, backend))]
@@ -767,14 +770,17 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       // keeps that picture's own words, none too, which its text's words join, and a video of a shot says the shot's.
       const follows = !recipe.prompt.trim() && act.draftPrompt(store.state.doc, { at, recipe, inputs, ...of }) !== recipe.prompt
       const shown = takes(store.state.backend, recipe).prompt && !follows
-      const words = shown && !recipe.prompt && textMode === undefined ? kept.current || suggested : ''
+      // A copy is never a continuation of a previous request, even when that request is still installing a model.
+      const copied = of?.sameSeed !== undefined
+      if (copied) dropStart()
+      const words = shown && !recipe.prompt && textMode === undefined && !copied ? kept.current || suggested : ''
       if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe
       const spot = exact ? at : clearSpot(at, draftSize(own), act.allRects(store))
-      const fromStart = !!own.prompt.trim() && own.prompt === store.state.start.recipe?.prompt
+      const fromStart = !copied && !!own.prompt.trim() && own.prompt === store.state.start.recipe?.prompt
       setDraft({ at: spot, recipe: own, inputs, ...of, ...(textMode !== undefined && { textMode }), ...(fromStart && { fromStart }) })
     },
-    [store, setDraft, select, keepWords],
+    [store, setDraft, select, keepWords, dropStart],
   )
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is

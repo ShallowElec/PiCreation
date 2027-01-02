@@ -142,6 +142,7 @@ export function DraftCard({
   const settingsOfDraft = cast.length ? act.newSettings(doc, of, recipe) : cast
   const prompt = settingsOfDraft.length ? withSettings(joined, settingsOfDraft) : joined
   const planned = planForCard(backend, prompt === recipe.prompt ? recipe : { ...recipe, prompt }, linkedInputs, cast)
+  const modelMenu = useState(false)
   const {
     blocked,
     issue,
@@ -155,6 +156,8 @@ export function DraftCard({
   } = useNewPicture({
     store,
     recipe,
+    picked: draft.sameSeed !== undefined,
+    chooseModel: () => modelMenu[1](true),
     others,
     inputs: draft.inputs,
     of,
@@ -256,7 +259,7 @@ export function DraftCard({
           )}
           {taken.seed && (
             <MenuGroup name="种子">
-              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} sameSeed={draft.sameSeed} />
+              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} sameSeed={draft.sameSeed ?? undefined} />
             </MenuGroup>
           )}
           {pictures.length > 0 && (
@@ -436,6 +439,7 @@ export function DraftCard({
                 }
                 draft={plan}
                 choosing={choosing}
+                modelMenu={modelMenu}
                 tools={
                   <>
                     {addsInChips && inputs}

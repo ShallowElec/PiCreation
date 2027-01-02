@@ -123,6 +123,7 @@ it('shows the source recording length instead of the strip dimensions in a sound
   expect(page.text()).toContain('2.25 秒')
   expect(page.text()).not.toContain('1024 × 256')
   expect(page.said()).toContain('创作工具箱')
+  expect(page.said()).not.toContain('对比参数')
 })
 
 function colabPicture(status: Partial<ColabStatus> = {}) {
@@ -1948,7 +1949,7 @@ it('a plugin’s recipe fields follow the app’s, under the plugin’s name, by
   const said = page.said()
   const section = page.text().slice(page.text().indexOf('风格插件') + '风格插件'.length)
   await page.click('油画')
-  expect([said.indexOf('对比与网格') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
+  expect([said.indexOf('对比模型') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
   expect(commandsOf(execute)).toEqual([
     { command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.style': { style: 'oil' } } } } },
   ])
@@ -2097,7 +2098,7 @@ it('a model’s fields show in their own section of the inspector', async () => 
   // The model chip in 模型设置 says its name too; the section's is the last.
   const section = said.lastIndexOf('山水')
   expect({
-    order: said.indexOf('输出') < section && section < said.indexOf('对比与网格'),
+    order: said.indexOf('输出') < section && section < said.indexOf('对比模型'),
     controls: ['水墨', '油画', '开', '关'].every((b) => said.includes(b)) && ['题字', '时长'].every((t) => page.text().includes(t)),
     headings: page.headings(),
     plugin: page.text().includes('流程插件'),
@@ -2180,7 +2181,7 @@ it('高级 shows the recipe’s sampler and scheduler for a model no backend her
   expect(['dpmpp_2m', 'karras'].filter((value) => page.said().includes(value))).toEqual(['dpmpp_2m', 'karras'])
 })
 
-it('参数网格’s model menu lists each model once, however many places offer it, its 质量 a chip, the picture’s own checked', async () => {
+it('对比参数’s model menu lists each model once, however many places offer it, its 质量 a chip, the picture’s own checked', async () => {
   const model = (id: string, name: string, tiers: string[], backend: string) => ({
     id,
     name,
@@ -2202,7 +2203,7 @@ it('参数网格’s model menu lists each model once, however many places offer
   const store = storeWith([picture('n1', recipe)], [], info)
   const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={none} />)
   await page.settle()
-  await page.click('CFG')
+  await page.click('提示词强度（CFG）')
   await page.click('模型')
   await page.click('1 个模型')
   const rows = page.tagged('button').flatMap((b) => (b.role === 'menuitemcheckbox' ? [String(b['aria-checked'])] : []))
@@ -2212,7 +2213,7 @@ it('参数网格’s model menu lists each model once, however many places offer
   })
 })
 
-it('参数网格’s 质量 axis greys the levels the picture’s model does not have, says why, and a click does not add one', async () => {
+it('对比参数’s 质量 axis greys the levels the picture’s model does not have, says why, and a click does not add one', async () => {
   const info = {
     models: [{ id: 'base', name: 'MOSS-Image Base', tiers: ['reference', 'high'], capabilities: ['text-to-image'], backend: 'a' }],
     backends: [{ id: 'a', name: '本机', ready: true, offers: engine }],
@@ -2222,7 +2223,7 @@ it('参数网格’s 质量 axis greys the levels the picture’s model does not
   const store = storeWith([picture('n1', recipe)], [], info)
   const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={none} />)
   await page.settle()
-  await page.click('CFG')
+  await page.click('提示词强度（CFG）')
   await page.click('质量')
   await page.click('1 个质量')
   await page.click('极速不支持+')
@@ -2238,7 +2239,7 @@ it('参数网格’s 质量 axis greys the levels the picture’s model does not
   ])
 })
 
-it('参数网格’s model menu greys a model whose platform has no key, says 需密钥, and a click does not add it', async () => {
+it('对比参数’s model menu greys a model whose platform has no key, says 需密钥, and a click does not add it', async () => {
   const info = {
     models: [
       { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'], backend: 'a' },
@@ -2255,7 +2256,7 @@ it('参数网格’s model menu greys a model whose platform has no key, says �
     <SweepFields store={storeWith([picture('n1', recipe)], [], info)} id="n1" recipe={recipe} backend={info} roles={[]} create={none} />,
   )
   await page.settle()
-  await page.click('CFG')
+  await page.click('提示词强度（CFG）')
   await page.click('模型')
   await page.click('1 个模型')
   await page.click(page.said().find((name) => name.startsWith('FLUX.2 [pro]')) ?? '')
@@ -2308,8 +2309,45 @@ it.each([
   },
 )
 
-it('the 参数网格… command on the one picture selected unfolds 对比与网格 with its grid form open, brought into view', async () => {
+it('对比参数 opens one form from the inspector header and leaves the model comparison independent', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 2 })
+  const store = storeWith([picture('n1', made({ count: 3 }))], [], three)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.saidIn('inspector-head')).toContain('对比参数')
+  expect(page.said()).not.toContain('生成网格')
+  await page.click('对比参数')
+  expect(page.said()).not.toContain('不对比')
+  expect(page.text()).toContain('每种组合生成 3 张')
+  expect(page.text()).toContain('数值越大，画面通常越贴近提示词')
+  await page.type('横轴的值', '3，5')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.text()).toContain('2 × 1 × 3 = 6 张')
+  expect(page.text()).toContain('免费')
+  await page.click('对比模型')
+  expect(page.said()).toContain('不对比')
+  expect(page.said().filter((name) => name === '对比参数' || name === '生成网格')).toEqual(['对比参数', '生成网格'])
+  expect(page.valueOf('横轴的值')).toBe('3，5')
+  await page.click('对比参数')
+  expect(page.said()).not.toContain('生成网格')
+  expect(page.said()).toContain('不对比')
+})
+
+it.each(['edit', 'run'])('withdraws the comparison form when the page loses %s permission', async (missing) => {
   const store = storeWith([picture('n1')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.click('对比参数')
+  expect(page.said()).toContain('生成网格')
+  await page.settle(() =>
+    store.set({ principal: { ...store.state.principal, scopes: missing === 'edit' ? ['view', 'run'] : ['view', 'edit'] } }),
+  )
+  expect(page.said()).not.toContain('对比参数')
+  expect(page.said()).not.toContain('生成网格')
+})
+
+it('the 对比参数… command brings the form into view without unfolding any other section', async () => {
+  const store = storeWith([picture('n1')])
+  store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   const before = page.text().includes('横轴')
@@ -2318,6 +2356,8 @@ it('the 参数网格… command on the one picture selected unfolds 对比与网
     scene: { solo: 'n1', byId: new Map([['n1', { p: readImage(picture('n1')) }]]) },
   } as unknown as Parameters<typeof keyHandlers>[0])
   await page.settle(() => handlers.sweep({} as KeyboardEvent))
+  expect(page.said()).not.toContain('不对比')
+  expect(store.state.foldedSections).toEqual(['提示词', '对比与网格'])
   expect({ before, after: page.text().includes('横轴'), scrolled: page.scrolled().length }).toEqual({
     before: false,
     after: true,
@@ -2349,7 +2389,6 @@ it.each<[string, ReturnType<typeof storyOf>, string]>([
     />,
   )
   await page.settle()
-  await page.click('对比与网格')
   await page.type('横轴的值', '3, 5')
   const answer = Promise.withResolvers<{ grant?: string }>()
   run.mockReturnValueOnce(answer.promise)
@@ -2450,13 +2489,13 @@ const flow = {
   data: { title: '提交内容' },
 } as Contribution
 
-it('提交内容 and 对比与网格 start folded, and 提交内容 asks the kernel nothing until it is unfolded', async () => {
+it('提交内容 and 对比模型 start folded, and 提交内容 asks the kernel nothing until it is unfolded', async () => {
   const pipeline = vi.spyOn(api, 'pipeline').mockReturnValue(new Promise(() => undefined))
   const page = mount(inspector(storeWith([picture('n1')], [flow]), { kind: 'picture', id: 'n1' }))
   await page.settle()
-  const folded = { asked: pipeline.mock.calls.length, grid: page.said().includes('参数网格') }
+  const folded = { asked: pipeline.mock.calls.length, models: page.said().includes('不对比'), grid: page.said().includes('生成网格') }
   await page.click('提交内容')
-  expect([folded, pipeline.mock.calls.length]).toEqual([{ asked: 0, grid: false }, 1])
+  expect([folded, pipeline.mock.calls.length]).toEqual([{ asked: 0, models: false, grid: false }, 1])
 })
 
 it('the sections folded and unfolded stay so after a restart, as the device keeps them', async () => {
@@ -2467,12 +2506,12 @@ it('the sections folded and unfolded stay so after a restart, as the device keep
   const page = mount(inspector(before, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('输出')
-  await page.click('对比与网格')
+  await page.click('对比模型')
   const after = storeWith([picture('n1')])
   keepFolds(after, storage)
   page.show(inspector(after, { kind: 'picture', id: 'n1' }))
   await page.settle()
-  expect({ output: page.text().includes('比例'), grid: page.said().includes('参数网格') }).toEqual({ output: false, grid: true })
+  expect({ output: page.text().includes('比例'), models: page.said().includes('不对比') }).toEqual({ output: false, models: true })
 })
 
 it.each([
@@ -2486,7 +2525,7 @@ it.each([
   const store = storeWith([picture('n1', recipe)], [], three)
   const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />)
   await page.settle()
-  await page.click('CFG')
+  await page.click('提示词强度（CFG）')
   await page.click('模型')
   await page.click('1 个模型')
   await page.click('Flux+')
@@ -2504,7 +2543,7 @@ it('a sweep’s time counts each cell at the picture’s 数量, and says it is 
     <SweepFields store={storeWith([picture('n1', recipe)], [], three)} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />,
   )
   await page.settle()
-  await page.click('CFG')
+  await page.click('提示词强度（CFG）')
   await page.click('模型')
   await page.click('1 个模型')
   await page.click('Flux+')
@@ -2523,6 +2562,7 @@ const onServer = {
   runsOn: {},
 } as unknown as BackendInfo
 it.each<[string, BackendInfo, Record<'m' | 'n', JobCheck> | null, string, object[]]>([
+  ['a free local run only after both checks answer', three, { m: { ok: true }, n: { ok: true } }, '免费', [{}, {}]],
   [
     'what each costs, by the check of its model',
     platform,
@@ -2555,8 +2595,11 @@ it.each<[string, BackendInfo, Record<'m' | 'n', JobCheck> | null, string, object
   store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, ...byHour } })
   const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={create} />)
   await page.settle()
-  for (const label of ['CFG', '模型', '1 个模型', 'Flux+']) await page.click(label)
+  for (const label of ['提示词强度（CFG）', '模型', '1 个模型', 'Flux+']) await page.click(label)
+  expect(page.text()).toContain('花费未知')
   await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.text()).toContain('2 × 1 × 2 = 4 张')
+  expect(create).not.toHaveBeenCalled()
   await page.click('生成网格')
   const handed = (create.mock.lastCall?.[2] as unknown[]).filter((price) => price !== undefined)
   expect({ says: page.text().includes(says), handed }).toEqual({ says: true, handed: prices })
@@ -2583,7 +2626,7 @@ it('the run button of a picture that lacks 2 of its 4 says what those and a whol
   }).toEqual({ says: true, prices: { n1: cny(0.2) }, copies: [cny(2)] })
 })
 
-it('参数网格’s 纵轴 menu greys the kind the 横轴 has, saying it is used there', async () => {
+it('对比参数’s 纵轴 menu greys the kind the 横轴 has, saying it is used there', async () => {
   const recipe = made()
   const page = mount(
     <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
@@ -2592,13 +2635,13 @@ it('参数网格’s 纵轴 menu greys the kind the 横轴 has, saying it is use
   await page.click('无')
   // The menu's options only: 生成网格 waits too, for the 横轴's values.
   const options = page.tagged('button').filter((b) => b.role === 'menuitemradio')
-  expect({ greyed: options.filter((b) => b['aria-disabled']).length, said: page.text().includes('CFG已用于横轴') }).toEqual({
+  expect({ greyed: options.filter((b) => b['aria-disabled']).length, said: page.text().includes('提示词强度（CFG）已用于横轴') }).toEqual({
     greyed: 1,
     said: true,
   })
 })
 
-it('参数网格 on a platform’s model offers only what the model takes, 种子 first, so no CFG grid of the same paid run', async () => {
+it('对比参数 on a platform’s model offers only what the model takes, 种子 first, so no CFG grid of the same paid run', async () => {
   const cloud = {
     models: [{ ...textToImage, id: 'c', name: '映射模型', backend: 'p' }],
     backends: [{ id: 'p', name: '映射云', ready: true, cloud: true, offers }],
@@ -2644,7 +2687,7 @@ const gridButton = (page: ReturnType<typeof mount>) => page.tagged('button').fin
 
 it.each<[string, string[]]>([
   ['a fresh CFG axis', []],
-  ['质量 picked as 横轴, its one level the recipe’s own', ['CFG', '质量']],
+  ['质量 picked as 横轴, its one level the recipe’s own', ['提示词强度（CFG）', '质量']],
 ])('%s waits for its values without an error, 生成网格 off with what is left to set', async (_, clicks) => {
   const recipe = made({ tier: 'high' })
   const page = mount(
@@ -2657,7 +2700,7 @@ it.each<[string, string[]]>([
     bad: page.tagged('span').some((s) => s.class?.split(' ').includes('bad')),
     off: grid?.['aria-disabled'],
     tip: grid?.['data-tip'],
-  }).toEqual({ bad: false, off: 'true', tip: '待设置：每条轴至少两个值' })
+  }).toEqual({ bad: false, off: 'true', tip: '待设置：至少选两个值，输入时用逗号隔开' })
 })
 
 it('a sweep counts each cell at the picture’s 数量', async () => {
@@ -2718,7 +2761,7 @@ it('全部生成 of pictures at a 质量 their model has none of offers the high
   expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipes', args: { items: [high('a'), high('b')] } }])
 })
 
-/** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
+/** 对比参数 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
 async function modelByQuality() {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })
   const recipe = made({ model: 'base', tier: 'high' })
@@ -2733,7 +2776,7 @@ async function modelByQuality() {
     />,
   )
   await page.settle()
-  await page.click('CFG')
+  await page.click('提示词强度（CFG）')
   await page.click('模型')
   await page.click('无')
   await page.click('质量')
@@ -2754,7 +2797,7 @@ it('a model axis left on the picture’s own model beside two 质量 levels make
   })
 })
 
-it('参数网格’s model menu greys only a model with none of the 质量 levels picked, and says why', async () => {
+it('对比参数’s model menu greys only a model with none of the 质量 levels picked, and says why', async () => {
   const page = await modelByQuality()
   const greyed = page.tagged('button').flatMap((b) => (b['aria-disabled'] && /Half|Lite/.test(b['data-tip'] ?? '') ? [b['data-tip']] : []))
   expect({ said: page.said().filter((name) => /^(Half|Lite)/.test(name)), greyed }).toEqual({
