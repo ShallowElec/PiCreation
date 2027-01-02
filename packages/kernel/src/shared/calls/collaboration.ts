@@ -58,8 +58,8 @@ export const peerDocument = z.strictObject({
       z.strictObject({
         id: z.string().min(1).max(256),
         kind: z.enum(['image', 'text']),
-        x: z.number().finite(),
-        y: z.number().finite(),
+        x: z.number(),
+        y: z.number(),
         preview: sourceSchema.optional(),
       }),
     )
