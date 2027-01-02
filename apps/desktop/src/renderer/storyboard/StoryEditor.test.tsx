@@ -642,7 +642,7 @@ describe('replacing the shots of an episode', () => {
       await shown.type('粘贴分镜表', table)
       await shown.click('确认导入')
     }
-    if (!empty) expect(shown.said()).toContain('确认替换')
+    expect(shown.said().includes('确认替换')).toBe(!empty)
     return { store, shown, execute, story }
   }
 

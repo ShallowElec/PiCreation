@@ -357,7 +357,7 @@ it.each<[string, string[], string, string]>([
       state: { boardPicks: { 'episode-1': { shots: { s1: { model: 'ink', tier: 'high' } } } } },
     })
     await settle()
-    if (says === '不支持参考图') expect(page.text()).toContain(says)
+    expect(page.text().includes('不支持参考图')).toBe(says === '不支持参考图')
     await page.click('单镜')
     expect([page.text().includes(says), page.text().includes(not)]).toEqual([true, false])
   },

@@ -94,7 +94,8 @@ it.each([true, false])('Ctrl+Enter uses the draft price, not the selected pictur
   }
   const first = paid ? [false] : [true, 'draft']
   expect([press(false), press(true)]).toEqual([first, first])
-  if (paid) expect(press(false)).toEqual([false, 'draft'])
+  if (paid) press(false)
+  expect([store.state.agentLine, ...sent]).toEqual([!paid, 'draft'])
 })
 
 it('Ctrl+E on a picture’s page exports the state looked at, as its button does', () => {
