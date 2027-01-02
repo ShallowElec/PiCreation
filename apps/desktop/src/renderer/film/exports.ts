@@ -66,12 +66,16 @@ async function again(store: Store, { output }: FilmJob): Promise<void> {
  * was interrupted while no page could tell is told as the page loads, once on the device `storage` is of, which keeps
  * the last one told in each project.
  */
-export function followExports(store: Store, storage: Pick<Storage, 'getItem' | 'setItem'>): void {
+export function followExports(store: Store, storage: Pick<Storage, 'getItem' | 'setItem'> | undefined): void {
   const told = () => projectKey('toldExport', store.state)
   const say = (text: string, action?: ToastAction, detail?: string) => keep(toast(text, ACTION_MS, action, detail))
   const retry = (job: FilmJob): ToastAction => ({ label: '重试', run: () => void again(store, job) })
   const tell = (job: FilmJob) => {
-    storage.setItem(told(), job.id)
+    try {
+      storage?.setItem(told(), job.id)
+    } catch (error) {
+      console.warn('[exports] could not remember the last notification:', error)
+    }
     const { exportDialog, place } = store.state
     if (exportDialog && !exportDialog.record && place.place === 'canvas') return
     // Its cut is in the project open before.
@@ -89,7 +93,7 @@ export function followExports(store: Store, storage: Pick<Storage, 'getItem' | '
   }
   const last = store.state.filmJob
   const wrong = last?.kind === 'export' && (last.state === 'failed' || last.state === 'interrupted')
-  if (wrong && mayCancel(store.state, last) && storage.getItem(told()) !== last.id) tell(last)
+  if (wrong && mayCancel(store.state, last) && storage?.getItem(told()) !== last.id) tell(last)
   let underWay = exportUnderWay(store.state)
   store.subscribe(() => {
     const before = underWay

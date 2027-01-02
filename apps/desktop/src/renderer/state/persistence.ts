@@ -12,6 +12,18 @@ import { PAGES, type AwaitedStart, type Panels, type StartDraft, type Workspace 
 
 type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
 
+/** A private or embedded tab can refuse either the storage property or the first read. Never probe by writing. */
+export function browserStorage(area: 'localStorage' | 'sessionStorage'): Storage | undefined {
+  try {
+    const storage = globalThis[area]
+    storage?.getItem('')
+    return storage
+  } catch (error) {
+    console.warn(`[store] ${area} is unavailable:`, error)
+    return undefined
+  }
+}
+
 /**
  * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
  * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
@@ -113,7 +125,11 @@ export function keepShot(store: Store, storage: DeviceStorage): void {
     const { focusShot } = store.state
     if (focusShot === last) return
     last = focusShot
-    storage.setItem(key, focusShot ?? '')
+    try {
+      storage.setItem(key, focusShot ?? '')
+    } catch (error) {
+      console.warn('[store] could not keep the selected shot:', error)
+    }
   })
 }
 
@@ -152,6 +168,9 @@ export function keepPage(store: Store): void {
 const startKey = (dir: string) => `picreation.start.${dir}`
 
 type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+const volatileDrafts = new WeakSet<Store>()
+export const startAtRisk = (store: Store): boolean => volatileDrafts.has(store) && startWritten(store.state)
 
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
 export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
@@ -210,18 +229,24 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     if (personOf(now) !== personOf(before)) return take()
     const { start, awaitingStart, drafts, added } = now
     if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
-    const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
-    const kept = read()
-    const own = {
-      ...(startWritten(now) && start),
-      ...(drafts.length && { drafts }),
-      ...(words.length && { added: words }),
-      ...(awaitingStart && { awaited: awaitingStart }),
+    try {
+      const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
+      const kept = read()
+      const own = {
+        ...(startWritten(now) && start),
+        ...(drafts.length && { drafts }),
+        ...(words.length && { added: words }),
+        ...(awaitingStart && { awaited: awaitingStart }),
+      }
+      if (Object.keys(own).length) kept[personOf(now)] = own
+      else delete kept[personOf(now)]
+      if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
+      else storage.removeItem(key)
+      volatileDrafts.delete(store)
+    } catch (error) {
+      if (!volatileDrafts.has(store)) console.warn('[store] could not keep the draft across a reload:', error)
+      volatileDrafts.add(store)
     }
-    if (Object.keys(own).length) kept[personOf(now)] = own
-    else delete kept[personOf(now)]
-    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
-    else storage.removeItem(key)
   })
 }
 
@@ -303,17 +328,20 @@ export function keepUnsent(store: Store, storage: DeviceStorage): void {
  */
 export function dropStart(state: State, dir: string): () => void {
   const key = startKey(dir)
-  const start = sessionStorage.getItem(key)
-  sessionStorage.removeItem(key)
+  const visit = browserStorage('sessionStorage')
+  const device = browserStorage('localStorage')
+  const start = visit?.getItem(key)
+  visit?.removeItem(key)
   const [person, project] = [personOf(state), projectKey('unsent', { project: { name: '', dir } })]
   let words: KeptUnsent[string][string] | undefined
-  editUnsent(localStorage, (kept) => {
-    words = kept[person]?.[project]
-    delete kept[person]?.[project]
-  })
+  if (device)
+    editUnsent(device, (kept) => {
+      words = kept[person]?.[project]
+      delete kept[person]?.[project]
+    })
   return () => {
-    if (start !== null) sessionStorage.setItem(key, start)
-    if (words) editUnsent(localStorage, (kept) => void ((kept[person] ??= {})[project] = words!))
+    if (start != null) visit?.setItem(key, start)
+    if (device && words) editUnsent(device, (kept) => void ((kept[person] ??= {})[project] = words!))
   }
 }
 
@@ -321,14 +349,18 @@ export function dropStart(state: State, dir: string): () => void {
 export const startWritten = (state: Pick<State, 'start' | 'drafts'>): boolean =>
   !!state.start.recipe?.prompt.trim() || state.drafts.length > 0
 
-export function bindStorage(store: Store, device: DeviceStorage, visit: VisitStorage): void {
-  keepFolds(store, device)
-  keepInspector(store, device)
-  keepPanels(store, device)
-  keepOpened(store, device)
-  keepBoardPicks(store, device)
-  keepShotEnglish(store, device)
-  keepStart(store, visit)
-  keepShot(store, visit)
-  keepUnsent(store, device)
+export function bindStorage(store: Store, device: DeviceStorage | undefined, visit: VisitStorage | undefined): void {
+  if (device) {
+    keepFolds(store, device)
+    keepInspector(store, device)
+    keepPanels(store, device)
+    keepOpened(store, device)
+    keepBoardPicks(store, device)
+    keepShotEnglish(store, device)
+    keepUnsent(store, device)
+  }
+  if (visit) {
+    keepStart(store, visit)
+    keepShot(store, visit)
+  } else volatileDrafts.add(store)
 }

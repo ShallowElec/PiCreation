@@ -11,6 +11,8 @@ interface Unsaved {
   save(): Promise<boolean>
   /** Keeps it for the page that loads next, which goes on with it once the same project is open (`reopen`). */
   keep?(): void
+  /** What would be lost on a reload, but must not block editing or running in the current project. */
+  beforeReload?(): string | undefined
   /** The words of it, each text under the place it is in, for the person to take along where they cannot be saved. */
   words?(): readonly string[]
   /** Whether a save did not get it into the project, so that it waits for the connection, another try or the person. */
@@ -129,6 +131,16 @@ export const left = (withWindow = false): string[] => [
   ...entries(withWindow).flatMap((entry) => entry.left() ?? []),
 ]
 
+/** Include anything that was meant to survive a reload but could not be handed over. */
+export function leaving(withWindow = false): string[] {
+  const messages = left(withWindow)
+  for (const entry of kept) {
+    const message = entry.beforeReload?.()
+    if (message && !messages.includes(message)) messages.push(message)
+  }
+  return messages
+}
+
 /** The first edits a save did not get into the project, with why; undefined while there are none, as while saving goes on. */
 export const useFailedSave = (): string | undefined =>
   useSyncExternalStore(subscribe, () => {
@@ -177,7 +189,11 @@ export function leaveField(): void {
 export async function reopen(): Promise<void> {
   leaveField()
   if (leftFiles().length && !(await asks({ title: '选区没有保存，重新打开后会丢失', left: [], gives: '重新打开' }))) return
-  for (const entry of kept) entry.keep?.()
+  for (const entry of kept) {
+    entry.keep?.()
+    const lost = entry.beforeReload?.()
+    if (lost) throw new Error(lost)
+  }
   loadPage()
 }
 
@@ -201,7 +217,7 @@ export async function saveToOpen(then: Then = '打开'): Promise<boolean> {
   await saveAll()
   // A field or a new card may have received more words while an earlier save was in flight.
   leaveField()
-  return giveUp(left(), then)
+  return giveUp(leaving(), then)
 }
 
 /** What comes instead of the edits given up. */

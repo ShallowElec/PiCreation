@@ -47,6 +47,7 @@ import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
 import { savedDoc } from '../../film/project'
+import { startAtRisk } from '../../state/persistence'
 import { holds, personOf, startWritten, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { register } from '../../unsaved'
@@ -235,6 +236,7 @@ export function keepDrafts(store: Store): () => void {
   }
   return register({
     isOfWindow: true,
+    beforeReload: () => (startAtRisk(store) ? left() : undefined),
     left,
     words: () => {
       const { drafts, start } = store.state

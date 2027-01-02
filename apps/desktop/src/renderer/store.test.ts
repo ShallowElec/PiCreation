@@ -1,7 +1,7 @@
 import type { Actor } from '@picreation/core'
 import { PROTOCOL, type RunState, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { savePreferences, saveSettings } from './actions/commands'
 import type { Draft } from './actions/image'
@@ -742,6 +742,30 @@ it.each([
   logged.mockRestore()
 })
 
+it.each(['localStorage', 'sessionStorage', 'both', 'refused reads'])(
+  'opens a live project and keeps editing without %s',
+  async (denied) => {
+    const { openOnce, sessionStorageMap } = tab()
+    sessionStorageMap.set('picreation.switchedBy', '')
+    const refuse = () => {
+      throw new DOMException('Blocked', 'SecurityError')
+    }
+    for (const key of ['sessionStorage', 'localStorage'] as const) {
+      if (denied === 'refused reads') vi.stubGlobal(key, { getItem: refuse })
+      if (denied !== key && denied !== 'both') continue
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, key)!
+      Object.defineProperty(globalThis, key, { configurable: true, get: refuse })
+      onTestFinished(() => {
+        Object.defineProperty(globalThis, key, descriptor)
+      })
+    }
+    const store = await openOnce()
+    store.set({ home: false, workspace: 'board', focusShot: 's2', unsent: { comment: '风停了。' } })
+    expect(store.state).toMatchObject({ online: true, workspace: 'board', focusShot: 's2', unsent: { comment: '风停了。' } })
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('浏览器限制了存储'))
+  },
+)
+
 it('saves what was typed before 重新进入 loads the page anew', async () => {
   const { reload, lastSource, openOnce } = tab()
   await openOnce()
@@ -815,6 +839,57 @@ it('freezes a clean page at the project event while a pending relocation finishe
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['rpc/listProjects', 'rpc/openProject', 'rpc/listProjects'])
 })
 
+it.each(['打开', '重新进入'] as const)('guards the empty canvas before %s until the latest words survive a reload', async (then) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const page = switchingTab()
+  const store = await page.openOnce()
+  const [{ keepDrafts }, { saveToOpen, reopen }, { LeaveQuestion }] = await Promise.all([
+    import('./canvas/hooks/useDraft'),
+    import('./unsaved'),
+    import('./chrome/LeaveQuestion'),
+  ])
+  onTestFinished(keepDrafts(store))
+  const question = mount(createElement(LeaveQuestion))
+  store.set({ start: written('原稿') })
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  store.set({ start: written('新的灯塔') })
+  let reply!: Promise<boolean>
+  await question.settle(() => {
+    reply = saveToOpen(then)
+  })
+  expect(question.text()).toContain(`新图片：未保存放弃并${then}`)
+  await question.click('取消')
+  expect(await reply).toBe(false)
+  await expect(reopen()).rejects.toThrow('新图片：未保存')
+  expect(page.reload).not.toHaveBeenCalled()
+  store.set({ start: written('新的灯塔和海鸥') })
+  expect(await saveToOpen(then)).toBe(true)
+  expect((await page.openOnce()).state.start.recipe?.prompt).toBe('新的灯塔和海鸥')
+})
+
+it('reloads after a project switch but leaves the old project alone when its removal cannot be passed on', async () => {
+  const page = switchingTab()
+  await page.openOnce()
+  const [{ api }, { projects }] = await Promise.all([import('./bridge'), import('./actions/projects')])
+  const notify = vi.fn()
+  window.alert = notify
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  vi.spyOn(api, 'openProject').mockImplementationOnce(async () => {
+    queueMicrotask(page.switchHere)
+    return null
+  })
+  await projects.removeOpen({ key: 'a', dir: '/projects/a', name: '旧稿', forget: true, keyed: false }, ['/projects/b'])
+  await vi.waitFor(() => expect(page.reload).toHaveBeenCalledOnce())
+  expect(notify).toHaveBeenCalledWith(expect.stringContaining('「旧稿」仍保留在首页'))
+  expect((await page.openOnce()).state.toRemove).toBeNull()
+})
+
 it('holds edits made while this tab opens a project and does not carry a cancelled removal into a later reload', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.resetModules()
@@ -841,9 +916,10 @@ it('holds edits made while this tab opens a project and does not carry a cancell
   window.lastSource()?.fire('project', { by: '本机', client })
   window.lastSource()?.fire('update', added(1, 'user', 'another project'))
   expect([store.state.paused, store.state.doc.nodes]).toEqual([true, {}])
-  opening.resolve(null)
-  await removing
-  await question.settle()
+  await act(async () => {
+    opening.resolve(null)
+    await removing
+  })
   expect(question.text()).toContain('剧本：未连接')
   await question.click('取消')
   expect(window.reload).not.toHaveBeenCalled()

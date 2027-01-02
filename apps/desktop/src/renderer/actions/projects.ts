@@ -13,6 +13,7 @@ import { bytes } from '../chrome/settings/primitives'
 import { dropHomeProject, homeOrganizationKey } from '../home/home'
 import { loadPage } from '../reload'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
+import { browserStorage } from '../state/persistence'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
 import { saveToOpen } from '../unsaved'
@@ -134,7 +135,12 @@ const underExport = () => JSON.parse(sessionStorage.getItem(EXPORTING) ?? '[]') 
 async function exported(asked: Exporting): Promise<void> {
   const keepWith = (...now: Exporting[]) =>
     sessionStorage.setItem(EXPORTING, JSON.stringify([...underExport().filter(({ job }) => job !== asked.job), ...now]))
-  keepWith(asked)
+  try {
+    keepWith(asked)
+  } catch (error) {
+    keepToast(toast(`未能保存「${asked.name}」的导出记录，请检查浏览器存储后重试`, ACTION_MS, undefined, wordsOf(error).message))
+    return
+  }
   const { name, ...given } = asked
   try {
     const { path } = await api.exportProject(given)
@@ -145,12 +151,17 @@ async function exported(asked: Exporting): Promise<void> {
     const { message, detail } = wordsOf(error)
     keepToast(toast(`导出「${name}」失败：${message}`, ACTION_MS, undefined, detail))
   } finally {
-    keepWith()
+    try {
+      keepWith()
+    } catch (error) {
+      keepToast(toast(`未能清除「${name}」的导出记录，重新打开后可能再次收到通知`, ACTION_MS, undefined, wordsOf(error).message))
+    }
   }
 }
 
 /** Hears out the exports the page before this one asked for. */
 export function hearExports(): void {
+  if (!browserStorage('sessionStorage')) return
   for (const asked of underExport()) void exported(asked)
 }
 
@@ -214,6 +225,7 @@ export const projects = {
    * removes this one (`State.toRemove`).
    */
   async removeOpen(project: ToRemove, others: readonly string[]): Promise<void> {
+    if (!browserStorage('sessionStorage')) throw new Error('请先打开其他项目，再从首页移除此项目')
     // As the kernel would refuse once another had opened in its place, for nothing.
     if (!project.forget && underExport().some(({ dir }) => dir === project.dir)) throw new Error(EXPORTING_NOW)
     // Deleted, it takes what is not saved along.

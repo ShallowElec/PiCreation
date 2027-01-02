@@ -144,18 +144,10 @@ function validOrganization(value: unknown): HomeOrganization {
   return { favorites: ids(record.favorites), archived: ids(record.archived), groups }
 }
 
-function browserStorage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /** Reads organization state from this person's browser only. Projects and shares never receive it. */
 export function readHomeOrganization(key: string): HomeOrganization {
   try {
-    const text = browserStorage()?.getItem(key)
+    const text = globalThis.localStorage?.getItem(key)
     return text ? validOrganization(JSON.parse(text)) : EMPTY_ORGANIZATION
   } catch {
     return EMPTY_ORGANIZATION
@@ -164,7 +156,7 @@ export function readHomeOrganization(key: string): HomeOrganization {
 
 export function writeHomeOrganization(key: string, organization: HomeOrganization): void {
   try {
-    browserStorage()?.setItem(key, JSON.stringify(validOrganization(organization)))
+    globalThis.localStorage?.setItem(key, JSON.stringify(validOrganization(organization)))
   } catch {
     // Local browser storage may be disabled. The open page retains its organization choices.
   }
