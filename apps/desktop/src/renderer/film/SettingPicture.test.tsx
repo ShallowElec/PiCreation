@@ -4,6 +4,7 @@ import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { signedInAgent } from '../fakeProject'
 import { Store } from '../store'
 import { linOf, storyOf } from '../storyboard/fakeStory'
 import * as toasts from '../toast'
@@ -76,7 +77,7 @@ function twoPeople(notes = '短发') {
     contributions: { entries: [] },
     plugins: { plugins: [] },
     downloads: { downloads: [] },
-    preferences: { keys: {} },
+    preferences: { keys: {}, agent: { provider: null, model: null } },
     settings: { model: 'm', tier: '', width: 64, height: 64, count: 1 },
     principal: { scopes: ['view', 'edit', 'run'] },
   }
@@ -86,6 +87,44 @@ function twoPeople(notes = '短发') {
     mount(<SettingPicture store={store} film={film} entity={film.entities.find((one) => one.name === name)!} give={() => undefined} />)
   return { store, nodes, execute, of }
 }
+
+it('translates the setting name, notes and exclusions for the picture, not the notes on the setting', async () => {
+  const { store, execute, of } = twoPeople()
+  const answer = Promise.withResolvers<string[]>()
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const { backend } = store.state
+  const models = backend.models.map((m) => ({ ...m, promptLanguages: ['en'] }))
+  store.set({ agent: signedInAgent, backend: { ...backend, models } })
+  const page = of('林夏')
+  expect(page.text()).toContain('M 看不懂中文提示词')
+  await page.click('翻译成英文（2 段）')
+  expect(translate.mock.calls[0]?.[0].texts).toEqual(['林夏：短发', '眼镜'])
+  await page.click('生成')
+  expect(execute).not.toHaveBeenCalled()
+  page.show(null)
+  const other = of('陈伯')
+  await other.settle(() => answer.resolve(['Lin Xia, short hair', 'glasses']))
+  expect(other.text()).not.toContain('Lin Xia')
+  const back = of('林夏')
+  expect(back.text()).toContain('Lin Xia, short hair')
+  await back.click('生成')
+  expect(execute.mock.lastCall?.[0]).toMatchObject({
+    command: 'node.create',
+    args: {
+      params: {
+        recipe: {
+          prompt: '林夏：短发',
+          negative: '眼镜',
+          english: [
+            { of: '林夏：短发', text: 'Lin Xia, short hair' },
+            { of: '眼镜', text: 'glasses' },
+          ],
+        },
+      },
+    },
+  })
+})
 
 it('生成 for a person without a 说明 says to write one', async () => {
   vi.useFakeTimers()
@@ -317,6 +356,51 @@ it('生成 beside a 说明 not saved yet saves it as the next version and makes 
   expect(add).toMatchObject({ command: 'node.create', args: { params: { recipe: { prompt: '林夏：长发' } } } })
   expect(save!.visit).toBeDefined()
   expect(add!.visit).toBe(save!.visit)
+})
+
+it('saving the typed setting as a new version neither bypasses its pending translation nor drops the answer', async () => {
+  const { store, page, part, execute, lin } = usedLin()
+  const { backend } = store.state
+  const models = backend.models.map((m) => ({ ...m, promptLanguages: ['en'] }))
+  await page.settle(() => store.set({ agent: signedInAgent, backend: { ...backend, models } }))
+  const answer = Promise.withResolvers<string[]>()
+  const ask = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  await page.type('林夏 说明', '长发')
+  await page.click('翻译成英文（2 段）')
+  await page.click('保存新版本')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+  const saved = execute.mock.calls[0]![0]
+  const { put } = saved.args as { put: { params: typeof lin }[] }
+  const version = put[0]!.params
+  expect(version.revisions.find((one) => one.id === version.current)?.notes).toBe('长发')
+  page.show(part({ ...lin, ...version }))
+  expect(page.text()).toContain('小派正在翻译')
+  await page.click('生成')
+  expect(execute.mock.calls.map(([request]) => request.command)).toEqual(['film.save'])
+  await page.settle(() => answer.resolve(['Lin Xia, long hair', 'glasses']))
+  await page.click('生成')
+  expect(ask).toHaveBeenCalledOnce()
+  expect(execute.mock.lastCall?.[0]).toMatchObject({
+    command: 'node.create',
+    args: { params: { recipe: { prompt: '林夏：长发', english: [{ text: 'Lin Xia, long hair' }, { text: 'glasses' }] } } },
+  })
+})
+
+it('does not run a late setting picture creation in another document', async () => {
+  const { store, execute, of } = twoPeople()
+  const made = Promise.withResolvers<void>()
+  execute.mockImplementation(async () => {
+    await made.promise
+    return { ok: true, rev: 1, result: { id: 'made' } }
+  })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const page = of('林夏')
+  await page.click('生成')
+  expect(execute.mock.lastCall?.[0].command).toBe('node.create')
+  await page.settle(() => store.set({ documentId: 'another' }))
+  await page.settle(() => made.resolve())
+  expect(run).not.toHaveBeenCalled()
 })
 
 it('keeps a 说明 being written when the person goes on to another version meanwhile', async () => {

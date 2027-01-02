@@ -13,6 +13,7 @@ interface Inpaint {
   mask: string
   prompt: string
   strength: number
+  feather: number
   seed: number | null
   count: number
   model: string
@@ -95,13 +96,13 @@ const inpaint: EditStepRunner = {
     }
   },
   async run(call, ctx) {
-    const { strength, seed, count, ...s } = settingsOf<Inpaint>(call)
+    const { strength, feather, seed, count, ...s } = settingsOf<Inpaint>(call)
     const mask = await maskFile(call, ctx)
     const prompt = s.prompt || call.description
-    return drawn(await ctx.redraw({ input: call.input.path, mask, prompt, strength, seed, count, ...asked(s.model) }))
+    return drawn(await ctx.redraw({ input: call.input.path, mask, prompt, strength, feather, seed, count, ...asked(s.model) }))
   },
-  // Version 1 left the model to the app.
-  migrate: (settings) => ({ ...settings, model: '' }),
+  // Version 1 left the model to the app. Before version 3 the edge was as hard as the paint, and steps keep what they made.
+  migrate: (settings) => ({ model: '', ...settings, feather: 0 }),
 }
 
 const erase: EditStepRunner = {

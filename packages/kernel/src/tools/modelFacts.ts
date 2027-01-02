@@ -53,12 +53,14 @@ export function modelWords(m: BackendModel, card?: LibraryEntry['card']): string
 
 /** `card` is that of its file in the library, `item` what its backend offers to download it as; a fact nobody states is left out. */
 export function modelFacts(m: BackendModel, card?: LibraryEntry['card'], item?: LibraryItem): string[] {
+  const best = m.samplingDefaults?.pixels
   const terms = m.licence ?? item?.licence
   const licence = terms
     ? said(`${terms.name}${terms.commercial ? '' : ' (restricted commercial use)'}`, 80)
     : card?.licence && quoted(card.licence, 80)
   return [
     ...sizeFacts(m),
+    ...(best && !m.limits?.pixels ? [`best at ${megapixels(best)}`] : []),
     ...pictureFacts(m),
     // An editing tool's own guide states its terms.
     ...(licence && !(m.creative?.studio && terms) ? [`licence ${licence}`] : []),

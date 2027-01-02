@@ -14,7 +14,7 @@ import { openPlace } from './places/places'
 import { loadPage } from './reload'
 import { shell } from './shell'
 import { DocumentCommands, withSaving, type Saving } from './state/pending'
-import { bindStorage, keepPage, lastPage, personOf } from './state/persistence'
+import { bindStorage, keepPage, lastPage, personOf, projectKey } from './state/persistence'
 import { fromSession, holds, keepSlices, projectUpdate, type SessionState } from './state/session'
 import { personalWorkspace, workspaceState, type ToRemove, type WorkspaceState } from './state/workspace'
 import { keep as keepToast, toast } from './toast'
@@ -30,6 +30,7 @@ export {
   keepPage,
   keepPanels,
   keepShot,
+  keepShotEnglish,
   keepStart,
   keepUnsent,
   lastPage,
@@ -165,9 +166,14 @@ export class Store {
       if (this.#state.online) this.cuts += 1
     }
     const handover = patch.principal && personOf({ principal: patch.principal }) !== personOf(this.#state)
+    const otherProject =
+      patch.project &&
+      (!this.#state.project || projectKey('shotEnglish', { project: patch.project }) !== projectKey('shotEnglish', this.#state))
+    const pending = this.#state.translating
     if (patch.workspace !== undefined || patch.home !== undefined || patch.opened || patch.place) this.#visit++
     const replaced =
       handover ||
+      otherProject ||
       (patch.documentId !== undefined && patch.documentId !== this.#state.documentId) ||
       (patch.paused && !this.#state.paused) ||
       patch.signedOut ||
@@ -179,7 +185,19 @@ export class Store {
     }
     this.#state = { ...this.#state, ...patch }
     // A restarted kernel may never acknowledge the old prompt. Its edits cannot follow the person into the new document.
-    if (replaced || ((patch.principal || patch.agent) && !holds(this.#state, 'edit'))) {
+    const resetAgent = replaced || ((patch.principal || patch.agent) && !holds(this.#state, 'edit'))
+    // The old orders' finally blocks must not release a new order for the same shot after a restart.
+    if (replaced && this.#state.starting.size) this.#state.starting = new Map()
+    // Pausing or restarting the kernel keeps the same storage key. Writing an empty cache would erase this person's work.
+    if (handover || otherProject || patch.signedOut === 'removed' || patch.signedOut === 'alone' || patch.signedOut === 'deleted') {
+      this.#state.settingEnglish = new Map()
+      this.#state.shotEnglish = {}
+    }
+    if (resetAgent) {
+      if (pending.size) {
+        this.#state.translating = new Map()
+        for (const job of new Set(pending.values())) job.finish()
+      }
       this.#state.agent = patch.agent && holds(this.#state, 'edit') ? patch.agent : null
       this.#state.agentSending = null
       this.#state.openAgent = false

@@ -10,12 +10,13 @@ import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { pictureLabel } from '../shared/aiLabel'
-import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
+import { freshness, IMAGE, ownRecipe, readImage, remakesSame } from '../shared/image'
 import type { ColabPreview, ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
 import { KernelError, type CallContext } from '../shared/rpc'
 import { newPictureRecipe } from '../shared/standing'
+import { TEXT } from '../shared/text'
 import { SpendGate } from '../spend'
 import { colabRoutes } from './colab'
 
@@ -530,6 +531,41 @@ it.each(['busy', 'terms'] as const)('gives the way to Colab with a failure the p
   await done
   const fixes = [{ label: '打开 Colab', url: 'https://colab.research.google.com/' }]
   expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: refused.message, fixes }])
+})
+
+it('sends only the approved English to Colab and restores the original words beside it, without doubling a snippet', async () => {
+  await kernel.colabConfigure('GPU')
+  const snippet = await kernel.execute({
+    command: 'node.create',
+    args: { type: TEXT, position: { x: 0, y: 500 }, params: { name: '画风', text: '水彩' } },
+  })
+  if (!snippet.ok) throw new Error(snippet.message)
+  const from = (snippet.result as { id: string }).id
+  const link = await kernel.execute({ command: 'edge.connectText', args: { from, to: node, mode: 'after' } })
+  if (!link.ok) throw new Error(link.message)
+  const set = async (recipe: object) => {
+    const result = await kernel.execute({ command: 'image.setRecipe', args: { id: node, recipe } })
+    if (!result.ok) throw new Error(result.message)
+    return (await kernel.session()).document
+  }
+  const words = { of: '海上的灯，水彩', text: 'a light at sea, watercolor' }
+  await set({ english: [words, { of: '不要发送', text: 'not sent' }] })
+  const preview = await kernel.colabPreview(node, asset)
+  expect(preview.prompt).toBe(words.text)
+  execute.mockImplementation(async (_id, input) => input)
+  const done = ended()
+  await kernel.colabGenerate(preview.id)
+  await done
+  expect(execute.mock.calls[0]?.[2]).toEqual({ prompt: words.text, seed: 42 })
+  const doc = (await kernel.session()).document
+  const made = readImage(doc.nodes[node])!.results[0]!.made!
+  expect(made.recipe).toMatchObject({ prompt: words.of, english: [words], negative: '' })
+  expect(freshness(doc, node)).toBe('fresh')
+  expect(freshness(await set({ english: [{ ...words, text: 'a beacon' }] }), node)).toBe('stale-recipe')
+  const edited = await set({ prompt: '日出' })
+  const restored = await set(ownRecipe(edited, node, made))
+  expect(readImage(restored.nodes[node])?.recipe).toMatchObject({ prompt: '海上的灯', english: [words] })
+  expect(freshness(restored, node)).toBe('fresh')
 })
 
 it('compares a Colab result to its confirmed source and text independently of the local model controls', async () => {

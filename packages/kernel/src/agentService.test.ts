@@ -588,6 +588,35 @@ describe('private project learning', () => {
   })
 })
 
+describe('agentTranslate', () => {
+  const request = { id: 'a'.repeat(32), provider: 'faux', model: 'faux-opus', texts: ['雨夜的书店', '招牌写着“书店”'] }
+  const caller = { client: 'tab', principal: { ...holder('ann-token'), account: 'ann' } }
+
+  it('sends only the prompts, and answers the English of each in their order', async () => {
+    const english = ['a bookshop on a rainy night', 'a sign that reads “书店”']
+    let sent = ''
+    const models = fauxAgentModels([
+      ({ messages }) => {
+        sent = JSON.stringify(messages.filter((m) => m.role === 'user'))
+        return fauxAssistantMessage(JSON.stringify(english))
+      },
+    ])
+    const { agent } = await setup({ models })
+    expect(await api(agent).dispatch('agentTranslate', [request], caller)).toEqual(english)
+    expect(sent).toContain('雨夜的书店')
+    expect(sent).not.toMatch(/<canvas>/)
+  })
+
+  it.each([
+    ['one too few', ['a bookshop']],
+    ['Chinese still', ['a bookshop', '书店']],
+    ['an empty one', ['a bookshop', ' ']],
+  ])('refuses a reply of %s', async (_, reply) => {
+    const { agent } = await setup({ models: fauxAgentModels([fauxAssistantMessage(JSON.stringify(reply))]) })
+    await expect(api(agent).dispatch('agentTranslate', [request], caller)).rejects.toThrow('没有返回有效的译文')
+  })
+})
+
 describe('agentLayout', () => {
   const request = { id: 'a'.repeat(32), provider: 'faux', model: 'faux-opus', width: 1024, height: 768, prompt: '做一张灯塔海报' }
   const region = { label: 'text', caption: '白色手写标题', text: '海岸\n灯塔', bbox: [0.15, 0.1, 0.9, 0.3] }

@@ -3,48 +3,54 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import type { Job } from '../backend'
 import { loadSharp } from '../loadSharp'
+import { jobWords } from '../pictureJobs'
 import type { Session } from '../session'
 import { aiLabel, APP, labelledPicture } from '../shared/aiLabel'
 import type { ColabGpu, ColabPreview } from '../shared/calls/colab'
-import { promptOf, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
+import { readImage, shownAsset, type Result } from '../shared/image'
 import { isPictureAsset } from '../shared/mediaId'
 import { KernelError } from '../shared/rpc'
+import { sentRecipe } from '../shared/promptLanguage'
 import { cardSettings } from '../shared/shotPlaces'
 import { colabSd15Recipe as sd } from './recipe'
 
-export function colabPicture(session: Session, node: string, asset: string, seed?: number): ColabPreview {
+function picture(session: Session, node: string, asset: string) {
   const doc = session.bus.document
   const recipe = readImage(doc.nodes[node])?.recipe
   if (recipe?.output !== 'image') throw new KernelError('invalid', '请选择要生成的图片卡片')
-  const prompt = runRecipe(doc, node, recipe).prompt.trim()
+  const words = jobWords(doc, node, recipe)
+  const prompt = sentRecipe(words.recipe).prompt.trim()
   if (!prompt || prompt.length > 2000) throw new KernelError('invalid', '请输入 1 至 2000 字的提示词')
-  sourceOf(session, asset)
-  return { id: randomUUID(), node, asset, prompt, seed: recipe.seed ?? seed ?? randomInt(2 ** 32) }
-}
-
-function sourceOf(session: Session, asset: string): string {
-  const doc = session.bus.document
   const source = isPictureAsset(asset) && Object.keys(doc.nodes).find((id) => shownAsset(doc, id) === asset)
   if (!source) throw new KernelError('invalid', '底图不可用，请重新选择')
-  return source
+  return { words, prompt, source }
+}
+
+export function colabPicture(session: Session, node: string, asset: string): ColabPreview {
+  const { words, prompt } = picture(session, node, asset)
+  return { id: randomUUID(), node, asset, prompt, seed: words.recipe.seed ?? randomInt(2 ** 32) }
 }
 
 export function confirmedJob(session: Session, review: ColabPreview): Job {
   const { node, asset, seed, prompt } = review
-  const current = colabPicture(session, node, asset, seed)
-  if (current.seed !== seed || current.prompt !== prompt) throw new KernelError('conflict', '生成参数已更改，请重新确认')
-  const { text, follows } = promptOf(session.bus.document, node)
+  const current = picture(session, node, asset)
+  const { recipe, ...own } = current.words
+  const seedChanged = recipe.seed !== null && recipe.seed !== seed
+  if (seedChanged || current.prompt !== prompt) throw new KernelError('conflict', '生成参数已更改，请重新确认')
+  // The notebook takes no negative prompt. Keep only the translation of what it did take.
+  const english = recipe.english?.find(({ of }) => of === recipe.prompt)
   // Their words are in the prompt; no picture but the base one is sent.
   const cast = cardSettings(session.bus.document.nodes, session.bus.document.nodes[node]?.params).map(
     ({ entityId, revisionId, pictures }) => ({ entityId, revisionId, pictures: [...pictures] }),
   )
   return {
     node,
-    ...(follows && { followed: text }),
+    ...own,
     ...(cast.length && { cast }),
     recipe: {
       output: 'image',
-      prompt,
+      prompt: recipe.prompt,
+      ...(english && { english: [english] }),
       negative: '',
       model: sd.model,
       tier: '',
@@ -65,7 +71,7 @@ export function confirmedJob(session: Session, review: ColabPreview): Job {
       refs: [],
       control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
     },
-    inputs: [{ role: 'init', node: sourceOf(session, asset), asset }],
+    inputs: [{ role: 'init', node: current.source, asset }],
   }
 }
 
@@ -120,6 +126,7 @@ export async function colabResult(
     height: sd.height,
     made: {
       recipe: job.recipe,
+      ...(job.ownPrompt === undefined ? {} : { ownPrompt: job.ownPrompt }),
       ...(job.followed === undefined ? {} : { followed: job.followed }),
       inputs: job.inputs,
       ...(job.cast && { cast: job.cast }),

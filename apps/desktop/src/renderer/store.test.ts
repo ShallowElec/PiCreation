@@ -11,6 +11,7 @@ import {
   chooseShot,
   connect,
   keepShot,
+  keepShotEnglish,
   keepStart,
   keepUnsent,
   onPluginEvent,
@@ -179,9 +180,49 @@ function device(stored?: string) {
     const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir }, principal: { account } }
     const store = new Store(session as unknown as Session, { state: 'idle' })
     keepUnsent(store, storage)
+    keepShotEnglish(store, storage)
     return store
   }
 }
+
+it('restores a shot translation for its project and person only, including a handover in the same window', () => {
+  const load = device()
+  const here = load('/a', 'ann')
+  const english = { 'shot:s1': [{ of: '码头', text: 'a pier' }] }
+  here.set({ shotEnglish: english })
+  const next = load('/a', 'ann')
+  expect(next.state.shotEnglish).toEqual(english)
+  expect(load('/b', 'ann').state.shotEnglish).toEqual({})
+  expect(load('/a', 'bob').state.shotEnglish).toEqual({})
+  const switchTo = (account: string) => next.set({ principal: { ...next.state.principal, account, scopes: ['view', 'edit'] } })
+  switchTo('bob')
+  expect(next.state.shotEnglish).toEqual({})
+  switchTo('ann')
+  expect(next.state.shotEnglish).toEqual(english)
+})
+
+it('keeps a shot translation when a project pauses to open another and when its kernel restarts', () => {
+  const load = device()
+  const here = load('/a', 'ann')
+  const english = { 'shot:s1': [{ of: '码头', text: 'a pier' }] }
+  here.set({ shotEnglish: english })
+  here.set({ paused: true, online: false })
+  expect(load('/b', 'ann').state.shotEnglish).toEqual({})
+  const back = load('/a', 'ann')
+  expect(back.state.shotEnglish).toEqual(english)
+  back.set({ documentId: 'restarted' })
+  expect(back.state.shotEnglish).toEqual(english)
+  expect(load('/a', 'ann').state.shotEnglish).toEqual(english)
+})
+
+it('keeps valid shot translations after a damaged entry on this device', () => {
+  const here = device()('/a', 'ann')
+  const good = [{ of: '码头', text: 'a pier' }]
+  const getItem = () => JSON.stringify({ 'shot:s1': good, 'shot:s2': [{ of: '灯塔', text: 12 }], 'shot:s3': [{ of: '海', text: '' }] })
+  keepShotEnglish(here, { getItem, setItem: vi.fn() })
+  expect(here.state.shotEnglish).toEqual({ 'shot:s1': good })
+})
+
 const DAY = 24 * 3_600_000
 
 it.each<[string, (page: Store) => void, [dir: string, account: string], object]>([

@@ -102,6 +102,10 @@ const answer: FauxResponseStep = (context, options) => {
     if (picture && prompt.startsWith('画面检索\n'))
       return fauxAssistantMessage(JSON.stringify({ matches: [{ panel: 1, reason: '看见蓝色的海' }] }))
     if (prompt.startsWith('预告选镜\n')) return fauxAssistantMessage(JSON.stringify({ picks: [1], avoid: [], reason: '开场建立悬念' }))
+    if (prompt.startsWith('提示词翻译\n')) {
+      const texts = JSON.parse(prompt.slice('提示词翻译\n'.length)) as string[]
+      return fauxAssistantMessage(JSON.stringify(texts.map((_, i) => `a lighthouse by the sea, number ${i + 1}`)))
+    }
     if (prompt.startsWith('字幕翻译\n')) {
       const input = JSON.parse(prompt.slice('字幕翻译\n'.length)) as { lines: { cue: number }[] }
       return fauxAssistantMessage(JSON.stringify({ lines: input.lines.map(({ cue }) => ({ cue, text: `Line ${cue}` })) }))

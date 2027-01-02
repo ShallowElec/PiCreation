@@ -10,6 +10,7 @@ import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstR
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
+import { readsNoChinese } from '@picreation/kernel/shared/promptLanguage'
 import { engineState, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -30,7 +31,7 @@ import { licenceLink } from './licence'
 type Lookup = FirstRunInfo | Error | undefined
 
 /** A start asked for: the kernel's call, which fails when nothing was queued, and what of the start a card follows. */
-export type StartAsk = Pick<AwaitedStart, 'plan' | 'env' | 'backend'> & { call: Promise<unknown> }
+export type StartAsk = Pick<AwaitedStart, 'plan' | 'env' | 'backend' | 'unreadBy'> & { call: Promise<unknown> }
 
 /**
  * What is known of the machine, asked once, and once more by `again`, for when that failed; `recheck` reads its
@@ -465,6 +466,7 @@ function perPicture(info: BackendInfo, backend: string, model: string, gpu: Firs
 interface Offer {
   id: string
   model: string
+  unreadBy?: string
   engine: string
   /** The plugin of its engine, whose card says what became of it. */
   plugin: string
@@ -518,6 +520,7 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
         {
           id: 'start',
           model: model.name,
+          ...(readsNoChinese(model) && { unreadBy: model.name }),
           engine: backend.ownName ?? backend.name,
           plugin: backend.plugin,
           licence: model.licence,
@@ -546,6 +549,7 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
         {
           id: plan.id,
           model: plan.model.name,
+          ...(readsNoChinese(plan.model) && { unreadBy: plan.model.name }),
           engine: engine.name,
           plugin: engine.plugin,
           licence: { ...plan.licence, text: licenceLink(plan) },
@@ -684,11 +688,11 @@ function LocalWay({
   const server = useStore(store, (s) => !!s.server)
   const [starting, setStarting] = useState(false)
   const gpu = lookup && !(lookup instanceof Error) ? lookup.gpu : undefined
-  const download = ({ start }: Offer) => {
+  const download = ({ start, unreadBy }: Offer) => {
     setStarting(true)
     const ask = start()
     void ask.call.catch(act.failed).finally(() => setStarting(false))
-    started(ask)
+    started(unreadBy ? { ...ask, unreadBy } : ask)
   }
   let line: ReactNode
   let next: Next | undefined
@@ -898,10 +902,12 @@ export function StartWays({
   store,
   started,
   lead,
+  notice,
 }: {
   store: Store
   started(ask: StartAsk): void
   lead?: RefObject<HTMLButtonElement | null>
+  notice?(unreadBy: string): ReactNode
 }) {
   const member = useStore(store, (s) => s.server?.role === 'member')
   const server = useStore(store, (s) => !!s.server)
@@ -956,6 +962,7 @@ export function StartWays({
   const cloudLeads = !offer && (member || lookup !== undefined)
   return (
     <>
+      {offer?.unreadBy && notice?.(offer.unreadBy)}
       <div className="start-ways">
         {member ? (
           <ServerWay store={store} />

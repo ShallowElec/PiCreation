@@ -7,7 +7,7 @@ import { makePicture, once } from '../actions'
 import { allSaved, send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { SaidCost } from '../canvas/prices'
-import type { Store } from '../store'
+import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { changeFilm } from './project'
 
@@ -76,8 +76,10 @@ export const makeFor = (
   keep?: (visit: string) => Promise<boolean>,
 ): Promise<void> =>
   once(store, entity.id, undefined, async () => {
+    const { current } = store.operation()
     const visit = keep && randomId()
-    if (visit && !((await keep(visit)) && (await allSaved('生成', [])))) return
+    if (visit && !((await keep(visit)) && current() && (await allSaved('生成', [])))) return
+    if (!current() || !holds(store.state, 'edit') || !holds(store.state, 'run')) return
     await makePicture(store, recipe, said, { added: (card) => becomesMain(store, entity, card), visit })
   })
 
