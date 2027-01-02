@@ -21,6 +21,7 @@ import {
 } from './image'
 import { ASSET_ID } from './mediaId'
 import { pathFree, pathFreeRecipe, pathIn, type ChoiceKind, type FileFacts } from './models'
+import { sentRecipe } from './promptLanguage'
 import { namesOf } from './refs'
 import { mapCalls, withoutFiles, type Step, type StepCallRecord } from './steps'
 
@@ -61,7 +62,7 @@ export function withoutProjectFiles(step: Step): Step {
 /** A studio recipe without its inputs would run a different task. Only project copies carry those inputs. */
 export function standaloneRecipe(recipe: Recipe, facts: FileFacts, result?: Result): Recipe | null {
   if (needsProjectMedia(result, recipe)) return null
-  const written = pathFreeRecipe(recipe, facts)
+  const written = pathFreeRecipe(sentRecipe(recipe), facts)
   if (!written.source) return written
   const { source: _source, ...rest } = written
   return rest

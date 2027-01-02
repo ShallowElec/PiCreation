@@ -306,7 +306,9 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   d.models.forEach((m, i) => {
     const priced = (m.price?.length ?? 0) > 0
     if (!priced && !m.unpriced)
-      issues.push(`models[${i}] (${m.id}): no price; add its price rules from the docs, or unpriced: true when they give none`)
+      issues.push(
+        `models[${i}] (${m.id}): no price; add its price rules from the docs, with inputPrice where input pictures are charged, or unpriced: true when they give none`,
+      )
     if (priced && m.unpriced) issues.push(`models[${i}] (${m.id}): has a price and says unpriced: true; keep one`)
   })
   if (issues.length) return { issues }

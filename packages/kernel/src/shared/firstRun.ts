@@ -17,7 +17,7 @@ export interface StarterPlan {
   /** The Python environment of the backend that runs the model, `backend` being the backend's id and `name` its name. */
   engine: { plugin: string; backend: string; env: string; name: string; bytes?: number }
   /** The model's page on a model site. */
-  model: { name: string; page: string }
+  model: { name: string; page: string; promptLanguages?: string[] }
   /** The download upstream that owns the page, whose status says where the files come from now. */
   upstream?: string
 }

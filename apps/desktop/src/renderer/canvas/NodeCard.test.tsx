@@ -1136,6 +1136,26 @@ it.each<[string, { check?: () => Promise<JobCheck>; steps?: () => Promise<StepCh
   expect({ said, started: started.mock.calls }).toEqual({ said: false, started: [[['n1'], undefined]] })
 })
 
+it('an existing card warns before Enter, hides the old translation and still lets the person run the new original', async () => {
+  const execute = vi.spyOn(api, 'execute').mockClear().mockResolvedValue({ ok: true, rev: 1, result: null })
+  const info = { ...backend, models: backend.models.map((m) => ({ ...m, promptLanguages: ['en'] })) }
+  const english = [{ of: '灯塔', text: 'a lighthouse' }]
+  const store = storeWith(picture({ results: [], recipe: { ...recipe, prompt: '灯塔', english } }), [], undefined, info)
+  const run = vi.fn()
+  const page = mount(soloCard(store, { actions: { ...actions, run } }))
+  expect(page.text()).toContain('a lighthouse')
+  const field = '描述你想要的画面，回车生成'
+  await page.type(field, 'a pier')
+  expect(page.text()).not.toContain('看不懂中文提示词')
+  await page.type(field, '码头')
+  expect(page.text()).toContain('SDXL 看不懂中文提示词')
+  expect(page.text()).not.toContain('a lighthouse')
+  expect(execute).not.toHaveBeenCalled()
+  await page.press(field, 'Enter')
+  expect(run).toHaveBeenCalledExactlyOnceWith('n1')
+  expect(commandsOf(execute)).toMatchObject([{ command: 'image.setRecipe', args: { recipe: { prompt: '码头' } } }])
+})
+
 it('a card with no words yet names its price, so typing them and Enter makes it at that', async () => {
   vi.useFakeTimers()
   const cost = { amount: 0.04, currency: 'USD' }
@@ -2509,6 +2529,32 @@ it('a text’s card shows its words, and sends what is written in it once the ca
     shown: true,
     sent: { command: 'node.setParams', args: { id: 't1', params: { text: '雨中灯塔' } } },
   })
+})
+
+it('a linked snippet previews its live words in the language notice as well as the joined prompt', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const store = fed('after', 'at night')
+  const { doc, backend } = store.state
+  const english = [{ of: '灯塔，日出', text: 'a lighthouse at sunrise' }]
+  const n1 = picture({ textMode: 'after', recipe: { ...recipe, prompt: '灯塔', english } })
+  store.set({
+    backend: { ...backend, models: backend.models.map((m) => ({ ...m, promptLanguages: ['en'] })) },
+    doc: { ...doc, nodes: { ...doc.nodes, n1 } },
+  })
+  const page = mount(
+    <>
+      <TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected feeds dimmed={false} />
+      {soloCard(store, { wired: 'prompt:e1' })}
+    </>,
+  )
+  await page.type('写下可复用的提示词', '日出')
+  expect(page.text()).toContain('灯塔，日出')
+  expect(page.text()).toContain('a lighthouse at sunrise')
+  expect(page.text()).not.toContain('看不懂中文提示词')
+  await page.type('写下可复用的提示词', '日落')
+  expect(page.text()).toContain('灯塔，日落')
+  expect(page.text()).toContain('SDXL 看不懂中文提示词')
+  expect(page.text()).not.toContain('a lighthouse at sunrise')
 })
 
 it('a picture runs on the words just written in the text it takes them from, before the document shows them', async () => {

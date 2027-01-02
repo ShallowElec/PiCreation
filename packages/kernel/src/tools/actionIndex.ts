@@ -28,6 +28,8 @@ export const personOnly: Readonly<Record<string, string>> = {
   resumeAgent: 'Only the person can resume a stopped agent.',
   agentLayout: 'Only the person can consent to sending a prompt or picture to the selected model.',
   agentLayoutAbort: 'Only the page that requested a layout can cancel it.',
+  agentTranslate: 'Only the person can send prompts to the selected model. Write the prompt in English with edit_recipes instead.',
+  agentTranslateAbort: 'Only the page that requested a translation can cancel it.',
   agentAbort: 'Only the person can stop the current turn.',
   agentPause: 'Only the person can pause the current turn.',
   agentCutDecide: 'Only the person can accept or reject a proposed edit.',

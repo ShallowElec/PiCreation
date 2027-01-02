@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { classifyModel } from '@picreation/kernel/testing'
-import type { ModelEntry, ModelFamily } from '@picreation/plugin-api'
+import { readManifest, type ModelEntry, type ModelFamily } from '@picreation/plugin-api'
 import { choicesFrom, RULES } from './models.ts'
 import { videoRow } from './video.ts'
 
@@ -19,6 +19,13 @@ const entry = (rest: Partial<ModelEntry>): ModelEntry => ({
   source: {},
   card: { name: 'm' },
   ...rest,
+})
+
+it('identifies the Stable Diffusion starter families before download', async () => {
+  const parsed = readManifest(JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8')))
+  if (!parsed.ok) throw new Error(parsed.reason)
+  const plans = parsed.manifest.contributes?.starterPlans ?? []
+  expect(Object.fromEntries(plans.map((p) => [p.id, p.family]))).toMatchObject({ 'sdxl-turbo': 'sdxl', sd15: 'sd1', sdxl: 'sdxl' })
 })
 
 describe('the models the server can load', () => {

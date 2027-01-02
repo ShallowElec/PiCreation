@@ -25,6 +25,7 @@ import type { DirectionInput } from './agentDirection'
 import type { FilmAssistInput } from './agentFilmAssist'
 import { CutEdits } from './cutDesk'
 import { layoutInput, parseLayout } from './agentLayout'
+import { parseTranslation, translateInput } from './agentTranslate'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import {
@@ -66,7 +67,7 @@ import { notAttached, pointedLines, picturesSent, quotedPassage, type SentPictur
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
-import type { ContinuityRequest, DirectionRequest, FilmAssistRequest, LayoutRequest } from './shared/calls/agent'
+import type { ContinuityRequest, DirectionRequest, FilmAssistRequest, LayoutRequest, TranslateRequest } from './shared/calls/agent'
 import type { CutDesk, CutPreview, DeskAction, DeskResult } from './shared/cutDesk'
 import type { Finding } from './shared/finish'
 import { messageOf, worded } from './shared/reason'
@@ -103,7 +104,7 @@ const NO_PROVIDER = '先在「设置 › 小派」中登录模型提供商'
 const TAKEN = '小派在这个页面上正在为另一个令牌工作'
 const ELSEWHERE = '小派正在做另一台设备上交代的事，等它做完再说'
 const CHANGED_MODEL = '小派的提供商或模型已变更，请重新确认后再试'
-type OneShot = '布局规划' | '画面检查' | '看画面' | '剪辑辅助'
+type OneShot = '布局规划' | '提示词翻译' | '画面检查' | '看画面' | '剪辑辅助'
 type Send = (
   message: Pick<Parameters<typeof BuiltInAgent.once>[2], 'systemPrompt' | 'text' | 'image'>,
   current?: () => void,
@@ -1100,6 +1101,12 @@ export class AgentService {
     })
   }
 
+  translate(request: TranslateRequest, caller: CallContext = {}) {
+    return this.#once('提示词翻译', request, caller, async (_session, _signal, send) =>
+      parseTranslation(await send(translateInput(request)), request),
+    )
+  }
+
   continuity(request: ContinuityRequest, caller: CallContext = {}) {
     return this.#once('画面检查', request, caller, async (session, signal, send) => {
       if (!this.#o.continuityInput) throw new KernelError('unavailable', '当前项目无法检查画面')
@@ -1135,7 +1142,7 @@ export class AgentService {
   /** A page supplies a cancellation id, never credentials or a ledger id. All sheets share one turn and cap. */
   async #once<T>(
     task: OneShot,
-    request: LayoutRequest | ContinuityRequest | DirectionRequest | FilmAssistRequest,
+    request: LayoutRequest | TranslateRequest | ContinuityRequest | DirectionRequest | FilmAssistRequest,
     caller: CallContext,
     work: (session: Session, signal: AbortSignal, send: Send) => Promise<T>,
   ) {
@@ -1166,7 +1173,7 @@ export class AgentService {
           throw new KernelError('conflict', CHANGED_MODEL)
         const model = await models.resolve(choice.provider, choice.model)
         if (model.id !== request.model) throw new KernelError('conflict', CHANGED_MODEL)
-        const picture = 'task' in request ? request.task.type === 'vision' : 'range' in request || request.asset
+        const picture = 'task' in request ? request.task.type === 'vision' : 'range' in request || ('asset' in request && request.asset)
         if (picture && !model.input.includes('image'))
           throw new KernelError('refused', '小派当前的模型不支持看图，请在「设置 › 小派」换用支持图片的模型')
         const verify = () => {
@@ -1781,6 +1788,7 @@ export class AgentService {
       at: Date.now(),
       ...(personal && { privateOwner: holderOf(running.caller.principal) }),
       ...(running.learningUnavailable && { warning: '本轮未使用记忆与技能。请在「设置 › 小派」检查本机记录。' }),
+      ...(running.learning?.warning && { warning: running.learning.warning }),
       ...ended,
       ...(running.edits?.hint && { edits: running.edits }),
       ...(running.step && { step: running.step }),

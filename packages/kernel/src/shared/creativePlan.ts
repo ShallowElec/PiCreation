@@ -1,6 +1,7 @@
 /** One projection from editable intent to a model at a particular running place. No files or plugin code required. */
 import type { ControlChoice, CreativeInput, CreativeTools, ModelChoice } from '@picreation/plugin-api'
 import type { Offering, Recipe } from './image'
+import { sentRecipe } from './promptLanguage'
 import { regionProblem, type Motion } from './regions'
 import { costsNothing } from './models'
 import { studioInstructions, studioProblem, studioSize, studioTitle } from './studio'
@@ -91,12 +92,8 @@ function planControl(
 }
 
 /** Also used with just the input roles while planning. Dimensions, when known, are those of the original, not a thumbnail. */
-export function creativePlan(
-  info: Offering | undefined,
-  recipe: Recipe,
-  inputs: readonly CreativeSource[],
-  backend?: string,
-): CreativePlan {
+export function creativePlan(info: Offering | undefined, asked: Recipe, inputs: readonly CreativeSource[], backend?: string): CreativePlan {
+  const recipe = sentRecipe(asked)
   const plan: CreativePlan = { tools: {}, prompt: recipe.prompt, inactive: [], references: 0 }
   const model = info?.models.find((m) => m.id === recipe.model && (backend === undefined || !('backends' in info) || m.backend === backend))
   const stated = model?.creative
