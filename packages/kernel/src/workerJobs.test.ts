@@ -86,10 +86,10 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  await Promise.all(open.splice(0).map((jobs) => jobs.close()))
   vi.useRealTimers()
   vi.mocked(appendWhole).mockReset()
   failed.mockClear()
-  await Promise.all(open.splice(0).map((jobs) => jobs.close()))
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -212,6 +212,22 @@ it('tells a client how its job ended once the journal can be written again, as a
   expect((await events(await restart(jobs), id)).at(-1)).toMatchObject({ type: 'done' })
 })
 
+it('never retries a completion in the old worker after it closed', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const refused = Promise.withResolvers<void>()
+  failed.mockImplementationOnce(() => refused.resolve())
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  await running.make('picture')
+  await refused.promise
+  await jobs.close()
+  vi.mocked(appendWhole).mockClear()
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(appendWhole).not.toHaveBeenCalled()
+})
+
 it('goes on with the queue while one journal cannot be written, and tells how that job ended after the third try', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
@@ -261,15 +277,98 @@ it('reads a journal with part of a line in it that did not fit and could not be 
   expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
 })
 
-it('leaves no journal of a job it refused as that could not be written', async () => {
-  const jobs = await start()
-  vi.mocked(appendWhole).mockImplementationOnce(async (file) => {
-    // The system has made the file by then.
-    await appendFile(file, '')
-    throw FULL
+/** Stop an append before it reports whether the line reached the disk. */
+function holdLine() {
+  const writing = Promise.withResolvers<string>()
+  const release = Promise.withResolvers<void>()
+  vi.mocked(appendWhole).mockImplementationOnce(async (...line) => {
+    await append(...line)
+    writing.resolve(basename(line[0], '.jsonl'))
+    await release.promise
   })
-  await expect(jobs.submit('b', REQUEST, randomUUID(), C, ALICE)).rejects.toThrow('ENOSPC')
+  return { writing: writing.promise, release }
+}
+
+it('leaves no receipt or journal for either submit when the first line fails', async () => {
+  const jobs = await start()
+  const { writing, release } = holdLine()
+  const first = jobs.submit('b', REQUEST, 'k', C, ALICE)
+  const id = await writing
+  const replies = Promise.allSettled([first, jobs.submit('b', REQUEST, 'k', C, ALICE)])
+  const listed = jobs.list(C)
+  const stream = jobs.events(id, 0, C, vi.fn(), vi.fn())
+  release.reject(FULL)
+  expect(await replies).toEqual([
+    { status: 'rejected', reason: FULL },
+    { status: 'rejected', reason: FULL },
+  ])
+  expect(listed.jobs).toEqual([])
+  expect(stream).toBeNull()
+  expect(jobs.list(C).jobs).toEqual([])
   expect(await readdir(join(dir, 'jobs'))).toEqual([])
+})
+
+it.each(['job', 'account'])('withdraws both submissions when the %s is cancelled during the first write', async (by) => {
+  const jobs = await start()
+  const { writing, release } = holdLine()
+  const first = jobs.submit('b', REQUEST, 'k', C, ALICE)
+  const id = await writing
+  const replies = Promise.allSettled([first, jobs.submit('b', REQUEST, 'k', C, ALICE)])
+  const cancelled = by === 'job' ? jobs.cancel(id, C) : jobs.cancelAccount(ALICE.id)
+  release.resolve()
+  await cancelled
+  expect(await replies).toMatchObject([
+    { status: 'rejected', reason: { code: 'refused' } },
+    { status: 'rejected', reason: { code: 'refused' } },
+  ])
+  expect(jobs.list(ADMIN).queue).toEqual([])
+  expect((await restart(jobs)).list(C).jobs).toEqual([])
+  expect(asked).toEqual([])
+})
+
+it.each(['retry', 'restart'])('only runs a job whose start could not be recorded once, after a %s', async (after) => {
+  let jobs = await start()
+  jobs.pause()
+  const id = await jobs.submit('b', REQUEST, 'k', C, ALICE)
+  const other = await jobs.submit('b', { ...REQUEST, prompt: '另一张' }, 'k', D, BOB)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  jobs.resume()
+  const next = await run(0)
+  expect(next.request.prompt).toBe('另一张')
+  expect(jobs.list(C).jobs).toMatchObject([{ job: id, status: 'queued', seq: 0 }])
+  const done = Promise.withResolvers<void>()
+  jobs.events(other, 0, D, vi.fn(), done.resolve)
+  await next.make('other')
+  await done.promise
+  if (after === 'restart') jobs = await restart(jobs)
+  else await vi.advanceTimersByTimeAsync(5_000)
+  await (await run(1)).make('picture')
+  expect((await events(jobs, id)).map(({ seq, type }) => [seq, type])).toEqual([
+    [0, 'queued'],
+    [1, 'running'],
+    [2, 'done'],
+  ])
+  expect(asked.map((job) => job.request.prompt)).toEqual(['另一张', REQUEST.prompt])
+})
+
+it.each(['close', 'cancel'])('does not start the engine after a %s while recording the start', async (action) => {
+  const jobs = await start()
+  jobs.pause()
+  const id = await jobs.submit('b', REQUEST, 'k', C, ALICE)
+  const { writing, release } = holdLine()
+  jobs.resume()
+  await writing
+  const cancelled = action === 'cancel' ? jobs.cancel(id, C) : undefined
+  const order: string[] = []
+  const closed = jobs.close().then(() => order.push('closed'))
+  await new Promise((resolve) => setImmediate(resolve))
+  order.push('written')
+  release.resolve()
+  await Promise.all([closed, cancelled])
+  expect(order).toEqual(['written', 'closed'])
+  expect(asked).toEqual([])
+  expect((await restart(jobs)).list(C).jobs).toMatchObject(action === 'cancel' ? [] : [{ job: id, status: 'interrupted' }])
 })
 
 it('runs one job at a time while the refusal of another is being recorded', async () => {

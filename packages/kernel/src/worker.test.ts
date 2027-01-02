@@ -268,6 +268,32 @@ async function events(job: string, from = 0, token = TOKEN, at = base): Promise<
   return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data ?? '') as JobEvent)
 }
 
+it('recovers a receipt by key when jobsList arrives before the worker has finished accepting the submit', async () => {
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const original = worker.files.has.bind(worker.files)
+  const has = vi.spyOn(worker.files, 'has').mockImplementationOnce(async (inputs) => {
+    checking.resolve()
+    await release.promise
+    return original(inputs)
+  })
+  worker.jobs.pause()
+  try {
+    const key = randomUUID()
+    const submitting = worker.dispatch('jobsSubmit', ['fake', request, key], {})
+    await checking.promise
+    const recovered = worker.dispatch('jobsList', [], {})
+    release.resolve()
+    const { job } = (await submitting) as { job: string }
+    const listed = (await recovered) as JobList
+    await worker.dispatch('jobsCancel', [job], {})
+    expect(listed.jobs).toContainEqual(expect.objectContaining({ key, job, seq: 0 }))
+  } finally {
+    has.mockRestore()
+    worker.jobs.resume()
+  }
+})
+
 it('runs a job on a backend of its own and hands out what it made by the job and the file’s index', async () => {
   const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'k1'], {})) as { job: string }
   const done = (await events(job)).at(-1)

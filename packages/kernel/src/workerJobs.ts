@@ -72,8 +72,6 @@ export const callerOf = (principal: Principal | undefined): Caller => ({
 /** What a job made, as its journal holds it: its files in the store. */
 type Kept = Pick<Extract<JobEvent, { type: 'done' }>, 'outputs' | 'seed' | 'cost' | 'note'>
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
-
 /** Whether a journal must have `event`, unlike how far a run is: it is synced to the disk, and written later if not now. */
 const lasting = (event: JobEvent): boolean => event.type !== 'progress' && event.type !== 'preview'
 
@@ -132,8 +130,10 @@ interface Job {
   events: JobEvent[]
   /** What its journal still lacks, in order. */
   unwritten: JobEvent[]
-  /** Whether that is being written again (`#again`). */
-  again: boolean
+  /** The first line reserves the key, but earns a receipt only once written. False if withdrawn meanwhile. */
+  submitting?: Promise<boolean>
+  /** When to try the journal again, or take another turn to start. */
+  retry?: NodeJS.Timeout
   next: number
   /** Its journal's writes, one after the other. */
   writing: Promise<void>
@@ -203,6 +203,8 @@ function next(queued: Job[], started: ReadonlyMap<string, number>, ended: Ended 
 export class WorkerJobs {
   readonly #deps: JobsDeps
   readonly #jobs = new Map<string, Job>()
+  /** Removed jobs no longer appear in the queue, but close still waits for their journals. */
+  readonly #removing = new Set<Promise<void>>()
   #queue: Job[] = []
   readonly #gpu: Line = { started: new Map() }
   /** Of the models that run on the processor alone: an object is selected while a video holds the GPU. */
@@ -279,7 +281,6 @@ export class WorkerJobs {
       files: [],
       events,
       unwritten: [],
-      again: false,
       next: (events.at(-1)?.seq ?? -1) + 1,
       writing: Promise.resolve(),
       listeners: new Set(),
@@ -298,14 +299,14 @@ export class WorkerJobs {
   }
 
   /**
-   * Numbers `happened` and appends it to `job`'s journal, then tells those listening. The job's status changes at once, so
-   * a call right after sees it.
+   * Numbers `happened` and appends it to `job`'s journal, then tells those listening. Only a start waits for the
+   * journal before changing status: until then the job can still be removed from the queue.
    */
   #record(job: Job, happened: Happened): Promise<void> {
     const event = { ...happened, seq: job.next++, at: this.#deps.now() } as JobEvent
-    this.#apply(job, event)
+    if (event.type !== 'running') this.#apply(job, event)
     job.unwritten.push(event)
-    return this.#write(job)
+    return this.#write(job, event.type)
   }
 
   /** Records how `job` went on. A journal that cannot be written holds up nobody else's job, nor the worker: it is written later. */
@@ -317,28 +318,27 @@ export class WorkerJobs {
    * Writes `job`'s journal again after `error`, until it lacks nothing or the worker stops. Its end is heard once it was
    * refused often enough, as whoever follows it would wait for good for a disk that nobody makes room on.
    */
-  #again(job: Job, error: unknown): void {
+  #again(job: Job, error: unknown, refused = 1): void {
     this.#deps.failed('could not record how a job went on, so it is tried again', error)
-    if (job.again) return
-    job.again = true
-    void (async () => {
-      for (let refused = 1; job.unwritten.length && !this.#closed; refused++) {
-        if (refused >= HEARD_AFTER && ENDED.has(job.status)) this.#tell(job, job.unwritten)
-        await wait(AGAIN_MS)
-        await this.#write(job).catch((error: unknown) => this.#again(job, error))
-      }
-      job.again = false
-    })()
+    if (job.retry || this.#closed || !this.#jobs.has(job.id)) return
+    if (refused >= HEARD_AFTER && ENDED.has(job.status)) this.#tell(job, job.unwritten)
+    job.retry = setTimeout(() => {
+      delete job.retry
+      if (this.#closed) return
+      if (job.status === 'queued') this.#pump()
+      else if (job.unwritten.length) this.#write(job).catch((error: unknown) => this.#again(job, error, refused + 1))
+    }, AGAIN_MS).unref()
   }
 
   /** Appends what `job`'s journal lacks, then tells those listening: but for `#again`, they hear nothing it could lose. */
-  #write(job: Job): Promise<void> {
+  #write(job: Job, recording?: JobEvent['type']): Promise<void> {
     const written = job.writing.then(async () => {
+      // Close drains an acceptance and a result already being kept, never a retry. A run stopped by closing
+      // stays running in the journal, so the next start says it was interrupted rather than failed.
+      if (this.#closed && recording !== 'queued' && recording !== 'done') return
       const events = job.unwritten.splice(0)
       const [first] = events
-      // A run that ends because the worker is stopping stays running in the journal, so the next start says it was
-      // interrupted rather than failed. One whose files `close` waited for is done.
-      if (!first || (this.#closed && !events.some((event) => event.type === 'done'))) return
+      if (!first) return
       const lines = (some: JobEvent[]) => some.map((event) => `${JSON.stringify(event)}\n`).join('')
       try {
         await appendWhole(this.#file(job.id), lines(events), {
@@ -348,9 +348,12 @@ export class WorkerJobs {
           start: () => lines(job.events.filter((event) => event.seq < first.seq)),
         })
       } catch (error) {
-        job.unwritten.unshift(...events.filter(lasting))
+        // A start is the queued job's only write. Retry it in its own turn, never the line alone.
+        if (first.type === 'running') job.next = first.seq
+        else job.unwritten.unshift(...events.filter(lasting))
         throw error
       }
+      if (first.type === 'running') this.#apply(job, first)
       this.#tell(job, events)
     })
     // The next write goes ahead after one that failed; that one's caller hears why.
@@ -391,17 +394,18 @@ export class WorkerJobs {
    */
   async submit(backend: string, request: JobRequest, key: string, caller: Caller, account: Account): Promise<string> {
     const { client } = caller
-    const inputs = storedIn(request)
-    const held = new Set(await this.#deps.store.has(inputs))
-    // Looked for after the last wait, so the same submit come again meanwhile finds the job the first made.
     const made = [...this.#jobs.values()].find((job) => job.client === client && job.key === key)
-    if (made) return made.id
-    if (this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
+    const job = made ?? this.#submission(backend, request, key, client, account)
+    if (job.submitting && !(await job.submitting)) throw new KernelError('refused', '任务已取消')
+    return job.id
+  }
+
+  /** Reserve the key before even checking the store, so retries share the outcome, including a refusal. */
+  #submission(backend: string, request: JobRequest, key: string, client: string, account: Account): Job {
+    if (this.#closed || this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
     const line = this.#deps.processorOnly(backend, request.model) ? this.#processor : this.#gpu
     if (this.#waiting(line).filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
       throw new KernelError('refused', '你的排队任务已达上限')
-    const missing = inputs.filter((sha256) => !held.has(sha256))
-    if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
     const id = `j-${randomBytes(8).toString('hex')}`
     const job: Job = {
       id,
@@ -416,22 +420,42 @@ export class WorkerJobs {
       files: [],
       events: [],
       unwritten: [],
-      again: false,
       next: 0,
       writing: Promise.resolve(),
       listeners: new Set(),
     }
     this.#jobs.set(id, job)
-    await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request }).catch(async (error: unknown) => {
-      this.#jobs.delete(id)
-      // What there is of its journal is of no job, and each start would tell of it. The client hears why the job is refused.
-      await rm(this.#file(id), { force: true }).catch(() => undefined)
-      throw error
-    })
+    job.submitting = this.#enqueue(job, key)
+    return job
+  }
+
+  async #enqueue(job: Job, key: string): Promise<boolean> {
+    const { id, client, account, backend, request } = job
+    let accepted = false
+    try {
+      const inputs = storedIn(request)
+      const held = new Set(await this.#deps.store.has(inputs))
+      if (this.#closed || this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
+      const missing = inputs.filter((sha256) => !held.has(sha256))
+      if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
+      if (job.status !== 'cancelled') await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request })
+      if (job.status === 'cancelled') return false
+      accepted = true
+    } finally {
+      if (!accepted) {
+        try {
+          // A refused or withdrawn first line must not turn into a job on restart.
+          if (job.next) await rm(this.#file(id), { force: true })
+        } finally {
+          this.#jobs.delete(id)
+        }
+      }
+    }
+    delete job.submitting
     this.#queue.push(job)
     this.#pump()
     this.#deps.activity?.()
-    return id
+    return true
   }
 
   /** What a backend offers changed, as once it told it after a start: a queued job may be the processor's line's only now. */
@@ -445,9 +469,12 @@ export class WorkerJobs {
   }
 
   /** The queued jobs of `line`. */
-  #waiting(line: Line): Job[] {
+  #waiting(line: Line, readyOnly = false): Job[] {
     const beside = line === this.#processor
-    return this.#queue.filter(({ backend, request }) => this.#deps.processorOnly(backend, request.model) === beside)
+    return this.#queue.filter((job) => {
+      if (readyOnly && job.retry) return false
+      return this.#deps.processorOnly(job.backend, job.request.model) === beside
+    })
   }
 
   /** Whether a job runs, or waits its turn in a queue that is not closing. */
@@ -462,7 +489,7 @@ export class WorkerJobs {
   #start(line: Line): void {
     if (line.running || this.#closed || this.#paused) return
     const now = this.#deps.now()
-    const job = next(this.#waiting(line), line.started, line.ended, now)
+    const job = next(this.#waiting(line, true), line.started, line.ended, now)
     if (!job) return
     this.#queue = this.#queue.filter((queued) => queued !== job)
     line.started.set(job.account.id, now)
@@ -473,7 +500,9 @@ export class WorkerJobs {
       .catch((error: unknown) => this.#deps.log(`job ${job.id} could not be recorded: ${String(error)}`))
       .finally(() => {
         delete line.running
-        line.ended = this.#ended(line, job)
+        if (job.status === 'queued') {
+          if (job.retry && !this.#closed && this.#jobs.has(job.id)) this.#queue.push(job)
+        } else line.ended = this.#ended(line, job)
         this.#pump()
         this.#deps.activity?.()
       })
@@ -491,9 +520,16 @@ export class WorkerJobs {
     const { job } = running
     const refused = this.#deps.refused?.(job.backend, job.request.model, job.account)
     if (refused !== undefined) return this.#recordSurely(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
-    this.gpuChanged()
-    await this.#recordSurely(job, { type: 'running' })
+    try {
+      await this.#record(job, { type: 'running' })
+    } catch (error) {
+      this.#again(job, error)
+      return
+    }
+    if (this.#closed || !this.#jobs.has(job.id)) return
     const { signal } = running.stop
+    if (signal.aborted) return this.#recordSurely(job, { type: 'cancelled', gpuSeconds: 0 })
+    this.gpuChanged()
     const gpuSeconds = () => {
       this.#endTurn(running)
       return running.gpuMs / 1000
@@ -563,7 +599,7 @@ export class WorkerJobs {
   /** Records an event the run goes on without, such as its progress: one that cannot be written is only logged. */
   #noted(job: Job, happened: Happened): void {
     // A preview read after the run ended belongs to no event.
-    if (job.status !== 'running') return
+    if (this.#closed || job.status !== 'running') return
     this.#record(job, happened).catch((error: unknown) => this.#deps.failed(`could not record a job's ${happened.type}`, error))
   }
 
@@ -596,7 +632,7 @@ export class WorkerJobs {
    */
   gpuChanged(): void {
     const { running } = this.#gpu
-    if (!running || running.unanswered) return
+    if (!running || running.unanswered || running.job.status !== 'running') return
     const plugin = this.#deps.pluginOf(running.job.backend)
     const held = plugin !== undefined && this.#deps.turn() === plugin
     if (held && running.since === undefined) running.since = this.#deps.now()
@@ -615,7 +651,7 @@ export class WorkerJobs {
    */
   events(id: string, from: number, caller: Caller, listener: (event: JobEvent) => void, ended: () => void): (() => void) | null {
     const job = this.#owned(id, caller)
-    if (!job) return null
+    if (!job || job.submitting) return null
     for (const event of job.events) if (event.seq >= from) listener(event)
     // From the events heard, not the status, which changes before its event is: an acknowledgement follows the end.
     if (job.events.some((event) => ENDED.has(event.type as JobStatus))) {
@@ -643,18 +679,30 @@ export class WorkerJobs {
   /** Removes a queued job, journal and all; stops a running one, which then ends as cancelled. */
   async cancel(id: string, caller: Caller): Promise<void> {
     const job = this.#job(id, caller)
+    if (job.submitting) {
+      job.status = 'cancelled'
+      await job.submitting
+      return
+    }
     const running = this.#running().find((r) => r.job === job)
-    if (running) return running.stop.abort(new Error('已取消'))
+    if (running && job.status !== 'queued') return running.stop.abort(new Error('已取消'))
     if (job.status !== 'queued') return
     this.#queue = this.#queue.filter((queued) => queued !== job)
-    this.#jobs.delete(id)
+    const removed = this.#remove(job)
     this.#deps.activity?.()
-    // Its first line may still be on its way to the disk.
-    await job.writing
-    await rm(this.#file(id), { force: true })
+    await removed
     // Those following it hear it end; the journal that would number the event is gone.
     const event: JobEvent = { type: 'cancelled', gpuSeconds: 0, seq: job.next, at: this.#deps.now() }
     for (const listener of job.listeners) listener(event)
+  }
+
+  /** A start or an acknowledgement may still be on its way to disk. */
+  #remove(job: Job): Promise<void> {
+    this.#jobs.delete(job.id)
+    clearTimeout(job.retry)
+    const removed = job.writing.then(() => rm(this.#file(job.id), { force: true }))
+    this.#removing.add(removed)
+    return removed.finally(() => this.#removing.delete(removed))
   }
 
   /**
@@ -679,8 +727,10 @@ export class WorkerJobs {
   /** Cancels every job of account `account` queued or running. */
   async cancelAccount(account: string): Promise<void> {
     const admin: Caller = { client: 'owner', admin: true }
-    for (const job of [...this.#running().map((r) => r.job), ...this.#queue])
-      if (job.account.id === account) await this.cancel(job.id, admin)
+    const cancelling: Promise<void>[] = []
+    for (const job of this.#jobs.values())
+      if (job.account.id === account && !ENDED.has(job.status)) cancelling.push(this.cancel(job.id, admin))
+    await Promise.all(cancelling)
   }
 
   /** Starts no new job until `resume`. */
@@ -708,8 +758,18 @@ export class WorkerJobs {
   /** The client has what job `id` made: it is kept 24 hours more. */
   async ack(id: string, caller: Caller): Promise<void> {
     const job = this.#job(id, caller)
-    if (!ENDED.has(job.status)) throw new KernelError('conflict', '任务还没结束')
+    if (job.submitting || !ENDED.has(job.status)) throw new KernelError('conflict', '任务还没结束')
     if (job.acked === undefined) await this.#recordSurely(job, { type: 'acked' })
+  }
+
+  /** A client recovering or cancelling by key must not miss a submit whose answer is still on the way. */
+  async receipts(caller: Caller): Promise<JobList> {
+    const pending: Promise<boolean>[] = []
+    for (const job of this.#jobs.values()) {
+      if (job.submitting && (caller.admin || job.client === caller.client)) pending.push(job.submitting)
+    }
+    if (pending.length) await Promise.allSettled(pending)
+    return this.list(caller)
   }
 
   /**
@@ -718,7 +778,7 @@ export class WorkerJobs {
    */
   list(caller: Caller): JobList {
     const jobs: JobSummary[] = [...this.#jobs.values()]
-      .filter((job) => job.client === caller.client && job.acked === undefined)
+      .filter((job) => !job.submitting && job.client === caller.client && job.acked === undefined)
       .sort((a, b) => a.n - b.n)
       .map((job) => ({
         job: job.id,
@@ -777,10 +837,7 @@ export class WorkerJobs {
     const now = this.#deps.now()
     for (const job of [...this.#jobs.values()]) {
       if (job.acked === undefined || now - job.acked <= ACKED_MS) continue
-      this.#jobs.delete(job.id)
-      await job.writing
-      job.unwritten = []
-      await rm(this.#file(job.id), { force: true })
+      await this.#remove(job)
     }
     const referenced = new Set([...this.#jobs.values()].flatMap((job) => [...storedIn(job.request), ...job.files]))
     await this.#deps.store.sweep(referenced, now)
@@ -793,6 +850,11 @@ export class WorkerJobs {
   async close(): Promise<void> {
     this.#closed = true
     await Promise.all(this.#running().flatMap(({ keeping, over }) => (keeping && over ? [over] : [])))
-    await Promise.all([...this.#jobs.values()].map((job) => job.writing))
+    const writing: Promise<unknown>[] = [...this.#removing]
+    for (const job of this.#jobs.values()) {
+      clearTimeout(job.retry)
+      writing.push(job.submitting ?? job.writing)
+    }
+    await Promise.allSettled(writing)
   }
 }
