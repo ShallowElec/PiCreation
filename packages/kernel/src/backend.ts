@@ -559,7 +559,7 @@ function doesItself(m: ModelChoice, all: Capability[]): ModelChoice {
  * plugin's `recipeFields` (by their ids, `recipeFields`), so no two may share an id. The card says what a person can do
  * about it; `fix`, for the log, tells the plugin's author what to change.
  */
-function accepted(catalog: BackendCatalog, recipeFields: readonly string[], remote: boolean): { kept: BackendCatalog; fix?: string } {
+function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { kept: BackendCatalog; fix?: string } {
   const refused = (problem: string, fix: string) => ({ kept: { ...catalog, ...nothing(problem) }, fix })
   for (const control of catalog.controls) {
     if ((control.matchSize !== undefined && control.matchSize !== true) || (control.fullRange !== undefined && control.fullRange !== true))
@@ -608,20 +608,16 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[], remo
   return {
     kept: {
       ...catalog,
-      models: catalog.models.map((model) => {
-        const m = remote ? workerModel(model) : model
-        return doesItself(withSampling(m, catalog, [m.samplingDefaults]), catalog.capabilities)
-      }),
+      models: catalog.models.map((m) => doesItself(withSampling(m, catalog, [m.samplingDefaults]), catalog.capabilities)),
     },
   }
 }
 
-/** Older workers and cached catalogs included family recommendations here. A workflow without a model key keeps its own values. */
-function workerModel({ rawSampling, ...model }: ModelChoice & Pick<BackendModel, 'rawSampling' | 'repo'>): ModelChoice {
-  if (rawSampling === true || model.fixed || model.opensInEngine || !(model.sha256 || model.family || model.identity || model.repo))
-    return model
-  const { samplingDefaults: _start, promptLanguages: _languages, ...known } = model
-  return known
+/** An old worker mixed its file configuration with family advice. Neither can be attributed to another copy of the file. */
+function workerModel({ rawSampling, ...model }: ModelChoice & Pick<BackendModel, 'rawSampling' | 'repo' | 'carriedBy'>) {
+  if (rawSampling || model.fixed || model.opensInEngine || !(model.sha256 || model.family || model.identity || model.repo)) return { model }
+  const { samplingDefaults, promptLanguages: _languages, ...known } = model
+  return { model: known, merged: samplingDefaults }
 }
 
 /**
@@ -1347,7 +1343,7 @@ export class Backends {
   /** A backend's catalog changed; `null` when it is gone. `edits`: the backend has `edit`. */
   catalog(backend: string, catalog: BackendCatalog | null, edits = false): void {
     const recipeFields = this.#declared.find((d) => d.id === backend)?.recipeFields ?? []
-    const { kept, fix } = catalog ? accepted(catalog, recipeFields, this.#proxies.has(backend)) : { kept: null }
+    const { kept, fix } = catalog ? accepted(catalog, recipeFields) : { kept: null }
     if (kept) this.#reportedCatalogs.set(backend, kept)
     else this.#reportedCatalogs.delete(backend)
     if (kept && edits) this.#edits.add(backend)
@@ -1869,9 +1865,13 @@ export class Backends {
     let index = 0
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
+      const remote = this.#proxies.has(id)
+      const live = remote && !this.#declared.find((d) => d.id === id)?.machineOffline
       return c.models
         .filter((m) => offered(id, m))
-        .map((m: ModelChoice & Pick<BackendModel, 'repo' | 'carriedBy'>) => {
+        .map((source: ModelChoice & Pick<BackendModel, 'repo' | 'carriedBy'>) => {
+          const worker = remote ? workerModel(source) : undefined
+          const m: typeof source = worker?.model ?? source
           const entry = entryOf(m, this.#files)
           const sha256 = entry?.sha256
           // Local engines are declared before proxies. Share only a visible file's facts, never a name match or a workflow.
@@ -1894,13 +1894,23 @@ export class Backends {
           const i = index++
           const at = first.get(m.id) ?? i
           if (at === i) first.set(m.id, i)
-          return { m, id, c, entry, file, i, at, elsewhere: this.#placeOf(m.id, account) === id ? 0 : 1 }
+          return {
+            m,
+            id,
+            c,
+            entry,
+            file,
+            merged: live ? worker?.merged : undefined,
+            i,
+            at,
+            elsewhere: this.#placeOf(m.id, account) === id ? 0 : 1,
+          }
         })
     })
     // Keep models in listing order, each with the chosen engine first. Resolve defaults only once all copies have been seen.
     const ordered = models
       .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || Number(!!a.m.unfit) - Number(!!b.m.unfit) || a.i - b.i)
-      .map(({ m, id, c, entry, file }) => {
+      .map(({ m, id, c, entry, file, merged }) => {
         const { family, repo, exact, series, fallback, promptLanguages } = this.#facts(m, entry, file)
         const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
         // A worker sends the library cards separately. Only the project merges them with the file's own configuration.
@@ -1910,6 +1920,8 @@ export class Backends {
               entry?.card.settings,
               ...(file?.starts ?? [m.samplingDefaults]),
               exact?.samplingDefaults,
+              // A live worker can report a distilled folder's actual settings even when it cannot label their origin.
+              merged,
               series?.samplingDefaults,
               fallback?.samplingDefaults,
             ])

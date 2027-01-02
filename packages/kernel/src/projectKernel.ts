@@ -1200,9 +1200,9 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   // A person's own state changed, on a server perhaps at another kernel, or was first read here.
-  const stopPersonNews = persons.on((account) => {
+  const stopPersonNews = persons.on((account, rollback) => {
     colab.preferencesChanged()
-    if (gateway) {
+    if (gateway && !rollback) {
       backends.reread(account)
       runtime.renameModelChoices()
     }

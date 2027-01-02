@@ -680,10 +680,31 @@ describe('Backends', () => {
       const exact = { samplingDefaults: { steps: 4, cfg: 1 }, promptLanguages: ['zh'] }
       backends.modelFamilies([], [sheet('fast', { repo: 'author/turbo' }, exact.samplingDefaults, exact.promptLanguages)])
       expect(backends.info(OWNER).models).toMatchObject([exact, exact])
+      backends.declare(engine, calls, { ...base, models: [cached] })
+      expect(backends.info(OWNER).models).toMatchObject([exact, exact])
       const fresh = { ...cached, rawSampling: true as const, samplingDefaults: { steps: 12 } }
       backends.declare(engine, calls, { ...base, models: [fresh] })
       const configured = { samplingDefaults: { steps: 12, cfg: 1 }, promptLanguages: ['en'] }
       expect(backends.info(OWNER).models).toMatchObject([configured, configured])
+    })
+
+    it('keeps an older live worker’s distilled folder settings ahead of the broad family, on that worker only', () => {
+      const backends = make()
+      const calls = {} as BackendCalls
+      backends.attach([declared[0]!], calls)
+      const family = 'hunyuan-video'
+      const base = { ...offering('m'), samplers: ['euler'] }
+      const model = { id: 'm', name: 'Video', tiers: [], family }
+      const samplingDefaults = { steps: 12, cfg: 1 }
+      const ordinary = { steps: 50, cfg: 6 }
+      backends.modelFamilies([{ id: family, samplingDefaults: ordinary }])
+      backends.catalog('local', { ...base, models: [model] })
+      const worker = { ...declared[1]!, machine: 'server' }
+      const catalog = { ...base, models: [{ ...model, samplingDefaults }] }
+      backends.declare(worker, calls, catalog)
+      expect(backends.info(OWNER).models.map((m) => m.samplingDefaults)).toEqual([ordinary, samplingDefaults])
+      backends.declare({ ...worker, machineOffline: true }, calls, catalog)
+      expect(backends.info(OWNER).models.map((m) => m.samplingDefaults)).toEqual([ordinary, ordinary])
     })
 
     it('distinguishes local variants by identity, not their shared name or family', () => {

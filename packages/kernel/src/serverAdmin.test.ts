@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import type { WorkerLink } from './gatewayLink'
+import { queryModels } from './modelQuery'
+import { modelQuerySchema, type LibraryModel, type ModelSearch } from './shared/models'
 import { ServerAdmin } from './serverAdmin'
 import { ROLES, type Principal } from './shared/auth'
 import { RELAYED, type WorkerState } from './shared/calls/worker'
@@ -41,6 +43,75 @@ it.each<[string, unknown[], unknown[] | null]>([
     expect(admin.forwarded(name, args, { principal: OWNER_PAGE })).toEqual(expected && { name, args: expected })
     const member = { ...OWNER_PAGE, scopes: [...ROLES.member] }
     expect(admin.forwarded(name, args, { principal: member })).toBeNull()
+  } finally {
+    admin.stop()
+  }
+})
+
+it('shows the owner’s personal cloud stars alongside the worker’s file stars in one sorted, paged result', async () => {
+  const file = (name: string): LibraryModel => ({
+    id: `sha256:${name}`,
+    name,
+    source: 'imported',
+    kind: 'model',
+    state: 'ready',
+    locations: [],
+    machines: [],
+    size: 1,
+    runsOn: ['cpu'],
+    capabilities: ['text-to-image'],
+    favourite: true,
+  })
+  const machine = ['A', 'C', 'D', 'E', 'F'].map(file)
+  const cloud: LibraryModel = { ...file('B'), id: 'cloud:b', source: 'cloud', runsOn: ['cloud'], favourite: false }
+  const page = (models: LibraryModel[], q: ModelSearch) => queryModels(models, q, [], { backends: [] }, [])
+  const reads: ModelSearch[] = []
+  const writes: unknown[][] = []
+  const admin = new ServerAdmin({
+    link: {
+      on: () => () => {},
+      ask: (async (_op: string, { name, args }: { name: string; args: unknown[] }) => {
+        if (name === 'favouriteModels') {
+          writes.push(args)
+          return null
+        }
+        const q = modelQuerySchema.parse(args[0])
+        reads.push(q)
+        return page(machine, q)
+      }) as WorkerLink['ask'],
+    },
+    staging: '',
+    machineCredentials: () => false,
+    workerBackends: () => new Set(['cpu']),
+    ask: () => expect.fail('no prompt needed'),
+    log: () => undefined,
+  })
+  const ctx = { principal: OWNER_PAGE, request: 'page' }
+  const read = (query: Partial<ModelSearch>) => admin.models([query], (q) => page([cloud], q), ctx)
+  try {
+    await admin.favourite(
+      [[cloud.id, machine[0]!.id], true],
+      (ids, on) => {
+        expect(ids).toEqual([cloud.id])
+        cloud.favourite = on
+      },
+      ctx,
+    )
+    expect(writes).toEqual([[[machine[0]!.id], true]])
+    const stars = { favourite: ['yes'] }
+    const first = await read({ facets: stars, limit: 2 })
+    expect(first).toMatchObject({
+      models: [{ name: 'A', runsOn: ['cpu@server'] }, { id: cloud.id }],
+      total: 6,
+      facets: { favourite: { yes: 6 }, source: { imported: 5, cloud: 1 } },
+    })
+    expect((await read({ facets: stars, offset: 4, limit: 1 })).models.map((m) => m.name)).toEqual(['E'])
+    expect(reads.map(({ offset, limit }) => [offset, limit])).toEqual([
+      [0, 2],
+      [3, 2],
+    ])
+    expect((await read({ facets: { source: ['cloud'] } })).models).toEqual([cloud])
+    expect(await read({ facets: { source: ['imported'] } })).toMatchObject({ total: 5, facets: { source: { imported: 5, cloud: 1 } } })
   } finally {
     admin.stop()
   }

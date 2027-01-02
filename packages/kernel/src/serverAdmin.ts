@@ -19,6 +19,7 @@ import type { DownloadRequest, Json } from '@picreation/plugin-api'
 import { accountOf, requireScope } from './auth'
 import type { ShellMessage } from './cli'
 import type { WorkerLink } from './gatewayLink'
+import { serverModels } from './modelQuery'
 import { CALLS, type CredentialInfo, type Events, type Session } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -26,7 +27,7 @@ import { SERVER_MACHINE } from './shared/calls/machines'
 import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelsPage } from './shared/models'
 import { pickleFormat, RELAYED, relayed, type Relayed, type RequestedDownload, type WorkerState } from './shared/calls/worker'
-import { KernelError, parseArgs, type CallContext } from './shared/rpc'
+import { KernelError, parseArgs, type CallContext, type Handlers } from './shared/rpc'
 import { servedByWorker } from './worker'
 
 const ON_SERVER = `@${SERVER_MACHINE}`
@@ -115,6 +116,23 @@ export class ServerAdmin {
     requireScope(ctx.principal, 'admin')
     const answer = await this.#call(name, args, ctx)
     return name === 'queryModels' ? this.#pageHere(answer as ModelsPage) : answer
+  }
+
+  /** Exact cloud ids stay here (`forwarded`); an ordinary page can contain both files and personal cloud models. */
+  models(args: unknown, here: Handlers<typeof CALLS>['queryModels'], ctx: CallContext): Promise<ModelsPage> {
+    requireScope(ctx.principal, 'view')
+    const [query] = parseArgs(CALLS.queryModels, args)
+    const worker = (q: typeof query) => this.call('queryModels', [this.#queryThere(q)], ctx) as Promise<ModelsPage>
+    return query.id ? worker(query) : serverModels(query, (q) => here(q, ctx), worker)
+  }
+
+  /** A mixed selection must not send a person's platform choices to the worker. */
+  async favourite(args: unknown, here: Handlers<typeof CALLS>['favouriteModels'], ctx: CallContext): Promise<void> {
+    requireScope(ctx.principal, 'own')
+    const [ids, on] = parseArgs(CALLS.favouriteModels, args)
+    const platforms = ids.filter(cloudId)
+    if (platforms.length) await here(platforms, on, ctx)
+    await this.call('favouriteModels', [platforms.length ? ids.filter((id) => !cloudId(id)) : ids, on], ctx)
   }
 
   /**

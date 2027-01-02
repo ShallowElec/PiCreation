@@ -1767,6 +1767,56 @@ it('on a server, neither opens nor exports a project a laptop may have open on a
   }
 })
 
+it('shows the previous paid choice after a gateway write fails without resubmitting the same migration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
+  await writePlugin(dir, 'cloud', cloud('{ ok: true }', [{ id: 'c', identity: 'shared', name: 'C', tiers: ['high'] }]))
+  const previous = { on: 'cloud', model: 'cloud:cloud:c', prices: [] }
+  const person = { preferences: { taskModels: { 'remove-background': previous } } }
+  const listeners: ((message: ShellMessage) => void)[] = []
+  const returned = Promise.withResolvers<void>()
+  const writes: unknown[] = []
+  const gateway = new GatewayLink(
+    (report) => {
+      if (report.type !== 'ask') return
+      const { ask, id } = report
+      if (ask.op === 'patch') {
+        writes.push(ask.patch)
+        // A second attempt must fail the test, not start an endless chain of rejection notifications.
+        if (writes.length > 1) return returned.resolve()
+      }
+      const answer =
+        ask.op === 'patch'
+          ? { error: { code: 'unavailable' as const, message: '磁盘已满' } }
+          : { value: ask.op === 'person' ? person : null }
+      queueMicrotask(() => listeners.forEach((listener) => listener({ type: 'answer', id, ...answer })))
+    },
+    (listener) => listeners.push(listener),
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    project,
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    principalHeader: true,
+    gateway,
+  })
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.some((m) => m.id === 'cloud:shared'))
+    kernel.on('person', ({ account, preferences }) => {
+      if (account === 'm' && preferences.taskModels['remove-background']?.model === previous.model) returned.resolve()
+    })
+    await kernel.loadPerson('m')
+    await returned.promise
+    expect(writes).toEqual([{ preferences: { taskModels: { 'remove-background': { ...previous, model: 'cloud:shared' } } } }])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('on a server, places a member’s models as they last chose at another of the server’s kernels', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const { link, push } = gatewayOf(new Map([['m', { runsOn: { m: 'a' } }]]))
