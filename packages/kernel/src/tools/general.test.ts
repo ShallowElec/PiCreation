@@ -65,6 +65,61 @@ it.each([false, true])('stops at a failed line and rolls back only this batch wh
   expect(names()).toEqual(all ? before : [...before, '第一项'])
 })
 
+function wiring() {
+  const make = (command: string, args: object) => {
+    const made = session.execute({ command, args }, undefined)
+    if (!made.ok) throw new Error(made.message)
+    return (made.result as { id: string }).id
+  }
+  const card = () => make('node.create', picture())
+  const [a, b, c] = [card(), card(), card()]
+  const connect = (node: string) => make('edge.connect', { from: { node: card(), port: 'image' }, to: { node, port: 'init' } })
+  const move = (id: string, node: string) => ({ id: 'edge.rewire', args: { id, to: { node, port: 'init' } } })
+  return { a, b, c, x: connect(a), y: connect(b), move, connect }
+}
+
+it('rolls back both single inputs after a later action in the batch fails', async () => {
+  const { call } = await setup()
+  const { a, b, c, x, y, move } = wiring()
+  const before = session.bus.document.edges
+  const reply = await call([move(x, c), move(y, a), move(x, b), { id: 'execute', args: [] }], { all: true })
+  expect((JSON.parse(reply.text) as ActionAnswer[]).map((r) => r.status)).toEqual(['undone', 'undone', 'undone', 'failed'])
+  expect(session.bus.stepsOf('task-one')).toEqual([])
+  expect(session.bus.document.edges).toEqual(before)
+})
+
+it('undoes and redoes a swap of two single inputs in one step', async () => {
+  const { call } = await setup()
+  const { a, b, c, x, y, move } = wiring()
+  const before = session.bus.document.edges
+  const result = await call([move(x, c), move(y, a), move(x, b)])
+  expect(result.isError, result.text).toBeUndefined()
+  const swapped = session.bus.document.edges
+  expect([swapped[x]?.to.node, swapped[y]?.to.node]).toEqual([b, a])
+  expect(session.bus.undoByActor('external:a1', { actor: 'user' }).ok).toBe(true)
+  expect(session.bus.document.edges).toEqual(before)
+  expect(session.bus.redoByActor('external:a1', { actor: 'user' }).ok).toBe(true)
+  expect(session.bus.document.edges).toEqual(swapped)
+})
+
+it('reports a partial rollback when another person blocks a chain of moves and keeps those moves undoable', async () => {
+  const { call } = await setup()
+  const { a, b, c, x, y, move, connect } = wiring()
+  const original = session.bus.document.edges
+  let later: string | undefined
+  const off = session.bus.subscribe(({ command }) => {
+    if (command === 'edge.rewire' && session.bus.document.edges[y]?.to.node === a) later = connect(b)
+  })
+  const reply = await call([note('临时草稿'), move(x, c), move(y, a), { id: 'execute', args: [] }], { all: true }).finally(off)
+  expect(JSON.parse(reply.text)).toMatchObject([{}, { status: 'partial' }, { status: 'partial' }, { status: 'failed' }])
+  expect(names()).not.toContain('临时草稿')
+  const now = session.bus.document.edges
+  expect([now[x]?.to.node, now[y]?.to.node, later && now[later]?.to.node]).toEqual([c, a, b])
+  expect(session.execute({ command: 'edge.disconnect', args: { id: later } }, undefined).ok).toBe(true)
+  expect(session.bus.undoByActor('external:a1', { actor: 'user' }).ok).toBe(true)
+  expect(session.bus.document.edges).toEqual(original)
+})
+
 it('stops a preview at the first field the person changed without counting the preview as a read', async () => {
   const { call } = await setup()
   const made = await call([note('Original')])

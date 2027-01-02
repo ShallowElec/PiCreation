@@ -19,6 +19,7 @@ import {
   activityOutcomes,
   changeSchema,
   joined,
+  stepChoiceSchema,
   type ActivityChange,
   type ActivityEntry,
   type ActivityView,
@@ -49,6 +50,7 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   args: z.unknown().optional(),
   targets: z.array(z.object({ id: z.string(), name: z.string(), piece: z.string().optional() })).optional(),
   changes: z.array(changeSchema).optional(),
+  stepChoices: z.array(stepChoiceSchema).optional(),
   more: z.number().optional(),
   outcome: z.enum(activityOutcomes).optional(),
   reason: z.string().optional(),
@@ -88,6 +90,7 @@ const bare = ({
   args: _args,
   targets: _targets,
   changes: _changes,
+  stepChoices: _stepChoices,
   more: _more,
   kept: _kept,
   detail: _detail,
@@ -291,8 +294,8 @@ export class Activity {
   }
 
   #view(entry: ActivityEntry): ActivityView {
-    const { id, outcome } = entry
-    return { ...entry, outcome: outcome ?? (this.#live.has(id) ? 'running' : this.#held.has(id) ? 'paused' : 'unfinished') }
+    const { id, outcome, stepChoices: _choices, ...visible } = entry
+    return { id, ...visible, outcome: outcome ?? (this.#live.has(id) ? 'running' : this.#held.has(id) ? 'paused' : 'unfinished') }
   }
 
   #tell(id: string | undefined): void {

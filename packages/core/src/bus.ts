@@ -250,6 +250,8 @@ export interface BusOptions {
    * Only for that merge, `historyFrom` is the document before the undo or redo.
    */
   check?: (changes: readonly Change[], document: ProjectDocument, historyFrom?: ProjectDocument) => string | null
+  /** Whether a value can still be restored, even verbatim: a file the record relied on may no longer be available. */
+  canRestore?: (change: Change, writes: readonly Change[]) => boolean
   /** An input that takes just one line. Other inputs take one per distinct source port. */
   singleInput?: (node: NodeRecord, port: string) => boolean
   /**
@@ -355,6 +357,7 @@ export class CommandBus {
     const prose = (record: AnyRecord) => ('params' in record ? options.prose?.(record)?.map((field) => `params.${field}`) : undefined)
     this.#rules = {
       check: (changes, document) => options.check?.(changes, document, this.#doc) ?? null,
+      ...(options.canRestore && { canRestore: options.canRestore }),
       occupied: ({ nodes, edges }, { id, from, to }) => {
         const target = nodes[to.node]
         const single = target && options.singleInput?.(target, to.port)
@@ -660,21 +663,30 @@ export class CommandBus {
 
   #discard(entry: HistoryEntry | undefined, actor: Actor): { changes: Change[]; held: string[] } {
     if (!entry?.changes.length) return { changes: [], held: [] }
-    const { doc, applied, conflicts, taken, words } = this.#taking('undo', { entry, changes: entry.changes }, 'keep')
+    const { doc, applied, conflicts, taken, words, blocked } = this.#taking('undo', { entry, changes: entry.changes }, 'keep')
+    if (blocked && entry.changes.every(blocked.keeps)) return { changes: [], held: [...blocked.nodes] }
     for (const { words: text, went } of words) text.take(went, this.#rev + 1)
     rebase(this.#undo, taken, words, this.#rules)
     // An ordinary undo leaves overwritten fields in the step until they become visible again. A failed call must
     // also disappear from what a later edit replaced, or undoing that edit would bring the failure back.
     const hidden = entry.changes
       .toReversed()
-      .flatMap((write) => (write.before && write.after ? [{ write, from: write.after, to: write.before }] : []))
+      .flatMap((write) => (write.before && write.after && !blocked?.keeps(write) ? [{ write, from: write.after, to: write.before }] : []))
     if (hidden.length) rebase(this.#undo, hidden, [], this.#rules)
-    this.#undo = this.#undo.filter((other) => other.id !== entry.id && other.changes.length)
+    // A line that could not be rolled back is still the caller's edit, undoable once the competing line leaves.
+    this.#undo = this.#undo.filter((other) => {
+      if (other.id === entry.id) {
+        if (!blocked) return false
+        other.changes = deepFreeze(other.changes.filter(blocked.keeps))
+      }
+      return other.changes.length > 0
+    })
     for (const open of this.#open) if (!open.changes.length) this.#open.delete(open)
     this.#steps.clear()
     const rest = release(doc, taken, this.#undo, this.#redo, this.#rules.shown)
     const changes = rest.released.length ? compact([...applied, ...rest.released]) : applied
     const held = conflicts.flatMap(({ table, id, kind }) => (kind === 'held' && table === 'nodes' ? [id] : []))
+    if (blocked) for (const id of blocked.nodes) if (!held.includes(id)) held.push(id)
     this.#commit(rest.doc, actor, 'undo', changes, {
       id: entry.id,
       actor,
@@ -761,8 +773,10 @@ export class CommandBus {
     const rules =
       command === 'redo' && edited !== 'keep' ? this.#rules : this.#holding(next, edited === 'keep' ? this.#editedSince(next) : undefined)
     const reverted = revert(this.#doc, next.changes, this.#writes(), rules)
-    const forced = replace(reverted.doc, next.changes, edited === 'replace' ? reverted.conflicts : [], rules)
-    const asBefore = next.restores === false ? this.#asBefore(next.entry, forced.doc) : []
+    const { blocked } = reverted
+    const changes = blocked && edited === 'replace' ? next.changes.filter((write) => !blocked.keeps(write)) : next.changes
+    const forced = replace(reverted.doc, changes, edited === 'replace' ? reverted.conflicts : [], rules)
+    const asBefore = next.restores === false && !blocked ? this.#asBefore(next.entry, forced.doc) : []
     for (const { table, id, after } of asBefore) forced.doc = withRecord(forced.doc, table, id, after)
     forced.applied.push(...asBefore)
     return { ...reverted, outcome: forced.applied.length ? 'done' : reverted.outcome, forced }
@@ -778,7 +792,8 @@ export class CommandBus {
     return back.flatMap(({ table, id, before, after }) => {
       const now = doc[table][id]
       if (!before || !after || !now || equal(now, before) || ('from' in before && this.#rules.occupied(doc, before))) return []
-      return [{ table, id, before: now, after: before }]
+      const change = { table, id, before: now, after: before }
+      return this.#rules.canRestore?.(change, [{ table, id, before, after }]) === false ? [] : [change]
     })
   }
 
@@ -821,6 +836,19 @@ export class CommandBus {
       this.#undo.push(...begun.late)
     }
     this.nameTurn(turn, label)
+  }
+
+  /** Names the finished agent turns still in undo history in one pass. A split turn gets one name for all its pieces. */
+  nameTurns(name: (turn: string, changes: readonly Change[]) => string | undefined): void {
+    if (!this.#over.size) return
+    const turns = Map.groupBy(this.#undo, ({ turn }) => (turn !== undefined && this.#over.has(turn) ? turn : undefined))
+    for (const [turn, pieces] of turns) {
+      if (turn === undefined) continue
+      const changes = pieces.flatMap((piece) => piece.changes).sort((a, b) => a.rev - b.rev)
+      const label = name(turn, changes)
+      if (label !== undefined) for (const piece of pieces) piece.label = label
+    }
+    this.#steps.clear()
   }
 
   /** Has the step of `turn` be called `label` from now on, where given; what was undone of it keeps the name of what a redo brings. */
@@ -890,7 +918,10 @@ export class CommandBus {
     const held = conflicts.flatMap(({ table, id, kind }) => (kind === 'held' && table === 'nodes' ? [id] : []))
     const holding = held.length ? { held } : {}
     const back = part?.back
-    if (back) for (const { table, id } of conflicts) if (table === 'nodes') back.held.add(id)
+    if (back) {
+      for (const { table, id } of conflicts) if (table === 'nodes') back.held.add(id)
+      if (reverted.blocked) for (const id of reverted.blocked.nodes) back.held.add(id)
+    }
     if (part && !applied.length)
       return { ...this.#fail('conflict', `nothing of ${entry.label} goes back`), label: labelOf(next), ...holding }
     if (outcome === 'conflict' && !part) {

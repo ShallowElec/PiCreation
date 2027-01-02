@@ -20,15 +20,16 @@ import type {
 import { changesOf } from './activityChanges'
 import { plain } from './plain'
 import type { Session } from './session'
-import type { ActivityChange, ActivityEntry } from './shared/activity'
+import { EDIT_RUN, type ActivityChange, type ActivityEntry, type StepChoice } from './shared/activity'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { documentCalls, type EditedSince, type TurnUndone, type UndoOutcome } from './shared/calls/document'
 import { parseArgs } from './shared/rpc'
 import { changedLock, lockText } from './shared/editCut'
 import { filmName, filmPlace, readFilm } from './shared/film'
 import { followCut } from './shared/followCut'
-import { NOTHING_OFFERED, readImage, shownResult, titleAt } from './shared/image'
+import { NOTHING_OFFERED, readImage, shownResult, stepChain, titleAt } from './shared/image'
 import { stillOf } from './shared/media'
+import { choicesOf, isChanged, isSame } from './shared/steps'
 import type { CutRecord } from './shared/timeline'
 
 /** A step that created a version cannot remove it with someone else's subsequent locks. */
@@ -244,7 +245,7 @@ export function agentHistory(
  * `only` that takes back what was done for them alone: anyone there but the project's owner.
  */
 export function undoTask(
-  session: Pick<Session, 'bus' | 'activity'>,
+  session: Pick<Session, 'bus' | 'activity' | 'project'>,
   { actor, account, only = false, grant }: { actor: Actor; account?: string; only?: boolean; grant?(): string },
   { task, cards, edited }: TaskUndone,
 ): UndoOutcome | EditedSince {
@@ -258,10 +259,16 @@ export function undoTask(
   const isAnswered = edited && !met.some(({ table, id }) => bus.writerBut('system', table, id, edited.rev) !== undefined)
   if (edits.length && !isAnswered) return { ok: false, code: 'edited', message: 'someone has changed the same since', edits, rev: bus.rev }
   const [run] = runs
+  // Command history does not survive closing the project. Only an exact receipt can stand in for a step's choice.
+  const saved = parts.steps.length ? [] : savedChoices(bus.document, runs, cards, session.project)
+  if (!saved) return { ok: false, code: 'conflict', message: '无法确认这轮编辑的原结果，已保留当前选择', rev: bus.rev }
   const beside: Beside | undefined = run && {
     ...{ actor: run.actor, turn: task, label: run.task ? `${run.name ?? '小派'}：${run.task}` : run.title },
     ...(account === undefined || run.account === undefined ? {} : { account: run.account }),
-    changes: (doc) => picturesBack(doc, runs, cards),
+    changes: (doc) => {
+      const bases = picturesBack(doc, runs, cards)
+      return saved.length ? [...saved, ...bases.filter(({ id }) => !saved.some((change) => change.id === id))] : bases
+    },
   }
   return bus.undoParts(
     parts,
@@ -275,10 +282,48 @@ export function undoTask(
 const runsOf = (activity: Session['activity'], task: string): ActivityEntry[] =>
   (activity?.newest(Infinity) ?? []).filter((e) => e.kind === 'run' && e.turn === task).reverse()
 
+/** A thumbnail alone identifies neither a run nor a step. Leave the card alone if any link in the chain is ambiguous. */
+function savedChoices(
+  doc: ProjectDocument,
+  runs: readonly ActivityEntry[],
+  cards: readonly string[] | undefined,
+  project: Session['project'],
+): Change[] | undefined {
+  const old = new Map<string, NodeRecord>()
+  for (const run of runs.toReversed()) {
+    if (run.title !== EDIT_RUN || !run.actor.startsWith('agent:') || run.undone) continue
+    const id = run.targets?.[0]?.id
+    if (cards && (!id || !cards.includes(id))) continue
+    if (!id || run.targets?.length !== 1 || run.outcome !== 'done' || !run.stepChoices?.length) return
+    const node = old.get(id) ?? doc.nodes[id]
+    const p = readImage(node)
+    if (!node || !p) return
+    for (const { step, input, before, after } of run.stepChoices.toReversed()) {
+      const link = stepChain(p).find((item) => item.step.id === step)
+      if (!link?.step.on || link.input !== input || !link.used || !link.output?.variants || isChanged(link)) return
+      const choices = choicesOf(link)
+      const unique = ({ asset, at }: StepChoice['before']) => {
+        const matches = choices.filter((r) => r.asset === asset && r.made.at === at && r.made.kept)
+        return matches.length === 1 ? matches[0] : undefined
+      }
+      const [was, made] = [unique(before), unique(after)]
+      if (!was || !made || !isSame(made, link.used) || !isSame(made, link.output)) return
+      if ([was, made].some((r) => !project.peekAsset(r.asset) || (r.poster && !project.peekAsset(r.poster)))) return
+      p.outputs[step] = { ...was, variants: link.output.variants }
+      // A different setting may take precedence over the saved choice. Do not rewrite it after a restart.
+      if (!isSame(was, stepChain(p).find((item) => item.step.id === step)?.used)) return
+    }
+    old.set(id, { ...node, params: { ...node.params, outputs: p.outputs } })
+  }
+  return [...old].map(([id, after]) => ({ table: 'nodes', id, before: doc.nodes[id]!, after }))
+}
+
 /** What has the cards show the pictures they had before `runs`, oldest first, where they show what those made and still have the others. */
 function picturesBack(doc: ProjectDocument, runs: readonly ActivityEntry[], cards: readonly string[] | undefined): Change[] {
   const made = Map.groupBy(
-    runs.flatMap(({ changes = [] }) => changes.filter(({ field, node }) => field === 'picture' && (!cards || cards.includes(node ?? '')))),
+    runs.flatMap(({ title, changes = [] }) =>
+      title === EDIT_RUN ? [] : changes.filter(({ field, node }) => field === 'picture' && (!cards || cards.includes(node ?? ''))),
+    ),
     ({ node }) => node ?? '',
   )
   return [...made].flatMap(([id, pictures]): Change[] => {

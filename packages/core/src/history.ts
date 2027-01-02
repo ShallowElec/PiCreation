@@ -127,6 +127,7 @@ export function parted(redone: Write[], step: readonly Write[]): Write[] {
 /** What the host knows of its records, which decides what of a step can go back beside later writes; see `BusOptions`. */
 export interface Rules {
   check: (changes: readonly Change[], document: ProjectDocument) => string | null
+  canRestore?: (change: Change, writes: readonly Change[]) => boolean
   occupied: (document: ProjectDocument, edge: EdgeRecord) => EdgeRecord | undefined
   basis: (record: AnyRecord) => unknown
   restate: (record: AnyRecord) => Restate | undefined
@@ -185,6 +186,8 @@ export interface Reverted {
   applied: Change[]
   /** The later writes it meets, one per record. */
   conflicts: Conflict[]
+  /** Inputs that could not go back and the writes that have to stay with them. */
+  blocked?: { nodes: ReadonlySet<string>; keeps: (write: Write) => boolean }
   /** What it took back, the step's newest write first, for `rebase` and `release`. */
   taken: Taken[]
   /** The same of the texts whose words are kept (`Texts`), in which all writes of the step go back at once. */
@@ -220,6 +223,39 @@ function joined(changes: readonly Write[], others: (write: Write) => readonly Wr
  * beside someone else's later ones may make a record its type cannot read, and that record stays whole.
  */
 export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, rules: Rules): Reverted {
+  let blocked: Map<string, string> | undefined
+  let paired: Set<string> | undefined
+  const keeps = ({ table, id, rev, before, after }: Write) =>
+    table === 'edges' ? !!blocked?.has(id) : !!(before && after && paired?.has(`${rev}:${id}`))
+  let pending = changes
+  for (;;) {
+    const result = proposed(doc, pending, writes, rules)
+    // A swap can use a spare input that disappears from the joined writes. Only the final destinations must be free.
+    const previous = blocked?.size
+    for (const { id, before, after } of result.applied) {
+      if (!after || !('to' in after) || !doc.nodes[after.to.node] || !rules.occupied(result.doc, after)) continue
+      blocked ??= new Map()
+      blocked.set(id, before && 'to' in before ? before.to.node : after.to.node)
+    }
+    if (!blocked) return result
+    if (blocked.size === previous) {
+      result.blocked = { nodes: new Set(blocked.values()), keeps }
+      for (const id of blocked.keys()) result.conflicts.push({ table: 'edges', id, kind: 'kept' })
+      if (!result.applied.length) result.outcome = 'conflict'
+      return result
+    }
+    // A command can store how a line is used on its destination. Keep that write, not unrelated edits to the node.
+    // Leaving a line where it is may in turn block another move in this step.
+    paired ??= new Set()
+    for (const { table, id, rev, before, after } of pending) {
+      if (table !== 'edges' || !blocked.has(id)) continue
+      for (const line of [before, after]) if (line && 'to' in line) paired.add(`${rev}:${line.to.node}`)
+    }
+    pending = pending.filter((write) => !keeps(write))
+  }
+}
+
+function proposed(doc: ProjectDocument, changes: Write[], writes: Writes, rules: Rules): Reverted {
   const { check, basis, restate, prose, texts } = rules
   const start = doc
   const applied: Change[] = []
@@ -295,11 +331,6 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
       continue
     }
     const changed = !equal(current, next)
-    if (changed && next && 'from' in next && start.nodes[next.to.node] && rules.occupied(doc, next)) {
-      conflict(table, id, 'kept')
-      refused.add(keyOf(write))
-      continue
-    }
     if (changed || !stays) taken.push({ write, from: current, to: next })
     if (!changed) continue
     if (table === 'nodes' && !next) {
@@ -324,7 +355,7 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     const [first, last] = [step[0], step.at(-1)]
     if (!next || !first || !last) continue
     const exact = !first.replaced && equal(next, first.before)
-    if (!refused.has(keyOf(change)) && (exact || check([change], doc) === null)) continue
+    if (!refused.has(keyOf(change)) && rules.canRestore?.(change, step) !== false && (exact || check([change], doc) === null)) continue
     // One the step deleted comes back as it was deleted: left as it is now, it would stay gone for good.
     const whole = current ?? (last.after ? undefined : (last.replaced ?? last.before))
     const stays = whole && linked(whole)
@@ -378,7 +409,7 @@ export function replace(doc: ProjectDocument, changes: Write[], kept: readonly C
     if (equal(current, next) || ('from' in next && rules.occupied(doc, next))) continue
     const change: Change = { table, id, before: current, after: next }
     const changed = withRecord(doc, table, id, deepFreeze(next))
-    if (rules.check([change], changed) !== null) continue
+    if (rules.canRestore?.(change, own) === false || rules.check([change], changed) !== null) continue
     doc = changed
     applied.push(change)
     revs.set(keyOf(change), new Set(own.flatMap(revsOf)))
@@ -433,6 +464,8 @@ function retold(write: Write, spoken: readonly TakenWords[]): Write {
     left = share(left, withText(left, path, texts[1])) as typeof left
   }
   const { before, after, shown, replaced } = write
+  // An unchanged history write still identifies the same work for the turn's name. A joined run can be temporary.
+  if (was === (before ?? shown) && left === (after ?? shown) && Object.isFrozen(write)) return write
   return {
     ...write,
     ...(before ? { before: was, replaced: was === before ? replaced : (replaced ?? before) } : {}),

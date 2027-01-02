@@ -75,8 +75,17 @@ export function joined(changes: readonly ActivityChange[], later: readonly Activ
 /** The `reason` of a run that failed because someone called it off. */
 export const CANCELLED = '已取消'
 
-/** The `title` of a run of a card's edit steps alone, whose results stay when its turn is undone. */
+/** The `title` of a run of a card's edit steps alone. Its files stay when the choice is undone. */
 export const EDIT_RUN = '运行编辑步骤'
+
+const choiceResult = z.object({ asset: z.string().regex(ASSET_ID), at: z.int().optional() })
+export const stepChoiceSchema = z.object({
+  step: z.string().min(1),
+  input: z.string().regex(ASSET_ID),
+  before: choiceResult,
+  after: choiceResult,
+})
+export type StepChoice = z.infer<typeof stepChoiceSchema>
 
 export interface ActivityEntry {
   id: string
@@ -99,6 +108,8 @@ export interface ActivityEntry {
   args?: unknown
   targets?: { id: string; name: string; piece?: string }[]
   changes?: ActivityChange[]
+  /** Kernel-only receipts for restoring delivered edit choices after reopening, never inferred from thumbnails. */
+  stepChoices?: StepChoice[]
   /** How many more changes there were. */
   more?: number
   /** None while it goes on, and for good when the app ended before it did. */
@@ -133,7 +144,7 @@ export interface ActivityEntry {
 }
 
 /** An entry as a page gets it. `cost` is from the ledger, and only of what the person asking may see. */
-export interface ActivityView extends Omit<ActivityEntry, 'outcome'> {
+export interface ActivityView extends Omit<ActivityEntry, 'outcome' | 'stepChoices'> {
   /** `running` while it goes on; `paused`, a run held since a restart; `unfinished` when the app ended before it did. */
   outcome: ActivityOutcome | 'running' | 'paused' | 'unfinished'
   /**
