@@ -64,11 +64,19 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     await stillCamera(window)
     await window.keyboard.press('p')
     const run = cabin.locator('.card2d-foot .card2d-run')
-    await expect(run).toBeInViewport({ ratio: 1 })
+    // At fractional canvas zoom Chromium can report a ratio just below 1 even for an unclipped button.
+    const buttonInReach = () =>
+      run.evaluate((button) => {
+        const { left, top, right, bottom, width, height } = button.getBoundingClientRect()
+        if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight || !width || !height) return false
+        const x = left + width / 2
+        return [top + 1, top + height / 2, bottom - 1].every((y) => button.contains(document.elementFromPoint(x, y)))
+      })
+    await expect.poll(buttonInReach).toBe(true)
     await window.keyboard.press('e')
     await window.locator('.edit-page').getByRole('button', { name: '回到画布' }).click()
     await stillCamera(window)
-    await expect(run).toBeInViewport({ ratio: 1 })
+    await expect.poll(buttonInReach).toBe(true)
     await window.keyboard.press('Escape')
     await expect(cabin.locator('button.card2d-prompt')).toHaveText('水彩')
     await window.keyboard.press('p')
