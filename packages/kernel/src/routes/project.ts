@@ -83,9 +83,7 @@ export function projectRoutes(
           await gateway.ask('rename', { account: accountOf(ctx.principal), dir, name })
           return
         }
-        const other = await projects.other(dir, version)
-        other.name = name
-        await other.save(other.document)
+        await projects.other(dir, version, { rename: name })
         return
       }
       const s = current()

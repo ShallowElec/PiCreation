@@ -155,7 +155,7 @@ function mapRecipes(request: Request, doc: ProjectDocument, change: (recipe: Rec
     return { ...request, args: { ...args, [field]: items } }
   }
   const params = args['params']
-  if (command === 'node.create' && isObject(params) && isObject(params['recipe']))
+  if ((command === 'node.create' || command === 'node.setParams') && isObject(params) && isObject(params['recipe']))
     return { ...request, args: { ...args, params: { ...params, recipe: change(params['recipe']) } } }
   if (command === 'canvas.paste' && Array.isArray(args['nodes'])) {
     const nodes = args['nodes'].map((node: unknown) =>

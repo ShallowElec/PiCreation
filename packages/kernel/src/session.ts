@@ -353,6 +353,8 @@ export class Session {
         .join()
     let told = ''
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
+      // An export already in the project still needs its record saved, without waking the closing session.
+      if (this.#edits.closed) return this.#edits.save()
       const isTravel = broadcast.command === 'undo' || broadcast.command === 'redo'
       // What is left or back of a turn may be less or more than it was last named after.
       if (isTravel) for (const [turn, { label }] of this.#turns) if (label !== undefined) this.#nameTurn(turn)
@@ -838,7 +840,7 @@ export class Session {
   /** Lets no request leave any more, and waits for those just sent to be answered, before the plugins stop as the app quits. */
   hold(): Promise<void> {
     this.#keeping = true
-    this.#end()
+    this.#edits.close()
     return this.#paid.hold()
   }
 
@@ -923,19 +925,14 @@ export class Session {
     const unwatched = new Unwatched(now)
     // In the same tick, before the runs hear their requests fail, so they are kept rather than forgotten as failed.
     this.#keeping = true
-    this.#end()
+    this.#edits.close()
     this.#paid.end()
     this.#ending.abort(unwatched)
     for (const run of this.runs.states()) if (run.state !== 'failed') this.runs.cancel(run.node, unwatched)
     await Promise.all([this.runs.settled(), this.films.close(), this.#depth.close(), ...this.#beside])
+    this.#unsubscribe()
     this.#recovery.keepForNext(quitting)
     await this.flush()
-  }
-
-  /** Stops telling the pages anything and saving the document. */
-  #end(): void {
-    this.#edits.close()
-    this.#unsubscribe()
   }
 
   /**

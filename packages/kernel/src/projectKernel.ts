@@ -767,7 +767,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   function current(): Session {
-    if (!session) throw new KernelError('unavailable', '没有打开的项目')
+    if (!session || session.closed) throw new KernelError('unavailable', '没有打开的项目')
     return session
   }
 

@@ -961,16 +961,29 @@ export class Projects {
   }
 
   /**
-   * The project in `dir`, not the open one, opened on its own to rename or export it: only the open project's session
-   * writes that one's file. An older file is brought up to date, as opening it in the app would.
+   * Opens a project outside the session for export, lookup or rename. A rename writes back the whole document,
+   * so it must hold the project's lock from before the read until the write finishes.
    */
-  async other(dir: string, app: string): Promise<Project> {
+  async other(dir: string, app: string, change?: { rename: string }): Promise<Project> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     this.refuseMoving(at)
     await holdsProject(at)
-    await refuseInUse(at, this.#o.gateway ? 'home' : 'shared')
-    return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
+    const folder = this.#o.gateway ? 'home' : 'shared'
+    const open = () => Project.open(at, basename(at), app, (message) => this.#o.warn(message))
+    if (!change) {
+      await refuseInUse(at, folder)
+      return open()
+    }
+    const unlock = await lockProject(at, folder)
+    try {
+      const project = await open()
+      project.name = change.rename
+      await project.save(project.document)
+      return project
+    } finally {
+      await unlock()
+    }
   }
 
   /** The file of an asset of a project the last listing had, when it is a picture; null otherwise. */
