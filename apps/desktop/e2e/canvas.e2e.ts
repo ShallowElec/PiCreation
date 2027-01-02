@@ -465,6 +465,37 @@ test('the first picture retries a failed model directly from its local card with
   }
 })
 
+test('a saved cancellation on reopening the canvas can start a new download, not resume the discarded one', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    const chosen = plan('sdxl', 'SDXL Base 1.0', 12)
+    const old = { id: 'old', state: 'cancelled', name: chosen.model.name, parts: [], bytes: 3e9, starter: chosen.id }
+    const calls: unknown[] = []
+    await app.context().route('**/rpc/session', async (route) => {
+      const session = (await (await route.fetch()).json()) as { downloads: object }
+      await route.fulfill({ json: { ...session, downloads: { ...session.downloads, downloads: [old] } } })
+    })
+    await app.context().route('**/rpc/{startStarter,resumeDownload,undoCancelSoonDownload}', async (route) => {
+      calls.push([route.request().url().split('/').at(-1), route.request().postDataJSON()])
+      await route.fulfill({ status: 503, json: { code: 'unavailable', error: '模型网站暂时不可用' } })
+    })
+    await offerPlans(app, window, [chosen])
+    const local = start.getByRole('region', { name: '这台电脑' })
+    await expect(local.getByText('已取消')).toBeVisible()
+    const again = local.getByRole('button', { name: '重新下载 9.5 GB' })
+    await expect(again).toBeEnabled()
+    expect(calls).toEqual([])
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await again.press('Enter')
+    const card = window.locator('.draft-card')
+    await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
+    await expect(card.locator('.draft-start')).toContainText('模型网站暂时不可用')
+    expect(calls).toEqual([['startStarter', [chosen.id]]])
+  } finally {
+    await app.close()
+  }
+})
+
 test('what was typed and picked on an empty canvas is there after 剧本, the project page and the sample', async () => {
   const { app, window, start } = await smallFirstRun()
   try {

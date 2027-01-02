@@ -3,9 +3,11 @@ import type { CutTarget } from '@picreation/kernel/shared/agent'
 import type { CutDesk } from '@picreation/kernel/shared/cutDesk'
 import type { FilmExport, Opened } from '@picreation/kernel/shared/film'
 import type { Recipe } from '@picreation/kernel/shared/image'
+import type { DownloadGroup } from '@picreation/kernel/shared/models'
 import type { EnglishWords } from '@picreation/kernel/shared/promptLanguage'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { BoardPicks } from '@picreation/kernel/shared/shotRecipe'
+import { ownMachine } from '@picreation/kernel/shared/standing'
 import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import type { Added } from '../actions/added'
 import type { Draft, RunsWith } from '../actions/image'
@@ -34,6 +36,10 @@ export interface AwaitedStart {
   unreadBy?: string
   /** The plan it starts, whose files the kernel tags with its id; none for the recommended start, which its engine fetches. */
   plan?: string
+  /** Cancelled files still in the queue when this person explicitly asked for a new download. */
+  earlier?: string[]
+  /** Only undoing the same cancellation restores this picture's permission to run. */
+  cancellation?: { pending: string } | 'final'
   /** The Python environment its engine builds: a build that fails fails the start. */
   env?: { plugin: string; id: string }
   /** The backend that runs what it starts: once nothing is left to come, an engine there that failed fails the start. */
@@ -47,6 +53,30 @@ export interface AwaitedStart {
   keepModel?: true
   /** What that picture is run with as the person last knew it, which someone else may change while another project is open. */
   runsWith?: RunsWith
+}
+
+export const forStarter = (g: DownloadGroup, plan: string) => g.starter === plan && ownMachine(g) && !g.upload
+
+/** The queue replaces a folder one file at a time; its first file (and hence its group id) can change between those calls. */
+export const cancelledFile = (g: DownloadGroup, earlier?: readonly string[]) =>
+  (g.state === 'cancelled' && !earlier?.includes(g.id)) || g.parts.some((p) => p.state === 'cancelled' && !earlier?.includes(p.id))
+
+/** A replacement download, even for the same plan, must not revive a cancelled picture kept by this window. */
+export function followStarter(asked: AwaitedStart, groups: readonly DownloadGroup[]): AwaitedStart {
+  if (!asked.plan || asked.cancellation === 'final') return asked
+  const before = asked.cancellation?.pending
+  let found = !before
+  let pending: string | undefined
+  for (const g of groups) {
+    if (!forStarter(g, asked.plan)) continue
+    if (g.id === before) found = true
+    if (g.cancelPending) pending ??= g.id
+    else if (cancelledFile(g, asked.earlier)) return { ...asked, cancellation: 'final' }
+  }
+  if (!found) return { ...asked, cancellation: 'final' }
+  if (pending === before) return asked
+  const { cancellation: _, ...rest } = asked
+  return pending ? { ...rest, cancellation: { pending } } : rest
 }
 
 /** What a person wrote and chose on the empty canvas (canvas/Starters.tsx). */

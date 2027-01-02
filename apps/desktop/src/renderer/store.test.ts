@@ -1,6 +1,7 @@
 import type { Actor } from '@picreation/core'
 import { PROTOCOL, type RunState, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
+import type { DownloadGroup } from '@picreation/kernel/shared/models'
 import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { savePreferences, saveSettings } from './actions/commands'
@@ -149,15 +150,25 @@ const offered = { capabilities: [], models: [], samplers: [], schedulers: [], co
 const written = (prompt: string): StartDraft => ({ recipe: defaultRecipe(settings, offered, prompt), picked: true, offer: 'sd' })
 
 /** A window, by how a page loads in it with the project in `dir` for the person of `account`. */
-function windowed() {
+function windowed(writing?: () => void) {
   const kept = new Map<string, string>()
   const storage = {
     getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
+    setItem: (key: string, value: string) => {
+      writing?.()
+      kept.set(key, value)
+    },
     removeItem: (key: string) => void kept.delete(key),
   }
-  return (dir: string, account: string) => {
-    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '未命名项目', dir }, principal: { account } }
+  return (dir: string, account: string, downloads: DownloadGroup[] = []) => {
+    const session = {
+      document: { nodes: {}, edges: {} },
+      rev: 0,
+      runs: [],
+      project: { name: '未命名项目', dir },
+      principal: { account },
+      downloads: { downloads },
+    }
     const store = new Store(session as unknown as Session, { state: 'idle' })
     keepStart(store, storage)
     return store
@@ -357,6 +368,46 @@ it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
   const load = windowed()
   load('/a', 'ann').set({ awaitingStart: awaited })
   expect(load(dir, account).state.awaitingStart).toEqual(shown)
+})
+
+const discarded: DownloadGroup = { id: 'old', starter: 'sdxl', name: 'SDXL', state: 'cancelled', bytes: 0, parts: [] }
+
+it('a cancellation first seen on reopening survives clearing the queue and reopening again, only for that person', () => {
+  const writing = vi.fn()
+  const load = windowed(writing)
+  load('/a', 'ann').set({ awaitingStart: { ...awaited, keepModel: true } })
+  load('/a', 'bob').set({ awaitingStart: awaited })
+  writing.mockClear()
+  const back = load('/a', 'ann', [discarded])
+  expect(back.state.awaitingStart).toMatchObject({ cancellation: 'final', picture: 'p', keepModel: true })
+  back.set({ downloads: { ...back.state.downloads, downloads: [] } })
+  const again = load('/a', 'ann', [{ ...discarded, id: 'new', state: 'running' }])
+  expect(again.state.awaitingStart).toMatchObject({ cancellation: 'final', picture: 'p', keepModel: true })
+  expect(load('/a', 'bob').state.awaitingStart).toEqual({ ...awaited, ask: 0, call: 'taken' })
+  expect(writing).toHaveBeenCalledOnce()
+})
+
+it('a cancellation undone while away stays undone on a second reopening', () => {
+  const load = windowed()
+  load('/a', 'ann', [{ ...discarded, state: 'paused', cancelPending: true }]).set({ awaitingStart: awaited })
+  const back = load('/a', 'ann', [{ ...discarded, state: 'running' }])
+  expect(back.state.awaitingStart).toEqual({ ...awaited, ask: 0, call: 'taken' })
+  expect(load('/a', 'ann').state.awaitingStart).toEqual({ ...awaited, ask: 0, call: 'taken' })
+})
+
+it('a full window store cannot prevent the current page from honouring a cancellation', () => {
+  const writing = vi.fn()
+  const load = windowed(writing)
+  load('/a', 'ann').set({ awaitingStart: awaited })
+  const full = new Error('QuotaExceededError')
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  writing.mockImplementationOnce(() => {
+    throw full
+  })
+  const back = load('/a', 'ann', [discarded])
+  expect(back.state.awaitingStart).toMatchObject({ picture: 'p', cancellation: 'final' })
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining('start'), full)
+  logged.mockRestore()
 })
 
 it('a page someone else signs in to has nothing of how the first person started the project', async () => {

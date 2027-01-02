@@ -2,6 +2,7 @@ import type { Actor, NodeRecord } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { filmId } from '@picreation/kernel/shared/film'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { DownloadGroup } from '@picreation/kernel/shared/models'
 import type { StoryShot } from '@picreation/kernel/shared/story'
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -103,6 +104,52 @@ it('asks for a choice before a newly installed model would automatically run a s
   expect(toast).toHaveBeenCalledWith(expect.stringContaining('sketch 看不懂中文提示词'))
   expect(store.state.awaitingStart).toBeNull()
 })
+
+const starter: DownloadGroup = { id: 'd', name: 'Sketch', starter: 'p/sketch', state: 'paused', bytes: 0, parts: [] }
+
+it('a pending cancellation blocks automatic generation until that same transfer is restored', async () => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const { store, page } = waiting({ ...defaultRecipe(start, backend(false), '雾中灯塔'), model: 'sketch' })
+  await page.settle(() =>
+    store.set({
+      awaitingStart: { ...store.state.awaitingStart!, plan: 'p/sketch' },
+      downloads: { ...store.state.downloads, downloads: [{ ...starter, cancelPending: true }] },
+      backend: backend(true),
+    }),
+  )
+  expect(run).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads: [{ ...starter, state: 'running' }] } }))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([['a']])
+})
+
+it.each([false, true])(
+  'reopening a cancelled picture does not adopt a replacement download or change its model (copy: %s)',
+  async (copy) => {
+    const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+    const edit = vi.spyOn(api, 'execute').mockClear().mockResolvedValue({ ok: true, result: null, rev: 1 })
+    const recipe = { ...defaultRecipe(start, backend(false), '雾中灯塔'), model: copy ? 'gone' : 'sketch' }
+    const kept = windowed()
+    const { store, page } = waiting(recipe, { kept })
+    await page.settle(() =>
+      store.set({
+        awaitingStart: { ...store.state.awaitingStart!, plan: 'p/sketch', ...(copy && { keepModel: true as const }) },
+        downloads: { ...store.state.downloads, downloads: [{ ...starter, state: 'cancelled' }] },
+      }),
+    )
+    await page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads: [] } }))
+    page.show(null)
+    const { store: reopened, page: back } = waiting(recipe, { kept })
+    await back.settle(() =>
+      reopened.set({
+        downloads: { ...reopened.state.downloads, downloads: [{ ...starter, id: 'new', state: 'done' }] },
+        backend: backend(true),
+      }),
+    )
+    expect(reopened.state.awaitingStart).toMatchObject({ picture: 'a', cancellation: 'final' })
+    expect(run).not.toHaveBeenCalled()
+    expect(edit).not.toHaveBeenCalled()
+  },
+)
 
 it('a start that something can run while the connection is lost is kept until that is back', async () => {
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
