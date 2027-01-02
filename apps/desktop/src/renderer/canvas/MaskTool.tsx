@@ -260,6 +260,7 @@ export function MaskTool({
   platform,
   onPlatform,
   adds = false,
+  outline = false,
   mask,
   file,
   onMask,
@@ -275,6 +276,8 @@ export function MaskTool({
   onPlatform(at: Listed): void
   /** Each mark is worked on by itself, so there is nothing to take away from. */
   adds?: boolean
+  /** Over a live result the tint would cover the colour being chosen. */
+  outline?: boolean
   mask: string | null
   /** What the mask is stored for, as `unsaved.ts` has it. */
   file: string
@@ -618,7 +621,12 @@ export function MaskTool({
       onPointerUp={() => finish(true)}
       onPointerCancel={() => finish(false)}
     >
-      <canvas ref={canvas} className="mask-paint" width={width} height={height} />
+      <canvas
+        ref={canvas}
+        className={outline && !isStoring && !isUnstored ? 'mask-paint mask-tint' : 'mask-paint'}
+        width={width}
+        height={height}
+      />
       {lasso && (
         <svg className="mask-lasso" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
           {/* Twice, a dark line under the light one, so it shows on any picture. */}

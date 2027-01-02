@@ -5,6 +5,8 @@
  */
 import type { Json } from '@picreation/plugin-api'
 import type { KernelReport, ShellMessage } from './cli'
+import type { LearningRequest } from './learningStore'
+import type { LearningState } from './shared/learning'
 import type { GatewayCall, ProjectRole } from './shared/gateway'
 import type { ModeSet } from './shared/agentMode'
 import { KernelError, type ErrorCode } from './shared/rpc'
@@ -22,6 +24,10 @@ export interface GatewayAsks {
   person: { ask: { account: string }; answer: Person }
   /** Sets the fields `patch` names on the person's latest state; answers the state after. */
   patch: { ask: { account: string; patch: PersonPatch }; answer: Person }
+  /** The gateway supplies the project and both private folders, never a path named by a page. */
+  learning: { ask: { account: string; device: string; operation: string; request: LearningRequest }; answer: LearningState | null }
+  cancelLearning: { ask: { account: string; device: string; operation: string }; answer: null }
+  endLearning: { ask: { account: string; device: string; turn: string }; answer: null }
   /** `AgentStandings`, of the person's agent tokens, which the gateway keeps. */
   agentMode: {
     ask: { account: string; agent: string; mode: ModeSet | null; keep: boolean }

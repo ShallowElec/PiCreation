@@ -40,6 +40,8 @@ interface Kept extends TalkTurn {
   holder: string
   /** It may read private memories, or that is not known yet, so its words stay with that device. */
   private?: true
+  /** Another project can withdraw a personal preference while this conversation is closed. */
+  learningRevision?: number
   /** The person took a memory back since; no model is told these words again. */
   forgotten?: true
 }
@@ -100,7 +102,7 @@ export class AgentTalk {
   }
 
   /** Answers once what the person said is on disk, or that failed, which is no reason to do nothing. */
-  begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder' | 'pointed'>, first: TalkPart): Promise<void> {
+  begin(session: Session, account: string, turn: Pick<Kept, 'turn' | 'holder' | 'pointed' | 'forgotten'>, first: TalkPart): Promise<void> {
     const thread = this.#thread(session, account)
     forgetPointed(thread.turns)
     const { pointed, ...rest } = turn
@@ -211,6 +213,12 @@ export class AgentTalk {
     await rm(asideOf((await this.#file(session, account)).file), { force: true })
   }
 
+  /** A resumed task starts without a recap, but its answer still belongs to the context it used. */
+  usedNotes(session: Session, account: string, turn: string, revision: number) {
+    const current = this.#find(session, account, turn)
+    if (current) current.learningRevision = revision
+  }
+
   /** The words of `holder`'s private turns are told to no model again. */
   async forget(session: Session, account: string, holder: string): Promise<void> {
     const thread = this.#thread(session, account)
@@ -230,13 +238,18 @@ export class AgentTalk {
     holder: string,
     turn: string,
     known: ReadonlySet<string>,
+    revision?: number,
   ): Promise<{ lines: string[]; told: string[] }> {
     const thread = this.#thread(session, account)
     await thread.loaded
     const lines: string[] = []
     let left = RECAP
     const missed = thread.turns.filter(
-      (kept) => kept.turn !== turn && !known.has(kept.turn) && !kept.forgotten && (!kept.private || kept.holder === holder),
+      (kept) =>
+        kept.turn !== turn &&
+        !known.has(kept.turn) &&
+        !kept.forgotten &&
+        (!kept.private || (kept.holder === holder && revision !== undefined && kept.learningRevision === revision)),
     )
     const told = missed.filter(({ ended }) => ended).map((kept) => kept.turn)
     for (const kept of missed.toReversed()) {

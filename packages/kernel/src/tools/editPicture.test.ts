@@ -67,7 +67,7 @@ const backends: SessionBackends = {
   pipeline: unused,
 }
 
-/** An upscale by a factor of 2 or 4 with a strength of 0 to 0.7, a redraw of a painted area, and a cutout. */
+/** An upscale by a factor of 2 or 4 with a strength of 0 to 0.7, a redraw or tint of a painted area, and a cutout. */
 const steps: Contribution<'editSteps'>[] = [
   {
     id: 'upscale',
@@ -84,6 +84,12 @@ const steps: Contribution<'editSteps'>[] = [
     name: '局部重绘',
     settings: { mask: { type: 'mask', title: '区域', required: '尚未涂抹' }, prompt: { type: 'text', title: '内容' } },
     defaults: { mask: null, prompt: '' },
+  },
+  {
+    id: 'tint',
+    name: '染色',
+    settings: { area: { type: 'mask', title: '区域', required: '尚未涂抹' }, ink: { type: 'color', title: '颜色' } },
+    defaults: { area: null, ink: '#ffffff' },
   },
   { id: 'cutout', name: '去背景', needs: ['remove-background'], settings: {}, defaults: {} },
 ].map(({ id, ...data }) => ({
@@ -297,6 +303,14 @@ describe('edit_picture', () => {
     expect(picture()?.steps).toEqual([])
   })
 
+  it('sets a colour without the painted area and keeps it when a later change is invalid', async () => {
+    const { call, callTool, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:tint', settings: { ink: '#AabB30' } }] })
+    const result = await callTool('edit_steps', { item: 'p1', ops: [{ change: 1, settings: { ink: '#abc' } }] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('#RRGGBB') })
+    expect(picture()?.steps[0]?.settings).toEqual({ area: null, ink: '#AabB30' })
+  })
+
   const mask = { mask: `${'b'.repeat(64)}.png` }
   it.each([
     ['edit_picture adding a step', 'edit_picture', { picture: 'p1', add: [{ step: 'acme.steps:inpaint', settings: mask }] }],
@@ -384,6 +398,7 @@ describe('edit_picture', () => {
     tool.sync()
     const { description, input } = registry.get('edit_picture')!
     expect(description).toContain('- acme.steps:upscale (放大): Enlarges the picture by factor.')
+    expect(description).toContain('Settings: ink (#RRGGBB). The person paints area on the picture')
     expect(description).not.toContain('acme.steps:cutout')
     expect(input.safeParse({ picture: 'p1', add: [{ step: 'acme.steps:cutout' }] }).success).toBe(false)
     offered = steps.map(retired)

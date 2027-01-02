@@ -117,7 +117,7 @@ export const SETTINGS = Object.fromEntries(
 
 /** Words beyond its name and intro that find a section, most of them for what moved out of settings to other places. */
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
-  agent: ['小派', '记忆与技能', '学习', '新对话'],
+  agent: ['小派', '小派记得的', '记忆与技能', '个人记忆', '项目记忆', '偏好', '允许小派学习', '新对话'],
   models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '数据', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
   sites: ['令牌', '访问令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],

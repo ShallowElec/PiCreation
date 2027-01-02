@@ -631,6 +631,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   const agent = new AgentService({
     dataDir,
+    ...(gateway && { gateway }),
     open: () => session,
     present: (client, account, principalId) => clients.present(client, 'edit', account, principalId),
     continuityInput: (request, session, signal, caller) => continuityInput(parts, processes, request, session, signal, caller),
@@ -1001,7 +1002,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   const handlers = {
     ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
-    ...documentRoutes(parts, takeNotice),
+    ...documentRoutes(parts, takeNotice, agent),
     ...assetsRoutes(parts),
     ...projectRoutes(parts, setAgentMode, agent),
     ...target.runtimes(parts),

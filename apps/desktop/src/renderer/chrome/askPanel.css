@@ -151,6 +151,18 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
   padding: 4px;
 }
 
+.ask-panel .agent-note {
+  flex: 1 1 100%;
+  padding: 0;
+  font-size: var(--sr-f13);
+  line-height: 1.55;
+}
+
+.ask-panel .agent-note small {
+  display: block;
+  font-size: inherit;
+}
+
 /* What sends the words stands beside them. */
 .ask-panel .agent-field {
   flex: 1 1 12em;
