@@ -291,8 +291,8 @@ export function pressCost(
 
 /**
  * What the button of a picture that is only being written says that it costs, by the checks of the places it runs on, as
- * its card's will: `recipe`, a copy with each of `others`, the pictures `inputs` feed them, and the settings `of` says they go by. A place that charges
- * nothing is not asked. Null until all have answered as the recipe is now, and where one would refuse it.
+ * its card's will: `recipe`, a copy with each of `others`, the pictures `inputs` feed them, and the settings `of` says
+ * they go by. Null until all that may charge have answered as the recipe is now, and where one of those would refuse it.
  */
 export function useNewCost(
   store: Store,
@@ -309,17 +309,16 @@ export function useNewCost(
   // One of them may still be being made, and a check reads what they show.
   const shown = useStore(store, (s) => JSON.stringify(inputs.map((i) => shownAsset(s.doc, i.node))))
   const cast = useStore(store, (s) => JSON.stringify(picturesOf(act.newSettings(s.doc, of, recipe))))
-  const asks = paid.includes(true)
   const device = useDeviceKey(store)
-  const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, cast, placesKey(backend, models), device]) : ''
+  const key = JSON.stringify([recipes.map(butWords), inputs, shown, cast, placesKey(backend, models), device])
   const answers = useAnswers(key, wordsIn(recipe), () =>
-    recipes.map((r, i) =>
-      paid[i] ? cardsSaved(store, [], goesByFilm(of)).then(() => api.checkNew(r, [...inputs], of)) : Promise.resolve({ ok: true }),
-    ),
+    recipes.map((r) => cardsSaved(store, [], goesByFilm(of)).then(() => api.checkNew(r, [...inputs], of))),
   )
-  const checks = asks
-    ? (answers ?? []).flatMap((s) => (s.status === 'fulfilled' && s.value.ok ? [s.value] : []))
-    : recipes.map((): JobCheck => ({ ok: true }))
+  // A place that charges nothing is asked for the time alone, which the button does not wait for.
+  const checks = recipes.flatMap((_, i): JobCheck[] => {
+    const answer = answers?.[i]
+    return answer?.status === 'fulfilled' && answer.value.ok ? [answer.value] : paid[i] ? [] : [{ ok: true }]
+  })
   // Without all of them there is no price, so it is not made, and its run says what is wrong there.
   if (checks.length < recipes.length) return null
   return pressCost(

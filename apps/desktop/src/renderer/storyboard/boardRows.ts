@@ -1,6 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
+import type { Version } from '@picreation/kernel/shared/shots'
 import { shotDisplayNumber } from '@picreation/kernel/shared/storyboard'
 import type { Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
@@ -24,7 +25,16 @@ export interface BoardAccess {
 
 export interface ShotActions {
   onSelectDetail(shotId: string): void
-  onDetail(open: boolean): void
+  onAddShot(afterIndex?: number): string | undefined
+  onMoveShot(index: number, direction: -1 | 1): void
+  onReorderShot(from: number, to: number): void
+  onSplitShot(id: string, at: number): void
+  onMergeShot(id: string): void
+  onSetLength(id: string, text: string, source?: 'strip'): void
+  onUse(shotId: string, version: Version): void
+  /** Until shot.use has been applied to the page's document, even when its card already shows another result. */
+  usingVersion: { shot: string; version: Version; done: Promise<boolean> } | null
+  saveForVideo(): Promise<boolean>
   onUpdateShot(id: string, patch: Partial<StoryShot>): void
   onRemoveShot(shot: StoryShot, index: number): void
   onLocateCanvas(nodeId: string): void
@@ -47,7 +57,7 @@ export function passes(row: BoardRow, filter: BoardSource['filter']) {
   return true
 }
 
-/** The summary and ruler cover the episode. Only the list and the panel's step buttons follow the filter. */
+/** The summary and film strip cover the episode. Only the wall and step buttons follow the filter. */
 export function boardRows({ plan, filter, detailShotId, linked, refOf, lengthOf }: BoardSource) {
   let linkedCount = 0
   let missingCount = 0

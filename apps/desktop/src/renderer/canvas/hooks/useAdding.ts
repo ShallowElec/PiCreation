@@ -1,22 +1,34 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { modelInputs, nodeRect, PROMPT, readImage, storedTextMode, withLayout, type Role } from '@picreation/kernel/shared/image'
+import {
+  canStartFromPicture,
+  modelInputs,
+  nodeRect,
+  PROMPT,
+  readImage,
+  storedTextMode,
+  withLayout,
+  type Role,
+} from '@picreation/kernel/shared/image'
+import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
+import { shotShows } from '@picreation/kernel/shared/shots'
 import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
 import { goTo } from '../../pages'
+import { jump } from '../../places/places'
 import { useKeyOf, useMenu } from '../../registry'
 import { serverShell } from '../../shell'
-import { holds, type Store } from '../../store'
+import { holds, useStore, type PictureAsked, type State, type Store } from '../../store'
+import { toast } from '../../toast'
 import type { MenuEntry } from '../AddPanel'
 import { type AddFrom, type AddRow } from '../addRows'
-import { toWorld, type Point, type Rect } from '../camera'
+import { toScreen, toWorld, type Point, type Rect } from '../camera'
 import { cardRect, clearSpot, seenIn } from '../geometry'
 import { cardActions, lined, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
 import { inputRoleChoices } from '../EdgeChip'
 import { kindName } from '../editPage'
-import type { PictureAsked } from '../../store'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
 import type { CanvasKeys } from '../useCanvasKeys'
@@ -27,10 +39,12 @@ import type { DraftState } from './useDraft'
 import { useActionsCheck } from './useCheck'
 import type { Scene } from './useScene'
 
+type ShotVideo = NonNullable<State['draftVideo']>
+
 /** What is open over the canvas, at `at` on its screen: the add panel, or the right-click menu of a card or a wire. */
 export type Opened =
   /** `world` is where what it adds goes, and `by` the box on screen of what asked for it, which it opens at instead. */
-  | { kind: 'add'; at: Point; world: Point; from: AddFrom; by?: Rect }
+  | { kind: 'add'; at: Point; world: Point; from: AddFrom; by?: Rect; video?: ShotVideo }
   | { kind: 'card'; at: Point; node: string }
   | { kind: 'wire'; at: Point; edge: string }
 
@@ -45,6 +59,10 @@ interface Adding {
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
   startDraft: DraftState['startDraft']
+  draftRef: DraftState['draftRef']
+  drawFrom(id: string): boolean
+  imageToVideo(id: string): boolean
+  measured(elements: Element[]): Rect[]
   bring: Pick<BringIn, 'bringIn' | 'inView'>
   openPicture(asked: PictureAsked): void
   /** What picture `id` can be made to do, as its toolbar does it, or its right-click menu at `menu` on screen. */
@@ -115,6 +133,45 @@ export function useAdding(a: Adding) {
   /** Opens the add panel at `at` on screen, or by `by`, adding at `world`, or where `at` is when not given. */
   const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at), by?: Rect) => setOpened({ kind: 'add', at, world, from, by })
 
+  /** The same action from a card's toolbar, its menu and the storyboard. Ask only if the chosen model cannot take it. */
+  const fromPicture = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point, video?: ShotVideo) => {
+    if (category === 'video' ? a.imageToVideo(id) : a.drawFrom(id)) return
+    const item = scene.byId.get(id)
+    if (!item) return
+    const { x, y, w, h } = item.rect
+    const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
+    const by = from ? a.measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
+    const world = { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }
+    setOpened({ kind: 'add', at, world, from: { from: 'output', node: id, category }, by, video })
+  }
+
+  /** A different version can arrive while the canvas opens, or while a model or run location is being chosen. */
+  const stillChosen = ({ card, shot, asset }: ShotVideo) => {
+    const s = store.state
+    if (s.home || s.workspace !== 'canvas' || s.place.place !== 'canvas' || !holds(s, 'edit')) return false
+    if (s.focusShot !== shot || s.selected.size !== 1 || !s.selected.has(card)) return false
+    const shown = shotShows(s.doc, shot)
+    if (!shotAt(s.doc.nodes, shot) || shown?.card !== card || shown.source.kind !== 'image' || shown.source.asset !== asset) {
+      toast('镜头画面已更改，请回到分镜重新选择')
+      return false
+    }
+    if (a.draftRef.current || (s.awaitingStart && s.awaitingStart.picture === undefined)) {
+      toast('先完成或收起当前草稿')
+      return false
+    }
+    if (!canStartFromPicture(s.backend, 'video')) {
+      toast('没有可用的图生视频模型', 6000, { label: '引擎与平台', run: () => jump(store, { place: 'engines' }) })
+      return false
+    }
+    return true
+  }
+  const requested = useStore(store, (s) => (s.draftVideo && !s.backend.starting ? s.draftVideo : null))
+  useEffect(() => {
+    if (!requested || store.state.draftVideo !== requested) return
+    store.set({ draftVideo: null })
+    if (stillChosen(requested)) fromPicture(requested.card, 'video', null, undefined, requested)
+  })
+
   /** A right-click let go at `at` on screen, on `target`. */
   const context = (at: Point, target: Element) => {
     const node = target.closest('[data-node]')?.getAttribute('data-node')
@@ -146,6 +203,7 @@ export function useAdding(a: Adding) {
   /** Does what row `row` of the panel open `o` does; the row determines the input for a wire dropped on empty canvas. */
   const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow) => {
     close()
+    if (o.video && !stillChosen(o.video)) return
     if (row.section !== 'top' && row.section !== 'pictures') {
       const recent = store.state.preferences.recentAdds
       act.savePreferences(store, { recentAdds: [row.key, ...recent.filter((k) => k !== row.key)].slice(0, RECENT) })
@@ -291,5 +349,5 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  return { opened, add, context, pick, close, cardEntries, wireEntries, pasteBlocked }
+  return { opened, add, fromPicture, context, pick, close, cardEntries, wireEntries, pasteBlocked }
 }

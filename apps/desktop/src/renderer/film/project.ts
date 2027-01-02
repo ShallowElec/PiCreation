@@ -393,10 +393,16 @@ class Writer {
   }
 
   /** Takes what `edit` makes of the episode open now, and of the shots it makes one; whatever that refuses, it throws. */
-  changeEpisode = (edit: (doc: ProjectDocument, episode: Episode) => { episode: Episode; joined?: JoinedShot[] }): Promise<boolean> => {
+  changeEpisode = (
+    edit: (doc: ProjectDocument, episode: Episode) => { episode: Episode; joined?: JoinedShot[]; separate?: boolean },
+  ): Promise<boolean> => {
     const now = this.snapshot()
-    const { episode, joined } = edit(now.doc, activeEpisode(now.film))
-    return this.change(replaceEpisode(now.film, episode), now, joined && { joined })
+    const { episode, joined, separate } = edit(now.doc, activeEpisode(now.film))
+    // A finished gesture is a whole visit, even when several of them are waiting for a connection.
+    const visit = separate ? randomId() : undefined
+    const taken = this.change(replaceEpisode(now.film, episode), now, { joined, visit })
+    if (visit) this.endVisit(visit)
+    return taken
   }
 
   /** Takes what people set on cards, each part one command saves as an edit of its own. */

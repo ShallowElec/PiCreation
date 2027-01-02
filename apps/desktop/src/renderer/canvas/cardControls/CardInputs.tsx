@@ -65,6 +65,20 @@ export interface LinkedInput {
 }
 
 /**
+ * Whether `CardInputs` has only its way to add one to show: nothing goes in yet, and nothing has to. That needs no row
+ * of its own, and stands among the card's chips.
+ */
+export const addsOnly = (
+  backend: BackendInfo,
+  { model, output }: Pick<Recipe, 'model' | 'output'>,
+  goingIn: { linked: readonly LinkedInput[]; cast: readonly CastMember[]; hasPromptLink: boolean },
+): boolean =>
+  !goingIn.linked.length &&
+  !goingIn.cast.length &&
+  !goingIn.hasPromptLink &&
+  modelInputs(backend, model, output).images.every(({ min }) => min === 0)
+
+/**
  * The card's media inputs row, shared by PictureCard and DraftCard: thumbnails and role names of connected pictures
  * (preserving order, flagging incompatible/over-limit/empty sources), always-visible placeholders for missing required
  * inputs (e.g. ＋ 首帧 / ＋ 原图), and in `expanded` (selected or draft) clickable optional input entries—one direct
@@ -103,11 +117,14 @@ export function CardInputs({
   const backend = useStore(store, (s) => s.backend)
   const [menuOpen, setMenuOpen] = useState(false)
   const pickerRef = useRef<HTMLSpanElement>(null)
+  /** The card's open part scrolls, in a window too short for it, and the menu with it. */
+  const [within, setWithin] = useState(false)
   useEffect(() => {
     if (!expanded) setMenuOpen(false)
   }, [expanded])
   useEffect(() => {
     if (!menuOpen) return
+    if (within) pickerRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest' })
     const down = (e: PointerEvent) => {
       if (!pickerRef.current?.contains(e.target as Node)) setMenuOpen(false)
     }
@@ -123,7 +140,7 @@ export function CardInputs({
       document.removeEventListener('pointerdown', down, true)
       document.removeEventListener('keydown', key, true)
     }
-  }, [menuOpen])
+  }, [menuOpen, within])
 
   const knownModel = backend.models.some((m) => m.id === model)
   const spec = modelInputs(backend, model, output)
@@ -302,14 +319,18 @@ export function CardInputs({
                 aria-expanded={menuOpen}
                 aria-label="添加输入"
                 data-tip={`添加输入：${optional.map((o) => o.name).join('、')}`}
-                onClick={() => setMenuOpen((o) => !o)}
+                onClick={(e) => {
+                  const part = e.currentTarget.closest('.card2d-body[data-prompt]')
+                  setWithin(!!part && part.scrollHeight > part.clientHeight)
+                  setMenuOpen((o) => !o)
+                }}
               >
                 <Plus />
                 <span>添加输入</span>
                 <ChevronDown />
               </button>
               {menuOpen && (
-                <div className="card2d-input-menu" role="menu" aria-label="选择输入用途">
+                <div className={`card2d-input-menu${within ? ' within' : ''}`} role="menu" aria-label="选择输入用途">
                   {optional.map((img) => {
                     const count = slotTotals.get(img.role) ?? 0
                     return (

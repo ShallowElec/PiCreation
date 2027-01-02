@@ -246,7 +246,7 @@ export function ModelChip({
 }
 
 /** What a recipe's 运行于 chip says: where its model runs, or 未选运行位置 until it is told: the run button beside it says to choose. */
-export function placeWord(backend: BackendInfo, recipe: Recipe): string {
+function placeWord(backend: BackendInfo, recipe: Recipe): string {
   const at = placeOf(backend, recipe.model)
   return at === undefined ? '未选运行位置' : placeName(backend, at).name
 }
@@ -294,8 +294,7 @@ export function PlaceChip({
 }
 
 /** What the chip of a recipe's shape says: its aspect, or a video's length, which takes its place. */
-export const shapeWord = (recipe: Recipe): string =>
-  recipe.output === 'video' ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height)
+const shapeWord = (recipe: Recipe): string => (recipe.output === 'video' ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height))
 
 /** The shape picture `p` shows, where its edit steps gave it another than it was made in. */
 export function editedShape(p: ImageParams | null): string | undefined {

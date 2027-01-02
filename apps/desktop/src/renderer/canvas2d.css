@@ -141,7 +141,7 @@ body,
     border-radius: var(--sr-r6) var(--sr-r6) 0 0;
   }
 
-  & .card2d-media + .card2d-body:not([data-prompt='beside'], [data-prompt='docked']) {
+  & .card2d-media + .card2d-body:not([data-prompt]) {
     box-shadow: inset 0 1px var(--sr-hair);
   }
 
@@ -149,7 +149,7 @@ body,
     color: var(--sr-t2);
   }
 
-  & .card2d-controls :is(.chip, .card2d-icon, .card2d-go, .card2d-count-step) {
+  & .card2d-controls :is(.chip, .card2d-icon, .card2d-go) {
     border-radius: var(--sr-r6);
   }
 }
@@ -435,12 +435,12 @@ button.card2d-tag:hover {
     }
 
     & .card2d-all,
-    & .card2d-shared .chip:not(.warn, .unavailable) {
+    & .card2d-chips .card2d-value {
       color: var(--sr-t1);
       font-variant-numeric: tabular-nums;
     }
 
-    & .card2d-body:is([data-prompt='beside'], [data-prompt='docked']) {
+    & .card2d-body[data-prompt] {
       background: var(--sr-s3);
     }
 
@@ -670,6 +670,10 @@ button.card2d-tag:hover {
   font-weight: 600;
 }
 
+button.card2d-count:is(:hover, :focus-visible) {
+  background: var(--sr-field);
+}
+
 .card2d-progress {
   position: absolute;
   left: 0;
@@ -715,8 +719,9 @@ button.card2d-tag:hover {
 }
 
 /*
- * Under the media: one line of the prompt, 9 + 20 + 10 px and the border, as CARD_CHROME (shared/layout.ts) counts; then, on a
- * card worked on, the control row. Its results and a failure's reason are over the media (`.card2d-over`).
+ * Under the media: one line of the prompt, 9 + 20 + 10 px and the border, as CARD_CHROME (shared/layout.ts) counts, with
+ * the run button at its end on the card selected; then, on an open card, its controls. Its results and a failure's
+ * reason are over the media (`.card2d-over`).
  */
 .card2d-body {
   display: flex;
@@ -849,26 +854,55 @@ button.card2d-tag:hover {
   min-width: min(264px, 100vw - 64px);
 }
 
-/*
- * With an input row and two control rows, keep all three prompt lines clear of the next title. Of the 160 world px
- * below the media (CARD_CHROME.bottom + CONTROL_ROW + CARD_GAP), the borders and peeking results take 10.
- */
-.node .card2d-body:has(> .card2d-inputs):has(.card2d-row + .card2d-row) {
-  --card-spacing: 2px;
-  --card-run-height: 26px;
+/* The closed card's line, as tall with a button at its end as without. A click on the words opens it. */
+.card2d-body:has(> .card2d-line > .card2d-go) {
+  padding: 5px 9px 6px 12px;
+}
+
+/* Its words keep room for a few of them: where that leaves the button too little, as beside a long price, it takes a row of its own. */
+.card2d-line:has(> button.card2d-prompt) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+
+  & > button.card2d-prompt {
+    flex: 1 0 84px;
+  }
+}
+
+.card2d-line > .card2d-go {
+  height: 28px;
+
+  /* What is to be looked at now is the picture: making more of it is not the card's one bright thing any longer. */
+  &:not(.blocked) {
+    background: var(--sr-s4);
+    color: var(--sr-t1);
+
+    &:hover {
+      background: var(--sr-s6);
+    }
+  }
+}
+
+button.card2d-prompt {
+  height: 28px;
+  border-radius: var(--sr-r4);
+  text-align: left;
+  cursor: text;
+
+  &:is(:hover, :focus-visible) {
+    color: var(--sr-t1);
+  }
 }
 
 /* Leave the padding outside the selected picture's three whole lines: a textarea scrolls its own padding. */
 .card2d-body:has(> .card2d-line textarea.card2d-field) {
-  padding: var(--card-spacing, 5px) 9px;
-  gap: var(--card-spacing, 4px);
-
-  & .card2d-controls {
-    gap: var(--card-spacing, 4px);
+  &:not([data-prompt]) {
+    padding: 6px 9px;
+    gap: 6px;
   }
 
-  & .card2d-go {
-    height: var(--card-run-height, 28px);
+  & .card2d-controls {
+    gap: 6px;
   }
 
   & .card2d-line {
@@ -880,7 +914,7 @@ button.card2d-tag:hover {
 
   & .prompt-field.one-line {
     position: relative;
-    padding: var(--card-spacing, 4px) 8px;
+    padding: 4px 8px;
     background: var(--sr-s1);
     border-radius: var(--sr-r6);
     box-shadow: inset 0 0 0 1px var(--sr-hair);
@@ -928,10 +962,6 @@ button.card2d-tag:hover {
     }
   }
 
-  & .card2d-snippet-add {
-    margin-top: 4px;
-  }
-
   /* A new image or video's field has no PromptField wrapper. */
   & .card2d-line textarea.card2d-field:not(.prompt-field *) {
     --prompt-pad: 16px;
@@ -948,125 +978,109 @@ button.card2d-tag:hover {
   }
 
   &[data-prompt] .card2d-line textarea.card2d-field {
-    min-height: calc(7lh + var(--prompt-pad, 0px));
+    min-height: min(calc(4lh + var(--prompt-pad, 0px)), var(--prompt-room));
     max-height: min(calc(14lh + var(--prompt-pad, 0px)), var(--prompt-room));
     resize: vertical;
-  }
-
-  &:is([data-prompt='beside'], [data-prompt='docked']) {
-    background: var(--sr-s2);
-    border-radius: var(--sr-r10);
-    box-shadow:
-      inset 0 0 0 1px var(--sr-hair),
-      0 5px 14px var(--sr-shadow);
-  }
-
-  /* Only this row borrows the clear gutter. The picture, result strip and ports keep their world coordinates. */
-  &[data-prompt='beside'] {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--prompt-tray);
-    column-gap: 12px;
-    margin-inline: calc(-1 * var(--prompt-left)) calc(-1 * var(--prompt-right));
-
-    & > * {
-      grid-column: 1 / -1;
-    }
-
-    & > .card2d-line {
-      grid-column: 1;
-    }
-
-    & > .card2d-controls {
-      grid-column: 2;
-      padding-inline-end: 2px;
-      justify-content: center;
-      gap: 9px;
-    }
-
-    & .card2d-row {
-      flex-wrap: wrap;
-      gap: 9px 5px;
-    }
-
-    & .card2d-go {
-      flex: 1 1 100%;
-      min-width: 0;
-      height: 32px;
-    }
-
-    & .card2d-line > .card2d-snippet-add {
-      position: absolute;
-      top: 2px;
-      right: 5px;
-    }
-
-    & .card2d-line:has(> .card2d-snippet-add) {
-      & .prompt-field.one-line,
-      & > textarea.card2d-field {
-        padding-inline-end: 34px;
-      }
-
-      & .prompt-restore {
-        top: 34px;
-        right: 5px;
-      }
-    }
-  }
-
-  /* In a short window the whole editor scrolls, so a wrapped action never falls off the bottom. */
-  &[data-prompt='docked'] {
-    position: absolute;
-    z-index: 1;
-    top: 100%;
-    left: 0;
-    width: var(--prompt-width);
-    max-height: var(--prompt-height);
-    box-sizing: border-box;
-    transform-origin: top left;
-    transform: translate(var(--prompt-x), var(--prompt-y)) scale(var(--prompt-scale));
-    padding: 9px;
-    gap: 8px;
-    overflow: hidden auto;
-    overscroll-behavior: contain;
-
-    & > * {
-      flex: none;
-    }
-
-    & .card2d-line textarea.card2d-field {
-      overscroll-behavior: auto;
-    }
-
-    & .card2d-row {
-      flex-wrap: wrap;
-    }
-
-    & .card2d-go {
-      max-width: 100%;
-    }
+    overscroll-behavior: auto;
   }
 }
 
-.card2d.selected:has(.card2d-body[data-prompt]) {
+/* A workflow or a replacing snippet can leave no field. The controls still dock and, in a short window, scroll. */
+.card2d-body[data-prompt] {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 0;
+  width: var(--prompt-width);
+  max-height: var(--prompt-height);
+  box-sizing: border-box;
+  transform-origin: top left;
+  transform: translate(var(--prompt-x), var(--prompt-y)) scale(var(--prompt-scale));
+  padding: 10px;
+  gap: 8px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--sr-s2);
+  border-radius: var(--sr-r10);
+  box-shadow:
+    inset 0 0 0 1px var(--sr-hair),
+    0 5px 14px var(--sr-shadow);
+
+  & > * {
+    flex: none;
+  }
+
+  & .card2d-go {
+    max-width: 100%;
+  }
+}
+
+/* An open card reaches past its own box, as one with the keys does, for as long as it is open. */
+.node.card2d:has(.card2d-body:is(.open, [data-prompt])) {
   z-index: 3;
+  contain: layout style;
 }
 
-.card2d-stack:has([data-prompt='beside']) > .card2d-peek {
-  bottom: 10px;
-}
+/*
+ * A card with nothing in its picture's place yet is written in there: the same box, with the run button just where it
+ * stands once the picture is made. More than fits makes it taller, into the room kept under every card. In a window too
+ * small for it, it is docked as any prompt is.
+ */
+.card2d .card2d-box > .card2d-body.in-place:not([data-prompt]) {
+  position: relative;
+  box-sizing: border-box;
+  min-height: calc(var(--media-h) + 39px);
+  margin-top: calc(-1 * var(--media-h));
+  padding: 8px 9px 6px;
+  border-radius: var(--sr-r10);
+  background: var(--sr-card);
 
-.card2d.selected .card2d-box:has(> [data-prompt='beside']) {
-  outline-style: none;
+  & > .card2d-line {
+    flex: 1;
+    align-items: stretch;
+  }
 
-  & > .card2d-media {
-    outline: 2px solid;
-    outline-color: inherit;
-    outline-offset: 2px;
+  /* The field is the picture's place itself: the card is its box and its focus ring. */
+  & > .card2d-line :is(fieldset, .prompt-field.one-line) {
+    display: flex;
+    flex: 1;
+    padding-block: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  & > .card2d-line textarea.card2d-field {
+    flex: 1;
+    min-height: 4lh;
+    max-height: max(14lh, calc(var(--media-h) - 60px));
+    background: none;
+    box-shadow: none;
+  }
+
+  & > .card2d-line > .card2d-prompt {
+    display: -webkit-box;
+    align-self: flex-start;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+    padding-inline: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  & .card2d-foot {
+    margin-inline: -9px;
+    padding: 5px 9px 0;
+    border-top: 1px solid var(--sr-hair);
+
+    /* Empty under the pointer alone, it keeps its room, so nothing moves as the card is selected. */
+    &:empty {
+      display: flex;
+      height: 28px;
+    }
   }
 }
 
-/* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
+/* The controls: chips 26 tall and 6 apart. */
 .card2d-controls {
   display: flex;
   flex-direction: column;
@@ -1080,44 +1094,25 @@ button.card2d-tag:hover {
   min-width: 0;
 }
 
-/*
- * A row too tight for all its parts leaves some out (ControlRow, GIVING), the run button's estimate first unless it is `priced`, and never
- * cuts the button's word, which says what a click does; 模型 and 运行于 take what is left, each at least 72. Where the
- * row is still too tight, a chip gives up width with an ellipsis rather than wrap or spill out of the card.
- */
-/* What a page that may not edit cannot change is greyed in its own fieldset, which draws no box, so ⚙ stays usable. */
-.card2d-lock {
-  display: contents;
+/* What does not fit a row goes on the next one, whole: a name is cut only where it is longer than a row. */
+:is(.card2d-chips, .card2d-foot) {
+  flex-wrap: wrap;
+
+  &:empty {
+    display: none;
+  }
 }
 
-/* What a run costs, where neither the button nor the names leave it room, over the button. */
-.card2d-price {
-  justify-content: flex-end;
-
-  & > .card2d-estimate {
-    flex: 0 1 auto;
-  }
+/* What a page that may not edit cannot change is greyed in its own fieldset, which draws no box, so 收起 stays usable. */
+.card2d-lock {
+  display: contents;
 }
 
 .card2d-row .chip-wrap {
   flex: 0 1 auto;
   display: flex;
   min-width: 0;
-}
-
-/* A tight row's parts sit closer, which leaves a card of the default width room for ⚙ (TIGHT in CardControls). */
-.card2d-row.tight {
-  gap: 4px;
-}
-
-.card2d-row.tight:not(.priced) .card2d-run .card2d-estimate {
-  display: none;
-}
-
-/* Its word must still fit a tight row, 再生成 3 张 the longest, so the button's padding and gap shrink there. */
-.card2d-row.tight .card2d-run {
-  gap: 4px;
-  padding: 0 8px;
+  max-width: 100%;
 }
 
 .card2d-row .chip {
@@ -1172,7 +1167,7 @@ button.card2d-tag:hover {
 }
 
 /*
- * On a card every chip with a value shows ⌄, which the row measures (CardControls); ⚙, an icon, and 缺 N 项, a badge
+ * On a card every chip with a value shows ⌄; ⚙, an icon, and 缺 N 项, a badge
  * on the run button, go without.
  */
 .card2d .chip:not(:has(> .card2d-value)) > .chip-chevron {
@@ -1184,80 +1179,6 @@ button.card2d-tag:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/*
- * 模型 and 运行于 share what the row leaves them, each at least 72 px. Each starts from its name's width, so a short
- * place leaves a long model name the room it needs (MOSS-Image SFT and Base differ only at the end) before both are cut.
- */
-.card2d-shared {
-  display: flex;
-  flex: 2 1 0;
-  gap: 6px;
-  min-width: 0;
-}
-
-.card2d-shared > .chip-wrap {
-  flex: 1 1 auto;
-  min-width: 72px;
-}
-
-/* 运行于, most often a short name, keeps it whole up to half of what they share: 模型 is cut first. */
-.card2d-shared > .chip-wrap + .chip-wrap {
-  flex: 0 0 auto;
-  max-width: 50%;
-}
-
-.card2d-shared .chip {
-  flex: 1;
-}
-
-.card2d-shared .card2d-value {
-  flex: 1;
-  text-align: left;
-}
-
-.card2d-count-step {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 26px;
-  padding: 0 3px;
-  border-radius: var(--sr-r6);
-  background: var(--sr-chip);
-}
-
-.card2d-count-step b {
-  min-width: 18px;
-  text-align: center;
-  color: var(--sr-t1);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.card2d-count-step button {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--sr-r4);
-  color: var(--sr-t3);
-}
-
-.card2d-count-step button:hover:not(:disabled) {
-  background: var(--sr-field);
-  color: var(--sr-t1);
-}
-
-.card2d-count-step button:disabled {
-  color: var(--sr-mute);
-}
-
-.card2d-count-step svg {
-  width: 14px;
-  height: 14px;
 }
 
 .card2d-icon {
@@ -1276,12 +1197,6 @@ button.card2d-tag:hover {
   color: var(--sr-t1);
 }
 
-/* ⚙ while its picture's settings show in the inspector. */
-.card2d-icon[aria-pressed='true'] {
-  background: var(--sr-field);
-  color: var(--sr-star);
-}
-
 .card2d-icon svg {
   width: 15px;
   height: 15px;
@@ -1291,7 +1206,7 @@ button.card2d-tag:hover {
  * The one run button, at the row's end: the accent, with the estimate dimmer inside it, or in its place a warn
  * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
  */
-/* It never shrinks: the row has made room for its word (ControlRow), and a chip gives way first. */
+/* It never shrinks: what stands before it gives way first, or the row wraps. */
 .card2d-go {
   flex: none;
   min-width: 96px;
@@ -1371,26 +1286,11 @@ button.card2d-tag:hover {
   background: var(--sr-ink);
 }
 
-/* A blocked run's state beside its word is a badge too, on the greyed button's own tone (`blockedText`). */
+/* A blocked run's state beside its word is a badge too, on the greyed button's own tone. */
 .card2d-go.blocked .card2d-value + .card2d-warn {
   padding: 2px 7px;
   border-radius: var(--sr-round);
   background: var(--sr-field);
-}
-
-/* A row too narrow for a badge's words (`brief`, ControlRow) keeps its dot; the button's tip says them. */
-.card2d-row.brief .card2d-value ~ .card2d-warn {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  background: var(--sr-warn);
-  text-indent: 8px;
-}
-
-/* The warning's yellow does not show on the bright button. */
-.card2d-row.brief .card2d-go:not(.blocked) .card2d-value ~ .card2d-warn {
-  background: var(--sr-ink);
 }
 
 /* What the recipe lacks sits at the button's right end, its menu of what gets each. */
@@ -1781,32 +1681,6 @@ button.card2d-tag:hover {
   max-height: 200px;
 }
 
-.card2d-snippet-add {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--sr-r6);
-  background: var(--sr-s3);
-  box-shadow: inset 0 0 0 1px var(--sr-hair);
-  color: var(--sr-t3);
-  cursor: pointer;
-}
-
-.card2d-snippet-add:hover,
-.card2d-snippet-add:focus-visible {
-  background: var(--sr-chip);
-  color: var(--sr-t1);
-}
-
-.card2d-snippet-add svg {
-  width: 14px;
-  height: 14px;
-}
-
 /* Card media inputs row (shared by PictureCard and DraftCard). */
 .card2d-inputs {
   display: flex;
@@ -2015,6 +1889,19 @@ button.card2d-tag:hover {
   border-radius: var(--sr-r10);
   background: var(--sr-pop);
   box-shadow: var(--sr-float);
+}
+
+/*
+ * Among the chips it is near the foot of the open part, which would cut it off: it opens upwards, and nothing cuts it.
+ * Where that part scrolls it opens `within` it, since lifting the cut would lose how far it is scrolled.
+ */
+.card2d-chips .card2d-input-menu:not(.within) {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.card2d-body[data-prompt]:has(.card2d-chips .card2d-input-menu:not(.within)) {
+  overflow: visible;
 }
 
 .card2d-input-option {
@@ -3051,7 +2938,7 @@ body:has(.canvas .nav-hint) .toasts.top {
   color: var(--sr-star);
 }
 
-/* The tips of a card's second row of controls go under it: above, they would cover the model and its place in the first. */
+/* The tips of a card's foot go under it: above, they would cover the controls over it. */
 .card2d-row + .card2d-row {
   --tip-side: below;
 }
@@ -3359,12 +3246,7 @@ p.start-words {
   line-height: 26px;
 }
 
-/* A new picture's own controls, with room for all of them: each as wide as what it says, and 生成 at the end. */
-.start-row .card2d-shared,
-.start-row .card2d-shared > .chip-wrap {
-  flex: 0 1 auto;
-}
-
+/* 生成 at the end. */
 .start-row > .card2d-estimate {
   margin-inline: auto 6px;
 }

@@ -1,4 +1,5 @@
 /** Making the picture of a shot where the shot is: the button that does it, what keeps it from going, and its run. */
+import type { RunState } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { money, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { mediaOf } from '@picreation/kernel/shared/media'
@@ -13,6 +14,7 @@ import { BusyRun } from '../canvas/cardControls/RunButtons'
 import { estimateTip, inputShortLabel } from '../canvas/cardControls/runCheck'
 import { Failed, OVER_STYLE } from '../canvas/cardControls/Results'
 import { RunMenu } from '../canvas/controls'
+import { ChineseUnread } from '../canvas/EnglishPrompt'
 import { useRunStep } from '../canvas/hooks/useCheck'
 import { aboutSeconds, amounts, statusOf, useQueuePlace, useServerRate, waitLabel, waitTip, type Estimated } from '../canvas/RecipeBar'
 import { RunStatus } from '../canvas/RunStatus'
@@ -22,7 +24,7 @@ import { goTo } from '../pages'
 import { holds, lostJob, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Unavailable } from '../ui/labels'
-import { makeShots, makingOf, takePicture, type MakeStop, type ShotMake } from './shotMakes'
+import { makeShots, makingOf, shotTarget, takePicture, translatedShots, type MakeStop, type ShotMake } from './shotMakes'
 import { ShotThumbImage, stillUrl } from './shotPresentation'
 import { runOf } from './ShotState'
 import './shotMake.css'
@@ -75,6 +77,7 @@ export function MakeButton({
   press,
   starting,
   words,
+  offerTranslation = false,
   children = '生成画面',
 }: {
   store: Store
@@ -86,6 +89,8 @@ export function MakeButton({
   /** Whether what `press` makes is on its way already. */
   starting?: boolean
   words?: string
+  /** On the wall the footer offers a single translation for all the missing shots instead. */
+  offerTranslation?: boolean
   children?: string
 }) {
   const at = useRef<HTMLSpanElement>(null)
@@ -140,27 +145,42 @@ export function MakeButton({
     </button>
   )
   return (
-    <span className="shot-make-go" ref={at}>
-      {!isMaking && !press && place?.fix === 'choose' ? (
-        <PlaceAction store={store} model={recipe.model} draft={make.plan()} look={`${look} blocked`}>
-          {button}
-        </PlaceAction>
-      ) : (
-        button
-      )}
-      {stop === 'lacking' && card !== undefined && <LacksMenu store={store} id={card} recipe={recipe} made={undefined} shown={menu} />}
-      {place?.fix === 'swap' && (
-        <DeclinedMenu
+    <>
+      {offerTranslation && !stop && !isMaking && !lost && !make.ordered && (
+        <ChineseUnread
           store={store}
-          anchor={at}
-          shown={menu}
-          rows={[{ model: recipe.model, ids: card === undefined ? [] : [card] }]}
-          {...(card === undefined && { put: (model: string) => ways.swap(shot, model) })}
+          items={[{ key: shotTarget(make), runs: make.runs }]}
+          put={(words) => translatedShots(store, episode, [make], words)}
         />
       )}
-      {place?.fix === 'tier' && card !== undefined && <TierMenu store={store} anchor={at} shown={menu} ids={[card]} />}
-      {startsFrom(backend, place) && <StartMenu store={store} anchor={at} shown={menu} />}
-    </span>
+      <span className="shot-make-go" ref={at}>
+        <button
+          type="button"
+          className={told ? `${look} blocked` : look}
+          disabled={isMaking}
+          aria-description={press ? undefined : tip}
+          data-tip={press ? undefined : tip}
+          onClick={go}
+        >
+          <icon.Generate />
+          {place?.fix !== 'choose' && <span>{isMaking ? '生成中' : (waits ?? children)}</span>}
+          {told && <span className={place?.fix === 'choose' ? '' : 'shot-make-stop'}>{told.label}</span>}
+          {!told && !waits && !isMaking && says && <span className="shot-make-price">{says}</span>}
+        </button>
+        {stop === 'lacking' && card !== undefined && <LacksMenu store={store} id={card} recipe={recipe} made={undefined} shown={menu} />}
+        {place?.fix === 'swap' && (
+          <DeclinedMenu
+            store={store}
+            anchor={at}
+            shown={menu}
+            rows={[{ model: recipe.model, ids: card === undefined ? [] : [card] }]}
+            {...(card === undefined && { put: (model: string) => ways.swap(shot, model) })}
+          />
+        )}
+        {place?.fix === 'tier' && card !== undefined && <TierMenu store={store} anchor={at} shown={menu} ids={[card]} />}
+        {startsFrom(backend, place) && <StartMenu store={store} anchor={at} shown={menu} />}
+      </span>
+    </>
   )
 }
 
@@ -247,8 +267,7 @@ const actionsOf = (store: Store): CardActions => ({
 })
 
 /** The run of shot `shot`, while it waits, is under way or failed: how far it is with its stop, or why it failed with what helps. */
-function ShotRun({ store, shot }: { store: Store; shot: string }) {
-  const run = useStore(store, (s) => runOf(s, shot))
+function ShotRun({ store, run }: { store: Store; run: RunState | undefined }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const queue = useQueuePlace(store, run?.node ?? '')
@@ -274,7 +293,7 @@ function ShotRun({ store, shot }: { store: Store; shot: string }) {
   )
 }
 
-/** What stands in shot `shot`'s cell under its picture, or in that one's place while it has none: its run, or the ways to a picture. */
+/** The shot's run, or the ways to make a picture. Only a single shot can ask for another version. */
 export function ShotCell({
   store,
   episode,
@@ -282,6 +301,8 @@ export function ShotCell({
   make,
   ways,
   choices,
+  primary = false,
+  offerTranslation = false,
 }: {
   store: Store
   episode: string
@@ -289,8 +310,10 @@ export function ShotCell({
   make: ShotMake | undefined
   ways: MakeWays
   choices: readonly { id: string; name: string }[]
+  primary?: boolean
+  offerTranslation?: boolean
 }) {
-  const run = useStore(store, (s) => runOf(s, shot))
+  const run = useStore(store, (s) => runOf(s, shot, make?.card))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const failed = run?.state === 'failed' && !run.interrupted
   // A card whose run failed is made again by the ways of its failure, but another picture will do as well.
@@ -298,11 +321,22 @@ export function ShotCell({
   if (!make && !failed && !busy(run)) return null
   return (
     <div className="shot-cell" style={OVER_STYLE}>
-      <ShotRun store={store} shot={shot} />
+      <ShotRun store={store} run={run} />
       {make && (!again || mayEdit) && (
         <div className="shot-ways">
-          {!again && <MakeButton store={store} episode={episode} make={make} ways={ways} />}
-          {mayEdit && <PictureChoice store={store} episode={episode} shot={shot} choices={choices} />}
+          {!again && (
+            <MakeButton
+              store={store}
+              episode={episode}
+              make={make}
+              ways={ways}
+              offerTranslation={offerTranslation}
+              look={primary && !make.stop ? 'story-btn primary' : 'story-btn sm'}
+            >
+              {make.count > 1 ? `${make.again ? '再来' : '生成画面'} ${make.count} 张` : make.again ? '再来一张' : '生成画面'}
+            </MakeButton>
+          )}
+          {mayEdit && (!make.again || again) && <PictureChoice store={store} episode={episode} shot={shot} choices={choices} />}
         </div>
       )}
     </div>

@@ -65,6 +65,7 @@ function storeWith(scopes: string[]) {
     models: { models: [] },
     plugins: { plugins: [], problems: [] },
     preferences: { depthView: true },
+    settings: { tier: '' },
     contributions: { entries: [] },
     downloads: { downloads: [] },
     principal: { scopes },

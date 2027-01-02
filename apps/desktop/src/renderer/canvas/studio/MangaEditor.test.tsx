@@ -210,8 +210,10 @@ it('reviews each kind of detection, appends editable illustrated shots in one st
       .map(({ id }) => shotShows(bus.document, id)?.source.asset),
   ).toEqual([right.asset, left.asset, original.asset, second.asset])
   expect(store.state.workspace).toBe('board')
-  expect(page.valueOf('声音')).toBe(first!.sound)
   expect(page.tagged('img').find((image) => image.alt === '镜头 2')?.src).toContain(right.asset)
+  await page.click('单镜')
+  await page.click('声音')
+  expect(page.valueOf('声音')).toBe(first!.sound)
   await page.settle(() => {
     bus.undo({ actor: 'user' })
   })

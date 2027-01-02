@@ -1,5 +1,5 @@
 import type { Actor } from '@picreation/core'
-import { PROTOCOL, type Session, type Update } from '@picreation/kernel/shared/api'
+import { PROTOCOL, type RunState, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
 import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -117,6 +117,30 @@ it('changes wires without invalidating the visible cards and keeps earlier snaps
   expect(store.state.doc).toEqual({ nodes: { a: cards.a }, edges: {} })
   expect(wired.edges.wire).toEqual(edge)
   expect(wired.nodes.b?.id).toBe('b')
+})
+
+it.each<[string, RunState[]]>([
+  ['is cancelled or done', []],
+  ['fails', [{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足' }]],
+])('a picture the person ran is theirs until that run %s, on a card or not, and no other with it', (_, after) => {
+  const { store } = page()
+  const queued = (node: string): RunState => ({ node, state: 'queued', kind: 'generate' })
+  const push = (runs: RunState[]) => store.pushed({ runs: new Map(runs.map((run) => [run.node, run])) })
+  store.set({ ordered: ['a', 'b'] })
+  push([queued('a')])
+  expect(store.state.ordered).toEqual(['a', 'b'])
+  push(after)
+  expect(store.state.ordered).toEqual(['b'])
+})
+
+it('a refusal before queueing releases only that picture, not one awaiting its first reply or one still running', () => {
+  const { store } = page()
+  const running: RunState = { node: 'c', state: 'running', kind: 'generate', progress: 0.3 }
+  const refused: RunState = { node: 'a', state: 'failed', kind: 'generate', message: '参考图还没有结果' }
+  store.set({ ordered: ['a', 'b', 'c'] })
+  store.pushed({ runs: new Map([['c', running]]) })
+  store.pushed({ runs: new Map([refused, running].map((run) => [run.node, run])) })
+  expect(store.state.ordered).toEqual(['b', 'c'])
 })
 
 const settings = { model: 'm', tier: '', width: 1024, height: 1024, count: 1 }

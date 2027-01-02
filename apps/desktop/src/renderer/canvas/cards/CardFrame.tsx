@@ -38,10 +38,12 @@ export function cardBox(rect: Rect, tier: Tier): Rect {
 
 /**
  * The world box card `el`, at `tier` with its media on `rect`, takes with all it draws now: a selected or hovered card's
- * control row grows it past `cardBox`. Its height is measured, which a transform does not change.
+ * control row grows it past `cardBox`. Its height is measured, which a transform does not change. An open one is its
+ * title and its picture alone: the rest stands apart from it, at first within it until it is placed (`usePromptEditing`).
  */
 export function drawnBox(el: HTMLElement | null, rect: Rect, tier: Tier): Rect {
   const box = cardBox(rect, tier)
+  if (el?.querySelector('.card2d-body.open')) return { ...box, h: box.h - PROMPT_ROW }
   return el ? { ...box, h: Math.max(box.h, el.offsetHeight - 2 * REACH.y) } : box
 }
 
@@ -142,7 +144,13 @@ export function CloseCard({ close }: { close(): void }) {
 
 export function SnippetPort() {
   return (
-    <button type="button" className="card2d-snippet-add" data-port-in={PROMPT} aria-label="引入提示词片段" data-tip="引入提示词片段">
+    <button
+      type="button"
+      className="card2d-icon card2d-snippet-add"
+      data-port-in={PROMPT}
+      aria-label="引入提示词片段"
+      data-tip="引入提示词片段"
+    >
       <TextGlyph />
     </button>
   )

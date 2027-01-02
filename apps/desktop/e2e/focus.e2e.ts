@@ -2,7 +2,21 @@ import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makeAt, makePicture, newHome, node, openSample, startWire, stillCamera, test, TWO_RUNS } from './app'
+import {
+  aimInput,
+  draftAt,
+  launch,
+  makeAt,
+  makePicture,
+  newHome,
+  node,
+  openSample,
+  startWire,
+  stillCamera,
+  test,
+  TWO_RUNS,
+  askFor,
+} from './app'
 
 /** The page's persistent tool or state panel at the right edge. */
 const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
@@ -140,7 +154,7 @@ test('review opened from the depth scene hides the page chrome and returns to th
     await draftAt(window, [0.4, 0.3])
     await window.keyboard.type('海边')
     const draft = window.locator('.draft-card')
-    for (let more = 0; more < 3; more++) await draft.getByRole('button', { name: '多一张' }).click()
+    await askFor(window, 4)
     await draft.getByRole('button', { name: '生成', exact: true }).click()
     // The four show two by two on the card once they are made: picking the first, which the picture shows, ends that.
     await node(window, '海边').getByRole('button', { name: '第 1 张', exact: true }).click()

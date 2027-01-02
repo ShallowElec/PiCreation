@@ -969,7 +969,7 @@ it.each<[string, boolean, State['panels'], boolean]>([
   ['no shot there has it', false, {}, true],
   ['a shot there has it', true, {}, false],
   ['设定与素材 is open', false, { board: { left: true, right: false } }, false],
-  ['设定与素材 gives way to the panel at the right in a narrow window', false, { board: { left: true, right: true } }, true],
+  ['设定与素材 stays visible in a narrow window with the old inspector saved', false, { board: { left: true, right: true } }, false],
 ])('an undo of a setting stays on 分镜, and tells of it unless it shows: %s', async (_, isUsed, panels, isTold) => {
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   const store = filmPage('board')

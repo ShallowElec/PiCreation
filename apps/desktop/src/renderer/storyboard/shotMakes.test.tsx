@@ -1,11 +1,12 @@
 /** Making pictures on the storyboard, on the kernel's own commands. */
-import { builtinCommands, CommandBus, type NodeRecord } from '@picreation/core'
+import { builtinCommands, CommandBus, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendInfo, History, RunState, Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { FRAME } from '@picreation/kernel/shared/frame'
-import { IMAGE, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, inputEdges, OUT, readImage } from '@picreation/kernel/shared/image'
 import type { ModelsPage } from '@picreation/kernel/shared/models'
 import type { JobCheck } from '@picreation/kernel/shared/places'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { appCommands, keepWordsOnUndo } from '@picreation/kernel/testing'
 import { act } from 'react'
@@ -25,7 +26,6 @@ vi.hoisted(() => {
   vi.stubGlobal('navigator', { platform: 'Linux' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
-vi.mock('../chrome/Flyout', () => ({ Flyout: () => null }))
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -59,8 +59,17 @@ const still: NodeRecord = {
 
 /** The storyboard of two shots, 码头 and 灯塔, in a project of `nodes`, whose platform answers each check with `answer`. */
 async function board(
-  { nodes = {}, answer = priced(0.23), info = backend(model('sketch')), scopes = ['view', 'edit', 'run'], count = 1, state = {} } = {} as {
+  {
+    nodes = {},
+    edges = {},
+    answer = priced(0.23),
+    info = backend(model('sketch')),
+    scopes = ['view', 'edit', 'run'],
+    count = 1,
+    state = {},
+  } = {} as {
     nodes?: Record<string, NodeRecord>
+    edges?: ProjectDocument['edges']
     answer?: JobCheck
     info?: BackendInfo
     scopes?: string[]
@@ -78,7 +87,7 @@ async function board(
     onListenerError: (error) => {
       throw error
     },
-    document: { nodes: { [told.id]: told, ...nodes }, edges: {} },
+    document: { nodes: { [told.id]: told, ...nodes }, edges },
   })
   keepWordsOnUndo(bus)
   const session = {
@@ -165,9 +174,12 @@ it('tells a member of a server what an hour of its GPU costs, at the shot and be
   expect(page.said()).toContain('生成画面约 20 秒，¥6.00/显卡小时')
   expect(page.text()).toMatch(/显卡费率¥6\.00\/显卡小时/)
   checkNew.mockResolvedValue(priced(0.23))
+  await press('单镜')
+  await press('参数')
   await page.type('仅此镜', '')
   await press('sketch')
   await press('flow')
+  await press('总览')
   await settle()
   expect(page.text()).toMatch(/费用US\$0\.23.*显卡费率¥6\.00\/显卡小时/)
 })
@@ -182,9 +194,12 @@ it('makes one picture of a shot, and says what one costs, however many a new pic
 it('says at least how long the missing pictures take while the time of one is not known', async () => {
   const { page, press, checkNew, settle } = await board({ info: backend(model('sketch'), model('flow')) })
   checkNew.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await press('单镜')
+  await press('参数')
   await page.type('仅此镜', '')
   await press('sketch')
   await press('flow')
+  await press('总览')
   await settle()
   expect(page.text()).toMatch(/时间至少 20 秒.*US\$0\.46/)
 })
@@ -360,9 +375,12 @@ it('makes the shots of an episode with the model chosen for one, but with 仅此
     await press(from)
     await press(to)
   }
+  await press('单镜')
+  await press('参数')
   await choose('sketch', 'flow')
   await page.type('仅此镜', '')
   await choose('flow', 'ink')
+  await press('总览')
   await press('生成缺少的画面')
   expect(cards().map(({ p }) => p.recipe?.model)).toEqual(['ink', 'flow'])
 })
@@ -381,6 +399,8 @@ it.each<[string, string[], string, string]>([
       state: { boardPicks: { 'episode-1': { shots: { s1: { model: 'ink', tier: 'high' } } } } },
     })
     await settle()
+    expect(page.text().includes('不支持参考图')).toBe(says === '不支持参考图')
+    await page.click('单镜')
     expect([page.text().includes(says), page.text().includes(not)]).toEqual([true, false])
   },
 )
@@ -388,6 +408,7 @@ it.each<[string, string[], string, string]>([
 it('leaves the page’s bright button to the shots until an import can be sent', async () => {
   const { page } = await board()
   const bright = () => page.tagged('button').flatMap(({ class: look }, i) => (look?.includes('primary') ? [page.said()[i]] : []))
+  await page.click('更多')
   await page.click('导入分镜')
   expect(bright()).toEqual(expect.arrayContaining(['生成缺少的画面']))
   await page.type('粘贴分镜表', '镜号\t画面\n1\t新稿')
@@ -398,6 +419,190 @@ it('shows the button for all shots blocked while none can be made, saying what s
   const { page } = await board({ nodes: storyOf('s1', '') })
   const foot = () => page.tagged('button')[page.said().findIndex((said) => said?.startsWith('生成缺少的画面'))]
   expect(foot()).toMatchObject({ class: 'story-btn blocked', 'data-tip': '请先填写画面描述' })
+})
+
+it('makes another version on the selected image card at the checked price, leaving the other shot alone', async () => {
+  const info = backend(model('sketch'))
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, info)
+  const made = { ...still, params: { ...still.params, recipe, shotId: 's1' } }
+  const { page, cards, press, run } = await board({ info, nodes: { still: made } })
+  expect(page.said().some((name) => name.startsWith('再来一张'))).toBe(false)
+  await press('单镜')
+  expect(page.said()).toContain('再来一张约 20 秒，US$0.23')
+  await press('再来一张')
+  expect(cards().map(({ id }) => id)).toEqual(['still'])
+  expect(run.mock.calls).toEqual([
+    [['still'], expect.objectContaining({ prices: { still: expect.objectContaining({ cost: { amount: 0.23, currency: 'USD' } }) } })],
+  ])
+  expect(run.mock.calls[0]?.[1]?.missing).toBeUndefined()
+})
+
+it.each(['replace', 'remove'])('keeps the original version and draws with the new inputs after a reference %s', async (change) => {
+  const info = backend(model('sketch', { capabilities: ['text-to-image', 'references'] }))
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, info)
+  const original = { ...still, id: 'original', params: { ...still.params, recipe, shotId: 's1' } }
+  const result = { asset: `${'b'.repeat(64)}.png`, width: 512, height: 512 }
+  const pier = { ...still, id: 'pier', params: { ...still.params, name: '栈桥', results: [result] } }
+  const { page, press, run, checkNew, bus, cards, settle } = await board({
+    info,
+    nodes: { ...storyOf('s1', '码头', { imageIds: [still.id] }), still, original, pier },
+    edges: { first: { id: 'first', from: { node: still.id, port: OUT }, to: { node: original.id, port: 'reference' } } },
+  })
+  await press('单镜')
+  await press('参考图')
+  await press('移除参考图 灯塔')
+  if (change === 'replace') await page.fire('change', '选择参考图', {}, { value: pier.id })
+  await settle()
+  const wanted = change === 'replace' ? [pier.id] : []
+  expect(checkNew.mock.lastCall?.[1]).toEqual(wanted.map((node) => ({ role: 'reference', node })))
+  await press('再来一张')
+  const [, next] = cards()
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[next!.id]])
+  const inputs = (id: string) => inputEdges(bus.document, id).map(({ edge }) => edge.from.node)
+  expect([inputs(original.id), inputs(next!.id)]).toEqual([[still.id], wanted])
+  expect(page.said()).toContain('版本 1')
+})
+
+it.each([
+  [0, '再来 4 张约 80 秒，US$0.92', 0.92],
+  [2, '再来 2 张约 40 秒，US$0.46', 0.46],
+] as const)('quotes and requests only the remaining pictures of a four-image card after %i were made', async (made, label, amount) => {
+  const info = backend(model('sketch'))
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 4 }, info)
+  const picture = { ...still, params: { ...still.params, recipe, shotId: 's1' } }
+  const { page, press, run, runs } = await board({ info, nodes: { still: picture } })
+  if (made)
+    await runs({ node: still.id, state: 'failed', kind: 'generate', interrupted: true, message: '已中断', partial: { made, of: 4 } })
+  await press('单镜')
+  expect(page.said()).toContain(label)
+  await press(label)
+  expect(run.mock.calls[0]?.[1]?.prices?.[still.id]?.cost).toEqual({ amount, currency: 'USD' })
+})
+
+it.each(['image', 'video'])('reports and retries the failed still beside an imported %s on its own card', async (kind) => {
+  const result = { asset: `${'b'.repeat(64)}.mp4`, width: 512, height: 512, duration: 2, kind }
+  const original = { ...still, params: { ...still.params, shotId: 's1', ...(kind === 'video' && { results: [result] }) } }
+  const { page, cards, press, runs, run, settle } = await board({ nodes: { still: original } })
+  await press('单镜')
+  await press('再来一张')
+  const [, attempt] = cards()
+  await runs({ node: attempt!.id, state: 'failed', kind: 'generate', message: '显存不足' })
+  await settle()
+  expect(page.text()).toContain('显存不足')
+  expect(page.said().some((name) => name.startsWith('再来一张'))).toBe(false)
+  await press('重试')
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[attempt!.id], [attempt!.id]])
+  expect(cards().map(({ id }) => id)).toEqual([original.id, attempt!.id])
+  expect(page.said()).toContain('版本 1')
+})
+
+it('prices an explicit new version of an imported still without charging for it on the wall', async () => {
+  const { page, cards, press, run } = await board({ nodes: { still } })
+  await press('选择已有图片')
+  await press('灯塔')
+  await press('单镜')
+  const bright = () => page.tagged('button').flatMap(({ class: look }, i) => (look?.includes('primary') ? [page.said()[i]] : []))
+  expect(bright()).toEqual(['生成视频'])
+  expect(page.said()).toContain('再来一张约 20 秒，US$0.23')
+  await press('再来一张')
+  const [original, next] = cards()
+  expect(original?.p.results[0]?.asset).toBe(`${'a'.repeat(64)}.png`)
+  expect(next?.shot).toBe('s1')
+  expect(run.mock.calls[0]?.[0]).toEqual([next?.id])
+  expect(run.mock.calls[0]?.[1]?.missing).toBeUndefined()
+  expect(run.mock.calls[0]?.[1]?.prices?.[next!.id]?.cost).toEqual({ amount: 0.23, currency: 'USD' })
+  await press('总览')
+  expect(bright()).toEqual(['生成缺少的画面'])
+  await press('生成缺少的画面')
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[next?.id], [cards().find(({ shot }) => shot === 's2')!.id]])
+})
+
+it('takes the selected still to a video draft on the canvas without ordering anything', async () => {
+  const { store, cards, press, run } = await board({ nodes: { still } })
+  await press('选择已有图片')
+  await press('灯塔')
+  await press('单镜')
+  await press('生成视频')
+  const [selected] = cards()
+  expect(store.state).toMatchObject({
+    workspace: 'canvas',
+    focusShot: 's1',
+    draftVideo: { shot: 's1', card: selected!.id, asset: selected!.p.results[0]!.asset },
+  })
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each(['online', 'after reconnecting'] as const)('a video waits for the new shot length to be saved: %s', async (when) => {
+  const info = backend(model('sketch', { capabilities: ['text-to-image', 'image-to-video'], limits: { durations: [3, 5, 8] } }))
+  const nodes = { still: { ...still, params: { ...still.params, shotId: 's1' } } }
+  const { store, page, press, run, settle } = await board({ nodes, info })
+  await press('单镜')
+  const recipe = defaultRecipe(store.state.settings, info)
+  // Capture what the canvas has when it opens, not what arrives later.
+  let seconds: number | undefined
+  const stop = store.subscribe(() => {
+    const { doc, draftVideo } = store.state
+    if (draftVideo) seconds ??= shotRecipe(doc, draftVideo.shot, { ...recipe, output: 'video' }, info).duration
+  })
+  if (when === 'after reconnecting') await page.settle(() => store.set({ online: false }))
+  await page.type('时长', '7s')
+  await press('生成视频')
+  if (when === 'after reconnecting') {
+    await page.settle(() => store.set({ online: true }))
+    await settle()
+  }
+  expect(store.state).toMatchObject(
+    when === 'after reconnecting' ? { workspace: 'board', draftVideo: null } : { workspace: 'canvas', draftVideo: { shot: 's1' } },
+  )
+  if (when === 'after reconnecting') await press('生成视频')
+  stop()
+  expect(seconds).toBe(8)
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each(['chosen', 'refused', 'left the shot'] as const)('a video waits for a version picked while saving: %s', async (how) => {
+  const results = ['a', 'b'].map((letter) => ({ asset: `${letter.repeat(64)}.png`, width: 512, height: 512 }))
+  const nodes = { still: { ...still, params: { ...still.params, shotId: 's1', results } } }
+  const { store, page, press, run, execute, bus, settle } = await board({ nodes })
+  await press('单镜')
+  const save = Promise.withResolvers<void>()
+  const pick = Promise.withResolvers<void>()
+  execute.mockImplementation(async ({ command, args, id }) => {
+    if (command === 'film.save') await save.promise
+    if (command === 'shot.use') {
+      await pick.promise
+      if (how === 'refused') return { ok: false, code: 'failed', message: '找不到这个版本', rev: bus.rev } as const
+    }
+    return bus.execute({ command, args, actor: 'user', ...(id && { id }) })
+  })
+  await page.type('画面', '夜里的码头')
+  await page.click('版本 2')
+  await page.click('生成视频')
+  expect(store.state.workspace).toBe('board')
+  save.resolve()
+  await settle()
+  expect(store.state.workspace).toBe('board')
+  if (how === 'left the shot') {
+    await page.click('下一镜')
+    await page.click('上一镜')
+  }
+  pick.resolve()
+  await settle()
+  expect(store.state).toMatchObject(
+    how === 'chosen'
+      ? { workspace: 'canvas', draftVideo: { card: 'still', shot: 's1', asset: results[1]!.asset } }
+      : { workspace: 'board', draftVideo: null },
+  )
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('offers the three generation controls together without covering the price of the first picture', async () => {
+  const { page, press } = await board()
+  await press('单镜')
+  expect(page.said()).not.toContain('sketch')
+  await press('参数')
+  expect(page.text()).toMatch(/模型.*sketch.*运行于.*云端一.*比例/)
+  expect(page.said()).toContain('生成画面约 20 秒，US$0.23')
 })
 
 it('names on a card the shot it shows, and goes to it, also in another episode', async () => {
@@ -424,8 +629,16 @@ it('has the words of all missing pictures put in English at one press, for a mod
     .spyOn(api, 'agentTranslate')
     .mockImplementation(async ({ texts }) => texts.map((text) => (text.includes('灯塔') ? 'a lighthouse' : 'a pier')))
   expect(page.text()).toMatch(/sketch 看不懂中文提示词.*提供商 opus.*可能产生费用/)
+  expect(page.said().filter((name) => name.startsWith('翻译成英文'))).toEqual(['翻译成英文（2 段）'])
   await press('翻译成英文（2 段）')
   expect(page.text()).not.toContain('看不懂中文')
+  await press('单镜')
+  expect(page.text()).not.toContain('看不懂中文')
+  await page.key('ArrowRight')
+  expect(page.valueOf('画面')).toBe('灯塔')
+  expect(page.said()).not.toContain('翻译成英文')
+  await page.key('Escape')
+  expect(page.focused()).toBe('镜头 2')
   expect(translate).toHaveBeenCalledTimes(1)
   await press('生成缺少的画面')
   expect(cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
@@ -439,10 +652,18 @@ it('neither a shot nor the whole board spends while translating, and the missing
   const { store, press, page, run, cards } = await board({ info, state })
   keepShotEnglish(store, storage)
   const answer = Promise.withResolvers<string[]>()
-  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
   await press('翻译成英文（2 段）')
   await press('生成画面')
+  await press('单镜')
+  expect(page.text()).toContain('小派正在翻译')
+  expect(page.said()).not.toContain('翻译成英文')
+  await press('生成画面')
+  await press('下一镜')
+  expect(page.text()).toContain('小派正在翻译')
+  await press('总览')
   await press('生成缺少的画面')
+  expect(translate).toHaveBeenCalledOnce()
   expect(cards()).toEqual([])
   expect(run).not.toHaveBeenCalled()
   page.show(null)
@@ -450,6 +671,9 @@ it('neither a shot nor the whole board spends while translating, and the missing
   const back = await board({ info, state })
   await back.page.settle(() => keepShotEnglish(back.store, storage))
   expect(back.page.text()).not.toContain('看不懂中文')
+  await back.press('单镜')
+  expect(back.page.text()).not.toContain('看不懂中文')
+  await back.press('总览')
   await back.press('生成缺少的画面')
   expect(back.cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
 })
@@ -460,12 +684,97 @@ it('a stopped board translation cannot change cards made in the original Chinese
     state: { agent: signedInAgent },
   })
   const answer = Promise.withResolvers<string[]>()
-  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
-  vi.spyOn(api, 'agentTranslateAbort').mockResolvedValue(undefined)
-  await press('翻译成英文')
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const abort = vi.spyOn(api, 'agentTranslateAbort').mockResolvedValue(undefined)
+  await press('翻译成英文（2 段）')
+  await press('单镜')
   await press('停止')
+  expect(abort).toHaveBeenCalledExactlyOnceWith(translate.mock.calls[0]![0].id)
+  await press('总览')
   await press('生成缺少的画面')
   await page.settle(() => answer.resolve(['a pier', 'a lighthouse']))
   expect(run).toHaveBeenCalledOnce()
   expect(cards().map(({ p }) => p.recipe?.english)).toEqual([undefined, undefined])
+})
+
+it('translates only the chosen shot and keeps the same paid request across the wall and single shot', async () => {
+  const { page, press, cards, run, settle } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const answer = Promise.withResolvers<string[]>()
+  const translate = vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  await page.click('镜头 2')
+  await press('单镜')
+  expect(page.text()).toMatch(/sketch 看不懂中文提示词.*提供商 opus.*可能产生费用/)
+  expect(page.said().filter((name) => name.startsWith('翻译成英文'))).toEqual(['翻译成英文'])
+  await press('翻译成英文')
+  expect(translate.mock.calls).toMatchObject([[{ provider: 'p', model: 'opus', texts: [expect.stringContaining('灯塔')] }]])
+  await press('总览')
+  expect(page.text()).toContain('小派正在翻译')
+  await press('生成缺少的画面')
+  await press('单镜')
+  expect(page.text()).toContain('小派正在翻译')
+  await press('生成画面')
+  expect(run).not.toHaveBeenCalled()
+  expect(cards()).toEqual([])
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  await settle()
+  expect(page.text()).not.toContain('看不懂中文')
+  await press('上一镜')
+  expect(page.said()).toContain('翻译成英文')
+  await press('下一镜')
+  expect(page.valueOf('画面')).toBe('灯塔')
+  await press('生成画面')
+  expect(cards().map(({ shot, p }) => [shot, p.recipe?.english?.map(({ text }) => text)])).toEqual([['s2', ['a lighthouse']]])
+  expect(translate).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it('puts the single shot’s English on its existing card without starting another version', async () => {
+  const info = backend(model('sketch', { promptLanguages: ['en'] }))
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, info)
+  const made = { ...still, params: { ...still.params, recipe, shotId: 's1' } }
+  const { press, cards, page, run } = await board({ info, nodes: { still: made }, state: { agent: signedInAgent } })
+  const translate = vi.spyOn(api, 'agentTranslate').mockResolvedValue(['a pier'])
+  await press('单镜')
+  await press('翻译成英文')
+  expect(translate).toHaveBeenCalledOnce()
+  expect(run).not.toHaveBeenCalled()
+  expect(cards().map(({ id, p }) => [id, p.recipe?.english?.map(({ text }) => text)])).toEqual([[still.id, ['a pier']]])
+  expect(page.text()).not.toContain('看不懂中文')
+  await press('再来一张')
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[still.id]])
+})
+
+it('reconnects to an already ordered shot instead of offering to translate or pay for it again', async () => {
+  const { store, page, cards, press, run } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const translate = vi.spyOn(api, 'agentTranslate').mockResolvedValue([])
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  await press('生成画面')
+  const { id } = cards()[0]!
+  const job = { id: 'job', title: '生成', node: id, kind: 'generate' as const, at: 1, status: 'lost' as const, reconnects: true as const }
+  await page.settle(() => store.set({ openRequests: [job] }))
+  await press('单镜')
+  expect(page.said()).not.toContain('翻译成英文')
+  await press('重新连接')
+  expect(reconnect).toHaveBeenCalledExactlyOnceWith('job')
+  expect(translate).not.toHaveBeenCalled()
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it.each(['unsupported', 'viewer', 'cannot run'])('offers no paid translation for an unavailable single shot: %s', async (reason) => {
+  const { page, press, run } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+    scopes: reason === 'unsupported' ? ['view', 'edit', 'run'] : reason === 'viewer' ? ['view'] : ['view', 'edit'],
+    answer: reason === 'unsupported' ? { ok: false, reason: '不支持当前尺寸' } : priced(0.23),
+  })
+  await press('单镜')
+  expect(page.said()).not.toContain('翻译成英文')
+  expect(page.text()).toContain(reason === 'unsupported' ? '无法生成' : '仅查看')
+  expect(run).not.toHaveBeenCalled()
 })

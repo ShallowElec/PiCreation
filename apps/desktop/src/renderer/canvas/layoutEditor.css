@@ -1,51 +1,7 @@
-/* Unselected cards keep their one-line footprint. The active prompt has room for a second row of tools. */
+/* The tools are chips of the card's row as its others are. */
 .creative-tools {
-  --tool-height: 20px;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  max-width: 72%;
-  overflow-x: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-
-  & .chip-wrap {
-    flex: none;
-  }
-
-  & .chip {
-    min-height: var(--tool-height);
-    padding: 0 6px;
-    border-radius: var(--sr-r6);
-    background: var(--sr-s3);
-    color: var(--sr-t2);
-    font-size: var(--sr-f12);
-    white-space: nowrap;
-
-    &.warn {
-      background: var(--sr-warn-soft);
-      color: var(--sr-warn);
-    }
-
-    &:is(:hover, :focus-visible, [aria-expanded='true']) {
-      color: var(--sr-star);
-    }
-  }
-}
-
-.card2d-line:has(textarea) > .creative-tools {
-  --tool-height: 24px;
-  margin-top: 4px;
-  max-width: 52%;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  overflow: visible;
-}
-
-/* Beside a docked prompt the snippet button occupies the last 30 px of the line. */
-.card2d-body[data-prompt='beside'] .card2d-line:has(> .card2d-snippet-add) > .creative-tools {
-  margin-right: 30px;
+  --tool-height: 26px;
+  display: contents;
 }
 
 .menu.creative-message {

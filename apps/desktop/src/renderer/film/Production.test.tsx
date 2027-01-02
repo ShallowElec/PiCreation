@@ -11,7 +11,7 @@ import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import type { ViewCommand } from '@picreation/kernel/shared/view'
 import type { ReactNode } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { download, redo, rename, undo } from '../actions'
 import { targetOf } from '../activity/Lines'
 import { showCutStep, useAgentFollow } from '../agent/follow'
@@ -39,7 +39,8 @@ vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNod
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1) }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock(import('../actions'), async (original) => ({ ...(await original()), download: vi.fn() }))
-afterEach(() => vi.restoreAllMocks())
+// Unmounting in fakeDom's afterEach cancels pending previews. Keep the RPC spies until that finishes.
+beforeEach(() => () => vi.restoreAllMocks())
 
 const original: Cut = {
   ...emptyCut('live', '初剪'),

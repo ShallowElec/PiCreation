@@ -1,35 +1,28 @@
-/**
- * Storyboard workspace: three layouts (list default, balanced grid, horizontal strip with collapsible duration ruler),
- * merged view settings popover, direct prose editing without layout reflow, the selected shot's details at the right and real
- * canvas-linked thumbnails. Never requires shot numbers or optional fields.
- */
+/** The wall and a single shot share the episode's selection, filters and generation choices. */
 import type { ProjectDocument } from '@picreation/core'
-import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
-import { lengthText } from '@picreation/kernel/shared/shotLength'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
-import { PanelButton } from '../chrome/PanelButton'
-import { SidePart } from '../chrome/Part'
 import { ScriptPeople } from '../film/ScriptPeople'
 import * as icon from '../icons'
+import { held } from '../modal'
+import { moveInMenu } from '../popover'
 import { useStore, type Store } from '../store'
-import { Card, Chip } from '../ui/labels'
-import { BoardDetail, type DetailActions } from './BoardDetail'
+import { Card } from '../ui/labels'
 import { BoardFoot } from './BoardFoot'
-import { BoardList, type BoardView, type ListActions } from './BoardList'
 import { BoardReferences } from './BoardReferences'
-import { boardRows, passes, type BoardSource } from './boardRows'
-import type { Choosing } from './ShotGeneration'
+import { boardRows, passes, type BoardSource, type ShotActions } from './boardRows'
+import { BoardShot, ShotDuration, type ShotPopup } from './BoardShot'
+import { BoardStrip } from './BoardStrip'
+import { BoardWall, ShotMenu } from './BoardWall'
 import { ShotImport, ShotImportButton } from './ShotImport'
 import type { MakeWays } from './ShotMake'
 import { pickFor, useShotMakes } from './shotMakes'
+import './board.css'
 
-export type BoardLayout = BoardView['layout']
 export type BoardFilter = BoardSource['filter']
 
-const LAYOUT_LABEL: Record<BoardLayout, string> = { read: '列表', grid: '网格', strip: '横排' }
-
-interface Props extends BoardSource, BoardView, DetailActions, ListActions {
+interface Props extends BoardSource, ShotActions {
   store: Store
   doc: ProjectDocument
   film: OpenFilm
@@ -37,14 +30,14 @@ interface Props extends BoardSource, BoardView, DetailActions, ListActions {
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
   applying: boolean
-  rulerOpen: boolean
+  hideStills: boolean
+  hideNotes: boolean
+  firstShotId: string | undefined
   entry: 'table' | 'lines' | null
   entryText: string
-  onChangeLayout(layout: BoardLayout): void
   onToggleHideStills(): void
   onToggleHideNotes(): void
   onChangeFilter(filter: BoardFilter): void
-  onToggleRuler(): void
   onEntry(next: 'table' | 'lines' | null): void
   onChangeEntry(value: string): void
   onSubmitEntry(): void
@@ -52,209 +45,286 @@ interface Props extends BoardSource, BoardView, DetailActions, ListActions {
   onBackToScript(): void
 }
 
-export function BoardWorkspace({
-  store,
-  doc,
-  film,
-  plan,
-  refOf,
-  choices,
-  validChoiceIds,
-  mayEdit,
-  applying,
-  layout,
-  hideStills,
-  hideNotes,
-  filter,
-  detailShotId,
-  detailOpen,
-  firstShotId,
-  rulerOpen,
-  entry,
-  entryText,
-  linked,
-  lengthOf,
-  onChangeLayout,
-  onToggleHideStills,
-  onToggleHideNotes,
-  onChangeFilter,
-  onToggleRuler,
-  onEntry,
-  onChangeEntry,
-  onSubmitEntry,
-  onLocateAllCanvas,
-  onBackToScript,
-  ...actions
-}: Props) {
-  const { onSelectDetail, onDetail, onAddShot, onSetLength } = actions
-  const appending = entry === 'lines'
-  const [viewMenuOpen, setViewMenuOpen] = useState(false)
-  const selectedRef = useRef<HTMLElement>(null)
-  const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'board' ? s.agentEdit : null))
+const FILTERS = [
+  ['all', '全部'],
+  ['missing', '缺参考'],
+  ['linked', '已上画布'],
+] as const
+
+type Focus = 'words' | 'duration' | 'shot' | 'cell'
+
+export function BoardWorkspace(props: Props) {
+  const { store, doc, film, plan, choices, validChoiceIds, mayEdit, applying, hideStills, hideNotes, filter, detailShotId, firstShotId } =
+    props
+  const { entry, entryText, onChangeFilter, onSelectDetail, onEntry, onChangeEntry, onSubmitEntry } = props
+  const [single, setSingle] = useState(!!firstShotId)
+  const [menu, setMenu] = useState(false)
+  const [popup, setPopup] = useState<ShotPopup>(null)
+  const [at, setAt] = useState(detailShotId)
+  const lastSelection = useRef<string | null>(null)
+  const selected = useRef<HTMLElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const words = useRef<HTMLTextAreaElement>(null)
   const duration = useRef<HTMLInputElement>(null)
-  const requestedTime = useRef<string | null>(null)
-  const requestedWords = useRef<string | null>(null)
-  const focusWords = () => selectedRef.current?.querySelector<HTMLTextAreaElement>('.shot-text-input')?.focus()
-  const focusTime = () => {
-    const field = duration.current
-    field?.focus()
-    if (field && !field.readOnly) field.select()
+  const more = useRef<HTMLButtonElement>(null)
+  const menuBody = useRef<HTMLDivElement>(null)
+  const requested = useRef<Focus | null>(firstShotId ? 'words' : null)
+  const edited = useStore(store, (s) => (s.agentEdit?.workspace === 'board' ? s.agentEdit : null))
+  const project = useStore(store, (s) => s.project.name)
+  const board = boardRows(props)
+  const { rows, visible, detail, linkedCount, missingCount, total } = board
+  const current = single ? detail : undefined
+  const filteredOut = !!detail && !passes(detail, filter)
+  const episode = activeEpisode(film)
+  const { width, height } = activeCut(episode)
+  const makes = useShotMakes(store, doc, episode, current?.shot.id)
+  const access = { store, doc, mayEdit, editable: mayEdit && !applying }
+  const canReorder = access.editable && filter === 'all'
+  const primary = !entry || !entryText.trim()
+  const any = rows.length > 0
+  // A change to the open shot may remove it from the filter. Keep it editable until the person leaves it.
+  const steps =
+    !current || filter === 'all' ? plan.shots : rows.filter((row) => row === current || passes(row, filter)).map(({ shot }) => shot)
+  const position = current ? steps.indexOf(current.shot) : -1
+  if (at !== detailShotId) {
+    setAt(detailShotId)
+    setMenu(false)
+    setPopup(null)
   }
+  if (single && !detail && !firstShotId) setSingle(false)
+
+  const closeMenu = useCallback(() => {
+    if (menuBody.current?.contains(document.activeElement)) more.current?.focus({ preventScroll: true })
+    setMenu(false)
+  }, [])
   useLayoutEffect(() => {
-    if (detailOpen && detailShotId && requestedTime.current === detailShotId) focusTime()
-    requestedTime.current = null
-    if (detailShotId && requestedWords.current === detailShotId) focusWords()
-    requestedWords.current = null
-  }, [detailOpen, detailShotId])
+    if (menu) menuBody.current?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true })
+  }, [menu])
+  useLayoutEffect(() => {
+    if (!detailShotId) return
+    const focus = requested.current
+    requested.current = null
+    if (focus === 'words') words.current?.focus()
+    if (focus === 'duration') {
+      duration.current?.focus()
+      if (!duration.current?.readOnly) duration.current?.select()
+    }
+    if (focus === 'shot') selected.current?.focus({ preventScroll: true })
+    if (focus === 'cell') button.current?.focus({ preventScroll: true })
+  }, [detailShotId, single])
+  // An explicit jump from another page should reveal its shot, even with a filter left on before leaving.
+  useLayoutEffect(() => {
+    if (lastSelection.current !== detailShotId && filteredOut) onChangeFilter('all')
+    lastSelection.current = detailShotId
+  }, [detailShotId, filteredOut, onChangeFilter])
   useEffect(() => {
-    if (appending || store.state.agentEdit?.workspace === 'board') return
-    selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [store, detailShotId, appending])
+    if (entry || edited) return
+    selected.current?.scrollIntoView({ block: single ? 'start' : 'nearest', inline: 'nearest' })
+  }, [detailShotId, single, entry, edited, filter])
   useEffect(() => {
     if (!edited || edited.piece !== detailShotId) return
-    if (!selectedRef.current && filter !== 'all') onChangeFilter('all')
-    else selectedRef.current?.scrollIntoView({ block: 'center', inline: 'center' })
-  }, [edited, detailShotId, filter, onChangeFilter])
-  const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
-  const closeDetail = () => onDetail(false)
-  const showDetail = (shotId: string, focus?: 'duration') => {
-    if (focus === 'duration') {
-      if (detailOpen && detailShotId === shotId) return focusTime()
-      requestedTime.current = shotId
+    if (filteredOut) onChangeFilter('all')
+    else selected.current?.scrollIntoView({ block: 'center', inline: 'center' })
+  }, [edited, detailShotId, filteredOut, onChangeFilter])
+
+  const select = (id: string) => {
+    if (filter !== 'all' && !visible.some(({ shot }) => shot.id === id)) onChangeFilter('all')
+    onSelectDetail(id)
+  }
+  const open = (id: string, focus: 'words' | 'duration' | 'shot' = 'shot', show: ShotPopup = null) => {
+    if (current?.shot.id === id) {
+      if (focus === 'words') words.current?.focus()
+    } else requested.current = show ? null : focus
+    setAt(id)
+    setPopup(show)
+    setSingle(true)
+    select(id)
+  }
+  const back = () => {
+    if (filteredOut) onChangeFilter('all')
+    setPopup(null)
+    requested.current = 'cell'
+    setSingle(false)
+  }
+  const toggleOnWall = (toggle: () => void) => {
+    if (current) {
+      closeMenu()
+      back()
     }
-    onSelectDetail(shotId)
-    onDetail(true)
+    toggle()
   }
-
-  const access = { store, doc, mayEdit, editable: mayEdit && !applying }
-  const board = boardRows({ plan, filter, detailShotId, linked, refOf, lengthOf })
-  const { rows, visible, detail, linkedCount, missingCount, total } = board
-  const episode = activeEpisode(film)
-  const makes = useShotMakes(store, doc, episode)
-  const [choosing, setChoosing] = useState<{ shot: string; what: Choosing } | null>(null)
+  const actions: ShotActions = {
+    ...props,
+    onAddShot: (index) => {
+      const id = props.onAddShot(index)
+      if (id) open(id, 'words')
+      return id
+    },
+  }
+  const menuProps = { board, access, actions, open, canReorder }
   const ways: MakeWays = {
-    choose: (shot, what) => {
-      showDetail(shot)
-      setChoosing({ shot, what })
-    },
-    details: (shot) => showDetail(shot),
-    words: (shot) => {
-      if (detailShotId === shot) return focusWords()
-      requestedWords.current = shot
-      onSelectDetail(shot)
-    },
-    swap: (shot, model) => pickFor(store, doc, episode, shot, { model }, !!store.state.boardPicks[episode.id]?.shots[shot]),
+    choose: (id, what) => open(id, 'shot', what),
+    details: (id) => open(id, 'shot', 'imageIds'),
+    words: (id) => open(id, 'words'),
+    swap: (id, model) => pickFor(store, doc, episode, id, { model }, !!store.state.boardPicks[episode.id]?.shots[id]),
   }
-  const any = rows.length > 0
-  const viewDirty = hideStills || hideNotes || filter !== 'all'
-
-  /** Only as the filter is changed: a shot that no longer passes by what is set in its panel stays there. */
   const changeFilter = (next: BoardFilter) => {
     onChangeFilter(next)
     if (!detail || passes(detail, next)) return
     const first = rows.find((row) => passes(row, next))
     if (first) onSelectDetail(first.shot.id)
-    else closeDetail()
+    else setSingle(false)
   }
+  const keys = (event: KeyboardEvent | KeyEvent) => {
+    if (!current || held() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if ('nativeEvent' in event ? event.nativeEvent.isComposing : event.isComposing) return
+    const target = event.target as HTMLElement
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (target.tagName === 'INPUT') target.blur()
+      back()
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      if (['INPUT', 'TEXTAREA', 'SELECT', 'VIDEO'].includes(target.tagName) || target.isContentEditable) return
+      const next = steps[position + (event.key === 'ArrowRight' ? 1 : -1)]
+      event.preventDefault()
+      if (next) open(next.id)
+    }
+  }
+  // A click in the gutters or a control that has just closed can leave the keyboard on the page itself.
+  useEffect(() => {
+    if (!current) return
+    const page = (event: KeyboardEvent) => {
+      if (event.target === document.body && store.state.place.place === 'canvas' && !store.state.home) keys(event)
+    }
+    window.addEventListener('keydown', page)
+    return () => window.removeEventListener('keydown', page)
+  })
 
   return (
-    <main className="story-main board-page" aria-label="分镜">
+    <main
+      className="story-main board-page"
+      aria-label="分镜"
+      style={{ '--film-ratio': `${width} / ${height}` } as CSSProperties}
+      onKeyDown={keys}
+    >
       <div className="board-main">
-        <section className="board-shell">
+        <section className={`board-shell${current ? ' single' : ''}`}>
           <header className="board-top">
             <div className="board-heading">
-              <h2>{plan.title.trim() ? `${plan.title.trim()} · 分镜` : '分镜'}</h2>
-              <div className="board-summary">
-                <Chip>{plan.shots.length} 镜</Chip>
-                {plan.shots.length > 0 && <Chip>{total}</Chip>}
-                {missingCount > 0 && (
-                  <button type="button" className="board-warn-link" onClick={() => changeFilter(filter === 'missing' ? 'all' : 'missing')}>
-                    <icon.Alert />
-                    <span>缺参考 {missingCount}</span>
-                  </button>
-                )}
-                {filter !== 'all' && (
-                  <button type="button" className="story-btn xs quiet" onClick={() => changeFilter('all')}>
-                    {filter === 'missing' ? '筛选：缺参考' : '筛选：已上画布'} ×
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="board-actions">
-              <div className="board-view-wrap" hidden={!any}>
-                <button
-                  type="button"
-                  className={viewDirty ? 'story-btn sm warn' : 'story-btn sm'}
-                  aria-expanded={viewMenuOpen}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setViewMenuOpen((open) => !open)
-                  }}
-                >
-                  {layout === 'grid' ? <icon.Grid /> : layout === 'strip' ? <icon.Compare /> : <icon.Queue />}
-                  <span>{LAYOUT_LABEL[layout]}</span>
-                  <icon.ChevronDown />
+              <h2>{current ? `镜头 ${current.num}` : plan.title.trim() || project}</h2>
+              {current ? (
+                <ShotDuration
+                  key={current.shot.id}
+                  row={current}
+                  inputRef={duration}
+                  editable={access.editable}
+                  onSetLength={props.onSetLength}
+                />
+              ) : any ? (
+                <span className="board-summary">
+                  <span>{rows.length} 个镜头</span>
+                  <span>{total}</span>
+                </span>
+              ) : null}
+              {missingCount > 0 && (
+                <button type="button" className="board-warn-link" onClick={() => changeFilter(filter === 'missing' ? 'all' : 'missing')}>
+                  <icon.Alert />
+                  <span>缺参考 {missingCount}</span>
                 </button>
-                {viewMenuOpen && (
-                  <Flyout close={closeViewMenu}>
-                    <div className="board-view-pop">
-                      <div className="vp-section">
-                        <span className="vp-label">排布</span>
-                        <div className="vp-seg" role="group" aria-label="分镜排布">
-                          {(
-                            [
-                              ['read', '列表'],
-                              ['grid', '网格'],
-                              ['strip', '横排'],
-                            ] as const
-                          ).map(([value, label]) => (
+              )}
+              {filter !== 'all' && (
+                <button type="button" className="story-btn xs" onClick={() => changeFilter('all')}>
+                  {filter === 'missing' ? '筛选：缺参考' : '筛选：已上画布'} <icon.Close size={12} />
+                </button>
+              )}
+            </div>
+            {any && (
+              <div className="board-actions">
+                <div className="board-modes" role="group" aria-label="分镜视图">
+                  <button type="button" aria-pressed={!current} onClick={() => current && back()}>
+                    总览
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!!current}
+                    disabled={!current && !visible.length}
+                    onClick={() => {
+                      const row = detail && passes(detail, filter) ? detail : visible[0]
+                      if (!current && row) open(row.shot.id)
+                    }}
+                  >
+                    单镜
+                  </button>
+                </div>
+                <div className="board-view-wrap">
+                  <button
+                    ref={more}
+                    type="button"
+                    className="icon-button"
+                    aria-label="更多"
+                    data-tip="更多"
+                    aria-expanded={menu}
+                    onClick={() => setMenu(!menu)}
+                  >
+                    <icon.More />
+                  </button>
+                  {menu && (
+                    <Flyout close={closeMenu}>
+                      <div
+                        className="board-view-pop"
+                        ref={menuBody}
+                        onKeyDown={(event) => {
+                          if (moveInMenu(event.currentTarget, event.key)) event.preventDefault()
+                        }}
+                      >
+                        {current && (
+                          <div role="menu" aria-label={`镜头 ${current.num} 更多操作`}>
+                            <ShotMenu {...menuProps} row={current} close={closeMenu} caret={words.current?.selectionStart ?? -1} />
+                          </div>
+                        )}
+                        {mayEdit && (
+                          <ShotImportButton
+                            open={!!entry}
+                            set={(open) => {
+                              closeMenu()
+                              onEntry(open ? 'table' : null)
+                            }}
+                          />
+                        )}
+                        {!current && linkedCount > 0 && (
+                          <button type="button" className="story-btn sm quiet" onClick={props.onLocateAllCanvas}>
+                            在画布中查看
+                          </button>
+                        )}
+                        <label className="vp-check">
+                          隐藏画面
+                          <input
+                            type="checkbox"
+                            aria-label="隐藏画面"
+                            checked={hideStills}
+                            onChange={() => toggleOnWall(props.onToggleHideStills)}
+                          />
+                        </label>
+                        <label className="vp-check">
+                          隐藏标注
+                          <input
+                            type="checkbox"
+                            aria-label="隐藏标注"
+                            checked={hideNotes}
+                            onChange={() => toggleOnWall(props.onToggleHideNotes)}
+                          />
+                        </label>
+                        <div className="vp-filters" role="group" aria-label="筛选镜头">
+                          {FILTERS.map(([value, label]) => (
                             <button
                               key={value}
                               type="button"
-                              className={layout === value ? 'active' : ''}
-                              aria-pressed={layout === value}
-                              onClick={() => {
-                                onChangeLayout(value)
-                                closeViewMenu()
-                              }}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="vp-section">
-                        <span className="vp-label">显示内容</span>
-                        <label className="vp-check">
-                          <span>隐藏画面</span>
-                          <input type="checkbox" aria-label="隐藏画面" checked={hideStills} onChange={onToggleHideStills} />
-                        </label>
-                        <label className="vp-check">
-                          <span>隐藏标注</span>
-                          <input type="checkbox" aria-label="隐藏标注" checked={hideNotes} onChange={onToggleHideNotes} />
-                        </label>
-                      </div>
-
-                      <div className="vp-section">
-                        <span className="vp-label">筛选镜头</span>
-                        <div className="vp-filters">
-                          {(
-                            [
-                              ['all', '全部'],
-                              ['missing', '缺参考'],
-                              ['linked', '已上画布'],
-                            ] as const
-                          ).map(([value, label]) => (
-                            <button
-                              key={value}
-                              type="button"
-                              className={filter === value ? 'story-btn xs primary' : 'story-btn xs'}
+                              className="story-btn xs"
                               aria-pressed={filter === value}
                               onClick={() => {
                                 changeFilter(value)
-                                closeViewMenu()
+                                closeMenu()
                               }}
                             >
                               {label}
@@ -262,68 +332,61 @@ export function BoardWorkspace({
                           ))}
                         </div>
                       </div>
-                    </div>
-                  </Flyout>
-                )}
+                    </Flyout>
+                  )}
+                </div>
               </div>
-
-              {mayEdit && <ShotImportButton open={entry !== null} set={(open) => onEntry(open ? 'table' : null)} />}
-
-              {mayEdit && (
-                <button type="button" className="story-btn sm" onClick={() => onAddShot()}>
-                  <icon.Plus />
-                  <span>添加镜头</span>
-                </button>
-              )}
-
-              {linkedCount > 0 && (
-                <button type="button" className="story-btn sm" onClick={onLocateAllCanvas}>
-                  在画布中查看
-                </button>
-              )}
-
-              {any && (
-                <PanelButton
-                  className="icon-button"
-                  side="right"
-                  open={detailOpen}
-                  set={onDetail}
-                  aria-label="镜头详情"
-                  data-tip="镜头详情"
-                >
-                  <icon.SidePanel />
-                </PanelButton>
-              )}
-            </div>
+            )}
           </header>
-
-          {filter === 'missing' && mayEdit && (
+          {!current && filter === 'missing' && mayEdit && (
             <>
               <ScriptPeople store={store} film={film} />
               <BoardReferences store={store} film={film} rows={rows} />
             </>
           )}
-
           {entry && mayEdit && (
             <ShotImport boardEntry={entry} text={entryText} onChange={onChangeEntry} onEntry={onEntry} onSubmit={onSubmitEntry} />
           )}
-
-          {!any ? (
+          {current ? (
+            <BoardShot
+              key={current.shot.id}
+              access={access}
+              film={film}
+              row={current}
+              steps={steps}
+              position={position}
+              selected={selected}
+              words={words}
+              choices={choices}
+              validChoiceIds={validChoiceIds}
+              actions={actions}
+              make={makes[0]}
+              ways={ways}
+              popup={popup}
+              show={setPopup}
+              primary={primary}
+              onStep={(shot) => open(shot.id)}
+            />
+          ) : !any ? (
             <Card className="ui-empty">
               <h3>还没有镜头</h3>
-              <p>手动添加镜头，或在剧本页选中文字添加</p>
               <div className="ui-empty-ways">
-                {mayEdit && (
-                  <button type="button" className="pill primary" onClick={() => onAddShot()}>
-                    添加镜头
-                  </button>
-                )}
-                <button type="button" className="pill" onClick={onBackToScript}>
-                  回到剧本
+                <button type="button" className="pill" onClick={props.onBackToScript}>
+                  {mayEdit ? '从剧本拆' : '回到剧本'}
                 </button>
+                {mayEdit && (
+                  <>
+                    <button type="button" className={primary ? 'pill primary' : 'pill'} onClick={() => actions.onAddShot()}>
+                      添加镜头
+                    </button>
+                    <button type="button" className="pill" aria-expanded={!!entry} onClick={() => onEntry(entry ? null : 'table')}>
+                      导入分镜
+                    </button>
+                  </>
+                )}
               </div>
             </Card>
-          ) : visible.length === 0 ? (
+          ) : !visible.length ? (
             <Card className="ui-empty">
               <h3>没有符合筛选条件的镜头</h3>
               <div className="ui-empty-ways">
@@ -332,94 +395,36 @@ export function BoardWorkspace({
                 </button>
               </div>
             </Card>
-          ) : null}
-
-          <BoardList
-            access={access}
-            episode={episode.id}
-            makes={makes}
-            ways={ways}
-            choices={choices}
-            board={board}
-            view={{ layout, hideStills, hideNotes, detailOpen, firstShotId }}
-            canReorder={access.editable && filter === 'all'}
-            selectedRef={selectedRef}
-            showDetail={showDetail}
-            actions={actions}
-          />
-
-          {layout === 'strip' && visible.length > 0 && (
-            <section className="duration-ruler-dock" aria-label="镜头时长">
-              <div className="ruler-dock-head">
-                <div className="story-inline-row">
-                  <icon.Clock />
-                  <strong>镜头时长</strong>
-                  <span className="mono">{total}</span>
-                </div>
-                <button type="button" className="story-btn xs quiet" aria-expanded={rulerOpen} onClick={onToggleRuler}>
-                  {rulerOpen ? '收起' : '展开'}
-                </button>
-              </div>
-              {rulerOpen && (
-                <div className="ruler-dock-body">
-                  <div className="ruler-bar-track">
-                    {rows.map(({ shot, num, length: { seconds, clips }, refStatus }) => {
-                      const nudge = (by: number) => onSetLength(shot.id, lengthText(Math.max(0.5, seconds + by)))
-                      return (
-                        <div key={shot.id} className={`ruler-seg${refStatus.needsAttention ? ' missing' : ''}`} style={{ flex: seconds }}>
-                          <div className="ruler-seg-top">
-                            <span className="mono story-num">{num}</span>
-                            <span className="mono">{lengthText(seconds)}</span>
-                          </div>
-                          {mayEdit && (
-                            <div className="ruler-seg-ctrl">
-                              <button
-                                type="button"
-                                className="story-btn xs"
-                                aria-label={`减少镜头 ${num} 时长`}
-                                disabled={clips > 1}
-                                onClick={() => nudge(-0.5)}
-                              >
-                                −0.5
-                              </button>
-                              <button
-                                type="button"
-                                className="story-btn xs"
-                                aria-label={`增加镜头 ${num} 时长`}
-                                disabled={clips > 1}
-                                onClick={() => nudge(0.5)}
-                              >
-                                +0.5
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-            </section>
+          ) : (
+            <BoardWall
+              {...menuProps}
+              episode={episode.id}
+              makes={makes}
+              ways={ways}
+              choices={choices}
+              hideStills={hideStills}
+              hideNotes={hideNotes}
+              selectedRef={selected}
+              buttonRef={button}
+              move={(id) => {
+                requested.current = 'cell'
+                select(id)
+              }}
+            />
           )}
         </section>
-        <BoardFoot store={store} episode={episode.id} makes={makes} ways={ways} primary={!entry || !entryText.trim()} />
       </div>
-
-      {detailOpen && any && (
-        <SidePart id="panel shot" label="镜头详情" at={detail?.shot.id} close={closeDetail}>
-          <BoardDetail
-            access={access}
-            film={film}
-            row={detail}
-            steps={filter === 'all' ? plan.shots : visible.map(({ shot }) => shot)}
-            duration={duration}
-            choosing={choosing && choosing.shot === detail?.shot.id ? choosing.what : null}
-            choose={(what) => setChoosing(what && detail ? { shot: detail.shot.id, what } : null)}
-            choices={choices}
-            validChoiceIds={validChoiceIds}
-            actions={actions}
-          />
-        </SidePart>
+      {current ? (
+        <BoardStrip
+          rows={rows}
+          selected={current.shot.id}
+          doc={doc}
+          editable={access.editable}
+          onSelect={select}
+          onSetLength={(id, text) => props.onSetLength(id, text, 'strip')}
+        />
+      ) : (
+        <BoardFoot store={store} episode={episode.id} makes={makes} ways={ways} primary={primary} />
       )}
     </main>
   )

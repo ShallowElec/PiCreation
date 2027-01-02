@@ -72,10 +72,9 @@ export const cardFootprint = (r: Rect): Rect => ({
  * World px a picture's control row adds under its card past `CARD_CHROME.bottom`: the gap above it and up to two rows
  * of chips, 66 px, rounded up. The row shows while the card is hovered or selected, so tidying, a frame round pictures,
  * a new card's place, the toolbar and the wires keep it free, and a hovered or selected card covers nothing below it. A
- * picture selected alone grows no further: its prompt field scrolls past what the row leaves it (`.node.card2d
- * .card2d-line .card2d-field` in canvas2d.css), the inspector has the whole of it, and its results and a failed run's
- * reason are drawn over its media (`.card2d-over`). The line that says what a result did not follow takes 24 px more,
- * out of `CARD_GAP` while the row has two rows.
+ * picture's card open to be set is drawn over the canvas at its own size on screen (`usePromptEditing`), and its results
+ * and a failed run's reason over its media (`.card2d-over`). The line that says what a result did not follow takes 24 px
+ * more, out of `CARD_GAP` while the row has two rows.
  */
 export const CONTROL_ROW = 80
 

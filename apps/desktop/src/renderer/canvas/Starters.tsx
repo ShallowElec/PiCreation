@@ -17,7 +17,7 @@ import { DraftGo, RecipeChips } from './CardControls'
 import { EnglishPrompt } from './EnglishPrompt'
 import { Text } from './controls'
 import { useNewPicture } from './hooks/useNewPicture'
-import type { SaidCost } from './prices'
+import { revealRunPrice, type SaidCost } from './prices'
 import { incoming } from './incoming'
 
 /** What the canvas does with what is asked for here. */
@@ -130,6 +130,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
               onCommit={write}
               onDraft={write}
               onSubmit={() => (able ? runKey.current?.() : lead.current?.focus())}
+              deferSubmit={() => able && revealRunPrice(store, 'draft')}
               // The keys are the canvas's again.
               onEscape={() => document.activeElement instanceof HTMLElement && document.activeElement.blur()}
             />

@@ -7,7 +7,16 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, modelInputs, nodeRect, PROMPT, readImage, socketsFor, type Socket } from '@picreation/kernel/shared/image'
+import {
+  connectBlocker,
+  modelInputs,
+  nodeRect,
+  PROMPT,
+  readImage,
+  setInMotion,
+  socketsFor,
+  type Socket,
+} from '@picreation/kernel/shared/image'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
@@ -49,7 +58,7 @@ import { SelectionBar } from './SelectionBar'
 import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
 import { RunOne } from './cardControls/RunOne'
-import { paramsOpen, showParams } from './params'
+import { cardOpen, paramsOpen, showParams } from './params'
 import { CardEnglish } from './EnglishPrompt'
 import { CardTools, MoreMenu, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
@@ -215,7 +224,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     focus: focus?.frame ?? null,
   })
-  const writing = usePromptEditing(view, rootRef)
+  // Editing replaces the selected card without changing its ID. Bind the dock to the new card on return.
+  const openedCard = useStore(store, (s) => (solo !== null && solo !== editing?.node && cardOpen(s, solo) ? solo : null))
+  const over = useStore(store, (s) => `${paramsOpen(s, solo)} ${s.agentLine}`)
+  const writing = usePromptEditing(view, rootRef, openedCard, gesture === null, over)
 
   const edit = useEditMode({
     store,
@@ -241,7 +253,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
   const escapeDraft = () => void edit.backFromDraft(leaveDraft)
   const dropDraft = () => void edit.backFromDraft(cancelDraft)
-  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
+  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its 详情 selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
   const targets = { run: runPicture, review: reviewing.commands.open, select: setSelection, edit: enterEdit, askPrompt }
@@ -462,7 +474,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       },
     })
   }, [store, inDepth, anySelected, inEdit, inMask, inReview, inCompare])
-  useKeepSelection(store, selected, byId)
+  const source = draft?.moves && setInMotion(draft.recipe.output, draft.inputs, draft.moves)
+  useKeepSelection(store, selected, byId, source ? byId.get(source)?.p.shotId : undefined)
   // The header stays on the canvas tab while the picture is open.
   const looked = page?.at.card ?? null
   useKeepEdited(store, editing?.node ?? null, looked, byId)
@@ -530,25 +543,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [draft, draftAsked, port])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
-  /** Asks what to make of picture `id`, by the control `from`, or where its right-click menu stood, `menu`. */
-  const chooseFrom = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point): void => {
-    const item = byId.get(id)
-    if (!item) return
-    const { x, y, w, h } = item.rect
-    const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
-    const by = from ? layout.measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
-    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }, by)
-  }
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
   const verbsOf = (id: string, menu?: Point): PictureVerbs => ({
     variant: () => variant(id),
     same: (result) => sameAs(id, result),
-    reference: (from) => {
-      if (!drawFrom(id)) chooseFrom(id, 'image', from, menu)
-    },
-    imageToVideo: (from) => {
-      if (!imageToVideo(id)) chooseFrom(id, 'video', from, menu)
-    },
+    reference: (from) => adding.fromPicture(id, 'image', from, menu),
+    imageToVideo: (from) => adding.fromPicture(id, 'video', from, menu),
     compare: () => void compareResults(id),
     ...(canEdit(id) && { focus: () => openDepth(id), edit: () => enterEdit(id) }),
   })
@@ -561,6 +561,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setSelection,
     setEdgeSelected,
     startDraft,
+    draftRef,
+    drawFrom,
+    imageToVideo,
+    measured: layout.measured,
     bring,
     openPicture: edit.openPicture,
     verbs: verbsOf,
@@ -722,6 +726,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     const { inspectorLent } = store.state
     if (inspectorLent !== null && inspectorLent !== lentTo) store.set({ inspectorLent: null })
   }, [lentTo, store])
+  // A card is open for as long as it is the one selected.
+  useEffect(() => {
+    const { openCard } = store.state
+    if (openCard !== null && openCard !== solo) store.set({ openCard: null })
+  }, [solo, store])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
   const runBar = (ids: string[]) => {
@@ -736,7 +745,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const toolbar =
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
-        <CardTools store={store} id={one} verbs={verbsOf(one)} params={solo && <ParamsButton store={store} tiers={tiers} solo={solo} />} />
+        <CardTools store={store} id={one} verbs={verbsOf(one)} params={solo && <ParamsButton store={store} solo={solo} />} />
         {solo && <RunOne key={solo} store={store} id={solo} tiers={tiers} actions={cardActions} also={picks[solo]} />}
       </SelectionToolbar>
     ) : chosen.length >= 2 ? (
@@ -759,7 +768,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           toolbar={{
             more: (
               <>
-                {inspected && <ParamsButton store={store} tiers={tiers} solo={null} />}
+                {inspected && <ParamsButton store={store} solo={null} />}
                 <MoreMenu store={store} menu="selection.bar" />
               </>
             ),

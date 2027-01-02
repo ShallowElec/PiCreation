@@ -544,10 +544,10 @@ async function vary(store: Store, id: string, price: ShownPrice | undefined): Pr
   }
   const lines = sameInputs(store.state.doc, id, NEW)
   const planned = [{ on: id, recipe: runRecipe(store.state.doc, id, recipe), ...(price && { price }) }]
-  const agreed = await started([], { planned })
+  const agreed = await started(store, [], { planned })
   const created = agreed && (await addPicture(store, at, params, lines))
   if (!created) return null
-  if (!isCut()) await startedPlanned([created], planned, agreed)
+  if (!isCut()) await startedPlanned(store, [created], planned, agreed)
   return created
 }
 
@@ -762,13 +762,15 @@ type Starting = Omit<NonNullable<Parameters<typeof api.run>[1]>, 'shown' | 'pric
  * Starts the given pictures, at what the button pressed `said` that they and the edit steps after them cost; null, said
  * in a toast, when the kernel did not take them.
  */
-async function started(ids: string[], { said = {}, lost, ...how }: Starting = {}): Promise<{ grant?: string } | null> {
+async function started(store: Store, ids: string[], { said = {}, lost, ...how }: Starting = {}): Promise<{ grant?: string } | null> {
   const options = { ...how, ...carried(said) }
   try {
+    store.set({ ordered: [...new Set([...store.state.ordered, ...ids])] })
     return await api.run(ids, Object.keys(options).length ? options : undefined)
   } catch (error) {
     // A server's gateway says these two of a kernel that may have taken the call before it was cut off.
     if (!(error instanceof KernelError) || error.code === 'unavailable' || error.code === 'internal') lost?.()
+    else store.set({ ordered: store.state.ordered.filter((id) => !ids.includes(id)) })
     failed(error)
     return null
   }
@@ -783,7 +785,7 @@ export async function run(store: Store, ids: string[], said = saidNow(store, ids
   // Those that wait to start do so by themselves.
   const more = runnable.filter((id) => !store.state.starting.has(id))
   const goes = runnable.length ? await ready(store, more.length ? more : runnable) : null
-  if (goes) await started(goes, { said, ...how })
+  if (goes) await started(store, goes, { said, ...how })
 }
 
 /** What `makePicture` last asked for of each recipe, with the card it became once the kernel told, and its undo step. */
@@ -832,7 +834,7 @@ export async function makePicture(
 
 /** Starts picture `id`, just made of `draft`, at what its button `said`: what feeds it can still wait to be saved. */
 export async function runDraft(store: Store, id: string, draft: Draft, said: SaidCosts): Promise<void> {
-  if (await ready(store, [id], '生成', { draft })) await started([id], { said })
+  if (await ready(store, [id], '生成', { draft })) await started(store, [id], { said })
 }
 
 /**
@@ -854,7 +856,7 @@ export async function retryPicture(store: Store, { node, retry }: Extract<RunSta
  * button pressed `said` that it and its edit steps cost.
  */
 export async function runAnew(store: Store, id: string, said: SaidCost | undefined): Promise<void> {
-  if (await ready(store, [id])) await started([id], { anew: true, said: said ? { [id]: said } : {} })
+  if (await ready(store, [id])) await started(store, [id], { anew: true, said: said ? { [id]: said } : {} })
 }
 
 /**
@@ -1145,7 +1147,7 @@ async function orderComparison(store: Store, id: string, others: ModelPick[], sa
   const waiting = planned.filter((_, i) => isWaiting[i])
   const heard = { lost: false }
   const lost = () => void (heard.lost = true)
-  const first = ran && !waiting.length ? {} : await started(ran ? [] : [id], { planned: waiting, said: ran ? {} : said, lost })
+  const first = ran && !waiting.length ? {} : await started(store, ran ? [] : [id], { planned: waiting, said: ran ? {} : said, lost })
   if (!first) {
     if (!heard.lost && !again) forget()
     return []
@@ -1155,14 +1157,20 @@ async function orderComparison(store: Store, id: string, others: ModelPick[], sa
   if (ids === null) return [id]
   if (!ids || isCut()) return []
   const starts = ids.filter((_, i) => isWaiting[i])
-  const isStarted = !starts.length || (await startedPlanned(starts, waiting, first, lost))
+  const isStarted = !starts.length || (await startedPlanned(store, starts, waiting, first, lost))
   if (!heard.lost) forget()
   return isStarted ? [id, ...ids] : []
 }
 
 /** Starts pictures `ids`, those that were `planned` in that order, at the prices said then, with the grant the plan got. */
-const startedPlanned = (ids: string[], planned: readonly { price?: ShownPrice }[], { grant }: { grant?: string }, lost?: () => void) =>
-  started(ids, {
+const startedPlanned = (
+  store: Store,
+  ids: string[],
+  planned: readonly { price?: ShownPrice }[],
+  { grant }: { grant?: string },
+  lost?: () => void,
+) =>
+  started(store, ids, {
     ...(lost && { lost }),
     ...(grant && { grant }),
     said: Object.fromEntries(ids.map((id, i) => [id, { price: planned[i]?.price, steps: {} }])),
@@ -1273,7 +1281,7 @@ async function orderSweep(
   const { ask, again, forget } = setAsk(store, id, gridOf(id), { nodes, edges })
   const starting = going.map((goes, i) => goes && !wasStarted(store.state, ask.ids?.[i + 1]))
   const planned = placed.filter((_, i) => starting[i]).map(({ cell, price }) => ({ on: id, recipe: cell.recipe, ...(price && { price }) }))
-  const granted = planned.length ? await started([], { planned }) : {}
+  const granted = planned.length ? await started(store, [], { planned }) : {}
   if (!granted) {
     // Of a set not asked for before nothing can be under way.
     if (!again) forget()
@@ -1285,7 +1293,7 @@ async function orderSweep(
   const starts = ids.filter((_, i) => starting[i])
   if (starts.length && isCut()) return { frame, box }
   const heard = { lost: false }
-  if (starts.length) await startedPlanned(starts, planned, granted, () => void (heard.lost = true))
+  if (starts.length) await startedPlanned(store, starts, planned, granted, () => void (heard.lost = true))
   if (!heard.lost) forget()
   return { frame, box }
 }

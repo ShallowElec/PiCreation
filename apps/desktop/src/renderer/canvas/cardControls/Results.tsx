@@ -184,6 +184,7 @@ export function Failed({
   children?: ReactNode
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
+  const node = useStore(store, (s) => s.doc.nodes[id])
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   const again = useStore(store, (s) => ordersAgain(s, run))
@@ -211,7 +212,7 @@ export function Failed({
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => retry(failure?.places)}>
-          {againWords(run, cost)}
+          {againWords(run, cost, readImage(node)?.recipe ?? undefined)}
         </button>
       )}
       {!shown && !run.detail && (
