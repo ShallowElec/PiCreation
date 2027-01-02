@@ -525,7 +525,7 @@ const p: NodeRecord = {
   params: { name: '海边', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} },
 }
 
-it('does not replace or run a saved first-frame video when the start makes only another model available', async () => {
+it('does not replace or run a video configured on the storyboard when the start makes only another model available', async () => {
   const video = (id: string, ready: boolean): BackendInfo => {
     const info = startedBackend(ready)
     return { ...info, models: info.models.map((model) => ({ ...model, id, capabilities: ['image-to-video' as const] })) }
@@ -551,7 +551,9 @@ it('does not replace or run a saved first-frame video when the start makes only 
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   const recipe = act.newRecipe(store, '雾中灯塔', { model: 'chosen', output: 'video' })
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 'p', role: 'first' }], recipe, { moves: 'p' }))
+  await page.settle(() =>
+    seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 'p', role: 'first' }], recipe, { moves: 'p', boardChoice: true }),
+  )
   await page.settle(() => store.set({ backend: video('chosen', false), awaitingStart: { ask: 1, call: 'taken' } }))
   await react(() => seen.drafting.finishDraft(false))
   expect(store.state.awaitingStart?.picture).toBe('a')

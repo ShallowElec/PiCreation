@@ -146,7 +146,7 @@ export function useAdding(a: Adding) {
     const world = { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }
     if (video?.recipe) {
       const { recipe, cast, castOut } = video
-      startDraft(world, [{ from: id, role: 'first' }], recipe, { moves: id, cast, castOut, replaceCast: true })
+      startDraft(world, [{ from: id, role: 'first' }], recipe, { moves: id, cast, castOut, boardChoice: true })
       return
     }
     const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
