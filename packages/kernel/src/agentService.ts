@@ -1970,7 +1970,6 @@ export class AgentService {
         running.learningUnavailable = true
         await this.#forgetHistory(session, running.caller)
       }
-      if (!running.learning && !running.learningUnavailable) this.#talk.share(session, account, running.turn)
       // Another open project can edit or delete a personal note without this kernel seeing the write.
       const version = running.learning && contextOf(running.learning)
       if (conversation.forgetHistory || (conversation.indexed !== undefined && conversation.indexed !== version)) {
@@ -1980,6 +1979,7 @@ export class AgentService {
         delete conversation.forgetHistory
         if (approval) throw new KernelError('conflict', '私人记录已变更，原计划无法继续。请重新说明任务。')
       }
+      if (!running.learning && !running.learningUnavailable) await this.#talk.share(session, account, running.turn)
     }
     running.label = running.learning || running.learningUnavailable ? PRIVATE_TURN : `${PIA}${[...title].slice(0, LABEL_LENGTH).join('')}`
     if (this.#o.open() !== session || running.stop.signal.aborted) return ''

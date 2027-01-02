@@ -429,15 +429,27 @@ it.each([
   expect((await asked.promise).task).toBe(task)
 })
 
-it('has what the person said on disk before the model is asked, so a crash in the turn does not lose it', async () => {
-  const kept: boolean[] = []
+it.each([false, true])('persists the question and its visibility before the model call (private notes: %s)', async (privateNotes) => {
+  const [laptop, tablet] = [editor('laptop'), editor('tablet')]
+  const kept: Buffer[] = []
   const { kernel, documentId } = await start([
     async () => {
-      kept.push((await readdir(join(root, 'data'), { recursive: true })).some((name) => /agent-talk.[0-9a-f]+\.bin$/.test(name)))
+      kept.push(await readFile(await talkFile()))
       return fauxAssistantMessage('好')
     },
   ])
-  await say(kernel, '画港口')
-  await ended(kernel, documentId, 1)
-  expect(kept).toEqual([true])
+  if (privateNotes) await kernel.dispatch('agentLearn', [documentId, 0, { op: 'enable', enabled: true }], { principal: laptop })
+  await say(kernel, '画港口', { client: 'l', principal: laptop })
+  await ended(kernel, documentId, 1, laptop)
+  expect(kept).toHaveLength(1)
+  await kernel.close()
+
+  // Reopen exactly what a crash during the request would leave, without the normal end-of-turn write.
+  await writeFile(await talkFile(), kept[0]!)
+  const next = await start()
+  const own = await read(next.kernel, next.documentId, laptop)
+  expect(own).toMatchObject([{ parts: [{ is: 'asked', text: '画港口' }], ended: { outcome: 'aborted' } }])
+  const other = await read(next.kernel, next.documentId, tablet)
+  const hidden = [expect.objectContaining({ parts: [], hidden: true })]
+  expect(other).toEqual(privateNotes ? hidden : own)
 })
