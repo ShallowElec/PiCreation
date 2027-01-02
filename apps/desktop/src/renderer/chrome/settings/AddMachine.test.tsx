@@ -13,17 +13,13 @@ import { ADD_MACHINE } from './Machines'
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns
 // unless told it runs in a test.
-const keys = vi.hoisted(() => {
-  const listeners = new Set<(e: { key: string }) => void>()
-  vi.stubGlobal('window', {
-    HTMLIFrameElement: class {},
-    addEventListener: (type: string, listener: (e: { key: string }) => void) => type === 'keydown' && listeners.add(listener),
-    removeEventListener: (_: string, listener: (e: { key: string }) => void) => listeners.delete(listener),
-  })
+vi.hoisted(() => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return listeners
 })
+
+const escape = () => void window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
 
 const FORM = { dataDir: '/workspace/picreation', rate: '', cap: '', currency: 'CNY', idleMinutes: 15, idleShutdown: true }
 const PLAIN = { dataDir: '/workspace/picreation', idleMinutes: 15, idleShutdown: true }
@@ -124,12 +120,19 @@ it('asks whether the fingerprint matches the provider’s page only once it has 
 it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and leaves the place to the next Escape', async () => {
   // Held as the place holds it while it shows (places/Stage.tsx).
   const place = holdModal('place')
+  const leavePlace = vi.fn()
   try {
     const { shown, done } = adding()
+    window.addEventListener('keydown', leavePlace)
     expect(ownsKeys('place')).toBe(false)
-    await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
+    await shown.settle(escape)
     expect(done).toHaveBeenCalledOnce()
+    expect(leavePlace).not.toHaveBeenCalled()
+    shown.show(null)
+    await shown.settle(escape)
+    expect(leavePlace).toHaveBeenCalledOnce()
   } finally {
+    window.removeEventListener('keydown', leavePlace)
     place()
   }
 })
@@ -165,7 +168,7 @@ it('what was typed is there again on coming back after Escape, and 取消 clears
   const { shown, calls, command, done, store } = adding()
   await shown.type('例如：A6000 租用', 'A6000')
   await command(COMMAND)
-  await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
+  await shown.settle(escape)
   // As 引擎与平台 draws the page again for its 添加机器.
   const back = async () => {
     shown.show(null)
@@ -341,7 +344,7 @@ it('asks before Escape leaves an install under way, and leaves only once told to
   const place = holdModal('place')
   try {
     const { shown, done } = await installing()
-    await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
+    await shown.settle(escape)
     expect(done).not.toHaveBeenCalled()
     expect(shown.text()).toContain('安装还没完成')
     await shown.click('离开')
