@@ -618,6 +618,24 @@ export class ModelLibrary {
     }
   }
 
+  /** When platforms start sharing one identity, keep any star and the latest use across all its former ids. */
+  renameCloudModels(current: (id: string) => string): void {
+    const { marks } = this.#saved
+    let changed = false
+    for (const id in marks) {
+      if (!id.startsWith('cloud:')) continue
+      const now = current(id)
+      if (now === id) continue
+      const previous = marks[id]!
+      const kept = (marks[now] ??= {})
+      if (previous.favourite) kept.favourite = true
+      if (previous.used !== undefined && (kept.used === undefined || kept.used < previous.used)) kept.used = previous.used
+      delete marks[id]
+      changed = true
+    }
+    if (changed) void this.#keep()
+  }
+
   /** Marks models as favourites or not; the mark of an id the library does not list, a platform's model, is kept by that id. */
   async favourite(ids: string[], on: boolean): Promise<void> {
     for (const id of ids) {
@@ -1095,7 +1113,11 @@ export class ModelLibrary {
     const elsewhere = new Map<string, Omit<HeldModel, keyof MachineCopy>>()
     for (const [machine, models] of this.#held) {
       for (const { present, checkedAt, ...model } of models) {
-        machines.set(model.sha256, { ...machines.get(model.sha256), [machine]: { present, checkedAt } })
+        const settings = model.card.settings
+        machines.set(model.sha256, {
+          ...machines.get(model.sha256),
+          [machine]: { present, checkedAt, ...(present && settings && { settings }) },
+        })
         if (!elsewhere.has(model.sha256)) elsewhere.set(model.sha256, model)
       }
     }

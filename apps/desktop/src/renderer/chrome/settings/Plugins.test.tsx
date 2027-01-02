@@ -175,6 +175,12 @@ it('groups installed plugins in reading order by what they declare, even while o
   expect(shown.said().filter((name) => name.startsWith('启用「'))).toEqual(['启用「云服务」', '启用「平台」'])
 })
 
+it('lists a plugin that provides only model sheets under 模型与下载 and counts its sheets on its page', async () => {
+  const store = storeFor([plugin()], { entries: [contribution('modelSheets', 'poster', {})] })
+  expect((await place(store, INSTALLED)).headings()).toContain('模型与下载')
+  expect((await place(store, PAGE)).text()).toContain('模型资料1')
+})
+
 it.each<[string, Partial<PluginInfo>, string[]]>([
   ['crashed', { state: 'crashed', restartIn: 2_000 }, ['已崩溃，2 秒后重启']],
   ['struck off after its crashes', { state: 'struck' }, ['多次崩溃', '插件进程多次崩溃，已停止运行']],

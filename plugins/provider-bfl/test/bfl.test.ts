@@ -26,6 +26,14 @@ const bfl = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('Black Forest Labs', () => {
+  it('offers the brand colour guide for FLUX.2 pro, not the FLUX.1 models', async () => {
+    const { models } = (await bfl({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ text }) => /#[0-9a-f]{6}/i.test(text)))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([
+      { id: 'flux-2-pro', identity: 'flux-2-pro' },
+    ])
+  })
+
   it('submits a FLUX.2 picture, polls the address it answers until ready, and records the credits it cost', async () => {
     const backend = await bfl(job('flux-2-pro'))
     const { made, submitted } = await runOn(backend, { model: 'flux-2-pro', seed: 3 })

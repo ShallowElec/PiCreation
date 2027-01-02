@@ -142,6 +142,22 @@ it('tells the plans, the folders found and the disk while the model site does no
   })
 })
 
+it('uses the exact repository’s prompt languages before downloading a starter model', async () => {
+  const facts = [{ topic: 'writing' as const, text: 'Bilingual', source: 'official' as const, url: PAGE, checked: '2027-01-01' }]
+  const manifest = {
+    ...MANIFEST,
+    contributes: {
+      ...MANIFEST.contributes,
+      modelSheets: [
+        { id: 'family', of: [{ family: 'sdxl' }], facts, promptLanguages: ['en'] },
+        { id: 'turbo', of: [{ repo: 'stabilityai/sdxl-turbo' }], facts, promptLanguages: ['en', 'zh'] },
+      ],
+    },
+  }
+  const { routes } = serve({ manifest })
+  expect((await routes.firstRun({})).plans[0]?.model.promptLanguages).toEqual(['en', 'zh'])
+})
+
 it.each([
   ['/app/resources/sample-board.picreation', true],
   [undefined, false],

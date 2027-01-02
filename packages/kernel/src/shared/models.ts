@@ -27,6 +27,8 @@ export interface MachineCopy {
   present: boolean
   /** When its worker last said so, in ms since the epoch. */
   checkedAt: number
+  /** Settings on this copy's file card, kept separate from the project's card for per-setting fallback. */
+  settings?: ModelEntry['card']['settings']
 }
 
 /**
@@ -443,6 +445,8 @@ export type Facet = (typeof FACETS)[number]
  * has any of the values asked for it, and every facet asked. Size, last used and added sort the most first.
  */
 export const modelQuerySchema = z.strictObject({
+  /** An exact library id, in addition to any text and facets. */
+  id: z.string().min(1).optional(),
   text: z.string().default(''),
   facets: z.partialRecord(z.enum(FACETS), z.array(z.string())).default({}),
   sort: z.enum(['name', 'size', 'used', 'added']).default('name'),

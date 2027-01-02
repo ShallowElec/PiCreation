@@ -42,7 +42,18 @@ import { computeRefusal, matchesCompute, runCompute, targetOf } from './computeT
 import type { RunHistory } from './performance'
 import { measured, workload } from './shared/performance'
 import { APP } from './shared/aiLabel'
-import type { BackendInfo, BackendSummary, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
+import type {
+  BackendInfo,
+  BackendModel,
+  BackendSummary,
+  Contribution,
+  CredentialInfo,
+  KeyCheck,
+  LibraryMethod,
+  OfferedItem,
+  PipelineInfo,
+  UpdatePolicy,
+} from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
@@ -73,7 +84,6 @@ import {
   autoV2,
   costsNothing,
   entryOf,
-  familyOf,
   formerRefs,
   modelRef,
   modelTitle,
@@ -83,6 +93,7 @@ import {
   type LibraryEntry,
 } from './shared/models'
 import { currentValues, droppedFields, droppedWords, fieldsProblem } from './shared/modelFields'
+import { modelRepo, modelSheet } from './shared/modelSheets'
 import { creativePlan } from './shared/creativePlan'
 import { studioNativeSize } from './shared/studio'
 import { annotate } from './annotation'
@@ -483,11 +494,7 @@ function selectionProblem({ selection }: ModelChoice): string | undefined {
 }
 
 type FamilyFacts = Pick<ModelFamily, 'samplingDefaults' | 'promptLanguages'>
-
-function languagesOf(model: ModelChoice, family: FamilyFacts | undefined) {
-  const promptLanguages = Array.isArray(model.promptLanguages) ? model.promptLanguages : family?.promptLanguages
-  return promptLanguages && { promptLanguages }
-}
+type FileFacts = Pick<BackendModel, 'family' | 'repo' | 'promptLanguages'> & { starts: SamplingSource[] }
 
 /** What to start from, as a plugin, a worker or a model's card may give it. */
 type SamplingSource = { [K in keyof ModelStart]?: unknown } | undefined
@@ -506,21 +513,30 @@ function withSampling(
   const { samplingDefaults: _, ...rest } = model
   const controls = samplingControls(model, catalog)
   const kept: ModelStart = {}
+  let timed: SamplingSource
   for (const key of ['steps', 'cfg'] as const) {
     const range = controls[key]
     if (!range) continue
-    const fits = (value: unknown): value is number =>
-      typeof value === 'number' && value >= range.min && value <= range.max && (key === 'cfg' || Number.isInteger(value))
-    const value = sources.map((s) => s?.[key]).find(fits)
-    if (value !== undefined) kept[key] = value
+    for (const source of sources) {
+      const value = source?.[key]
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < range.min || value > range.max) continue
+      if (key === 'steps' && !Number.isInteger(value)) continue
+      kept[key] = value
+      if (key === 'steps') timed = source
+      break
+    }
   }
-  const timed = sources.find((s) => s?.steps !== undefined || s?.sampler !== undefined)
   const sampler = controls.sampler?.find((id) => id === timed?.sampler)
   const scheduler = controls.scheduler?.find((id) => id === timed?.scheduler)
   if (sampler && scheduler) Object.assign(kept, { sampler, scheduler })
   const negative = sources.map((s) => s?.negative).find((n) => typeof n === 'string' && n.length <= 500)
   // At CFG 1 the words to avoid are not read at all.
-  if (typeof negative === 'string' && controls.cfg && (kept.cfg ?? 0) > 1 && model.takes?.includes('negative') !== false)
+  if (
+    typeof negative === 'string' &&
+    controls.cfg &&
+    (kept.cfg === undefined || kept.cfg > 1) &&
+    model.takes?.includes('negative') !== false
+  )
     kept.negative = negative
   const pixels = sources.map((s) => s?.pixels).find((n) => Number.isInteger(n) && Number(n) >= 64 ** 2 && Number(n) <= 4096 ** 2)
   if (typeof pixels === 'number' && !model.limits?.sizes?.length && model.takes?.includes('size') !== false) kept.pixels = pixels
@@ -595,6 +611,13 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
       models: catalog.models.map((m) => doesItself(withSampling(m, catalog, [m.samplingDefaults]), catalog.capabilities)),
     },
   }
+}
+
+/** An old worker mixed its file configuration with family advice. Neither can be attributed to another copy of the file. */
+function workerModel({ rawSampling, ...model }: ModelChoice & Pick<BackendModel, 'rawSampling' | 'repo' | 'carriedBy'>) {
+  if (rawSampling || model.fixed || model.opensInEngine || !(model.sha256 || model.family || model.identity || model.repo)) return { model }
+  const { samplingDefaults, promptLanguages: _languages, ...known } = model
+  return { model: known, merged: samplingDefaults }
 }
 
 /**
@@ -1059,6 +1082,7 @@ export class Backends {
   #files: LibraryEntry[] = []
   /** What is known of the models of each family, by family. */
   #families: ReadonlyMap<string, FamilyFacts> = new Map()
+  #sheets: readonly Contribution<'modelSheets'>[] = []
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
@@ -1450,6 +1474,18 @@ export class Backends {
     return names.find((n) => n.current.has(id))?.current.get(id)
   }
 
+  /** A paid choice must follow the same platform and its own model id, never a plugin's claim of a former id. */
+  cloudIdentity(id: string, on?: string): string {
+    const match = /^cloud:([^:]+):(.+)$/.exec(id)
+    if (!match) return id
+    const platform = match[1]!
+    if ((on !== undefined && on !== platform) || !this.#catalogs.get(platform)?.cloud) return id
+    const names = this.#names.get(platform)?.model
+    const now = names?.current.get(id)
+    if (!now?.startsWith('cloud:') || now === id || names?.own.get(now) !== match[2]) return id
+    return this.#declared.some((d) => d.id === platform) ? now : id
+  }
+
   /**
    * `recipe` named as recipes name its choices now. A run takes its recipe when it is queued, or before a
    * restart, so by the time it runs or keeps what it made, a file may have been hashed or an id brought up to date.
@@ -1535,13 +1571,15 @@ export class Backends {
     const library = this.#libraries.get(backend)
     if (!library) return
     const pinned = this.#updates(backend) === 'pinned'
-    if (!pinned && !library.items.some((i) => i.recommended && i.family)) return library
+    if (!pinned && !library.items.some((i) => i.kind === 'model' && (i.repo || i.family))) return library
     return {
       ...library,
-      items: library.items.map((item) => {
-        if (item.kind === 'model' && item.recommended && item.family) {
-          const promptLanguages = this.#families.get(item.family)?.promptLanguages
-          if (promptLanguages) return { ...item, promptLanguages }
+      items: library.items.map((item: OfferedItem) => {
+        if (item.kind === 'model' && (item.repo || item.family)) {
+          // A cached worker library can still carry the languages of a family that is no longer enabled here.
+          const { promptLanguages: _, ...offer } = item
+          const { promptLanguages } = this.#facts(offer)
+          return promptLanguages ? { ...offer, promptLanguages } : offer
         }
         if (!pinned || item.kind !== 'engine' || item.state !== 'update') return item
         // A pinned version must not offer to activate a newer build whose download failed.
@@ -1551,10 +1589,26 @@ export class Backends {
     }
   }
 
-  /** The model families the plugins turned on contribute may have changed. */
-  modelFamilies(families: readonly (Pick<ModelFamily, 'id'> & FamilyFacts)[]): void {
+  /** Keep the active recommendations separate from the catalogs so disabling a plugin withdraws them immediately. */
+  modelFamilies(families: readonly (Pick<ModelFamily, 'id'> & FamilyFacts)[], sheets: readonly Contribution<'modelSheets'>[] = []): void {
     this.#families = new Map(families.map((f) => [f.id, f]))
+    this.#sheets = sheets
     this.#emit()
+  }
+
+  /** Choose one sheet at each level. A missing setting can fall through to the family, never to a competing sheet. */
+  #facts(model: Pick<BackendModel, 'repo' | 'identity' | 'family' | 'promptLanguages'>, entry?: LibraryEntry, file?: FileFacts) {
+    const { identity } = model
+    const source = file ?? model
+    const repo = modelRepo(entry) ?? source.repo
+    const family = entry?.architecture ?? source.family
+    const exact = repo || identity ? modelSheet(this.#sheets, { ...(repo && { repo }), ...(identity && { identity }) })?.data : undefined
+    const series = family ? modelSheet(this.#sheets, { family })?.data : undefined
+    const fallback = family ? this.#families.get(family) : undefined
+    const promptLanguages = Array.isArray(source.promptLanguages)
+      ? source.promptLanguages
+      : (exact?.promptLanguages ?? series?.promptLanguages ?? fallback?.promptLanguages)
+    return { family, repo, exact, series, fallback, ...(promptLanguages && { promptLanguages }) }
   }
 
   /** The app's model library changed. */
@@ -1806,36 +1860,82 @@ export class Backends {
       hidden.add(`${backend}\0${m.id}`)
       return false
     }
+    const files = !this.#naming && this.#files.length ? new Map<string, FileFacts>() : undefined
+    const first = new Map<string, number>()
+    let index = 0
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
+      const remote = this.#proxies.has(id)
+      const live = remote && !this.#declared.find((d) => d.id === id)?.machineOffline
       return c.models
         .filter((m) => offered(id, m))
-        .map((m) => {
+        .map((source: ModelChoice & Pick<BackendModel, 'repo' | 'carriedBy'>) => {
+          const worker = remote ? workerModel(source) : undefined
+          const m: typeof source = worker?.model ?? source
           const entry = entryOf(m, this.#files)
           const sha256 = entry?.sha256
-          const family = familyOf(m, this.#files)
-          const known = family === undefined ? undefined : this.#families.get(family)
-          const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
+          // Local engines are declared before proxies. Share only a visible file's facts, never a name match or a workflow.
+          let file: FileFacts | undefined
+          if (files && sha256 && (m.file || m.sha256 === sha256) && !c.cloud && !m.carriedBy && !m.fixed && !m.opensInEngine) {
+            file = files.get(sha256)
+            if (!file) {
+              file = { starts: [] }
+              // Local card first (below), then the cards of matching copies, before any engine's file configuration.
+              if (entry?.machines)
+                for (const copy of Object.values(entry.machines))
+                  if (copy.present && copy.settings && copy.settings !== entry.card.settings) file.starts.push(copy.settings)
+              files.set(sha256, file)
+            }
+            if (m.repo) file.repo ??= m.repo
+            if (m.family) file.family ??= m.family
+            if (Array.isArray(m.promptLanguages)) file.promptLanguages ??= m.promptLanguages
+            if (m.samplingDefaults) file.starts.push(m.samplingDefaults)
+          }
+          const i = index++
+          const at = first.get(m.id) ?? i
+          if (at === i) first.set(m.id, i)
           return {
-            ...withSampling(m, c, [entry?.card.settings, m.samplingDefaults, known?.samplingDefaults]),
-            ...languagesOf(m, known),
-            capabilities: capabilitiesOf(c, m.id),
-            backend: id,
-            ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
-            ...(sha256 ? { sha256 } : {}),
-            ...(family ? { family } : {}),
+            m,
+            id,
+            c,
+            entry,
+            file,
+            merged: live ? worker?.merged : undefined,
+            i,
+            at,
+            elsewhere: this.#placeOf(m.id, account) === id ? 0 : 1,
           }
         })
     })
-    // A model several backends offer is listed for each, the one it runs on first, then those that can run it, so what is
-    // looked up by its id alone, such as what it can do and the LoRAs it can take, is that backend's. Models keep the
-    // order they are first listed in.
-    const first = new Map<string, number>()
-    models.forEach((m, i) => first.set(m.id, first.get(m.id) ?? i))
+    // Keep models in listing order, each with the chosen engine first. Resolve defaults only once all copies have been seen.
     const ordered = models
-      .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id, account) === m.backend ? 0 : 1 }))
       .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || Number(!!a.m.unfit) - Number(!!b.m.unfit) || a.i - b.i)
-      .map(({ m }) => m)
+      .map(({ m, id, c, entry, file, merged }) => {
+        const { family, repo, exact, series, fallback, promptLanguages } = this.#facts(m, entry, file)
+        const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
+        // A worker sends the library cards separately. Only the project merges them with the file's own configuration.
+        const start = this.#naming
+          ? m
+          : withSampling(m, c, [
+              entry?.card.settings,
+              ...(file?.starts ?? [m.samplingDefaults]),
+              exact?.samplingDefaults,
+              // A live worker can report a distilled folder's actual settings even when it cannot label their origin.
+              merged,
+              series?.samplingDefaults,
+              fallback?.samplingDefaults,
+            ])
+        return {
+          ...start,
+          ...(promptLanguages && { promptLanguages }),
+          ...(repo && { repo }),
+          capabilities: capabilitiesOf(c, m.id),
+          backend: id,
+          ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
+          ...(entry?.sha256 && { sha256: entry.sha256 }),
+          ...(family && { family }),
+        }
+      })
     return {
       models: ordered,
       runsOn: { ...person.choices },
@@ -2127,10 +2227,8 @@ export class Backends {
   #redrawRecipe(asked: Recipe, model: string | undefined, account: string | undefined): Recipe {
     if (!model) return asked
     if (asked.english?.length) {
-      const choice = this.modelOf(model, account)
-      const family = choice && familyOf(choice, this.#files)
-      const known = family === undefined ? undefined : this.#families.get(family)
-      if (!readsNoChinese(choice && languagesOf(choice, known))) {
+      const id = this.#now('model', model)
+      if (!readsNoChinese(this.info(account).models.find((m) => m.id === id))) {
         const { english: _, ...original } = asked
         return { ...original, model }
       }

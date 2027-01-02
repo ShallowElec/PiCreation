@@ -155,7 +155,12 @@ describe('the moss library', () => {
     ],
   ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size, state) => {
     const { library } = await started(present)
-    expect(library.state().items.find((i) => i.id === 'model')).toMatchObject({ size, state })
+    expect(library.state().items.find((i) => i.id === 'model')).toMatchObject({
+      size,
+      state,
+      family: 'moss-image',
+      repo: 'someone/model',
+    })
   })
 
   it.each<[string, DownloadInfo['state'], string[]]>([

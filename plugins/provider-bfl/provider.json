@@ -15,6 +15,7 @@
     {
       "id": "flux-2-pro",
       "name": "FLUX.2 [pro]",
+      "identity": "flux-2-pro",
       "seconds": 15,
       "limits": {
         "sizes": [

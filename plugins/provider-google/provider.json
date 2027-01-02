@@ -34,6 +34,7 @@
     {
       "id": "gemini-3-pro-image",
       "name": "Nano Banana Pro",
+      "identity": "nano-banana-pro",
       "imageInputs": { "mode": "references", "strength": false },
       "seconds": 40,
       "limits": {
@@ -58,6 +59,7 @@
     {
       "id": "gemini-nano-banana-3",
       "name": "Nano Banana 3",
+      "identity": "nano-banana-3",
       "note": "支持蒙版重绘、透明抠图和最多 14 张参考图。质量档位控制思考深度。",
       "imageInputs": { "mode": "references", "maxImages": 14, "strength": false },
       "tiers": ["high", "standard", "turbo"],

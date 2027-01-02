@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
+import { API_VERSION, type Contributes, type ModelChoice, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
@@ -788,7 +788,7 @@ it.each([
 })
 
 /** Puts a plugin of backend `id` in `dir`'s plugins, which registers it with `register` as the body of its activate. */
-async function writePlugin(dir: string, id: string, register: string) {
+async function writePlugin(dir: string, id: string, register: string, credentials?: Contributes['credentials']) {
   const manifest = {
     schemaVersion: 2,
     id: `test.${id}`,
@@ -796,22 +796,111 @@ async function writePlugin(dir: string, id: string, register: string) {
     name: id,
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
     host: 'host.mjs',
-    contributes: { backends: [{ id, name: id }] },
+    contributes: { backends: [{ id, name: id }], credentials },
   }
   await mkdir(join(dir, 'plugins', id), { recursive: true })
   await writeFile(join(dir, 'plugins', id, 'manifest.json'), JSON.stringify(manifest))
   await writeFile(join(dir, 'plugins', id, 'host.mjs'), `export function activate(context) { ${register} }`)
 }
 
-/** Registers a platform `cloud` with a model `c`, whose check answers `checked` and whose pictures never come. */
-const cloud = (checked: string) => `context.backends.register({
+/** Registers a platform `cloud` whose check answers `checked` and whose pictures never come. */
+const cloud = (checked: string, models: ModelChoice[] = [{ id: 'c', name: 'C', tiers: ['high'] }]) => `context.backends.register({
       id: 'cloud',
-      catalog: () => ({ ready: true, cloud: true, models: [{ id: 'c', name: 'C', tiers: ['high'] }], capabilities: ['text-to-image'],
+      catalog: () => ({ ready: true, cloud: true, models: ${JSON.stringify(models)}, capabilities: ['text-to-image'],
         vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
       onCatalog: () => () => {},
       check: async () => (${checked}),
       generate: async () => { throw new Error('不出图') },
     })`
+
+it('keeps the star and latest use of a platform model that gained an identity, even after taking the star off and restarting', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const dataDir = join(dir, 'data')
+  const options = { dataDir, projectsDir: join(dir, 'projects'), pluginDirs: [join(dir, 'plugins')], version: '1.2.3' }
+  const id = 'cloud:shared'
+  const marks = {
+    'cloud:cloud:c': { favourite: true, used: 12 },
+    [id]: { used: 7 },
+    'cloud:cloud:d': { used: 3 },
+    'cloud:second': { used: 15 },
+  }
+  await mkdir(dataDir)
+  await writeFile(join(dataDir, 'library.json'), JSON.stringify({ marks }))
+  await writePlugin(
+    dir,
+    'cloud',
+    cloud('{ ok: true }', [
+      { id: 'c', identity: 'shared', name: 'C', tiers: ['high'] },
+      { id: 'd', identity: 'second', name: 'D', tiers: ['high'] },
+    ]),
+  )
+  let kernel = await createKernel(options)
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.some((m) => m.id === id))
+    expect((await kernel.queryModels({ sort: 'used' })).models).toMatchObject([
+      { id: 'cloud:second', used: 15, favourite: false },
+      { id, used: 12, favourite: true },
+    ])
+    await kernel.favouriteModels([id], false)
+    await kernel.close()
+    kernel = await createKernel(options)
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.some((m) => m.id === id))
+    expect((await kernel.queryModels({ id })).models).toMatchObject([{ id, used: 12, favourite: false }])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('lists and stars a cloud model for its key holder and carries only the same platform and model’s paid choice forward', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const dataDir = join(dir, 'data')
+  const id = 'cloud:shared'
+  const old = 'cloud:cloud:c'
+  const kept: Kept = { on: 'cloud', model: old, prices: [{ amount: 1, currency: 'USD', per: 'run', tier: 'high' }] }
+  const taskModels = {
+    'remove-background': kept,
+    erase: { ...kept, model: 'cloud:cloud:former' },
+    segment: { ...kept, on: 'other' },
+    generate: { ...kept, on: 'absent', model: 'cloud:absent:x' },
+  }
+  const people = { m: { favourites: [old], preferences: { taskModels } } }
+  await mkdir(dataDir)
+  await writeFile(join(dataDir, 'prefs.json'), JSON.stringify({ people }))
+  await writePlugin(
+    dir,
+    'cloud',
+    cloud('{ ok: true }', [
+      { id: 'c', identity: 'shared', name: 'C', tiers: ['high'], capabilities: ['remove-background'], formerIds: ['cloud:cloud:former'] },
+    ]),
+    { apiKey: { type: 'secret', title: 'API 密钥' } },
+  )
+  const kernel = await createKernel({
+    dataDir,
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    principalHeader: true,
+    people: join(dir, 'people'),
+  })
+  const member: Principal = { id: 'm', name: 'M', kind: 'person', scopes: ['view', 'own'], account: 'm', createdAt: 0, expiresAt: null }
+  const as = { principal: member }
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.some((m) => m.id === id))
+    await kernel.dispatch('saveCredential', ['test.cloud', 'apiKey', 'test'], as)
+    const session = (await kernel.dispatch('session', [], as)) as SessionInfo
+    expect(session.preferences.taskModels).toEqual({ ...taskModels, 'remove-background': { ...kept, model: id } })
+    const query = () => kernel.dispatch('queryModels', [{ id }], as)
+    expect(await query()).toMatchObject({ models: [{ id, favourite: true }] })
+    expect((await kernel.queryModels({ id })).total).toBe(0)
+    await expect(kernel.favouriteModels([id], true)).rejects.toMatchObject({ code: 'not-found' })
+    await kernel.dispatch('favouriteModels', [[id], false], as)
+    expect(await query()).toMatchObject({ models: [{ id, favourite: false }] })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 it('has no main backend: a backend named moss that has not reported holds back no other, and a run goes where its model is', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
@@ -1672,6 +1761,56 @@ it('on a server, neither opens nor exports a project a laptop may have open on a
   try {
     await expect(kernel.exportProject({ dir: taken, folder: dir })).rejects.toMatchObject(refused)
     expect(await readFile(join(taken, LOCK), 'utf8')).toContain('笔记本')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('shows the previous paid choice after a gateway write fails without resubmitting the same migration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
+  await writePlugin(dir, 'cloud', cloud('{ ok: true }', [{ id: 'c', identity: 'shared', name: 'C', tiers: ['high'] }]))
+  const previous = { on: 'cloud', model: 'cloud:cloud:c', prices: [] }
+  const person = { preferences: { taskModels: { 'remove-background': previous } } }
+  const listeners: ((message: ShellMessage) => void)[] = []
+  const returned = Promise.withResolvers<void>()
+  const writes: unknown[] = []
+  const gateway = new GatewayLink(
+    (report) => {
+      if (report.type !== 'ask') return
+      const { ask, id } = report
+      if (ask.op === 'patch') {
+        writes.push(ask.patch)
+        // A second attempt must fail the test, not start an endless chain of rejection notifications.
+        if (writes.length > 1) return returned.resolve()
+      }
+      const answer =
+        ask.op === 'patch'
+          ? { error: { code: 'unavailable' as const, message: '磁盘已满' } }
+          : { value: ask.op === 'person' ? person : null }
+      queueMicrotask(() => listeners.forEach((listener) => listener({ type: 'answer', id, ...answer })))
+    },
+    (listener) => listeners.push(listener),
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    project,
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    principalHeader: true,
+    gateway,
+  })
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.some((m) => m.id === 'cloud:shared'))
+    kernel.on('person', ({ account, preferences }) => {
+      if (account === 'm' && preferences.taskModels['remove-background']?.model === previous.model) returned.resolve()
+    })
+    await kernel.loadPerson('m')
+    await returned.promise
+    expect(writes).toEqual([{ preferences: { taskModels: { 'remove-background': { ...previous, model: 'cloud:shared' } } } }])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

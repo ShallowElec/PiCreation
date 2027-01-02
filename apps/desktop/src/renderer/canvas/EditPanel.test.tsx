@@ -1098,6 +1098,12 @@ it.each<[string, boolean, string]>([
   expect(sent()).toEqual([asset(shown === 'a' ? 'b' : 'a')])
 })
 
+it('小派 is sent 原图 itself while it is looked at, not what the steps after it made', async () => {
+  const step = paint({ text: '金色' })
+  const { store } = await open({ state: null, steps: [step], outputs: { s: ran(step) }, checks: [check()] })
+  expect(pointsOf(store, undefined).flatMap(({ pictures }) => pictures)).toEqual([asset('a')])
+})
+
 it('tells the size a crop keeps, as its frame is dragged and once it is let go', async () => {
   executed()
   const data = { defaults: { crop: null }, settings: { crop: { type: 'crop', title: '裁剪范围' } } }

@@ -21,6 +21,8 @@ export interface Where {
   setting?: string
   /** What the 模型库 searches for as it opens, as a message that names a model leads to it. */
   search?: string
+  /** The exact model to open among those results when the picker knows its library id. */
+  model?: string
   /** A model page's address the 模型库's 获取模型 tab reads as it opens, as a missing model's source leads to it. */
   page?: string
   /** The job or request to point out to the server owner, not to act on. */

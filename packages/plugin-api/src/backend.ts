@@ -225,13 +225,13 @@ export interface ModelChoice extends Choice {
    */
   takes?: ModelSetting[]
   /**
-   * What a new picture or video starts from with this very model or workflow, never an engine's general defaults, except
-   * for a file whose family is not known: a model file must start alike on every engine. The card in the model library comes before these, the model's family
-   * (`modelFamilies`) after. Never overrides an explicit or saved value.
+   * Settings read from this file's own configuration or fixed by the workflow. The file's library card comes first.
+   * Put recommendations in `modelSheets` or `modelFamilies`, not here: one file starts alike on every engine.
+   * Never overrides an explicit or saved value.
    */
   samplingDefaults?: ModelStart
   /**
-   * The languages it reads prompts in, as ISO 639-1 codes such as `en`, before those of its family. Only what its
+   * The languages it reads prompts in, as ISO 639-1 codes such as `en`, before those of its sheet and family. Only what its
    * publisher states or a comparison showed; left out where that is not known, and the app then says nothing of it.
    */
   promptLanguages?: string[]

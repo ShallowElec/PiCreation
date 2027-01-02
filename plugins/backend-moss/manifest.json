@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-moss",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "license": "Apache-2.0",
   "name": "MOSS 本地引擎",
   "description": "在本机运行 MOSS-Image 模型，有 NVIDIA 显卡并想尽快开始时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-moss",
   "engines": {
-    "@picreation/plugin-api": "^0.7.7"
+    "@picreation/plugin-api": "^0.7.19"
   },
   "host": "host/index.ts",
   "contributes": {
@@ -114,6 +114,42 @@
       }
     ],
     "modelFamilies": [{ "id": "moss-image", "name": "MOSS-Image", "kind": "image" }],
+    "modelSheets": [
+      {
+        "id": "moss-image",
+        "of": [{ "family": "moss-image" }],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "用「画面布局」时，先写整张画面的提示词，再给人物、物体或文字分别画框，每个框单独写描述。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-moss/host/request.ts#L72-L94",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "做海报时，用文字框指定标题位置。描述填「深蓝色标题」，要印出的原文另填「EXPLORE」。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-moss/host/request.test.ts#L34-L68",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "用「画面布局」指定位置时，画面的宽和高都要取 16 的倍数。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-moss/host/request.ts#L85-L92",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "要用参考图，先在模型库下载「MOSS-Image 编辑 LoRA」。接入参考图后，MOSS 本地引擎会自动加载它。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-moss/host/request.ts#L10-L18",
+            "checked": "2027-01-01"
+          }
+        ]
+      }
+    ],
     "settings": {
       "enginePath": {
         "type": "file",

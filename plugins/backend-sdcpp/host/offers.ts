@@ -7,6 +7,10 @@ import type { DownloadRequest, GpuDevice, Library, LibraryItem, ModelLibrary, Mo
 import type { Engines } from './engine.ts'
 import { tooSmallFor } from './models.ts'
 
+const SD15_REPO = 'second-state/stable-diffusion-v1-5-GGUF'
+const KLEIN_REPO = 'leejet/FLUX.2-klein-4B-GGUF'
+const QWEN_REPO = 'unsloth/Qwen-Image-Edit-2511-GGUF'
+
 /** Where on Hugging Face a file is, at which commit, with its size and SHA-256. */
 type Pinned = [repo: string, revision: string, path: string, size: number, sha256: string]
 
@@ -34,6 +38,7 @@ const file = (
 const SD15: ModelOffer & Pick<LibraryItem, 'capabilities'> = {
   id: 'model:sd15-q8',
   family: 'sd1',
+  repo: SD15_REPO,
   capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
   name: 'Stable Diffusion 1.5',
   note: 'Q8_0 量化，只用 CPU 也能运行',
@@ -41,7 +46,7 @@ const SD15: ModelOffer & Pick<LibraryItem, 'capabilities'> = {
   files: [
     file(
       [
-        'second-state/stable-diffusion-v1-5-GGUF',
+        SD15_REPO,
         '031b5f5df991f511b3f5fa8fed6d99048ababb69',
         'stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf',
         1763578176,
@@ -69,6 +74,7 @@ interface ForCard extends Omit<ModelOffer, 'files' | 'tip'>, Pick<LibraryItem, '
  */
 const KLEIN: ForCard = {
   family: 'flux2',
+  repo: KLEIN_REPO,
   apple: true,
   id: 'model:flux2-klein-4b',
   capabilities: ['text-to-image', 'references', 'instruct-edit'],
@@ -79,7 +85,7 @@ const KLEIN: ForCard = {
   files: {
     flux2: file(
       [
-        'leejet/FLUX.2-klein-4B-GGUF',
+        KLEIN_REPO,
         '3b1f5a9dc3abb32238b053aeb3d823c30afdacbd',
         'flux-2-klein-4b-Q4_0.gguf',
         2460378560,
@@ -123,6 +129,7 @@ const LORAS = 'Qwen-Image-Edit-2511-LoRA'
  */
 const QWEN: ForCard = {
   family: 'qwen-image-edit',
+  repo: QWEN_REPO,
   id: 'model:qwen-image-edit-2511',
   capabilities: ['instruct-edit', 'camera-angle'],
   name: 'Qwen-Image-Edit-2511',
@@ -132,7 +139,7 @@ const QWEN: ForCard = {
   files: {
     'qwen-image-edit': file(
       [
-        'unsloth/Qwen-Image-Edit-2511-GGUF',
+        QWEN_REPO,
         '52838251db242ddd8e8d0118de36c71006d7c397',
         'qwen-image-edit-2511-Q4_K_M.gguf',
         12842830432,
@@ -242,7 +249,7 @@ export function withOffers(engines: Engines, models: ModelLibrary, gpus: Promise
       const brought = engines.brings()
       const tipOf = (holds: string[]) =>
         `包含${[...holds, ...(brought ? [brought.build] : [])].join('、')}${brought?.later ? `；${brought.later}` : ''}`
-      return [sd15, ...fitting.map(({ family: _, holds, ...m }) => ({ ...m, tip: tipOf(holds), files: [...m.files, engine] }))]
+      return [sd15, ...fitting.map(({ holds, ...m }) => ({ ...m, tip: tipOf(holds), files: [...m.files, engine] }))]
     }
     for (const listener of listeners) listener()
   })

@@ -519,6 +519,18 @@ describe('a new picture with a model that says all it starts from', () => {
     expect(draftSampling(start('full'), { ...start('full'), model: 'plain' }, info)).toEqual(start('plain'))
   })
 
+  it('does not apply a model’s sampler pair to steps the person supplied', () => {
+    const own = { steps: 4 }
+    const expected = { ...own, cfg: 7, sampler: 'euler', scheduler: 'normal', negative: 'blurry' }
+    expect(start('full', own, own)).toMatchObject(expected)
+    const automatic = start('full')
+    expect(draftSampling(automatic, { ...automatic, ...own }, info, { steps: true })).toMatchObject(expected)
+    const before = start('plain', own, own)
+    expect(draftSampling(before, { ...before, model: 'full' }, info, { steps: true })).toMatchObject(expected)
+    const custom = { ...own, sampler: 'dpmpp_2m', scheduler: 'normal' }
+    expect(start('full', custom, custom)).toMatchObject(custom)
+  })
+
   it('keeps what somebody asked for, a size of their own and words to avoid', () => {
     const set = { ...size(640, 640), sampler: 'euler', negative: '' }
     expect(start('full', set, set)).toMatchObject({ ...set, steps: 25, scheduler: 'karras' })
