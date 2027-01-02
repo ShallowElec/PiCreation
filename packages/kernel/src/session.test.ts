@@ -45,6 +45,7 @@ import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type Ste
 import { shownPriceSchema, type NamedPlaces, type ShownPrice } from './shared/places'
 import { Backends, requestFor, Unsubmitted, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
 import { nothing } from './backendCatalog'
+import { gpuRunner } from './gpu/fixes'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
