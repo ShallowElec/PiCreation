@@ -197,6 +197,19 @@ body,
 /* Twice as large at `compact`, where the card is 110–220 px wide on screen, so its name still reads. */
 .card2d[data-tier='compact'] .card2d-title {
   --t: 2;
+
+  /* The two thumbnails already identify a picture. Keep the title's space for its name and warnings. */
+  &:has(.card2d-versions) {
+    gap: 6px;
+
+    & > svg {
+      display: none;
+    }
+  }
+
+  & .card2d-versions {
+    --t: 1.5;
+  }
 }
 
 /*
