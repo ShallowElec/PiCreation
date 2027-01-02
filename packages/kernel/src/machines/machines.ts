@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { Backends } from '../backend'
 import type { RemoteImporter } from '../imageFormats'
 import { writeAtomic } from '../project'
@@ -63,10 +64,11 @@ export interface MachinesDeps {
   /** Tells pages the machines after any of them changed: none while the preference is off. */
   emit(state: MachinesState): void
   log: MachineDeps['log']
+  warn?: (message: string) => void
   retryMs?: (attempt: number) => number
   /**
    * The worker of the server this kernel runs on, reached at `url` as a kernel client of it with `token`: the one
-   * machine, 服务器, made at start and connected whatever the preference, kept in no file, and told as it changes;
+   * machine, 服务器, made at start and connected whatever the preference. Only its pending instructions are saved;
    * `plugins` hears what it lists for this kernel to run (`personPlugins`) at each connection and after each change.
    */
   server?: { url: string; token: string; changed(info: ServerInfo): void; plugins(list: PersonPlugin[]): Promise<void> }
@@ -81,6 +83,8 @@ export class Machines {
   #saving: Promise<void> = Promise.resolve()
   /** The tokens as the vault has them, so a save that changed none of them does not write it. */
   #savedTokens = '{}'
+  /** A server kernel knows its worker from the gateway, never from the machine list or token vault. */
+  #serverPending: MachineRecord['pending']
   /** Pages are told the machines once a change is done, not once per part of it. */
   #telling = false
   /** The server's worker as last told, so pages hear it only when it changed. */
@@ -180,8 +184,12 @@ export class Machines {
 
   async #read(): Promise<Machine[]> {
     const { server } = this.#d
-    // Nothing of it is kept: `#file` stays unset, so nothing is saved either.
-    if (server && !this.#machines.size)
+    if (server && !this.#machines.size) {
+      const saved = await readFile(this.#pendingFile, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      this.#serverPending = saved === null ? undefined : (JSON.parse(saved) as MachineRecord['pending'])
       this.#machines.set(
         SERVER_MACHINE,
         this.#machine({
@@ -189,8 +197,10 @@ export class Machines {
           name: '服务器',
           transport: { kind: 'direct', url: server.url, token: server.token },
           billed: false,
+          ...(this.#serverPending && { pending: this.#serverPending }),
         }),
       )
+    }
     if (!server && !this.#file) {
       const read = await readFile(this.#d.file, 'utf8').catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -233,11 +243,17 @@ export class Machines {
       downloadsChanged: this.#d.downloadsChanged,
       transport: (current) => transportOf(current, this.#d.ssh),
       changed: () => void this.#save(),
+      saved: () => this.#saving,
       shown: () => this.#tell(),
       log: this.#d.log,
+      ...(this.#d.warn && { warn: this.#d.warn }),
       retryMs: this.#d.retryMs ?? backoff,
       ...(this.#d.server ? { kernelClient: true, personPlugins: this.#d.server.plugins } : {}),
     })
+  }
+
+  get #pendingFile(): string {
+    return join(dirname(this.#d.file), 'worker-pending.json')
   }
 
   /**
@@ -246,6 +262,14 @@ export class Machines {
    */
   #save(stop?: { machine: Machine; commit(): Promise<void> }): Promise<void> {
     const saved = this.#saving.then(async () => {
+      if (this.#d.server) {
+        const pending = this.#machines.get(SERVER_MACHINE)?.record.pending
+        if (pending === this.#serverPending) return
+        if (pending?.length) await writeAtomic(this.#pendingFile, JSON.stringify(pending), 0o600)
+        else await rm(this.#pendingFile, { force: true })
+        this.#serverPending = pending
+        return
+      }
       if (!this.#file) return
       const machines = [...this.#machines.values()].map((machine) => {
         const { record } = machine
@@ -264,6 +288,8 @@ export class Machines {
     })
     this.#saving = saved.catch((error: unknown) => {
       this.#d.log(`could not save the machines: ${error instanceof Error ? error.message : String(error)}`)
+      if ([...this.#machines.values()].some((machine) => machine.record.pending?.some((p) => p.op === 'cancel')))
+        this.#d.warn?.('无法保存待取消的远程任务。请保持应用开启，检查磁盘后重新连接以重试取消')
     })
     return stop ? saved : this.#saving
   }

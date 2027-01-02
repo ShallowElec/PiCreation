@@ -664,6 +664,34 @@ it.each(['writable', 'full'])('keeps a cancelled queue entry’s key until ackno
   expect(asked).toHaveLength(1)
 })
 
+it('releases cancelled inputs without losing the receipt, shared inputs or jobs still waiting for cancellation', async () => {
+  const jobs = await start()
+  for (const text of ['shared', 'unused', 'pending']) await store.put(sha(text), text.length, Readable.from([Buffer.from(text)]))
+  const submit = (to: WorkerJobs, key: string, ...inputs: string[]) =>
+    to.submit('b', { ...REQUEST, references: inputs.map((text) => `store:${sha(text)}`) }, key, C, ALICE)
+  const active = await submit(jobs, 'first', 'shared')
+  await run(0)
+  const withdrawn = await submit(jobs, 'second', 'shared', 'unused')
+  const pending = await submit(jobs, 'third', 'pending')
+  await jobs.cancel(withdrawn, C)
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  vi.mocked(rename).mockRejectedValueOnce(FULL)
+  await expect(jobs.cancel(pending, C)).rejects.toMatchObject({ code: 'unavailable' })
+  clock += 25 * HOUR
+  const keys = ['shared', 'unused', 'pending'].map(sha)
+  await jobs.sweep()
+  expect(await store.has(keys)).toEqual([sha('shared'), sha('pending')])
+  await jobs.cancel(pending, C)
+  const stopped = events(jobs, active)
+  await jobs.cancel(active, C)
+  await stopped
+  const again = await restart(jobs)
+  await again.sweep()
+  expect(await store.has(keys)).toEqual([])
+  expect(await submit(again, 'second', 'shared', 'unused')).toBe(withdrawn)
+  expect((await events(again, withdrawn)).at(-1)?.type).toBe('cancelled')
+})
+
 it('keeps a cancellation pending and warns the client if neither the end nor the fallback can be saved', async () => {
   const jobs = await start()
   jobs.pause()

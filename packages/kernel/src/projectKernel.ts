@@ -427,6 +427,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     downloadsChanged: () => emit('downloads', downloads()),
     enabled: () => machinePreferences().remoteMachines,
     emit: (state) => emit('machines', state),
+    warn: (message) => emit('error', message),
     log: (message, level) => logs.add('kernel', level ?? 'warn', message),
     project: () => session?.project.dir,
     charge: projectCharge({

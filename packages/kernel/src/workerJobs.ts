@@ -716,7 +716,10 @@ export class WorkerJobs {
     }
     const live = (event: JobEvent) => {
       listener(event)
-      if (ENDED.has(event.type as JobStatus)) ended()
+      if (ENDED.has(event.type as JobStatus)) {
+        job.listeners.delete(live)
+        ended()
+      }
     }
     job.listeners.add(live)
     return () => job.listeners.delete(live)
@@ -930,7 +933,12 @@ export class WorkerJobs {
       if (job.acked === undefined || now - job.acked <= ACKED_MS) continue
       await this.#remove(job)
     }
-    const referenced = new Set([...this.#jobs.values()].flatMap((job) => [...storedIn(job.request), ...job.files]))
+    const referenced = new Set<string>()
+    for (const job of this.#jobs.values()) {
+      // A cancelled receipt prevents a duplicate order but can no longer consume its inputs. Unsettled stops stay queued.
+      if (job.status !== 'cancelled') for (const input of storedIn(job.request)) referenced.add(input)
+      for (const output of job.files) referenced.add(output)
+    }
     await this.#deps.store.sweep(referenced, now)
   }
 
