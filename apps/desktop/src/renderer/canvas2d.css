@@ -942,6 +942,8 @@ button.card2d-prompt {
     max-height: 3lh;
     overflow: auto;
     overscroll-behavior: contain;
+    /* Reveal the line's leading as well as its caret when Home or End scrolls the field. */
+    scroll-padding-block: calc((1lh - 1em) / 2);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--sr-t1);
