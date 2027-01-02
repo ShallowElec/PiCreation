@@ -1781,6 +1781,7 @@ export class AgentService {
       at: Date.now(),
       ...(personal && { privateOwner: holderOf(running.caller.principal) }),
       ...(running.learningUnavailable && { warning: '本轮未使用记忆与技能。请在「设置 › 小派」检查本机记录。' }),
+      ...(running.learning?.warning && { warning: running.learning.warning }),
       ...ended,
       ...(running.edits?.hint && { edits: running.edits }),
       ...(running.step && { step: running.step }),

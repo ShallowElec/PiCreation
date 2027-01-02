@@ -185,6 +185,17 @@ export async function takeLock(lock: string, folder: Folder = 'machine', options
   return take(lock, folder, options)
 }
 
+/** Short, infrequent writes to the same files can come from several kernels of the same person. */
+export async function lockOnceFree(lock: string): Promise<() => Promise<void>> {
+  for (const deadline = Date.now() + 5000; ; await delay(20)) {
+    try {
+      return await takeLock(lock)
+    } catch (error) {
+      if (!(error instanceof Held) || Date.now() > deadline) throw error
+    }
+  }
+}
+
 /** `takeLock` in a folder that has to be there. */
 async function take(lock: string, folder: Folder, options: LockOptions = {}): Promise<() => Promise<void>> {
   const text = await mine(options.processes ?? system)

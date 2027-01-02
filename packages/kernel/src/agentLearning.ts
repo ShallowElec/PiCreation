@@ -6,7 +6,7 @@ import { requireScope } from './auth'
 import { holderOf } from './personal'
 import { privateProjectFolder } from './projectFiles'
 import { withoutSecrets } from './said'
-import { machineVault, type SecretStore } from './secrets'
+import { agentVault } from './secrets'
 import type { Session } from './session'
 import {
   LEARNING_LIMIT,
@@ -65,14 +65,14 @@ const notebook = learningStateSchema.refine(({ entries }) => {
   )
 })
 
-async function load(vault: SecretStore, who: string): Promise<LearningState> {
+async function load(vault: ReturnType<typeof agentVault>, who: string): Promise<LearningState> {
   try {
-    const saved = await vault.load()
-    if (!Object.keys(saved).length) return { enabled: false, revision: 0, entries: [] }
-    return notebook.parse(JSON.parse(saved[who]!.state!))
+    const record = await vault.load((saved) => notebook.parse(JSON.parse(saved[who]!.state!)))
+    if (!record) return { enabled: false, revision: 0, entries: [] }
+    return record.warning ? { ...record.value, warning: record.warning } : record.value
   } catch {
     // Decryption and parse errors can include the private text.
-    throw new KernelError('unavailable', '无法读取记忆和技能。请用原设备和系统账号重新打开项目；若记录损坏，请从本机备份恢复。')
+    throw new KernelError('unavailable', '无法读取记忆和技能。请从备份恢复记录和密钥；旧版记录请在原设备和系统账号下打开。')
   }
 }
 
@@ -157,10 +157,11 @@ export class AgentLearning {
         check()
         const folder = join(await privateProjectFolder(this.#root, session.project.dir), 'agent-learning')
         const who = createHash('sha256').update(holder).digest('hex')
-        const vault = machineVault(join(folder, `${who}.bin`))
+        const vault = agentVault(join(folder, `${who}.bin`), this.#root, 'learning')
         const state = await load(vault, who)
         check()
         if (!write) return state
+        if (state.warning) throw new KernelError('unavailable', state.warning)
         if (state.revision !== write.revision) throw stale()
         if (!apply(state, write.change, write.source)) return state
         state.revision++
@@ -178,7 +179,7 @@ export class AgentLearning {
       )
       return task.catch((error: unknown) => {
         if (error instanceof KernelError) throw error
-        throw new KernelError('unavailable', '无法访问记忆和技能，请检查本机存储和文件权限')
+        throw new KernelError('unavailable', '无法访问记忆和技能，请检查本机存储、密钥和文件权限')
       })
     })
   }

@@ -174,7 +174,7 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
   const online = useStore(store, (s) => s.online)
   const ended = useStore(store, (s) => s.agent?.receipts[0]?.turn)
   // A focus or end-of-turn refresh can race a save. Never show its earlier revision over the result.
-  const receive = (next: LearningState) => setState((last) => (last && last.revision >= next.revision ? last : next))
+  const receive = (next: LearningState) => setState((last) => (last && last.revision > next.revision ? last : next))
   useEffect(() => {
     if (!online) return
     let active = true
@@ -199,7 +199,8 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
     }
   }, [documentId, online, ended, reload, refresh])
 
-  const disabled = !online || reading || !!readError || saving
+  const notice = readError ?? state?.warning
+  const disabled = !online || reading || !!notice || saving
   const change = async (request: LearningChange) => {
     if (!state || disabled) return
     setSaving(true)
@@ -217,8 +218,8 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
   }
   const status = !online ? (
     <Row label="连接已断开，重新连接后可管理记忆与技能。" />
-  ) : readError ? (
-    <Row label="读取记忆与技能失败" note={<span role="alert">{readError}</span>}>
+  ) : notice ? (
+    <Row label={readError ? '读取记忆与技能失败' : '记忆与技能暂时只读'} note={<span role="alert">{notice}</span>}>
       <button className="link" disabled={reading} onClick={refresh}>
         重新读取
       </button>
