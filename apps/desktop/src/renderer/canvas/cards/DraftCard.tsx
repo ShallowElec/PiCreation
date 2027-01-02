@@ -182,7 +182,7 @@ export function DraftCard({
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (making || !asked || asked.picture !== undefined || !ready || !online || translating) return
+    if (making || !asked || asked.cancellation || asked.picture !== undefined || !ready || !online || translating) return
     store.set({ awaitingStart: null })
     if (!blocked && !issue && !reviewStart(store, runs)) create(true, others)
   })

@@ -287,13 +287,23 @@ describe('Downloads', () => {
   it('cancels a queued download when its cancellation grace expires', async () => {
     vi.useFakeTimers()
     try {
-      const { queue } = await open()
+      const { queue, until } = await open()
       queue.limit(0)
       const id = queue.add('test', request('expires.safetensors'))
       await writeFile(join(dir, 'expires.safetensors.part'), 'partial')
       await queue.cancelSoon(id)
       expect(queue.list()[0]!.state).toBe('paused')
-      await vi.advanceTimersByTimeAsync(8_000)
+      const published: (true | undefined)[] = []
+      const final = until(([file]) => {
+        if (file?.state !== 'cancelled') return false
+        published.push(queue.groups(dir)[0]?.cancelPending)
+        return true
+      })
+      await vi.advanceTimersByTimeAsync(7_999)
+      expect(queue.groups(dir)[0]?.cancelPending).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      await final
+      expect(published).toEqual([undefined])
       await expect(queue.finished(id)).rejects.toThrow()
       expect(queue.list()[0]!.state).toBe('cancelled')
       await expect(stat(join(dir, 'expires.safetensors.part'))).rejects.toThrow()
