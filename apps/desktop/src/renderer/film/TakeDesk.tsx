@@ -115,8 +115,17 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
   const first = clips[index - 1] ?? clip
   const last = clips[index + 1] ?? clip
   const playing = !!view?.playing
-  // Only the comparison waits for the still. The monitor loads what it plays itself.
-  const unready = change?.played && !view && load === 'loading' ? '正在加载备选' : problem
+  const position = view?.frame ?? clip.start
+  // Use the ruler's exclusive out point, not the last picture held on screen. A context pass auditions the whole edit.
+  const together =
+    !view?.end &&
+    !failed &&
+    clip.source?.kind === 'video' &&
+    change?.played?.clips[index]?.source?.kind === 'video' &&
+    position >= clip.start &&
+    position < endOf(clip)
+  const viewing = !!view && !together
+  const unready = change?.played && !viewing && load === 'loading' ? '正在加载备选' : problem
   const wait = trial ? unready : undefined
   if (view && (away || view.cut !== played || (failed && trying))) setView(undefined)
 
@@ -171,7 +180,7 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
     return () => window.removeEventListener('keydown', handle, true)
   })
 
-  const frame = Math.min(view?.frame ?? clip.start, length - 1)
+  const frame = Math.min(position, length - 1)
   const visible = clipAt(clips, frame)
   const shot = useMemo(
     () => (visible?.shotId ? episode.story.shots.find((s) => s.id === visible.shotId) : undefined),
@@ -187,9 +196,13 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
   const reference = match >= 0 ? match : index === clips.length - 1 ? 0 : clips.length - 1
   const role = clips[reference]?.source?.asset === candidate?.source.asset ? '备选' : '在用'
   const same = match < 0 ? '' : `${role}与${match === clips.length - 1 ? '片尾' : ''}第 ${match + 1} 镜同图`
-  const note = view?.end ? `连看第 ${Math.max(1, index)} – ${Math.min(clips.length, index + 2)} 镜` : view ? `编辑第 ${index + 1} 镜` : same
+  const note = view?.end
+    ? `连看第 ${Math.max(1, index)} – ${Math.min(clips.length, index + 2)} 镜`
+    : viewing
+      ? `编辑第 ${index + 1} 镜`
+      : same
   const use = () => {
-    if (view || !trial || load !== 'ready' || block || !candidate || !change?.next || !onChange(change.next)) return
+    if (viewing || playing || !trial || load !== 'ready' || block || !candidate || !change?.next || !onChange(change.next)) return
     setFormer(clip.source)
     setPicked(candidate.source.asset)
     setAudition(candidate.source.asset)
@@ -237,7 +250,7 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
         alternative={change?.played}
         index={index}
         frame={frame}
-        viewing={!!view}
+        viewing={viewing}
         playing={playing}
         trial={trial}
         onSeek={advance}
@@ -253,11 +266,11 @@ export function TakeDesk({ store, editor, episode, cut, played, index, readOnly,
       <ProofControls
         cut={played}
         index={index}
-        frame={view?.frame ?? frame}
+        frame={position}
         length={length}
         hasTake={!!candidate}
         trial={trial}
-        viewing={!!view}
+        viewing={viewing}
         playing={playing}
         context={!!view?.end}
         block={block}

@@ -1,4 +1,4 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import { assetUrl, type Session } from '@picreation/kernel/shared/api'
 import { cutChanges } from '@picreation/kernel/shared/cutChanges'
 import { activeCut, emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
@@ -476,6 +476,100 @@ it('compares two takes within the frame of a portrait film', async () => {
   await shown.click('对比画面')
   await shown.fire('change', '备选画面', {}, { value: alternate.asset })
   expect(shown.styleOf('proof-frame')).toMatchObject({ '--film-aspect': '1080 / 1920' })
+})
+
+async function comparingVideos() {
+  const { project, alternate, cut } = withAlternate()
+  cut.clips[0]!.source = { ...record.video, asset: asset('d', 'mp4'), name: '灯塔' }
+  Object.assign(cut.clips[1]!, {
+    shotId: 'ferry',
+    source: { ...record.video, name: '渡轮', duration: 6 },
+    transition: 'dissolve',
+    transitionFrames: 12,
+    speed: 2,
+    inFrame: 6,
+    trims: { [alternate.asset]: 2 },
+  })
+  project.materials[0]!.source = { ...alternate, duration: undefined }
+  const { shown, store } = editing(project)
+  await shown.click('渡轮，48 帧')
+  await shown.click('对比画面')
+  const videos: HTMLVideoElement[] = []
+  const create = document.createElement
+  vi.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag !== 'video') return create(tag)
+    const video = Object.assign(create('video'), { currentTime: 0, readyState: 2, duration: 6 })
+    videos.push(video)
+    return video
+  })
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  await shown.fire('loadeddata', '夜景')
+  const seek = async (frame: number) => {
+    await shown.fire('focus', '播放位置', {}, { valueAsNumber: frame })
+    await shown.type('播放位置', String(frame))
+  }
+  return { shown, store, seek, alternate, times: () => videos.slice(-2).map((video) => video.currentTime) }
+}
+
+it('scrubs both trimmed videos within their shot, holding the last available frame of a shorter take after a busy seek', async () => {
+  const { shown, seek, times } = await comparingVideos()
+  await shown.fire('loadedmetadata', '夜景', {}, { duration: 1 })
+  await seek(54)
+  expect(times()).toEqual([18 / 24, 14 / 24])
+  await shown.fire('seeking', '夜景', {}, { seeking: true })
+  await seek(56)
+  await seek(72)
+  expect(times()).toEqual([18 / 24, 14 / 24])
+  await shown.fire('seeked', '夜景', {}, { seeking: false })
+  expect(times()).toEqual([54 / 24, 22 / 24])
+  expect(shown.valueOf('在用与备选的分割线')).toBe('50')
+  expect(shown.said()).not.toContain('返回对比')
+  for (const outside of [47, 96]) {
+    await seek(outside)
+    expect(shown.said()).toContain('返回对比')
+    await seek(48)
+    expect(times()).toEqual([6 / 24, 2 / 24])
+  }
+  expect(api.execute).not.toHaveBeenCalled()
+})
+
+it('steps both originals through a dissolve without decoder drift when switching which take is heard', async () => {
+  const { shown, store, seek, times, alternate } = await comparingVideos()
+  await shown.click('并排')
+  await seek(54)
+  const paint = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1)
+  vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const tick = (time: number) => shown.settle(() => paint.mock.lastCall![0](time))
+  const audio = () => shown.tagged('audio').map(({ src }) => src)
+  await shown.settle(() => press(' '))
+  expect(audio()).toEqual([assetUrl(alternate.asset)])
+  await tick(1209)
+  expect(times()).toEqual([28 / 24, 24 / 24])
+  await tick(1250)
+  expect(shown.valueOf('播放位置')).toBe('60')
+  expect(times()).toEqual([30 / 24, 26 / 24])
+  await shown.click('在用')
+  expect(audio()).toEqual([assetUrl(record.video.asset)])
+  await tick(1292)
+  expect(times()).toEqual([32 / 24, 28 / 24])
+  expect(shown.said()).toContain('滑动对比')
+  await shown.settle(() => store.set({ focusClip: 'shot' }))
+  expect(shown.valueOf('播放位置')).toBe('0')
+  expect(shown.said()).not.toContain('暂停')
+  expect(audio()).toEqual([])
+  expect(store.state.filmPlays).toBe(false)
+  expect(api.execute).not.toHaveBeenCalled()
+})
+
+it('auditions one side when scrubbing an image against a video', async () => {
+  const { project, alternate } = withAlternate()
+  const { shown } = editing(project)
+  await shown.click('对比画面')
+  await shown.fire('change', '备选画面', {}, { value: alternate.asset })
+  await shown.fire('focus', '播放位置', {}, { valueAsNumber: 12 })
+  await shown.type('播放位置', '12')
+  expect(shown.said()).toContain('返回对比')
+  expect(shown.said()).not.toContain('并排')
 })
 
 it('keeps the words typed and the work running in the panels while comparing takes', async () => {
