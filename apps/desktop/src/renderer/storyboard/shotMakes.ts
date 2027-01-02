@@ -21,9 +21,8 @@ import {
   type CastMember,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { readsNoChinese, withEnglish, type EnglishWords } from '@picreation/kernel/shared/promptLanguage'
-import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
 import type { JobCheck } from '@picreation/kernel/shared/places'
+import { readsNoChinese, withEnglish, type EnglishWords } from '@picreation/kernel/shared/promptLanguage'
 import { pickedRecipe, type BoardPick } from '@picreation/kernel/shared/shotRecipe'
 import { cardsOf, shotShows } from '@picreation/kernel/shared/shots'
 import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
@@ -32,6 +31,7 @@ import { useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
 import { allSaved, send } from '../actions/commands'
 import { newCast, newRecipe, newSettings, once, sameDraftRecipe } from '../actions/image'
+import { cardPrompt, keepEnglish, translated, translating } from '../actions/translation'
 import { api, randomId } from '../bridge'
 import { busy, cardInputIssue, draftBlocker, stopOf, unsupported } from '../canvas/cardControls/run'
 import { engineTime, type PicturePlan } from '../canvas/engineTime'
@@ -95,7 +95,7 @@ export const shotTarget = ({ shot, card }: ShotMake): string => (card === undefi
 function shotWords(doc: ProjectDocument, shot: string, start: Recipe) {
   const settings = newSettings(doc, { shotId: shot }, start)
   return {
-    prompt: withSettings(shotPrompt(doc, shot, start.output) ?? '', settings),
+    prompt: start.prompt.trim() ? withSettings(start.prompt, settings) : (shotPrompt(doc, shot, start.output, settings) ?? ''),
     negative: withAvoided(start.negative, settings),
   }
 }
@@ -265,15 +265,14 @@ export function startCast(store: Store, doc: ProjectDocument, episode: Episode, 
     }
   }
   // The kernel checks a new recipe as supplied. Keep the card's own prompt empty so it still follows later edits.
-  const settings = card === undefined ? newSettings(doc, of, recipe) : []
-  let runs =
-    card !== undefined
-      ? runRecipe(doc, card, recipe)
-      : {
-          ...recipe,
-          prompt: recipe.prompt.trim() ? withSettings(recipe.prompt, settings) : (shotPrompt(doc, shot.id, recipe.output, settings) ?? ''),
-          negative: withAvoided(recipe.negative, settings),
-        }
+  let runs: Recipe
+  if (card !== undefined) runs = runRecipe(doc, card, recipe)
+  else {
+    const says = shotWords(doc, shot.id, recipe)
+    const kept = store.state.shotEnglish[makingOf(shot.id)]
+    if (kept && readsNoChinese(backend.models.find((m) => m.id === recipe.model))) recipe = withEnglish(recipe, says, kept)
+    runs = { ...recipe, ...says }
+  }
   if (card === undefined && recipe.seed !== null && accepts.seed && drawnBefore(doc, shot, runs, cast)) {
     vary = true
     shared = undefined
@@ -423,9 +422,6 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
         const plan = () => ({ recipe: runs, sockets })
         if (card === undefined) {
           const of = { shotId: shot.id }
-          const says = shotWords(doc, shot.id, start)
-          const kept = english[makingOf(shot.id)]
-          const recipe = kept && readsNoChinese(backend.models.find((m) => m.id === start.model)) ? withEnglish(start, says, kept) : start
           const inputs = inputsOf(shot)
           const ask: Ask = {
             key: JSON.stringify([
@@ -445,7 +441,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
             {
               shot,
               recipe,
-              runs: { ...recipe, ...says },
+              runs,
               count: recipe.count,
               ...(vary && { vary: true as const }),
               stop: newStop(store, doc, shot, drawing),
@@ -476,7 +472,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
             return { one: await api.check(card, vary ? runs : undefined), steps: await steps }
           },
         }
-        return [{ shot, card, recipe, ...(vary && { vary: true as const }), count: left, stop: stopOf(store, card), ask, plan }]
+        return [{ shot, card, recipe, runs, ...(vary && { vary: true as const }), count: left, stop: stopOf(store, card), ask, plan }]
       })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest is read of the store: what it tells is of these
@@ -484,7 +480,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
   )
   const waits = ({ card }: { card?: string }) => card !== undefined && !!lostJob({ openRequests: requests }, card)
   const answers = useChecks(made.map((make) => (make.stop || waits(make) ? undefined : make.ask)))
-  return made.map(({ shot, card, recipe, count, stop, plan, vary }, i) => {
+  return made.map(({ shot, card, recipe, runs, count, stop, plan, vary }, i) => {
     const answer = answers[i]
     const about = {
       shot: shot.id,
@@ -541,10 +537,9 @@ export async function makeShots(store: Store, episode: string, makes: readonly S
   if (!goes.length || translating(store, targets)) return
   const { current, documentId } = store.operation()
   const keys = new Set(goes.map(({ shot }) => makingOf(shot)))
-  const { documentId } = store.state
   store.set({ starting: new Map([...store.state.starting, ...[...keys].map((key) => [key, '生成中'] as const)]) })
   try {
-    if (!(await allSaved('生成', [])) || documentId !== store.state.documentId) return
+    if (!(await allSaved('生成', [])) || !current() || translating(store, targets)) return
     const how = makes.length === 1 && makes[0]?.again ? {} : { missing: true as const }
     const [one] = goes
     if (one?.vary && one.card !== undefined) {

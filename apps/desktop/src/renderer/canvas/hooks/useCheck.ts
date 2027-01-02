@@ -83,7 +83,7 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
 export const butWords = ({ english: _, ...recipe }: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
 
 /** The pictures `settings` can send along, for the key of a check. */
-export const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
+const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
 
 /** What feeds picture `id`, as its check reads it: each picture with what it shows, whether a text does, and its settings' pictures. */
 export const fedBy = (doc: ProjectDocument, id: string, recipe: Recipe): unknown[] => [

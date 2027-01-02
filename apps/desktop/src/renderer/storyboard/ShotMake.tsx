@@ -130,6 +130,21 @@ export function MakeButton({
   const waits = !press && lost ? waitLabel(lost) : null
   const estimate = `${children}${estimateTip(make.cost, !!make.cost?.unpriced, rate)}`
   const tip = told?.tip ?? (waits && lost ? waitTip(lost) : make.vary ? `${estimate}，换用随机种子` : estimate)
+  const button = (
+    <button
+      type="button"
+      className={told ? `${look} blocked` : look}
+      disabled={isMaking}
+      aria-description={press ? undefined : tip}
+      data-tip={press ? undefined : tip}
+      onClick={go}
+    >
+      <icon.Generate />
+      {place?.fix !== 'choose' && <span>{isMaking ? '生成中' : (waits ?? children)}</span>}
+      {told && <span className={place?.fix === 'choose' ? '' : 'shot-make-stop'}>{told.label}</span>}
+      {!told && !waits && !isMaking && says && <span className="shot-make-price">{says}</span>}
+    </button>
+  )
   return (
     <>
       {offerTranslation && !stop && !isMaking && !lost && !make.ordered && (
@@ -283,6 +298,7 @@ export function ShotCell({
   choices,
   primary = false,
   video,
+  offerTranslation = false,
 }: {
   store: Store
   episode: string
@@ -293,6 +309,7 @@ export function ShotCell({
   primary?: boolean
   /** A single shot gives this clip its own failure and priced retry, without taking away the still's controls. */
   video?: string | undefined
+  offerTranslation?: boolean
 }) {
   const run = useStore(store, (s) => {
     const active = runOf(s, shot, make?.card)

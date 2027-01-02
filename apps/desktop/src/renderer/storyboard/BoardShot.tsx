@@ -552,6 +552,7 @@ export function BoardShot(props: Props) {
               ways={ways}
               choices={choices}
               primary={primary && !still}
+              offerTranslation={editable && !picking && !waiting}
             />
           </>
         )}

@@ -6477,13 +6477,14 @@ describe('a card of a shot, made with the people and places of the shot', () => 
       imageInputs,
       ...(able.includes('image-to-video') && { creative: { motion: { mode: 'prompt' } } }),
     }
+    const cloud = { ...model, id: 'cloud', name: 'Cloud', capabilities: ['text-to-image', 'references'] }
     const using: SessionBackends = {
       ...backends,
-      offering: (account) => ({ models: account ? [model, cloud] : [model], backends: [] }) as unknown as Offering,
-      // Each picture it is given costs more, as on a platform that charges by them.
+      offering: (account) => ({ models: account && model.id !== cloud.id ? [model, cloud] : [model], backends: [] }) as unknown as Offering,
+      // The clip is priced per request; the image model charges by the pictures it receives.
       check: async (job) => {
         checked.push(job)
-        return { ok: true, cost: yuan(job.recipe.model === 'cloud' ? price : job.inputs.length) }
+        return { ok: true, cost: yuan(job.recipe.output === 'video' && job.recipe.model === 'cloud' ? price : job.inputs.length) }
       },
       runner: (assetPath) => {
         const { generate, ...rest } = backends.runner(assetPath)
