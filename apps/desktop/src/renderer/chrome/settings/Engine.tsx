@@ -274,7 +274,7 @@ const IDLE_FOR_MEMBERS: ReadonlySet<EngineState> = new Set(['absent', 'unset'])
  * and runs them; none elsewhere.
  */
 function ServerEngines({ store }: { store: Store }) {
-  const server = useStore(store, (s) => s.serverState !== undefined)
+  const online = useStore(store, (s) => s.serverState?.online)
   const states = useStore(store, (s) => s.serverState?.view?.engines)
   // The server's runtimes are its owner's, which this page is not told of: the worker says where each engine stands.
   const stateOf = (b: BackendSummary) => states?.find((e) => `${e.id}@${SERVER_MACHINE}` === b.id)?.state ?? engineState(b)
@@ -282,7 +282,7 @@ function ServerEngines({ store }: { store: Store }) {
     useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === SERVER_MACHINE && !IDLE_FOR_MEMBERS.has(stateOf(b))),
     (b) => (b.ready ? 0 : 2),
   )
-  if (!server) return null
+  if (online === undefined) return null
   return (
     <>
       {engines.length > 0 && (
@@ -290,7 +290,8 @@ function ServerEngines({ store }: { store: Store }) {
           <h3>{OWN_MACHINE.server.name}引擎</h3>
           <div className="engine-grid">
             {engines.map((b) => {
-              const look = ENGINE_LOOK[stateOf(b)]
+              // The last view still tells us which engines were installed, not whether they can run now.
+              const look = ENGINE_LOOK[online ? stateOf(b) : 'unset']
               return (
                 <Card key={b.id} className="engine-card">
                   <header className="engine-card-head">

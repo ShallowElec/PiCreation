@@ -75,7 +75,7 @@ const answer = (said: unknown): string => {
  * Has the page save what it holds; resolves with what it could not, empty when that is nothing, undefined when it does
  * not say. Each step is logged, as a quit that never ends tells nowhere else what it waits for.
  */
-export async function savePage(d: LeaveDeps): Promise<string | undefined> {
+async function savePage(d: LeaveDeps): Promise<string | undefined> {
   let late: ReturnType<typeof setTimeout> | undefined
   const silent = new Promise<undefined>((resolve) => {
     late = setTimeout(() => {
