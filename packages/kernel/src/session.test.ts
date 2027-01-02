@@ -42,8 +42,8 @@ import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
-import type { NamedPlaces, ShownPrice } from './shared/places'
-import { Backends, nothing, requestFor, type BackendCalls, type Call, type Job } from './backend'
+import { shownPriceSchema, type NamedPlaces, type ShownPrice } from './shared/places'
+import { Backends, nothing, requestFor, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
@@ -6447,30 +6447,39 @@ describe('a card of a shot, made with the people and places of the shot', () => 
   const refs = (settings: Record<string, Setting>, version = 'v1') =>
     Object.keys(settings).map((entityId) => ({ entityId, revisionId: version }))
 
-  /** A session whose backend offers model `m` with `able` and `limits`, with the requests it was sent. */
+  /** A session whose backend offers the requested model with `able` and `limits`, with the requests it was sent. */
   async function shoot(
     able: string[] = ['text-to-image', 'text-to-video', 'references'],
     imageInputs: object = {},
     settings: Record<string, Setting> = { lin: LIN, dock: DOCK },
     own: Partial<Recipe> = { prompt: '' },
+    submit?: (hooks: GenerateHooks) => Promise<void>,
   ) {
     const sent: GenerateRequest[] = []
     const checked: Job[] = []
-    const model = { id: 'm', name: 'M', capabilities: able, tiers: [], imageInputs }
+    const model = {
+      id: own.model ?? 'm',
+      name: 'M',
+      capabilities: able,
+      tiers: [],
+      imageInputs,
+      ...(able.includes('image-to-video') && { creative: { motion: { mode: 'prompt' } } }),
+    }
     const using: SessionBackends = {
       ...backends,
       offering: () => ({ models: [model], backends: [] }) as unknown as Offering,
       // Each picture it is given costs more, as on a platform that charges by them.
       check: async (job) => {
         checked.push(job)
-        return { ok: true, cost: yuan(job.inputs.length) }
+        return { ok: true, cost: yuan(job.recipe.model === 'cloud' ? price : job.inputs.length) }
       },
       runner: (assetPath) => {
         const { generate, ...rest } = backends.runner(assetPath)
         return {
           ...rest,
-          generate: (job, hooks) => {
+          generate: async (job, hooks) => {
             sent.push(requestFor(job, 0, { controls: [] }, (asset) => asset, dir))
+            if (submit) await submit(hooks)
             return generate(job, hooks)
           },
         }
@@ -6508,6 +6517,109 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     const fresh = () => freshness(session.bus.document, id)
     return { ...opened, id, at, run, put, fresh, save, entity, record, checked }
   }
+
+  async function clipOrder(settings: Record<string, Setting> = {}, submit?: (hooks: GenerateHooks) => Promise<void>) {
+    const shot = await shoot(
+      ['image-to-video', 'references'],
+      {},
+      settings,
+      { output: 'video', model: 'cloud', duration: 5, fps: 24, prompt: '' },
+      submit,
+    )
+    const { session, id, create, save, record } = shot
+    const results = [file('a'), file('b')].map((asset) => ({ asset, width: 96, height: 64 }))
+    const node = create({ ...params(), recipe: null, shotId: 's1', results })
+    save(record('episode-1/s1', 'shot', { references: refs(settings), card: id }))
+    const connected = session.execute(
+      { command: 'edge.connect', args: { from: { node, port: 'image' }, to: { node: id, port: 'first' } } },
+      undefined,
+    )
+    if (!connected.ok) throw new Error(connected.message)
+    const job = session.job(id, undefined)
+    if (typeof job === 'string') throw new Error(job)
+    const quote = await session.checkNew(job.recipe, [{ node, role: 'first' }], undefined, { shotId: 's1' })
+    const start = (on = 'fal') => {
+      const told = shownPriceSchema.parse({
+        cost: quote.cost,
+        video: { shot: 's1', first: { node, asset: file('a') }, on, key: quote.videoKey },
+      })
+      session.generate([id], undefined, { prices: { [id]: told } })
+    }
+    return { ...shot, node, start }
+  }
+
+  it.each([
+    ['first frame', '镜头画面已更改'],
+    ['location', '运行位置已更改'],
+    ['length', '视频参数已更改'],
+    ['model field', '视频参数已更改'],
+    ['motion', '视频参数已更改'],
+    ['prompt', '视频参数已更改'],
+    ['negative', '视频参数已更改'],
+    ['setting removed', '视频参数已更改'],
+    ['setting picture replaced', '视频参数已更改'],
+    ['slight price increase', '运行前显示的是 ¥0.25'],
+    ['source attached', null],
+    ['same price', null],
+    ['discount', null],
+  ] as const)('checks the terms of a queued storyboard video before it can charge for a clip: %s', async (change, refusal) => {
+    const { session, id, create, idle, at, node, put, save, entity, start } = await clipOrder(
+      change.startsWith('setting') ? { dock: DOCK } : {},
+    )
+    // A collaborator can edit the card before the kernel admits it or later, while another picture holds its lane.
+    if (change === 'length') put({ recipe: { duration: 3 } }, 'image.setRecipe')
+    if (change === 'model field') put({ recipe: { plugins: { workflow: { fast: true } } } }, 'image.setRecipe')
+    if (change === 'setting removed') put({ entityId: 'dock' }, 'image.takeSettingOff')
+    if (change === 'source attached')
+      put({ recipe: { source: { model: 'cloud', plugin: 'flow', asset: `${'c'.repeat(64)}.json` } } }, 'image.setRecipe')
+    session.generate([create(params({ count: 1 }))])
+    start(change === 'location' ? 'another' : 'fal')
+    if (change === 'prompt') put({ recipe: { prompt: '换到山顶' } }, 'image.setRecipe')
+    if (change === 'negative') put({ recipe: { negative: '雨' } }, 'image.setRecipe')
+    if (change === 'motion') {
+      const motion = {
+        subject: '纸船',
+        points: [
+          { x: 0, y: 0.8, t: 0 },
+          { x: 0.8, y: 0.2, t: 1 },
+        ],
+      }
+      put({ recipe: { creation: { motion } } }, 'image.setRecipe')
+    }
+    if (change === 'setting picture replaced') save(entity('dock', { ...DOCK, pictures: [file('c')] }))
+    if (change === 'first frame') session.execute({ command: 'image.setCurrent', args: { id: node, index: 1 } }, undefined)
+    if (change === 'slight price increase') price = 0.251
+    if (change === 'discount') price = 0.2
+    await idle()
+    expect(at().results.length).toBe(refusal ? 0 : 1)
+    expect(session.ledger.total()).toEqual(refusal ? [] : [yuan(0.2)])
+    const failures = session.runs.states()
+    expect(failures).toMatchObject(refusal ? [{ node: id, state: 'failed' }] : [])
+    expect(at().results[0]?.made?.inputs).toEqual(refusal ? undefined : [{ role: 'first', node, asset: file('a') }])
+    if (!refusal) return
+    expect(failures[0]).toMatchObject({ message: expect.stringContaining(refusal) })
+  })
+
+  it.each(['refused', 'unanswered', 'accepted'] as const)('allows a provider retry only after a definite refusal (%s)', async (status) => {
+    const { session, id, at, start, idle } = await clipOrder({}, async (hooks) => {
+      const call = hooks.paid!(0, { backend: 'fal', plugin: 'test.fal', platform: 'fal' })
+      await call.sending(yuan(0.25))
+      if (status === 'refused') call.ended()
+      if (status === 'accepted') await call.submitted({ job: 1 })
+      try {
+        await call.sending(yuan(0.25))
+        await call.submitted({ job: 2 })
+      } catch (error) {
+        throw call.failed(error, error)
+      }
+    })
+    start()
+    await idle()
+    expect(at().results.length).toBe(status === 'refused' ? 1 : 0)
+    expect(session.ledger.total()).toEqual(status === 'refused' ? [yuan(0.2)] : [])
+    const pending = status === 'refused' ? [] : [{ node: id, status: status === 'accepted' ? 'lost' : 'unknown' }]
+    expect(session.openRequests(OWNER)).toMatchObject(pending)
+  })
 
   it('sends their pictures, what they look like and what they are to be without', async () => {
     const { run, at, fresh } = await shoot()

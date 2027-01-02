@@ -209,6 +209,8 @@ export const picturesAt = (doc: ProjectDocument, { x, y }: { x: number; y: numbe
 /** `recipe` to tell it from another by, whatever way the kernel keeps it: less the file it finds for the model, and empty sets. */
 const plain = ({ source: _source, plugins = {}, modelFields = {}, ...recipe }: Recipe) => ({ ...recipe, plugins, modelFields })
 
+export const sameDraftRecipe = (made: Recipe, draft: Recipe): boolean => equal(plain(made), plain(draft))
+
 /**
  * The picture the kernel made of draft `d`, once the project has it: the one that stands just where the draft was, with the
  * recipe and the lines it was asked for with, less those of cards deleted since. One made of it before it was written
@@ -223,9 +225,7 @@ export function draftPicture({ doc }: Pick<State, 'doc'>, d: Draft): NodeRecord 
     const made = readImage(node)?.recipe
     const into = Object.values(doc.edges).filter((e) => e.to.node === node.id)
     return (
-      made &&
-      equal(plain(made), plain(kept)) &&
-      equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
+      made && sameDraftRecipe(made, kept) && equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
     )
   })
 }
@@ -349,8 +349,9 @@ async function addPicture(
   ask?: string,
   refused?: (why: Worded) => void,
   visit?: string,
+  seen?: { documentId: string; baseRev: number },
 ): Promise<string | null | undefined> {
-  const add = (command: string, args: unknown) => send(command, args, { store, id: ask, refused, visit })
+  const add = (command: string, args: unknown) => send(command, args, { store, id: ask, refused, visit, ...seen })
   const alone = !lines.length && params.shotId === undefined
   const outcome = alone
     ? await add('node.create', { type: IMAGE, position, params })
@@ -359,6 +360,7 @@ async function addPicture(
         edges: lines,
         ...(use && { use: [NEW] }),
       })
+  if (!outcome.ok && seen && outcome.code === 'stale') toast('项目已更新，请重新确认')
   if (!outcome.ok) return outcome.rev >= 0 && outcome.code !== 'unsaved' ? null : undefined
   return alone ? createdId(outcome) : ((outcome.result as { ids: string[] }).ids[0] ?? null)
 }
@@ -380,7 +382,15 @@ export async function createPicture(
     refused,
     asks = () => undefined,
     visit,
-  }: { whole?: boolean; visit?: string | undefined; refused?: (why: Worded) => void; asks?: (ask: Ask | undefined) => void } = {},
+    seen,
+  }: {
+    whole?: boolean
+    visit?: string | undefined
+    refused?: (why: Worded) => void
+    asks?: (ask: Ask | undefined) => void
+    /** Taking over a shot must not replace a selection made since the page saw it. */
+    seen?: { documentId: string; baseRev: number }
+  } = {},
 ): Promise<string | null> {
   const standing = draftPicture(store.state, draft)
   if (standing) return standing.id
@@ -388,7 +398,7 @@ export async function createPicture(
   if (!ask) return null
   if (ask !== draft.ask) asks(ask)
   const { x, y } = draftRect(draft)
-  const id = await addPicture(store, { x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit)
+  const id = await addPicture(store, { x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit, seen)
   if (id === null) asks(undefined)
   return id ?? null
 }
@@ -772,12 +782,18 @@ async function started(store: Store, ids: string[], { said = {}, lost, ...how }:
  * Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. With `missing`,
  * so are those whose shot has a picture by the time the kernel comes to them.
  */
-export async function run(store: Store, ids: string[], said = saidNow(store, ids), how: Pick<Starting, 'missing'> = {}): Promise<void> {
+export async function run(
+  store: Store,
+  ids: string[],
+  said = saidNow(store, ids),
+  { confirmed, ...how }: Pick<Starting, 'missing'> & { confirmed?(): boolean } = {},
+): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
   // Those that wait to start do so by themselves.
   const more = runnable.filter((id) => !store.state.starting.has(id))
   const goes = runnable.length ? await ready(store, more.length ? more : runnable) : null
-  if (goes) await started(store, goes, { said, ...how })
+  // A storyboard confirmation belongs to one visit and first frame, even while `ready` is saving edits.
+  if (goes && (!confirmed || confirmed())) await started(store, goes, { said, ...how })
 }
 
 /** What `makePicture` last asked for of each recipe, with the card it became once the kernel told, and its undo step. */
@@ -834,7 +850,13 @@ export async function runDraft(store: Store, id: string, draft: Draft, said: Sai
  */
 export async function retryPicture(store: Store, { node, retry }: Extract<RunState, { state: 'failed' }>, said?: SaidCosts): Promise<void> {
   if (!retry) return run(store, [node], said)
-  const { cost, hourly, missing, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
+  const {
+    cost,
+    hourly,
+    video,
+    missing,
+    all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }), ...(video && { video }) } },
+  } = retry
   const ids = Object.keys(all)
   if (missing && ids.every((id) => hasPicture(store.state.doc, id, new Set()))) return void toast('镜头已有画面，未重新生成')
   await run(store, ids, Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])), missing && { missing })

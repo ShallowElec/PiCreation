@@ -250,6 +250,10 @@ export interface GenerateHooks {
    * not agree to what `check` says that one of a recipe costs there now.
    */
   agreed?(index: number, check: (recipe: Recipe) => Promise<JobCheck>): Promise<void>
+  /** The storyboard's selected first frame and destination must still be those confirmed when the request leaves. */
+  verifyVideo?(job: Job, backend: string): void
+  /** Maximum approved server GPU rate; null when the server was free. */
+  serverRate?: Cost | null
   /** Request `index` was handed to a machine or an engine that keeps its jobs; `state` finds it again. */
   submitted(index: number, state: JobState): void | Promise<void>
   /** Follows request `index`, which may cost money at platform `to`; `request` is absent for the one `from` names. */
@@ -285,6 +289,9 @@ export interface Call {
   resumes?: boolean
   /** Whose request it is, which a server's worker, serving several people, is told. */
   account?: Account
+  serverRate?: Cost | null
+  /** A machine can still be uploading inputs after the local checks have passed. */
+  beforeSubmit?(): void
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
@@ -3341,7 +3348,10 @@ export class Backends {
                 throw new RunFailure('生成输入不在项目文件夹中')
             }
           }
-          if (state === undefined) await this.#agreed(i, on, job, assetPath, hooks)
+          if (state === undefined) {
+            hooks.verifyVideo?.(job, on.backend)
+            await this.#agreed(i, on, job, assetPath, hooks)
+          }
         }
       } catch (error) {
         throw collected ? collected.failed(error, error) : error
@@ -3405,6 +3415,8 @@ export class Backends {
               ...(state === undefined ? {} : { state }),
               resumes: true,
               ...(hooks.account ? { account: hooks.account } : {}),
+              ...(hooks.serverRate !== undefined && { serverRate: hooks.serverRate }),
+              ...(hooks.verifyVideo && this.#proxies.has(on.backend) && { beforeSubmit: () => hooks.verifyVideo!(job, on.backend) }),
               submitted: (s) => {
                 kept = s
                 return hooks.submitted(i, s)
@@ -3426,7 +3438,7 @@ export class Backends {
                   return collected
                 }
               : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
-            state === undefined ? this.#verify(job, on) : undefined,
+            state === undefined ? this.#verify(job, on, hooks.verifyVideo) : undefined,
           )
           if (restore) {
             signal.throwIfAborted()
@@ -3478,8 +3490,8 @@ export class Backends {
   }
 
   /** Catalog and route can change while pricing a request or preparing its files. Never reinterpret sound as speech. */
-  #verify(job: Job, on: Ready): (() => void) | undefined {
-    if (!job.bound && job.recipe.output !== 'audio') return
+  #verify(job: Job, on: Ready, verifyVideo?: GenerateHooks['verifyVideo']): (() => void) | undefined {
+    if (!job.bound && job.recipe.output !== 'audio') return verifyVideo && (() => verifyVideo(job, on.backend))
     return () => {
       if (this.#catalogs.get(on.backend) !== on.catalog || this.#placeOf(job.recipe.model, job.account) !== on.backend)
         throw new RunFailure('生成位置或模型已变，请重新确认')

@@ -369,6 +369,8 @@ function generate(
     signal?: AbortSignal
     from?: GenerateHooks['from']
     account?: Account
+    serverRate?: Cost | null
+    verifyVideo?: GenerateHooks['verifyVideo']
     made?: (made: Made) => Promise<void>
     progress?: () => void
     init?: string
@@ -390,6 +392,8 @@ function generate(
       preview: () => undefined,
       ...(options.from ? { from: options.from } : {}),
       ...(options.account ? { account: options.account } : {}),
+      ...(options.serverRate !== undefined && { serverRate: options.serverRate }),
+      ...(options.verifyVideo && { verifyVideo: options.verifyVideo }),
       submitted: (_, state) => {
         ran.states.push(state)
         if (jobOf(state)) {
@@ -539,6 +543,57 @@ it.each([
     await charging(rate, () => priced(c))
   },
 )
+
+it.each([
+  ['a free GPU becomes paid', null],
+  ['the hourly rate rises', { amount: 3.99, currency: 'CNY' }],
+  ['the currency changes', { amount: 4, currency: 'USD' }],
+] as const)('submits no clip when %s during the upload', async (_, serverRate) => {
+  const account = { id: 'before-clip', name: '甲' }
+  const c = await onServer([account.id])
+  const dispatch = worker.dispatch.bind(worker)
+  const calls = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const reply = await dispatch(name, args, ctx)
+    if (name === 'storeHas') await dispatch('setGpuRate', [{ amount: 4, currency: 'CNY' }], {})
+    return reply
+  })
+  try {
+    await expect(generate(c, video(), { account, serverRate }).done).rejects.toThrow('显卡费率已变')
+    expect(calls.mock.calls.map(([name]) => name)).not.toContain('jobsSubmit')
+  } finally {
+    calls.mockRestore()
+    await dispatch('setGpuRate', [null], {})
+  }
+})
+
+it('places no remote order if the selected frame changes during the upload', async () => {
+  const account = { id: 'changed-clip', name: '丁' }
+  const c = await onServer([account.id])
+  const calls = vi.spyOn(worker, 'dispatch')
+  const verifyVideo = () => {
+    if (calls.mock.calls.some(([name]) => name === 'storeHas')) throw new Error('镜头画面已更改')
+  }
+  try {
+    await expect(generate(c, video(), { account, serverRate: null, verifyVideo }).done).rejects.toThrow('镜头画面已更改')
+    expect(calls.mock.calls.map(([name]) => name)).not.toContain('jobsSubmit')
+  } finally {
+    calls.mockRestore()
+  }
+})
+
+it('charges the lower rate at clip submission even if the owner raises it before delivery', async () => {
+  const account = { id: 'after-clip', name: '乙' }
+  const currency = 'CNY'
+  await charging({ amount: 2, currency }, async () => {
+    const c = await onServer([account.id])
+    const { ran, done } = generate(c, video(), { account, serverRate: { amount: 4, currency } })
+    await ran.handed
+    await worker.dispatch('setGpuRate', [{ amount: 8, currency }], {})
+    await done
+    const [made] = ran.made
+    expect(made?.cost).toEqual({ amount: (2 * (made?.gpuSeconds ?? NaN)) / 3600, currency })
+  })
+})
 
 it('prices no picture of a model that runs on the processor of 服务器 alone, whatever its owner charges for the GPU', async () => {
   const dispatch = worker.dispatch.bind(worker)
@@ -1663,6 +1718,23 @@ it('submits again once the connection is back when it went with the answer to a 
   expect(ran.phaseHanded).toBeUndefined()
   expect(ran.made).toHaveLength(1)
   expect(new Set(jobs)).toEqual(new Set([jobOf(await ran.handed)]))
+})
+
+it('recovers an accepted clip at its submitted rate after losing the receipt, without another order', async () => {
+  const account = { id: 'lost-clip', name: '辰' }
+  const serverRate = { amount: 2, currency: 'CNY' }
+  await charging(serverRate, async () => {
+    const c = await onServer([account.id])
+    const jobs = firstSubmitAnswerLost()
+    const { ran, done } = generate(c, video(), { account, serverRate })
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), WAIT)
+    await worker.dispatch('setGpuRate', [{ amount: 8, currency: 'USD' }], {})
+    relay.restore()
+    await done
+    expect(jobs).toEqual([jobOf(await ran.handed)])
+    const [made] = ran.made
+    expect(made?.cost).toEqual({ amount: (2 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
+  })
 })
 
 it('waits to submit while the connection went during an upload, then submits and runs', async () => {

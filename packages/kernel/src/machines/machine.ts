@@ -193,6 +193,8 @@ interface Handed {
   machine: string
   key: string
   job?: string
+  /** Frozen before submitting, including when the reply is lost or the kernel stops. */
+  rate?: z.infer<typeof rateSchema>
 }
 
 export interface MachineDeps {
@@ -260,11 +262,11 @@ export function connectionPrice(name: string, rate: Cost, idleMinutes: number): 
 
 /** What a run handed over (`Handed`). */
 function handedOf(state: JobState): Handed {
-  const { machine, key, job } = typeof state === 'object' && state !== null && !Array.isArray(state) ? state : {}
+  const { machine, key, job, rate } = typeof state === 'object' && state !== null && !Array.isArray(state) ? state : {}
   if (typeof machine !== 'string' || typeof key !== 'string' || !(job === undefined || typeof job === 'string')) {
     throw new Error('这次运行交给远程机器的记录不完整')
   }
-  return { machine, key, ...(job === undefined ? {} : { job }) }
+  return { machine, key, ...(job === undefined ? {} : { job }), ...(rate !== undefined && { rate: checked(rateSchema, rate) }) }
 }
 
 /** The job a run handed over names. */
@@ -2150,16 +2152,16 @@ export class Machine {
         await call.submitted({ machine: this.id, key } satisfies Handed)
         handed = { machine: this.id, key }
       }
-      job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
+      job = handed.job ?? (await this.#submitted(remote, request, handed, call))
       // Before anything is waited for, so a machine taken away meanwhile cancels it (`hide`).
       this.#following.add(job)
       if (handed.job === undefined) {
         // The job is on the machine now, so a phase shown while waiting to submit is no longer true; the job's own
         // progress may be a while coming, as it waits in the worker's queue or loads its model.
         call.progress({ fraction: 0 })
-        await call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
+        await call.submitted({ ...handed, job })
       }
-      return await this.#followed(job, remote, request, call)
+      return await this.#followed(job, remote, request, call, handed.rate)
     } finally {
       if (job !== undefined) this.#following.delete(job)
       void this.#tryUpdate()
@@ -2171,8 +2173,9 @@ export class Machine {
    * run following its job does, and submits again. A run that ends first cancels the job its key may have made, now or
    * once the machine is back, unless the kernel stopping leaves it to be picked up at the next start.
    */
-  async #submitted(remote: string, request: GenerateRequest, key: string, call: Call): Promise<string> {
+  async #submitted(remote: string, request: GenerateRequest, handed: Handed, call: Call): Promise<string> {
     const { signal } = call
+    const { key } = handed
     let job: string | undefined
     try {
       for (;;) {
@@ -2187,7 +2190,7 @@ export class Machine {
         }
         this.#submitting += 1
         try {
-          job = await this.#submit(client, remote, request, key, signal, call.account)
+          job = await this.#submit(client, remote, request, handed, call)
           // The machine is being taken away: `hide` listed the jobs to cancel before this one was known.
           if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
           return job
@@ -2211,7 +2214,7 @@ export class Machine {
    * Follows job `job` to its end, as `#follow`, counting its time on the GPU in the session; a billed machine's rate, or
    * a server's, makes that what the run cost. Its standing time goes to the project open as it ends from then on.
    */
-  async #followed(job: string, remote: string, request: GenerateRequest, call: Call): Promise<Made> {
+  async #followed(job: string, remote: string, request: GenerateRequest, call: Call, agreed: Cost | null | undefined): Promise<Made> {
     this.#billing.runStarted()
     let gpuSeconds = 0
     try {
@@ -2220,7 +2223,8 @@ export class Machine {
       // Its job is acknowledged once the kernel stored what it made (`taken`), which an update waits for.
       this.#handing.add(job)
       const { billed, rate } = this.#record
-      const hourly = this.#d.kernelClient ? this.#serverRate : billed ? rate : undefined
+      const server = agreed === undefined ? this.#serverRate : agreed
+      const hourly = this.#d.kernelClient ? server : billed ? rate : undefined
       return hourly ? { ...made, cost: costOf(hourly, gpuSeconds) } : made
     } finally {
       this.#billing.runEnded(gpuSeconds, this.#d.project())
@@ -2241,15 +2245,15 @@ export class Machine {
    * job. `signal` does not cut the submit itself short: the worker may make the job all the same, which is then known,
    * and cancelled rather than left running.
    */
-  async #submit(
-    client: WorkerClient,
-    remote: string,
-    request: GenerateRequest,
-    key: string,
-    signal: AbortSignal,
-    account: Account | undefined,
-  ): Promise<string> {
+  async #submit(client: WorkerClient, remote: string, request: GenerateRequest, handed: Handed, call: Call): Promise<string> {
+    const { signal, account, serverRate } = call
+    const { key } = handed
     const named = this.#named(account)
+    if (handed.rate !== undefined) {
+      // A receipt may have gone missing. A price change cannot revoke a job the worker already accepted.
+      const existing = (await client.call<JobList>('jobsList', [], signal)).jobs.find((j) => j.key === key)
+      if (existing) return existing.job
+    }
     const files = new Map<string, { sha256: string; size: number }>()
     for (const file of inputsOf(request)) if (!files.has(file)) files.set(file, await hashOf(file))
     const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
@@ -2259,6 +2263,19 @@ export class Machine {
       held.add(sha256)
     }
     const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, (file) => storedAs(files.get(file)?.sha256 ?? '', file))
+    if (serverRate !== undefined) {
+      // The upload can outlast a tariff change. Read the worker, not the last catalog event.
+      const rate =
+        !this.#d.kernelClient || this.#lineOf(remote, request.model) === 'processor'
+          ? null
+          : checked(rateSchema, (await client.call<ServerState>('serverState', [], signal)).rate)
+      if (rate && (rate.currency !== serverRate?.currency || rate.amount > serverRate.amount))
+        throw new RunFailure('显卡费率已变，请重新确认视频')
+      handed.rate = rate
+      await call.submitted({ ...handed })
+      signal.throwIfAborted()
+    }
+    call.beforeSubmit?.()
     const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, key, ...named])
     return job
   }

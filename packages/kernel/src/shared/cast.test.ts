@@ -69,6 +69,27 @@ it.each<[string, string[], number, Role[], (string[] | string)[][]]>([
   expect(cast.map(({ lacks = '', sent }) => [lacks, sent])).toEqual(want)
 })
 
+it.each<[Role | undefined, string, string[]]>([
+  ['reference', 'lin-main', ['lin-main']],
+  ['init', 'lin-main', ['lin-main']],
+  ['reference', 'other', []],
+  [undefined, '', []],
+])('recognizes a hand-picked portrait on %s as a single source, never adding it automatically', (role, asset, sent) => {
+  const model = {
+    id: 'm',
+    name: 'M',
+    tiers: [''],
+    backend: 'b',
+    capabilities: ['image-to-image', 'references'],
+    imageInputs: { mode: 'source' as const, maxImages: 1 },
+  }
+  const lines = role ? [{ role, asset }] : []
+  const cast = castAmong([person('林夏', 'lin-main')], lines, { model: 'm', output: 'image' }, { models: [model], backends: [] })
+  expect(cast[0]?.sent).toEqual(sent)
+  expect(cast[0]?.adds).toEqual([])
+  expect(cast[0]?.lacks).toBe(sent.length ? undefined : 'unsupported')
+})
+
 it('has room for as many references as its model takes beside the picture the card starts from', () => {
   const model = {
     id: 'm',

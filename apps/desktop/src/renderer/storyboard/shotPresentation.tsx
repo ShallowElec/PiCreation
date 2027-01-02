@@ -1,14 +1,16 @@
 import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { cardTitle, readImage, shownResult, type CastMember } from '@picreation/kernel/shared/image'
+import { cardTitle, readImage, shownResult } from '@picreation/kernel/shared/image'
 import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { shotShows } from '@picreation/kernel/shared/shots'
+import { describe } from '@picreation/kernel/shared/shotWords'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useState } from 'react'
 import { shotSettings } from '../film/shotSettings'
 import type { StoryShot } from './draft'
+import type { startCast } from './shotMakes'
 
 const THUMB_WIDTH: ThumbWidth = 512
 
@@ -28,22 +30,68 @@ export interface ShotRefStatus {
   missing: Entity[]
   /** Those it has an older version of. */
   older: Entity[]
-  /** The model of its card, or the one its card will start with, takes no reference. */
-  unsupported: boolean
   needsAttention: boolean
   label: string
+  /** Short enough for the wall and the shot's tags. The full request is available without starting a run. */
+  warning: string
+  detail?: string
+  /** A source-only model can use a hand-picked picture without omitting any of this shot's settings. */
+  omits: boolean
+  /** Pictured settings whose notes can be revised on this shot. */
+  editable: Entity[]
 }
 
-/**
- * Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. `cast`
- * is what its card is made with (`castOf`), or will be (`startCast`); without it, all the shot is bound to counts as sent.
- */
-export function shotRefStatus(
-  shot: StoryShot,
-  validIds: ReadonlySet<string>,
-  film?: OpenFilm,
-  cast?: readonly CastMember[],
-): ShotRefStatus {
+type Plan = ReturnType<typeof startCast>
+
+/** Automatic setting pictures can fall back to words. A reference chosen by hand remains a required input. */
+function notice(plan: Plan | undefined, film: OpenFilm | undefined) {
+  if (!plan || !plan.known || plan.recipe.output !== 'image') return
+  const { cast, accepts, runs, noRefs, shared, vary, conflict } = plan
+  if (conflict) return { short: conflict, detail: `${conflict}。请换模型或移除手选参考图。`, edit: [] }
+  const skipped = cast.filter((one) => one.lacks || (noRefs && (one.kind === 'character' || one.kind === 'style')))
+  if (!skipped.length) return
+  const reason = plan.source?.label ?? (noRefs ? '不支持参考图' : '参考图已满')
+  const names = skipped
+    .map(({ name, sent, pictures }) => (sent.length ? `${name}（${pictures.length - sent.length} 张）` : name))
+    .join('、')
+  const partial = skipped.flatMap(({ entityId, revisionId, sent, name }) => {
+    if (!sent.length) return []
+    const entity = film?.entities.find(({ id }) => id === entityId)
+    const revision = entity?.revisions.find(({ id }) => id === revisionId)
+    return revision?.references.flatMap((r) => (r.kind === 'image' && !sent.includes(r.asset) ? [`${name}：${r.name}`] : [])) ?? []
+  })
+  const blank = skipped.filter((one) => !describe(one)).map(({ name }) => name)
+  const style = cast.filter((one) => one.kind === 'style' && describe(one)).map(({ name }) => name)
+  const short = !accepts.prompt
+    ? '不接收文字'
+    : blank.length
+      ? `请补写${blank.join('、')}的说明`
+      : partial.length
+        ? `${names}不上传`
+        : `${names}改用文字`
+  const seed = shared ? `沿用「${shared}」的种子：${runs.seed}。` : vary ? '再来一张会换用随机种子。' : `本镜种子：${runs.seed ?? '随机'}。`
+  const detail = [
+    `${reason}，${names}的${partial.length ? '其余' : ''}设定图不会上传。`,
+    ...partial,
+    !accepts.prompt
+      ? '这个模型也不接收提示词，请换模型。'
+      : [
+          blank.length && `${blank.join('、')}还没有说明，可补写外观。`,
+          style.length ? `沿用画风「${style.join('、')}」的说明。` : '要统一画风，可在「设定」里为各镜选同一风格并填写说明。',
+          accepts.seed && seed,
+          '只靠文字不能保证外观一致。',
+          `提示词：${runs.prompt || '（空）'}`,
+          accepts.negative && runs.negative && `反向提示词：${runs.negative}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+  ].join('\n')
+  return { short: `${reason}，${short}`, detail, edit: plan.own || !accepts.prompt ? [] : skipped }
+}
+
+/** Catch stale pictures and report what the selected model can actually take, not just what the shot is bound to. */
+export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: OpenFilm, plan?: Plan): ShotRefStatus {
+  const cast = plan?.cast
   const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
   const validCount = shot.imageIds.length - staleIds.length
   const settings = film ? shotSettings(film, shot) : []
@@ -52,7 +100,8 @@ export function shotRefStatus(
     ? cast.filter((one) => one.sent.length)
     : visualSettings.flatMap(({ entity, missingPicture }) => (missingPicture || entity.kind === 'world' ? [] : [entity]))
   const withNames = names.map(({ name }) => name)
-  const unsupported = !!cast?.some((one) => one.lacks === 'unsupported')
+  const advice = notice(plan, film)
+  const detail = advice?.detail ?? plan?.source?.label
   const missing = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity)
   const older = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity)
   const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
@@ -68,9 +117,14 @@ export function shotRefStatus(
     withNames,
     missing,
     older,
-    unsupported,
     needsAttention: labels.length > 0,
     label: labels.join('，'),
+    warning: [advice?.short ?? plan?.source?.label, ...labels].filter(Boolean).join('，'),
+    omits: !!advice,
+    ...(detail && { detail }),
+    editable: visualSettings.flatMap(({ entity, stale, missingPicture }) =>
+      !stale && !missingPicture && advice?.edit.some(({ entityId }) => entityId === entity.id) ? [entity] : [],
+    ),
   }
 }
 

@@ -6,8 +6,10 @@ import type { StoryShot } from '@picreation/kernel/shared/story'
 import type { ReactNode } from 'react'
 import * as act from '../actions'
 import { choicesOf, ModelChip, NoPlace, PlaceChip, ShapeChip } from '../canvas/cardControls/RecipeChips'
+import { Chip } from '../canvas/controls'
+import { SeedItems } from '../canvas/RecipeBar'
 import { useStore, type Store } from '../store'
-import { pickAsOthers, pickFor, plannedOf, shotStart } from './shotMakes'
+import { pickAsOthers, pickFor, startCast } from './shotMakes'
 
 /** Which of the choosers a button elsewhere asked for. */
 export type Choosing = 'model' | 'place' | null
@@ -45,11 +47,14 @@ export function ShotGeneration({
   const backend = useStore(store, (s) => s.backend)
   // What a new card starts with is of these too.
   useStore(store, (s) => s.settings)
-  const alone = useStore(store, (s) => !!s.boardPicks[episode.id]?.shots[shot.id])
-  const recipe = card === undefined ? shotStart(store, doc, episode, shot.id) : readImage(doc.nodes[card])?.recipe
-  if (!recipe) return null
+  const picked = useStore(store, (s) => s.boardPicks[episode.id])?.shots[shot.id]
+  const alone = !!picked
+  const { recipe, runs, sockets, cast, known, noRefs, source, accepts, vary, conflict } = startCast(store, doc, episode, shot, card)
+  const omitted = cast.filter(({ lacks }) => lacks === 'unsupported').map(({ name, sent }) => `${name}的${sent.length ? '其余' : ''}设定图`)
+  const picture = card === undefined ? undefined : readImage(doc.nodes[card])
+  const seedChoice = picture?.recipe ?? (vary && picked?.seed !== undefined ? { ...recipe, seed: picked.seed } : recipe)
   const { model, placed, sized } = choicesOf(backend, recipe)
-  const draft = card === undefined ? plannedOf(store, doc, shot, recipe) : undefined
+  const draft = card === undefined ? { recipe: runs, sockets } : undefined
   const edit: act.RecipeEdit =
     card === undefined
       ? {
@@ -78,8 +83,15 @@ export function ShotGeneration({
       </div>
       <fieldset className="shot-made inspector-fields" disabled={!mayEdit}>
         <Line label="模型">
-          <ModelChip store={store} edit={edit} recipe={recipe} shown={shown('model')} {...context} />
+          <ModelChip store={store} edit={edit} recipe={picture?.recipe ?? recipe} shown={shown('model')} {...context} />
         </Line>
+        {(noRefs || source) && (
+          <span className="shot-reference-detail">
+            {conflict
+              ? `${conflict}，请换模型或移除手选参考图。`
+              : `${source?.label ?? '此模型不支持参考图'}。${omitted.length ? `${omitted.join('、')}不会上传。` : ''}`}
+          </span>
+        )}
         <Line label="运行于">
           {placed ? (
             <PlaceChip store={store} recipe={recipe} choosing={shown('place')} {...context} />
@@ -90,6 +102,19 @@ export function ShotGeneration({
         {sized && (
           <Line label={recipe.output === 'video' ? '时长' : '比例'}>
             <ShapeChip edit={edit} recipe={recipe} model={model} />
+          </Line>
+        )}
+        {known && accepts.seed && recipe.output === 'image' && (
+          <Line label="本镜种子">
+            <Chip label={recipe.seed ?? '随机'} title={vary ? '再来一张会换用随机种子，以免画出同一张' : '只更改本镜的种子'}>
+              {() => (
+                <SeedItems
+                  recipe={seedChoice}
+                  lastSeed={picture?.results[picture.current]?.made?.seed}
+                  set={card === undefined ? (patch) => pickFor(store, doc, episode, shot.id, patch, true) : edit.set}
+                />
+              )}
+            </Chip>
           </Line>
         )}
       </fieldset>

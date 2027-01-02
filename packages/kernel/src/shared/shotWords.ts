@@ -25,7 +25,10 @@ const part = (text = ''): string => {
 }
 
 /** What a prompt says of a setting; undefined for one nobody has described. */
-const describe = ({ name, description }: Described): string | undefined => (part(description) ? `${name}：${part(description)}` : undefined)
+export function describe({ name, description }: Described): string | undefined {
+  const words = part(description)
+  return words ? `${name}：${words}` : undefined
+}
 
 /**
  * `prompt` with a sentence for each of `settings` whose description it does not hold yet, as the words of a shot do. One
