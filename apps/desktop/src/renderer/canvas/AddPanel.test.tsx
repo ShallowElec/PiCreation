@@ -103,17 +103,60 @@ it('Enter on an add-panel model selects the displayed place before opening its u
   expect(pick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video' } }))
 })
 
-it('a choice that did not stick does not open the draft and can be tried again', async () => {
-  const { shown, pick, runOn } = motion()
+it('waits for the saved location if the RPC finishes before the backend broadcast, then opens the draft once', async () => {
+  const { store, shown, pick, runOn } = motion()
   runOn.mockResolvedValueOnce(undefined)
   await shown.click('Motion · 首帧')
   expect(pick).not.toHaveBeenCalled()
+  const backend = store.state.backend
+  await shown.settle(() => store.pushed({ backend: { ...backend, runsOn: { another: 'web' } } }))
+  expect(pick).not.toHaveBeenCalled()
+  const saved = { ...backend, runsOn: { v: 'web' } }
+  await shown.settle(() => store.pushed({ backend: saved }))
+  await shown.settle(() => store.pushed({ backend: { ...saved } }))
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  expect(pick).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
+  )
+})
+
+it.each(['leaving', 'closing', 'losing permission'])('a delayed broadcast cannot open a draft after %s', async (reason) => {
+  const { store, shown, pick, runOn } = motion()
+  runOn.mockResolvedValueOnce(undefined)
+  await shown.click('Motion · 首帧')
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  if (reason === 'closing') shown.show(null)
+  else if (reason === 'leaving') await shown.settle(() => store.set({ workspace: 'script' }))
+  else await shown.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } }))
+  await shown.settle(() => store.pushed({ backend: { ...store.state.backend, runsOn: { v: 'web' } } }))
+  expect(pick).not.toHaveBeenCalled()
+})
+
+it('a choice overwritten elsewhere does not open the draft and can be tried again', async () => {
+  const { store, shown, pick, runOn } = motion()
+  const backend = store.state.backend
+  runOn.mockResolvedValueOnce(undefined)
+  await shown.click('Motion · 首帧')
+  await shown.settle(() => store.pushed({ backend: { ...backend, runsOn: { v: 'local' } } }))
+  expect(pick).not.toHaveBeenCalled()
+  await shown.settle(() => store.pushed({ backend }))
   await shown.click('Motion · 首帧')
   expect(runOn.mock.calls).toEqual([
     ['v', 'web'],
     ['v', 'web'],
   ])
   expect(pick).toHaveBeenCalledTimes(1)
+})
+
+it('holding Enter in the add panel cannot choose a location in the menu that opens', async () => {
+  const { shown, pick, runOn } = motion(true)
+  await shown.press('搜索模型', 'Enter')
+  expect(shown.said()).toContain('视频平台')
+  const preventDefault = vi.fn()
+  await shown.fire('keydown', '视频平台', { key: 'Enter', repeat: true, preventDefault })
+  expect(preventDefault).toHaveBeenCalled()
+  expect(runOn).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
 })
 
 it('a first frame with two compatible locations opens no draft until the user chooses one', async () => {
