@@ -119,10 +119,12 @@ export function redrawPlan(input: Size, mask: Box | null, limits: EngineLimits):
   return [{ box, size: drawnSize(box, scale, masked) }]
 }
 
+/** How much of what surrounds a mask the engine sees on each side, so that what it draws fits in: a share of the mask's shorter side. */
+const CONTEXT = 1 / 3
+
 /** The part of a picture of `input`'s size an engine draws for `mask`: the mask's box and what surrounds it. */
 function around(input: Size, mask: Box): Box {
-  // The engine sees what surrounds the mask, so what it draws fits in: a third of the region on each side, at least 64.
-  const pad = Math.max(64, Math.round(Math.min(mask.width, mask.height) / 3))
+  const pad = Math.max(64, Math.round(Math.min(mask.width, mask.height) * CONTEXT))
   const [x, y] = [Math.max(0, mask.x - pad), Math.max(0, mask.y - pad)]
   return {
     x,
@@ -247,6 +249,11 @@ export interface RedrawSpec extends Omit<EngineAsk, 'control'> {
   input: Bitmap
   /** Where to draw, white over black and `input`'s size, mixing between where gray; null draws all of it. */
   mask: Bitmap | null
+  /**
+   * How far what is drawn fades into the picture past the mask's edge, as a share of the shorter side of the part drawn
+   * (`MAX_FEATHER` at most); 0 and left out change exactly what the mask says.
+   */
+  feather?: number
   /** How many different pictures to draw, each with the next seed; one when left out. */
   count?: number
 }
@@ -287,10 +294,11 @@ export async function redraw(
   spec: RedrawSpec,
   tools: { codec: Codec; engine: Engine; limits: EngineLimits; progress(p: Progress & { fraction: number }): void },
 ): Promise<Redrawn[]> {
-  const { input, mask, count = 1 } = spec
+  const { input, mask, count = 1, feather = 0 } = spec
   if (mask) checkMask(input, mask)
   const plan = redrawPasses(input, mask, tools.limits)
   if (typeof plan === 'string') throw new Error(plan)
+  const masks = mask && (await masksFor(mask, plan, spec.strength, feather))
   const total = count * plan.length
   const variants: Redrawn[] = []
   for (let i = 0; i < count; i++) {
@@ -314,7 +322,10 @@ export async function redraw(
         seed,
         ...(plan.length > 1 ? { control: { kind: 'tile', strength: TILE_CONTROL } } : {}),
       }
-      const drawn = await drawPass(canvas, mask, pass, plan.slice(0, k), ask, { ...tools, progress })
+      const drawn = await drawPass(input, canvas, masks && masks(pass.box), pass, plan.slice(0, k), ask, {
+        ...tools,
+        progress,
+      })
       seed ??= drawn.seed ?? null
       if (drawn.cost) costs.push(drawn.cost)
       notes.push(drawn.note)
@@ -334,21 +345,84 @@ export async function redraw(
 const GROW = 0.01
 const FEATHER = 0.04
 
-/** The mask an engine call gets: `mask` fully white a little past its own edge, then fading out over the feather. */
-async function denoiseMask(mask: Bitmap, strength: number): Promise<Bitmap> {
-  const side = Math.min(mask.width, mask.height)
-  const feather = Math.round(FEATHER * strength * side)
+/** The widest `RedrawSpec.feather`: the part drawn goes past the mask by at least this share of it (`around`). */
+export const MAX_FEATHER = 0.2
+
+const shorter = ({ width, height }: Size) => Math.min(width, height)
+
+/** Grow and blur at least as far as the blend, so there is something drawn to fade into the picture. */
+async function denoiseMask(mask: Bitmap, strength: number, reach: number, side = shorter(mask)): Promise<Bitmap> {
+  const feather = Math.round(Math.max(FEATHER * strength * side, reach))
   return blurred(await grown(mask, Math.max(1, Math.round(GROW * side)) + feather), feather)
 }
 
 /**
- * Runs one pass on `canvas` and puts what it drew back in place. Where `mask` is given, only what it lets through
+ * An engine may cut its mask at 127. Lift just the pixels it would skip inside the fade, keeping the soft mask elsewhere.
+ * Check the footprint of each engine pixel in the blend: resampling the gray can lose a thin mark when drawing smaller.
+ */
+async function coverBlend(denoise: Bitmap, through: Bitmap, scaled: boolean): Promise<void> {
+  const { width, height } = scaled ? denoise : through
+  const used = (x: number, y: number) => {
+    if (!scaled) return !!through.data[(y * width + x) * 4]
+    const right = Math.ceil(((x + 1) * through.width) / width)
+    const bottom = Math.ceil(((y + 1) * through.height) / height)
+    for (let v = Math.floor((y * through.height) / height); v < bottom; v++)
+      for (let u = Math.floor((x * through.width) / width); u < right; u++) if (through.data[(v * through.width + u) * 4]) return true
+    return false
+  }
+  const { data } = denoise
+  await inBands(height, width, (from, to) => {
+    for (let y = from; y < to; y++)
+      for (let x = 0, i = y * denoise.width * 4; x < width; x++, i += 4)
+        if (data[i]! < 128 && used(x, y)) data[i] = data[i + 1] = data[i + 2] = 128
+  })
+}
+
+type Masks = { through: Bitmap } & ({ raw: Bitmap; reach: number } | { denoise: Bitmap })
+
+/** The blend fades outwards only: what the paint marks is to go, and must not show through. */
+async function masksFor(mask: Bitmap, plan: Pass[], strength: number, feather: number): Promise<(box: Box) => Masks> {
+  const first = plan[0]
+  if (!first || !feather)
+    return (box) => {
+      const raw = crop(mask, box)
+      return { raw, through: raw, reach: 0 }
+    }
+
+  // Passes run from top left to bottom right. Measure the fade once, in pixels of the whole region, before any scaling.
+  const { x, y } = first.box
+  const last = plan.at(-1)!.box
+  const area = { x, y, width: last.x + last.width - x, height: last.y + last.height - y }
+  const raw = area.width === mask.width && area.height === mask.height ? mask : crop(mask, area)
+  const reach = (feather * shorter(area)) / 2
+  const radius = Math.round(reach)
+  const through = radius ? await blurred(await grown(raw, radius), radius) : raw
+  // The two box blurs reach one pixel farther for an odd radius. Keep the paint without widening the fade.
+  if (radius % 2)
+    await inBands(raw.height, raw.width, (from, to) => {
+      const { data } = through
+      for (let i = from * raw.width * 4; i < to * raw.width * 4; i += 4)
+        if (data[i]! < raw.data[i]!) data[i] = data[i + 1] = data[i + 2] = raw.data[i]!
+    })
+  if (plan.length === 1) return () => ({ raw, through, reach })
+
+  // A fade can reach a tile that sees none of the paint. Grow both masks before cutting them into tiles.
+  const denoise = await denoiseMask(raw, strength, reach, shorter(first.size))
+  return (box) => {
+    const tile = { ...box, x: box.x - x, y: box.y - y }
+    return { through: crop(through, tile), denoise: crop(denoise, tile) }
+  }
+}
+
+/**
+ * Runs one pass on `canvas` and puts what it drew back in place. Where `masks` are given, only what they let through
  * changes, with the drawn picture's tone moved onto the kept one's; where earlier passes overlap this one, it fades in
  * from them.
  */
 async function drawPass(
+  input: Bitmap,
   canvas: Bitmap,
-  mask: Bitmap | null,
+  masks: Masks | null,
   { box, size }: Pass,
   before: Pass[],
   ask: EngineAsk,
@@ -360,8 +434,13 @@ async function drawPass(
   const toEngine = (b: Bitmap) => (scaled ? tools.codec.resize(b, size.width, size.height) : Promise.resolve(padded(b, size)))
   const kept = crop(canvas, box)
   const init = await toEngine(kept)
-  const blendMask = mask && crop(mask, box)
-  const denoise = blendMask && (await denoiseMask(await toEngine(blendMask), ask.strength))
+  const denoise =
+    masks &&
+    ('denoise' in masks
+      ? padded(masks.denoise, size)
+      : await denoiseMask(await toEngine(masks.raw), ask.strength, masks.reach * (scaled ? shorter(size) / shorter(box) : 1)))
+  const feathered = masks && ('denoise' in masks || masks.reach > 0)
+  if (feathered && denoise) await coverBlend(denoise, masks.through, scaled)
   const drawn = await tools.engine(init, denoise, ask, tools.progress)
   const { width, height } = drawn.bitmap
   if (width !== size.width || height !== size.height)
@@ -376,7 +455,9 @@ async function drawPass(
         .filter((p) => p.box[axis] < box[axis] && p.box[across] < box[across] + box[span] && box[across] < p.box[across] + p.box[span])
         .map((p) => p.box[axis] + p.box[length] - box[axis]),
     )
-  paste(canvas, blendMask ? await blend(kept, back, blendMask) : back, box, {
+  // The engine sees earlier tiles, but blending against them again would darken or strengthen the fade at every overlap.
+  const base = feathered && before.length ? crop(input, box) : kept
+  paste(canvas, masks ? await blend(base, back, masks.through) : back, box, {
     left: overlap('x', 'width', 'y', 'height'),
     top: overlap('y', 'height', 'x', 'width'),
   })

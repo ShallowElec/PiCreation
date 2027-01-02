@@ -49,6 +49,13 @@ const layout = z
   .refine(({ prompt, asset }) => !!prompt || !!asset, '请描述画面或选择一张图片')
 export type LayoutRequest = z.infer<typeof layout>
 
+/** The most characters of one translation: past them a model's reply may be cut off before its end. */
+export const MAX_TRANSLATED = 20_000
+const translate = z
+  .strictObject({ ...consent, texts: z.array(z.string().trim().min(1)).min(1) })
+  .refine(({ texts }) => texts.join('').length <= MAX_TRANSLATED, '提示词太长，请减少选中的图片')
+export type TranslateRequest = z.infer<typeof translate>
+
 const id = z.string().min(1).max(512)
 const cancelReview = (title: string) =>
   ({ title: `取消${title}`, at: 'film', risks: ['interrupt'], undo: 'none', note: '已经发送的请求仍可能计费' }) as const
@@ -182,6 +189,21 @@ export const agentCalls = {
   }),
   agentLayoutAbort: call('edit', consent.id).returns({
     title: '取消布局规划',
+    at: 'agent',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '已经发送的请求仍可能计费',
+  }),
+  /** The prompts in English, in their order, for a model that reads no Chinese. Changes nothing: the page keeps them. */
+  agentTranslate: call({ scope: 'edit', spending: '发送' }, translate).returns<string[]>({
+    title: '翻译提示词',
+    at: 'agent',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '向选定模型发送提示词，可能计费',
+  }),
+  agentTranslateAbort: call('edit', consent.id).returns({
+    title: '取消翻译提示词',
     at: 'agent',
     risks: ['interrupt'],
     undo: 'none',

@@ -44,6 +44,7 @@ import { creationTitle, modelTitle } from '../labels'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
+import { CardEnglish } from './EnglishPrompt'
 import {
   BusyRun,
   cardInputIssue,

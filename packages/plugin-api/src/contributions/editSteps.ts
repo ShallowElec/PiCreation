@@ -30,6 +30,8 @@ export const stepFieldSchema = z.discriminatedUnion('type', [
     format: z.enum(['plain', 'percent', 'signed', 'factor', 'seconds']).optional(),
     /** How far a redraw through a mask moves from what is there: not shown for a model that takes no mask (`ModelChoice.selection`). */
     strength: z.literal(true).optional(),
+    /** How far a redraw through a mask fades into the picture past it (`RedrawRequest.feather`): not shown for such a model either. */
+    feather: z.literal(true).optional(),
   }),
   fieldTypes.boolean.omit({ default: true }),
   // Number values too, so a step's settings can stay numbers where they are numbers, such as a rotation in degrees.

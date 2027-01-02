@@ -19,7 +19,7 @@ const call = (settings: Record<string, unknown>, width: number, height: number, 
 
 const crop = { crop: null, rotate: 0, flip: false }
 const tone = { brightness: 0, contrast: 0, saturation: 0 }
-const inpaint = { mask: 'm.png', prompt: '', strength: 1, seed: null, count: 1, model: '' }
+const inpaint = { mask: 'm.png', prompt: '', strength: 1, feather: 0.1, seed: null, count: 1, model: '' }
 const erase = { mask: 'm.png', model: '' }
 const outpaint = { pad: { left: 0, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null, count: 1, model: '' }
 const upscale = { factor: 2, strength: 0.3, seed: null }
@@ -127,10 +127,18 @@ describe('the basic steps', () => {
   )
 
   it.each([
-    ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '' }],
+    ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '', feather: 0 }],
     ['outpaint', { pad: outpaint.pad, prompt: '', seed: null }, { count: 1, model: '' }],
   ])('%s brings the settings of version 1 up to date, which then run as they did', (step, settings, added) => {
     expect(runners()[step]?.migrate?.(settings, 1)).toEqual({ ...settings, ...added })
+  })
+
+  it('a redraw fades as far as its step says, and one of version 2 keeps its model and its hard edge', async () => {
+    const { ctx, redraws } = context({ '/project/assets/in.png': gray(80, 60), [MASK]: gray(80, 60) })
+    await runners()['inpaint']?.run(call(inpaint, 80, 60), ctx)
+    expect(redraws[0]).toMatchObject({ feather: 0.1 })
+    const { feather: _, ...before } = { ...inpaint, model: 'sdxl' }
+    expect(runners()['inpaint']?.migrate?.(before, 2)).toEqual({ ...before, feather: 0 })
   })
 
   it('a crop, and then a tone, make the picture that 裁剪与调整 made of both at once', async () => {

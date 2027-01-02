@@ -732,13 +732,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [solo, store])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
-  const runBar = (ids: string[]) =>
-    mayRun &&
-    ids.some((id) => byId.get(id)?.p.recipe) && (
+  const runBar = (ids: string[]) => {
+    if (!mayRun || !ids.some((id) => byId.get(id)?.p.recipe)) return null
+    return (
       <div className="bar selection-run">
+        <CardEnglish store={store} ids={ids} />
         <RunAll store={store} ids={ids} actions={cardActions} />
       </div>
     )
+  }
   const toolbar =
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
@@ -1055,8 +1057,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             startDraft(middle(), [], recipe)
             void finishDraft(true, [], cost)
           },
-          wait: (prompt, ask) => {
-            startDraft(middle(), [], act.newRecipe(store, prompt))
+          wait: (recipe, ask) => {
+            startDraft(middle(), [], recipe)
             awaitStart(store, ask)
           },
           script: () => goTo(store, { workspace: 'script', writeScript: true }),

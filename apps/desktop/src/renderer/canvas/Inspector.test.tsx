@@ -80,7 +80,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       backend: info,
       settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
-      preferences: {},
+      preferences: { agent: { provider: null, model: null } },
       contributions: { entries },
       plugins: { plugins: [], problems: [] },
       envs: [],
@@ -155,6 +155,7 @@ it('shows the Colab confirmation before it sends the selected project image', as
   await page.click('用 Google Colab 生成')
   expect(preview).toHaveBeenCalledExactlyOnceWith('n1', job.asset, { gpu: 'T4' })
   expect(page.text()).toContain('Hugging Face · Stable Diffusion 1.5')
+  expect(page.text()).toContain('SD 1.5 看不懂中文提示词')
   expect(page.text()).toContain('DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5')
   expect(page.text()).toContain('立即申请 T4，任务结束即释放')
   expect(page.text()).toContain('5 秒后重试')
@@ -163,6 +164,16 @@ it('shows the Colab confirmation before it sends the selected project image', as
   expect(generated).not.toHaveBeenCalled()
   await page.click('确认并生成')
   expect(generated).toHaveBeenCalledExactlyOnceWith(job.id)
+})
+
+it('does not warn for the Chinese lettering of an English prompt sent to Colab', async () => {
+  const { store, preview, job } = colabPicture()
+  preview.mockResolvedValue({ ...job, prompt: 'a lighthouse with a sign “码头”', plan: { gpu: 'T4' } })
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  await page.click('用 Google Colab 生成')
+  expect(page.text()).toContain('a lighthouse with a sign “码头”')
+  expect(page.text()).not.toContain('看不懂中文提示词')
 })
 
 it('restores automatic retries only when the picture’s retry interval is cleared', async () => {

@@ -135,7 +135,7 @@ it('does not bring back a mask cleared while its last stroke is being stored', a
 
 it('takes no stroke before the mask of the step is drawn, which would be stored without it', async () => {
   const images = loads()
-  const onStoring = vi.fn()
+  const onStoring = vi.fn<(work: Promise<unknown>) => void>()
   const { page, pointer, show, pictures } = brush(none, onStoring)
   const press = async () => {
     await pointer('pointerdown', 1, 2)
@@ -147,6 +147,8 @@ it('takes no stroke before the mask of the step is drawn, which would be stored 
   const before = [await press(), strip.text()]
   await page.settle(() => images[0]!.onload())
   expect([before, strip.text(), pictures, await press()]).toEqual([[0, '正在加载选区…'], '', images, 1])
+  // Finishing this stroke later would clear the next tool's pending painting for the same file.
+  await onStoring.mock.calls[0]![0]
 })
 
 it('ends the stroke under way as a mask from elsewhere comes, which it would be stored without', async () => {

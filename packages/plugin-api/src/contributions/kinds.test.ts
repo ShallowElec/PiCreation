@@ -100,6 +100,7 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
       {
         id: 'sd15',
         name: 'SD 1.5',
+        family: 'sd1',
         backend: 'local',
         env: 'torch',
         page: 'https://example.com/sd15',
@@ -112,6 +113,7 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
         id: 'sd15',
         data: {
           name: 'SD 1.5',
+          family: 'sd1',
           backend: 'local',
           env: 'torch',
           page: 'https://example.com/sd15',

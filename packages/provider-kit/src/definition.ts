@@ -146,7 +146,8 @@ const operation = z.strictObject({
   seed: path.optional(),
   /**
    * The actual cost: the sum of the values at these paths in `response` or `job`, each times its rate. When none has a
-   * value, and without `cost`, the estimate from the model's `price` is recorded.
+   * value, and without `cost`, the estimate is recorded. For models charging for input pictures, an incomplete
+   * breakdown on a successful request cannot lower the estimate.
    */
   cost: z.array(z.strictObject({ path, rate: z.number() })).optional(),
 })
@@ -165,6 +166,8 @@ const price = z.strictObject({
       tier: z.string().optional(),
       /** `1024x1024`. */
       sizes: z.array(z.string().regex(/^\d+x\d+$/)).optional(),
+      /** The most pixels it makes: a redraw may have a size no list names. */
+      maxPixels: z.number().int().positive().optional(),
       capability: capability.optional(),
     })
     .optional(),
@@ -215,6 +218,11 @@ const model = z.strictObject({
   /** About how long a run takes, in seconds. */
   seconds: z.number().positive().optional(),
   price: z.array(price).optional(),
+  /**
+   * What each input picture of a request, its mask too, adds to `price`. Where the platform charges by something not
+   * known before the run, such as tokens, the most one picture can come to, so the estimate is not too low.
+   */
+  inputPrice: z.number().nonnegative().optional(),
   /** The provider publishes no price for it, said outright, so that a model left without `price` by mistake stands out. */
   unpriced: z.literal(true).optional(),
   /** Overrides the operation's `cost` for this model. */

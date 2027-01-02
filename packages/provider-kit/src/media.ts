@@ -3,6 +3,8 @@
  * the app needs both to show a result.
  */
 
+import { open } from 'node:fs/promises'
+
 const ascii = (bytes: Uint8Array, at: number, text: string) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))
 
 /** The media type of a picture, video or sound the providers send, or undefined for anything else. */
@@ -21,6 +23,23 @@ export function sniff(bytes: Uint8Array): string | undefined {
   if (ascii(bytes, 4, 'ftyp')) return 'video/mp4'
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video/webm'
   return undefined
+}
+
+/** A video edit can also take a picture, such as a mask. Use the same headers as the upload, not file names. */
+export async function countInputPictures(media: readonly string[]): Promise<number> {
+  if (!media.length) return 0
+  const header = Buffer.alloc(12)
+  let count = 0
+  for (const path of media) {
+    const file = await open(path, 'r')
+    try {
+      const { bytesRead } = await file.read(header, 0, header.length, 0)
+      if (sniff(header.subarray(0, bytesRead))?.startsWith('image/')) count++
+    } finally {
+      await file.close()
+    }
+  }
+  return count
 }
 
 const EXTENSIONS: Record<string, string> = {

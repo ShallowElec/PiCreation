@@ -52,6 +52,8 @@ export function agentRoutes(
     agentReviewSend: (request, ctx) => agent.reviewSend(request, ctx),
     agentLayout: (request, ctx) => agent.layout(request, ctx),
     agentLayoutAbort: (id, ctx) => agent.abortOnce('布局规划', id, ctx),
+    agentTranslate: (request, ctx) => agent.translate(request, ctx),
+    agentTranslateAbort: (id, ctx) => agent.abortOnce('提示词翻译', id, ctx),
     agentContinuity: (request, ctx) => agent.continuity(request, ctx),
     agentContinuityAbort: (id, ctx) => agent.abortOnce('画面检查', id, ctx),
     agentDirection: (request, ctx) => agent.direction(request, ctx),

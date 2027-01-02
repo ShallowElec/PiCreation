@@ -24,7 +24,7 @@ import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
 import { spaced } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { hasPicture } from './shared/shots'
-import type { Hourly, Listed, StepsRun, Unpriced } from './shared/steps'
+import { asksNoMore, type Hourly, type Listed, type StepsRun, type Unpriced } from './shared/steps'
 
 /** What a run is expected to cost. */
 export interface Estimate {
@@ -403,15 +403,7 @@ const samePlace = (a: TaskPlace, b: TaskPlace) => a.on === b.on && a.model === b
 export function ratesCover(agreed: readonly Listed[], now: readonly Listed[]): boolean {
   return now.every((at) => {
     if (!agreed.some((a) => samePlace(a, at))) return agreed.some((a) => a.on === at.on)
-    return agreed.some(
-      (a) =>
-        samePlace(a, at) &&
-        (at.prices.length
-          ? at.prices.every((p) =>
-              a.prices.some((old) => old.per === p.per && old.tier === p.tier && old.currency === p.currency && old.amount >= p.amount),
-            )
-          : !a.prices.length),
-    )
+    return agreed.some((a) => samePlace(a, at) && asksNoMore(a.prices, at.prices, 1))
   })
 }
 

@@ -15,6 +15,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
+import { readsNoChinese, sentRecipe } from '@picreation/kernel/shared/promptLanguage'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { withoutSetting } from '@picreation/kernel/shared/shotPlaces'
 import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
@@ -23,6 +24,7 @@ import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../../actions'
 import type { Draft, ModelPick } from '../../actions'
+import { draftKey, reviewStart } from '../../actions/translation'
 import { StartProgress } from '../../firstRun/start'
 import { CancelButton, ChevronDown, Film, Picture, Settings } from '../../icons'
 import { isTyping } from '../../keys'
@@ -33,7 +35,7 @@ import type { Rect } from '../camera'
 import { addsOnly, CardInputs, ControlRow, DraftGo, PromptWith, type LinkedInput } from '../CardControls'
 import { choicesOf } from '../cardControls/RecipeChips'
 import { Chip, Text } from '../controls'
-import { DRAFT, ownWordsShown, type NotMade } from '../hooks/useDraft'
+import { DRAFT, keepDraftEnglish, ownWordsShown, type NotMade } from '../hooks/useDraft'
 import { useNewPicture } from '../hooks/useNewPicture'
 import type { DropZones } from '../ImageNode'
 import { ModelTools, planForCard } from '../ModelTools'
@@ -54,6 +56,7 @@ import {
   useRefusedPick,
 } from '../RecipeBar'
 import { portName } from '../wires'
+import { EnglishPrompt } from '../EnglishPrompt'
 import { CloseCard, placed, SnippetPort, TitleRow } from './CardFrame'
 import { MakingBadge, NotMadeBand } from './CreationStatus'
 import { ShotBadge } from './ShotBadge'
@@ -141,7 +144,10 @@ export function DraftCard({
   const joined = fromText ? composePrompt(words, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft)) : words
   const settingsOfDraft = cast.length ? act.newSettings(doc, of, recipe) : cast
   const prompt = settingsOfDraft.length ? withSettings(joined, settingsOfDraft) : joined
-  const planned = planForCard(backend, prompt === recipe.prompt ? recipe : { ...recipe, prompt }, linkedInputs, cast)
+  const runs = { ...recipe, prompt, negative: withAvoided(recipe.negative, settingsOfDraft) }
+  const planned = planForCard(backend, runs, linkedInputs, cast)
+  const target = draftKey(draft)
+  const translating = useStore(store, (s) => s.translating.has(target))
   const {
     blocked,
     issue,
@@ -154,6 +160,7 @@ export function DraftCard({
     draft: plan,
   } = useNewPicture({
     store,
+    target,
     recipe,
     others,
     inputs: draft.inputs,
@@ -164,7 +171,7 @@ export function DraftCard({
     runKey,
   })
   // The start is the new picture's still being written, not of one the kernel is asked for.
-  const awaited = useStore(store, (s) => !making && s.awaitingStart !== null && s.awaitingStart.picture === undefined)
+  const awaited = useStore(store, (s) => (!making && s.awaitingStart?.picture === undefined ? s.awaitingStart : null))
   // As a lost connection comes back, not before it is: the start would be spent on a run that is refused.
   const online = useStore(store, (s) => s.online)
   // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
@@ -172,9 +179,9 @@ export function DraftCard({
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (making || !asked || asked.picture !== undefined || !ready || !online) return
+    if (making || !asked || asked.picture !== undefined || !ready || !online || translating) return
     store.set({ awaitingStart: null })
-    if (!blocked && !issue) create(true, others)
+    if (!blocked && !issue && !reviewStart(store, runs)) create(true, others)
   })
   const video = recipe.output === 'video'
   const { model, tiered } = choicesOf(backend, recipe)
@@ -182,6 +189,7 @@ export function DraftCard({
   const [takesKeys, setTakesKeys] = useState(!making)
   useEffect(() => setTakesKeys(!making && !isTyping(document.activeElement)), [making])
   const setPrompt = (prompt: string) => edit.set({ prompt })
+  const liveWords = !!awaited?.unreadBy || readsNoChinese(model) || !!recipe.english?.length || translating
   const field = (
     <Text
       className="card2d-field"
@@ -189,7 +197,7 @@ export function DraftCard({
       placeholder="描述你想要的画面，回车生成"
       focus={takesKeys}
       onCommit={setPrompt}
-      onDraft={fromText ? setPrompt : undefined}
+      onDraft={fromText || liveWords ? setPrompt : undefined}
       onSubmit={go}
       deferSubmit={() => revealRunPrice(store, 'draft')}
       onEscape={leave}
@@ -250,6 +258,7 @@ export function DraftCard({
                   value={recipe.negative}
                   placeholder="例如：文字、水印"
                   onCommit={(negative) => edit.set({ negative })}
+                  onDraft={liveWords ? (negative) => edit.set({ negative }) : undefined}
                 />
               </div>
             </MenuGroup>
@@ -306,7 +315,7 @@ export function DraftCard({
           </MenuGroup>
           <DraftSubmitPreview
             prompt={takesPrompt ? planned.plan.prompt : null}
-            negative={taken.negative ? withAvoided(recipe.negative, settingsOfDraft).trim() || null : null}
+            negative={taken.negative ? sentRecipe(runs).negative.trim() || null : null}
             modelName={modelTitle(backend, library, recipe)}
             place={
               placeOf(backend, recipe.model) === undefined ? '未选择运行位置' : placeName(backend, placeOf(backend, recipe.model)!).name

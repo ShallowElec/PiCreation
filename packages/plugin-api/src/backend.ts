@@ -160,6 +160,20 @@ export interface SelectionWay {
   words: string
 }
 
+/**
+ * What a new picture or video with a model starts from. `sampler` and `scheduler` are ids the backend lists, used with the
+ * `steps` given beside them and only together; `negative` only with a CFG above 1, as it changes nothing at 1. `pixels`
+ * is how many the model draws best: the app starts at that many, in the shape the person chose, and offers its sizes at it.
+ */
+export interface ModelStart {
+  steps?: number
+  cfg?: number
+  sampler?: string
+  scheduler?: string
+  negative?: string
+  pixels?: number
+}
+
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
   /** Declare the same terms as on the offer, also for a model the user imported without downloading it here. */
@@ -215,7 +229,12 @@ export interface ModelChoice extends Choice {
    * for a file whose family is not known: a model file must start alike on every engine. The card in the model library comes before these, the model's family
    * (`modelFamilies`) after. Never overrides an explicit or saved value.
    */
-  samplingDefaults?: { steps?: number; cfg?: number }
+  samplingDefaults?: ModelStart
+  /**
+   * The languages it reads prompts in, as ISO 639-1 codes such as `en`, before those of its family. Only what its
+   * publisher states or a comparison showed; left out where that is not known, and the app then says nothing of it.
+   */
+  promptLanguages?: string[]
   /** What such a model runs with that no setting changes, by the names its files and options have: shown, not set. */
   fixed?: { model?: string; sampler?: string; scheduler?: string }
   /**
@@ -247,6 +266,8 @@ export interface ModelChoice extends Choice {
 export interface Price extends Cost {
   tier: string
   per: 'run' | 'second' | 'megapixel' | 'hour'
+  /** Extra charge per input picture in the same currency, zero when omitted. */
+  inputPrice?: number | undefined
 }
 
 /** A control adapter, with the kinds of control image it understands (e.g. depth, color). */
@@ -318,6 +339,8 @@ export interface GenerateRequest {
   task?: Capability
   /** The files a task works on, such as the picture to cut out or the video to interpolate. */
   media?: string[]
+  /** Number of pictures in `media` for a check. The actual run counts the files instead. */
+  inputPictures?: number
   /** Local binary glTF inputs in scene-object order, separate from their ordinary previews in `media`. */
   meshes?: string[]
   /** Automatic corrections in normalized Y-up space, before manual placement. Null keeps the authored orientation. */

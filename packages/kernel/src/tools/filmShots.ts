@@ -208,7 +208,7 @@ function prepareCards(ctx: ToolContext, options: FilmToolsOptions, at: FilmAt, d
       throw invalid(`No matching ${output} model for these inputs. Call find_models and choose a compatible model.`)
     // Like the page, let a person put a shot on the canvas before they have a model or any prompt.
     const fitted = fitChange(initial, { output, ...(chosen && { model: chosen }) }, offering)
-    const recipe = shotRecipe(doc, shot, initialSampling(fitted, offering), offering)
+    const recipe = shotRecipe(doc, shot, initialSampling(fitted, offering, {}, at.offering.models), offering)
     return { shot, recipe, ...(from && { first: from }) }
   })
 }

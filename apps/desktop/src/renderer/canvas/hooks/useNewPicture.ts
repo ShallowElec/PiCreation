@@ -1,6 +1,7 @@
 import { fitChange, PROMPT, runnableModels, type ImageParams, type Input, type Recipe, type Socket } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
+import { translating, type PromptKey } from '../../actions/translation'
 import { jump } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -20,6 +21,7 @@ const OF_NOTHING = {}
  */
 export function useNewPicture({
   store,
+  target,
   recipe,
   picked,
   others = [],
@@ -31,6 +33,7 @@ export function useNewPicture({
   runKey,
 }: {
   store: Store
+  target: PromptKey
   recipe: Recipe
   picked?: boolean | undefined
   others?: readonly act.ModelPick[]
@@ -87,7 +90,7 @@ export function useNewPicture({
         toast(issue)
         return
       }
-      create(cost?.said)
+      if (!translating(store, [target])) create(cost?.said)
     } else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.

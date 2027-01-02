@@ -43,6 +43,8 @@ export interface LibraryItem {
   licence?: { name: string; commercial: boolean; terms?: string; url?: string }
   /** A model offer that also installs one of this plugin's declared Python environments, after confirmation. */
   setup?: { python: string }
+  /** The model family id, so the app can check prompt languages before the model is installed. */
+  family?: string
   /** For a model: what it can do once it is there, so the app can offer it where the person needs one that does. */
   capabilities?: Capability[]
 }

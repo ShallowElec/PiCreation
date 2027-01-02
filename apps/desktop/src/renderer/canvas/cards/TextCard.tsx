@@ -5,6 +5,7 @@ import * as act from '../../actions'
 import { AgentMark } from '../../agent/AgentMark'
 import { Note as NoteGlyph, Text as TextGlyph } from '../../icons'
 import { holds, useStore } from '../../store'
+import { useWordDraft } from '../cardControls/Prompt'
 import { Text } from '../controls'
 import { PulseRing } from '../ImageNode'
 import type { Pulse } from '../view'
@@ -81,9 +82,11 @@ export const TextCard = memo(function TextCard({
     },
     [words, store, id],
   )
+  const { preview, clear } = useWordDraft(store, id, words ?? '')
   if (!text) return null
   const grow = (draft: string) => {
     typed.current = draft
+    if (!note && feeds) preview(draft)
     const { h } = textBox(draft)
     const now = store.state.growing
     if (now?.id !== id || now.h !== h) store.set({ growing: { id, h } })
@@ -124,9 +127,12 @@ export const TextCard = memo(function TextCard({
                 placeholder={hint}
                 autoFocus={writing}
                 onCommit={(next, was) => {
-                  if (added?.node) return act.writeAdded(store, added.key, next, was)
-                  act.setText(store, id, next, was)
-                  store.set({ growing: null })
+                  if (added?.node) act.writeAdded(store, added.key, next, was)
+                  else {
+                    act.setText(store, id, next, was)
+                    store.set({ growing: null })
+                  }
+                  clear()
                 }}
                 onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
