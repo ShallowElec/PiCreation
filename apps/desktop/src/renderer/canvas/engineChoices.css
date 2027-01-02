@@ -26,7 +26,6 @@ button.place-direct {
   line-height: 1.12;
 }
 
-.card2d-row.tight .card2d-run.place-direct,
 .edit-generate .card2d-run.place-direct {
   gap: 0;
 }

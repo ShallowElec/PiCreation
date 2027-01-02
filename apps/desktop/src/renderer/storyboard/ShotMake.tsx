@@ -154,19 +154,13 @@ export function MakeButton({
         />
       )}
       <span className="shot-make-go" ref={at}>
-        <button
-          type="button"
-          className={told ? `${look} blocked` : look}
-          disabled={isMaking}
-          aria-description={press ? undefined : tip}
-          data-tip={press ? undefined : tip}
-          onClick={go}
-        >
-          <icon.Generate />
-          {place?.fix !== 'choose' && <span>{isMaking ? '生成中' : (waits ?? children)}</span>}
-          {told && <span className={place?.fix === 'choose' ? '' : 'shot-make-stop'}>{told.label}</span>}
-          {!told && !waits && !isMaking && says && <span className="shot-make-price">{says}</span>}
-        </button>
+        {!isMaking && !press && place?.fix === 'choose' ? (
+          <PlaceAction store={store} model={recipe.model} draft={make.plan()} look={`${look} blocked`}>
+            {button}
+          </PlaceAction>
+        ) : (
+          button
+        )}
         {stop === 'lacking' && card !== undefined && <LacksMenu store={store} id={card} recipe={recipe} made={undefined} shown={menu} />}
         {place?.fix === 'swap' && (
           <DeclinedMenu

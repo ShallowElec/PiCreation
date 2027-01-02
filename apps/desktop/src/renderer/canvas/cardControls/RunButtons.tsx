@@ -54,6 +54,20 @@ export function RunGo({
   return <RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} apart={apart} />
 }
 
+/** The run key still opens the full chooser; only pressing a named target can authorize a location. */
+function WhereToRun({ store, model, stop, go, ...context }: ForRun & { store: Store; model: string; stop: PlaceBlocker; go(): void }) {
+  return (
+    <span className="card2d-go blocked">
+      <PlaceAction store={store} model={model} look="card2d-run" {...context}>
+        <button type="button" className="card2d-run" aria-description={stop.reason} data-tip={stop.reason} onClick={runClick(store, go)}>
+          <Generate />
+          <span className="card2d-warn">{stop.label}</span>
+        </button>
+      </PlaceAction>
+    </span>
+  )
+}
+
 /**
  * RunGo's button, from what `said` of it (`useRunGo`). On a card its estimate stands `apart`, before it: whatever it
  * says (`all`), or only a price (`price`) on one that is closed, whose button tells the time in its tip.
@@ -94,6 +108,8 @@ export function RunButton({
   if (busy(run)) return null
   if (stopped) return <Stopped said={stopped} />
   if (ordering) return <Stopped said="生成中" icon={<Generate />} />
+  if (!studio && blocked?.fix === 'choose' && model !== undefined)
+    return <WhereToRun store={store} model={model} node={id} stop={blocked} go={go} />
   const button = (
     <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
       <button
@@ -191,6 +207,8 @@ export function DraftGo({
   const rate = useServerRate(store, models)
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
+  if (blocked?.fix === 'choose')
+    return <WhereToRun store={store} model={recipe.model} draft={draft ?? { recipe, sockets: [] }} stop={blocked} go={go} />
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
   const estimated = blocked || inputLabel ? null : cost
   const unknownCost = !!estimated?.unpriced

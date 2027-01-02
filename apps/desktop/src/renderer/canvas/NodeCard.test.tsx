@@ -3149,6 +3149,101 @@ const drafted = (store: Store, props: Partial<ComponentProps<typeof DraftCard>>)
   />
 )
 
+it.each(['card', 'closed card', 'draft'])('a %s offers one paid platform without choosing or generating on mount', async (kind) => {
+  const info = {
+    ...backend,
+    models: [
+      ...backend.models,
+      { ...backend.models[0], backend: 'web', prices: [{ tier: '', amount: 0.12, currency: 'USD', per: 'run' }] },
+    ],
+    backends: [
+      { ...backend.backends[0], ready: false },
+      { ...backend.backends[0], id: 'web', name: '画室', cloud: true },
+    ],
+  }
+  const store = storeWith(picture(), [], undefined, info)
+  const create = vi.fn()
+  actions.run.mockClear()
+  const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, where) => {
+    store.set({ backend: { ...store.state.backend, runsOn: { [id]: where } } })
+  })
+  onTestFinished(() => runOn.mockRestore())
+  const page = mount(kind === 'draft' ? drafted(store, { create }) : kind === 'card' ? opened(store) : soloCard(store))
+  await page.settle()
+  expect(page.text()).toMatch(/选用 画室.*云端 US\$0\.12\/次/)
+  expect(runOn).not.toHaveBeenCalled()
+  await page.click('选用云端「画室」，US$0.12/次')
+  expect(runOn.mock.calls).toEqual([['m', 'web']])
+  expect(page.tagged('textarea').length > 0).toBe(kind !== 'closed card')
+  if (kind === 'closed card') {
+    await page.fire('click', 'card2d-prompt')
+    await page.settle()
+  }
+  expect(page.said()).toContain('画室')
+  expect(create).not.toHaveBeenCalled()
+  expect(actions.run).not.toHaveBeenCalled()
+})
+
+it('keeps the key repair action when no location is usable, without running or saving a location', async () => {
+  const info = {
+    ...backend,
+    models: [...backend.models, { ...backend.models[0], backend: 'web' }],
+    backends: [
+      { ...backend.backends[0], plugin: 'p', ready: false },
+      { ...backend.backends[0], id: 'web', name: '画室', plugin: 'q', cloud: true, key: { state: 'invalid', reason: '401' } },
+    ],
+  }
+  const store = storeWith(picture(), [], undefined, info)
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  onTestFinished(() => runOn.mockRestore())
+  actions.run.mockClear()
+  const page = mount(soloCard(store))
+  await page.click('在哪里运行')
+  expect(page.said()).toContain('更换密钥')
+  await page.click('更换密钥')
+  expect(store.state.place).toEqual({ ...placeAt('engine', 'q'), from: CANVAS })
+  expect(runOn).not.toHaveBeenCalled()
+  expect(actions.run).not.toHaveBeenCalled()
+})
+
+it('the draft run key opens the location choices without accepting the only paid location', async () => {
+  const info = {
+    ...backend,
+    backends: [{ ...backend.backends[0], name: '远程引擎', machine: 'gpu', billed: true }],
+  }
+  const store = storeWith(picture(), [], undefined, info)
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  onTestFinished(() => runOn.mockRestore())
+  const create = vi.fn()
+  const runKey = { current: null as (() => void) | null }
+  const page = mount(drafted(store, { create, runKey }))
+  expect(page.said()).toContain('选用远程「远程引擎」，价格未知')
+  await page.settle(() => runKey.current?.())
+  expect(page.text()).toContain('「SDXL」在哪里运行')
+  expect(runOn).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('a draft cannot select a place that rejects its connected first frame', async () => {
+  const info = {
+    ...backend,
+    models: [
+      { ...backend.models[0], capabilities: ['text-to-video'] },
+      { ...backend.models[0], backend: 'web', capabilities: ['image-to-video'] },
+    ],
+    backends: [...backend.backends, { ...backend.backends[0], id: 'web', name: '影棚', cloud: true }],
+  }
+  const store = storeWith(picture(), [], undefined, info)
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  onTestFinished(() => runOn.mockRestore())
+  const create = vi.fn()
+  const draft = { at: { x: 0, y: 0 }, recipe: { ...recipe, output: 'video' as const }, inputs: [{ from: 'n1', role: 'first' as const }] }
+  const page = mount(drafted(store, { draft, create }))
+  await page.click('选用云端「影棚」，价格未知')
+  expect(runOn.mock.calls).toEqual([['m', 'web']])
+  expect(create).not.toHaveBeenCalled()
+})
+
 it.each<[string, boolean, number | null | undefined, number, boolean, 'button'?]>([
   ['a paid draft with the button partly covered', true, 0.4, 999, true],
   ['native activation of a covered draft button', true, 0.4, 900, true, 'button'],

@@ -367,6 +367,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
       ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }),
       recipe,
       runs,
+      plan,
     }
     if (!answer) return { ...about, stop, cost: null }
     if (!answer.one.ok) {
