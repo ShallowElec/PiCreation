@@ -15,10 +15,11 @@ import { KernelError } from '@picreation/kernel/shared/rpc'
 import { withNextJoined } from '@picreation/kernel/shared/shotEdits'
 import { boardClips, emptyCut } from '@picreation/kernel/shared/timeline'
 import { act } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Stays } from '../actions/commands'
 import { projects } from '../actions/projects'
 import { api } from '../bridge'
+import { CopyWords } from '../chrome/CopyWords'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { mount } from '../fakeDom'
 import { FULL, openProject } from '../fakeProject'
@@ -26,18 +27,18 @@ import { goTo } from '../pages'
 import { saveToLeave } from '../leave'
 import { keepOpened, type State } from '../store'
 import { toast } from '../toast'
+import { left, reopen } from '../unsaved'
 import { saveFilm } from './fakeFilm'
-import { useFilm, type FilmEditor } from './project'
+import { cardsSaved, resumeEdits, useFilm, type FilmEditor } from './project'
 import { SaveProblem } from './SaveProblem'
 
-/** What the page listens for on the window. */
-const heard = vi.hoisted(() => {
-  const heard = new Map<string, (event: object) => void>()
-  const addEventListener = (type: string, listener: (event: object) => void) => void heard.set(type, listener)
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener, removeEventListener: vi.fn() })
+/** All the editors share one window. Its event target stands in for the connected field. */
+const emit = vi.hoisted(() => {
+  const target = Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, isConnected: true })
+  vi.stubGlobal('window', target)
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return heard
+  return (type: string) => target.dispatchEvent(new Event(type))
 })
 vi.mock('../toast', () => ({ toast: vi.fn() }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
@@ -559,7 +560,7 @@ it.each([
     expect(assign.mock.calls).toEqual(visits)
     expect(storyIn(read().film).script).toBe('潮水退去了。')
   } finally {
-    heard.get('pagehide')?.({})
+    emit('pagehide')
     vi.stubGlobal('location', locationBefore)
   }
 })
@@ -692,14 +693,14 @@ it.each(['no answer', 'disk full'] as const)(
     page.connect()
     // Without an answer the page cannot tell that its words were saved and then deleted.
     const shown = storyIn(page.read().film).script
-    heard.get('compositionstart')!({ target: { isConnected: true } })
+    emit('compositionstart')
     await page.edit(written(`ye${shown}`))
     await answer()
     await page.pass(2000)
     const [first, second] = page.saves.mock.calls.map(([request]) => request)
     expect([page.saves.mock.calls.length, second, storyIn(page.read().film).script]).toEqual([2, first, `ye${shown}`])
     await page.edit(written(`夜，${shown}`))
-    heard.get('compositionend')!({})
+    emit('compositionend')
     await page.pass(2000)
     const words = '夜，灯塔亮了。'
     expect([storyIn(page.read().film).script, storyIn(page.stored()).script, page.read().status]).toEqual([words, words, 'saved'])
@@ -823,13 +824,13 @@ it('saves within two seconds what someone types without a pause, while another c
 
 it('neither sends text that is being composed nor shows what others wrote until it is done', async () => {
   const page = open()
-  heard.get('compositionstart')!({ target: { isConnected: true } })
+  emit('compositionstart')
   await page.edit(written('灯塔亮了。chuan'))
   page.others(pictured('s2', '起雾了'))
   await page.pass(5000)
   expect(await act(page.read().flush)).toBe(false)
   expect([page.saves.mock.calls.length, storyIn(page.read().film).shots[1]!.action]).toEqual([0, ''])
-  heard.get('compositionend')!({})
+  emit('compositionend')
   await page.edit(written('灯塔亮了。船'))
   await page.pass(400)
   expect(storyIn(page.stored())).toMatchObject({ script: '灯塔亮了。船', shots: [{}, { action: '起雾了' }] })
@@ -843,12 +844,112 @@ it('shows a text as it is composed, also where that ends a question, and what ot
   page.others(written('灯塔闪着。'))
   page.connect()
   const asked = page.read().asked.length
-  heard.get('compositionstart')!({ target: { isConnected: true } })
+  emit('compositionstart')
   await page.edit(written('灯塔亮了。'))
   expect([asked, page.read().asked.length, storyIn(page.read().film).script]).toEqual([1, 0, '灯塔亮了。'])
-  heard.get('compositionend')!({})
+  emit('compositionend')
   await page.pass()
   expect([storyIn(page.read().film).script, page.read().status]).toEqual(['灯塔闪着。', 'saved'])
+})
+
+function refuseStorage(reason: 'SecurityError' | 'QuotaExceededError') {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  const refused = new DOMException('Storage blocked', reason)
+  const refuse = () => {
+    throw refused
+  }
+  vi.stubGlobal('sessionStorage', { getItem: reason === 'SecurityError' ? refuse : () => null, setItem: refuse })
+  onTestFinished(() => {
+    if (before) Object.defineProperty(globalThis, 'sessionStorage', before)
+    else Reflect.deleteProperty(globalThis, 'sessionStorage')
+  })
+  return refused
+}
+
+it('opens without session storage but does not reload over unsaved words it cannot keep', async () => {
+  const refused = refuseStorage('SecurityError')
+  const page = open()
+  const leave = resumeEdits(page.store)
+  page.disconnect()
+  await page.edit(written('灯塔灭了。'))
+  page.close()
+  leave()
+  await expect(reopen()).rejects.toBe(refused)
+  page.connect()
+  await page.pass()
+  expect(storyIn(page.stored()).script).toBe('灯塔灭了。')
+})
+
+it.each(['SecurityError', 'QuotaExceededError'] as const)('keeps edits for their author alone after a handover with %s', async (reason) => {
+  const refused = refuseStorage(reason)
+  const page = open()
+  const signIn = (id: string) => act(() => page.store.set({ principal: { ...page.store.state.principal, id }, online: true }))
+  signIn('me')
+  page.disconnect()
+  emit('compositionstart')
+  await page.edit(written('灯塔灭了。'))
+  signIn('another')
+  await page.pass(400)
+  expect([storyIn(page.read().film).script, page.saves.mock.calls, left()]).toEqual(['灯塔亮了。', [], []])
+  expect(mount(<CopyWords className="pill" />).said()).toEqual([])
+  expect(await saveToLeave(page.store)).toEqual([expect.stringContaining('切回原账号')])
+  await expect(reopen()).rejects.toBe(refused)
+
+  await page.edit(named('粗剪'))
+  await page.pass(400)
+  expect([nameIn(page.stored()), storyIn(page.stored()).script]).toEqual(['粗剪', '灯塔亮了。'])
+  signIn('me')
+  await page.pass()
+  expect([nameIn(page.stored()), storyIn(page.stored()).script, await saveToLeave(page.store)]).toEqual(['粗剪', '灯塔灭了。', []])
+})
+
+it('saves for the next person without waiting for the previous person’s answer or applying their failure', async () => {
+  refuseStorage('QuotaExceededError')
+  const page = open()
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  page.saves.mockReturnValueOnce(answer.promise)
+  await page.edit(written('灯塔灭了。'))
+  await page.pass(400)
+  act(() => page.store.set({ principal: { ...page.store.state.principal, id: 'another' } }))
+  await page.edit(named('粗剪'))
+  await page.pass(400)
+  expect([nameIn(page.stored()), storyIn(page.stored()).script]).toEqual(['粗剪', '灯塔亮了。'])
+
+  await page.edit(named('精剪'))
+  answer.resolve({ ok: false, code: 'unsaved', rev: 1, ...FULL })
+  await page.pass(400)
+  expect([nameIn(page.stored()), page.read().status]).toEqual(['精剪', 'saved'])
+})
+
+it('keeps a closed editor’s offline words for saving without waiting for the next editor’s input method', async () => {
+  const page = open()
+  page.disconnect()
+  await page.edit(written('灯塔灭了。'))
+  const ready = vi.fn()
+  void cardsSaved(page.store, [], true).then(ready)
+  page.close()
+  emit('compositionstart')
+  expect(await saveToLeave(page.store)).toEqual(['「第 1 集」的剧本：未连接'])
+  page.connect()
+  await page.pass()
+  expect(storyIn(page.stored()).script).toBe('灯塔灭了。')
+  expect(ready).toHaveBeenCalledOnce()
+  expect(await saveToLeave(page.store)).toEqual([])
+})
+
+it('keeps the input method active until the last view leaves', async () => {
+  const page = open()
+  const notice = mount(<SaveProblem store={page.store} />)
+  notice.show(null)
+  emit('compositionstart')
+  await page.edit(written('灯塔liang'))
+  await page.pass(400)
+  expect(page.saves).not.toHaveBeenCalled()
+  emit('compositionend')
+  await page.edit(written('灯塔亮。'))
+  page.close()
+  await page.pass(400)
+  expect(storyIn(page.stored()).script).toBe('灯塔亮。')
 })
 
 it('saves what was typed after its page was left', async () => {

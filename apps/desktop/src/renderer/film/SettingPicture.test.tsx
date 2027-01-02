@@ -191,6 +191,28 @@ const cardOf = (store: Store, notes = '短发') => {
   return { id: 'made', type: 'image', position: { x: 0, y: 0 }, params }
 }
 
+it.each(['the card is undone', 'another person signs in'])('does not assign a later picture to the setting after %s', async (why) => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { store, nodes, execute, of } = twoPeople()
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const page = of('林夏')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  const made = cardOf(store)
+  await page.settle(() => store.set({ doc: { nodes: { ...nodes, made }, edges: {} } }))
+  page.show(null)
+  if (why === 'the card is undone') store.set({ doc: { nodes, edges: {} } })
+  else store.set({ principal: { ...store.state.principal, id: 'other' } })
+
+  const results = [{ asset: `${'d'.repeat(64)}.png`, width: 8, height: 8 }]
+  const later = { ...made, params: { ...made.params, name: '海面', results } }
+  store.set({ doc: { nodes: { ...nodes, made: later }, edges: {} } })
+  await vi.advanceTimersByTimeAsync(400)
+  expect(execute.mock.calls.map(([ask]) => ask.command)).toEqual(['node.create'])
+  expect(of('陈伯').said()).toContain('添加图片：海面')
+})
+
 it('goes on with the same card when the answer to its start was lost', async () => {
   vi.useFakeTimers()
   onTestFinished(() => void vi.useRealTimers())

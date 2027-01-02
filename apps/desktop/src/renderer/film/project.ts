@@ -25,6 +25,7 @@ import { cardOf, commandFor, commandOf, partsOf, stepsIn, withParts } from '../a
 import { explain, isOutdated } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
+import { browserStorage } from '../state/persistence'
 import { drafterOf, holds, personOf, projectKey, wroteLast, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { changed, dropFiles, letGo, lostSoFar, register } from '../unsaved'
@@ -40,6 +41,7 @@ const [RETRY, LONGEST_RETRY] = [1000, 60_000]
 const afterTries = (failed: number) => Date.now() + Math.min(RETRY * 2 ** failed, LONGEST_RETRY)
 /** How long the toast that offers what was given up shows, in ms. */
 const GIVEN_UP_MS = 10_000
+const HANDOVER_FAILED = '浏览器无法暂存改动，仅在此页保留。请勿刷新，切回原账号保存'
 
 /** Lets go of an edit of something someone deleted, which a toast says; its `words` the person can still copy. */
 function letGoOf(deleted: '卡片' | '步骤', words: readonly string[]): void {
@@ -119,8 +121,12 @@ interface Made {
 class Writer {
   private readonly store: Store
   private readonly listeners = new Set<() => void>()
+  private views = 0
+  private unregister?: () => void
   /** What is not known to be in the project, the oldest first. */
   private readonly edits: Edit[] = []
+  /** A handover can fail even when the browser allows reads. Only the original person may resume these edits. */
+  private readonly parked = new Map<string, string>()
   /** The records those write, with them made on them. */
   private over: ReadonlyMap<string, Held> = new Map()
   /** The cards that show edits, and of each such node the one the project has in its place. */
@@ -134,6 +140,8 @@ class Writer {
   private composition?: { field: Node; ended?: true }
   /** Has the answer to a save taken in, which waits for text that is being composed. */
   private goOn?: () => void
+  /** Even the same person signing back in must not inherit an earlier sender or its retry timer. */
+  private login = 0
   private saving?: Promise<void>
   private timer?: ReturnType<typeof setTimeout>
   /** How often in a row nothing could be saved, and why. */
@@ -146,23 +154,69 @@ class Writer {
     this.store = store
     this.seen = store.state
     store.subscribe(this.sync)
-    window.addEventListener('compositionstart', ({ target }) => {
-      this.composition = { field: target as Node }
-    })
-    window.addEventListener('compositionend', () => {
-      const { composition } = this
-      if (composition) composition.ended = true
-      // What was composed can come after this event.
-      setTimeout(() => this.composition === composition && this.composed())
-    })
-    const hasFailed = () => !['saved', 'saving'].includes(this.snapshot().status)
-    register({ left: this.left, save: this.flush, keep: this.keep, words: this.words, hasFailed })
   }
 
-  subscribe = (notify: () => void) => {
+  private readonly startComposition = ({ target }: CompositionEvent) => {
+    this.composition = { field: target as Node }
+  }
+
+  private readonly endComposition = () => {
+    const { composition } = this
+    if (!composition) return
+    composition.ended = true
+    // What was composed can come after this event.
+    setTimeout(() => this.composition === composition && this.composed())
+  }
+
+  /** A closed view can still have edits to flush, including ones waiting for the connection. */
+  private trackUnsaved() {
+    if (this.views || this.edits.length || this.parked.size) {
+      this.unregister ??= register({
+        left: this.left,
+        save: this.flush,
+        keep: this.keep,
+        beforeReload: () => (this.parked.size ? HANDOVER_FAILED : undefined),
+        words: this.words,
+        hasFailed: () => !['saved', 'saving'].includes(this.snapshot().status),
+      })
+    } else if (this.unregister) {
+      clearTimeout(this.timer)
+      this.unregister()
+      delete this.unregister
+    }
+  }
+
+  /** The page and its mounted views share one pair of listeners. Waiting for a save needs neither. */
+  attach() {
+    const page = window
+    if (++this.views === 1) {
+      page.addEventListener('compositionstart', this.startComposition)
+      page.addEventListener('compositionend', this.endComposition)
+      this.trackUnsaved()
+    }
+    return () => {
+      if (--this.views === 0) {
+        page.removeEventListener('compositionstart', this.startComposition)
+        page.removeEventListener('compositionend', this.endComposition)
+        this.trackUnsaved()
+      }
+      if (this.composition && (!this.views || !this.composing)) this.composed()
+    }
+  }
+
+  listen(notify: () => void) {
     this.listeners.add(notify)
     this.keepOpen()
     return () => void this.listeners.delete(notify)
+  }
+
+  subscribe = (notify: () => void) => {
+    const detach = this.attach()
+    const stop = this.listen(notify)
+    return () => {
+      stop()
+      detach()
+    }
   }
 
   snapshot = (): Work => (this.value ??= this.read())
@@ -202,6 +256,7 @@ class Writer {
   }
 
   private publish() {
+    this.trackUnsaved()
     this.show()
     delete this.value
     keepCaret(() => {
@@ -228,21 +283,40 @@ class Writer {
 
   /** Goes on with what the page's copy of the project holds by now. */
   private readonly sync = () => {
-    if (this.composing && personOf(this.store.state) === personOf(this.seen)) this.show()
-    else this.takeIn()
+    if (this.composition && personOf(this.store.state) === personOf(this.seen)) {
+      if (!this.composing) return this.composed()
+      this.show()
+    } else this.takeIn()
     if (this.edits.length > 0) void this.save()
   }
 
   private takeIn() {
     const [before, now] = [this.seen, this.store.state]
     const signedIn = personOf(now) !== personOf(before)
-    if (signedIn && this.edits.length) {
-      this.keep()
-      this.edits.length = 0
-      letGo()
+    if (signedIn) {
+      this.login++
+      clearTimeout(this.timer)
+      delete this.saving
+      delete this.composition
+      this.goOn?.()
+      delete this.goOn
+      this.refused = ''
+      if (this.edits.length) {
+        const key = keptUnder(before)
+        const data = this.serialized()
+        try {
+          sessionStorage.setItem(key, data)
+        } catch {
+          this.parked.set(key, data)
+          toast(HANDOVER_FAILED, GIVEN_UP_MS)
+        }
+        this.edits.length = 0
+        letGo()
+      }
     }
     this.seen = now
-    if (now.doc !== before.doc) this.before = before.doc.nodes
+    if (signedIn) this.before = {}
+    else if (now.doc !== before.doc) this.before = before.doc.nodes
     const anew = now.documentId !== before.documentId || signedIn
     if (anew && !sameProject(now.project, before.project) && dropFiles() + this.edits.length > 0) {
       this.edits.length = 0
@@ -359,13 +433,13 @@ class Writer {
   }
 
   /** Resolves once no text is being composed. */
-  private async uncomposed(): Promise<void> {
-    while (this.composing)
+  private async uncomposed(login: number): Promise<void> {
+    while (login === this.login && this.composing)
       await new Promise<void>((goOn) => {
         this.goOn = goOn
         setTimeout(goOn, PAUSE)
       })
-    delete this.goOn
+    if (login === this.login) delete this.goOn
   }
 
   /** Has everything that waits go now. */
@@ -508,19 +582,30 @@ class Writer {
     return [...bases].flatMap(([id, base]) => writtenIn(nodes, id, base, this.now(id)))
   }
 
-  private readonly keep = () => {
-    if (!this.edits.length) return
+  private serialized(): string {
     const edits = this.edits.map(({ writes, met: _met, clashes: _clashes, ...edit }) => ({ ...edit, writes: [...writes] }))
     const kept: Kept = { documentId: this.seen.documentId, edits }
-    sessionStorage.setItem(keptUnder(this.seen), JSON.stringify(kept))
+    return JSON.stringify(kept)
+  }
+
+  private readonly keep = () => {
+    for (const [key, data] of this.parked) {
+      sessionStorage.setItem(key, data)
+      this.parked.delete(key)
+    }
+    if (this.edits.length) sessionStorage.setItem(keptUnder(this.seen), this.serialized())
+    this.trackUnsaved()
   }
 
   /** Goes on with what was kept of the person signed in, by the page before this one or as another signed in here. */
   resume() {
     const key = keptUnder(this.seen)
-    const kept = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Kept | null
+    const parked = this.parked.get(key)
+    const visit = parked === undefined ? browserStorage('sessionStorage') : undefined
+    const kept = JSON.parse(parked ?? visit?.getItem(key) ?? 'null') as Kept | null
     if (!kept) return
-    sessionStorage.removeItem(key)
+    visit?.removeItem(key)
+    this.parked.delete(key)
     for (const { writes, ...edit } of kept.edits) {
       if (edit.flight && kept.documentId !== this.seen.documentId) edit.flight.over = true
       this.edits.push({ ...edit, writes: new Map(writes) })
@@ -557,20 +642,25 @@ class Writer {
 
   /** Sends what is due, one edit after another. Whatever is due only later, or could not be saved, goes by itself then. */
   private async send(): Promise<void> {
+    const login = this.login
     clearTimeout(this.timer)
     // This ends, and clears `saving`, in the very step that finds nothing to send: an edit made after it starts anew.
     await Promise.resolve()
     try {
-      for (let edit = this.next(); edit; edit = this.next()) {
+      while (login === this.login) {
+        const edit = this.next()
+        if (!edit) break
         const older = edit.flight ? undefined : olderIn(edit)
-        await (older ? this.askPlugin(edit, older) : this.sendOne(edit))
+        await (older ? this.askPlugin(edit, older, login) : this.sendOne(edit, login))
       }
     } finally {
-      delete this.saving
-      const due = Math.min(...this.ready().map((edit) => edit.due))
-      const wait = due - Date.now()
-      // What is due and cannot go yet, as while text is being composed, is looked at again.
-      if (this.store.state.online && due < Infinity) this.timer = setTimeout(this.sync, wait > 0 ? wait : PAUSE)
+      if (login === this.login) {
+        delete this.saving
+        const due = Math.min(...this.ready().map((edit) => edit.due))
+        const wait = due - Date.now()
+        // What is due and cannot go yet, as while text is being composed, is looked at again.
+        if (this.store.state.online && due < Infinity) this.timer = setTimeout(this.sync, wait > 0 ? wait : PAUSE)
+      }
     }
   }
 
@@ -599,7 +689,7 @@ class Writer {
    * Has `step`, of which `edit` sets something, brought up to date by its plugin first, as the settings are those of its
    * version by now. `had` is what the step was set to before.
    */
-  private async askPlugin(edit: Edit, { id, step, had }: NonNullable<ReturnType<typeof olderIn>>): Promise<void> {
+  private async askPlugin(edit: Edit, { id, step, had }: NonNullable<ReturnType<typeof olderIn>>, login: number): Promise<void> {
     const { documentId } = this.seen
     const card = cardOf(id)!
     const steps = stepsIn(this.card(card)?.params)
@@ -617,7 +707,8 @@ class Writer {
       console.warn('[film] no answer to a check:', error)
       return troubleOf(error)
     })
-    await this.uncomposed()
+    await this.uncomposed(login)
+    if (login !== this.login) return
     if (this.seen.documentId === documentId && this.edits.includes(edit)) {
       const check = Array.isArray(checks) ? checks.find((one) => one.id === step.id) : undefined
       if (check?.settings) bringUpToDate(this.edits, id, step.id, check.settings as Step['settings'])
@@ -630,7 +721,7 @@ class Writer {
     this.publish()
   }
 
-  private async sendOne(edit: Edit): Promise<void> {
+  private async sendOne(edit: Edit, login: number): Promise<void> {
     const { documentId, rev } = this.seen
     const again = edit.flight !== undefined
     const flight = (edit.flight ??= { id: randomId(), baseRev: rev })
@@ -646,9 +737,11 @@ class Writer {
       }),
     )
     // Nobody remembers what came of it any more: the document tells, once the page has it as it is by now.
+    if (login !== this.login) return
     const isOver = !answer.ok && answer.code === 'forgotten' && (await this.store.received(documentId, answer.rev))
     // What the answer tells can change the text, which would tear apart what is being composed in it.
-    await this.uncomposed()
+    await this.uncomposed(login)
+    if (login !== this.login) return
     if (answer.ok) {
       this.failed = 0
       delete this.trouble
@@ -726,8 +819,12 @@ function writerOf(store: Store): Writer {
   return writer
 }
 
-/** Has the page go on with the edits the one before it could not save. */
-export const resumeEdits = (store: Store): void => writerOf(store).resume()
+/** Resume the preceding page's edits and bind this page before its other saves register. */
+export function resumeEdits(store: Store): () => void {
+  const writer = writerOf(store)
+  writer.resume()
+  return writer.attach()
+}
 
 /** Sets params of cards, which show at once and are saved as soon as they can be; whether the person may. */
 export const changeCards = (store: Store, changes: readonly CardChange[]): boolean => writerOf(store).changeCards(changes)
@@ -804,7 +901,7 @@ export async function cardsSaved(store: Store, ids: readonly string[], withFilm 
   const writer = writers.get(store)
   if (!writer?.leftOf(ids, withFilm)) return
   await new Promise<void>((resolve) => {
-    const stop = writer.subscribe(() => {
+    const stop = writer.listen(() => {
       if (writer.leftOf(ids, withFilm)) return
       stop()
       resolve()
