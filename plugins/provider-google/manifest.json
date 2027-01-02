@@ -1,16 +1,65 @@
 {
   "schemaVersion": 2,
   "id": "picreation.google",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "license": "Apache-2.0",
   "name": "Google Gemini",
   "description": "Nano Banana 3 支持透明背景、蒙版重绘和抠图，Gemini Omni 可生成带声音的视频。使用 Google AI Studio 的付费 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-google",
-  "engines": { "@picreation/plugin-api": "^0.7.13" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "google", "name": "Google Gemini" }],
+    "modelSheets": [
+      {
+        "id": "nano-banana-pro",
+        "of": [{ "identity": "nano-banana-pro" }],
+        "facts": [
+          {
+            "topic": "strength",
+            "text": "官方称，版面复杂、文字要清楚的平面设计，或需要还原产品细节的样机图，适合选 Pro。",
+            "source": "official",
+            "url": "https://aistudio.google.com/docs/models/gemini-3-pro-image",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "参考图里有必须准确还原的细节时，优先挑出最关键的 5 张。能传更多图，不代表每张都能同样精细地还原。",
+            "source": "official",
+            "url": "https://aistudio.google.com/docs/image-generation",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "nano-banana-3",
+        "of": [{ "identity": "nano-banana-3" }],
+        "facts": [
+          {
+            "topic": "parameters",
+            "text": "赶时间试稿，质量选「极速」或「标准」；版面密、元素多时试「高」。这里的质量控制思考深度，不改变图片尺寸。",
+            "source": "official",
+            "url": "https://aistudio.google.com/docs/image-generation#thinking-levels",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "只换局部、其余地方要保留时，用蒙版重绘。把要替换的部分完整涂进选区，再写新物件的材质、颜色和光线。",
+            "source": "official",
+            "url": "https://aistudio.google.com/docs/image-generation#hard-mask-editing",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "不画蒙版也能点名要改的东西，例如「只把蓝布沙发换成棕色皮沙发，靠垫和房间的光线不变」。",
+            "source": "official",
+            "url": "https://aistudio.google.com/docs/image-generation",
+            "checked": "2027-01-01"
+          }
+        ]
+      }
+    ],
     "credentials": {
       "apiKey": {
         "type": "secret",

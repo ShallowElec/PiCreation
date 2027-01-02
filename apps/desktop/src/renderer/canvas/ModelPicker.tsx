@@ -3,19 +3,19 @@
  * with what it can do and where it can run; the ones that cannot run now are folded away, each with its reason. The
  * place chooser lists every backend that offers a model, with what a run costs there and what comparable runs took.
  * Other weights of the same revision are never places to run these weights. A remote machine's places say how its
- * connection stands; one not connected cannot be chosen until it is. A model several backends offer asks the first
- * time it is used, and keeps the answer; one with a single backend uses it without asking. A run never moves to
- * another backend on its own: when the chosen one cannot run, the run button says why.
+ * connection stands; one not connected cannot be chosen until it is. Where the kernel needs a choice, the only
+ * usable place can be picked directly at its stated price. A run never moves to another backend on its own.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState, type PluginInfo } from '@picreation/kernel/shared/api'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { gb } from '@picreation/kernel/shared/gpu'
 import {
   canMake,
-  fitRecipe,
+  fitChange,
   inputIssue,
+  money,
   placeOf,
   placesOf,
   readImage,
@@ -25,7 +25,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { entryOf, listedCloudModels, type LibraryEntry } from '@picreation/kernel/shared/models'
 import { compareEngines, moreOptions, type EngineOption, type EnginePerformance } from '@picreation/kernel/shared/performance'
 import { sizeText } from '@picreation/kernel/shared/size'
 import { isFile } from '@picreation/kernel/shared/readiness'
@@ -49,13 +49,13 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { heldBy, OFFERED } from '../chrome/settings/Models'
 import { Again, ChevronDown, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
-import { capabilityTags, familyNames, modelTitle, OWN_MACHINE, priceText } from '../labels'
+import { capabilityTags, familyNames, modelTitle, OWN_MACHINE, pricesText, priceText } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
 import { jump, placeAt, type Where } from '../places/places'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
-import { incompatible, planOf, sourceOf, workOf, type ForRun } from './engineTime'
+import { incompatible, planOf, sourceOf, workOf, type ForRun, type PicturePlan } from './engineTime'
 import './engineChoices.css'
 
 /**
@@ -81,7 +81,7 @@ export interface PlaceBlocker {
   machine?: string
 }
 
-const CHOOSE = '选择运行位置'
+const CHOOSE = '在哪里运行'
 
 const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = {
   disconnected: 'engine',
@@ -234,10 +234,73 @@ export function placeName(info: Pick<BackendInfo, 'backends'>, backend: string):
   return { name: b?.name ?? backend, cloud: !!b?.cloud }
 }
 
+/** The picker and the shortcut must agree on eligibility, including a machine that just went offline. */
+function usePlaceRow(store: Store, info: BackendInfo, remote = false) {
+  const envs = useStore(store, (s) => s.envs)
+  const { machines } = useMachines(store, remote)
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  return (m: BackendModel, tier: string, plan: PicturePlan | undefined) => {
+    const platform = info.backends.find((b) => b.id === m.backend)
+    const id = platform?.machine
+    const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
+    const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
+    const blocker = placeBlocker(info, envs, m.id, m.backend)
+    const blocked = away ?? blocker?.reason ?? incompatible(info, m, plan) ?? (mayRun ? undefined : '需要运行权限')
+    // The server already prices GPU models by the hour in its catalog, leaving CPU models alone.
+    // Only a separately rented machine has a rate in addition to the model's price.
+    const price = m.prices?.find((p) => p.tier === tier) ?? (m.prices?.length === 1 ? m.prices[0] : undefined)
+    const hourly = id !== SERVER_MACHINE && machine?.rate ? `${money(machine.rate)}/时` : undefined
+    let cost: string | undefined
+    if (id === SERVER_MACHINE && !m.processorOnly && price?.per === 'hour' && price.amount) cost = `${money(price)}/显卡小时`
+    else if (price) cost = price.amount ? priceText(price) : '免费'
+    else if (m.prices?.length) cost = pricesText(m.prices)
+    // A free request on a rented GPU still costs time. Never call an unknown rate free.
+    if (cost === '免费' && (hourly || platform?.billed)) cost = undefined
+    if (!cost && !hourly)
+      cost = platform?.cloud || platform?.billed || (id !== undefined && !machine && id !== SERVER_MACHINE) ? '价格未知' : '免费'
+    return { m, platform, machine, blocker, blocked, cost, hourly }
+  }
+}
+
+export interface SinglePlace {
+  backend: string
+  name: string
+  kind: string
+  cost: string
+  label: string
+  away: string | undefined
+}
+
+/** An explicit choice, never a default or a replacement for a saved location. No check is sent to an unchosen place. */
+export function useOnlyPlace(store: Store, info: BackendInfo) {
+  // The header subscribes to remote machines. A board full of shots must not ask for a fresh list per button.
+  const row = usePlaceRow(store, info)
+  return (model: string, tier: string, plan?: PicturePlan, places?: readonly string[]): SinglePlace | undefined => {
+    if (info.starting || placeOf(info, model) !== undefined) return
+    let only: ReturnType<typeof row> | undefined
+    for (const id of places ?? placesOf(info, model)) {
+      const m = info.models.find((x) => x.id === model && x.backend === id)
+      if (!m) continue
+      const candidate = row(m, tier, plan)
+      if (candidate.blocked) continue
+      if (only) return
+      only = candidate
+    }
+    if (!only) return
+    const { backend } = only.m
+    const { name } = placeName(info, backend)
+    const kind = placeKind(info, backend)
+    const cost = [only.cost, only.hourly].filter(Boolean).join(' + ')
+    const away = unreached(info, backend)
+    return { backend, name, kind, cost, away, label: `选用${kind}「${name}」，${cost}` }
+  }
+}
+
 /** One model as the picker lists it. */
 interface Row {
   model: BackendModel
   places: string[]
+  plan?: PicturePlan
   /** What has to be repaired after choosing this model. It warns, without making the model unpickable. */
   inputIssue: string | null
   /** Picking it would drop the recipe's LoRAs, which its backend does not offer for it. */
@@ -279,8 +342,10 @@ export function recipeRows(info: BackendInfo, recipe: Recipe, roles: readonly So
     if (seen.has(model.id) || !canMake(info, model.id, recipe.output)) return []
     seen.add(model.id)
     // The same fitting a pick does, so the row says exactly when picking it drops a LoRA.
-    const drops = fitRecipe({ ...recipe, model: model.id }, info).loras.length < recipe.loras.length
-    return [{ model, places: placesOf(info, model.id), inputIssue: inputIssue(info, model.id, recipe.output, roles), drops }]
+    const fitted = fitChange(recipe, { model: model.id }, info)
+    const drops = fitted.loras.length < recipe.loras.length
+    const plan = { recipe: fitted, sockets: roles }
+    return [{ model, places: placesOf(info, model.id), plan, inputIssue: inputIssue(info, model.id, recipe.output, roles), drops }]
   })
 }
 
@@ -290,7 +355,10 @@ export function taskRows(info: BackendInfo, task: string): Row[] {
   return info.models.flatMap((model) => {
     if (seen.has(model.id) || !model.capabilities.includes(task)) return []
     seen.add(model.id)
-    return [{ model, places: placesOf(info, model.id), inputIssue: null, drops: false }]
+    const places = placesOf(info, model.id).filter((id) =>
+      info.models.some((m) => m.id === model.id && m.backend === id && m.capabilities.includes(task)),
+    )
+    return [{ model, places, inputIssue: null, drops: false }]
   })
 }
 
@@ -321,6 +389,8 @@ function useFavourites(): Set<string> {
   return ids
 }
 
+const modelAt = (model: string, search: string): Where => ({ ...placeAt('models'), search, model })
+
 /** How many models 最近 shows. */
 const RECENT = 4
 
@@ -332,8 +402,12 @@ const RECENT = 4
  * offers as its one way on. `envs` tell an engine not installed from one not running.
  */
 function ModelPicker({
+  store,
+  tier,
   doc,
   info,
+  library,
+  manages,
   families,
   envs,
   listed,
@@ -341,25 +415,54 @@ function ModelPicker({
   auto,
   pick,
   onKeys,
-  onMachine,
+  open,
 }: {
+  store: Store
+  tier: string
   doc: ProjectDocument
   info: BackendInfo
+  library: LibraryEntry[] | undefined
+  manages: boolean
   families: ReadonlyMap<string, string>
   envs: readonly EnvInfo[]
   listed: Row[]
   picked: string
   auto: boolean
-  pick(model: string): void
+  pick(model: string, backend?: string): void
   onKeys(plugin: string): void
-  onMachine(machine: string): void
+  open(to: Where): void
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const favourites = useFavourites()
+  // The grid and the engines' own rows have separate addresses. Only a page that manages the library shows those rows.
+  const detailsOf = useMemo(() => {
+    if (!library) return
+    const names = new Map<string, string>()
+    for (const file of library) names.set(file.id, file.card.name)
+    for (const m of listedCloudModels(info)) if (!names.has(m.id)) names.set(m.id, m.name)
+    const rows = new Set<string>()
+    if (manages) {
+      for (const b of info.backends)
+        for (const item of b.library?.items ?? []) if (item.kind === 'model') rows.add(itemOffered(b.id, item.id))
+    }
+    return (m: BackendModel): Where | undefined => {
+      const name = names.get(m.id)
+      if (name !== undefined) return modelAt(m.id, name)
+      if (!rows.size || !withoutFile(m)) return
+      const setting = itemOffered(m.backend, m.id)
+      if (rows.has(setting)) return { ...placeAt('models'), setting, model: m.id }
+    }
+  }, [info, library, manages])
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
-  const blockers = new Map(listed.map((r) => [r.model.id, rowBlocker(info, envs, r)]))
-  const blocked = (r: Row) => !!blockers.get(r.model.id)
+  const onlyPlace = useOnlyPlace(store, info)
+  const choices = new Map(
+    listed.map((r) => {
+      const only = onlyPlace(r.model.id, r.plan?.recipe.tier ?? tier, r.plan, r.places)
+      return [r, { only, blocker: only ? null : rowBlocker(info, envs, r) }]
+    }),
+  )
+  const blocked = (r: Row) => !!choices.get(r)?.blocker
   // The model picked stays in sight, so the picker always shows what is picked.
   const shown = listed.filter((r) => all || !blocked(r) || r.model.id === picked)
   const hidden = listed.length - shown.length
@@ -389,10 +492,15 @@ function ModelPicker({
   // A heading over the only group names nothing the list does not already show.
   const headed = groups.length > 1
   const enter = (e: KeyboardEvent) => {
-    const top = hits.find((r) => !blocked(r))
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || !top) return
-    e.preventDefault()
-    pick(top.model.id)
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+    // Recent and favourite models may precede the first catalog entry. Pick what the first usable row shows.
+    for (const [, list] of groups) {
+      const top = list.find((r) => !blocked(r))
+      if (!top) continue
+      e.preventDefault()
+      pick(top.model.id, choices.get(top)?.only?.backend)
+      return
+    }
   }
   return (
     <div className="picker">
@@ -420,12 +528,13 @@ function ModelPicker({
               key={r.model.id}
               info={info}
               row={r}
-              blocker={blockers.get(r.model.id) ?? null}
+              {...choices.get(r)!}
               picked={r.model.id === picked}
               thumb={thumb(r.model.id)}
               pick={pick}
               onKeys={onKeys}
-              onMachine={onMachine}
+              details={detailsOf?.(r.model)}
+              open={open}
             />
           ))}
         </div>
@@ -470,25 +579,30 @@ function ModelRow({
   info,
   row,
   blocker,
+  only,
   picked,
   thumb,
   pick,
   onKeys,
-  onMachine,
+  details,
+  open,
 }: {
   info: BackendInfo
   row: Row
   blocker: RowBlocker | null
+  only: SinglePlace | undefined
   picked: boolean
   thumb: string | undefined
-  pick(model: string): void
+  pick(model: string, backend?: string): void
   onKeys(plugin: string): void
-  onMachine(machine: string): void
+  details: Where | undefined
+  open(to: Where): void
 }) {
   const { model, places, drops, inputIssue } = row
   const tip = !blocker ? model.note : blocker.state === 'lacking' ? blocker.why : blockedTip(blocker.state, blocker.why)
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
-  const away = blocker ? undefined : modelUnreached(info, model.id)
+  const away = blocker ? undefined : only ? only.away : modelUnreached(info, model.id)
+  const offered = only ? info.models.find((m) => m.id === model.id && m.backend === only.backend)! : model
   // A place whose key is missing or refused runs nothing, so it is no place to count.
   const free = keyed(info, places)
   const where = free.length > 1 ? `${free.length} 个位置` : placeKind(info, free[0] ?? model.backend)
@@ -501,9 +615,9 @@ function ModelRow({
       aria-checked={picked}
       aria-label={model.name}
       aria-disabled={greyed ? 'true' : undefined}
-      aria-description={tip}
+      aria-description={only ? [only.label, away, tip].filter(Boolean).join('，') : tip}
       data-tip={tip}
-      onClick={greyed ? undefined : () => pick(model.id)}
+      onClick={greyed ? undefined : () => pick(model.id, only?.backend)}
     >
       {thumb ? (
         <img className="picker-thumb" src={thumbUrl(thumb)} alt="" />
@@ -515,20 +629,27 @@ function ModelRow({
       <span className="picker-main">
         <span className="picker-name">{model.name}</span>
         <span className="picker-chips">
-          {capabilityTags(model.capabilities, model.creative).map((tag) => (
+          {capabilityTags(offered.capabilities, offered.creative).map((tag) => (
             <Chip key={tag} tone={tag.includes('视频') || tag === '首尾帧' ? 'video' : 'neutral'}>
               {tag}
             </Chip>
           ))}
           {drops && <Chip tone="warn">LoRA 不适用</Chip>}
-          {inputIssue && (
+          {only && <Chip tone="info">{only.kind}</Chip>}
+          {!only && inputIssue && (
             <Chip tone="warn" tip={inputIssue}>
               输入需调整
             </Chip>
           )}
         </span>
+        {only && <span className="picker-target">选用 {only.name}</span>}
       </span>
-      {blocker?.state === 'lacking' ? (
+      {only ? (
+        <Chip tone={away ? 'warn' : 'info'} tip={away}>
+          {away && `${BLOCKED.disconnected} `}
+          {only.cost}
+        </Chip>
+      ) : blocker?.state === 'lacking' ? (
         // As the card counts what its model lacks, one need for each thing listed.
         <Chip tone="warn" tip={tip}>
           缺 {model.lacking?.length} 项
@@ -548,25 +669,29 @@ function ModelRow({
     </button>
   )
   const plugin = blocker?.plugin
-  if (!blocker) return button
-  const machine = blocker.machine
-  if (machine !== undefined)
-    return (
-      <div className="picker-fix">
-        {button}
-        <button className="link" onClick={() => onMachine(machine)}>
-          去引擎与平台
-        </button>
-      </div>
-    )
-  if (plugin === undefined) return button
-  const platform = info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
+  const machine = blocker?.machine
+  if (machine === undefined && plugin === undefined && !details) return button
+  const platform = plugin && info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
   return (
     <div className="picker-fix">
       {button}
-      <button className="link" onClick={() => onKeys(plugin)}>
-        {blocker.state !== 'key' && blocker.state !== 'invalidKey' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
-      </button>
+      {machine !== undefined ? (
+        <button className="link" onClick={() => open(machineCard(machine))}>
+          去引擎与平台
+        </button>
+      ) : (
+        blocker &&
+        plugin !== undefined && (
+          <button className="link" onClick={() => onKeys(plugin)}>
+            {blocker.state !== 'key' && blocker.state !== 'invalidKey' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
+          </button>
+        )
+      )}
+      {details && (
+        <IconButton small label={`查看「${model.name}」的资料`} onClick={() => open(details)}>
+          <Book />
+        </IconButton>
+      )}
     </div>
   )
 }
@@ -660,7 +785,7 @@ function OtherWeights({
             const file = model && (entryOf(model, library) ?? library.find((f) => f.id === model.id))
             const row = item ?? backend.library?.items.find((i) => i.kind === 'model' && i.id === model?.id)
             const target = file
-              ? { ...placeAt('models'), search: file.card.name }
+              ? modelAt(file.id, file.card.name)
               : row && {
                   ...(heldBy(backend, models, row) ? placeAt('models') : OFFERED),
                   setting: itemOffered(backend.id, row.id),
@@ -741,7 +866,6 @@ export function PlaceChooser({
   close?(): void
   onKeys(plugin: string): void
 }) {
-  const envs = useStore(store, (s) => s.envs)
   const at = placeOf(info, model)
   const entries = (places ?? placesOf(info, model)).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
   const name = modelTitle(info, library, { model, refs })
@@ -751,16 +875,11 @@ export function PlaceChooser({
   const count = plan?.recipe.count ?? 1
   const check = useCheck(store, own?.model === model ? node : '', [])?.[0]?.result
   const remote = entries.some((m) => info.backends.find((b) => b.id === m.backend)?.machine !== undefined)
-  const { machines } = useMachines(store, remote)
+  const read = usePlaceRow(store, info, remote)
   const rows = entries.map((m) => {
-    const platform = info.backends.find((b) => b.id === m.backend)
-    const id = platform?.machine
-    const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
-    const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
-    const blocker = placeBlocker(info, envs, model, m.backend)
+    const row = read(m, tier, plan)
     const refusal = m.backend === at && check && !check.ok ? check.reason || '未通过生成前检查' : undefined
-    const blocked = away ?? blocker?.reason ?? incompatible(info, m, plan) ?? refusal
-    return { m, platform, machine, blocker, blocked }
+    return { ...row, blocked: row.blocked ?? refusal }
   })
   // A wire's destination may be one of only a subset of the model's places.
   const allowed = new Set(rows.filter((r) => !r.blocked).map(({ m }) => m.backend))
@@ -786,24 +905,18 @@ export function PlaceChooser({
       .join(' · ')
   return (
     <div className="places">
-      <div className="menu-head">选择「{name}」的运行位置</div>
+      <div className="menu-head">「{name}」在哪里运行</div>
       {ask && (
         <p className="places-note">
           {places ? '记住本次选择，可在「运行于」更改。' : '第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。'}
         </p>
       )}
       {context && <p className="places-note ui-digits">{context}</p>}
-      {rows.map(({ m, platform, machine, blocker, blocked }) => {
+      {rows.map(({ m, platform, machine, blocker, blocked, cost, hourly }) => {
         const { name: where, cloud } = placeName(info, m.backend)
         const id = platform?.machine
         const why = blocked ?? unreachedTip(info, m.backend)
         const facts = comparison.get(m.backend)
-        const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
-        // A machine's rate is its chip; one not heard of yet may have one.
-        let cost: string | undefined
-        if (price) cost = price.amount ? priceText(price) : '免费'
-        else if (!machine?.rate && (cloud || platform?.billed)) cost = '价格未知'
-        else if (id === undefined || (machine && !machine.rate)) cost = '免费'
         const local = !cloud && id === undefined
         const checked = m.backend === at && check?.ok ? check.seconds : undefined
         // A generic duration in the catalog or a check does not time this workload on this computer.
@@ -825,6 +938,7 @@ export function PlaceChooser({
         const description = [
           why,
           weights,
+          hourly,
           ...stats.map(([label, value]) => `${label}：${value}`),
           recommend && `推荐：${facts.reason}`,
           facts?.fastest && '最快',
@@ -847,7 +961,7 @@ export function PlaceChooser({
               <span className="place-name">
                 {machine?.engines.find((e) => e.id === m.backend)?.name ?? where}
                 {machine ? <MachineChip m={machine} /> : <Chip tone={cloud ? 'info' : 'neutral'}>{placeKind(info, m.backend)}</Chip>}
-                {machine && <RateChip m={machine} />}
+                {machine && hourly && <RateChip m={machine} />}
                 {recommend && (
                   <Chip tone="accent" tip={facts.reason}>
                     推荐
@@ -885,7 +999,10 @@ export function PlaceChooser({
             {!blocker && !!m.lacking?.length && platform && (
               <button
                 className="link"
-                onClick={() => (isFile(m) ? open({ ...placeAt('models'), search: m.name }) : onKeys(platform.plugin))}
+                onClick={() => {
+                  if (!isFile(m)) return onKeys(platform.plugin)
+                  open(modelAt(m.id, library.find((f) => f.id === m.id)?.card.name ?? m.name))
+                }}
               >
                 {isFile(m) ? '去模型库' : '去引擎与平台'}
               </button>
@@ -934,9 +1051,21 @@ export function ModelMenu({
   onKeys(plugin: string): void
 }) {
   const [asking, setAsking] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const envs = useStore(store, (s) => s.envs)
+  const canBrowse = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
+  const manages = useStore(store, (s) => holds(s, 'admin'))
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
+  const choose = (model: string, backend: string) => {
+    if (saving) return
+    setSaving(true)
+    void api.runOn(model, backend).then(close, (error: unknown) => {
+      setSaving(false)
+      act.failed(error)
+    })
+  }
   if (asking) {
+    const row = listed.find((r) => r.model.id === asking)
     return (
       <PlaceChooser
         {...context}
@@ -949,29 +1078,36 @@ export function ModelMenu({
         model={asking}
         tier={tier}
         ask
-        choose={(backend) => void api.runOn(asking, backend).then(close, act.failed)}
+        {...(row && !row.plan && { places: row.places })}
+        choose={(backend) => choose(asking, backend)}
         onKeys={onKeys}
       />
     )
   }
   return (
     <ModelPicker
+      store={store}
+      tier={tier}
       doc={doc}
       info={info}
+      library={canBrowse ? library : undefined}
+      manages={manages}
       families={families}
       envs={envs}
       listed={listed}
       picked={picked}
       auto={auto}
-      pick={(model) => {
+      pick={(model, backend) => {
+        if (saving) return
         pick(model)
-        if (model && asksWhere(info, model)) setAsking(model)
+        if (backend !== undefined) choose(model, backend)
+        else if (model && asksWhere(info, model)) setAsking(model)
         else close()
       }}
       onKeys={onKeys}
-      onMachine={(machine) => {
+      open={(to) => {
         close()
-        jump(store, machineCard(machine))
+        jump(store, to)
       }}
     />
   )

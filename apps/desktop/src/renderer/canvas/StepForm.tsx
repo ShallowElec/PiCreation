@@ -15,6 +15,7 @@ import { PluginMount } from '../plugins/PluginMount'
 import { OWN_MACHINE } from '../labels'
 import { useStore, type Store } from '../store'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
+import { PlaceAction } from './cardControls/RecipeChips'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import {
   CropRatios,
@@ -34,6 +35,7 @@ import { seedField, unmasked } from './editPage'
 import { useTaskNeed } from './FirstUse'
 import { placeName, taskRows } from './ModelPicker'
 import { isPaid, runTaskOn, SmallToolPlace, useTaskPlatform } from './objectPlace'
+import { StudioColor } from './studio/PictureSurface'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -78,7 +80,7 @@ const KIT = { Field, Text, Slider, NumberField, Choice }
 /** How a step's form is told of a change: `onChange` sends it at once, `onType` as it is written, until `onLeave`. */
 interface Changes {
   onChange(patch: Settings): void
-  /** Words as they are written; `composing` while an input method still puts them together. */
+  /** A continuous change, such as typing or dragging in a colour picker; `composing` while an input method puts words together. */
   onType(patch: Settings, composing: boolean): void
   onLeave(): void
 }
@@ -135,7 +137,7 @@ function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribut
   const fields = !unmasked(step, settings, own, models)
     ? all
     : all.flatMap(([key, f]): typeof all =>
-        f.type === 'number' && f.strength ? [] : [[key, f.type === 'text' ? { ...f, ...f.unmasked } : f]],
+        f.type === 'number' && (f.strength || f.feather) ? [] : [[key, f.type === 'text' ? { ...f, ...f.unmasked } : f]],
       )
   const words = fields.some(([, f]) => f.type === 'mask') ? fields.filter(([, f]) => f.type === 'text') : []
   const ordered = [...words, ...fields.filter((f) => !words.includes(f))]
@@ -206,6 +208,15 @@ function StepField({
             />
           </span>
         </Field>
+      )
+    case 'color':
+      // A picker can send many colours in one drag. Opening it again starts another undo step, even without a blur.
+      return (
+        typeof value === 'string' && (
+          <div onBlur={onLeave} onClick={onLeave}>
+            <StudioColor label={f.title} value={value} change={(color) => onType({ [key]: color }, false)} />
+          </div>
+        )
       )
     case 'number':
     case 'boolean':
@@ -299,6 +310,7 @@ function ModelFields({
   pick,
 }: Pick<FormProps, 'store' | 'check' | 'models'> & { title: string; task: string; id: string; pick(id: string): void }) {
   const able = taskRows(models, task)
+  const eligible = able.find((r) => r.model.id === id)?.places
   const tasks = useMemo(() => [task] as const, [task])
   const need = useTaskNeed(store, tasks)
   const here = useStore(store, (s) => OWN_MACHINE[s.server ? 'server' : 'here'].name)
@@ -345,13 +357,15 @@ function ModelFields({
         </Field>
       ) : where === undefined ? (
         <Field label="运行于">
-          <Chip
-            label={<span className="card2d-value">{at === undefined ? '未选运行位置' : placeName(models, at).name}</span>}
-            warn={at === undefined}
-            wide
-          >
-            {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
-          </Chip>
+          <PlaceAction store={store} model={id} places={eligible ?? []}>
+            <Chip
+              label={<span className="card2d-value">{at === undefined ? '未选运行位置' : placeName(models, at).name}</span>}
+              warn={at === undefined}
+              wide
+            >
+              {(close) => <PlaceChoice store={store} model={id} tier="" {...(eligible && { places: eligible })} close={close} />}
+            </Chip>
+          </PlaceAction>
         </Field>
       ) : (
         // Its place is kept until the first check answers, so nothing moves as that comes.

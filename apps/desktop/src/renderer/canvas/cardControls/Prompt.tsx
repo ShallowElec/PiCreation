@@ -1,7 +1,7 @@
-import { promptOf, promptSource, type Recipe } from '@picreation/kernel/shared/image'
+import { promptOf, type Recipe } from '@picreation/kernel/shared/image'
 import { withSettings, type Described } from '@picreation/kernel/shared/shotWords'
 import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../../actions'
 import { ChevronDown, Copy, Text as TextGlyph, Undo, Unlink } from '../../icons'
 import { useStore, type State, type Store } from '../../store'
@@ -10,6 +10,22 @@ import { Chip, Text } from '../controls'
 import { JoinItems } from '../EdgeChip'
 import { revealRunPrice } from '../prices'
 import { joinName, templateJoin } from '../wires'
+
+/** Leaving one field must not clear the preview of the next, even on the same card. */
+export function useWordDraft(store: Store, id: string, text: string, negative = false) {
+  const editing = useRef<State['promptDraft']>(null)
+  const clear = useCallback(() => {
+    if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
+    editing.current = null
+  }, [store])
+  useEffect(() => clear, [clear, id, text])
+  const preview = (next: string) => {
+    if (next === text) return clear()
+    editing.current = { id, text: next, ...(negative && { negative: true as const }) }
+    store.set({ promptDraft: editing.current })
+  }
+  return { preview, clear }
+}
 
 /**
  * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field
@@ -41,24 +57,15 @@ export function PromptField({
   const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
   /** What the field showed as the person began to write, and the picture's own prompt then: none while it follows its shot. */
   const began = useRef<{ text: string; prompt: string }>(undefined)
-  const editing = useRef<State['promptDraft']>(null)
-  useEffect(
-    () => () => {
-      if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
-    },
-    [store, id, text],
-  )
+  const { preview, clear } = useWordDraft(store, id, text)
   const change = (written: string, was: string) => {
     if (began.current?.text !== was) began.current = { text: was, prompt: recipe.prompt }
-    if (!promptSource(store.state.doc, id)) return
-    const next = written.trim() ? written : shot
-    editing.current = next === text ? null : { id, text: next }
-    store.set({ promptDraft: editing.current })
+    preview(written.trim() ? written : shot)
   }
   const commit = (prompt: string) => {
     act.setRecipe(store, id, { prompt }, { prompt: began.current?.prompt ?? recipe.prompt })
     began.current = undefined
-    if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
+    clear()
   }
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
@@ -133,9 +140,9 @@ export function PromptWith({
   const text = useMemo(() => readText(node), [node])
   const [fullOpen, setFullOpen] = useState(true)
   useEffect(() => setFullOpen(true), [target, from, mode])
-  const typed = useStore(store, (s) => (target && s.promptDraft?.id === target ? s.promptDraft.text : undefined))
-  const words = text?.text ?? ''
-  const composed = withSettings(composePrompt(typed ?? prompt, words, mode), settings)
+  const draft = useStore(store, ({ promptDraft: d }) => (d && !d.negative && (d.id === target || d.id === from) ? d : null))
+  const words = draft?.id === from ? draft.text : (text?.text ?? '')
+  const composed = withSettings(composePrompt(draft && draft.id === target ? draft.text : prompt, words, mode), settings)
   const wraps = templateJoin(mode, words)
   const replaced = replacesOwn(words, mode)
   const tip = wraps ? composed : words

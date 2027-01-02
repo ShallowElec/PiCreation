@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-basic",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "name": "基础编辑",
-  "description": "基础编辑步骤：局部重绘、擦除、扩图、裁剪、放大和调整。",
+  "description": "基础编辑步骤：局部重绘、擦除、只改颜色、扩图、裁剪、放大和调整。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-basic",
-  "engines": { "@picreation/plugin-api": "^0.7.3" },
+  "engines": { "@picreation/plugin-api": "^0.7.18" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
@@ -98,7 +98,7 @@
         "order": 2,
         "verb": "重绘",
         "hue": 305,
-        "version": 2,
+        "version": 3,
         "media": ["image"],
         "settings": {
           "mask": { "type": "mask", "title": "重绘区域", "required": "在图上涂出要重绘的部分" },
@@ -109,13 +109,23 @@
             "unmasked": { "placeholder": "描述选区里要画什么", "required": "写下选区里要画什么" }
           },
           "strength": { "type": "number", "title": "重绘幅度", "min": 0.1, "max": 1, "step": 0.05, "format": "percent", "strength": true },
+          "feather": {
+            "type": "number",
+            "title": "边缘过渡",
+            "description": "选区外多宽的一圈逐渐融入原图。0 时只改选区内。",
+            "min": 0,
+            "max": 0.2,
+            "step": 0.01,
+            "format": "percent",
+            "feather": true
+          },
           "count": { "type": "count", "title": "数量", "max": 4 },
           "model": { "type": "model", "title": "模型", "task": "inpaint" },
           "seed": { "type": "seed" }
         },
-        "defaults": { "mask": null, "prompt": "", "strength": 1, "count": 1, "model": "", "seed": null },
+        "defaults": { "mask": null, "prompt": "", "strength": 1, "feather": 0.04, "count": 1, "model": "", "seed": null },
         "agent": {
-          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description; a model that edits from words needs one that says what to draw there), strength (0.1 to 1) and model (empty lets the app choose)."
+          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description; a model that edits from words needs one that says what to draw there), strength (0.1 to 1), feather (0 to 0.2: how far past the area it fades into the picture, 0 changes the area alone) and model (empty lets the app choose)."
         }
       },
       {
@@ -136,6 +146,26 @@
         "defaults": { "mask": null, "model": "" },
         "agent": {
           "description": "Takes out what the person marks (mask), its shadow too when that is marked, and makes up the background behind it from what is round it. Takes no prompt."
+        }
+      },
+      {
+        "id": "recolor",
+        "name": "只改颜色",
+        "description": "改变选区的颜色，保留明暗层次。要添加新内容，请用局部重绘",
+        "icon": "adjust",
+        "group": "change",
+        "order": 4,
+        "verb": "改色",
+        "hue": 2,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "mask": { "type": "mask", "title": "选区", "required": "在图上涂出要改色的部分" },
+          "color": { "type": "color", "title": "目标颜色" }
+        },
+        "defaults": { "mask": null, "color": "#d64c46" },
+        "agent": {
+          "description": "Changes the painted area (mask) to the chosen color (#RRGGBB), keeping its shading and transparency. No engine or cost. To draw new content, use inpaint instead."
         }
       },
       {

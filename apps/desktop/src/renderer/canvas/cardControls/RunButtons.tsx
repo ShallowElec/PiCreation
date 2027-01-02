@@ -8,10 +8,12 @@ import { mayContinue } from '../../chrome/queue'
 import { useKeyOf } from '../../registry'
 import { awaitStart, StartMenu } from '../../firstRun/start'
 import { holds, useStore, type Store } from '../../store'
+import type { ForRun, PicturePlan } from '../engineTime'
 import type { useNewCost } from '../hooks/useCheck'
 import { runClick, saidOf, useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
 import { heldCost, ReadinessChip, useServerRate } from '../RecipeBar'
+import { PlaceAction } from './RecipeChips'
 import { busy, startsFrom, type CardActions } from './run'
 import { estimateText, estimateTip, inputShortLabel, mayCost, timingOf, useRunGo } from './runCheck'
 import { DeclinedMenu, TierMenu } from './RunMenus'
@@ -50,6 +52,20 @@ export function RunGo({
 }) {
   const said = useRunGo(store, id, recipe, made, run, freshness, others)
   return <RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} apart={apart} />
+}
+
+/** The run key still opens the full chooser; only pressing a named target can authorize a location. */
+function WhereToRun({ store, model, stop, go, ...context }: ForRun & { store: Store; model: string; stop: PlaceBlocker; go(): void }) {
+  return (
+    <span className="card2d-go blocked" data-choose-place>
+      <PlaceAction store={store} model={model} look="card2d-run" {...context}>
+        <button type="button" className="card2d-run" aria-description={stop.reason} data-tip={stop.reason} onClick={runClick(store, go)}>
+          <Generate />
+          <span className="card2d-warn">{stop.label}</span>
+        </button>
+      </PlaceAction>
+    </span>
+  )
 }
 
 /**
@@ -92,6 +108,8 @@ export function RunButton({
   if (busy(run)) return null
   if (stopped) return <Stopped said={stopped} />
   if (ordering) return <Stopped said="生成中" icon={<Generate />} />
+  if (!studio && blocked?.fix === 'choose' && model !== undefined)
+    return <WhereToRun store={store} model={model} node={id} stop={blocked} go={go} />
   const button = (
     <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
       <button
@@ -158,6 +176,7 @@ function Estimate({ text, timing }: { text: string; timing: string | undefined }
 export function DraftGo({
   store,
   recipe,
+  draft,
   cost,
   blocked,
   issue,
@@ -170,6 +189,7 @@ export function DraftGo({
 }: {
   store: Store
   recipe: Recipe
+  draft?: PicturePlan
   cost: ReturnType<typeof useNewCost>
   blocked: PlaceBlocker | null
   issue?: string | null | undefined
@@ -187,6 +207,8 @@ export function DraftGo({
   const rate = useServerRate(store, models)
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
+  if (blocked?.fix === 'choose')
+    return <WhereToRun store={store} model={recipe.model} draft={draft ?? { recipe, sockets: [] }} stop={blocked} go={go} />
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
   const estimated = blocked || inputLabel ? null : cost
   const unknownCost = !!estimated?.unpriced
@@ -213,7 +235,7 @@ export function DraftGo({
           onClick={runClick(store, go)}
         >
           <Generate />
-          {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
+          {!inputLabel && <span className="card2d-value">生成</span>}
           {(blocked || inputLabel) && <span className="card2d-warn">{blocked ? blocked.label : inputLabel}</span>}
           {!apart && took}
         </button>

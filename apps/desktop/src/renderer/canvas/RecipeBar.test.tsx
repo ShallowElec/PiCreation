@@ -5,6 +5,7 @@ import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/
 import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadGroup, LibraryEntry } from '@picreation/kernel/shared/models'
 import type { JobCheck, ShownPrice } from '@picreation/kernel/shared/places'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
@@ -14,6 +15,7 @@ import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { OFFERED } from '../chrome/settings/Models'
 import { commandsOf, mount } from '../fakeDom'
+import { signedInAgent } from '../fakeProject'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
@@ -65,6 +67,7 @@ const reported = (ready: boolean) =>
 /** A first run's page: no model saved as the default yet, as none was offered when the settings were made. */
 function firstRun() {
   const session = {
+    project: { dir: '/projects/sea', name: '海' },
     document: { nodes: {}, edges: {} },
     rev: 0,
     runs: [],
@@ -73,7 +76,7 @@ function firstRun() {
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
     models: { models: [] },
     plugins: { plugins: [], problems: [] },
-    preferences: { depthView: true },
+    preferences: { depthView: true, agent: { provider: null, model: null } },
     gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     contributions: { entries: [] },
     downloads: { downloads: [] },
@@ -216,6 +219,85 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.
   expect(seen.draft?.recipe).toMatchObject(made)
 })
 
+function englishOnly() {
+  const info = reported(true)
+  return { ...info, models: info.models.map((m) => ({ ...m, promptLanguages: ['en'] })) }
+}
+
+it('keeps Enter from sending a draft mid-translation and previews both prompts as they will be sent', async () => {
+  const store = firstRun()
+  store.set({ backend: englishOnly(), agent: signedInAgent })
+  const create = vi.fn()
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const recipe = { ...act.newRecipe(store, '灯塔'), negative: '水印' }
+  const { page, seen } = drafting(store, { recipe, create })
+  await page.click('翻译成英文（2 段）')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  expect(create).not.toHaveBeenCalled()
+  await page.settle(() => answer.resolve(['a lighthouse', 'watermark']))
+  await page.click(SETTINGS)
+  await page.click('提交内容')
+  expect(page.text().split('提交内容').at(-1)).toContain('提示词a lighthouse反向提示词watermark')
+  await page.click(SETTINGS)
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  expect(create).toHaveBeenCalledOnce()
+  expect(seen.draft?.recipe).toMatchObject({
+    prompt: '灯塔',
+    negative: '水印',
+    english: [
+      { of: '灯塔', text: 'a lighthouse' },
+      { of: '水印', text: 'watermark' },
+    ],
+  })
+})
+
+it('discards the old translation when a draft is edited and still permits generation with the new original', async () => {
+  const store = firstRun()
+  store.set({ backend: englishOnly(), agent: signedInAgent })
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const create = vi.fn()
+  const { page, seen } = drafting(store, { create, recipe: act.newRecipe(store, '灯塔') })
+  await page.click('翻译成英文')
+  await page.type('描述你想要的画面，回车生成', '码头')
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
+  expect(seen.draft?.recipe.prompt).toBe('码头')
+  expect(seen.draft?.recipe.english).toBeUndefined()
+})
+
+it('a draft learns that a newly installed model cannot read its words before an automatic run but can run as written', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(false), agent: signedInAgent })
+  const create = vi.fn()
+  const { page } = drafting(store, { create, recipe: act.newRecipe(store, '灯塔') })
+  await page.settle(() => awaitStart(store, { call: Promise.resolve() }))
+  await page.settle(() => store.set({ backend: englishOnly() }))
+  expect(create).not.toHaveBeenCalled()
+  expect(page.text()).toContain('sketch 看不懂中文提示词')
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('a draft waiting for installation can translate before the model arrives and starts with that English only once', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(false), agent: signedInAgent })
+  const create = vi.fn()
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const { page, seen } = drafting(store, { create, recipe: act.newRecipe(store, '灯塔') })
+  await page.settle(() => awaitStart(store, { call: Promise.resolve(), unreadBy: 'SD 1.5' }))
+  expect(page.text()).toContain('SD 1.5 看不懂中文提示词')
+  await page.click('翻译成英文')
+  await page.settle(() => store.set({ backend: englishOnly() }))
+  expect(create).not.toHaveBeenCalled()
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] })
+  expect(create.mock.calls).toEqual([[true, []]])
+})
+
 it('a new picture made the same as another takes its seed in one press of its ⚙ menu', async () => {
   const store = firstRun()
   store.set({ backend: reported(true) })
@@ -223,6 +305,23 @@ it('a new picture made the same as another takes its seed in one press of its �
   await page.click(SETTINGS)
   await page.click('用原图的种子')
   expect(seen.draft?.recipe.seed).toBe(1942)
+})
+
+it('a copy with a missing model opens the model picker instead of submitting until a replacement is chosen', async () => {
+  noFavourites()
+  const store = firstRun()
+  const recipe = { ...act.newRecipe(store), model: 'original', prompt: '灯塔', seed: 0 }
+  const create = vi.fn()
+  const { page, seen } = drafting(store, { recipe, sameSeed: 0, create })
+  await page.settle(() => store.set({ backend: reported(true) }))
+  expect(seen.draft?.recipe).toEqual(recipe)
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  expect(create).not.toHaveBeenCalled()
+  await page.fire('click', 'sketch')
+  expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', prompt: '灯塔', seed: 0 })
+  expect(create).not.toHaveBeenCalled()
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
 })
 
 it('a new picture’s input is disconnected from its ⚙ menu', async () => {
@@ -409,7 +508,7 @@ const noFavourites = () =>
 
 it.each([
   ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
-  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '未选运行位置'],
+  ['asks where its model runs when several backends offer it', twice(), '在哪里运行', '未选运行位置'],
   ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
   noFavourites()
@@ -421,7 +520,7 @@ it.each([
   await page.click(run)
   expect(create).toHaveBeenCalledTimes(run === '生成' ? 1 : 0)
   // Not made, it opens what fixes it: the chooser of where its model runs.
-  expect(page.text().includes('选择「sketch」的运行位置')).toBe(run !== '生成')
+  expect(page.text().includes('「sketch」在哪里运行')).toBe(run !== '生成')
 })
 
 it('a new picture whose model is kept on a backend that cannot run it is not made, says why and offers the fix', async () => {
@@ -468,7 +567,7 @@ it.each([
   ['asks where a model several backends offer runs', twice(), true],
 ])('picking a model %s', async (_, backend, asks) => {
   const page = await picking(backend)
-  expect(page.text().includes('选择「sketch」的运行位置')).toBe(asks)
+  expect(page.text().includes('「sketch」在哪里运行')).toBe(asks)
 })
 
 it('keeps where a model runs once it is chosen', async () => {
@@ -517,8 +616,7 @@ async function remotely(state: MachineState) {
   } as unknown as BackendInfo
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  await page.click('sketch')
-  await page.fire('click', 'sketch')
+  await page.click('未选运行位置')
   return page
 }
 
@@ -550,7 +648,7 @@ it.each<[string, MachineState, string, string]>([
 
 it('the chooser of where a model runs shows no time where it has none to go by', async () => {
   const page = await picking(twice())
-  expect(page.text()).toContain('选择「sketch」的运行位置')
+  expect(page.text()).toContain('「sketch」在哪里运行')
   expect(page.text()).not.toContain('约')
 })
 
@@ -755,20 +853,57 @@ it('a start whose download runs says how long it still takes and how fast it com
   expect(text).toMatch(/25%.*剩余约 6 分 24 秒.*速度8\S* MB\/s/)
 })
 
-it('a start whose download failed says why, and 重试 on its card asks for it again for the same picture', async () => {
-  const startStarter = vi.spyOn(api, 'startStarter').mockReturnValue(new Promise(() => undefined))
+it('a start whose download failed says why, and 重试 on its card resumes just that download for the same picture', async () => {
+  const startStarter = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const resume = vi.spyOn(api, 'resumeDownload').mockReturnValue(new Promise(() => undefined))
   const store = fetching({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试' })
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
   const { page, text } = await startCard(store, { call: 'taken', plan: 'p/sdxl', backend: 'local' })
   expect(text).toContain('下载失败无法连接下载源：检查网络或代理后重试')
   await page.click('重试')
-  expect(startStarter).toHaveBeenCalledExactlyOnceWith('p/sdxl')
+  expect(resume).toHaveBeenCalledExactlyOnceWith('d', { starter: 'p/sdxl' })
+  expect(startStarter).not.toHaveBeenCalled()
   expect(page.text()).toContain('下载中')
   expect(store.state.awaitingStart).toMatchObject({ call: 'asking', plan: 'p/sdxl', backend: 'local', picture: 'n' })
 })
 
+it('a saved picture on a page without permission to install still shows why the download failed, but not a retry', async () => {
+  const store = fetching({ state: 'failed', problem: '无法连接下载源' })
+  const { page, text } = await startCard(store, { call: 'taken', plan: 'p/sdxl' })
+  expect(text).toContain('下载失败无法连接下载源')
+  expect(page.said()).not.toContain('重试')
+})
+
+it('a download paused while the retry checks space stays paused and shows no stale speed or time', async () => {
+  const disk = Promise.withResolvers<{ free: number; total: number }>()
+  vi.spyOn(api, 'libraryDisk').mockReturnValueOnce(disk.promise)
+  const resume = vi.spyOn(api, 'resumeDownload').mockClear().mockResolvedValue(undefined)
+  const store = fetching({ state: 'failed', size: 1000 })
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
+  const { page } = await startCard(store, { call: 'taken', plan: 'p/sdxl' })
+  await page.click('重试')
+  const before = store.state.downloads
+  const paused = { ...before.downloads[0]!, state: 'paused' as const, etaSeconds: 180, bytesPerSecond: 100 }
+  await page.settle(() => store.set({ downloads: { ...before, downloads: [paused] } }))
+  await page.settle(() => disk.resolve({ free: 2000, total: 5000 }))
+  expect(page.text()).toContain('已暂停')
+  expect(page.text()).not.toMatch(/剩余|速度/)
+  expect(page.said()).not.toContain('重试')
+  expect(resume).not.toHaveBeenCalled()
+})
+
+it('a request refused before anything queued retries the original plan, not a different download', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const store = firstRun()
+  store.set({ backend: reported(false), components: [], principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
+  const { page } = await startCard(store, { call: 'failed', plan: 'p/sdxl', refused: { message: '读不到模型网站' } })
+  await page.click('重试')
+  expect(start).toHaveBeenCalledExactlyOnceWith('p/sdxl')
+})
+
 it('a start that failed has no 重试 once the engine that offered it is gone', async () => {
   const store = firstRun()
-  store.set({ backend: reported(false), components: [] })
+  store.set({ backend: reported(false), components: [], principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
   const { page, text } = await startCard(store, { call: 'failed', refused: { message: '读不到模型网站' } })
   expect(text).toContain('下载失败读不到模型网站')
   expect(page.said()).not.toContain('重试')
@@ -781,7 +916,7 @@ it('重试 on the card of a recommended start fetches again what of it is not th
   model!.state = 'failed'
   model!.problem = '磁盘空间不足'
   const store = firstRun()
-  store.set({ backend: info, components: [] })
+  store.set({ backend: info, components: [], principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
   const { page, text } = await startCard(store, { call: 'taken', backend: 'local' })
   expect(text).toContain('下载失败磁盘空间不足')
   await page.click('重试')
@@ -1267,6 +1402,119 @@ function Drafts({ store, see }: { store: Store; see(now: DraftState): void }) {
     />
   ) : null
 }
+
+it('leaving a translating draft saves its English on the picture it becomes, not on the next draft', async () => {
+  const store = firstRun()
+  store.set({ rev: 1, agent: signedInAgent, backend: englishOnly() })
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  let drafting = {} as DraftState
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await page.click('翻译成英文')
+  await page.settle(() => {
+    void drafting.finishDraft(false)
+    drafting.startDraft({ x: 400, y: 0 }, [], act.newRecipe(store, '灯塔'))
+  })
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  expect(commandsOf(execute)).toMatchObject([
+    { command: 'node.create', args: { params: { recipe: { prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] } } } },
+  ])
+  expect(drafting.draft?.recipe.english).toBeUndefined()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each<[string, boolean]>([
+  ['before the preceding draft fails', false],
+  ['after the preceding draft fails and the canvas reopens', true],
+])('a paid translation follows a queued draft back to its field when it arrives %s', async (_, reopen) => {
+  const store = firstRun()
+  store.set({ agent: signedInAgent, backend: englishOnly() })
+  const first = Promise.withResolvers<never>()
+  const execute = vi.spyOn(api, 'execute').mockClear().mockReturnValue(first.promise)
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  let drafting = {} as DraftState
+  const canvas = () => <Drafts store={store} see={(now) => (drafting = now)} />
+  const page = mount(canvas())
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, 'the sea')))
+  await page.settle(() => void drafting.finishDraft(false))
+  await page.settle(() => drafting.startDraft({ x: 500, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await page.click('翻译成英文')
+  await page.settle(() => void drafting.finishDraft(false))
+  if (reopen) page.show(null)
+  else await page.settle(() => answer.resolve(['a lighthouse']))
+  await page.settle(() => first.reject(new KernelError('unavailable', '未连接')))
+  if (reopen) {
+    page.show(canvas())
+    await page.settle(() => answer.resolve(['a lighthouse']))
+  }
+  expect(execute).toHaveBeenCalledOnce()
+  expect(drafting.draft?.recipe).toMatchObject({ prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] })
+  expect(page.text()).toContain('a lighthouse')
+})
+
+it.each<[string, 'early' | 'late' | 'left' | 'away', boolean, string[][]]>([
+  ['before translation finishes', 'late', false, [['a']]],
+  ['after translation finishes', 'early', false, [['a']]],
+  ['but the English cannot be saved', 'late', true, []],
+  ['after the draft was left on the canvas', 'left', false, []],
+  ['after the draft was left, with no canvas open', 'away', false, []],
+])('a lost creation reply recovered %s waits for the same card to have the saved translation', async (_, timing, refuse, runs) => {
+  const store = firstRun()
+  store.set({ documentId: 'open', rev: 1, agent: signedInAgent, backend: englishOnly() })
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const save = Promise.withResolvers<void>()
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockImplementation(async ({ command, args }) => {
+      if (command === 'node.create') throw new TypeError('Failed to fetch')
+      await save.promise
+      if (refuse) throw new KernelError('invalid', '未保存')
+      const node = store.state.doc.nodes.a!
+      const patch = (args as { recipe: Partial<Recipe> }).recipe
+      const recipe = { ...readImage(node)!.recipe!, ...patch }
+      const after = { ...node, params: { ...node.params, recipe } }
+      const changes = [{ table: 'nodes' as const, id: 'a', after }]
+      store.update({ broadcast: { rev: 2, command, actor: 'user', changes }, history: {} })
+      return { ok: true, result: null, rev: 2 }
+    })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  let drafting = {} as DraftState
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await page.settle(() => void drafting.finishDraft(true))
+  const { position, params } = execute.mock.calls[0]![0].args as NodeRecord
+  const a = { id: 'a', type: IMAGE, position, params }
+  await page.click('翻译成英文')
+  if (timing === 'early') await page.settle(() => answer.resolve(['a lighthouse']))
+  const left = timing === 'left' || timing === 'away'
+  if (left) await page.settle(() => void drafting.finishDraft(false))
+  if (timing === 'away') page.show(null)
+  await page.settle(() => store.set({ doc: { nodes: { a }, edges: {} } }))
+  if (left) await page.settle(() => void act.run(store, ['a']))
+  expect(run).not.toHaveBeenCalled()
+  if (timing !== 'early') await page.settle(() => answer.resolve(['a lighthouse']))
+  expect(run).not.toHaveBeenCalled()
+  expect(commandsOf(execute).at(-1)).toMatchObject({
+    command: 'image.setRecipe',
+    args: { id: 'a', recipe: { english: [{ of: '灯塔', text: 'a lighthouse' }] } },
+  })
+  await page.settle(() => save.resolve())
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(runs)
+  // Leaving the draft did not request a run, but a new press once the translation is saved is valid.
+  if (left) await page.settle(() => void act.run(store, ['a']))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(refuse ? [] : [['a']])
+})
 
 const yuan = (amount: number): ShownPrice => ({ cost: { amount, currency: 'CNY' } })
 const other = { model: 'other', tier: 'high' }

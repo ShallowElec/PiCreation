@@ -8,11 +8,13 @@
 import { draftSampling, fitChange, takes, type Recipe } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../actions'
+import { translated } from '../actions/translation'
 import { StartWays, type StartAsk } from '../firstRun/paths'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { holds, useStore, type Store } from '../store'
 import { DraftGo, RecipeChips } from './CardControls'
+import { EnglishPrompt } from './EnglishPrompt'
 import { Text } from './controls'
 import { useNewPicture } from './hooks/useNewPicture'
 import { revealRunPrice, type SaidCost } from './prices'
@@ -29,7 +31,7 @@ export interface Starting {
   /** Makes the first picture with `recipe`, and runs it at the `cost` its button shows, none while it shows none. */
   make(recipe: Recipe, cost: SaidCost | undefined): void
   /** Puts a new picture with the words so far on the canvas, which waits on the start asked for and then runs. */
-  wait(prompt: string, ask: StartAsk): void
+  wait(recipe: Recipe, ask: StartAsk): void
   script(): void
   board(): void
   /** Asks for pictures and videos of this computer to put on the canvas. */
@@ -69,6 +71,18 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
   const lead = useRef<HTMLButtonElement>(null)
   const write = (prompt: string) => change((r) => ({ ...r, prompt }))
   const prompted = !able || takes(backend, recipe).prompt
+  const notice = (unreadBy?: string) => (
+    <EnglishPrompt
+      store={store}
+      runs={recipe}
+      unreadBy={unreadBy}
+      target={{
+        key: 'start',
+        put: (words) => change((now) => translated(store, now, now, recipe, words)),
+        drop: () => change((now) => ({ ...now, english: [] })),
+      }}
+    />
+  )
   // The ways to start say what is missing, which the 引擎与平台 icon then does not repeat with its mark.
   useEffect(() => {
     if (able) return
@@ -124,6 +138,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
         ) : (
           <p className="start-words">当前工作流不接收提示词</p>
         )}
+        {able && notice()}
         {able ? (
           <Settings
             store={store}
@@ -135,7 +150,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
             runKey={runKey}
           />
         ) : (
-          <StartWays store={store} lead={lead} started={(ask) => wait(recipe.prompt, ask)} />
+          <StartWays store={store} lead={lead} notice={notice} started={(ask) => wait(recipe, ask)} />
         )}
       </div>
       <div className="start-pictures">
@@ -202,6 +217,7 @@ function Settings({
   const backend = useStore(store, (s) => s.backend)
   const { blocked, issue, choosing, menu, go, cost } = useNewPicture({
     store,
+    target: 'start',
     recipe,
     picked,
     inputs: [],

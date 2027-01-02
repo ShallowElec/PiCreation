@@ -54,6 +54,69 @@
   gap: 6px;
 }
 
+/* Let the notice wrap independently of the buttons, so the price stays beside the actual run action. */
+.shot-actions :is(.shot-cell, .shot-ways):has(.chinese-unread) {
+  display: contents;
+}
+
+.board-page .chinese-unread {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+
+  & .ui-chip {
+    box-sizing: border-box;
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+.shot-actions .chinese-unread {
+  justify-content: center;
+}
+
+@container (width < 940px) {
+  .shot-actions .chinese-unread {
+    order: -1;
+    flex-basis: 100%;
+    gap: 4px 6px;
+  }
+
+  .shot-actions:has(.chinese-unread) .shot-make-price {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .board-shot:has(.chinese-unread) :is(.shot-text-input, .shot-tags button) {
+    scroll-margin-bottom: 128px;
+  }
+}
+
+/* A second line for translation still leaves half of a 620px window to the picture. */
+@container (width < 940px) and (height < 540px) {
+  .single:has(.chinese-unread) .board-top {
+    padding-block: 2px;
+  }
+
+  .board-shot:has(.chinese-unread) {
+    gap: 3px;
+
+    & .shot-text-input {
+      padding-block: 0;
+    }
+
+    & .shot-actions {
+      gap: 2px 6px;
+      margin-block: -2px;
+      padding-block: 2px;
+    }
+
+    & .chinese-unread button.ui-chip {
+      padding-block: 2px;
+    }
+  }
+}
+
 .shot-make-go {
   display: inline-flex;
   min-width: 0;

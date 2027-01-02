@@ -733,6 +733,23 @@ describe('models held on remote machines', () => {
     expect(library.state().models).toEqual([{ ...here, machines: { 'm-a': { present: true, checkedAt: 5 } } }])
   })
 
+  it('retains remote file settings separately without overwriting or persisting them in the local card', async () => {
+    const path = await safetensors(join(dir, 'mine/film.safetensors'), LORA)
+    const library = await open()
+    await library.import([path])
+    await library.idle()
+    const [local] = library.list()
+    await library.setCard(local!.id, { settings: { cfg: 0 } })
+    const copy = { ...held(local!.sha256!), card: { name: 'Remote', settings: { cfg: 5, steps: 8 } } }
+    library.held('remote', [copy])
+    expect(library.state().models[0]).toMatchObject({
+      card: { settings: { cfg: 0 } },
+      machines: { remote: { settings: { cfg: 5, steps: 8 } } },
+    })
+    library.held('remote', null)
+    expect(library.list()[0]?.card.settings).toEqual({ cfg: 0 })
+  })
+
   it('forgets what a machine held once it is not offered: its key goes from every entry, and an entry only it held goes', async () => {
     const lora = await safetensors(join(dir, 'mine/film.safetensors'), LORA)
     const library = await open()

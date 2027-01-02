@@ -251,13 +251,19 @@ function entered(draft: ProviderDraft, values: AskValues): Record<string, string
  */
 function about(draft: ProviderDraft, backend: Backend, untested: boolean): { keys: string[]; hosts: string[]; costs: string } {
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
+  const { currency, models } = draft.definition
+  const range = (amounts: number[]) => {
+    const [low, high] = [Math.min(...amounts), Math.max(...amounts)].map((amount) => money({ amount, currency }))
+    return low === high ? low : `${low}–${high}`
+  }
   const prices = backend.catalog().models.flatMap((m) => m.prices ?? [])
   const ranges = (Object.keys(per) as (keyof typeof per)[]).flatMap((unit) => {
     const amounts = prices.filter((p) => p.per === unit).map((p) => p.amount)
-    if (!amounts.length) return []
-    const [low, high] = [Math.min(...amounts), Math.max(...amounts)].map((amount) => money({ amount, currency: draft.definition.currency }))
-    return [`${per[unit]} ${low === high ? low : `${low}–${high}`}`]
+    return amounts.length ? [`${per[unit]} ${range(amounts)}`] : []
   })
+  let costs = ranges.length ? `按次付费：${ranges.join('，')}。` : '按次付费，平台没有公布价格。'
+  const inputs = models.flatMap(({ inputPrice }) => (inputPrice ? [inputPrice] : []))
+  if (inputs.length) costs += `${inputs.length < models.length ? '部分模型' : ''}每张输入图另收约 ${range(inputs)}。`
   const { keyHosts } = draft
   return {
     keys: [
@@ -265,7 +271,7 @@ function about(draft: ProviderDraft, backend: Backend, untested: boolean): { key
       ...(keyHosts.length > 3 ? [`会把它发送到 ${keyHosts.join('、')}`] : []),
     ],
     hosts: draft.hosts.map((host) => `会访问 ${host}`),
-    costs: ranges.length ? `按次付费：${ranges.join('，')}。` : '按次付费，平台没有公布价格。',
+    costs,
   }
 }
 

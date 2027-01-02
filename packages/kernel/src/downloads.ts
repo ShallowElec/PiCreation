@@ -20,6 +20,7 @@ import type { Net, Progress, Served, TransferOptions } from './net/service'
 import { writeAtomic } from './project'
 import type { DownloadGroup, DownloadPart, DownloadStage } from './shared/models'
 import { inWords, isFull, NO_ROOM, type Worded } from './shared/reason'
+import { KernelError } from './shared/rpc'
 
 /** What names one file to download, from a plugin: its canonical URLs, and the size, hash and headers it is fetched with. */
 const fileSchema = z.object({
@@ -278,7 +279,8 @@ export class Downloads {
 
   list(): DownloadInfo[] {
     return this.#items.map((item) => {
-      const progress = this.#running.get(item.id)?.progress
+      const running = this.#running.get(item.id)
+      const progress = item.state === 'running' && !running?.verifying && !running?.abort.signal.aborted ? running?.progress : undefined
       return {
         id: item.id,
         name: item.name,
@@ -370,6 +372,7 @@ export class Downloads {
       ...(state === 'done' && ended ? { ended } : {}),
       ...(page ? { page } : {}),
       ...(starter ? { starter } : {}),
+      ...(items.some((i) => i.cancelAt !== undefined || this.#cancelling.has(i.id)) ? { cancelPending: true } : {}),
     }
   }
 
@@ -409,6 +412,9 @@ export class Downloads {
     const work = workUnderWay.getStore()
     work?.signal.throwIfAborted()
     const same = this.#items.find((i) => i.file === wanted.file)
+    // A plugin retry must not replace a failed file while another page's cancellation still owns it.
+    if (same?.state === 'failed' && (same.cancelAt !== undefined || this.#cancelling.has(same.id)))
+      throw new KernelError('conflict', '下载已取消，无法重试')
     const held = same?.state === 'done' && this.#members(same.id).some(active)
     if (same && (active(same) || held)) {
       // Continuing the same model from the library must withdraw the group's pending cancellation.
@@ -513,9 +519,17 @@ export class Downloads {
     }
   }
 
-  /** Queues the paused and failed files of the download the file `id` is a part of again. */
-  resume(id: string): void {
+  /** A starter retry must still name its failed group at the moment it is queued, not merely when the page last saw it. */
+  resume(id: string, starter?: string): void {
     const members = this.#members(id)
+    const failed = members.some((i) => i.state === 'failed')
+    if ((failed || starter !== undefined) && members.some((i) => i.cancelAt !== undefined || this.#cancelling.has(i.id)))
+      throw new KernelError('conflict', '下载已取消，无法重试')
+    if (starter !== undefined) {
+      if (!failed || !members.some((i) => i.starter === starter)) throw new KernelError('conflict', '下载状态已变化，请查看下载队列')
+      if (members.some((i) => i.state === 'paused' || i.state === 'cancelled' || this.#running.get(i.id)?.abort.signal.aborted))
+        throw new KernelError('conflict', '下载已暂停或取消，请查看下载队列')
+    }
     this.#clearCancelSoon(members)
     for (const item of members) {
       if (item.cancelSoonState && this.#running.has(item.id)) continue
@@ -677,7 +691,12 @@ export class Downloads {
     }
     if (item.state === 'cancelled' || (item.state === 'done' && item.found)) return
     // Held for close(), or a cancel that ends while closing would be saved after the queue's last save.
-    await this.#hold(this.#discard(item, item.state === 'done').then(() => this.#end(item, 'cancelled')))
+    this.#cancelling.add(item.id)
+    try {
+      await this.#hold(this.#discard(item, item.state === 'done').then(() => this.#end(item, 'cancelled')))
+    } finally {
+      this.#cancelling.delete(item.id)
+    }
   }
 
   /**

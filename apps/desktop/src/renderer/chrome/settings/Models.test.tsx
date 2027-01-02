@@ -1,6 +1,7 @@
 import type { BackendInfo, BackendModel, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import { workload } from '@picreation/kernel/shared/performance'
 import type { Capability, LibraryItem, LibraryState } from '@picreation/plugin-api'
@@ -9,6 +10,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { EDITOR_TYPE } from '../../canvas/incoming'
+import { ModelMenu, recipeRows } from '../../canvas/ModelPicker'
 import { mount } from '../../fakeDom'
 import { familyNames } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
@@ -859,6 +861,7 @@ const holding = (models: LibraryModel[], backends: unknown[] = []) =>
       downloads: { downloads: [] },
       envs: [],
       contributions: { entries: [] },
+      plugins: { plugins: [{ id: 'studio.files', name: '画室笔记' }], problems: [] },
       preferences: { remoteMachines: false, modelsView: 'grid', modelsSort: 'name' },
       principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
     } as unknown as Session,
@@ -1080,6 +1083,157 @@ it('the details of a model file say what its engine takes it for', async () => {
   const { shown } = await withEditor()
   await shown.click('选择 FLUX.1 dev')
   expect(shown.text()).toContain('stable-diffusion.cppFlux.2按 klein 4B 运行')
+})
+
+const sheet = (plugin: string, data: Contribution<'modelSheets'>['data']): Contribution<'modelSheets'> => ({
+  kind: 'modelSheets',
+  id: 'poster',
+  plugin,
+  enabled: true,
+  builtIn: false,
+  version: '1.0.0',
+  data,
+})
+
+const guide = { source: 'official' as const, url: 'https://example.org/guide', checked: '2020-01-01' }
+
+it('a file with no engine shows only its repository’s sheet, falling back live as plugins are disabled', async () => {
+  const file = held('poster')
+  const entry = { ...file.entry!, kind: file.kind, architecture: 'base', source: { ref: { repo: 'studio/poster' } } }
+  const local = { ...file, name: entry.card.name, entry, runsOn: [] }
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [local], total: 1 })
+  const specific = sheet('studio.files', {
+    of: [{ repo: 'studio/poster' }],
+    facts: [
+      { ...guide, topic: 'writing', text: '先写主体' },
+      { ...guide, topic: 'writing', text: '再写光线', source: 'community', url: 'https://example.org/example', checked: '2020-02-05' },
+    ],
+  })
+  const general = sheet('studio.base', {
+    of: [{ family: 'base' }],
+    facts: [{ ...guide, topic: 'parameters', text: '建议 20 步', source: 'measured' }],
+  })
+  const store = holding([local])
+  const update = (...entries: Contribution[]) => store.set({ contributions: { entries } })
+  update(general, specific)
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 poster')
+  expect(shown.text()).toContain('资料来自 画室笔记')
+  expect(shown.text()).toMatch(/提示词写法.*先写主体.*官方.*2020-01-01.*再写光线.*社区.*2020-02-05/)
+  expect(shown.text()).toContain('推荐参数未知')
+  expect(shown.text()).not.toMatch(/建议 20 步|可能已过时/)
+  expect(shown.tagged('a')).toMatchObject([
+    { href: guide.url, target: '_blank', rel: 'noreferrer' },
+    { href: 'https://example.org/example', target: '_blank', rel: 'noreferrer' },
+  ])
+
+  await shown.settle(() => update(general, { ...specific, enabled: false }))
+  expect(shown.text()).toContain('资料来自 studio.base')
+  expect(shown.text()).toContain('建议 20 步实测')
+  expect(shown.text()).not.toMatch(/画室笔记|先写主体/)
+  await shown.settle(() => update({ ...general, enabled: false }))
+  expect(shown.text()).toContain('没有资料')
+  expect(shown.links()).toEqual([])
+  await shown.settle(() => update(specific))
+  expect(shown.text()).toContain('先写主体')
+  expect(shown.text()).not.toContain('没有资料')
+})
+
+async function openFromPicker(store: Store, name: string) {
+  const info = store.state.backend
+  const pick = vi.fn()
+  const shown = mount(
+    <ModelMenu
+      store={store}
+      info={info}
+      doc={{ nodes: {}, edges: {} }}
+      library={store.state.models.models}
+      gpu={store.state.gpu}
+      listed={recipeRows(info, defaultRecipe(store.state.settings, info), [])}
+      picked=""
+      tier="high"
+      pick={pick}
+      close={vi.fn()}
+      onKeys={vi.fn()}
+    />,
+  )
+  await shown.click(`查看「${name}」的资料`)
+  expect(pick).not.toHaveBeenCalled()
+  expect(store.state.place).toMatchObject({ ...placeAt('models'), from: CANVAS })
+  shown.show(<Models store={store} />)
+  await shown.settle()
+  return shown
+}
+
+it('an engine’s own weights open the same sheet from the picker and from their row without a file in the index', async () => {
+  const { store } = comparing([full], [{ ...installed, identity: 'qwen-image-2.1' }])
+  const facts = sheet('studio.files', {
+    of: [{ identity: 'qwen-image-2.1' }],
+    facts: [{ ...guide, topic: 'writing', text: '把要写进图里的文字放在引号里' }],
+  })
+  store.set({ contributions: { entries: [facts] } })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
+  const shown = await openFromPicker(store, full.name)
+  expect(store.state.place.setting).toBe(itemOffered(installed.backend, installed.id))
+  expect(shown.text()).toContain('把要写进图里的文字放在引号里')
+  await shown.click('模型资料')
+  expect(shown.links()).toEqual([])
+  await shown.click('模型资料')
+  expect(shown.links().map((link) => link.href)).toEqual([guide.url])
+  expect(shown.said()).toContain('移除')
+})
+
+it('the picker finds a member’s exact platform model beyond the first page and credits a plugin absent from personal settings', async () => {
+  const cloud = model({
+    id: 'cloud:poster',
+    name: '海报',
+    source: 'cloud',
+    locations: [],
+    runsOn: ['bfl', 'fal'],
+    platforms: [{ backend: 'bfl' }, { backend: 'fal' }],
+  })
+  const store = holding([], [platform('bfl', 'valid'), platform('fal', 'valid')])
+  const m = { ...installed, id: cloud.id, name: cloud.name, identity: 'poster' }
+  const info = {
+    ...store.state.backend,
+    models: [
+      { ...m, backend: 'bfl', imageInputs: { maxImages: 3 } },
+      { ...m, backend: 'fal', imageInputs: { maxReferences: 6 } },
+    ],
+  }
+  const one = sheet('studio.files', {
+    of: [{ identity: 'poster' }],
+    facts: [
+      { ...guide, topic: 'input', text: '按序号指定参考图' },
+      { ...guide, topic: 'terms', text: '发布时须注明来源', url: 'https://example.org/terms' },
+    ],
+  })
+  store.set({
+    backend: info,
+    server: { name: '工作室', role: 'member' },
+    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] },
+    plugins: { ...store.state.plugins, plugins: [] },
+    contributions: { entries: [{ ...one, pluginName: '画室笔记' }] },
+  })
+  const others = Array.from({ length: 200 }, (_, i) => model({ id: `other:${i}`, name: cloud.name }))
+  vi.spyOn(api, 'queryModels').mockImplementation((query) => {
+    if (query.facets?.favourite) return Promise.resolve({ ...PAGE, models: [], total: 0 })
+    if (query.id === cloud.id && !query.text) return Promise.resolve({ ...PAGE, models: [cloud], total: 1 })
+    return Promise.resolve({ ...PAGE, models: others, total: others.length + 1 })
+  })
+  const shown = await openFromPicker(store, cloud.name)
+  expect(store.state.place.search).toBe('海报')
+  expect(shown.focused()).toBe('海报的模型详情')
+  expect(shown.text()).toContain('资料来自 画室笔记')
+  expect(shown.text()).toMatch(/Black Forest Labs.*输入图片上限3 张.*fal\.ai.*参考图上限6 张/)
+  expect(shown.text()).toContain('擅长未知不擅长未知')
+  expect(shown.text()).toContain('许可证未知')
+  expect(shown.text()).toContain('使用条款发布时须注明来源官方2020-01-01 核对可能已过时')
+  expect(shown.text().match(/可能已过时/g)).toHaveLength(1)
+  expect(shown.links().map((link) => link.href)).toEqual([guide.url, 'https://example.org/terms'])
+  await shown.click('新建图片')
+  expect(store.state.draftModel?.model).toBe(cloud.id)
 })
 
 it('a file recommends only a working engine and offers other weights as a separate download without switching models', async () => {

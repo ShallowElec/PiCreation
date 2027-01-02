@@ -10,6 +10,8 @@ import type { GatewayLink } from './gatewayLink'
 import type { PrefsStore } from './prefs'
 import { patched, type Person, type PersonPatch } from './workspace'
 
+type PersonListener = (account: string, rollback?: boolean) => void
+
 export interface PersonStore {
   /** Every account with something kept here, the owner first. */
   accounts(): string[]
@@ -22,8 +24,8 @@ export interface PersonStore {
   patch(account: string, patch: PersonPatch): Promise<void>
   /** Has the person's state at hand before they are served; returns at once where it always is. */
   load(account: string): Promise<void>
-  /** Hears the account whose pages are to be told of its state: it changed, or was first loaded; returns a function that stops. */
-  on(listener: (account: string) => void): () => void
+  /** A rollback updates the pages but is not new gateway data to migrate. */
+  on(listener: PersonListener): () => void
 }
 
 /**
@@ -32,7 +34,7 @@ export interface PersonStore {
  */
 export class PrefsPersons implements PersonStore {
   readonly #prefs: PrefsStore
-  readonly #listeners = new Set<(account: string) => void>()
+  readonly #listeners = new Set<PersonListener>()
 
   constructor(prefs: PrefsStore) {
     this.#prefs = prefs
@@ -57,14 +59,14 @@ export class PrefsPersons implements PersonStore {
     const { people } = this.#prefs.value
     const saved = this.#prefs.update(account === OWNER ? person : { people: { ...people, [account]: person } })
     // What pages keep a copy of. Another page would change it from the old one, and put back what was changed here.
-    const tell = () => {
-      if (patch.preferences || patch.settings) for (const listener of this.#listeners) listener(account)
+    const tell = (rollback = false) => {
+      if (patch.preferences || patch.settings) for (const listener of this.#listeners) listener(account, rollback)
     }
     tell()
     try {
       await saved
     } catch (error) {
-      tell()
+      tell(true)
       throw error
     }
   }
@@ -73,7 +75,7 @@ export class PrefsPersons implements PersonStore {
     return Promise.resolve()
   }
 
-  on(listener: (account: string) => void): () => void {
+  on(listener: PersonListener): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }
@@ -93,7 +95,7 @@ export class GatewayPersons implements PersonStore {
   readonly #loading = new Map<string, Promise<void>>()
   /** Each person's patches sent and not yet answered, in the order sent. */
   readonly #pending = new Map<string, PersonPatch[]>()
-  readonly #listeners = new Set<(account: string) => void>()
+  readonly #listeners = new Set<PersonListener>()
 
   constructor(own: PrefsPersons, gateway: GatewayLink) {
     this.#own = own
@@ -124,7 +126,7 @@ export class GatewayPersons implements PersonStore {
     } catch (error) {
       this.#answered(account, patch)
       // A page that asked for the state meanwhile was told of the patch.
-      if (patch.preferences || patch.settings) this.#changed(account)
+      if (patch.preferences || patch.settings) this.#changed(account, true)
       throw error
     }
   }
@@ -150,12 +152,12 @@ export class GatewayPersons implements PersonStore {
     return loading
   }
 
-  on(listener: (account: string) => void): () => void {
+  on(listener: PersonListener): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }
 
-  #changed(account: string): void {
-    for (const listener of this.#listeners) listener(account)
+  #changed(account: string, rollback = false): void {
+    for (const listener of this.#listeners) listener(account, rollback)
   }
 }

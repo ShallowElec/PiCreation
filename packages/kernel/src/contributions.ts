@@ -69,7 +69,16 @@ export class Contributions {
             }
             owners[kind].set(id, plugin)
           }
-          entries.push({ plugin, version, enabled, builtIn, kind, id, data } as Contribution)
+          entries.push({
+            plugin,
+            ...(kind === 'modelSheets' && { pluginName: manifest.name }),
+            version,
+            enabled,
+            builtIn,
+            kind,
+            id,
+            data,
+          } as Contribution)
         }
       }
     }

@@ -315,6 +315,11 @@ it.each<[string, (page: typeof api) => Promise<unknown>, string]>([
     (api) => api.agentLayout({ id: '1'.repeat(32), provider: 'faux', model: 'm', width: 1024, height: 768, prompt: '灯塔' }),
     '未连接，未发送',
   ],
+  [
+    'prompts to be translated',
+    (api) => api.agentTranslate({ id: '1'.repeat(32), provider: 'faux', model: 'm', texts: ['灯塔'] }),
+    '未连接，未发送',
+  ],
   ['a yes to a price', (api) => api.answerAsk('ask', { action: 'accept', values: {} }), '未连接，未发送'],
   ['an answer to an agent’s question', (api) => api.answerQuestion('question:1', { yes: {}, no: ['l1'] }), '未连接，未发送'],
   ['a click on an object', (api) => api.selectObject('a.png', []), '未连接，未选择'],

@@ -103,7 +103,8 @@ function categoryOf(p: PluginInfo, entries: readonly Contribution[], backends: r
     if (p.credentials.some((c) => c.getKeyUrl) || backends.some((b) => b.plugin === p.id && b.cloud && ownMachine(b))) return '云端平台'
     return '本地引擎'
   }
-  if (entries.some((e) => e.kind === 'sites' || e.kind === 'mirrors' || e.kind === 'modelFamilies')) return '模型与下载'
+  if (entries.some((e) => e.kind === 'sites' || e.kind === 'mirrors' || e.kind === 'modelFamilies' || e.kind === 'modelSheets'))
+    return '模型与下载'
   if (entries.some((e) => e.kind === 'editSteps' || e.kind === 'exporters')) return '创作工具'
   return '系统与扩展'
 }
@@ -526,6 +527,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
 const BRINGS: [Kind, string, string?][] = [
   ['backends', '运行位置'],
   ['modelFamilies', '基础模型'],
+  ['modelSheets', '模型资料'],
   ['editSteps', '编辑步骤'],
   ['sites', '模型网站', 'sites'],
   ['agentTools', 'Agent 工具'],

@@ -39,16 +39,26 @@ export class Offers implements Library {
     const files = this.#queued(model)
     const { problem, detail } = this.#refused.get(model.id) ?? files.find((d) => d.state === 'failed') ?? {}
     const coming = files.filter(active)
+    const bytes = Math.min(
+      size,
+      sum(files.map((d) => (d.state === 'cancelled' || (d.state === 'failed' && d.bytes === d.size) ? 0 : d.bytes))),
+    )
+    const speed = files.some((d) => d.state === 'paused' || d.state === 'failed' || d.state === 'cancelled')
+      ? 0
+      : sum(coming.map((d) => (d.state === 'running' ? (d.bytesPerSecond ?? 0) : 0)))
     const status: Pick<LibraryItem, 'state' | 'progress' | 'paused' | 'problem' | 'detail'> = coming.length
       ? {
           state: 'downloading',
           ...(coming.every((d) => d.state === 'paused') ? { paused: true } : {}),
-          progress: { fraction: Math.min(1, sum(files.map((d) => d.bytes)) / size) },
+          progress: {
+            fraction: bytes / size,
+            ...(speed > 0 && bytes < size ? { bytesPerSecond: speed, etaSeconds: (size - bytes) / speed } : {}),
+          },
         }
       : this.#app.models.list().some((m) => m.architecture === model.id)
         ? { state: 'installed' }
         : problem
-          ? { state: 'failed', problem, ...(detail ? { detail } : {}) }
+          ? { state: 'failed', problem, ...(detail && { detail }), ...(bytes && { progress: { fraction: bytes / size } }) }
           : { state: 'available' }
     return {
       id: model.id,

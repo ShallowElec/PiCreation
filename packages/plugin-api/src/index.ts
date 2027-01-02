@@ -19,6 +19,7 @@ export type {
   ModelChoice,
   ModelField,
   ModelSetting,
+  ModelStart,
   Output,
   PluginFix,
   Price,
@@ -53,6 +54,7 @@ export type { ImportedRecipe, ImportedSettings, Importer, ModelRef } from './con
 export { defineKind, type KindDef } from './contributions/kind'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
 export type { ModelFamily } from './contributions/modelFamilies'
+export type { ModelSheet } from './contributions/modelSheets'
 export { recipeFieldProblem } from './contributions/recipeFields'
 export { settingValueSchema } from './contributions/settings'
 export { isSectionIcon, SECTION_ICONS, type SectionIcon } from './contributions/settingsSections'

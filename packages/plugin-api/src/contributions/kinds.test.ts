@@ -3,6 +3,8 @@ import { contributesSchema, KINDS, type Kind } from '.'
 import pluginApiIndex from '../index.ts?raw'
 import kindsIndex from './index.ts?raw'
 
+const fact = { topic: 'writing', text: '用短句写动作。', source: 'official', url: 'https://example.org/guide', checked: '2026-11-02' }
+
 const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
   ['agentProviders', ['providers/anthropic.json'], [{ id: 'providers/anthropic.json', data: { file: 'providers/anthropic.json' } }]],
   [
@@ -78,6 +80,11 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
     [{ id: 'ltx2', name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] }],
     [{ id: 'ltx2', data: { name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] } }],
   ],
+  [
+    'modelSheets',
+    [{ id: 'guide', of: [{ family: 'ltx2' }], facts: [fact] }],
+    [{ id: 'guide', data: { of: [{ family: 'ltx2' }], facts: [fact] } }],
+  ],
   ['nodeTypes', [{ id: 'sticky-note', name: '便签', version: 2 }], [{ id: 'sticky-note', data: { name: '便签', version: 2 } }]],
   [
     'recipeFields',
@@ -100,6 +107,7 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
       {
         id: 'sd15',
         name: 'SD 1.5',
+        family: 'sd1',
         backend: 'local',
         env: 'torch',
         page: 'https://example.com/sd15',
@@ -112,6 +120,7 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
         id: 'sd15',
         data: {
           name: 'SD 1.5',
+          family: 'sd1',
           backend: 'local',
           env: 'torch',
           page: 'https://example.com/sd15',

@@ -14,6 +14,7 @@ import {
   type BackendSummary,
   type ComponentInfo,
   type EnvInfo,
+  type OfferedItem,
 } from './api'
 import { SERVER_MACHINE } from './calls/machines'
 import {
@@ -319,7 +320,7 @@ export interface LocalStart {
   /** The build of its engine recommended for the machine. */
   engine: LibraryItem
   /** The image model its plugin recommends for the machine, with its licence where the plugin names one. */
-  model?: LibraryItem
+  model?: OfferedItem
 }
 
 /**

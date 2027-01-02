@@ -10,6 +10,7 @@ import {
   type FakeProvider,
   type Routes,
 } from '@picreation/provider-kit/testing'
+import manifest from '../manifest.json' with { type: 'json' }
 import definition from '../provider.json' with { type: 'json' }
 import creditExhausted from './fixtures/credit-exhausted.json' with { type: 'json' }
 import edit from './fixtures/edit.json' with { type: 'json' }
@@ -28,6 +29,14 @@ afterEach(() => fake?.close())
 const model = 'gpt-image-2.6-flare'
 
 describe('OpenAI', () => {
+  it('keeps the Flare speed recommendation off Sunburst', async () => {
+    const { models } = (await openai({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ text }) => text.includes('Flare')))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([
+      { id: model, identity: 'gpt-image-2.6-flare' },
+    ])
+  })
+
   it('reports that GPT Image takes references without redraw strength', async () => {
     const backend = await openai({})
     expect(backend.catalog().models.find((m) => m.id === model)?.imageInputs).toEqual({
@@ -54,10 +63,38 @@ describe('OpenAI', () => {
     expect(made.cost).toEqual({ amount: 0.00841, currency: 'USD' })
   })
 
-  it('estimates a run from the price of its quality and size', async () => {
+  it.each([
+    ['low', 1024, 0, 0.02472],
+    ['medium', 1536, 0, 0.03396],
+    // An edit leaves the size to OpenAI, so it counts as the dearest one offered.
+    ['medium', 1536, 2, 0.06807],
+  ])('estimates a %s run %i wide with %i input pictures as $%f', async (tier, width, count, amount) => {
     const backend = await openai({})
-    const check = await backend.check!(await requestFor({ model, tier: 'medium', width: 1536, height: 1024 }), {})
-    expect(check).toMatchObject({ ok: true, cost: { amount: 0.041, currency: 'USD' } })
+    const references = Array<string>(count).fill('a.png')
+    const request = await requestFor({ model, tier, width, height: 1024, ...(count ? { references } : {}) })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'USD' } })
+  })
+
+  it.each([
+    ['complete usage', edit.usage, 0.04148],
+    ['zero image tokens', { ...edit.usage, input_tokens_details: { image_tokens: 0, text_tokens: 40 } }, 0.03188],
+    ['only output tokens', { output_tokens: 1056 }, 0.05577],
+    ['a partial charge larger than the estimate', { output_tokens: 2000 }, 0.06],
+    ['no image token count', { ...edit.usage, input_tokens_details: { text_tokens: 40 } }, 0.05577],
+    ['no text token count', { ...edit.usage, input_tokens_details: { image_tokens: 1200 } }, 0.05577],
+    ['no output count', { input_tokens_details: edit.usage.input_tokens_details }, 0.05577],
+  ])('records the cost of an edit with %s', async (_, usage, amount) => {
+    const backend = await openai({ 'POST api.openai.com/v1/images/edits': { json: { ...edit, usage } } })
+    const { made } = await runOn(backend, { model, tier: 'medium', references: [await inputPicture()] })
+    expect(made.cost).toEqual({ amount, currency: 'USD' })
+  })
+
+  it('keeps a reported charge when an edit returns no picture', async () => {
+    const json = { ...edit, data: [], usage: { output_tokens: 1056 } }
+    const backend = await openai({ 'POST api.openai.com/v1/images/edits': { json } })
+    await expect(runOn(backend, { model, tier: 'medium', references: [await inputPicture()] })).rejects.toMatchObject({
+      cost: { amount: 0.03168, currency: 'USD' },
+    })
   })
 
   it('redraws within a mask, sent as a PNG that is transparent where the picture changes', async () => {

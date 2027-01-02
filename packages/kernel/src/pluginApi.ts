@@ -25,6 +25,7 @@ import { oneLine, permission, validTerms } from './plugin-host/terms'
 import type { InvokeOptions } from './pluginHost'
 import { processSpecSchema, runSpecSchema, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
+import { MAX_FEATHER } from './redraw'
 import type { Aside } from './runs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -172,6 +173,7 @@ const redrawSchema = z.strictObject({
   mask: z.string().min(1).optional(),
   prompt: z.string(),
   strength: z.number().min(0).max(1),
+  feather: z.number().min(0).max(MAX_FEATHER).optional(),
   seed,
   mode: z.enum(['redraw', 'instruct', 'erase', 'extend']).optional(),
   model: z.string().min(1).optional(),

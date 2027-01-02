@@ -197,6 +197,44 @@ describe('Downloads', () => {
     expect(await readFile(join(dir, 'vae.safetensors'))).toEqual(content)
   })
 
+  it('a starter retry cannot withdraw another window’s cancellation, even when the file was already failed', async () => {
+    const starter = 'engine/plan'
+    const file = { ...request('stopped'), id: 'd', owner: 'engine', starter, state: 'failed', bytes: 8, order: 1, priority: 0 }
+    await writeFile(join(dir, 'downloads.json'), JSON.stringify([file]))
+    const { queue } = await open()
+    queue.limit(0)
+    await queue.cancelSoon(file.id)
+    expect(() => queue.resume(file.id, starter)).toThrow('已取消')
+    expect(() => queue.add(file.owner, request('stopped'))).toThrow('已取消')
+    expect(queue.groups(dir)).toMatchObject([{ id: file.id, cancelPending: true, bytes: 8 }])
+    queue.undoCancelSoon(file.id)
+    expect(() => queue.resume(file.id, 'engine/other')).toThrow('状态已变化')
+    queue.resume(file.id, starter)
+    expect(queue.groups(dir)).toMatchObject([{ id: file.id, state: 'queued', bytes: 8 }])
+    expect(() => queue.resume(file.id, starter)).toThrow('状态已变化')
+  })
+
+  it.each(['paused', 'cancelled'] as const)('a failed starter retry does not resume a group with a %s file', async (state) => {
+    const group = { id: 'g', name: 'Model' }
+    const starter = 'engine/plan'
+    const saved = ['failed', state].map((phase, order) => ({
+      ...request(phase),
+      id: phase,
+      owner: 'engine',
+      group,
+      starter,
+      state: phase,
+      bytes: 2,
+      order,
+      priority: 0,
+    }))
+    await writeFile(join(dir, 'downloads.json'), JSON.stringify(saved))
+    const { queue } = await open()
+    queue.limit(0)
+    expect(() => queue.resume('failed', starter)).toThrow('已暂停或取消')
+    expect(queue.list().map((d) => d.state)).toEqual(['failed', state])
+  })
+
   it('keeps a running download’s partial file when its cancellation is undone before it settles', async () => {
     hold = true
     const { queue, until } = await open()

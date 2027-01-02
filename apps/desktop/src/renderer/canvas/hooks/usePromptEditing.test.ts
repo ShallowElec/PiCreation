@@ -79,6 +79,17 @@ it.each<[string, number, number, Around, { side: 'left' | 'right'; x: number; y:
   expect(at(x, y, around, present)).toMatchObject(expected)
 })
 
+it.each([
+  [0, 'under'],
+  [1, 'right'],
+] as const)('a short prompt has room to grow without moving when the toolbar takes %i extra pixels', (extra, side) => {
+  // Below the toolbar there is room for seven lines exactly, or just short of it.
+  const bar = { blocks: [box(560, 486, 200, 40 + extra)] }
+  const start = at(500, 240, bar, undefined, { ...OPEN, full: OPEN.keep })
+  expect(start.side).toBe(side)
+  expect(at(500, 240, bar, { ...start, keyed: true })).toMatchObject({ ...start, whole: true })
+})
+
 it('the open part grows with its words where it is, then scrolls there, and goes elsewhere only once they are not being written', () => {
   // 190 high under the picture to the window's foot: room for three lines, and the words come to seven.
   const present = { side: 'under', x: 500, y: 596 } as const

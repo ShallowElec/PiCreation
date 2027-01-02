@@ -21,7 +21,13 @@ export interface NamedPlace {
    * Of a place that costs money: what its check asks for the task, or that it was `untold`, and its price by the hour, if
    * it has one. With none of these its check was not asked.
    */
-  paid?: { cost?: Cost; untold?: true; rate?: Cost }
+  paid?: {
+    cost?: Cost
+    untold?: true
+    rate?: Cost
+    /** Separate approvals by ordinal in a step that can send different inputs to the same task. */
+    calls?: Record<string, { cost?: Cost; inputPictures?: number }>
+  }
 }
 
 /** By task, where it goes; one a model was chosen for stands apart from the same task without (`Backends.checkTask`). */
@@ -33,7 +39,14 @@ export const placeSchema = z.object({
   model: z.string(),
   tier: z.string(),
   card: recipeSchema.pick({ output: true, model: true, tier: true, width: true, height: true, duration: true }),
-  paid: z.object({ cost: costSchema.optional(), untold: z.literal(true).optional(), rate: costSchema.optional() }).optional(),
+  paid: z
+    .object({
+      cost: costSchema.optional(),
+      untold: z.literal(true).optional(),
+      rate: costSchema.optional(),
+      calls: z.record(z.string(), z.object({ cost: costSchema.optional(), inputPictures: z.int().min(0).optional() })).optional(),
+    })
+    .optional(),
 }) satisfies z.ZodType<NamedPlace>
 
 /** What a check says of one step's tasks, as `NamedPlaces` lists them: where each goes, or null for one that waits for an engine to start. */

@@ -130,13 +130,14 @@ export interface ServerView {
 }
 
 /**
- * A plugin of the worker's that a kernel on its server runs itself, for its people (`personPlugins`): its version, the
- * settings its owner gave it, and what each of its backends last reported, which that kernel lists until it starts the
- * plugin's process.
+ * What a project kernel reads of a plugin on its server (`personPlugins`): its version and, for one the kernel runs,
+ * the settings its owner gave it and what each of its backends last reported, until the kernel starts the plugin's process.
  */
 export interface PersonPlugin {
   id: string
   version: string
+  /** The worker runs this plugin itself. Read only its model sheets; no settings, catalogs or code are shared. */
+  sheetsOnly?: true
   settings: Record<string, unknown>
   catalogs: { backend: string; catalog: BackendCatalog }[]
 }
@@ -288,7 +289,10 @@ export type JobRequest = z.infer<typeof jobRequestSchema>
  * A request a backend is asked about without running it (`backendCheck`, `backendDescribe`): its inputs are only file
  * names, as nothing reads them, and the worker puts them in a folder of its own.
  */
-const askedRequestSchema = requestSchema(z.string().min(1)).extend({ planning: z.literal(true).optional() })
+const askedRequestSchema = requestSchema(z.string().min(1)).extend({
+  planning: z.literal(true).optional(),
+  inputPictures: z.int().nonnegative().optional(),
+})
 export type AskedRequest = z.infer<typeof askedRequestSchema>
 
 /** A worker's job, `j-` and 16 hex digits. */

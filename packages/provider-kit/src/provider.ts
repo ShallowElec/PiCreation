@@ -49,7 +49,7 @@ import {
   type Paid,
   type Transport,
 } from './http.ts'
-import { extension, pictureSize, sniff } from './media.ts'
+import { countInputPictures, extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
 import { first, select, type Lazy } from './template.ts'
 import { capabilityVerb } from './verbs.ts'
@@ -70,12 +70,58 @@ const RATIOS = ['21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3',
 const aspect = (width: number, height: number) =>
   RATIOS.reduce((a, b) => (Math.abs(Math.log(b.value * (height / width))) < Math.abs(Math.log(a.value * (height / width))) ? b : a)).name
 
-/** The first of a model's price rules that holds for this tier, size (`1024x1024`) and capability. */
-const priceRule = (model: ProviderModel, tier: string, size: string, capability: Capability) =>
+/** The first of a model's price rules that holds for this tier, size and capability. */
+const priceRule = (model: ProviderModel, tier: string, { width, height }: { width: number; height: number }, capability: Capability) =>
   model.price?.find(
     ({ when: w }) =>
-      (!w?.tier || w.tier === tier) && (!w?.sizes || w.sizes.includes(size)) && (!w?.capability || w.capability === capability),
+      (!w?.tier || w.tier === tier) &&
+      (!w?.sizes || w.sizes.includes(`${width}x${height}`)) &&
+      (!w?.maxPixels || width * height <= w.maxPixels) &&
+      (!w?.capability || w.capability === capability),
   )
+
+/** A custom step may need several pictures. Until its plan or its files say how many, the cost is unknown. */
+function inputCount(r: GenerateRequest, capability: Capability, media: number | undefined): number | undefined {
+  const pictures =
+    Number(r.init !== undefined) +
+    Number(r.mask !== undefined) +
+    Number(r.firstFrame !== undefined) +
+    Number(r.lastFrame !== undefined) +
+    (r.references?.length ?? 0)
+  switch (capability) {
+    case 'upscale':
+    case 'remove-background':
+    case 'segment':
+    case 'depth':
+    case 'camera-angle':
+    case 'erase':
+      return pictures + Math.max(media ?? r.media?.length ?? 0, capability === 'erase' ? 2 : 1)
+    case 'inpaint':
+    case 'outpaint':
+    case 'last-frame':
+      return Math.max(pictures + (media ?? 0), 2)
+    case 'image-to-image':
+    case 'image-to-video':
+    case 'references':
+    case 'control':
+    case 'instruct-edit':
+      return Math.max(pictures + (media ?? 0), 1)
+    case 'text-to-image':
+    case 'text-to-video':
+    case 'text-to-audio':
+    case 'text-to-speech':
+    case 'video-extend':
+    case 'video-interpolate':
+    case 'video-upscale':
+    case 'video-to-audio':
+    case 'video-caption':
+    case 'restore-audio':
+    case 'isolate-speech':
+      return pictures + (media ?? 0)
+    default:
+      return media === undefined ? undefined : pictures + media
+  }
+}
 
 const among = (list: Json[], value: unknown) => value !== undefined && list.some((v) => v === value)
 
@@ -175,6 +221,8 @@ class Picture implements Lazy {
 /** What the app keeps of a request a platform took, to have what it makes later. */
 interface Kept {
   operation: string
+  /** The original estimate when a job may return an incomplete breakdown after a restart. */
+  quote?: Cost
   /** What the definition's `job` kept of the submit's answer; empty for an operation that keeps no job. */
   job: Record<string, Json>
   /** The answer to an operation that keeps no job, while the files it made are still to be fetched from the addresses in it. */
@@ -185,7 +233,8 @@ function kept(state: JobState): Kept {
   const s = state as Partial<Kept> | null
   if (typeof s?.operation !== 'string' || !s.job || typeof s.job !== 'object' || Array.isArray(s.job))
     throw new Error('这个任务的记录不完整，无法继续')
-  return { operation: s.operation, job: s.job, ...(s.answer === undefined ? {} : { answer: s.answer }) }
+  const quote = typeof s.quote?.currency === 'string' && statedAmount(s.quote.amount) !== undefined ? s.quote : undefined
+  return { operation: s.operation, job: s.job, ...(quote && { quote }), ...(s.answer === undefined ? {} : { answer: s.answer }) }
 }
 
 /** Whether `answer` holds what was made by its address, which the platform keeps for a while, and not as its bytes. */
@@ -293,8 +342,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
             // The price of a run as the model is first offered: its first size and the first thing it does.
             prices: m.tiers.flatMap((tier) => {
               const size = m.limits?.sizes?.[0] ?? { width: 1024, height: 1024 }
-              const rule = priceRule(m, tier, `${size.width}x${size.height}`, Object.keys(m.uses)[0] as Capability)
-              return rule ? [{ tier, amount: rule.first ?? rule.amount, currency: def.currency, per: rule.per }] : []
+              const rule = priceRule(m, tier, size, Object.keys(m.uses)[0] as Capability)
+              if (!rule) return []
+              const price = { tier, amount: rule.first ?? rule.amount, currency: def.currency, per: rule.per }
+              return [m.inputPrice ? { ...price, inputPrice: m.inputPrice } : price]
             }),
           }
         : {}),
@@ -308,13 +359,15 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   }
 
   /** The model and operation a request runs on, or why it cannot run. */
-  function route(r: GenerateRequest): { model: ProviderModel; operation: string; params: Record<string, Json> } | string {
+  function route(
+    r: GenerateRequest,
+    capability: Capability,
+  ): { model: ProviderModel; operation: string; params: Record<string, Json> } | string {
     const model = def.models.find((m) => m.id === r.model)
     if (!model) return `没有这个模型：${r.model}`
     const count = Number(r.init !== undefined) + (r.references?.length ?? 0)
     if (model.imageInputs?.maxImages !== undefined && count > model.imageInputs.maxImages)
       return `「${model.name}」最多接收 ${model.imageInputs.maxImages} 张图片`
-    const capability = needs(r)
     const use = model.uses[capability]
     if (!use) return `「${model.name}」不能${capabilityVerb(capability)}`
     // References a model cannot follow would be left out unseen; an instruction edit's one is the picture it changes,
@@ -330,11 +383,11 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     return { model, operation: use.operation, params: { ...model.params, ...use.params } }
   }
 
-  function estimate(model: ProviderModel, r: GenerateRequest): Cost | undefined {
-    const rule = priceRule(model, r.tier, `${r.width}x${r.height}`, needs(r))
+  function estimate(model: ProviderModel, r: GenerateRequest, capability: Capability, media?: number): Cost | undefined {
+    const rule = priceRule(model, r.tier, r, capability)
     if (!rule) return undefined
     const mp = megapixels(r)
-    const amount =
+    const output =
       rule.per === 'run'
         ? rule.amount
         : rule.per === 'second'
@@ -342,6 +395,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           : rule.first === undefined
             ? rule.amount * mp
             : rule.first + Math.max(0, Math.ceil(mp) - 1) * rule.amount
+    const inputs = model.inputPrice ? inputCount(r, capability, media) : 0
+    if (inputs === undefined) return undefined
+    const amount = output + (model.inputPrice ?? 0) * inputs
     return { amount: Math.round(amount * 1e6) / 1e6, currency: def.currency }
   }
 
@@ -668,27 +724,40 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
 
   async function run(r: GenerateRequest, job: JobContext, state?: JobState): Promise<Made> {
     const resumed = state === undefined ? undefined : kept(state)
-    const routed = resumed ? undefined : route(r)
+    const capability = needs(r)
+    const routed = resumed ? undefined : route(r, capability)
     if (typeof routed === 'string') throw new Error(routed)
     // A job sent before is only fetched, also when an update of the definition took its model away or changed its limits.
-    const model = def.models.find((m) => m.id === r.model)
-    const params = { ...model?.params, ...model?.uses[needs(r)]?.params }
+    const model = routed?.model ?? def.models.find((m) => m.id === r.model)
+    const params = routed?.params ?? { ...model?.params, ...model?.uses[capability]?.params }
     const name = resumed?.operation ?? routed?.operation ?? ''
     const op = def.operations[name]
     if (!op) throw new Error(`这个任务的操作 ${name} 已不存在，无法继续`)
     if (resumed && resumed.answer === undefined && (!op.job || !op.poll))
       throw new Error('平台已不支持恢复此任务。请先到平台查看原任务，避免重复计费。')
     let found = resumed?.job ?? {}
+    const media = routed?.model.inputPrice && r.media?.length ? await countInputPictures(r.media) : 0
     const vars = variables(r, params, job, found)
     const grace = graceAfter(job.signal)
+    const costs = model?.cost ?? op.cost
+    const quote = routed && estimate(routed.model, r, capability, media)
+    const floor = resumed?.quote ?? (model?.inputPrice && costs && costs.length > 1 ? quote : undefined)
     /** What `answer` says was charged, and what the platform said of that as it took the job, `of`; undefined where it says nothing. */
-    const stated = (answer: Json, of?: Record<string, Json>): Cost | undefined => {
+    const stated = (answer: Json, of?: Record<string, Json>, minimum?: Cost): Cost | undefined => {
+      if (!costs?.length) return undefined
       const where = { response: answer, ...(of && { job: of }) }
-      const values = (model?.cost ?? op.cost ?? []).flatMap(({ path, rate }) => {
+      let sum = 0
+      let known = 0
+      for (const { path, rate } of costs) {
         const amount = statedAmount(first(where, path))
-        return amount === undefined ? [] : [amount * rate]
-      })
-      return values.length ? { amount: Math.round(values.reduce((sum, v) => sum + v, 0) * 1e6) / 1e6, currency: def.currency } : undefined
+        if (amount === undefined) continue
+        sum += amount * rate
+        known++
+      }
+      if (!known) return undefined
+      // A partial token breakdown can omit the pictures. Keep at least what the platform did report.
+      if (known < costs.length && minimum?.currency === def.currency) sum = Math.max(sum, minimum.amount)
+      return { amount: Math.round(sum * 1e6) / 1e6, currency: def.currency }
     }
     const empty: Empty = (error, answer, over = false) => {
       // What the platform said as it took the job was a price, which one that fails may not be charged.
@@ -698,10 +767,12 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       job.ended?.()
       return error
     }
+    const submitted = (jobFields: Record<string, Json>, answer?: Json) =>
+      job.submitted({ operation: name, job: jobFields, ...(answer === undefined ? {} : { answer }), ...(floor && { quote: { ...floor } }) })
     const paid: Paid = {
       sending: async () => {
         if (job.signal.aborted) throw job.signal.reason
-        await job.sending?.(model && estimate(model, r))
+        await job.sending?.(quote)
       },
       ended: () => job.ended?.(),
       once: !op.job,
@@ -716,15 +787,15 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       // One request makes the picture and answers only once it is made, so it may take longer than an answer usually
       // does: a slow model's own time, with room to spare.
       answer = await submit(Math.max(ANSWER_MS, (model?.seconds ?? 0) * 3000))
-      if (linked(op.outputs, answer)) await job.submitted({ operation: name, job: {}, answer })
+      if (linked(op.outputs, answer)) await submitted({}, answer)
     } else {
       if (!op.poll) throw new Error(`operation ${name} keeps a job but does not say how to poll it`)
       if (!resumed) {
         job.progress({ phase: '提交中' })
-        const submitted = await submit(ANSWER_MS)
+        const accepted = await submit(ANSWER_MS)
         found = Object.fromEntries(
           Object.entries(op.job).flatMap(([key, path]) => {
-            const value = first(submitted, path)
+            const value = first(accepted, path)
             return value === undefined ? [] : [[key, value as Json]]
           }),
         )
@@ -732,7 +803,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         const lacks = Object.entries(op.job).find(([key]) => found[key] === undefined && asksFor(key, op.poll, op.result))
         if (lacks)
           throw Object.assign(new CallFailed(MESSAGES.unnumbered), { code: 'missing', said: `no ${lacks[1]} in the answer to the request` })
-        await job.submitted({ operation: name, job: found })
+        await submitted(found)
       }
       following = { name, op, poll: op.poll, vars, job, grace, empty }
       answer = await follow(following)
@@ -762,7 +833,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const seed = op.seed ? Number(first({ response: answer, job: found }, op.seed)) : NaN
     // The actual cost where the answer says it, else the estimate: some providers send it only now and then. The app knows
     // at what price it sent what is only fetched now, which may be another by now.
-    const cost = stated(answer, found) ?? (model && !resumed ? estimate(model, r) : undefined)
+    const cost = stated(answer, found, floor) ?? quote
     return { outputs, ...(Number.isFinite(seed) ? { seed } : {}), ...(cost ? { cost } : {}) }
   }
 
@@ -785,9 +856,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     // The definition is fixed, so the catalog never changes.
     onCatalog: () => () => undefined,
     check: async (r): Promise<CheckResult> => {
-      const routed = route(r)
+      const capability = needs(r)
+      const routed = route(r, capability)
       if (typeof routed === 'string') return { ok: false, reason: routed }
-      const cost = estimate(routed.model, r)
+      const cost = estimate(routed.model, r, capability, r.inputPictures)
       return { ok: true, ...(routed.model.seconds ? { seconds: routed.model.seconds } : {}), ...(cost ? { cost } : {}) }
     },
     generate: (r, job) => run(r, job),

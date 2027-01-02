@@ -419,15 +419,47 @@ test('the heading of an empty canvas keeps its place as the panel grows below it
 test('下载 on an empty canvas makes a new picture of the words typed so far, which waits for what is downloaded', async () => {
   const { app, window, start } = await smallFirstRun()
   try {
-    await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12)])
+    const offered = plan('sdxl', 'SDXL Base 1.0', 12)
+    await offerPlans(app, window, [{ ...offered, model: { ...offered.model, promptLanguages: ['en'] } }])
     // Taken, as the kernel answers, with nothing downloaded in a test.
     await app.context().route('**/rpc/startStarter', (route) => route.fulfill({ json: null }))
     await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await expect(start.getByText('SDXL Base 1.0 看不懂中文提示词')).toBeVisible()
     await start.getByRole('button', { name: /^下载/ }).click()
     const card = window.locator('.draft-card')
     await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
     await expect(card.locator('.draft-start')).toBeVisible()
+    await expect(card.getByText('SDXL Base 1.0 看不懂中文提示词')).toBeVisible()
     await expect(start).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the first picture retries a failed model directly from its local card without restarting setup or losing its prompt', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    const chosen = plan('sdxl', 'SDXL Base 1.0', 12)
+    const failed = { id: 'a', state: 'failed', name: chosen.model.name, parts: [], bytes: 0, starter: chosen.id, problem: '下载中断' }
+    const calls: unknown[] = []
+    await app.context().route('**/rpc/session', async (route) => {
+      const session = (await (await route.fetch()).json()) as { downloads: object }
+      await route.fulfill({ json: { ...session, downloads: { ...session.downloads, downloads: [failed] } } })
+    })
+    await app.context().route('**/rpc/{startStarter,resumeDownload}', async (route) => {
+      calls.push([route.request().url().split('/').at(-1), route.request().postDataJSON()])
+      await route.fulfill({ status: 503, json: { code: 'unavailable', error: '下载源暂时不可用' } })
+    })
+    await offerPlans(app, window, [chosen])
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    const local = start.getByRole('region', { name: '这台电脑' })
+    await expect(local.getByText('模型下载失败')).toBeVisible()
+    await expect(local.getByRole('button', { name: '查看原因' })).toBeVisible()
+    await local.getByRole('button', { name: '重试', exact: true }).press('Enter')
+    const card = window.locator('.draft-card')
+    await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
+    await expect(card.locator('.draft-start')).toContainText('下载源暂时不可用')
+    expect(calls).toEqual([['resumeDownload', ['a', { starter: chosen.id }]]])
   } finally {
     await app.close()
   }
@@ -959,9 +991,9 @@ test('Shift+2 fits a picture with its run button in the window, and far out a fr
     }
     await window.keyboard.press('Control+g')
     await window.locator('.frame-name').dblclick()
-    await window.locator('input.frame-name').fill('参数网格：质量 × 模型，一个比它的框更长的名字')
+    await window.locator('input.frame-name').fill('对比参数：质量 × 模型，一个比它的框更长的名字')
     await window.keyboard.press('Enter')
-    await expect(window.locator('span.frame-name')).toHaveAttribute('data-tip', /^参数网格：质量 × 模型，一个比它的框更长的名字/)
+    await expect(window.locator('span.frame-name')).toHaveAttribute('data-tip', /^对比参数：质量 × 模型，一个比它的框更长的名字/)
     await window.keyboard.press('Shift+Digit1')
     await stillCamera(window)
     const widths = await window.locator('.frame').evaluateAll((frames) =>
@@ -1307,7 +1339,7 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
 })
 
 test('a card being written moves out from under 小派’s conversation only once as it grows, and the next letter lands in it', async () => {
-  const app = await launch()
+  const app = await launch(newHome(), { PICREATION_FAKE_AGENT: '1' })
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '黄昏灯塔')
@@ -1923,6 +1955,44 @@ test('an object’s clicks are marked on the picture: + for each that adds, − 
     await click(0.5, 0.5, true)
     await expect.poll(() => shade(0.5, 0.5)).toBe(0)
     await expect(window.locator('.mask-point')).toHaveText(['+', '+', '−'])
+  } finally {
+    await app.close()
+  }
+})
+
+test('a painted colour changes under the brush as the person picks another colour, without a generation press', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await picture.locator('.card2d-title > svg').dblclick()
+    await editRail(window).getByRole('button', { name: '只改颜色' }).click()
+    const tool = window.locator('.mask-tool')
+    await expect(tool).toBeVisible()
+    await stillCamera(window)
+    const shown = picture.locator('.pile .card img').first()
+    const asset = () => shown.evaluate((img: HTMLImageElement) => img.currentSrc.split('/').at(-1)!)
+    const middle = (previous: string) =>
+      shown.evaluate((img: HTMLImageElement, before) => {
+        if (!img.complete || !img.naturalWidth || img.currentSrc.split('/').at(-1) === before) return
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 1
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(img, Math.floor(img.naturalWidth / 2), Math.floor(img.naturalHeight / 2), 1, 1, 0, 0, 1, 1)
+        const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+        return r! > Math.max(g!, b!) ? 'red' : b! > Math.max(r!, g!) ? 'blue' : 'other'
+      }, previous)
+    const colour = editPanel(window).getByLabel('目标颜色')
+    await shown.evaluate((img: HTMLImageElement) => img.decode())
+    const original = await asset()
+    await colour.fill('#ff0000')
+    await tool.click()
+    await expect.poll(() => middle(original)).toBe('red')
+    const red = await asset()
+    await colour.fill('#0000ff')
+    await expect.poll(() => middle(red)).toBe('blue')
+    await expect(editPage(window).getByRole('button', { name: '画笔', pressed: true })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -2848,6 +2918,54 @@ async function makeFour(window: Page, prompt: string) {
   await expect((await openParams(window)).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(4)
 }
 
+test('变体 shows the current batch, cancels without a copy and starts only the chosen quantity', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    const vary = window.locator('.toolbar2d').getByRole('button', { name: /^变体 4 张/ })
+    await vary.click()
+    const menu = window.getByRole('dialog', { name: '生成变体' })
+    await expect(menu.getByRole('radio', { name: '4 张' })).toBeChecked()
+    await expect(menu.getByRole('status')).toContainText('免费')
+    await window.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(node(window, '雾中灯塔')).toHaveCount(1)
+    await vary.click()
+    await menu.getByRole('radio', { name: '2 张' }).click()
+    await menu.getByRole('button', { name: '生成 2 张' }).click()
+    await expect(node(window, '雾中灯塔')).toHaveCount(2)
+    await expect(window.getByRole('group', { name: '这次生成的结果' }).getByRole('button')).toHaveCount(2, TWO_RUNS)
+  } finally {
+    await app.close()
+  }
+})
+
+test('一模一样 from review uses the highlighted result’s seed in a single unsubmitted draft', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '浏览结果' })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    await window.keyboard.press('ArrowRight')
+    await expect(review.locator('.review-label')).toContainText('2 / 4')
+    const seed = (await review.getByText(/^种子 \d+$/).innerText()).slice('种子 '.length)
+    await review.getByRole('button', { name: '一模一样' }).click()
+    await expect(review).toHaveCount(0)
+    const draft = window.locator('.draft-card')
+    await expect(draft.locator('.card2d-field')).toHaveValue('雾中灯塔')
+    await draft.locator('[data-tip="更多设置"]').click()
+    await expect(window.getByRole('menuitemradio', { name: '用原图的种子' })).toBeChecked()
+    await expect(window.getByRole('menuitemradio', { name: '1 张', exact: true })).toBeChecked()
+    await expect(window.locator('.menu-group').filter({ hasText: '用原图的种子' }).locator('input.number')).toHaveValue(seed)
+    await expect(window.locator('.node')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('hover and keyboard focus compare inspector stills without choosing; Escape leaves the selection and click changes it', async () => {
   const app = await launch()
   try {
@@ -3070,10 +3188,10 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     // The 运行于 chip, beside 模型.
     const where = card.locator('.card2d-chips .chip').nth(1)
     await expect(where).toHaveText('未选运行位置')
-    await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
+    await expect(card.locator('.card2d-warn')).toHaveText('在哪里运行')
     await card.locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
-    await expect(window.getByText('选择「MOSS-Image SFT」的运行位置')).toBeVisible()
+    await expect(window.getByText('「MOSS-Image SFT」在哪里运行')).toBeVisible()
     const choices = window.locator('.places')
     const twin = choices.getByRole('menuitemradio', { name: '第二个演示后端' })
     await expect(twin).toContainText('FP16')
@@ -3199,7 +3317,7 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     await makePicture(window, [0.3, 0.15], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
     const params = await openParams(window)
-    await params.getByRole('button', { name: '对比与网格', exact: true }).click()
+    await params.getByRole('button', { name: '对比模型', exact: true }).click()
     await params.locator(`[data-tip="${COMPARE}"]`).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base 高 生成' }).click()
     await window.keyboard.press('Escape')
@@ -3217,8 +3335,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
     const bar = await openParams(window)
-    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
-    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.getByRole('button', { name: '对比参数', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5')
     await bar.locator('[data-tip="纵轴参数"]').click()
     await window.getByRole('menuitemradio', { name: '种子' }).click()
@@ -3226,7 +3343,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     await expect(bar.locator('.sweep-foot')).toContainText('2 × 2 = 4 张')
     await bar.getByRole('button', { name: '生成网格' }).click()
 
-    await expect(window.locator('.frame .frame-name')).toHaveText('参数网格：CFG × 种子')
+    await expect(window.locator('.frame .frame-name')).toHaveText('对比参数：CFG × 种子')
     await expect(window.locator('.node')).toHaveCount(5)
     // Runs go one at a time, so the last of four lands after about four fake runs.
     for (const name of ['CFG 3 种子 1', 'CFG 5 种子 1', 'CFG 3 种子 2', 'CFG 5 种子 2'])
@@ -3298,8 +3415,7 @@ test('a selected picture with results or a failure keeps to its footprint, clear
 
     await node(window, '海边的灯塔').locator('.card2d-media').click()
     const bar = await openParams(window)
-    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
-    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.getByRole('button', { name: '对比参数', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5, 7')
     await bar.locator('[data-tip="纵轴参数"]').click()
     await window.getByRole('menuitemradio', { name: '种子' }).click()
@@ -3350,8 +3466,7 @@ test('the toolbar of a cell in the top row of a grid keeps off the grid’s name
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
     const bar = await openParams(window)
-    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
-    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.getByRole('button', { name: '对比参数', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5')
     await bar.locator('[data-tip="纵轴参数"]').click()
     await window.getByRole('menuitemradio', { name: '种子' }).click()
@@ -3381,8 +3496,7 @@ test('a sweep of one model at two 质量 levels lands as two pictures named by t
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
     const bar = await openParams(window)
-    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
-    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.getByRole('button', { name: '对比参数', exact: true }).click()
     await bar.locator('[data-tip="横轴参数"]').click()
     await window.getByRole('menuitemradio', { name: '模型' }).click()
     await bar.locator('[data-tip="纵轴参数"]').click()
@@ -3393,7 +3507,7 @@ test('a sweep of one model at two 质量 levels lands as two pictures named by t
     await expect(bar.locator('.sweep-foot')).toContainText('1 × 2 = 2 张')
     await bar.getByRole('button', { name: '生成网格' }).click()
 
-    await expect(window.locator('.frame .frame-name')).toHaveText('参数网格：模型 × 质量')
+    await expect(window.locator('.frame .frame-name')).toHaveText('对比参数：模型 × 质量')
     for (const name of ['MOSS-Image SFT 高', 'MOSS-Image SFT 最高']) await expect(node(window, name)).toBeVisible(TWO_RUNS)
   } finally {
     await app.close()

@@ -912,6 +912,7 @@ function candidateTools(registry: ToolRegistry, catalog: BackendInfo, model: str
     pluginOf: unused,
     newId: unused,
     steps: () => [],
+    currentSettings: unused,
   }))
     registry.register(tool)
   return focused
@@ -2050,6 +2051,7 @@ describe('catalogue runs', () => {
       pluginOf: unused,
       newId: unused,
       steps: () => [],
+      currentSettings: unused,
     }))
       registry.register(tool)
     const select = { lines: [{ id: 'runOn', args: [model, worker.id], once: 'place' }] }

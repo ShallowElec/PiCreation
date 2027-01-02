@@ -10,15 +10,11 @@ import { askedSeconds, cardsOf, shotShows } from './shots'
 
 type Size = Pick<Recipe, 'width' | 'height'>
 
-/** The longest a recipe asks for, in seconds, and the least and the most of a side, in pixels. */
+/** The longest a recipe asks for, in seconds. */
 const LONGEST = 60
-const SIDE = { min: 64, max: 4096 }
 
 /** Shapes this near to each other are one, as a model's sizes are rounded to its grid: 832×480 is its 16:9. */
 const SAME_SHAPE = 0.03
-
-/** The pixels that the sides of a picture go by, where neither its model nor the menu lists a size of its shape. */
-const GRID = 16
 
 /** How far the shapes of `a` and `b` are apart. */
 const apart = (a: Size, b: Size) => Math.abs(Math.log((a.width * b.height) / (a.height * b.width)))
@@ -31,20 +27,16 @@ const area = ({ width, height }: Size) => width * height
  */
 export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Recipe {
   if (recipe.output === 'audio' || !takes(offering, recipe).size) return recipe
-  const { sizes = [], pixels, side = SIDE.max } = offering.models.find(({ id }) => id === recipe.model)?.limits ?? {}
+  const model = offering.models.find(({ id }) => id === recipe.model)
+  const { sizes = [] } = model?.limits ?? {}
   const nearest = Math.max(SAME_SHAPE, Math.min(...sizes.map((size) => apart(size, cut))))
   const [size] = sizes
     .filter((size) => apart(size, cut) <= nearest)
     .toSorted((a, b) => Math.abs(Math.log(area(a) / area(recipe))) - Math.abs(Math.log(area(b) / area(recipe))))
   if (size) return { ...recipe, width: size.width, height: size.height }
   if (apart(recipe, cut) <= SAME_SHAPE) return recipe
-  const max = pixels?.max ?? Infinity
-  const usual = USUAL_SIZES.find((size) => apart(size, cut) <= SAME_SHAPE && area(size) <= max && Math.max(size.width, size.height) <= side)
-  if (usual) return { ...recipe, ...usual }
-  const most = Math.min(area(recipe), max)
-  const scale = Math.min(Math.sqrt(most / area(cut)), side / Math.max(cut.width, cut.height))
-  const drawn = (length: number) => Math.max(SIDE.min, Math.floor((length * scale) / GRID) * GRID)
-  return { ...recipe, width: drawn(cut.width), height: drawn(cut.height) }
+  const usual = usualSizes(model).find((size) => apart(size, cut) <= SAME_SHAPE)
+  return { ...recipe, ...(usual ?? sizeOnGrid(cut, area(recipe), model?.limits, 'down')) }
 }
 
 /**

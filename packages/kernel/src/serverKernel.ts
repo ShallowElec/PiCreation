@@ -113,6 +113,8 @@ export function createServerKernel(options: ProjectOptions, clientOf: NonNullabl
             ? async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
                 const forwarded = serverAdmin.forwarded(name, args, ctx)
                 if (forwarded && name === 'firstRun') return serverAdmin.firstRun(answerHere(name, args, ctx) as Promise<FirstRunInfo>, ctx)
+                if (forwarded && name === 'queryModels') return serverAdmin.models(args, handlers.queryModels, ctx)
+                if (forwarded && name === 'favouriteModels') return serverAdmin.favourite(args, handlers.favouriteModels, ctx)
                 if (forwarded)
                   return forwarded.name === 'downloadsApprove'
                     ? serverAdmin.approve(forwarded.args[0], ctx)

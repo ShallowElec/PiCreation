@@ -631,6 +631,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   const agent = new AgentService({
     dataDir,
+    ...(gateway && { gateway }),
     open: () => session,
     present: (client, account, principalId) => clients.present(client, 'edit', account, principalId),
     continuityInput: (request, session, signal, caller) => continuityInput(parts, processes, request, session, signal, caller),
@@ -670,6 +671,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     billed,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
+    currentSettings: (step, kind) => steps.currentSettings(step, kind),
   }))
     tools.register(tool)
   const skills = skillsIn(SKILLS_DIR, (message) => logs.add('kernel', 'warn', message))
@@ -708,6 +710,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   registerReadTools(tools, {
     views,
     backends: catalog,
+    modelSheets: { list: () => contributions.list('modelSheets', { enabled: true }), name: (id) => plugins.name(id) },
     ...(hasMaterials && { materialResult }),
     library,
     budget: (account) => preferences(account).budget,
@@ -1000,7 +1003,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   })
   const handlers = {
     ...agentRoutes(agent, parts, setAgentMode, (principal, agents) => modesHere(session?.modes, principal, agents)),
-    ...documentRoutes(parts, takeNotice),
+    ...documentRoutes(parts, takeNotice, agent),
     ...assetsRoutes(parts),
     ...projectRoutes(parts, setAgentMode, agent),
     ...target.runtimes(parts),
@@ -1197,11 +1200,11 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   // A person's own state changed, on a server perhaps at another kernel, or was first read here.
-  const stopPersonNews = persons.on((account) => {
+  const stopPersonNews = persons.on((account, rollback) => {
     colab.preferencesChanged()
-    if (gateway) {
+    if (gateway && !rollback) {
       backends.reread(account)
-      runtime.renameDefaultModel()
+      runtime.renameModelChoices()
     }
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })

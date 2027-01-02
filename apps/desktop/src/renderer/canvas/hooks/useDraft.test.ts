@@ -399,7 +399,7 @@ it.each([
   },
 )
 
-it('a picture on the canvas refused for a model picked in 对比 that needs words opens alone in the inspector at 对比与网格, marked', async () => {
+it('a picture on the canvas refused for a model picked in 对比 that needs words opens alone in the inspector at 对比模型, marked', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'b' } })
   vi.spyOn(api, 'run').mockResolvedValue({})
   const recipe = { ...defaultRecipe({ model: 'w', tier: '', width: 64, height: 64, count: 1 }, wordsAndNone()), prompt: '' }
@@ -436,7 +436,25 @@ const startedBackend = (ready: boolean) => {
   } as unknown as BackendInfo
 }
 
-it('a draft waiting on a start, left by a click elsewhere, leaves it to the picture it becomes, which runs once on a model that can', async () => {
+it('做同款 cannot inherit an earlier request to run as soon as a model is ready', async () => {
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const recipe = { ...act.newRecipe(store, '灯塔'), seed: 42 }
+  await page.settle(() => store.set({ awaitingStart: { ask: 1, call: 'taken' } }))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe, { sameSeed: 42 }))
+  await page.settle(() => store.set({ backend: startedBackend(true) }))
+  expect(store.state.awaitingStart).toBeNull()
+  expect(seen.drafting.draft?.recipe).toEqual(recipe)
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each<[string, string | undefined, string, string[][]]>([
+  ['a new picture takes the first available model and runs once', undefined, 'sketch', [['a']]],
+  ['a copy keeps its original model and does not run on another', 'original', 'original', []],
+  ['a copy can run on the model the person requested', 'sketch', 'sketch', [['a']]],
+])('when a click away leaves a draft waiting on a start as a card, %s', async (_, model, expected, ran) => {
   const store = storeOf({})
   store.set({
     backend: startedBackend(false),
@@ -456,7 +474,9 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  const base = act.newRecipe(store, '雾中灯塔')
+  const recipe = model ? { ...base, model, tier: 'high', seed: 42 } : base
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe, model ? { sameSeed: 42 } : undefined))
   await page.settle(() => store.set({ awaitingStart: { ask: 1, call: 'taken' } }))
   await react(() => seen.drafting.finishDraft(false))
   const waiting = store.state.awaitingStart?.picture
@@ -467,7 +487,7 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
     ran: run.mock.calls.map(([ids]) => ids),
     model: readImage(store.state.doc.nodes.a)?.recipe?.model,
     after: store.state.awaitingStart,
-  }).toEqual({ waiting: 'a', ran: [['a']], model: 'sketch', after: null })
+  }).toEqual({ waiting: 'a', ran, model: expected, after: null })
 })
 
 it('a draft being written as the canvas goes, as to 剧本, stays as a picture not run, with what was typed and its start', async () => {

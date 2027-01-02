@@ -17,7 +17,7 @@ import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
-import { askNeeds, runAll } from './CardControls'
+import { askNeeds, choosePlace, runAll } from './CardControls'
 import { openCard, paramsOpen, showParams } from './params'
 import { revealRunPrice } from './prices'
 import { copy, transfer } from './clipboard'
@@ -91,6 +91,18 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     const press = (e: PointerEvent) => {
       pressed = e.composedPath().find(isPressable)
     }
+    // A chooser takes focus on opening and keeps keydowns from bubbling. A held run key must not press
+    // the newly focused option, even if the modifier has since been released.
+    let runCode: string | undefined
+    const keepRun = (e: KeyboardEvent) => {
+      if (!runCode || e.code !== runCode) return
+      if (!e.repeat) {
+        runCode = undefined
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+    }
     const down = (e: KeyboardEvent) => {
       const k = latest.current
       // A place, a card or the comparison holds the keys while it shows.
@@ -99,7 +111,10 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       // Preferences is the desktop-wide chord, including while a field or 浏览结果 has the rest of the canvas keys.
       const settings = app && binding.command === 'settings'
       // A modal owns every key, while 浏览结果 only owns canvas keys: the normal desktop preferences chord remains there.
-      if (e.defaultPrevented || covered() || (k.comparing && !settings)) return
+      if (covered() || (k.comparing && !settings)) return
+      // A prompt may already have handled the first press itself and opened the chooser.
+      if (app && binding.command === 'run' && !e.repeat) runCode = e.code
+      if (e.defaultPrevented) return
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
@@ -125,7 +140,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && presses && !ends) {
         // Enter repeats native clicks. Holding the key that uncovered a price must never accept it.
-        if (e.repeat && !k.editing && !k.reviewing && (e.target as HTMLElement).matches('.card2d-run')) e.preventDefault()
+        if (e.repeat && !k.reviewing && (e.target as HTMLElement).matches('.card2d-run')) e.preventDefault()
         return
       }
       if (e.code === 'Space') {
@@ -145,6 +160,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       else k.runCommand(binding.command)
     }
     const up = (e: KeyboardEvent) => {
+      if (e.code === runCode) runCode = undefined
       if (e.code === 'Space') {
         space.current = false
         root.current?.classList.remove('panning')
@@ -175,6 +191,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     window.addEventListener('pointerdown', press, true)
     window.addEventListener('pointermove', move, true)
     window.addEventListener('pointerout', leave, true)
+    window.addEventListener('keydown', keepRun, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('paste', onPaste)
@@ -184,6 +201,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('pointermove', move, true)
       window.removeEventListener('pointerout', leave, true)
+      window.removeEventListener('keydown', keepRun, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('paste', onPaste)
@@ -220,8 +238,8 @@ interface KeyTargets {
   moveStep(by: -1 | 1): void
   page: EditPage | null
   fitEdit(): void
-  /** Presses the picture panel's bright button. */
-  pressBright(): void
+  /** The picture panel's bright button, if the page offers an action. */
+  editButton(): HTMLButtonElement | null | undefined
   compare(): void
   /** Reviews the results of the pictures `ids`, in that order, and drives the review once open. */
   review: ReviewCommands & { open(ids: string[]): void }
@@ -297,10 +315,18 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         else if (selected.size) void act.removeCards(store, [...selected])
       },
       run: (e) => {
-        if (t.page) return t.pressBright()
+        if (e.repeat) return
+        if (t.page) {
+          const button = t.editButton()
+          if (!button || button.disabled) return
+          // A generic shortcut is not consent to the one location the button names.
+          if (button.closest('[data-choose-place]')) choosePlace(store, t.page.node)
+          else button.click()
+          return
+        }
         // Check the price of the same button the key presses: a draft takes precedence over any selection.
         const draft = t.draftRun.current
-        if (e.repeat || revealRunPrice(store, draft ? 'draft' : solo ? 'picture' : 'set')) return
+        if (revealRunPrice(store, draft ? 'draft' : solo ? 'picture' : 'set')) return
         if (draft) draft()
         else if (solo) t.runPicture(solo)
         // As a click on 全部生成 does: what the first lacks opens in its menu, and its words are asked for. A frame runs

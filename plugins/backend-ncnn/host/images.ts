@@ -32,10 +32,10 @@ const pictures: (ModelChoice & { id: Pack })[] = [
   {
     ...z,
     id: 'z-image-turbo',
+    identity: 'z-image-turbo',
     name: 'Z-Image Turbo',
     takes: [...basic, 'steps'],
-    samplingDefaults: { steps: 9 },
-    note: '建议 9 步，局部重绘幅度固定为 100%',
+    note: '局部重绘幅度固定为 100%',
   },
   {
     ...z,
@@ -47,10 +47,10 @@ const pictures: (ModelChoice & { id: Pack })[] = [
   {
     ...qwen,
     id: 'qwenimage21',
+    identity: 'qwen-image-2.1',
     name: 'Qwen-Image 2.1',
     takes: [...basic, 'steps', 'negative', 'cfg'],
     limits: { ...qwen.limits, steps: { min: 1, max: 200 } },
-    samplingDefaults: { steps: 40 },
     note: '可生成透明背景，反向提示词需配合大于 1 的 CFG',
   },
   { ...qwen, id: 'qwenimage21-turbo', name: 'Qwen-Image 2.1 Turbo', takes: [...basic], note: '固定 8 步，可生成透明背景' },

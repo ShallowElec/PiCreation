@@ -20,7 +20,7 @@ import { addRows, chipsOf, SECTIONS, shownRows, type AddFrom, type AddRow, type 
 import type { Point, Rect } from './camera'
 import { MenuBadge } from './controls'
 import { intersects } from './geometry'
-import { PlaceChooser } from './ModelPicker'
+import { PlaceChooser, useOnlyPlace, type SinglePlace } from './ModelPicker'
 
 /** The panel's width and its greatest height. */
 export const PANEL = { w: 340, h: 460 }
@@ -207,6 +207,11 @@ export function AddPanel({
   )
   const shown = shownRows(rows, shortcut || category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row
+  const tier = useStore(store, (s) => s.settings.tier)
+  const onlyPlace = useOnlyPlace(store, backend)
+  const direct = (row: AddRow) =>
+    row.places && row.action.do === 'picture' && row.action.model ? onlyPlace(row.action.model, tier, undefined, row.places) : undefined
+  const target = current && direct(current)
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const activeRow = useRef<HTMLButtonElement>(null)
@@ -225,11 +230,29 @@ export function AddPanel({
     activeRow.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
+  const select = async (row: AddRow, id: string, where: string) => {
+    if (saving) return
+    const { here } = store.operation()
+    setSaving(true)
+    try {
+      await api.runOn(id, where)
+      if (!ref.current || !here() || !holds(store.state, 'edit')) return
+      if (placeOf(store.state.backend, id) === where) pick(row)
+      else toast('运行位置已更改，请重新选择')
+      setAsking(null)
+    } finally {
+      setSaving(false)
+    }
+  }
   const choose = (row: AddRow | undefined) => {
-    if (!row || row.disabled) return
-    if (!row.places) return pick(row)
-    if (!holds(store.state, 'run')) return toast('选择运行位置需要运行权限')
-    setAsking(row.key)
+    if (saving || !row || row.disabled) return
+    if (!row.places || row.action.do !== 'picture' || !row.action.model) return pick(row)
+    const only = row === current ? target : direct(row)
+    // Without a wire, a draft can still be opened before a choice is made.
+    if (!only && !row.action.role) return pick(row)
+    if (!holds(store.state, 'run')) return toast('需要运行权限才能指定运行位置')
+    if (only) void select(row, row.action.model, only.backend).catch(failed)
+    else setAsking(row.key)
   }
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -265,26 +288,13 @@ export function AddPanel({
   const requested = asking && rows.find((row) => row.key === asking)
   if (requested && requested.action.do === 'picture' && requested.action.model && (requested.places || saving)) {
     const id = requested.action.model
-    const select = async (where: string) => {
-      if (saving) return
-      setSaving(true)
-      try {
-        await api.runOn(id, where)
-        if (!ref.current) return
-        if (placeOf(store.state.backend, id) === where) pick(requested)
-        else toast('运行位置已更改，请重新选择')
-        setAsking(null)
-      } finally {
-        setSaving(false)
-      }
-    }
     return (
       <div
         ref={ref}
         className="add-panel add-places"
         style={{ left: box.x, top: box.y }}
         role="dialog"
-        aria-label="选择运行位置"
+        aria-label="在哪里运行"
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
@@ -304,11 +314,11 @@ export function AddPanel({
             library={store.state.models.models}
             gpu={store.state.gpu}
             model={id}
-            tier={store.state.settings.tier}
+            tier={tier}
             ask
             places={requested.places}
             close={close}
-            choose={(where) => void select(where).catch(failed)}
+            choose={(where) => void select(requested, id, where).catch(failed)}
             onKeys={(plugin) => {
               close()
               jump(store, placeAt('engine', plugin))
@@ -335,6 +345,7 @@ export function AddPanel({
       style={{ left: box.x, top: box.y } as CSSProperties}
       role="dialog"
       aria-label="添加"
+      aria-busy={saving}
       // The keys are the search field's: a press on a chip or a row leaves the focus there, where a browser
       // would move it to the button pressed, or to the page.
       onMouseDown={(e) => e.target !== field.current && e.preventDefault()}
@@ -343,6 +354,7 @@ export function AddPanel({
         ref={field}
         className="add-search"
         autoFocus
+        readOnly={saving}
         value={query}
         placeholder={searchLabel}
         aria-label={searchLabel}
@@ -368,7 +380,10 @@ export function AddPanel({
           const input = row.action.do === 'picture' && row.action.role
           // Clip a long model name before the role so that two frame choices stay distinguishable.
           const split = input ? row.name.lastIndexOf(' · ') : -1
-          const location = [where?.name, row.about.place].filter((n, i, all) => n && all.indexOf(n) === i).join(' · ')
+          const only = row === current ? target : direct(row)
+          const location = only
+            ? `选用${only.kind}「${only.name}」${only.away ? '（未连接）' : ''}`
+            : [where?.name, row.about.place].filter((n, i, all) => n && all.indexOf(n) === i).join(' · ')
           return (
             <div key={`${s} ${row.key}`} className="add-group">
               {label && <h4>{label}</h4>}
@@ -376,10 +391,10 @@ export function AddPanel({
                 ref={row === current ? activeRow : undefined}
                 role="option"
                 aria-selected={row === current}
-                aria-disabled={!!row.disabled}
+                aria-disabled={saving || !!row.disabled}
                 aria-label={row.disabled || row.unable ? `${row.name}：${row.disabled ?? row.unable}` : row.name}
-                aria-description={input ? `${location}，${row.about.cost}` : undefined}
-                data-tip={row.unable ?? (row.needs && row.disabled)}
+                aria-description={input || only ? `${location}，${only?.cost ?? row.about.cost}` : undefined}
+                data-tip={only?.away ?? only?.label ?? row.unable ?? (row.needs && row.disabled)}
                 className={`add-item tile-${row.tile}${row === current ? ' on' : ''}${row.unable ? ' unable' : ''}`}
                 onPointerMove={() => i !== active && setActive(i)}
                 onClick={() => choose(row)}
@@ -396,14 +411,14 @@ export function AddPanel({
                       <span>{row.name.slice(split)}</span>
                     </span>
                   )}
-                  {input && <small className="add-location">{location}</small>}
+                  {(input || only) && <small className="add-location">{location}</small>}
                 </span>
                 {row.needs ? (
                   <NeedsBadge needs={row.needs} />
                 ) : row.disabled ? (
                   <small className="add-why">{row.disabled}</small>
-                ) : input ? (
-                  <small className="add-price">{row.about.cost}</small>
+                ) : input || only ? (
+                  <small className="add-price">{only?.cost ?? row.about.cost}</small>
                 ) : where ? (
                   <span className="add-where" data-tip={`运行于${where.name}`}>
                     <where.Icon />
@@ -419,7 +434,7 @@ export function AddPanel({
       <footer className="add-footer">
         {[
           ['↑↓', '选择'],
-          ['↵', '添加'],
+          ['↵', saving ? '正在保存…' : target ? '选用' : '添加'],
           ['Esc', '关闭'],
         ].map(([key, what]) => (
           <span key={key}>
@@ -428,7 +443,7 @@ export function AddPanel({
           </span>
         ))}
       </footer>
-      {current && cardLeft !== undefined && <AboutCard row={current} left={cardLeft} />}
+      {current && cardLeft !== undefined && <AboutCard row={current} left={cardLeft} only={target} />}
     </div>
   )
 }
@@ -445,8 +460,8 @@ const NeedsBadge = ({ needs }: { needs: NonNullable<AddRow['needs']> }) => {
 }
 
 /** What the active row is, beside the panel: a preview, a line on it, what a model can do, where it runs and its price. */
-function AboutCard({ row, left }: { row: AddRow; left: number }) {
-  const { about } = row
+function AboutCard({ row, left, only }: { row: AddRow; left: number; only: SinglePlace | undefined }) {
+  const about = only ? { ...row.about, place: only.name, cost: only.cost } : row.about
   const Tile = TILES[row.tile]
   return (
     <aside className={`add-about tile-${row.tile}`} style={{ left }}>

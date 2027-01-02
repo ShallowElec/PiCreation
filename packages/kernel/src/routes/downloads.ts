@@ -44,12 +44,13 @@ export function machineDownloadsRoutes(parts: MachineParts, project?: ProjectPar
     async (id: string): Promise<void> => {
       if (!machines || !(await machines.forward(call, id))) await here(id)
     }
+  const resume = on('resumeDownload', (id) => queue.resume(id))
   const cancel = on('cancelDownload', (id) => queue.cancel(id))
   const cancelSoon = on('cancelSoonDownload', (id) => queue.cancelSoon(id))
   const undoCancelSoon = on('undoCancelSoonDownload', (id) => queue.undoCancelSoon(id))
   return {
     pauseDownload: on('pauseDownload', (id) => queue.pause(id)),
-    resumeDownload: on('resumeDownload', (id) => queue.resume(id)),
+    resumeDownload: (id, retry) => (retry ? queue.resume(id, retry.starter) : resume(id)),
     async cancelDownload(id, ctx) {
       // On a server, a person who does not manage it cancels only their own, which is on the worker; the rest is the owner's.
       if (serverCancel && refusal(ctx.principal, 'admin')) return serverCancel('cancelDownload', id, ctx.principal)

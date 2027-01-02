@@ -44,7 +44,7 @@ import { bounds } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { Ground } from './Ground'
 import { chooseModel, recipeStop, RunAll, type CardActions } from './CardControls'
-import type { PictureVerbs } from './cardActions'
+import { VariantMenu, type PictureVerbs } from './cardActions'
 import { useInputChoice } from './InputChoice'
 import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
@@ -59,6 +59,7 @@ import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
 import { RunOne } from './cardControls/RunOne'
 import { cardOpen, paramsOpen, showParams } from './params'
+import { CardEnglish } from './EnglishPrompt'
 import { CardTools, MoreMenu, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
@@ -249,6 +250,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     steps,
   })
   const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, drawFrom, imageToVideo, sameAs } = edit
+  const [varying, setVarying] = useState<{ id: string; from: HTMLElement | null; at: Point; current(): boolean } | null>(null)
+  const askVariant = (id: string, from?: Element | null, menu?: Point) => {
+    if (!mayEdit || !mayRun || !byId.get(id)?.p.recipe) return
+    const button = from === undefined ? rootRef.current?.querySelector('.toolbar2d [aria-label^="变体"]') : from
+    const at = menu ?? { x: view.viewport.w / 2, y: view.viewport.h / 2 }
+    const { current } = store.operation()
+    const anchor = button instanceof HTMLElement ? button : null
+    setVarying((open) => (open?.id === id && open.current() ? null : { id, from: anchor, at, current }))
+  }
+  const varyingRecipe = varying && byId.get(varying.id)?.p.recipe
   // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
   const escapeDraft = () => void edit.backFromDraft(leaveDraft)
   const dropDraft = () => void edit.backFromDraft(cancelDraft)
@@ -494,9 +505,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     askPrompt,
     openDepth,
     edit: enterEdit,
-    variant,
+    variant: askVariant,
     chooseStepBy: edit.chooseStepBy,
-    pressBright: () => rootRef.current?.querySelector<HTMLButtonElement>('button[data-edit-action], [data-edit-action] button')?.click(),
+    editButton: () => rootRef.current?.querySelector<HTMLButtonElement>('button[data-edit-action], [data-edit-action] button'),
     fitEdit: edit.fitEdit,
     page,
     moveStep: edit.moveChosen,
@@ -544,8 +555,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
   const verbsOf = (id: string, menu?: Point): PictureVerbs => ({
-    variant: () => variant(id),
-    same: (result) => sameAs(id, result),
+    variant: (from) => askVariant(id, from, menu),
+    same: (result, seed) => sameAs(id, result, seed),
     reference: (from) => adding.fromPicture(id, 'image', from, menu),
     imageToVideo: (from) => adding.fromPicture(id, 'video', from, menu),
     compare: () => void compareResults(id),
@@ -732,13 +743,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [solo, store])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
-  const runBar = (ids: string[]) =>
-    mayRun &&
-    ids.some((id) => byId.get(id)?.p.recipe) && (
+  const runBar = (ids: string[]) => {
+    if (!mayRun || !ids.some((id) => byId.get(id)?.p.recipe)) return null
+    return (
       <div className="bar selection-run">
+        <CardEnglish store={store} ids={ids} />
         <RunAll store={store} ids={ids} actions={cardActions} />
       </div>
     )
+  }
   const toolbar =
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
@@ -943,6 +956,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         </SidePart>
       )}
       {choice.menu}
+      {varying && varyingRecipe && mayEdit && mayRun && (
+        <VariantMenu
+          key={varying.id}
+          store={store}
+          {...varying}
+          recipe={varyingRecipe}
+          close={() => setVarying(null)}
+          generate={(order) => variant(varying.id, order)}
+        />
+      )}
       {popped && popRect && (
         <PortPopover
           view={view}
@@ -1055,8 +1078,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             startDraft(middle(), [], recipe)
             void finishDraft(true, [], cost)
           },
-          wait: (prompt, ask) => {
-            startDraft(middle(), [], act.newRecipe(store, prompt))
+          wait: (recipe, ask) => {
+            startDraft(middle(), [], recipe)
             awaitStart(store, ask)
           },
           script: () => goTo(store, { workspace: 'script', writeScript: true }),

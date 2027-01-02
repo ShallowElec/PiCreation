@@ -9,7 +9,7 @@ import type { AgentMode } from '../shared/agentMode'
 import type { Principal } from '../shared/auth'
 import type { filmCalls } from '../shared/calls/film'
 import type { ComputeTarget } from '../shared/creation'
-import { defaultRecipe, type Offering } from '../shared/image'
+import { defaultRecipe, initialSampling, type Offering } from '../shared/image'
 import type { Handlers } from '../shared/rpc'
 import type { Tier } from '../tools/dispatcher'
 import { registerFilmTools } from '../tools/film'
@@ -60,6 +60,7 @@ export async function filmTools(catalog: Offering = offered, count = 1) {
     studioMediaInfo: unused,
   }
   const render = { missing: async () => null, preview: unused, export: unused }
+  const settings = { model: 'plain', tier: 'high', width: 320, height: 180, count }
   registerFilmTools(registry, {
     views,
     routes,
@@ -68,7 +69,7 @@ export async function filmTools(catalog: Offering = offered, count = 1) {
     now: Date.now,
     catalog: () => catalog,
     keptSource: async () => undefined,
-    newRecipe: (prompt) => defaultRecipe({ model: 'plain', tier: 'high', width: 320, height: 180, count }, catalog, prompt),
+    newRecipe: (prompt) => initialSampling(defaultRecipe(settings, catalog, prompt), catalog),
   })
   const call = (name: string, args: unknown = {}, options: Options = {}) => {
     const {

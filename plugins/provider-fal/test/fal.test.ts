@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import manifest from '../manifest.json' with { type: 'json' }
 import definition from '../provider.json' with { type: 'json' }
 import { hooks } from '../host/index.ts'
 import contentPolicy from './fixtures/content-policy.json' with { type: 'json' }
@@ -40,6 +41,14 @@ const fal = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('fal.ai', () => {
+  it('keeps Kling prompting advice off the other video models', async () => {
+    const { models } = (await fal({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ url }) => url.includes('kling-video-v3-pro')))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([
+      { id: 'fal-ai/kling-video/v3/pro', identity: 'kling-3.0-pro' },
+    ])
+  })
+
   it('makes a FLUX picture through the queue, signed with the key, and records its seed and cost', async () => {
     const backend = await fal(queue('fal-ai/flux/dev', resultImage))
     const { made, submitted, phases } = await runOn(backend, { model: 'fal-ai/flux/dev', width: 1024, height: 768, seed: 42 })

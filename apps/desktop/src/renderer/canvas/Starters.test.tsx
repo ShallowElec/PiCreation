@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { signedInAgent } from '../fakeProject'
 import { Store } from '../store'
 import { Starters } from './Starters'
 
@@ -53,7 +54,7 @@ const canvas = { make: vi.fn(), wait: vi.fn(), script: vi.fn(), board: vi.fn(), 
  * `scopes`; `fresh` while the canvas has held nothing since it opened. `becomesAble` tells it of an engine that now can,
  * and `again` shows another page in its place and then the panel again, as going to 剧本 and back does.
  */
-async function start(able: boolean | undefined, { fresh = true, scopes = ['view', 'edit', 'run', 'own'] as Scope[] } = {}) {
+async function start(able: boolean | undefined, { fresh = true, scopes = ['view', 'edit', 'run', 'own', 'admin'] as Scope[] } = {}) {
   vi.spyOn(api, 'firstRun').mockResolvedValue(MACHINE)
   vi.spyOn(api, 'starterSize').mockResolvedValue({ bytes: 7e9 })
   const store = new Store(
@@ -70,7 +71,7 @@ async function start(able: boolean | undefined, { fresh = true, scopes = ['view'
       envs: [],
       components: [],
       downloads: { downloads: [], upstreams: [] },
-      preferences: { keys: {} },
+      preferences: { keys: {}, agent: { provider: null, model: null } },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     } as unknown as Session,
     { state: 'idle' },
@@ -161,7 +162,78 @@ it('a download takes along the words typed before it', async () => {
   const { page } = await start(false)
   await page.type('提示词', '海边的灯塔')
   await page.click('下载 9.0 GB')
-  expect(canvas.wait.mock.calls).toEqual([['海边的灯塔', expect.objectContaining({ plan: 'diffusers/sdxl-turbo' })]])
+  expect(canvas.wait.mock.calls).toEqual([
+    [expect.objectContaining({ prompt: '海边的灯塔' }), expect.objectContaining({ plan: 'diffusers/sdxl-turbo' })],
+  ])
+})
+
+it('offers translation for the model selected on the empty canvas and holds Enter only while it is in flight', async () => {
+  const { store, page } = await start(true)
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  const { backend } = store.state
+  const models = backend.models.map((m) => ({ ...m, promptLanguages: ['en'] }))
+  await page.settle(() => store.set({ agent: signedInAgent, backend: { ...backend, models } }))
+  await page.type('提示词', '灯塔')
+  expect(page.text()).toContain('SDXL 看不懂中文提示词')
+  await page.click('翻译成英文')
+  await page.press('提示词', 'Enter')
+  expect(canvas.make).not.toHaveBeenCalled()
+  await page.settle(() => answer.resolve(['a lighthouse']))
+  await page.press('提示词', 'Enter')
+  expect(canvas.make.mock.calls[0]?.[0]).toMatchObject({ prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] })
+})
+
+it('shows an English-only starter plan before download and hands its translation to the waiting draft', async () => {
+  const { page, store, again } = await start(false)
+  const plan = MACHINE.plans[0]!
+  vi.mocked(api.firstRun).mockResolvedValue({ ...MACHINE, plans: [{ ...plan, model: { ...plan.model, promptLanguages: ['en'] } }] })
+  vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  vi.spyOn(api, 'agentTranslate').mockResolvedValue(['a lighthouse'])
+  await page.settle(() => store.set({ agent: signedInAgent }))
+  await again()
+  await page.type('提示词', '灯塔')
+  expect(page.text()).toContain('SDXL Turbo 看不懂中文提示词')
+  await page.click('翻译成英文')
+  await page.click('下载 9.0 GB')
+  expect(canvas.wait.mock.calls).toMatchObject([
+    [
+      { prompt: '灯塔', english: [{ of: '灯塔', text: 'a lighthouse' }] },
+      { unreadBy: 'SDXL Turbo', plan: plan.id },
+    ],
+  ])
+})
+
+it('uses the recommended engine library model’s languages before that model is installed', async () => {
+  const { page, store } = await start(false)
+  const { backend } = store.state
+  const library = {
+    items: [
+      { id: 'cpu', kind: 'engine' as const, name: 'CPU', size: 1e8, state: 'available' as const, recommended: true },
+      {
+        id: 'sd15',
+        kind: 'model' as const,
+        name: 'SD 1.5',
+        size: 2e9,
+        state: 'available' as const,
+        recommended: true,
+        promptLanguages: ['en'],
+      },
+    ],
+  }
+  const backends = backend.backends.map((b) => (b.id === 'b' ? { ...b, library } : b))
+  await page.settle(() => store.set({ backend: { ...backend, backends } }))
+  await page.type('提示词', '灯塔')
+  expect(page.text()).toContain('SD 1.5 看不懂中文提示词')
+  expect(page.said()).toContain('登录小派后翻译')
+})
+
+it('editing a project without control of its machine gives no way to start a local installation', async () => {
+  const download = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const { page } = await start(false, { scopes: EDITOR })
+  await page.click('下载 9.0 GB')
+  expect(download).not.toHaveBeenCalled()
+  expect(canvas.wait).not.toHaveBeenCalled()
 })
 
 it('Enter in the field where nothing can make a picture leads to the white button and downloads nothing', async () => {

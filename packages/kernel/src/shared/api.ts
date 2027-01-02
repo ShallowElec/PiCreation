@@ -11,6 +11,7 @@ import type {
   Json,
   Kind,
   Library,
+  LibraryItem,
   LibraryState,
   LogLevel,
   ModelChoice,
@@ -113,6 +114,10 @@ export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
  */
 export interface BackendModel extends ModelChoice {
   backend: string
+  /** The repository the file came from, where its source identifies one. */
+  repo?: string
+  /** A worker sent its own sampling defaults and prompt languages, not a previous version's merged recommendations. */
+  rawSampling?: true
   /** A local studio model's install entry, which retains its original id when the model is identified by file hash. */
   offer?: string
   capabilities: Capability[]
@@ -151,6 +156,9 @@ export interface TaskPlace {
   model: string
 }
 
+/** A model recommended before installation can already say which prompts it reads. */
+export type OfferedItem = LibraryItem & Pick<ModelChoice, 'promptLanguages'>
+
 /** A backend the plugins declare, as the 引擎与平台 place shows it. */
 export interface BackendSummary {
   id: string
@@ -183,7 +191,7 @@ export interface BackendSummary {
   /** Model files a worker's engine sees but its library cannot yet match to one SHA-256. Never their names or paths. */
   unindexed?: number
   /** The engine builds and files it offers to fetch, as its update policy shows them. */
-  library?: LibraryState
+  library?: Omit<LibraryState, 'items'> & { items: OfferedItem[] }
   /**
    * For someone who may run the machine: the models it holds that people brought and that are not offered to them here
    * (`carriedBy`), which 模型库 › 引擎保存的模型 still lists for them to remove, though no model chooser does.
@@ -648,6 +656,8 @@ export type Contribution<K extends Kind = Kind> = K extends Kind
   ? {
       /** The plugin's id; the app's own is `picreation.app`. */
       plugin: string
+      /** Public attribution for model sheets, also for members who cannot see the plugin's settings. */
+      pluginName?: string
       version: string
       /** The plugin is not turned off; its declarations are listed either way. */
       enabled: boolean

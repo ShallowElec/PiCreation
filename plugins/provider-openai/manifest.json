@@ -1,16 +1,45 @@
 {
   "schemaVersion": 2,
   "id": "picreation.openai",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "OpenAI",
   "description": "用 OpenAI 的 GPT Image 模型生成和编辑图片。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-openai",
-  "engines": { "@picreation/plugin-api": "^0.7.2" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "openai", "name": "OpenAI" }],
+    "modelSheets": [
+      {
+        "id": "gpt-image-2-6-flare",
+        "of": [{ "identity": "gpt-image-2.6-flare" }],
+        "facts": [
+          {
+            "topic": "strength",
+            "text": "官方称，想尽快看到结果时适合选 Flare；细节、排版或局部修改必须更精确时，建议选同版的 Sunburst。",
+            "source": "official",
+            "url": "https://developers.openai.com/api/docs/guides/image-prompting",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "蒙版能指明修改区域，但模型不一定严格沿着边界改。提示词里也要写清改哪一处，出图后检查边缘。",
+            "source": "official",
+            "url": "https://developers.openai.com/api/docs/guides/image-generation#edit-an-image-using-a-mask",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "只改一张图的局部时，在这张图上用「局部重绘」涂出选区，再描述选区里要出现的内容。",
+            "source": "official",
+            "url": "https://developers.openai.com/api/docs/guides/image-generation#edit-an-image-using-a-mask",
+            "checked": "2027-01-01"
+          }
+        ]
+      }
+    ],
     "credentials": {
       "apiKey": {
         "type": "secret",

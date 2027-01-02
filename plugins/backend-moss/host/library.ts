@@ -183,7 +183,11 @@ export class MossLibrary implements Library {
   }
 
   /** How an item stands, from the queue's downloads of its files (`targets`, with their sizes) and what is on disk. */
-  #status(id: string, installed: boolean, targets: { file: string; size: number }[]): Pick<LibraryItem, 'state' | 'progress' | 'problem'> {
+  #status(
+    id: string,
+    installed: boolean,
+    targets: { file: string; size: number }[],
+  ): Pick<LibraryItem, 'state' | 'progress' | 'problem' | 'paused'> {
     const mine = this.#hooks.downloads.list().filter((d) => targets.some((t) => t.file === d.file))
     const running = mine.filter(active)
     if (running.length) {
@@ -192,18 +196,33 @@ export class MossLibrary implements Library {
         (sum, t) => sum + (this.#present.has(t.file) ? t.size : (running.find((d) => d.file === t.file)?.bytes ?? 0)),
         0,
       )
-      const bytesPerSecond = running.reduce((sum, d) => sum + (d.bytesPerSecond ?? 0), 0)
+      const paused = running.some((d) => d.state === 'paused')
+      const bytesPerSecond =
+        paused || mine.some((d) => d.state === 'failed')
+          ? 0
+          : running.reduce((sum, d) => sum + (d.state === 'running' ? (d.bytesPerSecond ?? 0) : 0), 0)
       return {
         state: 'downloading',
+        ...(paused && { paused }),
         progress: {
           fraction: total ? Math.min(1, have / total) : 0,
-          ...(bytesPerSecond ? { bytesPerSecond, etaSeconds: (total - have) / bytesPerSecond } : {}),
+          ...(bytesPerSecond > 0 && have < total ? { bytesPerSecond, etaSeconds: (total - have) / bytesPerSecond } : {}),
         },
       }
     }
     if (installed) return { state: 'installed' }
     const problem = this.#failed.get(id) ?? mine.find((d) => d.state === 'failed')?.problem
-    return problem ? { state: 'failed', problem } : { state: 'available' }
+    if (!problem) return { state: 'available' }
+    // The item's size counts incomplete files in full. Preserve the share already saved for a retry.
+    let size = 0
+    let kept = 0
+    for (const target of targets) {
+      if (this.#present.has(target.file)) continue
+      size += target.size
+      const part = mine.find((d) => d.file === target.file && d.state === 'failed')
+      if (part && part.bytes < target.size) kept += part.bytes
+    }
+    return { state: 'failed', problem, ...(kept && { progress: { fraction: kept / size } }) }
   }
 
   #builds(): EngineBuild[] {
@@ -264,6 +283,7 @@ export class MossLibrary implements Library {
       id: item.id,
       kind: item.kind,
       name: item.name,
+      ...(item.kind === 'model' && { repo: item.repo, family: 'moss-image' }),
       ...(item.note ? { note: item.note } : {}),
       size: (installed ? item.files : missing).reduce((sum, f) => sum + f.size, 0),
       ...this.#status(item.id, installed, targets),

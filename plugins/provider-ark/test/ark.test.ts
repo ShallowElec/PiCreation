@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
-import { fakeProvider, inputPicture, mp4, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import { fakeProvider, inputPicture, mp4, requestFor, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import manifest from '../manifest.json' with { type: 'json' }
 import definition from '../provider.json' with { type: 'json' }
 import { hooks } from '../host/index.ts'
 import image from './fixtures/image.json' with { type: 'json' }
@@ -31,6 +32,16 @@ const ark = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('Volcengine Ark', () => {
+  it.each([
+    ['seedream-5-0-pro-editing-guide', 'doubao-seedream-5-0-flash-260915', 'seedream-5.0-flash'],
+    ['seedream-5-5', 'doubao-seedream-5-5-261028', 'seedream-5.5'],
+    ['seedance-2-0', seedance.model, 'seedance-2.0'],
+  ])('offers advice from %s only for its intended model', async (guide, id, identity) => {
+    const { models } = (await ark({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ url }) => url.includes(guide)))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([{ id, identity }])
+  })
+
   it('reports that Seedream takes references without redraw strength', async () => {
     const backend = await ark({})
     expect(backend.catalog().models.find((m) => m.id === 'doubao-seedream-5-0-flash-260915')?.imageInputs).toEqual({
@@ -55,6 +66,26 @@ describe('Volcengine Ark', () => {
       watermark: false,
     })
     expect(made).toMatchObject({ outputs: [{ kind: 'image' }], cost: { amount: 0.12, currency: 'CNY' } })
+  })
+
+  it.each([
+    [1024, 1024, 0, false, 0.13],
+    [1024, 1024, 10, false, 0.63],
+    [1920, 1080, 1, true, 0.23],
+    [2048, 2048, 9, true, 0.73],
+    // A redraw takes the size of its picture, which no list names.
+    [1920, 1440, 0, true, 0.28],
+    [3072, 2048, 0, true, 0.57],
+  ] as const)('estimates Seedream 5.5 at %i×%i with %i references and base %s as ¥%f', async (width, height, count, base, amount) => {
+    const backend = await ark({})
+    const request = await requestFor({
+      model: 'doubao-seedream-5-5-261028',
+      width,
+      height,
+      references: Array<string>(count).fill('b.png'),
+      ...(base && { init: { path: 'a.png', strength: 1 } }),
+    })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'CNY' } })
   })
 
   it('explains an item error when Ark returns no picture', async () => {

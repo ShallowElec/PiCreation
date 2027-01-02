@@ -24,6 +24,7 @@ import {
   type Made,
   type MediaKind,
   type ModelChoice,
+  type ModelStart,
   type ModelFamily,
   type ModelField,
   type Output,
@@ -34,14 +35,25 @@ import {
   type SelectionWay,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugin-api/quality'
-import { MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
+import { countInputPictures, MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import { computeRefusal, matchesCompute, runCompute, targetOf } from './computeTarget'
 import type { RunHistory } from './performance'
 import { measured, workload } from './shared/performance'
 import { APP } from './shared/aiLabel'
-import type { BackendInfo, BackendSummary, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
+import type {
+  BackendInfo,
+  BackendModel,
+  BackendSummary,
+  Contribution,
+  CredentialInfo,
+  KeyCheck,
+  LibraryMethod,
+  OfferedItem,
+  PipelineInfo,
+  UpdatePolicy,
+} from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
@@ -72,7 +84,6 @@ import {
   autoV2,
   costsNothing,
   entryOf,
-  familyOf,
   formerRefs,
   modelRef,
   modelTitle,
@@ -82,11 +93,13 @@ import {
   type LibraryEntry,
 } from './shared/models'
 import { currentValues, droppedFields, droppedWords, fieldsProblem } from './shared/modelFields'
+import { modelRepo, modelSheet } from './shared/modelSheets'
 import { creativePlan } from './shared/creativePlan'
 import { studioNativeSize } from './shared/studio'
 import { annotate } from './annotation'
 import { withoutLegacyDesign } from './shared/creationMigration'
 import type { Drawing } from './shared/drawing'
+import { readsNoChinese, sentWords } from './shared/promptLanguage'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -196,6 +209,11 @@ export interface TaskCall {
   /** The picture an `inpaint` is for was made wider, and its mask marks the margins (`RedrawRequest.mode`). */
   extend?: boolean
   media?: string[]
+  /** Pictures in `media` for a check before the files exist. */
+  inputPictures?: number
+  /** Position in a multi-call step and what its spend gate reserved for this request. */
+  stepIndex?: number
+  reserved?: Cost
   /** Pictures it follows; for `instruct-edit`, the one picture it changes. */
   references?: string[]
   prompt?: string
@@ -482,12 +500,16 @@ function selectionProblem({ selection }: ModelChoice): string | undefined {
   return undefined
 }
 
-/** Values to start sampling from, as a plugin, a worker or a model's card may give them. */
-type SamplingSource = { steps?: unknown; cfg?: unknown } | undefined
+type FamilyFacts = Pick<ModelFamily, 'samplingDefaults' | 'promptLanguages'>
+type FileFacts = Pick<BackendModel, 'family' | 'repo' | 'promptLanguages'> & { starts: SamplingSource[] }
+
+/** What to start from, as a plugin, a worker or a model's card may give it. */
+type SamplingSource = { [K in keyof ModelStart]?: unknown } | undefined
 
 /**
- * `model` with the first value for each of steps and CFG that `sources` give, best first, and that it and the recipe can
- * use: a plugin or worker may report arbitrary data.
+ * `model` with what a new recipe of it starts from: of each setting the first value that `sources` give, best first, and
+ * that it and the recipe can use, as a plugin or worker may report arbitrary data. The sampler and schedule are those of
+ * the source whose steps are used: what suits 25 steps spoils the 4 that the card of a fast model states.
  */
 function withSampling(
   model: ModelChoice,
@@ -497,16 +519,35 @@ function withSampling(
   if (sources.every((s) => s === undefined)) return model
   const { samplingDefaults: _, ...rest } = model
   const controls = samplingControls(model, catalog)
-  const kept: NonNullable<ModelChoice['samplingDefaults']> = {}
+  const kept: ModelStart = {}
+  let timed: SamplingSource
   for (const key of ['steps', 'cfg'] as const) {
     const range = controls[key]
     if (!range) continue
-    const fits = (value: unknown): value is number =>
-      typeof value === 'number' && value >= range.min && value <= range.max && (key === 'cfg' || Number.isInteger(value))
-    const value = sources.map((s) => s?.[key]).find(fits)
-    if (value !== undefined) kept[key] = value
+    for (const source of sources) {
+      const value = source?.[key]
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < range.min || value > range.max) continue
+      if (key === 'steps' && !Number.isInteger(value)) continue
+      kept[key] = value
+      if (key === 'steps') timed = source
+      break
+    }
   }
-  return kept.steps === undefined && kept.cfg === undefined ? rest : { ...rest, samplingDefaults: kept }
+  const sampler = controls.sampler?.find((id) => id === timed?.sampler)
+  const scheduler = controls.scheduler?.find((id) => id === timed?.scheduler)
+  if (sampler && scheduler) Object.assign(kept, { sampler, scheduler })
+  const negative = sources.map((s) => s?.negative).find((n) => typeof n === 'string' && n.length <= 500)
+  // At CFG 1 the words to avoid are not read at all.
+  if (
+    typeof negative === 'string' &&
+    controls.cfg &&
+    (kept.cfg === undefined || kept.cfg > 1) &&
+    model.takes?.includes('negative') !== false
+  )
+    kept.negative = negative
+  const pixels = sources.map((s) => s?.pixels).find((n) => Number.isInteger(n) && Number(n) >= 64 ** 2 && Number(n) <= 4096 ** 2)
+  if (typeof pixels === 'number' && !model.limits?.sizes?.length && model.takes?.includes('size') !== false) kept.pixels = pixels
+  return Object.keys(kept).length ? { ...rest, samplingDefaults: kept } : rest
 }
 
 /** `m`, of a catalog whose models can do `all` unless they say, shown a selection only for what it cannot do itself. */
@@ -577,6 +618,13 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
       models: catalog.models.map((m) => doesItself(withSampling(m, catalog, [m.samplingDefaults]), catalog.capabilities)),
     },
   }
+}
+
+/** An old worker mixed its file configuration with family advice. Neither can be attributed to another copy of the file. */
+function workerModel({ rawSampling, ...model }: ModelChoice & Pick<BackendModel, 'rawSampling' | 'repo' | 'carriedBy'>) {
+  if (rawSampling || model.fixed || model.opensInEngine || !(model.sha256 || model.family || model.identity || model.repo)) return { model }
+  const { samplingDefaults, promptLanguages: _languages, ...known } = model
+  return { model: known, merged: samplingDefaults }
 }
 
 /**
@@ -658,7 +706,7 @@ function supportsStudio({ kind, video, audio }: StudioTool, allowed: Capability[
 /** A recipe's model and sampling in a request's terms. */
 const sampling = (r: Recipe) => ({
   prompt: r.prompt,
-  negative: r.negative,
+  negative: sentWords(r, r.negative),
   model: r.model,
   tier: r.tier,
   vae: r.vae,
@@ -778,7 +826,8 @@ function editRequest(recipe: Recipe, o: EngineAsk, size: Size, mask: boolean, di
   return {
     kind: 'image',
     ...sampling(recipe),
-    prompt: o.prompt,
+    // A step that says nothing of its own draws the picture's words.
+    prompt: sentWords(recipe, o.prompt),
     seed: o.seed,
     width: size.width,
     height: size.height,
@@ -871,6 +920,7 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
     height: call.height,
     ...(call.duration === undefined ? {} : { duration: call.duration }),
     ...(call.media ? { media: call.media } : {}),
+    ...(call.inputPictures === undefined ? {} : { inputPictures: call.inputPictures }),
     ...(call.references ? { references: call.references } : {}),
     ...(call.params ? { params: call.params } : {}),
     dir,
@@ -1037,8 +1087,9 @@ export class Backends {
   readonly #updates: (backend: string) => UpdatePolicy
   /** The app's model library, which tells the hash and family of a model whose file a backend names. */
   #files: LibraryEntry[] = []
-  /** What new pictures and videos start from with a model of each family that says so, by family. */
-  #families: ReadonlyMap<string, ModelFamily['samplingDefaults']> = new Map()
+  /** What is known of the models of each family, by family. */
+  #families: ReadonlyMap<string, FamilyFacts> = new Map()
+  #sheets: readonly Contribution<'modelSheets'>[] = []
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
@@ -1430,6 +1481,18 @@ export class Backends {
     return names.find((n) => n.current.has(id))?.current.get(id)
   }
 
+  /** A paid choice must follow the same platform and its own model id, never a plugin's claim of a former id. */
+  cloudIdentity(id: string, on?: string): string {
+    const match = /^cloud:([^:]+):(.+)$/.exec(id)
+    if (!match) return id
+    const platform = match[1]!
+    if ((on !== undefined && on !== platform) || !this.#catalogs.get(platform)?.cloud) return id
+    const names = this.#names.get(platform)?.model
+    const now = names?.current.get(id)
+    if (!now?.startsWith('cloud:') || now === id || names?.own.get(now) !== match[2]) return id
+    return this.#declared.some((d) => d.id === platform) ? now : id
+  }
+
   /**
    * `recipe` named as recipes name its choices now. A run takes its recipe when it is queued, or before a
    * restart, so by the time it runs or keeps what it made, a file may have been hashed or an id brought up to date.
@@ -1511,13 +1574,21 @@ export class Backends {
   }
 
   /** `backend`'s library as the page sees it: a `pinned` engine shows no newer build, only the one it has. */
-  #shownLibrary(backend: string): LibraryState | undefined {
+  #shownLibrary(backend: string): BackendSummary['library'] {
     const library = this.#libraries.get(backend)
-    if (!library || this.#updates(backend) !== 'pinned') return library
+    if (!library) return
+    const pinned = this.#updates(backend) === 'pinned'
+    if (!pinned && !library.items.some((i) => i.kind === 'model' && (i.repo || i.family))) return library
     return {
       ...library,
-      items: library.items.map((item) => {
-        if (item.kind !== 'engine' || item.state !== 'update') return item
+      items: library.items.map((item: OfferedItem) => {
+        if (item.kind === 'model' && (item.repo || item.family)) {
+          // A cached worker library can still carry the languages of a family that is no longer enabled here.
+          const { promptLanguages: _, ...offer } = item
+          const { promptLanguages } = this.#facts(offer)
+          return promptLanguages ? { ...offer, promptLanguages } : offer
+        }
+        if (!pinned || item.kind !== 'engine' || item.state !== 'update') return item
         // A pinned version must not offer to activate a newer build whose download failed.
         const { problem: _problem, detail: _detail, size: _download, ...current } = item
         return { ...current, state: 'installed' as const }
@@ -1525,10 +1596,26 @@ export class Backends {
     }
   }
 
-  /** The model families the plugins turned on contribute may have changed. */
-  modelFamilies(families: readonly Pick<ModelFamily, 'id' | 'samplingDefaults'>[]): void {
-    this.#families = new Map(families.flatMap((f) => (f.samplingDefaults ? [[f.id, f.samplingDefaults] as const] : [])))
+  /** Keep the active recommendations separate from the catalogs so disabling a plugin withdraws them immediately. */
+  modelFamilies(families: readonly (Pick<ModelFamily, 'id'> & FamilyFacts)[], sheets: readonly Contribution<'modelSheets'>[] = []): void {
+    this.#families = new Map(families.map((f) => [f.id, f]))
+    this.#sheets = sheets
     this.#emit()
+  }
+
+  /** Choose one sheet at each level. A missing setting can fall through to the family, never to a competing sheet. */
+  #facts(model: Pick<BackendModel, 'repo' | 'identity' | 'family' | 'promptLanguages'>, entry?: LibraryEntry, file?: FileFacts) {
+    const { identity } = model
+    const source = file ?? model
+    const repo = modelRepo(entry) ?? source.repo
+    const family = entry?.architecture ?? source.family
+    const exact = repo || identity ? modelSheet(this.#sheets, { ...(repo && { repo }), ...(identity && { identity }) })?.data : undefined
+    const series = family ? modelSheet(this.#sheets, { family })?.data : undefined
+    const fallback = family ? this.#families.get(family) : undefined
+    const promptLanguages = Array.isArray(source.promptLanguages)
+      ? source.promptLanguages
+      : (exact?.promptLanguages ?? series?.promptLanguages ?? fallback?.promptLanguages)
+    return { family, repo, exact, series, fallback, ...(promptLanguages && { promptLanguages }) }
   }
 
   /** The app's model library changed. */
@@ -1780,38 +1867,82 @@ export class Backends {
       hidden.add(`${backend}\0${m.id}`)
       return false
     }
+    const files = !this.#naming && this.#files.length ? new Map<string, FileFacts>() : undefined
+    const first = new Map<string, number>()
+    let index = 0
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
+      const remote = this.#proxies.has(id)
+      const live = remote && !this.#declared.find((d) => d.id === id)?.machineOffline
       return c.models
         .filter((m) => offered(id, m))
-        .map((m) => {
+        .map((source: ModelChoice & Pick<BackendModel, 'repo' | 'carriedBy'>) => {
+          const worker = remote ? workerModel(source) : undefined
+          const m: typeof source = worker?.model ?? source
           const entry = entryOf(m, this.#files)
           const sha256 = entry?.sha256
-          const family = familyOf(m, this.#files)
-          const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
+          // Local engines are declared before proxies. Share only a visible file's facts, never a name match or a workflow.
+          let file: FileFacts | undefined
+          if (files && sha256 && (m.file || m.sha256 === sha256) && !c.cloud && !m.carriedBy && !m.fixed && !m.opensInEngine) {
+            file = files.get(sha256)
+            if (!file) {
+              file = { starts: [] }
+              // Local card first (below), then the cards of matching copies, before any engine's file configuration.
+              if (entry?.machines)
+                for (const copy of Object.values(entry.machines))
+                  if (copy.present && copy.settings && copy.settings !== entry.card.settings) file.starts.push(copy.settings)
+              files.set(sha256, file)
+            }
+            if (m.repo) file.repo ??= m.repo
+            if (m.family) file.family ??= m.family
+            if (Array.isArray(m.promptLanguages)) file.promptLanguages ??= m.promptLanguages
+            if (m.samplingDefaults) file.starts.push(m.samplingDefaults)
+          }
+          const i = index++
+          const at = first.get(m.id) ?? i
+          if (at === i) first.set(m.id, i)
           return {
-            ...withSampling(m, c, [
-              entry?.card.settings,
-              m.samplingDefaults,
-              family === undefined ? undefined : this.#families.get(family),
-            ]),
-            capabilities: capabilitiesOf(c, m.id),
-            backend: id,
-            ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
-            ...(sha256 ? { sha256 } : {}),
-            ...(family ? { family } : {}),
+            m,
+            id,
+            c,
+            entry,
+            file,
+            merged: live ? worker?.merged : undefined,
+            i,
+            at,
+            elsewhere: this.#placeOf(m.id, account) === id ? 0 : 1,
           }
         })
     })
-    // A model several backends offer is listed for each, the one it runs on first, then those that can run it, so what is
-    // looked up by its id alone, such as what it can do and the LoRAs it can take, is that backend's. Models keep the
-    // order they are first listed in.
-    const first = new Map<string, number>()
-    models.forEach((m, i) => first.set(m.id, first.get(m.id) ?? i))
+    // Keep models in listing order, each with the chosen engine first. Resolve defaults only once all copies have been seen.
     const ordered = models
-      .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id, account) === m.backend ? 0 : 1 }))
       .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || Number(!!a.m.unfit) - Number(!!b.m.unfit) || a.i - b.i)
-      .map(({ m }) => m)
+      .map(({ m, id, c, entry, file, merged }) => {
+        const { family, repo, exact, series, fallback, promptLanguages } = this.#facts(m, entry, file)
+        const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
+        // A worker sends the library cards separately. Only the project merges them with the file's own configuration.
+        const start = this.#naming
+          ? m
+          : withSampling(m, c, [
+              entry?.card.settings,
+              ...(file?.starts ?? [m.samplingDefaults]),
+              exact?.samplingDefaults,
+              // A live worker can report a distilled folder's actual settings even when it cannot label their origin.
+              merged,
+              series?.samplingDefaults,
+              fallback?.samplingDefaults,
+            ])
+        return {
+          ...start,
+          ...(promptLanguages && { promptLanguages }),
+          ...(repo && { repo }),
+          capabilities: capabilitiesOf(c, m.id),
+          backend: id,
+          ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
+          ...(entry?.sha256 && { sha256: entry.sha256 }),
+          ...(family && { family }),
+        }
+      })
     return {
       models: ordered,
       runsOn: { ...person.choices },
@@ -2077,9 +2208,9 @@ export class Backends {
     pay?: Paying,
   ): Promise<Redrawn[]> {
     const { model, named } = going
-    const recipe = model ? { ...asked, model } : asked
-    // The limits are the model's, known once its backend has started.
-    await this.#started(signal, recipe, account?.id)
+    // Both the limits and the prompt languages are known once the chosen backend has started.
+    await this.#started(signal, model ? { model, refs: asked.refs } : asked, account?.id)
+    const recipe = this.#redrawRecipe(asked, model, account?.id)
     const goes = this.#redrawCall(asked, account?.id, going, spec.input, spec.mask !== null)
     if (goes && shownFor(goes.chosen.model, goes.call.task)) {
       if (going.lacks) throw new RunFailure(going.lacks)
@@ -2097,6 +2228,19 @@ export class Backends {
     const seeded = goes?.chosen.model.takes?.includes('seed') ?? true
     const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, seeded, signal, report, pay)
     return redraw(seeded ? spec : { ...spec, seed: null }, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
+  }
+
+  /** A step can choose a model that reads the original words even when the card's model needs English. */
+  #redrawRecipe(asked: Recipe, model: string | undefined, account: string | undefined): Recipe {
+    if (!model) return asked
+    if (asked.english?.length) {
+      const id = this.#now('model', model)
+      if (!readsNoChinese(this.info(account).models.find((m) => m.id === id))) {
+        const { english: _, ...original } = asked
+        return { ...original, model }
+      }
+    }
+    return model === asked.model ? asked : { ...asked, model }
   }
 
   /** What `model` draws well and at most where it runs for `account`, as its catalog says. */
@@ -2182,8 +2326,7 @@ export class Backends {
     masked = mask !== null,
     going: Going = {},
   ): Promise<CallCheck> {
-    const own = going.model
-    const recipe = own ? { ...asked, model: own } : asked
+    const recipe = this.#redrawRecipe(asked, going.model, account)
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)
@@ -2301,7 +2444,12 @@ export class Backends {
    * with the reason, and how the engine here stands that `lacks` for it, as one does for a small tool nobody named a
    * platform for, where it is nothing the call asks.
    */
-  checkTask(call: TaskCall): Promise<CallCheck> {
+  checkTask({ media: _files, ...call }: TaskCall): Promise<CallCheck> {
+    if (call.stepIndex !== undefined && call.inputPictures === undefined) {
+      // A retry may know the count from the request it stopped, even when its old plugin cannot plan it.
+      const count = this.#was(call)?.paid?.calls?.[call.stepIndex]?.inputPictures
+      if (count !== undefined) call.inputPictures = count
+    }
     return this.#checked(call, (chosen) =>
       shownFor(chosen.model, call.task) ? this.#instructCheck(call, chosen, call, null) : this.#taskCheck(call, chosen),
     )
@@ -2321,14 +2469,30 @@ export class Backends {
   /** `checked` of `call` at `chosen`, with where it goes, and for one of a run, how that stands to what the person was shown. */
   async #withPlace(call: TaskCall, chosen: Chosen, checked: CallCheck): Promise<CallCheck> {
     if (!checked.ok) return checked
-    const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen) }
+    const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen, checked.cost) }
     if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen, async () => checked.cost))) return answer
+    // A retry can have a confirmed price even when an old plan cannot name its inputs. Only defer this
+    // check if the missing count explains the missing price. Dispatch still checks the actual files.
+    const was = this.#was(call)
+    if (!checked.cost && !call.prices && call.inputPictures === undefined && was?.paid?.cost && this.#sameAsShown(call, chosen)) {
+      if (was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))) {
+        const base = await this.#cost({ ...call, inputPictures: 0 }, chosen, was.card)
+        if (base?.currency === was.paid.cost.currency && base.amount <= was.paid.cost.amount) return answer
+      }
+    }
     return { ...answer, dearer: this.#sinceShown(call, chosen, checked.cost) }
   }
 
   /** `chosen` for `call` with what it asks, as a check lists it among its step's places (`#taskKey`). */
-  async #placeOfCall(call: TaskCall, chosen: Chosen): Promise<NamedPlaces> {
-    return { [this.#taskKey(call)]: await this.#priced(call, chosen) }
+  async #placeOfCall(call: TaskCall, chosen: Chosen, cost?: Cost): Promise<NamedPlaces> {
+    const key = this.#taskKey(call)
+    const { stepIndex, inputPictures } = call
+    if (stepIndex !== undefined && this.#paid(chosen) && !rateOf(chosen.model)) {
+      const place = this.#namedAt(this.currentRecipe(call.recipe), chosen)
+      const quote = { ...(cost && { cost }), ...(inputPictures === undefined ? {} : { inputPictures }) }
+      return { [key]: { ...place, paid: { calls: { [stepIndex]: quote } } } }
+    }
+    return { [key]: await this.#priced(call, chosen) }
   }
 
   /** What `call` is listed by among its step's places: its task, with the model chosen for it, as a step may ask for both. */
@@ -2355,7 +2519,7 @@ export class Backends {
 
   /** `call` at `chosen` for the person to press, where it costs `cost`; `to` names what they change to by it, if anything. */
   async #offer(call: TaskCall, chosen: Chosen, cost: Cost | undefined, to: string | undefined): Promise<Offer> {
-    return { ...(to === undefined ? {} : { to }), ...(cost ? { cost } : {}), places: await this.#placeOfCall(call, chosen) }
+    return { ...(to === undefined ? {} : { to }), ...(cost ? { cost } : {}), places: await this.#placeOfCall(call, chosen, cost) }
   }
 
   /** The backend `chosen` runs on, by the name the person reads. */
@@ -2428,7 +2592,8 @@ export class Backends {
    * What the task of `call` asks at `chosen` for a picture of `card`'s size, as the place's own check tells it; none
    * where that check tells no price or fails, which the task itself then does with its reason.
    */
-  async #cost({ task, recipe, account }: TaskCall, chosen: Chosen, card: NamedPlace['card']): Promise<Cost | undefined> {
+  async #cost(asked: TaskCall, chosen: Chosen, card: NamedPlace['card']): Promise<Cost | undefined> {
+    const { task, recipe, account, inputPictures } = asked
     const { output, width, height, duration } = card
     const call: TaskCall = {
       task,
@@ -2436,10 +2601,15 @@ export class Backends {
       kind: output,
       width,
       height,
+      ...(inputPictures === undefined ? {} : { inputPictures }),
       ...(output === 'image' ? {} : { duration }),
       ...(account === undefined ? {} : { account }),
     }
     const checked = await this.#checkAt(call, chosen).catch(() => undefined)
+    // A step may resize its input to the only size the model prices. Don't lose its quote just because
+    // the original card is outside that range.
+    if (!checked?.cost && (asked.kind || inputPictures !== undefined) && (width !== asked.width || height !== asked.height))
+      return (await this.#checkAt(asked, chosen).catch(() => undefined))?.cost
     return checked?.cost
   }
 
@@ -2628,9 +2798,7 @@ export class Backends {
    * cloud model `pay` keeps its request.
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void, pay?: Paying): Promise<Made> {
-    const { ready, model } = await this.#chosen(call, signal, progress, (chosen) => this.#taskCheck(call, chosen))
-    // Marked by the app it comes as a reference (`#instructed`); a step that hands over a mask itself reaches only a model that takes one.
-    if (shownFor(model, call.task) && !call.references) throw new RunFailure(`「${model.name}」不支持选区，请换一个模型`)
+    const { ready, model, inputPictures } = await this.#chosen(call, signal, progress)
     const own = await this.#folder(ready.backend, 'task')
     try {
       // A copy-on-write clone where the file system makes one, so a video is not copied byte by byte.
@@ -2645,16 +2813,19 @@ export class Backends {
           }),
         )
       const [media, references] = await Promise.all([copies(call.media, 'media'), copies(call.references, 'reference')])
+      // The step still owns the originals while its backend is quoting. Only these private copies will be sent.
+      if (media && inputPictures !== undefined && (await countInputPictures(media)) > inputPictures)
+        throw new RunFailure('提交前输入图片数量已增加，请重新确认价格')
       const out = join(own, 'out')
       await mkdir(out)
       const started = Date.now()
       let last = 0
-      const request = taskRequest(
-        { ...this.#currentCall(call), ...(media ? { media } : {}), ...(references ? { references } : {}) },
-        ready.catalog,
-        model,
-        out,
-      )
+      const current = this.#currentCall(call)
+      // A planning hint is not part of the paid request, whose identity must survive a restart.
+      delete current.inputPictures
+      if (media) current.media = media
+      if (references) current.references = references
+      const request = taskRequest(current, ready.catalog, model, out)
       let handed: JobState | undefined
       const made = await this.#request(
         ready,
@@ -2924,20 +3095,28 @@ export class Backends {
 
   /**
    * What a run of `asked` goes to (`#awaitPlace`). One that names nothing its check said is refused what costs money,
-   * whose price `check` finds out.
+   * whose price the task's check or `instruction` finds out.
    */
   async #chosen(
     asked: TaskCall,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
-    check: (chosen: Chosen) => Promise<CallCheck>,
-  ): Promise<Chosen> {
-    const call = { ...asked, named: asked.named ?? {} }
+    instruction?: (chosen: Chosen) => Promise<CallCheck>,
+  ): Promise<Chosen & { inputPictures?: number }> {
+    const { media, inputPictures: _planned, ...task } = asked
+    const call: TaskCall = { ...task, named: asked.named ?? {} }
+    const check = instruction ?? ((chosen: Chosen) => this.#taskCheck(call, chosen))
     const chosen = await this.#awaitPlace(call, signal, progress, check)
     if (chosen instanceof Error) throw chosen
+    if (!instruction) {
+      // An app-marked selection comes as a reference. A step passing its own mask needs a model that takes it.
+      if (shownFor(chosen.model, call.task) && !call.references) throw new RunFailure(`「${chosen.model.name}」不支持选区，请换一个模型`)
+      // Even without a budget, a task must still fit its displayed price. Files can change while it waits.
+      if (this.#paid(chosen)) call.inputPictures = media ? await countInputPictures(media) : 0
+    }
     const refused = await this.#notAgreed(call, chosen, () => check(chosen))
     if (refused) throw refused
-    return chosen
+    return call.inputPictures === undefined ? chosen : { ...chosen, inputPictures: call.inputPictures }
   }
 
   /**
@@ -3016,6 +3195,12 @@ export class Backends {
     const was = this.#was(call)
     if (!was?.paid) return false
     const same = this.#sameAsShown(call, chosen)
+    if (was.paid.calls) {
+      const quote = call.stepIndex === undefined ? undefined : was.paid.calls[call.stepIndex]
+      if (!quote || !same || was.tier !== tierOn(chosen.model, this.currentRecipe(call.recipe))) return false
+      const now = await told()
+      return quote.cost ? now?.currency === quote.cost.currency && now.amount <= quote.cost.amount : !now
+    }
     const [before, now] = this.#rates(call, chosen) ?? [was.paid.cost, await this.#cost(call, chosen, was.card)]
     if (before) return now?.currency === before.currency && now.amount <= before.amount
     return !(was.paid.untold && now) && same && was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))
@@ -3035,7 +3220,12 @@ export class Backends {
         ({ cost }) => cost,
         () => undefined,
       )
-    if (await this.#asShown(call, chosen, told)) return null
+    if (await this.#asShown(call, chosen, told)) {
+      if (!call.reserved && !this.#was(call)?.paid?.calls) return null
+      const { ok, reason, cost } = await once()
+      if (!ok) return new RunFailure(reason ?? '当前模型不能运行这一步：换一个模型')
+      if (!call.reserved || (cost?.currency === call.reserved.currency && cost.amount <= call.reserved.amount)) return null
+    }
     const { ok, reason, cost } = await once()
     if (!ok && reason) return new RunFailure(reason)
     const since = this.#sinceShown(call, chosen, cost)

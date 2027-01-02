@@ -25,9 +25,11 @@ const MANIFEST: Manifest = {
   contributes: {
     backends: [{ id: 'local', name: '本机引擎' }],
     pythonEnvs: [{ id: 'torch', name: '运行环境', project: 'python/', python: '3.12', torch: true, bytes: 2e9 }],
+    modelFamilies: [{ id: 'sdxl', name: 'SDXL', kind: 'image', promptLanguages: ['en'] }],
     starterPlans: [
       {
         id: 'turbo',
+        family: 'sdxl',
         name: 'SDXL Turbo',
         backend: 'local',
         env: 'torch',
@@ -134,10 +136,26 @@ it('sizes the folder that starting the plan queues, and queues that folder as th
 it('tells the plans, the folders found and the disk while the model site does not answer', async () => {
   const { routes } = serve({ site: 'silent' })
   expect(await routes.firstRun({})).toMatchObject({
-    plans: [{ id: 'picreation.local/turbo' }],
+    plans: [{ id: 'picreation.local/turbo', model: { promptLanguages: ['en'] } }],
     found: [{ tool: 'ComfyUI' }],
     disk: { path: tmpdir() },
   })
+})
+
+it('uses the exact repository’s prompt languages before downloading a starter model', async () => {
+  const facts = [{ topic: 'writing' as const, text: 'Bilingual', source: 'official' as const, url: PAGE, checked: '2027-01-01' }]
+  const manifest = {
+    ...MANIFEST,
+    contributes: {
+      ...MANIFEST.contributes,
+      modelSheets: [
+        { id: 'family', of: [{ family: 'sdxl' }], facts, promptLanguages: ['en'] },
+        { id: 'turbo', of: [{ repo: 'stabilityai/sdxl-turbo' }], facts, promptLanguages: ['en', 'zh'] },
+      ],
+    },
+  }
+  const { routes } = serve({ manifest })
+  expect((await routes.firstRun({})).plans[0]?.model.promptLanguages).toEqual(['en', 'zh'])
 })
 
 it.each([
@@ -150,11 +168,14 @@ it.each([
 
 it.each<[string, EnvInfo['state'], boolean]>([
   ['builds an environment not built yet', 'absent', true],
+  ['retries a shared environment that failed before this plan started', 'failed', true],
+  ['does not start another build of an environment already installing', 'installing', false],
   ['leaves a ready environment as it is', 'ready', false],
 ])('starting a plan %s', async (_, env, built) => {
-  const { routes, envs } = serve({ env })
+  const { routes, envs, sites } = serve({ env })
   await routes.startStarter('picreation.local/turbo', {})
   expect(envs.install.mock.calls.length > 0).toBe(built)
+  expect(sites.downloadModel).toHaveBeenCalledExactlyOnceWith({ offer: 'offer-1', group: 'model-group' }, {})
 })
 
 it('a plan whose page has no folder named after the model says why and starts nothing', async () => {

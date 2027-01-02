@@ -8,6 +8,7 @@ import type { firstRunCalls } from '../shared/calls/firstRun'
 import { UNTITLED } from '../shared/calls/project'
 import type { StarterSites } from './sites'
 import type { StarterPlan } from '../shared/firstRun'
+import { modelRepo, modelSheet } from '../shared/modelSheets'
 import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers, type WorkerCalls } from '../shared/rpc'
 
@@ -48,7 +49,13 @@ export function machineFirstRunRoutes(
   /** `plan` as the page shows it. */
   async function shown(plan: Plan): Promise<StarterPlan> {
     const { plugin } = plan
-    const { name, page, backend, env, vramGb, ramGb, licence, signIn } = plan.data
+    const { name, page, backend, env, vramGb, ramGb, licence, signIn, family } = plan.data
+    const repo = modelRepo({ source: { page } })
+    const sheets = contributions.list('modelSheets', { enabled: true })
+    const promptLanguages =
+      (repo && modelSheet(sheets, { repo })?.data.promptLanguages) ??
+      (family && modelSheet(sheets, { family })?.data.promptLanguages) ??
+      (family && contributions.list('modelFamilies', { enabled: true }).findLast((m) => m.id === family)?.data.promptLanguages)
     const envBytes = contributions.get('pythonEnvs', plugin, env)?.data.bytes
     const upstream = await network.upstreamOf(page)
     return {
@@ -64,7 +71,7 @@ export function machineFirstRunRoutes(
         name: contributions.get('backends', plugin, backend)?.data.name ?? backend,
         ...(envBytes !== undefined ? { bytes: envBytes } : {}),
       },
-      model: { name, page },
+      model: { name, page, ...(promptLanguages && { promptLanguages }) },
       ...(upstream ? { upstream } : {}),
     }
   }
@@ -110,7 +117,7 @@ export function machineFirstRunRoutes(
       // Read before anything starts, so a site that cannot be read leaves nothing half begun.
       const { offer, group } = await queued(plan, ctx)
       // The build takes minutes and says how it went in the environments' state, which the new picture's card shows.
-      if (engine.state !== 'ready')
+      if (engine.state !== 'ready' && engine.state !== 'installing')
         void envs
           .install(plugin, env)
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not build ${plugin}/${env}: ${String(error)}`))

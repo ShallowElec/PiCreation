@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.models-basic",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "license": "Apache-2.0",
   "name": "常见模型",
   "description": "识别常见的基础模型，如 SD、SDXL、Flux 和 Wan，并找到 ComfyUI、Forge、WebUI、Invoke 和 Hugging Face 缓存里的模型文件夹。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/models-basic",
-  "engines": { "@picreation/plugin-api": "^0.7.15" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "contributes": {
     "modelFamilies": [
       {
@@ -68,7 +68,15 @@
         "id": "sdxl",
         "name": "SDXL",
         "kind": "image",
-        "samplingDefaults": { "cfg": 5 },
+        "promptLanguages": ["en"],
+        "samplingDefaults": {
+          "steps": 25,
+          "cfg": 7,
+          "sampler": "dpmpp_2m",
+          "scheduler": "karras",
+          "negative": "lowres, blurry, out of focus, deformed, bad anatomy, extra limbs, mutated, watermark, text, logo, signature",
+          "pixels": 1048576
+        },
         "diffusersClass": "StableDiffusionXL",
         "before": "sd1",
         "signature": [["input_blocks", "label_emb"], ["conditioner.embedders.1"], ["lora_te2_"], ["text_encoder_2"]],
@@ -89,7 +97,8 @@
         "id": "sd1",
         "name": "SD 1.5",
         "kind": "image",
-        "samplingDefaults": { "cfg": 7.5 },
+        "promptLanguages": ["en"],
+        "samplingDefaults": { "cfg": 7.5, "pixels": 262144 },
         "diffusersClass": "StableDiffusion",
         "signature": [["input_blocks"], ["lora_te_"]],
         "metadata": ["stable-diffusion-v1", "sd_v1"],
@@ -118,6 +127,297 @@
         "diffusersClass": "HunyuanVideo15",
         "before": "hunyuan-video",
         "signature": ["double_blocks", "byt5_in.", "cond_type_embedding"]
+      }
+    ],
+    "modelSheets": [
+      {
+        "id": "sd15",
+        "of": [
+          { "repo": "stable-diffusion-v1-5/stable-diffusion-v1-5" },
+          { "repo": "sd-legacy/stable-diffusion-v1-5" },
+          { "repo": "second-state/stable-diffusion-v1-5-GGUF" }
+        ],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "优先用英文写画面。SD 1.5 主要用英文图注训练，换成其他语言更容易偏题。",
+            "source": "community",
+            "url": "https://huggingface.co/sd-legacy/stable-diffusion-v1-5",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "用 Diffusers 跑 SD 1.5 的 safetensors 版，画蓝门前的橘猫。512×512、Euler 25 步、CFG 7、种子 42，中文画出了人像，英文画出了橘猫。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#diffusers-prompt-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "画方图可以从 512×512 开始，这是 CompVis 的 SD 1.x 示例脚本使用的尺寸。",
+            "source": "official",
+            "url": "https://github.com/CompVis/stable-diffusion/blob/main/scripts/txt2img.py",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "店名、标题等文字不容易画清楚。先留出位置，出图后再排字。",
+            "source": "community",
+            "url": "https://huggingface.co/sd-legacy/stable-diffusion-v1-5",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "双人图要核对站位和道具。用 Diffusers 跑 safetensors 版画两人等车，Euler 25 步、CFG 7、种子 42，左右站反了，还漏了蓝色行李箱。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#diffusers-prompt-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "只有 CPU 时，可选 PiCreation 为 stable-diffusion.cpp 提供的 Q8_0 版。一个 GGUF 文件已包含文本编码器和 VAE。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-sdcpp/README.md#models-and-runs",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "sdxl",
+        "of": [{ "repo": "stabilityai/stable-diffusion-xl-base-1.0" }],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "优先用英文。用 SDXL Base 1.0 在 RTX A6000 上画书店、溪流和渔民，每题用 4 个种子。两位评审都把中文提示词的结果排在各组最后。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#sdxl-comparison",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "画方图先用 1024×1024。降到 768×768 或 512×512，画质可能下降。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/stable_diffusion/stable_diffusion_xl.md",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "先保留默认的反向提示词。用起始参数画书店、溪流和渔民，同一英文提示词、同一种子下，24 次评判中有 18 次选了加反向提示词的图。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#sdxl-comparison",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "需要一眼读清的招牌、字幕或标题，建议在出图后单独加字。",
+            "source": "official",
+            "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "多个物体的位置和颜色容易混淆。比如画「蓝球上放一个红方块」，要核对上下关系和各自的颜色。",
+            "source": "official",
+            "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "人物和面部可能画错，选片时放大检查五官。",
+            "source": "official",
+            "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "用 Diffusers 改图时，可从 768×768 到 1024×1024 的底图试起。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/stable_diffusion/stable_diffusion_xl.md",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "sdxl-turbo",
+        "of": [{ "repo": "stabilityai/sdxl-turbo" }],
+        "samplingDefaults": { "steps": 4, "cfg": 1, "pixels": 262144 },
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "先试英文。用 Diffusers 画蓝门前的橘猫，512×512、Euler 4 步、CFG 1、种子 42，中文画出了花鸟，英文画出了橘猫和蓝门。两张都没写出牌子上的「春风」。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#diffusers-prompt-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "把关键内容写在前面。用 Diffusers 画海边灯塔，Euler 4 步、种子 42，长提示词末尾的「粉色大象」被截掉，图里也没有大象。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#diffusers-prompt-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "先用 512×512，直接放大到 1024×1024 可能降低画质。Turbo 不需要 CFG 引导，不要照搬 SDXL Base 的高 CFG。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/stable_diffusion/sdxl_turbo.md",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "只看构图可以先跑 1 步，想改善画质再试 2 到 4 步。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/stable_diffusion/sdxl_turbo.md",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "双人图要核对每个人的衣着。用 Diffusers 画两人等车，Euler 4 步、CFG 1、种子 42，左边的黄雨衣和红伞画对了，右边的蓝外套也变成了黄衣。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#diffusers-prompt-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "用 Diffusers 改底图时，步数乘以重绘幅度至少要达到 1。例如幅度为 0.5 时，至少设 2 步。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/stable_diffusion/sdxl_turbo.md",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "flux-schnell",
+        "of": [{ "repo": "black-forest-labs/FLUX.1-schnell" }],
+        "samplingDefaults": { "steps": 4, "cfg": 0 },
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "先写主体和动作，长段落尽量精简。官方工具给 schnell 的 T5 编码器留了 256 个词元，不是 256 个英文单词。",
+            "source": "official",
+            "url": "https://github.com/black-forest-labs/flux/blob/main/src/flux/cli.py",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "要在画面里写字，把载体和字样一起写进提示词，例如「一只猫举着写有 hello world 的牌子」。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/src/diffusers/pipelines/flux/pipeline_flux.py",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "先试 4 步。Diffusers 的 schnell 示例把引导强度设为 0，不要照搬 dev 的参数。",
+            "source": "official",
+            "url": "https://github.com/huggingface/diffusers/blob/main/src/diffusers/pipelines/flux/pipeline_flux.py",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "自定画幅时，宽高都取 16 的倍数，例如横图用 1360×768。",
+            "source": "official",
+            "url": "https://github.com/black-forest-labs/flux/blob/main/src/flux/cli.py",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "flux2-klein-4b",
+        "of": [{ "repo": "black-forest-labs/FLUX.2-klein-4B" }, { "repo": "leejet/FLUX.2-klein-4B-GGUF" }],
+        "samplingDefaults": { "steps": 4, "cfg": 1, "pixels": 1048576 },
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "用连贯的句子描述场景，别堆关键词。写清光源、光从哪边来、是柔光还是硬光。",
+            "source": "official",
+            "url": "https://docs.bfl.ai/guides/prompting_unified_reference",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "klein 不会自动扩写提示词。没写到的它自己决定，在意的就写明。",
+            "source": "official",
+            "url": "https://docs.bfl.ai/flux_2/flux2_overview",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "提示词可以用多种语言。要精确表达细节，官方建议优先试英文。",
+            "source": "official",
+            "url": "https://docs.bfl.ai/guides/prompting_unified_reference",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "这是蒸馏版，用 4 步、CFG 1。不要套用 klein Base 的 50 步。",
+            "source": "official",
+            "url": "https://github.com/black-forest-labs/flux2/blob/main/src/flux2/util.py",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "strength",
+            "text": "官方称 4B 适合快速试稿、边看边改。更看重最终画质时，官方建议用更大的 FLUX.2 dev。",
+            "source": "official",
+            "url": "https://github.com/black-forest-labs/flux2",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "strength",
+            "text": "改图可直接用中文短句。Q4_0 版用 4 步、种子 1 和 2，分别试了「雨衣换成黄色」「让她戴上眼镜」「去掉桌上的信」「改成夜晚」，8 张都按要求改了。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#gguf-editing-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "多人合成后先核对人数。用码头双人站位图和两张角色参考图，Q4_0 版跑 4 步、种子 1 到 6，其中一张多画了一个穿橙衣的人。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#gguf-editing-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "在 stable-diffusion.cpp 里，图片用作参考图而不是底图。直接写明要改什么，调重绘幅度不起作用。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-sdcpp/README.md#models-and-runs",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "qwen-image-edit-2511",
+        "of": [{ "repo": "Qwen/Qwen-Image-Edit-2511" }, { "repo": "unsloth/Qwen-Image-Edit-2511-GGUF" }],
+        "promptLanguages": ["en", "zh"],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "中英文都能用。调整人物位置时，点名谁在左、谁在右，再写清朝向和所在场景。",
+            "source": "official",
+            "url": "https://huggingface.co/Qwen/Qwen-Image-Edit-2511",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "parameters",
+            "text": "未加速的原版可参考官方 Diffusers 示例：40 步，真实 CFG（true_cfg_scale）为 4。",
+            "source": "official",
+            "url": "https://huggingface.co/Qwen/Qwen-Image-Edit-2511",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "strength",
+            "text": "移除物体可以直接点名。Q4_K_M 版加 Lightning，4 步、种子 1，输入「Remove the envelope.」后，信封消失，窗、桌灯和船仍在。",
+            "source": "measured",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/models-basic/README.md#gguf-editing-examples",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "用 stable-diffusion.cpp 的 GGUF 版做指令编辑时，选择要改的图片。这个版本配有四步 Lightning LoRA，不要套用未加速版的步数。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/main/plugins/backend-sdcpp/README.md#models-and-runs",
+            "checked": "2027-01-01"
+          }
+        ]
       }
     ],
     "toolFolders": [

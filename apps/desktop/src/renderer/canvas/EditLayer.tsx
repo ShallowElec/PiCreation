@@ -162,7 +162,7 @@ export function frames(p: ImageParams): { base: Frame | undefined; links: FrameL
 
 /**
  * How the edited picture is looked at: at which step (null: the picture as made), whether its other side is held up to
- * compare, whether the step's tool is in hand, and the result of it pointed at in the panel, which shows meanwhile.
+ * compare, whether to show what the tool works on, and the result pointed at in the panel, which shows meanwhile.
  */
 export interface EditLook {
   step: string | null
@@ -427,6 +427,7 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
           platform={platform?.chosen ? platform.place : undefined}
           onPlatform={(at) => runTaskOn(store, OBJECT_TASK, at)}
           adds={page.once}
+          outline={!page.look.inHand && !isDrawing}
           mask={typeof value === 'string' ? value : null}
           file={page.file}
           onMask={(mask, seen, on) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen }, on)}

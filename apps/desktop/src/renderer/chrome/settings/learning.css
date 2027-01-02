@@ -7,16 +7,31 @@
   color: var(--sr-t1);
 }
 
-.learning-entry summary {
+.learning-entry summary,
+.learning-use summary {
   width: fit-content;
   color: var(--sr-star);
   cursor: pointer;
+}
+
+.learning-use summary {
+  font-size: var(--sr-f13);
 }
 
 .learning-entry code,
 .learning-editor small {
   font-size: var(--sr-f13);
   color: var(--sr-t2);
+}
+
+.learning-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.learning-ask {
+  background: var(--sr-s3);
 }
 
 .learning-body {

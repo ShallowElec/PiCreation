@@ -1,0 +1,87 @@
+.model-no-facts {
+  margin-top: 12px;
+}
+
+.model-facts {
+  margin-top: 16px;
+  padding: 14px 16px 16px;
+  border-radius: var(--sr-r10);
+  background: var(--sr-s1);
+  color: var(--sr-t2);
+  font-size: var(--sr-f14);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.model-options > :is(.model-facts, .model-no-facts) {
+  margin-top: 0;
+}
+
+.library-item:has(> .model-options > .model-facts) {
+  scroll-margin-top: var(--head);
+}
+
+.model-facts header,
+.model-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: var(--sr-f13);
+}
+
+.model-facts h3 {
+  margin: 0;
+  color: var(--sr-t1);
+  font-size: var(--sr-f16);
+  font-weight: 500;
+}
+
+.model-facts > dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 18px 32px;
+  margin: 14px 0 0;
+}
+
+.model-facts dt {
+  margin-bottom: 4px;
+  color: var(--sr-t1);
+  font-weight: 600;
+}
+
+.model-facts dd,
+.model-facts dl dl,
+.model-facts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-facts dl dl dt {
+  color: var(--sr-t3);
+  font-size: var(--sr-f13);
+  font-weight: 400;
+}
+
+.model-facts dl dl > div + div,
+.model-facts li + li {
+  margin-top: 10px;
+}
+
+.model-evidence {
+  margin-top: 2px;
+  color: var(--sr-t3);
+  font-size: var(--sr-f12);
+}
+
+.model-evidence a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.model-evidence svg {
+  width: 14px;
+  height: 14px;
+}

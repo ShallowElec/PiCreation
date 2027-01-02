@@ -13,12 +13,13 @@ import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { FocusBack } from '../chrome/Header'
 import * as act from '../actions'
+import { fixedSeed } from '../actions/image'
 import { ArrowBack, ArrowForward, Check, Export, Grid, Heart, IconButton, LikedOnly, Plus, Recipe, Trash } from '../icons'
 import { modelTitle, pickTier } from '../labels'
 import { duration } from '../motion'
 import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
-import { Chip, KeyHints } from '../ui/labels'
+import { Chip, KeyHints, Unavailable } from '../ui/labels'
 import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { lookGestures, lookTransform, WHOLE, type Look } from './look'
@@ -50,7 +51,7 @@ export interface ReviewCommands {
   /** 删除这张: removes the result the keys are on from its picture. */
   remove(): void
   /** 做同款: back on the canvas, a new picture with the settings of the result the keys are on. */
-  same(): void
+  same(seed?: 'fixed'): void
   /** 用作参考: back on the canvas, that result shown on its picture, and a new picture with it as the reference. */
   reference(): void
 }
@@ -110,6 +111,7 @@ function gridOf(aspects: number[], room: Rect): Rect[] {
 function TextButton({
   label,
   keys,
+  about,
   primary,
   disabled,
   onClick,
@@ -117,6 +119,7 @@ function TextButton({
 }: {
   label: string
   keys?: string
+  about?: string
   primary?: boolean
   disabled: boolean
   onClick(): void
@@ -127,7 +130,8 @@ function TextButton({
     <button
       className={`pill review-text${primary ? ' primary' : ''}`}
       aria-label={tip}
-      data-tip={tip}
+      aria-description={about}
+      data-tip={about ?? tip}
       disabled={disabled}
       onClick={onClick}
     >
@@ -335,6 +339,10 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   // The footer names the result the keys are on: the one shown, or in the grid the one marked.
   const named = one ?? (current && drawn(current))
   const prompt = named?.made?.recipe.prompt.trim()
+  const copy =
+    mayEdit && named && current && shownPicture?.recipe && kindOf(named.r) === 'image' && !named.made?.recipe.creation?.studio
+      ? fixedSeed(store.state, named.made, named.r.asset !== shownPicture.results[current.result]?.asset)
+      : null
   const exported = review.grid ? shown.length : 1
 
   // A closer look into the result shown, which the next one shown starts without.
@@ -453,10 +461,18 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           )}
           {mayEdit && current && <StudioButton store={store} id={current.node} result={current.result} />}
           {mayEdit && (
-            <TextButton label="做同款" disabled={!shownPicture?.recipe} onClick={commands.same}>
+            <TextButton label="做同款" disabled={!shownPicture?.recipe} onClick={() => commands.same()}>
               <Recipe />
             </TextButton>
           )}
+          {copy &&
+            (copy.seed === null ? (
+              <Unavailable look="pill review-text" reason="unsupported" why={copy.hint}>
+                {copy.label}
+              </Unavailable>
+            ) : (
+              <TextButton label={copy.label} about={copy.hint} disabled={false} onClick={() => commands.same('fixed')} />
+            ))}
           {mayEdit && named && kindOf(named.r) === 'image' && canStartFromPicture(backend, 'image') && (
             <TextButton label="用作参考" disabled={!current} onClick={commands.reference}>
               <Plus />

@@ -969,6 +969,23 @@ it.each(['interrupted', 'blocked'] as const)('lets the person review and send a 
   expect(view.store.state.workspace).toBe('edit')
 })
 
+it('returns to the continuation editor after a local note instead of waiting for a new task', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReset().mockResolvedValue({ turn: 'note', remembered: true })
+  const view = await ended([], { creation: film }, filming(film))
+  const before = view.store.state.agentPrompts
+  await view.click('创作进度')
+  await view.click('编辑续作指令')
+  const words = '记住，字幕用暖白色'
+  await view.type('继续创作的指令', words)
+  expect(view.text()).toContain('不会开始续作')
+  await view.click('保存个人记忆')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith(words)
+  expect(view.store.state.agentPrompts).toEqual(before)
+  expect(view.said()).toContain('编辑续作指令')
+  await view.click('编辑续作指令')
+  expect(view.said()).toContain('发送并继续')
+})
+
 it('does not offer to restart work while a generation is still in flight after the turn', async () => {
   const { changes: _none, ...run } = picture
   const view = await ended([{ ...run, outcome: 'running' }], { creation: film }, filming(film))

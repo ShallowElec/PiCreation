@@ -3,6 +3,7 @@ import {
   fitChange,
   placeOf,
   placesOf,
+  readImage,
   shownResult,
   takes,
   unfitWords,
@@ -10,7 +11,7 @@ import {
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { kindOf } from '@picreation/kernel/shared/media'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import * as act from '../../actions'
 import type { RecipeEdit } from '../../actions'
 import { api } from '../../bridge'
@@ -20,8 +21,18 @@ import { jump, placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Unavailable } from '../../ui/labels'
 import { Chip } from '../controls'
-import type { ForRun } from '../engineTime'
-import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from '../ModelPicker'
+import { planOf, type ForRun } from '../engineTime'
+import {
+  engineBlocker,
+  ModelMenu,
+  PlaceChooser,
+  placeName,
+  recipeRows,
+  runBlocker,
+  taskRows,
+  useOnlyPlace,
+  type PlaceBlocker,
+} from '../ModelPicker'
 import { DurationItems, shapeOf, SizeItems, TierItems } from '../RecipeBar'
 import { engineWay } from './run'
 
@@ -93,6 +104,7 @@ export function PlaceChoice({
   model: string
   refs?: Recipe['refs']
   tier: string
+  places?: readonly string[]
   close(): void
 }) {
   const reads = useMenuReads(store, close)
@@ -107,6 +119,57 @@ export function PlaceChoice({
       ask={placeOf(reads.info, model) === undefined}
       choose={(b) => void api.runOn(model, b).then(close, act.failed)}
     />
+  )
+}
+
+/** In place of an action that opens a chooser, offer its one usable target. A press only saves the choice. */
+export function PlaceAction({
+  store,
+  model,
+  node,
+  draft,
+  places,
+  look = 'chip warn',
+  children,
+}: ForRun & {
+  store: Store
+  model: string
+  places?: readonly string[] | undefined
+  look?: string
+  children: ReactNode
+}) {
+  const info = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => (node ? s.doc : undefined))
+  const [saving, setSaving] = useState(false)
+  const onlyPlace = useOnlyPlace(store, info)
+  const recipe = doc && node ? readImage(doc.nodes[node])?.recipe : undefined
+  const plan = doc && node && recipe ? planOf(doc, info, node, recipe) : draft
+  const only = onlyPlace(model, plan?.recipe.tier ?? '', plan, places)
+  if (!only) return children
+  const explanation = `${only.away ? `${only.away}。` : ''}记住此选择，不会开始生成`
+  return (
+    <button
+      key={only.backend}
+      type="button"
+      className={`${look} place-direct`}
+      aria-label={only.label}
+      aria-description={explanation}
+      data-tip={`${only.label}。${explanation}。`}
+      disabled={saving}
+      onClick={() => {
+        setSaving(true)
+        void api
+          .runOn(model, only.backend)
+          .catch(act.failed)
+          .finally(() => setSaving(false))
+      }}
+    >
+      <span className="place-target">{saving ? '正在保存…' : `选用 ${only.name}`}</span>
+      <span className="place-fee">
+        {only.kind} {only.away && `${BLOCKED.disconnected} `}
+        {only.cost}
+      </span>
+    </button>
   )
 }
 
@@ -209,7 +272,8 @@ export function PlaceChip({
   const blocked = runBlocker(backend, recipe.model, envs)
   const place = placeWord(backend, recipe)
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
-  return (
+  // Beside a run button the chip stays a way to inspect all locations, including those that need repair.
+  const menu = (
     <Chip
       label={<Value icon={kind}>{place}</Value>}
       title={blocked?.reason ?? `运行于：${place}`}
@@ -219,6 +283,13 @@ export function PlaceChip({
     >
       {(close) => <PlaceChoice {...context} store={store} model={recipe.model} refs={recipe.refs} tier={recipe.tier} close={close} />}
     </Chip>
+  )
+  return !choosing && at === undefined ? (
+    <PlaceAction store={store} model={recipe.model} {...context}>
+      {menu}
+    </PlaceAction>
+  ) : (
+    menu
   )
 }
 
@@ -340,7 +411,7 @@ export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
   return (
     <span className="need-ways">
       <Unavailable look="chip" reason={told.state} why={told.why}>
-        <Value icon={<Monitor />}>选择运行位置</Value>
+        <Value icon={<Monitor />}>在哪里运行</Value>
       </Unavailable>
       {stop?.fix !== 'wait' && (
         <button className="link" onClick={() => jump(store, way.at)}>

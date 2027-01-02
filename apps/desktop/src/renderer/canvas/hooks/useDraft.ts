@@ -1,4 +1,4 @@
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import {
   connectBlocker,
   fitChange,
@@ -16,15 +16,38 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import type { EnglishWords } from '@picreation/kernel/shared/promptLanguage'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react'
+import { flushSync } from 'react-dom'
 import * as act from '../../actions'
 import { pictureInputIssue } from '../../actions/image'
+import {
+  cardPrompt,
+  draftKey,
+  keepEnglish,
+  reviewStart,
+  stopTranslation,
+  translated,
+  translating,
+  type Translation,
+} from '../../actions/translation'
 import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import { personOf, startWritten, useStore, type Store } from '../../store'
+import { savedDoc } from '../../film/project'
+import { holds, personOf, startWritten, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { register } from '../../unsaved'
 import { settle, type Awaiting } from '../awaiting'
@@ -80,6 +103,13 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
   return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
 }
 
+/** A snippet or setting can change while the draft's own words stay the same. */
+function translatedDraft(store: Store, draft: act.Draft, before: Recipe, words: EnglishWords[]): act.Draft {
+  const runs = runRecipe(withDraft(store.state.doc, draft), DRAFT, draft.recipe)
+  const recipe = translated(store, draft.recipe, runs, before, words)
+  return recipe === draft.recipe ? draft : { ...draft, recipe }
+}
+
 /** A design can precede its words, even when the current model cannot use it. A wire alone still doesn't count. */
 const drawn = ({ recipe, inputs }: act.Draft): boolean =>
   (!!recipe.creation && Object.keys(recipe.creation).length > 0) ||
@@ -90,7 +120,61 @@ const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.
  * The new pictures the kernel is asked for (`State.drafts`), by its answer: the picture made, or null. One left while
  * others are asked for waits for the last of them, and is asked for after.
  */
-const asking = new WeakMap<act.Draft, Promise<string | null>>()
+const asking = new WeakMap<act.Draft, { made: Promise<string | null>; update?(next: act.Draft): void }>()
+
+/** An earlier draft may fail before this one gets its turn. Keep its translation on the queue as soon as it arrives. */
+export function keepDraftEnglish(store: Store, at: Point, before: Recipe, words: EnglishWords[], change: DraftState['changeDraft']): void {
+  const { drafts, awaitingStart } = store.state
+  const parked = drafts.find((d) => d.at === at)
+  if (parked) {
+    const next = translatedDraft(store, parked, before, words)
+    if (next === parked) return
+    const order = asking.get(parked)
+    if (order) order.update?.(next)
+    else store.set({ drafts: drafts.map((d) => (d === parked ? next : d)) })
+    return
+  }
+  // A different canvas may have taken this draft out of the queue since the request was sent.
+  const edit = writing.get(store)?.change ?? change
+  const apply = () => edit((d) => (d.at === at ? translatedDraft(store, d, before, words) : d))
+  // The store releases the automatic start synchronously. It must see the updated React draft.
+  if (awaitingStart && awaitingStart.picture === undefined) flushSync(apply)
+  else apply()
+}
+
+/**
+ * A lost creation can surface at any time before translation finishes, also with the canvas closed. The card and the
+ * draft are then the same target for both generation and cancellation. Keep its id even if the card moves afterwards.
+ */
+function followRecovery(store: Store, draft: act.Draft, pending: Translation): () => string | undefined {
+  const key = draftKey(draft)
+  let seen: ProjectDocument | undefined
+  let recovered: string | undefined
+  const stop = store.subscribe(() => {
+    const { doc, translating } = store.state
+    if (translating.get(key) !== pending) return stop()
+    if (doc === seen) return
+    seen = doc
+    recovered = act.draftPicture({ doc }, draft)?.id
+    if (recovered === undefined) return
+    stop()
+    store.set({ translating: new Map(translating).set(cardPrompt(recovered), pending) })
+  })
+  return () => recovered
+}
+
+/** A recovered creation request is immutable. Its card, not a second creation, must receive the translation before a run. */
+async function translateRecovered(store: Store, id: string, draft: act.Draft): Promise<boolean> {
+  const { current, doc } = store.operation()
+  const words = draft.recipe.english
+  if (!words?.length || !holds(store.state, 'edit') || act.draftPicture(store.state, draft)?.id !== id) return false
+  const runs = runRecipe(withDraft(doc, draft), DRAFT, draft.recipe)
+  keepEnglish(store, [{ id, runs }], words)
+  const expected = act.runsWith(store.state.doc, id)
+  if (!equal(expected.recipe?.english, words) || reviewStart(store, runs)) return false
+  if (!(await act.written(store, [id], '生成')) || !current() || !holds(store.state, 'run')) return false
+  return equal(act.runsWith(savedDoc(store), id), expected) && equal(act.runsWith(store.state.doc, id), expected)
+}
 
 /** Why the kernel did not make a new picture, on its card until it is written otherwise or asked for again. */
 export interface NotMade extends Worded {
@@ -122,8 +206,8 @@ function keepAs(store: Store, d: act.Draft, next: act.Draft): act.Draft {
 /** The new picture a canvas is to go on with: the one written last of those the kernel is not asked for. */
 const unmade = ({ drafts }: Store['state']): act.Draft | null => drafts.findLast((d) => !asking.has(d)) ?? null
 
-/** The new picture being written on the canvas, for `keepDrafts`: a press away leaves it as `leave` does. */
-let writing: { draft(): act.Draft | null; leave(): Promise<void> } | undefined
+/** The current editor of each open project, for leaving the window and delivering work begun on an earlier page. */
+const writing = new WeakMap<Store, { draft(): act.Draft | null; leave(): Promise<void>; change: DraftState['changeDraft'] }>()
 
 /**
  * Has what only this window keeps (`keepStart`) kept in the project before the window goes for good: each new picture
@@ -145,7 +229,7 @@ export function keepDrafts(store: Store): () => void {
     return { at, recipe: start.recipe, inputs: [], fromStart: true }
   }
   const left = () => {
-    const draft = writing?.draft()
+    const draft = writing.get(store)?.draft()
     if (!(draft && written(draft)) && !startWritten(store.state)) return undefined
     return `新图片：${store.state.online ? '未保存' : '未连接'}`
   }
@@ -154,18 +238,28 @@ export function keepDrafts(store: Store): () => void {
     left,
     words: () => {
       const { drafts, start } = store.state
-      const prompts = [writing?.draft(), ...drafts, start].flatMap((draft) => draft?.recipe?.prompt.trim() || [])
+      const prompts = [writing.get(store)?.draft(), ...drafts, start].flatMap((draft) => draft?.recipe?.prompt.trim() || [])
       return [...new Set(prompts)].map((prompt) => `新图片的提示词\n${prompt}`)
     },
     save: async () => {
-      if (writing?.draft()) await writing.leave()
-      for (let d = next(); d && !writing?.draft(); d = next()) {
+      const editor = writing.get(store)
+      if (editor?.draft()) await editor.leave()
+      for (let d = next(); d && !writing.get(store)?.draft(); d = next()) {
+        const pending = store.state.translating.get(draftKey(d))
+        if (pending && !asking.has(d)) {
+          const { current } = store.operation()
+          await pending.answer
+          if (!current()) return false
+          continue
+        }
         let named = d
         // The canvas goes on with none that is being made.
-        const making = asking.get(d) ?? act.createPicture(store, d, { asks: (ask) => (named = keepAs(store, named, { ...named, ask })) })
-        asking.set(named, making)
+        const order = asking.get(d) ?? {
+          made: act.createPicture(store, d, { asks: (ask) => (named = keepAs(store, named, { ...named, ask })) }),
+        }
+        asking.set(named, order)
         if (named !== d) store.set({ drafts: [named, ...store.state.drafts.filter((other) => other !== d)] })
-        const id = await making
+        const id = await order.made
         asking.delete(named)
         if (!id) {
           // The canvas goes on with it.
@@ -313,7 +407,7 @@ export interface DraftState {
    * Runs picture `id` as its run button does, Ctrl+Enter too: with the other models picked in its bar, when it has any,
    * or to what fixes what keeps it from running (`runOrFix`). One held after a restart goes on; one already queued or
    * under way is not queued again, and says so. One refused for a model picked in 对比 that needs words it lacks opens
-   * alone in the inspector at 对比与网格, whose 对比 marks that model.
+   * alone in the inspector at 对比模型, whose 对比 marks that model.
    */
   runPicture(id: string): void
   /**
@@ -401,10 +495,19 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
   const changeDraft = useCallback(
     (update: (d: act.Draft) => act.Draft) => {
       if (!draftRef.current) return
-      const { ask: _asked, ...rest } = update(draftRef.current)
+      const before = draftRef.current
+      const next = update(before)
+      if (next === before) return
+      // An answer to the original request may still arrive. Translation alone does not make it a different picture.
+      const english = next.recipe.english
+      if (before.ask && english?.length && equal(next, { ...before, recipe: { ...before.recipe, english } })) {
+        setDraft(keepAs(store, before, next))
+        return
+      }
+      const { ask: _asked, ...rest } = next
       setDraft(rest)
     },
-    [setDraft],
+    [store, setDraft],
   )
   const feedDraft = useCallback(
     (from: string, role: Socket) => {
@@ -541,12 +644,24 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       const theirs = () => store.state.drafts.includes(d)
       /** Its picture was on the canvas before the kernel answered and is gone again, as undo takes it away. */
       const undone = (id: string) => !store.state.making.includes(d) && !store.state.doc.nodes[id]
+      // A click away saves the draft without running it. Keep the answer with this draft, not the next one being written.
+      const { current } = store.operation()
+      const pending = store.state.translating.get(draftKey(d))
+      const recovered = pending && again ? followRecovery(store, d, pending) : undefined
+      let generate = start
       const create = async () => {
-        const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, {
-          whole: start,
-          refused: (why) => refusals.set(d, { ...why, start, others, cost, isCut }),
-          asks: (ask) => (d = keepAs(store, d, { ...d, ask })),
-        })
+        if (pending) {
+          const words = await pending.answer
+          if (!current() || !theirs()) return null
+          if (!words) generate = false
+        }
+        const id =
+          recovered?.() ??
+          (await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, {
+            whole: start,
+            refused: (why) => refusals.set(d, { ...why, start, others, cost, isCut }),
+            asks: (ask) => (d = keepAs(store, d, { ...d, ask })),
+          }))
         if (!id) return null
         // Its answer may be that of the first time, or another person be signed in once the page has caught up, as after
         // the connection was lost.
@@ -556,15 +671,22 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
           refusals.set(instead, { message: '图片已被删除，请重试', start, others, cost, isCut })
           return null
         }
+        if (again && (pending || !equal(d.ask?.kept.english, d.recipe.english))) {
+          if (!current() || !theirs() || undone(id)) return id
+          if (!(await act.once(store, id, false, () => translateRecovered(store, id, d)))) generate = false
+        }
         // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-        if (start && !several && theirs() && !undone(id) && !isCut()) void act.runDraft(store, id, d, said(id))
+        if (generate && !several && current() && theirs() && !undone(id) && !isCut()) {
+          if (again) void act.run(store, [id], said(id))
+          else void act.runDraft(store, id, d, said(id))
+        }
         return id
       }
       refusals.delete(d)
       const { drafts, making, awaitingStart: asked } = store.state
-      const before = drafts.map((other) => asking.get(other)).findLast((answer) => answer !== undefined)
-      const made = before ? before.then((id) => (id && theirs() ? create() : null)) : create()
-      asking.set(d, made)
+      const before = drafts.map((other) => asking.get(other)?.made).findLast((answer) => answer !== undefined)
+      const made = before ? before.then((id) => (id && current() && theirs() ? create() : null)) : create()
+      asking.set(d, { made, update: (next) => (d = keepAs(store, d, next)) })
       // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
       // on no card while it is being made.
       const own = asked && asked.picture === (listed ? '' : undefined) ? asked : null
@@ -576,14 +698,16 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       store.set({
         drafts: [...drafts.filter((other) => other !== draft), d],
         making: [...making, d],
-        ...(own && { awaitingStart: carried && { ...carried, picture: '' } }),
+        ...(own && {
+          awaitingStart: carried && { ...carried, picture: '', ...(d.sameSeed !== undefined && { keepModel: true as const }) },
+        }),
       })
       const mark = moves.current
       const id = await made
       const settled = () => store.set({ making: store.state.making.filter((other) => other !== d) })
       if (id) void store.caughtUp().then(settled)
       const left = instead ?? d
-      const answered = asking.get(d) === made
+      const answered = asking.get(d)?.made === made
       if (answered) asking.delete(d)
       const now = store.state
       const waiting = theirs()
@@ -605,8 +729,8 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       // something is over the canvas.
       const why = refusals.get(left)
       if (why && waiting && (store.state.drafts.includes(left) || covered())) act.tell(why)
-      if (!id || !waiting || undone(id)) return
-      if (several && !isCut()) return withModels(id, others, mark, said(id))
+      if (!id || !waiting || !current() || undone(id)) return
+      if (several && generate && !isCut()) return withModels(id, others, mark, said(id))
       if (several) setPicks((p) => ({ ...p, [id]: others }))
       selectUnmoved(mark, [id])
     },
@@ -618,8 +742,10 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       if (!d) return
       const { doc, backend } = store.state
       if (start) {
+        if (translating(store, [draftKey(d)])) return
         const inputs = d.inputs.map((input) => input.role)
-        const planned = d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
+        // Setting pictures can satisfy required reference slots without any input lines.
+        const planned = d.cast?.length || d.recipe.creation || inputs.includes('control') ? withDraft(doc, d) : undefined
         const issue =
           act.goneInputs(doc, d, names.current) ??
           [d.recipe, ...others.map((other) => fitChange(d.recipe, other, backend))]
@@ -722,10 +848,13 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       }),
     [finishDraft],
   )
-  useEffect(() => {
-    writing = { draft: () => draftRef.current, leave: () => finishDraft(false) }
-    return () => void (writing = undefined)
-  }, [finishDraft])
+  useLayoutEffect(() => {
+    const editor = { draft: () => draftRef.current, leave: () => finishDraft(false), change: changeDraft }
+    writing.set(store, editor)
+    return () => {
+      if (writing.get(store) === editor) writing.delete(store)
+    }
+  }, [store, finishDraft, changeDraft])
   // Loaded anew by anything else, as when another window opens another project, this window keeps the draft for when the
   // project is open in it again, and as someone else signs in, for when the person is back; one with no words and no
   // line goes, as a press away drops it.
@@ -767,14 +896,25 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
       // keeps that picture's own words, none too, which its text's words join, and a video of a shot says the shot's.
       const follows = !recipe.prompt.trim() && act.draftPrompt(store.state.doc, { at, recipe, inputs, ...of }) !== recipe.prompt
       const shown = takes(store.state.backend, recipe).prompt && !follows
-      const words = shown && !recipe.prompt && textMode === undefined ? kept.current || suggested : ''
+      // A copy is never a continuation of a previous request, even when that request is still installing a model.
+      const copied = of?.sameSeed !== undefined
+      if (copied) dropStart()
+      const words = shown && !recipe.prompt && textMode === undefined && !copied ? kept.current || suggested : ''
       if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe
       const spot = exact ? at : clearSpot(at, draftSize(own), act.allRects(store))
-      const fromStart = !!own.prompt.trim() && own.prompt === store.state.start.recipe?.prompt
+      const fromStart = !copied && !!own.prompt.trim() && own.prompt === store.state.start.recipe?.prompt
       setDraft({ at: spot, recipe: own, inputs, ...of, ...(textMode !== undefined && { textMode }), ...(fromStart && { fromStart }) })
+      // The download can be started while the words on the empty canvas are being translated.
+      const pending = fromStart && store.state.translating.get('start')
+      if (pending) {
+        const { current } = store.operation()
+        void pending.answer.then((words) => {
+          if (words && current()) keepDraftEnglish(store, spot, own, words, changeDraft)
+        })
+      }
     },
-    [store, setDraft, select, keepWords],
+    [store, setDraft, select, keepWords, dropStart, changeDraft],
   )
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
@@ -821,6 +961,8 @@ export function useDraft({ store, byId, selection, setSelection, elsewhere, comp
     changeDraft,
     feedDraft,
     cancelDraft: () => {
+      const pending = draftRef.current && store.state.translating.get(draftKey(draftRef.current))
+      if (pending) stopTranslation(pending)
       keepWords(draftRef.current)
       setDraft(null)
       dropStart()

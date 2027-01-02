@@ -22,6 +22,7 @@
         ]
       },
       "price": [{ "amount": 0.0336 }],
+      "inputPrice": 0.00168,
       "params": { "imageSize": "1K" },
       "uses": {
         "text-to-image": { "operation": "image" },
@@ -33,6 +34,7 @@
     {
       "id": "gemini-3-pro-image",
       "name": "Nano Banana Pro",
+      "identity": "nano-banana-pro",
       "imageInputs": { "mode": "references", "strength": false },
       "seconds": 40,
       "limits": {
@@ -45,6 +47,7 @@
         ]
       },
       "price": [{ "amount": 0.134 }],
+      "inputPrice": 0.00112,
       "params": { "imageSize": "1K" },
       "uses": {
         "text-to-image": { "operation": "image" },
@@ -56,6 +59,7 @@
     {
       "id": "gemini-nano-banana-3",
       "name": "Nano Banana 3",
+      "identity": "nano-banana-3",
       "note": "支持蒙版重绘、透明抠图和最多 14 张参考图。质量档位控制思考深度。",
       "imageInputs": { "mode": "references", "maxImages": 14, "strength": false },
       "tiers": ["high", "standard", "turbo"],
@@ -114,6 +118,7 @@
         },
         { "amount": 0.0336 }
       ],
+      "inputPrice": 0.00168,
       "cost": [
         { "path": "response.tokens.input", "rate": 0.0000015 },
         { "path": "response.tokens.images", "rate": 0.00003 },
@@ -147,6 +152,7 @@
         { "amount": 0.104, "per": "second", "when": { "sizes": ["1920x1080", "1080x1920"] } },
         { "amount": 0.07, "per": "second" }
       ],
+      "inputPrice": 0.00168,
       "uses": {
         "text-to-video": { "operation": "video" },
         "image-to-video": { "operation": "video", "params": { "frames": "The image is the first frame of the video." } },

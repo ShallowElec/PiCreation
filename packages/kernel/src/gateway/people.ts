@@ -6,9 +6,14 @@
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { accessLearning, type LearningRequest } from '../learningStore'
+import { holderOf } from '../personal'
 import { writeAtomic } from '../project'
 import { PERSON_FILES } from '../secrets'
 import { patched, personSchema, type Person, type PersonPatch } from '../workspace'
+import type { Account } from './accounts'
+import type { Device } from './devices'
+import type { ProjectEntry } from './projects'
 
 export class People {
   readonly #root: string
@@ -17,6 +22,8 @@ export class People {
   readonly #loading = new Map<string, Promise<void>>()
   /** The end of each person's last patch, which the next waits for, so that it builds on what that one saved. */
   readonly #patching = new Map<string, Promise<void>>()
+  /** A kernel can exit without ending its turns. Keep only the ids it is using, never the text. */
+  readonly #active = new Map<AbortSignal, Map<string, { account: string; ids: string[] }>>()
 
   constructor(root: string, log: (line: string) => void) {
     this.#root = root
@@ -48,6 +55,51 @@ export class People {
     )
     this.#patching.set(account, ended)
     return done
+  }
+
+  /** The project file stays device-private; only personal notes and decisions follow the account. */
+  learning(project: ProjectEntry, account: Account, device: Device, request: LearningRequest, check: () => void, connection: AbortSignal) {
+    const holder = holderOf({
+      kind: 'person',
+      account: account.id,
+      id: account.id,
+      name: account.name,
+      device,
+      scopes: [],
+      createdAt: account.createdAt,
+      expiresAt: null,
+    })
+    return accessLearning(
+      {
+        dataDir: join(this.#root, 'kernels', project.id),
+        projectDir: join(this.#root, project.folder),
+        personDir: join(this.#root, 'people', account.id, PERSON_FILES.vault),
+        account: account.id,
+        holder,
+      },
+      request,
+      check,
+      {
+        start: (turn, ids) => {
+          let active = this.#active.get(connection)
+          if (!active) {
+            active = new Map()
+            this.#active.set(connection, active)
+            connection.addEventListener('abort', () => this.#active.delete(connection), { once: true })
+          }
+          active.set(JSON.stringify([account.id, device.id, turn]), { account: account.id, ids })
+        },
+        inUse: (id) => {
+          for (const active of this.#active.values())
+            for (const usage of active.values()) if (usage.account === account.id && usage.ids.includes(id)) return true
+          return false
+        },
+      },
+    )
+  }
+
+  endLearning(connection: AbortSignal, account: string, device: string, turn: string): void {
+    this.#active.get(connection)?.delete(JSON.stringify([account, device, turn]))
   }
 
   /** Forgets what is kept of `account` in memory, as their folder moved, to be read again from where it is next time. */

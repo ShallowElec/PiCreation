@@ -22,10 +22,11 @@ import {
   type ImageParams,
   type Offering,
   type Recipe,
+  type Result,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { stillOf } from '@picreation/kernel/shared/media'
+import { kindOf, stillOf } from '@picreation/kernel/shared/media'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { studioSummary } from '@picreation/kernel/shared/studio'
@@ -39,11 +40,12 @@ import { marksOf } from '../agent/marks'
 import { updateOnCard } from '../film/settingPictures'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
-import { Film, Generate, Headphones, Picture } from '../icons'
+import { Film, Generate, Headphones, Heart, Picture } from '../icons'
 import { creationTitle, modelTitle } from '../labels'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
+import { CardEnglish } from './EnglishPrompt'
 import {
   BusyRun,
   cardInputIssue,
@@ -80,7 +82,7 @@ import { useCast } from './hooks/useCast'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import { ModelTools, planForCard } from './ModelTools'
 import { runBlocker } from './ModelPicker'
-import { begun, cardOpen, openCard } from './params'
+import { begun, cardOpen, openCard, paramsOpen } from './params'
 import { InputPorts } from './Ports'
 import { runLabel, saysCount, staleWhy } from './RecipeBar'
 import { runLook } from './runLook'
@@ -209,6 +211,86 @@ function JustMade({
   )
 }
 
+/** Only the card looks at the original: the result, its like and what leaves its port stay put. */
+function EditVersions({
+  original,
+  edited,
+  looking,
+  look,
+}: {
+  original: Result
+  edited: string
+  looking: boolean
+  look(before: boolean): void
+}) {
+  const [missing, setMissing] = useState(false)
+  const tip = missing ? '原图未加载' : '查看原图（仅预览）'
+  const detail = '喜欢标记属于整条结果，导出当前结果时使用成图'
+  return (
+    <div
+      role="group"
+      aria-label="编辑前后"
+      className="card2d-versions"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) look(false)
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !looking) return
+        e.preventDefault()
+        e.stopPropagation()
+        look(false)
+      }}
+    >
+      <button
+        type="button"
+        aria-label={missing ? tip : '查看原图'}
+        aria-description={detail}
+        data-tip={`${tip}。${detail}`}
+        aria-pressed={looking}
+        disabled={missing}
+        onClick={() => look(true)}
+      >
+        {!missing && (
+          <img
+            src={thumbUrl(original.asset)}
+            alt="原图"
+            draggable={false}
+            onError={() => {
+              setMissing(true)
+              look(false)
+            }}
+          />
+        )}
+        <span>{missing ? tip : '原图'}</span>
+      </button>
+      <button
+        type="button"
+        aria-label="查看成图"
+        aria-description={detail}
+        data-tip={`查看成图。${detail}`}
+        aria-pressed={!looking}
+        onClick={() => look(false)}
+      >
+        <img src={edited} alt="成图" draggable={false} />
+        <span>成图</span>
+      </button>
+      {original.liked && (
+        <span className="card2d-liked" role="img" aria-label="已喜欢此结果" data-tip={detail}>
+          <Heart filled />
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** The thumbnail is already on the card. Keep it until the larger picture decodes, or if that size fails. */
+function OriginalPreview({ asset, url, title }: { asset: string; url: string; title: string }) {
+  const small = thumbUrl(asset)
+  const decoded = useDecodedSrc(asset, url, small)
+  const [failed, setFailed] = useState<string>()
+  return <img src={decoded === failed ? small : decoded} alt={`${title}（原图）`} draggable={false} onError={() => setFailed(decoded)} />
+}
+
 function PictureCardView(props: CardProps) {
   const {
     store,
@@ -240,7 +322,7 @@ function PictureCardView(props: CardProps) {
   // Its own prompt or the words of the shot it follows, which change without the card.
   const words = useStore(store, (s) => (p ? promptOf(s.doc, id, p.recipe).text : ''))
   const named = useStore(store, (s) => (p ? cardTitle(s.doc, p) : ''))
-  const result = p && shownResult(p)
+  const result = useMemo(() => p && shownResult(p), [p])
   const clip = result?.kind === 'video' ? result : undefined
   const audio = result?.kind === 'audio' ? result : undefined
   const still = result ? stillOf(result) : undefined
@@ -272,7 +354,8 @@ function PictureCardView(props: CardProps) {
   // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
   // menu here.
   const needing = useNeeding(store, [id], solo && tier === 'full')
-  const { provenance: made, note: first } = p?.results[p.current]?.made ?? {}
+  const current = p?.results[p.current]
+  const { provenance: made, note: first } = current?.made ?? {}
   // Of its edits the last that says something, as what is wrong there shows through those after it.
   const links = useMemo(() => p && stepChain(p), [p])
   const note = links?.findLast(({ step, used }) => step.on && used?.made.note)?.used?.made.note ?? first
@@ -380,6 +463,7 @@ function PictureCardView(props: CardProps) {
   const [inHand, setInHand] = useState(false)
   const writing = solo && (free ? tier === 'full' : inHand && !mine)
   const asked = useStore(store, (s) => cardOpen(s, id))
+  const noticeInPanel = useStore(store, (s) => solo && paramsOpen(s, id))
   const kept = useStore(store, (s) => s.openCard === id)
   // What asked for a setting lets go of it once it is made; the card stays open until the person closes it. Drawn too
   // small for its controls, it closes.
@@ -391,17 +475,26 @@ function PictureCardView(props: CardProps) {
   }, [store, id, tier, solo, asked, writing, kept, free])
   const lacked = useLacks(store, artwork ? null : (p?.recipe ?? null), made)?.needs.length ?? 0
   const lacks = held?.engine ? 0 : lacked
-  if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
+  // Only a different file actually in use counts, not a mask, a draft or an output kept for undo.
+  const original =
+    singleStill && titled && !busy && !starting && !awaited && current && kindOf(current) === 'image' && current.asset !== still
+      ? current
+      : undefined
+  const [peek, setPeek] = useState<Result>()
+  // A new result, edit, or run ends the comparison before the next picture is drawn.
+  if (peek && peek !== original) setPeek(undefined)
+  if (!p) return null
   // Worded, in the run button's place in the control row, never at the prompt line's end: what the line ends with when
   // idle would take its place under the pointer as the run ends.
   const stop = busy && mayRun ? <BusyRun store={store} id={id} run={run} actions={actions} /> : undefined
-  const liked = !!p.results[p.current]?.liked
+  const liked = !!current?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const sound = !!audio || (!result && p.recipe?.output === 'audio')
+  const transparent = !clip && seeThrough(p, peek?.asset ?? result?.asset)
   const className =
     `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}` +
-    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}` +
+    `${runClass(run)}${transparent ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}` +
     `${singleStill ? ' still' : ''}${artwork ? ' artwork' : ''}${props.crowded ? ' crowded' : ''}`
   const dropHue = drop && !drop.choose && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
@@ -575,7 +668,7 @@ function PictureCardView(props: CardProps) {
         <SeenTag by={seenBy} />
         {/* At `compact` the name and the warnings need the room. */}
         {tier === 'full' && <ShotBadge store={store} shot={p.shotId} />}
-        {!overview && !busy && recommended && (
+        {!overview && !busy && !peek && recommended && (
           <span className="card2d-tag recommended" data-tip="小派推荐">
             推荐
           </span>
@@ -587,11 +680,20 @@ function PictureCardView(props: CardProps) {
             p={p}
             stale={busy ? null : staleWhy(freshness)}
             busy={busy}
-            liked={liked}
+            liked={liked && !original}
             lacks={lacksSaid ? 0 : lacks}
             unfit={unfitSaid ? null : unfit}
             held={runs ? null : held}
             compact={tier === 'compact'}
+          />
+        )}
+        {original && shown && (
+          <EditVersions
+            key={original.asset}
+            original={original}
+            edited={shown}
+            looking={!!peek}
+            look={(before) => setPeek(before ? original : undefined)}
           />
         )}
       </TitleRow>
@@ -626,6 +728,8 @@ function PictureCardView(props: CardProps) {
                 hidden={false}
                 src={src}
               />
+            ) : peek ? (
+              <OriginalPreview asset={peek.asset} url={src(peek.asset)} title={title} />
             ) : shown ? (
               <img src={shown} alt={title} draggable={false} onError={() => setFailedSrc(shown)} onLoad={() => setFailedSrc(undefined)} />
             ) : (
@@ -686,6 +790,7 @@ function PictureCardView(props: CardProps) {
                 {!controls && solo && recipe && <SettingTags store={store} recipe={recipe} count={counted} />}
                 {!controls && runSlot('price')}
               </div>
+              {((solo && (open || !noticeInPanel)) || awaited) && recipe && !studio && <CardEnglish store={store} ids={id} />}
               {!addsInChips && inputs}
               {controls && recipe && (
                 <div className="card2d-controls">
@@ -785,7 +890,10 @@ function ClosedLine({
   mode: TextMode | undefined
 }) {
   const key = useKeyOf(store)
-  const text = useStore(store, (s) => (from ? readText(s.doc.nodes[from])?.text : undefined))
+  const text = useStore(store, ({ doc, promptDraft }) => {
+    if (!from) return
+    return promptDraft?.id === from ? promptDraft.text : readText(doc.nodes[from])?.text
+  })
   const title = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
   const takesWords = useStore(store, (s) => modelInputs(s.backend, recipe.model, recipe.output).prompt)
   const said = takesWords ? (text === undefined ? words : composePrompt(words, text, mode)).trim() : title

@@ -8,6 +8,7 @@ import {
   type ProjectDocument,
   type Transaction,
 } from '@picreation/core'
+import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { Session, Update } from '@picreation/kernel/shared/api'
 import { readImage } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
@@ -16,6 +17,13 @@ import { act } from 'react'
 import { vi } from 'vitest'
 import { api } from './bridge'
 import { Store } from './store'
+
+/** The page's agent with a single signed-in, metered provider. */
+export const signedInAgent: AgentState = {
+  providers: [{ id: 'p', name: '提供商', auth: ['api_key'], billing: 'metered', loggedIn: 'api_key', models: ['opus'], latest: 'opus' }],
+  running: [],
+  receipts: [],
+}
 
 /** What the kernel says of a project whose disk is full. */
 export const FULL: Required<Worded> = {

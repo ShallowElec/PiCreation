@@ -290,6 +290,7 @@ it.each([
 
 it.each([
   ['a simulated check', { planning: true }],
+  ['a planned input count instead of the files', { inputPictures: 2 }],
   ['a private draft', { creation: { regions: [{ label: 'object', caption: '海鸥', bbox: [0, 0, 1, 1], hidden: true }] } }],
   ['a drawing source', { creation: { drawing: { kind: 'pose', people: [] } } }],
   ['a retired plugin setting', { plugins: { 'picreation.backend-ncnn': { transparent: true } } }],
@@ -950,7 +951,7 @@ it('tells a check that its engine is still starting, apart from one that cannot 
   const data = join(dir, 'starts')
   const { kernel } = await pathsWorker(data, undefined, undefined, { ready: false, busy: '正在加载模型' })
   try {
-    const checked = await kernel.dispatch('backendCheck', ['paths', { ...request, model: 'any' }], {})
+    const checked = await kernel.dispatch('backendCheck', ['paths', { ...request, model: 'any', inputPictures: 2 }], {})
     expect(checked).toEqual({ ok: false, reason: '正在加载模型', starting: true })
   } finally {
     await kernel.close()
@@ -3058,6 +3059,63 @@ it('shows an owner’s page their own keys of a plugin whose keys are each perso
       await vi.waitFor(async () => expect((await kernel.session()).plugins.plugins.map((p) => p.id)).toContain('test.personal'))
       const { plugins } = (await kernel.dispatch('session', [], asOwner)) as Session
       expect(plugins.plugins.find((p) => p.id === 'test.personal')?.credentials).toMatchObject([{ key: 'token', saved: false }])
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
+it('applies a worker engine’s sheets in the project only while enabled, without running its code there', async () => {
+  const archive = await pluginArchive(
+    'test.ink',
+    '1.0.0',
+    {
+      backends: [{ id: 'ink', name: 'Ink' }],
+      modelFamilies: [{ id: 'ink', name: 'Ink', kind: 'image', promptLanguages: ['en'], samplingDefaults: { steps: 30, cfg: 7 } }],
+      modelSheets: [
+        {
+          id: 'quick',
+          of: [{ identity: 'ink-quick' }],
+          promptLanguages: ['zh'],
+          samplingDefaults: { steps: 4, cfg: 2 },
+          facts: [{ topic: 'parameters', text: 'Quick', source: 'official', url: 'https://example.org/', checked: '2027-01-01' }],
+        },
+      ],
+    },
+    {
+      'host.mjs': `export function activate(context) {
+        context.backends.register({
+          id: 'ink',
+          catalog: () => ({ ready: true, capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
+            models: [{ id: 'quick', name: 'Quick', family: 'ink', identity: 'ink-quick', tiers: [],
+              takes: ['steps', 'cfg'], samplingDefaults: { steps: 11 } }] }),
+          onCatalog: () => () => {}, check: async () => ({ ok: true }), generate: async () => ({}),
+        })
+      }`,
+    },
+    { host: 'host.mjs' },
+  )
+  await onServer(
+    async (kernel, { as }) => {
+      const owner = as(OWNER_PAGE)
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), owner)
+      await kernel.dispatch('installPlugin', [source], owner)
+      try {
+        await vi.waitFor(async () => {
+          const { backend } = await kernel.session()
+          expect(backend.models.filter((m) => m.identity === 'ink-quick')).toMatchObject([
+            { backend: 'ink@server', samplingDefaults: { steps: 11, cfg: 2 }, promptLanguages: ['zh'] },
+          ])
+        })
+        const { backend } = (await worker.dispatch('workerState', [], {})) as WorkerState
+        const raw = backend.models.find((m) => m.identity === 'ink-quick')
+        expect([raw?.samplingDefaults, raw?.promptLanguages]).toEqual([{ steps: 11 }, undefined])
+        const declares = async () => (await kernel.session()).contributions.entries.filter((e) => e.plugin === 'test.ink' && e.enabled)
+        expect((await declares()).map((e) => e.kind).sort()).toEqual(['modelFamilies', 'modelSheets'])
+        await kernel.dispatch('enablePlugin', ['test.ink', false], owner)
+        await vi.waitFor(async () => expect((await declares()).map((e) => e.kind)).toEqual(['modelFamilies']))
+      } finally {
+        await kernel.dispatch('removePlugin', ['test.ink'], owner)
+      }
     },
     [join(dir, 'data', 'installed-plugins')],
   )

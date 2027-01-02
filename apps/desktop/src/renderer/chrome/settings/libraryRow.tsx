@@ -87,6 +87,7 @@ export function LibraryRow({
   downloadTo,
   short,
   recommended = item.recommended,
+  facts,
   comparison,
   alternative,
   member,
@@ -107,6 +108,7 @@ export function LibraryRow({
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
   recommended?: boolean | undefined
+  facts?: { toggle(): void; panel: ReactNode } | undefined
   /** Keep the jump target here, but put the download controls in the comparison while it is open. */
   comparison?: { toggle(): void; panel: ReactNode; inPanel: boolean } | undefined
   /** The comparison supplies its own name, evidence and remaining download, not the full file size. */
@@ -255,6 +257,11 @@ export function LibraryRow({
         )}
       </div>
       <span className="links">
+        {facts && (
+          <button className="link quiet-link" aria-expanded={!!facts.panel} onClick={facts.toggle}>
+            模型资料
+          </button>
+        )}
         {comparison && (
           <button className="link quiet-link model-compare" aria-expanded={!!comparison.panel} onClick={comparison.toggle}>
             比较本机方案
@@ -294,6 +301,7 @@ export function LibraryRow({
           </>
         )}
       </span>
+      {facts?.panel && <div className="model-options">{facts.panel}</div>}
       {comparison?.panel}
     </li>
   )
