@@ -9,6 +9,7 @@ import {
   exportToFolder,
   exportZip,
   freeName,
+  freeNames,
   resolvePictures,
   settingsMetas,
   type Making,
@@ -202,9 +203,10 @@ export function deliveryRoutes(
         }
 
         // Players pair captions by name. Claim the whole set before moving either file, so another window
-        // taking a name after freeName only costs another choice of name, not another copy of the film.
+        // taking a name only costs another choice of name, not another copy of the film.
+        const nextName = await freeNames(dir, name, ...extensions)
         for (;;) {
-          const base = await freeName(dir, name, ...extensions)
+          const base = nextName()
           const claimed: string[] = []
           try {
             for (const ext of extensions) {

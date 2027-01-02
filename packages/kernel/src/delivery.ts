@@ -151,10 +151,18 @@ function unused(base: string, extensions: readonly string[], used: Set<string>):
   return name
 }
 
+/** Each call gives a different candidate, even if the disk lists a name it refused under another spelling. */
+export async function freeNames(folder: string, base: string, ...extensions: string[]): Promise<() => string> {
+  await mkdir(folder, { recursive: true })
+  const used = new Set((await readdir(folder)).map((f) => f.toLowerCase()))
+  const stem = cleanName(base)
+  return () => unused(stem, extensions, used)
+}
+
 /** A name, without extension, for a new file in `folder`, or one of each of `extensions`, that is not taken there yet. */
 export async function freeName(folder: string, base: string, ...extensions: string[]): Promise<string> {
-  await mkdir(folder, { recursive: true })
-  return unused(cleanName(base), extensions, new Set((await readdir(folder)).map((f) => f.toLowerCase())))
+  const next = await freeNames(folder, base, ...extensions)
+  return next()
 }
 
 /** The extension a picture's file gets: the format asked for, or a video's or sound's own. */

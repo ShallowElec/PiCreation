@@ -1080,6 +1080,28 @@ it('gives a film and its captions one name, which neither has in the folder yet,
   expect((await readdir(folder)).toSorted()).toEqual(['验片 (2).srt', '验片 (2).webm', '验片.srt'])
 })
 
+it('keeps the last whole character of a long film name in downloads and repeated saves', async () => {
+  const base = `${'a'.repeat(119)}\u{20bb7}`
+  cut = { ...cut, name: `${base}cut` }
+  const { job, folder, saveFilm } = await captioned()
+  const url = (await kernel.dispatch('prepareFilm', [job.id], { principal: owner })) as string
+  expect(kernel.download(url.split('/')[2]!)!.name).toBe(`${base}.webm`)
+  await saveFilm()
+  await saveFilm()
+  expect((await readdir(folder)).toSorted()).toEqual([`${base} (2).srt`, `${base} (2).webm`, `${base}.srt`, `${base}.webm`])
+})
+
+it('moves on from film and caption names the disk refuses but does not list', async () => {
+  const { folder, saveFilm } = await captioned()
+  const taken = new Set([join(folder, '验片.srt'), join(folder, '验片 (2).webm')])
+  onTestFinished(() => void (disk.write = undefined))
+  disk.write = (_, path) => {
+    if (typeof path === 'string' && taken.delete(path)) throw Object.assign(new Error('file exists'), { code: 'EEXIST' })
+  }
+  await saveFilm()
+  expect((await readdir(folder)).toSorted()).toEqual(['验片 (3).srt', '验片 (3).webm'])
+})
+
 it('saves two films concurrently without recopying either when another caption takes their first choice of name', async () => {
   const { folder, made, subtitles, saveFilm } = await captioned()
   const both = Promise.withResolvers<void>()
