@@ -95,11 +95,13 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     // the newly focused option, even if the modifier has since been released.
     let runCode: string | undefined
     const keepRun = (e: KeyboardEvent) => {
-      if (!runCode || e.code !== runCode) return
       if (!e.repeat) {
-        runCode = undefined
+        if (e.code === runCode) runCode = undefined
         return
       }
+      // The location menu can also open from a chip, without a run command.
+      const picking = e.key === 'Enter' && e.target instanceof HTMLElement && e.target.matches('.place-pick')
+      if (!picking && (!runCode || e.code !== runCode)) return
       e.preventDefault()
       e.stopPropagation()
     }
@@ -112,9 +114,13 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const settings = app && binding.command === 'settings'
       // A modal owns every key, while 浏览结果 only owns canvas keys: the normal desktop preferences chord remains there.
       if (covered() || (k.comparing && !settings)) return
-      // A prompt may already have handled the first press itself and opened the chooser.
-      if (app && binding.command === 'run' && !e.repeat) runCode = e.code
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented) {
+        // Submitting a prompt with plain Enter can move focus into the chooser just like the run shortcut.
+        if (e.key === 'Enter' && !e.repeat && !e.shiftKey && !e.isComposing) {
+          if (e.target instanceof HTMLElement && e.target.hasAttribute('data-submit-on-enter')) runCode = e.code
+        }
+        return
+      }
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
@@ -127,7 +133,8 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         return
       }
       if (!settings && (e.target as HTMLElement | null)?.tagName === 'AUDIO') return
-      const submit = app && k.editing && binding.command === 'run'
+      const run = app && binding.command === 'run'
+      const submit = run && k.editing && (e.metaKey || e.ctrlKey || e.altKey)
       if (isTyping(e.target) && !settings && !submit) return
       if (isSlider(e.target) && /^(Arrow|Page|Home|End)/.test(e.key)) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
@@ -140,7 +147,10 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && presses && !ends) {
         // Enter repeats native clicks. Holding the key that uncovered a price must never accept it.
-        if (e.repeat && !k.reviewing && (e.target as HTMLElement).matches('.card2d-run')) e.preventDefault()
+        if (!k.reviewing && (e.target as HTMLElement).matches('.card2d-run')) {
+          if (e.repeat) e.preventDefault()
+          else runCode = e.code
+        }
         return
       }
       if (e.code === 'Space') {
@@ -155,6 +165,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       // ⌘/Ctrl and Alt chords have browser meanings too (select the page's text, zoom the page, go back a page), which
       // must not also happen.
       if (e.metaKey || e.ctrlKey || e.altKey) e.preventDefault()
+      if (run && !e.repeat) runCode = e.code
       // The app's bindings are APP_KEYBINDINGS, each of which names a KeyCommand.
       if (app) k.handlers[binding.command as Exclude<KeyCommand, 'escape'>](e)
       else k.runCommand(binding.command)
