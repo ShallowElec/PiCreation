@@ -35,7 +35,7 @@ interface RunEstimatesOptions {
   bus: Pick<CommandBus, 'document'>
   project: Pick<Project, 'assetPath'>
   backends: Pick<SessionBackends, 'listed' | 'unpriced' | 'check' | 'starting' | 'platforms'>
-  jobs: Pick<PictureJobs, 'job'>
+  jobs: Pick<PictureJobs, 'job' | 'alternative'>
   steps: Pick<StepRuns, 'estimate' | 'afterGeneration' | 'taken'>
   runs: Pick<RunQueue, 'states' | 'estimated' | 'spent' | 'has' | 'stopping'>
   costs: Pick<RunCosts, 'paid' | 'over' | 'recorded' | 'weighed' | 'onOrder'>
@@ -142,10 +142,13 @@ export class RunEstimates {
     if (kept && !kept.sent && kept.index >= kept.job.recipe.count)
       return this.told(node, 'steps', account, undefined, how, to, undefined, document)
     // One under way is sent as it was queued, whatever its card says now.
-    const job = kept ? kept.job : this.#use.jobs.job(node, account, undefined, document)
+    const job = kept
+      ? kept.job
+      : recipe
+        ? this.#use.jobs.alternative(node, account, recipe, document)
+        : this.#use.jobs.job(node, account, undefined, document)
     if (typeof job === 'string') return { ...NOTHING, untold: false }
-    const { skip = 0 } = recipe ? {} : job
-    const asked = forAccount({ ...job, recipe: recipe ?? job.recipe, skip }, account)
+    const asked = forAccount(job, account)
     const stops =
       said !== undefined &&
       this.pricing.priced(asked) &&

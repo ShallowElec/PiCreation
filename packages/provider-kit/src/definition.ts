@@ -146,7 +146,8 @@ const operation = z.strictObject({
   seed: path.optional(),
   /**
    * The actual cost: the sum of the values at these paths in `response` or `job`, each times its rate. When none has a
-   * value, and without `cost`, the estimate from the model's `price` is recorded.
+   * value, and without `cost`, the estimate is recorded. For models charging for input pictures, an incomplete
+   * breakdown on a successful request cannot lower the estimate.
    */
   cost: z.array(z.strictObject({ path, rate: z.number() })).optional(),
 })

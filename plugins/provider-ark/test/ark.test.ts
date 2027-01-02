@@ -58,16 +58,22 @@ describe('Volcengine Ark', () => {
   })
 
   it.each([
-    [1024, 1024, 0, 0.13],
-    [1920, 1080, 2, 0.23],
-    [2048, 2048, 10, 0.73],
+    [1024, 1024, 0, false, 0.13],
+    [1024, 1024, 10, false, 0.63],
+    [1920, 1080, 1, true, 0.23],
+    [2048, 2048, 9, true, 0.73],
     // A redraw takes the size of its picture, which no list names.
-    [1920, 1440, 1, 0.28],
-    [3072, 2048, 1, 0.57],
-  ])('estimates Seedream 5.5 at %i×%i with %i input pictures as ¥%f', async (width, height, count, amount) => {
+    [1920, 1440, 0, true, 0.28],
+    [3072, 2048, 0, true, 0.57],
+  ] as const)('estimates Seedream 5.5 at %i×%i with %i references and base %s as ¥%f', async (width, height, count, base, amount) => {
     const backend = await ark({})
-    const inputs = count ? { init: { path: 'a.png', strength: 1 }, references: Array<string>(count - 1).fill('b.png') } : {}
-    const request = await requestFor({ model: 'doubao-seedream-5-5-261028', width, height, ...inputs })
+    const request = await requestFor({
+      model: 'doubao-seedream-5-5-261028',
+      width,
+      height,
+      references: Array<string>(count).fill('b.png'),
+      ...(base && { init: { path: 'a.png', strength: 1 } }),
+    })
     expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'CNY' } })
   })
 

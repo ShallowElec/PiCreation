@@ -22,7 +22,7 @@ A picture's request has no job, no cancel and no idempotency key (read on 2026-1
 
 Not settled by the docs:
 
-- How many tokens an input picture or a mask takes on the 2.6 models, and what size `auto` answers a large picture with; the recorded cost, from `usage`, is right either way.
+- How many tokens an input picture or a mask takes on the 2.6 models, and what size `auto` answers a large picture with. If a picture comes back without a complete token breakdown, the recorded cost is the higher of the estimate and the reported charges.
 - Whether the 2.6 models take any size; only 1024×1024, 1536×1024 and 1024×1536, which every GPT Image model takes, are offered.
 - The code of a wrong key: the error table gives only the status, 401; `invalid_api_key` is what third-party docs show.
 - There is no balance endpoint for an ordinary API key; a key is checked with `GET /models`, which spends nothing. There only `invalid_api_key` counts as a refused key: a restricted key without read access to models is answered with 401 or 403 and "Missing scopes", yet may make pictures, so it stays unverified.

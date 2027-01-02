@@ -87,8 +87,18 @@ const planOf = ({ costs, unpriced = [], hourly = [], shown }: StepCheck): Estima
 })
 
 /** Where the step of `check`, made as a run of it starts, goes in a run that goes to `places`. */
-const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
-  places.shown ? { ...places.tasks, ...placesShown(places.shown[id]?.places) } : { ...placesShown(shown), ...places.tasks }
+function placesOf({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces {
+  if (places.shown) return { ...places.tasks, ...placesShown(places.shown[id]?.places) }
+  const named = { ...placesShown(shown), ...places.tasks }
+  // An agent's generic task quote lacks the step's input count. Keep its destination, but use the step's
+  // quote there if the generic check could not give one.
+  for (const [task, at] of Object.entries(shown ?? {})) {
+    const was = places.tasks[task]
+    if (!was?.paid || !at?.paid || was.backend !== at.backend || was.model !== at.model || was.tier !== at.tier) continue
+    if (at.paid.calls || (was.paid.untold && at.paid.cost)) named[task] = at
+  }
+  return named
+}
 
 /**
  * Where `request`, of an edit step of a picture made with `recipe`, was sent, for a run that fetches what it made there

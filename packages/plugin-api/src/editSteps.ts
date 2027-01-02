@@ -50,6 +50,8 @@ export interface EngineCall {
   duration?: number
   /** Variants it makes in one call. */
   count?: number
+  /** Pictures sent in `TaskRequest.media` per engine request. Set to zero for none; omit when not known. */
+  inputPictures?: number
   /** A redraw through a mask; `mask`, when known, is that mask's file, which tells the region it draws. */
   masked?: boolean
   /** A redraw in `extend` mode. */
