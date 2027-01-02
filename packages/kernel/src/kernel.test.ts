@@ -1921,6 +1921,56 @@ it('has what 素材库 keeps of a project lead to where it was moved, at the nex
   }
 })
 
+it('runs a masked colour change for free with the colour set over MCP, never saving an invalid one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const plugins = join(dir, 'plugins')
+  await mkdir(plugins)
+  await symlink(fileURLToPath(new URL('../../../plugins/steps-basic', import.meta.url)), join(plugins, 'steps-basic'))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    builtInPlugins: plugins,
+    version: '1.2.3',
+  })
+  try {
+    const active = ({ plugins }: SessionInfo) => plugins.plugins.some((p) => p.id === 'picreation.steps-basic' && p.state === 'active')
+    await sessionOnce(kernel, 'plugins', active)
+    const asset = await kernel.importImage(png(180))
+    const mask = await kernel.importImage(encodePng(Uint8Array.of(255, 255, 255, 255), 1, 1))
+    const step = { id: 's', on: true, kind: 'picreation.steps-basic:recolor', version: 1, settings: { mask, color: '#0033ff' } }
+    const params = { name: '灯塔', recipe: null, results: [{ asset, width: 1, height: 1 }], current: 0, size: 100, steps: [step] }
+    const made = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!made.ok) throw new Error(made.message)
+    const { id } = made.result as { id: string }
+    const picture = async () => readImage((await kernel.session()).document.nodes[id])!
+    const bad = { ...step, settings: { mask, color: '#ffeedd80' } }
+    const refused = await kernel.execute({ command: 'image.setSteps', args: { id, steps: [bad] } })
+    expect(refused).toMatchObject({ ok: false, code: 'invalid_args', message: expect.stringContaining('#RRGGBB') })
+    expect((await picture()).steps).toEqual([step])
+
+    const principal = agent(['view', 'edit', 'run'])
+    const tool = async (name: string, args: object) => {
+      const { body } = await modern({ fetch: kernel.mcp }, principal, 'tools/call', { name, arguments: args })
+      if (!body.result) throw new Error(body.error?.message ?? `No MCP result for ${name}`)
+      return (body.result['content'] as { text: string }[])[0]!.text
+    }
+    const [item] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
+    const color = '#09Ff32'
+    await tool('edit_steps', { item, ops: [{ change: 1, settings: { color } }] })
+    expect(await tool('inspect_item', { item })).toContain(color)
+    expect((await picture()).steps[0]?.settings).toEqual({ mask, color })
+    const [check] = await kernel.checkSteps(id)
+    expect(check).toMatchObject({ costs: [], output: { width: 1, height: 1 } })
+    expect(check?.blocker).toBeUndefined()
+    await kernel.runSteps(id, 's', { free: true })
+    await expect.poll(async () => (await picture()).outputs['s']?.made.step.settings).toEqual({ mask, color })
+    expect((await picture()).outputs['s']?.asset).not.toBe(asset)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('hands a photo on upright to an edit step, and once it is deleted for good keeps nothing it made of it that no card needs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const read = { id: 'read', name: '读取', hue: 10, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} }

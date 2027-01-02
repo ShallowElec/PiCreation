@@ -1,6 +1,6 @@
 /**
  * The pixel work of the basic steps, on raw bitmaps: the sizes each step makes, an extended picture and the mask of its
- * new border, and crop, turn, mirror and tone. Decoding and encoding are the app's (`ctx.image`), so this is plain
+ * new border, and crop, turn, mirror, tone and recolour. Decoding and encoding are the app's (`ctx.image`), so this is plain
  * arithmetic on arrays.
  */
 import type { Bitmap } from '@picreation/plugin-api'
@@ -147,14 +147,67 @@ export function seamBox(input: Size, pad: Pad, size: Size, feather: number): Box
   return { x, y, width: x2 - x, height: y2 - y }
 }
 
-/** A mask read from any picture: its red channel (white strokes on transparent read as white), opaque gray. */
+/** Makes a freshly decoded mask opaque gray in place: its red channel (white strokes on transparent read as white). */
 export function gray(b: Bitmap): Bitmap {
-  const data = new Uint8Array(b.data.length)
+  const { data } = b
   for (let i = 0; i < data.length; i += 4) {
-    data.fill(b.data[i] ?? 0, i, i + 3)
+    data[i + 1] = data[i]!
+    data[i + 2] = data[i]!
     data[i + 3] = 255
   }
-  return { ...b, data }
+  return b
+}
+
+/** HSL lightness, in byte units. */
+function lightness(data: Uint8Array, i: number): number {
+  const r = data[i]!
+  const g = data[i + 1]!
+  const b = data[i + 2]!
+  return (Math.min(r, g, b) + Math.max(r, g, b)) / 2
+}
+
+/** Moves the visible selection's mean lightness to the chosen colour, keeping the shading around it. */
+export function recolorInPlace({ data }: Bitmap, mask: Bitmap, color: string): void {
+  let weight = 0
+  let sum = 0
+  let darkest = 255
+  let brightest = 0
+  for (let i = 0; i < data.length; i += 4) {
+    const visible = mask.data[i]! * data[i + 3]!
+    if (!visible) continue
+    const light = lightness(data, i)
+    weight += visible
+    sum += visible * light
+    darkest = Math.min(darkest, light)
+    brightest = Math.max(brightest, light)
+  }
+  if (!weight) return
+
+  const rgb = Buffer.from(color.slice(1), 'hex')
+  const target = lightness(rgb, 0)
+  const mean = sum / weight
+  const shadows = mean - darkest
+  const highlights = brightest - mean
+  // Compress only when necessary, leaving room for colour even on a black-and-white pattern.
+  const scale = darkest === brightest ? 1 : Math.min(1, (0.8 * target) / shadows, (0.8 * (255 - target)) / highlights)
+  // Only pure black and white cannot be the exact mean and still have shading. Keep a tenth of the contrast there.
+  const contrast = target === 0 || target === 255 ? 0.1 : scale
+  const center = Math.max(shadows * contrast, Math.min(target, 255 - highlights * contrast))
+  // At fixed HSL hue and saturation each channel's distance from gray scales with the nearer end of the range.
+  const range = Math.min(target, 255 - target)
+  const tint = [0, 1, 2].map((c) => (range ? (rgb[c]! - target) / range : 0))
+  for (let i = 0; i < data.length; i += 4) {
+    if (!mask.data[i] || !data[i + 3]) continue
+    const light = center + (lightness(data, i) - mean) * contrast
+    const reach = Math.min(light, 255 - light)
+    // The pixel already carries its opacity. Only the mask controls how much of its colour to replace.
+    const coverage = mask.data[i]! / 255
+    for (let c = 0; c < 3; c++) {
+      const from = data[i + c]!
+      const to = light + reach * tint[c]!
+      data[i + c] = clamp(from + (to - from) * coverage)
+    }
+  }
 }
 
 /** Crops, turns, mirrors and tones, in that order. */

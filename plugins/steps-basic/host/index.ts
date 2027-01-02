@@ -1,13 +1,26 @@
 /**
  * The built-in edit steps: redraw a painted area (inpaint), take marked things out (erase), extend the picture
- * (outpaint), upscale, crop and tone. The first four have the app's redraw draw, which handles the model's limits, tiles
+ * (outpaint), upscale, recolour, crop and tone. The first four use the app's redraw, which handles the model's limits, tiles
  * and the blend through the mask; the others are pixel work alone, as `adjust` is, which did both before they were two.
  * The kernel has already checked the settings against the manifest's fields, and the required ones are set, when a plan
  * or a run gets them.
  */
 import { join } from 'node:path'
-import type { Drawn, EditStepRunner, PluginContext, StepCall, StepMade, StepPlan, StepRunContext } from '@picreation/plugin-api'
-import { adjust, adjusted, extend, extended, feather, gray, seam, seamBox, upscaled, type Adjust, type Pad } from './pixels.ts'
+import type { Bitmap, Drawn, EditStepRunner, PluginContext, StepCall, StepMade, StepPlan, StepRunContext } from '@picreation/plugin-api'
+import {
+  adjust,
+  adjusted,
+  extend,
+  extended,
+  feather,
+  gray,
+  recolorInPlace,
+  seam,
+  seamBox,
+  upscaled,
+  type Adjust,
+  type Pad,
+} from './pixels.ts'
 
 interface Inpaint {
   mask: string
@@ -22,6 +35,10 @@ interface Erase {
   mask: string
   /** '' leaves the choice of model to the app. */
   model: string
+}
+interface Recolor {
+  mask: string
+  color: string
 }
 interface Outpaint {
   pad: Pad
@@ -65,22 +82,26 @@ const drawn = (pictures: Drawn[]): StepMade => ({
 })
 
 /** Writes `bitmap` into the run's folder as `name` and returns it as the step's one output. */
-async function written(ctx: StepRunContext, bitmap: { width: number; height: number; data: Uint8Array }, name: string): Promise<StepMade> {
+async function written(ctx: StepRunContext, bitmap: Bitmap, name: string): Promise<StepMade> {
   const path = join(ctx.dir, name)
   await ctx.image.write(bitmap, path)
   return { outputs: [{ path, kind: 'image', width: bitmap.width, height: bitmap.height }] }
 }
 
 /**
- * The step's mask as a file of the run's, gray and of its input's size: it was painted on the picture as it was then, and
- * a step before this one may since have changed its size.
+ * An earlier step may have resized the picture since the mask was painted. For pixel work use the decoded size, which
+ * may differ from the one reported upstream. Only resampling and redraws need opaque gray rather than just red.
  */
+async function readMask(call: StepCall, ctx: StepRunContext, pixels?: Bitmap): Promise<Bitmap> {
+  const { width, height } = pixels ?? call.input
+  const mask = await ctx.image.read(call.assets['mask'] ?? '')
+  if (mask.width !== width || mask.height !== height) return ctx.image.resize(gray(mask), width, height)
+  return pixels ? mask : gray(mask)
+}
+
 async function maskFile(call: StepCall, ctx: StepRunContext): Promise<string> {
-  const { width, height } = call.input
-  let mask = gray(await ctx.image.read(call.assets['mask'] ?? ''))
-  if (mask.width !== width || mask.height !== height) mask = await ctx.image.resize(mask, width, height)
   const file = join(ctx.dir, 'mask.png')
-  await ctx.image.write(mask, file)
+  await ctx.image.write(await readMask(call, ctx), file)
   return file
 }
 
@@ -115,6 +136,16 @@ const erase: EditStepRunner = {
     const { model } = settingsOf<Erase>(call)
     const ask = { input: call.input.path, mask: await maskFile(call, ctx), prompt: '', strength: 1, seed: null, mode: 'erase' as const }
     return drawn(await ctx.redraw({ ...ask, ...asked(model) }))
+  },
+}
+
+const recolor: EditStepRunner = {
+  plan: ({ input: { width, height } }) => ({ output: { width, height }, calls: [] }),
+  async run(call, ctx) {
+    const input = await ctx.image.read(call.input.path)
+    const mask = await readMask(call, ctx, input)
+    recolorInPlace(input, mask, settingsOf<Recolor>(call).color)
+    return written(ctx, input, 'recolored.png')
   },
 }
 
@@ -176,6 +207,7 @@ const RUNNERS: Record<string, EditStepRunner> = {
   tone: adjustment,
   inpaint,
   erase,
+  recolor,
   outpaint,
   upscale,
 }

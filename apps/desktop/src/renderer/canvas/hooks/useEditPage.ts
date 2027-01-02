@@ -76,6 +76,8 @@ export interface EditPage extends Place {
   own: boolean
   /** A change to it runs by itself, for free. */
   instant: boolean
+  /** A masked pixel edit awaiting the panel's checks of this selection, its input and the cost. */
+  preview?: () => void
   /**
    * The tool in hand works on each mark as soon as it is made, for free, as the person has it (`useWorksAtOnce`), and
    * stays in hand for the next one; not while it has a mark from before.
@@ -109,7 +111,7 @@ interface StepEdits {
    * itself where that is still the one the step works on (`EditPage.once`).
    */
   now(settings: Settings, seen?: Settings, on?: string): void
-  /** Words as they are written: all until `left`, as their field is, are one undo step. */
+  /** Continuous changes to a field: all until `left` are one undo step. */
   typed(settings: Settings): void
   left(): void
   /** Counts `work` as a change on its way, as a stroke is until its mask is stored; `again` stores it another time. */
@@ -168,22 +170,22 @@ interface EditActs {
   putAway(elsewhere?: boolean): boolean
 }
 
-/**
- * Runs step `step` of picture `id` by itself, once nothing runs on the picture: the kernel starts nothing on one that
- * does, and the step is changed again while the change before runs. One already run with what it is set to runs no more.
- */
-async function runFree(store: Store, id: string, step: string): Promise<void> {
-  const { documentId } = store.state
-  await new Promise<void>((idle) => {
-    const look = () => {
-      if (isBusy(store.state.runs.get(id))) return
-      stop()
-      idle()
-    }
-    const stop = store.subscribe(look)
-    look()
-  })
-  if (store.state.documentId === documentId) await act.runSteps(store, id, step, { free: true })
+/** Only a change made here can turn a draft into a step, and only once. Undo can still need an unrendered colour. */
+interface MaskEdit {
+  file: string
+  current(): boolean
+  visit?: string
+  sent?: Pick<FrameLink, 'step' | 'input'>
+}
+
+/** One pending run per step, however many changes arrive while the picture is busy. */
+async function runFree(store: Store, id: string, step: string, pending: Set<string>): Promise<void> {
+  const { current } = store.operation()
+  pending.add(step)
+  await cardsSaved(store, [id])
+  await store.until(() => !current() || !isBusy(store.state.runs.get(id)))
+  pending.delete(step)
+  if (current() && holds(store.state, 'run')) await act.runSteps(store, id, step, { free: true })
 }
 
 /**
@@ -201,6 +203,7 @@ async function upToDate(id: string, step: string, tool?: Tool): Promise<Settings
 export function useEditPage(store: Store, { editing, editingRef, setEditing }: EditingState, kinds: StepKinds): EditPage | null {
   const id = editing?.node ?? ''
   const node = useStore(store, (s) => s.doc.nodes[id])
+  const documentId = useStore(store, (s) => s.documentId)
   const doc = useMemo(() => readImage(node), [node])
   const run = useStore(store, (s) => s.runs.get(id))
   const who = useStore(store, drafterOf)
@@ -269,7 +272,30 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const checks = { ...now, checks: told, checked: now.checked && !goesOn }
   const check = step === null ? undefined : checks.checks.get(step)
   const current = !!link && !staleBefore(links, link).length
-  const instant = current && !!c && atOnce(c) && !check?.blocker && !check?.waits && !check?.costs.length
+  const toolField = toolIn(c)
+  const field = toolField?.key
+  const file = `${id}/${step}/${field}`
+  const local = !!c?.enabled && atOnce(c)
+  const masked = local && toolField?.type === 'mask'
+  const maskEdit = useRef<MaskEdit | undefined>(undefined)
+  useLayoutEffect(
+    () => () => {
+      if (maskEdit.current?.file === file) maskEdit.current = undefined
+    },
+    [file],
+  )
+  const edit = masked && maskEdit.current?.file === file && maskEdit.current.current() ? maskEdit.current : undefined
+  // A move or change downstream is no new request. A different input or settings, including those restored by undo, are.
+  useLayoutEffect(() => {
+    if (edit?.sent && (!link || link.fresh || link.input !== edit.sent.input || !equal(link.step, edit.sent.step))) delete edit.sent
+  }, [edit, link])
+  const instant =
+    current &&
+    link.step.on &&
+    local &&
+    !check?.waits &&
+    !check?.costs.length &&
+    (masked ? own && (link.fresh || (!!edit && isBusy(run))) : !check?.blocker)
   /**
    * The step that is to run by itself, until another is held or looked at or someone has it work on another picture:
    * since a `mark` of it was made, or since what it lacks is being fetched (`fetch`). From the `start` of that run on,
@@ -309,29 +335,28 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const running = useRef(new Set<string>())
   const kind = link?.step.kind
   const after = place?.step ?? null
-  const field = toolIn(c)?.key
-  const file = `${id}/${step}/${field}`
   const set = useMemo((): StepEdits => {
     const change = (settings: Settings, { visit, seen }: { visit?: string; seen?: Settings | undefined } = {}) => {
       const { page, kinds } = latest.current
       const c = kind === undefined ? undefined : kinds.get(kind)
-      if (!c || step === null) return
+      if (!c || step === null || store.state.documentId !== documentId) return
       const { version } = c.data
       const here = page?.link?.step.id === step ? page : null
-      const on = !!here?.instant && holds(store.state, 'run')
+      const canRun = holds(store.state, 'run') && holds(store.state, 'edit')
+      const on = !masked && !!here?.instant && canRun
+      // An uploaded file may be all black. Keep the first mark a draft until the kernel has checked its pixels.
+      if (masked && here?.link?.step.on && canRun) {
+        if (!here.own) visit ??= step
+        maskEdit.current = { file, current: store.operation().here, ...(!here.own && visit && { visit }) }
+      }
       const hand = hands.current.get(step)
       const taken: Taken | undefined =
         hand && !hand.fix ? { kind: hand.kind, version: hand.version ?? version, settings: hand.start, after, over: hand.over } : undefined
       const updated = here?.checks.checked ? (here.checks.checks.get(step)?.settings as Settings | undefined) : undefined
       const how = { version, on, seen, ...(taken && { taken }), ...(updated && { updated }), ...(visit && { visit }) }
       changeStep(store, id, step, settings, how)
-      if (!on || running.current.has(step)) return
-      const { documentId } = store.state
-      running.current.add(step)
-      void cardsSaved(store, [id]).then(() => {
-        running.current.delete(step)
-        if (store.state.documentId === documentId) return runFree(store, id, step)
-      })
+      if (masked && visit === step) endVisit(store, step)
+      if (on && !running.current.has(step)) void runFree(store, id, step, running.current).catch(act.failed)
     }
     let visit: string | undefined
     const left = () => {
@@ -360,7 +385,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         void endsInEdit({ name, card: id, place: file, store: again }, work)
       },
     }
-  }, [store, id, step, kind, after, field, file])
+  }, [store, documentId, id, step, kind, after, field, file, masked])
 
   const acts = useMemo((): EditActs => {
     /** The steps whose press of the button is on its way, and null for one of 全部更新. */
@@ -635,13 +660,35 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const { hand } = place
   const shown = hand && !own ? links.find((l) => l.step.id === place.step) : link
   const peek = editing.peek === null ? undefined : results.find((r) => r.asset === editing.peek)
-  const comparable = !!shown?.in && (!!shown.used || !own)
+  // The panel calls this only once the selection and settings are stored and checked. The first check is of the
+  // draft; the next is of the step, as for any later change. Never promote the draft an undo brought back.
+  const preview =
+    edit && c && current && link.step.on && link.input && !link.fresh && (own || edit.visit) && !fieldBlocker(c.data, link.step.settings)
+      ? () => {
+          if (maskEdit.current !== edit || !edit.current() || store.state.doc.nodes[id] !== node || edit.sent) return
+          if (!own) {
+            const { visit } = edit
+            if (!visit || draftOf(doc, who)?.step.id !== link.step.id) return
+            delete edit.visit
+            changeStep(store, id, link.step.id, {}, { version: c.data.version, on: true, visit })
+            endVisit(store, visit)
+          } else {
+            edit.sent = { step: link.step, input: link.input }
+            void act.runSteps(store, id, link.step.id, { free: true }).catch(act.failed)
+          }
+        }
+      : undefined
+  // A result from an older colour or selection is not a preview of this one, even with the brush put away.
+  const stale = masked && own && link?.step.on && !link.fresh
+  const comparable = !stale && !!shown?.in && (!!shown.used || !own)
   const held = editing.held && comparable
+  const painted =
+    masked && own && link?.fresh && link.used && link.in && link.used.width === link.in.width && link.used.height === link.in.height
   // Held up to compare, a tool that has made nothing yet leaves the state it works on to be held against the one before.
   const look: EditLook = {
     step: held && !own ? place.step : step,
     held,
-    inHand: hand !== null && (own || !held),
+    inHand: !!stale || (hand !== null && !painted && (own || !held)),
     ...(peek ? { peek } : {}),
   }
   const at = pageOf(doc, place, kinds, isBusy(run) || since === 'start')
@@ -656,6 +703,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     c,
     own,
     instant,
+    ...(preview && { preview }),
     once,
     due: since === 'mark' || since === 'fetch',
     starting: since === 'start',

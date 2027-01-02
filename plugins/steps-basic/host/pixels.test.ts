@@ -1,6 +1,6 @@
 import type { Bitmap } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { adjust, extend, extended, feather, seam } from './pixels.ts'
+import { adjust, extend, extended, feather, recolorInPlace, seam } from './pixels.ts'
 
 /** One row of pixels, each given as [R, G, B]. */
 const row = (...pixels: number[][]): Bitmap => ({
@@ -33,6 +33,70 @@ describe('adjust', () => {
   ])('%s', (_, change, size, expected) => {
     const out = adjust(grays(1, 2), { ...none, ...change })
     expect({ width: out.width, height: out.height, pixels: firsts(out) }).toEqual({ ...size, pixels: expected })
+  })
+})
+
+describe('recolouring a selection', () => {
+  it('gives shadows and highlights the chosen hue and saturation and moves their mean lightness to the swatch', () => {
+    const image = row([0, 120, 120], [100, 190, 120])
+    recolorInPlace(image, grays(255, 255), '#CC6633')
+    expect(pixels(image)).toEqual([
+      [136, 68, 34],
+      [221, 153, 119],
+    ])
+  })
+
+  it('weighs the selection by coverage and opacity, but blends by coverage only and never changes alpha', () => {
+    const image = grays(0, 40, 80, 255, 30)
+    const expected = grays(104, 75, 184, 255, 30)
+    for (const b of [image, expected]) {
+      b.data[11] = 85
+      b.data[15] = 0
+    }
+    recolorInPlace(image, grays(255, 85, 255, 255, 0), '#808080')
+    expect(image).toEqual(expected)
+  })
+
+  it.each([0, 255])('can turn a flat selection of gray %i into the exact chosen colour', (v) => {
+    const image = grays(v)
+    recolorInPlace(image, grays(255), '#2aB490')
+    expect(pixels(image)).toEqual([[42, 180, 144]])
+  })
+
+  it('keeps a black-and-white pattern visible and coloured even when the target is dark', () => {
+    const image = grays(0, 255)
+    recolorInPlace(image, grays(255, 255), '#000080')
+    const [shadow, highlight] = pixels(image).map((p) => p[2]!)
+    expect(shadow).toBeGreaterThan(0)
+    expect(highlight).toBeGreaterThan(shadow!)
+    expect(shadow! + highlight!).toBe(256)
+  })
+
+  it.each([
+    ['#000010', 8],
+    ['#000018', 12],
+    ['#efffff', 247],
+  ])('keeps the mean lightness of %s even near black or white', (color, expected) => {
+    const image = grays(0, 255)
+    recolorInPlace(image, grays(255, 255), color)
+    const [dark, light] = pixels(image).map((p) => (Math.min(...p) + Math.max(...p)) / 2)
+    expect(light).toBeGreaterThan(dark!)
+    expect((dark! + light!) / 2).toBe(expected)
+  })
+
+  it.each(['#000000', '#ffffff'])('retains detail even when the chosen colour is %s', (color) => {
+    const image = grays(50, 150)
+    recolorInPlace(image, grays(255, 255), color)
+    const [dark, light] = firsts(image)
+    expect(light).toBeGreaterThan(dark!)
+    const furthestFromTarget = color === '#000000' ? light : 255 - dark!
+    expect(furthestFromTarget).toBeLessThan(50)
+  })
+
+  it('leaves every channel alone when the mask is empty', () => {
+    const image = row([17, 33, 71])
+    recolorInPlace(image, grays(0), '#ff0000')
+    expect(pixels(image)).toEqual([[17, 33, 71]])
   })
 })
 

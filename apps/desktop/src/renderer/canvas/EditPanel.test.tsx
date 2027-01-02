@@ -9,7 +9,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import background from '../../../../../plugins/step-background/manifest.json'
 import instruct from '../../../../../plugins/step-instruct/manifest.json'
 import basic from '../../../../../plugins/steps-basic/manifest.json'
-import { undo } from '../actions'
+import { setSteps, undo } from '../actions'
 import { pointsOf } from '../agent/pointing'
 import { api } from '../bridge'
 import { openDelivery } from '../chrome/ExportCard'
@@ -2314,6 +2314,209 @@ function kernelOf(store: Store) {
 
 const TOOLS = [...basic.contributes.editSteps, ...background.contributes.editSteps, ...instruct.contributes.editSteps]
 const crop = TOOLS.find((tool) => tool.id === 'crop')!
+const recolor = TOOLS.find((tool) => tool.id === 'recolor')!
+const colored = paint({ mask: asset('d'), color: '#d64c46' })
+
+it('只改颜色 runs the first stored stroke without a model and shows the result under the brush, with the input behind 对比', async () => {
+  const { page, store, at, later, kernel, stroke, files } = await painting(undefined, { data: recolor, models: [], rev: 0 })
+  const history = busOf(store)
+  const missing = '在图上涂出要改色的部分'
+  vi.mocked(api.checkSteps).mockImplementation((_, about) => {
+    const step = about?.tool?.step ?? readImage(store.state.doc.nodes['p'])?.steps[0]
+    return Promise.resolve(step ? [check({ id: step.id, ...(!step.settings['mask'] && { blocker: missing }) })] : [])
+  })
+  await later()
+  expect(page.text()).toContain(missing)
+  expect(page.valueOf('目标颜色')).toBe('#d64c46')
+  await stroke()
+  expect(kernel.run).not.toHaveBeenCalled()
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  await later()
+  await later()
+  const step = kernel.step()
+  expect([step.on, step.settings, kernel.run.mock.calls]).toEqual([true, colored.settings, [['p', step.id, { free: true }]]])
+  await page.settle(() => history.end('b'))
+  expect([store.state.edited?.asset, at()!.hand?.id, page.said().includes('完成')]).toEqual([asset('b'), step.id, true])
+  await page.type('目标颜色', '#1166cc')
+  await later()
+  expect([kernel.step().settings, kernel.run.mock.calls.slice(1)]).toEqual([
+    { mask: asset('d'), color: '#1166CC' },
+    [['p', step.id, { free: true }]],
+  ])
+  await page.settle(() => history.end('c'))
+  expect(store.state.edited?.asset).toBe(asset('c'))
+  await page.settle(() => void at()!.do.compare(0))
+  expect([store.state.edited?.asset, at()!.held]).toEqual([asset('a'), '上一步：原图'])
+})
+
+it('a colour pick previews its last colour, reopens and undoes without losing the mask', async () => {
+  const { page, store, at, later } = await open({
+    data: recolor,
+    steps: [colored],
+    outputs: { s: ran(colored) },
+    checks: [check()],
+    run: onStep,
+    rev: 0,
+  })
+  const { run } = kernelOf(store)
+  const history = busOf(store)
+  await page.type('目标颜色', '#1188aa')
+  await later()
+  await page.type('目标颜色', '#22bb44')
+  await later()
+  expect(run).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect([run.mock.calls, at()!.link?.step.settings]).toEqual([[['p', 's', { free: true }]], { mask: asset('d'), color: '#22BB44' }])
+  await page.settle(() => history.end('c'))
+  await page.click('原图')
+  await page.click('只改颜色')
+  await page.click('修改')
+  expect([page.valueOf('目标颜色'), store.state.edited?.asset, at()!.at.marks]).toEqual(['#22BB44', asset('c'), 'ways'])
+  await page.settle(() => void history.undo())
+  expect(at()!.link?.step.settings).toEqual(colored.settings)
+})
+
+it('清除 drops the old preview and runs nothing until undo restores the colour whose check it interrupted', async () => {
+  const { page, store, later } = await open({ data: recolor, steps: [colored], outputs: { s: ran(colored) }, hand: true, rev: 0 })
+  const kernel = kernelOf(store)
+  const history = busOf(store)
+  const answer = Promise.withResolvers<StepCheck[]>()
+  vi.mocked(api.checkSteps).mockReturnValue(answer.promise)
+  await page.type('目标颜色', '#224488')
+  await later()
+  await page.click('清除')
+  await page.settle(() => answer.resolve([check()]))
+  await later()
+  expect([kernel.step().settings, store.state.edited?.asset, kernel.run.mock.calls]).toEqual([
+    { mask: null, color: '#224488' },
+    asset('a'),
+    [],
+  ])
+  expect(page.text()).toContain('在图上涂出要改色的部分')
+  await page.settle(() => void history.undo())
+  expect([page.valueOf('目标颜色'), store.state.edited?.asset]).toEqual(['#224488', asset('a')])
+  await later()
+  expect(kernel.run.mock.calls).toEqual([['p', 's', { free: true }]])
+  await page.settle(() => history.end('c'))
+  await later()
+  expect([store.state.edited?.asset, kernel.run.mock.calls.length]).toEqual([asset('c'), 1])
+})
+
+it('a first stroke checked as empty stays a draft and leaves the picture free for another step', async () => {
+  const { page, later, kernel, stroke, files } = await painting(undefined, { data: recolor })
+  vi.mocked(api.checkSteps).mockImplementation((_, about) =>
+    Promise.resolve(about?.tool ? [check({ id: about.tool.step.id, blocker: '在图上涂出要改色的部分' })] : []),
+  )
+  await stroke()
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  await later()
+  expect(page.text()).toContain('在图上涂出要改色的部分')
+  expect([kernel.step().on, page.saidIn('states-cards'), kernel.run.mock.calls]).toEqual([false, ['原图'], []])
+  await page.click('原图')
+  expect(page.text()).not.toContain('全部更新')
+})
+
+it('a masked draft waits for the paid step before it and then previews on the new input for free', async () => {
+  const before = { ...paint({ text: '灯塔' }, 'r'), kind: OTHER }
+  const { page, at, store, later } = await open({ state: 'r', steps: [before], data: recolor, other: SEEDED, rev: 0 })
+  const { run } = kernelOf(store)
+  const history = busOf(store)
+  vi.mocked(api.checkSteps).mockImplementation((_, about) => {
+    const next = about?.tool?.step ?? readImage(store.state.doc.nodes['p'])?.steps[1]
+    return Promise.resolve([check({ ...PRICED, id: 'r' }), ...(next ? [check({ id: next.id })] : [])])
+  })
+  await page.settle(() => at()!.do.take(KIND))
+  const step = at()!.hand!.id
+  await page.settle(() => at()!.set.now({ mask: asset('d') }, { mask: null }, asset('a')))
+  await page.type('目标颜色', '#224488')
+  await later()
+  expect([at()!.own, run.mock.calls]).toEqual([false, []])
+  expect(page.text()).toContain('更新前面的步骤US$0.50')
+  await page.click('更新前面的步骤')
+  expect(run.mock.calls[0]?.slice(0, 2)).toEqual(['p', 'r'])
+  await page.settle(() => history.end('b'))
+  await later()
+  await later()
+  expect(run.mock.calls.slice(1)).toEqual([['p', step, { free: true }]])
+  await page.settle(() => history.end('c'))
+  expect([at()!.link?.in?.asset, store.state.edited?.asset, page.valueOf('目标颜色')]).toEqual([asset('b'), asset('c'), '#224488'])
+})
+
+it('turning a later step off during a colour check leaves the requested preview on the picture', async () => {
+  const tail = { ...paint({ text: '灯塔' }, 'tail'), kind: OTHER }
+  const { page, store, at, later } = await open({
+    steps: [colored, tail],
+    data: recolor,
+    other: SEEDED,
+    outputs: { s: ran(colored) },
+    rev: 0,
+  })
+  const { run } = kernelOf(store)
+  const history = busOf(store)
+  const answer = Promise.withResolvers<StepCheck[]>()
+  vi.mocked(api.checkSteps).mockReturnValueOnce(answer.promise).mockResolvedValue([check()])
+  await page.type('目标颜色', '#224488')
+  await later()
+  expect(store.state.edited?.asset).toBe(asset('a'))
+  await page.settle(() => setSteps(store, 'p', [at()!.link!.step, { ...tail, on: false }]))
+  await page.settle(() => answer.resolve([check(), check({ id: 'tail' })]))
+  await later()
+  expect(run.mock.calls).toEqual([['p', 's', { free: true }]])
+  await page.settle(() => history.end('c'))
+  expect([store.state.edited?.asset, page.valueOf('目标颜色')]).toEqual([asset('c'), '#224488'])
+})
+
+it.each([
+  ['leaving the tool and reopening its draft', false],
+  ['opening another project with the same card', true],
+] as const)('%s while a mask is being checked does not activate it', async (_, switchProject) => {
+  const { page, store, at, later } = await open({ steps: [], state: null, data: recolor, rev: 0 })
+  const { run } = kernelOf(store)
+  busOf(store)
+  vi.mocked(api.checkSteps).mockImplementation((_, about) => Promise.resolve(about?.tool ? [check({ id: about.tool.step.id })] : []))
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.set.now(colored.settings))
+  if (switchProject) await page.settle(() => store.set({ documentId: 'other' }))
+  else {
+    await page.click('原图')
+    await page.settle(() => at()!.do.take(KIND))
+  }
+  await later()
+  await later()
+  expect([at()!.own, run.mock.calls, page.said().includes('改色')]).toEqual([false, [], true])
+})
+
+it.each<[string, Partial<StepCheck>]>([
+  ['the selection was rubbed out', { blocker: '在图上涂出要改色的部分' }],
+  ['it needs a model after all', { runs: [{ model: '重绘', backend: '本机' }] }],
+  ['it would cost money', PRICED],
+])('a colour pick waits for the new stroke and runs nothing if its check says %s', async (_, checked) => {
+  const { page, kernel, stroke, files, later } = await painting(colored, { data: recolor, checks: [check()] })
+  await stroke()
+  await page.type('目标颜色', '#224488')
+  await later()
+  vi.mocked(api.checkSteps).mockResolvedValue([check(checked)])
+  await page.settle(() => files[0]!.resolve(asset('e')))
+  await later()
+  expect([kernel.step().settings, kernel.run.mock.calls]).toEqual([{ mask: asset('e'), color: '#224488' }, []])
+})
+
+it.each<[string, Setup, string]>([
+  ['off', { steps: [{ ...colored, on: false }] }, '已停用'],
+  [
+    'behind a paid step that needs updating',
+    { steps: [{ ...paint({ text: '金色' }, 'r'), kind: OTHER }, colored], other: SEEDED, checks: [check({ ...PRICED, id: 'r' }), check()] },
+    '更新前面的步骤US$0.50',
+  ],
+])('a colour can be set but runs nothing on a step %s', async (_, setup, why) => {
+  const { page, store, at, later } = await open({ data: recolor, rev: 0, checks: [check()], ...setup })
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  busOf(store)
+  await page.type('目标颜色', '#2480dd')
+  await later()
+  expect([at()!.link?.step.settings, run.mock.calls]).toEqual([{ mask: asset('d'), color: '#2480DD' }, []])
+  expect(page.text()).toContain(why)
+})
 
 it('turns a picture with 裁剪, which stays in hand while its step has not been checked', async () => {
   const { page, store, at, later } = await open({ steps: [], state: null, data: crop })

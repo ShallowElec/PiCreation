@@ -7,7 +7,7 @@ import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { holdModal } from '../modal'
 import { Store } from '../store'
-import { useToasts, type Toast } from '../toast'
+import { dismiss, useToasts, type Toast } from '../toast'
 import { register } from '../unsaved'
 import { useFollowEdits } from './followEdits'
 import { PromptLine } from './PromptLine'
@@ -111,6 +111,78 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔', undefined, undefined, HERE)
 })
 
+it('offers a local note and provider login together without submitting ordinary words while signed out', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReset().mockResolvedValue({ turn: 'note', remembered: true })
+  const { store, shown } = line()
+  await shown.settle(() =>
+    store.set({
+      principal: { id: 'here', name: '本机', kind: 'owner', scopes: ['view', 'edit', 'own'] },
+      agent: { providers: [], running: [], receipts: [] },
+      agentReview: true,
+    }),
+  )
+  expect(shown.said()).toContain('去设置')
+  expect(shown.text()).toContain('不用登录')
+  await shown.type(FIELD, '画一张灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.click('保存个人记忆')
+  expect(prompt).not.toHaveBeenCalled()
+  expect(shown.valueOf(FIELD)).toBe('画一张灯塔')
+  const words = '记住，我不要紫色调'
+  await shown.type(FIELD, words)
+  expect(shown.text()).toContain('相关内容会随提问发给所选模型平台')
+  await shown.click('保存个人记忆')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith(words)
+  expect(shown.valueOf(FIELD)).toBe('')
+  expect(store.state).toMatchObject({ agentSending: null, agentPrompts: [], followPrompt: null, agentReview: true })
+})
+
+it('does not steer, move the camera or replace a newer draft when remembering something during a turn', async () => {
+  const pending = Promise.withResolvers<{ turn: string; remembered: true }>()
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReset().mockReturnValue(pending.promise)
+  const { store, shown } = line()
+  const previous = [{ turn: checking.turn, text: '画灯塔' }]
+  const following = { turn: checking.turn }
+  await shown.settle(() =>
+    store.set({ agent: { ...store.state.agent!, running: [checking] }, agentPrompts: previous, followPrompt: following }),
+  )
+  const words = '请记住，我喜欢横版'
+  await shown.type(FIELD, words)
+  await shown.press(FIELD, 'Enter')
+  await shown.press(FIELD, 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith(words)
+  expect(store.state.followPrompt).toEqual(following)
+  await shown.type(FIELD, '改成夜景')
+  await shown.settle(() => pending.resolve({ turn: 'memory', remembered: true }))
+  expect(shown.valueOf(FIELD)).toBe('改成夜景')
+  expect(store.state).toMatchObject({ agentSending: null, agentPrompts: previous, followPrompt: following })
+  expect(shown.said()).toContain('停止')
+})
+
+it('keeps a private note editable if the save is not confirmed', async () => {
+  const prompt = vi
+    .spyOn(api, 'agentPrompt')
+    .mockReset()
+    .mockRejectedValueOnce(new Error('保存失败'))
+    .mockResolvedValue({ turn: 'ok', remembered: true })
+  const { shown, store } = line()
+  const words = '记住，分镜先用铅笔稿'
+  await shown.type(FIELD, words)
+  await shown.press(FIELD, 'Enter')
+  expect(shown.valueOf(FIELD)).toBe(words)
+  expect(store.state.agentSending).toBeNull()
+  expect(prompt).toHaveBeenCalledTimes(1)
+  await shown.click('保存个人记忆')
+  expect(shown.valueOf(FIELD)).toBe('')
+  expect(store.state.agentPrompts).toEqual([])
+  let toasts: Toast[] = []
+  const Reads = () => ((toasts = useToasts()), null)
+  shown.show(<Reads />)
+  const failure = toasts.find((notice) => notice.text === '保存失败')
+  expect(failure).toBeDefined()
+  await shown.settle(() => dismiss(failure!.id))
+})
+
 it('asks for 剪辑先审后改 with what it sends, also while another device works, as that may begin a turn of its own', async () => {
   const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 'theirs', unreviewed: true })
   const { store, shown } = line()
@@ -209,6 +281,21 @@ it('sending a reviewed proposal leaves even an identical studio draft alone', as
   await shown.click('发送草稿')
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔', undefined, undefined, undefined)
   expect(shown.valueOf(FIELD)).toBe('雾中灯塔')
+})
+
+it('names the private action on a proposed note and leaves the person’s own draft alone', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReset().mockResolvedValue({ turn: 'private', remembered: true })
+  const { store, shown } = line()
+  await shown.type(FIELD, '看看灯塔')
+  const text = '记住，灯光用暖色'
+  await shown.settle(() => store.set({ agentDrafts: [{ name: 'Codex', text }] }))
+  expect(shown.said()).not.toContain('发送草稿')
+  expect(prompt).not.toHaveBeenCalled()
+  await shown.click('保存草稿为个人记忆')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith(text)
+  expect(shown.valueOf(FIELD)).toBe('看看灯塔')
+  expect(store.state.agentPrompts).toEqual([])
+  expect(shown.said()).not.toContain('保存草稿为个人记忆')
 })
 
 it('asks nothing of the agent, and keeps the words, while an edit it would not see cannot be saved', async () => {

@@ -73,7 +73,7 @@ it.each(['new', 'migrated'])('opens %s private notes and paused instructions aft
   }
   host.name = 'second'
   const { notes, tasks } = await read()
-  expect(notes).toEqual(state)
+  expect(notes).toEqual(kind === 'migrated' ? { ...state, projectOnly: true } : state)
   expect(tasks).toMatchObject([{ instruction }])
 })
 
@@ -147,7 +147,7 @@ it('retains verified notes, conversation and instructions until migration can be
     return fauxAssistantMessage('收到。')
   })
   const warning = expect.stringMatching(/备份.*重试/)
-  expect(await kernel.agentLearning(id)).toMatchObject({ ...state, warning })
+  expect(await kernel.agentLearning(id)).toMatchObject({ ...state, projectOnly: true, warning })
   await expect(kernel.agentLearn(id, state.revision, { op: 'enable', enabled: false })).rejects.toThrow('迁移')
   const [task] = await kernel.agentRecoveries(id)
   expect(task).toMatchObject({ instruction, stopped: warning })
@@ -164,7 +164,7 @@ it('retains verified notes, conversation and instructions until migration can be
   expect(heard).toContain(memory.item.text)
   expect(heard).toContain(instruction)
   await rm(keys[0]!)
-  expect(await kernel.agentLearning(id)).toEqual(state)
+  expect(await kernel.agentLearning(id)).toEqual({ ...state, projectOnly: true })
 })
 
 it('shows only the paused tasks that still open after restoring the original key', async () => {

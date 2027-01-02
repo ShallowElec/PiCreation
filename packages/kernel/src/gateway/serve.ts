@@ -368,10 +368,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
-      asked: (project, ask) => {
+      asked: (project, ask, connection) => {
         if (isWorkerAsk(ask)) return workerAdmin.answer(project.id, ask)
         if (ask.op === 'agentAction') return finished(agentActions.answer(project, ask, handlers))
-        return finished(lifecycle.answer(project, ask))
+        return finished(lifecycle.answer(project, ask, connection))
       },
       cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
@@ -383,6 +383,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       root,
       version,
       accounts,
+      devices,
       projects,
       people,
       kernels,

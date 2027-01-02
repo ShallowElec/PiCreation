@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-basic",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "name": "基础编辑",
-  "description": "基础编辑步骤：局部重绘、擦除、扩图、裁剪、放大和调整。",
+  "description": "基础编辑步骤：局部重绘、擦除、只改颜色、扩图、裁剪、放大和调整。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-basic",
-  "engines": { "@picreation/plugin-api": "^0.7.17" },
+  "engines": { "@picreation/plugin-api": "^0.7.18" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
@@ -146,6 +146,26 @@
         "defaults": { "mask": null, "model": "" },
         "agent": {
           "description": "Takes out what the person marks (mask), its shadow too when that is marked, and makes up the background behind it from what is round it. Takes no prompt."
+        }
+      },
+      {
+        "id": "recolor",
+        "name": "只改颜色",
+        "description": "改变选区的颜色，保留明暗层次。要添加新内容，请用局部重绘",
+        "icon": "adjust",
+        "group": "change",
+        "order": 4,
+        "verb": "改色",
+        "hue": 2,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "mask": { "type": "mask", "title": "选区", "required": "在图上涂出要改色的部分" },
+          "color": { "type": "color", "title": "目标颜色" }
+        },
+        "defaults": { "mask": null, "color": "#d64c46" },
+        "agent": {
+          "description": "Changes the painted area (mask) to the chosen color (#RRGGBB), keeping its shading and transparency. No engine or cost. To draw new content, use inpaint instead."
         }
       },
       {

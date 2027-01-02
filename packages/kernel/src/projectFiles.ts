@@ -38,6 +38,10 @@ export const lockPrivateFolders = (dataDir: string) => lockOnceFree(join(dataDir
 export async function* privateAgentFiles(dataDir: string, kind: AgentFileKind) {
   const folder = kind === 'learning' ? 'agent-learning' : 'agent-tasks'
   const suffix = kind === 'learning' ? '.bin' : '.json.request'
+  if (kind === 'learning') {
+    const personal = await readdir(join(dataDir, folder), { withFileTypes: true }).catch(missing)
+    for (const entry of personal ?? []) if (entry.isFile() && entry.name.endsWith(suffix)) yield join(entry.parentPath, entry.name)
+  }
   for await (const root of directories(privateProjects(dataDir))) {
     for await (const project of directories(root)) {
       const entries = await readdir(join(project, folder), { recursive: true, withFileTypes: true }).catch(missing)
