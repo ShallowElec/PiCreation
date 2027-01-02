@@ -517,6 +517,8 @@ Agent 编写的平台插件会被持续观察（`packages/kernel/src/providerHea
 
 学习默认关闭。每位编辑者可在「设置 › 小派」为自己在当前项目中开启学习，查看、修改或忘记条目。内核在项目外加密保存。开启后，内置小派在对话中收到简短偏好和技能目录，不写入系统提示；需要时才用 `read_skill` 读取 `private:` 技能正文。小派可以在工作时用 `learn` 保存明确的偏好和验证过的方法，不能开关学习、删除条目或覆盖人修改的内容。没有后台模型调用。关闭、修改或忘记已有条目会在下一轮前清除受影响的模型对话历史，不能撤回已经发出的内容。私人条目不通过 MCP、项目活动或项目包共享；用它们创作的作品仍属于项目。
 
+内核在数据文件夹里分别保存学习条目的密钥（`agent-learning.key`）和中断任务指令的密钥（`agent-recovery.key`）。更换服务器容器时要连同记录一起保留这两个文件。只要还有记录依赖丢失的密钥，内核就不会另建密钥。绑定机器的旧记录在原环境中首次读取时重新加密。若写入失败，旧记录仍可查看，暂时只读；请先备份数据文件夹，恢复访问后重试。读不出的记录原样保留。
+
 `pnpm --filter @picreation/agent eval` 用 `ANTHROPIC_API_KEY` 对最新的 Claude Opus 跑 `eval/cases.json` 的用例，工具只记录调用（`eval/host.ts`）。只手动运行，不进 CI。桌面创作评测则使用内核的真实工具。
 
 `picreation-scene-draft`（写场戏）、`picreation-shot-list`（拆文字分镜）和 `picreation-continuity`（检查连续性）各自处理作者提供的文本，无需访问画布。`/mcp` 通过 MCP 的 Skills 扩展提供 `packages/agent/skills/` 里的 skill（`mcp/skills.ts`，用 SDK 的目录）：`skills/list` 给出每个 skill 的 frontmatter，以及每个文件的 SHA-256 摘要和大小；对 `skill://<名称>/<路径>` 做 `resources/read` 给出文件。`GET /skills/<名称>/<路径>` 用内核的其他令牌提供同样的文件，`GET /skills/<名称>.zip` 提供一个 skill 的全部文件，除此之外什么都不提供，供把 skill 装成文件的客户端使用。内核通过 `@picreation/agent/skills` 找到这个目录（`SKILLS_DIR`，在那个模块旁边），构建时把它复制到 `dist/skills/`，也就在打包后的模块旁边。

@@ -2,11 +2,13 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { lockOnceFree } from './lock'
 
 /** What is one file a project and nothing more; its runs (`KeptRuns`) have more beside theirs. */
 const KINDS = ['agents', 'questions'] as const
 const key = (project: string) => createHash('sha256').update(project).digest('hex').slice(0, 16)
-const privateRoot = (dataDir: string, project: string) => join(dataDir, 'project-private', key(project))
+const privateProjects = (dataDir: string) => join(dataDir, 'project-private')
+const privateRoot = (dataDir: string, project: string) => join(privateProjects(dataDir), key(project))
 
 async function identity(project: string) {
   const { dev, ino, birthtimeNs } = await stat(project, { bigint: true })
@@ -20,6 +22,28 @@ export async function privateProjectFolder(dataDir: string, project: string): Pr
 
 function missing(error: NodeJS.ErrnoException): undefined {
   if (error.code !== 'ENOENT') throw error
+}
+
+async function* directories(dir: string) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(missing)
+  for (const entry of entries ?? []) if (entry.isDirectory()) yield join(dir, entry.name)
+}
+
+export type AgentFileKind = 'learning' | 'recovery'
+
+/** A first save must not miss another project's records halfway through a library move. */
+export const lockPrivateFolders = (dataDir: string) => lockOnceFree(join(dataDir, '.private-folders.lock'))
+
+/** Only when a shared key is absent. Skip unrelated archives, including all the projects' review media. */
+export async function* privateAgentFiles(dataDir: string, kind: AgentFileKind) {
+  const folder = kind === 'learning' ? 'agent-learning' : 'agent-tasks'
+  const suffix = kind === 'learning' ? '.bin' : '.json.request'
+  for await (const root of directories(privateProjects(dataDir))) {
+    for await (const project of directories(root)) {
+      const entries = await readdir(join(project, folder), { recursive: true, withFileTypes: true }).catch(missing)
+      for (const entry of entries ?? []) if (entry.isFile() && entry.name.endsWith(suffix)) yield join(entry.parentPath, entry.name)
+    }
+  }
 }
 
 /** The file of `kind` in the data folder `dataDir` for the project in `project`. */
@@ -38,8 +62,13 @@ export async function moveProjectFiles(dataDir: string, from: string, to: string
   if (!id || !kept.includes(id)) return
   const target = privateRoot(dataDir, to)
   await mkdir(target, { recursive: true, mode: 0o700 })
-  await rename(join(source, id), join(target, after ?? id))
-  if (kept.length === 1) await rmdir(source)
+  const unlock = await lockPrivateFolders(dataDir)
+  try {
+    await rename(join(source, id), join(target, after ?? id))
+    if (kept.length === 1) await rmdir(source)
+  } finally {
+    await unlock()
+  }
 }
 
 /** Deletes what was kept for the project that was in `project`, so the next one made there does not go by it. */
