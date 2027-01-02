@@ -6,7 +6,7 @@ import type { KeptRun, KeptRuns, PaidRequest } from './keptRuns'
 import type { PaidRequests } from './paid'
 import type { ProjectEdits } from './projectEdits'
 import { letGo, spentOn, type RunEstimates } from './runEstimates'
-import { laneAt, LOCAL_LANE, type FailedRun, type Held, type Run, type RunQueue } from './runs'
+import { laneAt, LOCAL_LANE, machineLane, type FailedRun, type Held, type Run, type RunQueue } from './runs'
 import type { SessionBackends } from './session'
 import { madeFrom, readImage } from './shared/image'
 import type { ShownPlaces, ShownPrice } from './shared/places'
@@ -162,6 +162,14 @@ export class RunRecovery {
     }
   }
 
+  /** Looking for a receipt, waiting for confirmation and continuing it all belong to the same worker. */
+  #lane({ job, origin, named, state, told }: KeptRun, held = false) {
+    if (told?.video && machineState(state)) return machineLane(state.machine)
+    return held
+      ? this.#use.backends.laneOf(job.recipe.model, origin?.account)
+      : this.#use.generation.lane(job.node, job.recipe.model, origin, named?.shown)
+  }
+
   /** Queues each run kept from before, or lists it as interrupted, as `resume` says. */
   #requeue(): void {
     const requests = this.#use.paid.all()
@@ -185,13 +193,7 @@ export class RunRecovery {
       })
       const { node, recipe, inputs, cast } = kept.job
       // It runs the recipe it was queued with, whose model may not be its picture's now.
-      this.#use.runs.add(
-        node,
-        run,
-        this.#use.generation.lane(node, recipe.model, kept.origin, kept.named?.shown),
-        kept.origin,
-        madeFrom(recipe, inputs, cast),
-      )
+      this.#use.runs.add(node, run, this.#lane(kept), kept.origin, madeFrom(recipe, inputs, cast))
       this.#use.estimates.price(kept, run)
     }
   }
@@ -213,8 +215,7 @@ export class RunRecovery {
     const run = this.#use.generation.restore(kept, { kind: 'continue', terms: () => this.#held.get(node) })
     const held: Held = { kind: making ? 'generate' : 'steps', ...(making && index ? { partial: { made: index, of: recipe.count } } : {}) }
     if (after) this.#use.runs.leave(after, run, held)
-    else
-      this.#use.runs.add(node, run, this.#use.backends.laneOf(recipe.model, origin?.account), origin, madeFrom(recipe, inputs, cast), held)
+    else this.#use.runs.add(node, run, this.#lane(kept, true), origin, madeFrom(recipe, inputs, cast), held)
     this.#held.set(node, { run })
     const spent = spentOn(kept.results)
     if (spent) this.#use.runs.spent(run, spent)
@@ -291,7 +292,7 @@ export class RunRecovery {
     }
     this.#use.runs.unpause(own, (node) => {
       const kept = this.#use.kept.list().find((k) => k.job.node === node)
-      return kept && this.#use.generation.lane(node, kept.job.recipe.model, kept.origin, kept.named?.shown)
+      return kept && this.#lane(kept)
     })
   }
 
@@ -303,7 +304,7 @@ export class RunRecovery {
   #placeHeld(): void {
     this.#use.runs.place((node) => {
       const kept = this.#use.kept.list().find((k) => k.job.node === node)
-      const lane = kept && this.#use.backends.laneOf(kept.job.recipe.model, kept.origin?.account)
+      const lane = kept && this.#lane(kept, true)
       return lane?.id === LOCAL_LANE.id ? undefined : lane
     })
   }

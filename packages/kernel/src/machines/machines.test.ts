@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, v
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
 import { Backends, Starting, Unsubmitted, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
+import { gpuRunner } from '../gpu/fixes'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type WorkerKernel } from '../kernel'
@@ -1743,8 +1744,10 @@ it('recovers an accepted clip at its submitted rate after losing the receipt, wi
 async function interruptedClip(cut: 'upload' | 'receipt') {
   relay = await startRelay(server.port)
   const first = await client()
-  const machine = await added(first)
+  const machine = await billedMachine(first)
+  await reaches(first, machine.id, 'connected')
   const on = `fake@${machine.id}`
+  await first.backends.runOn('fake-video', on, OWNER)
   const init = join(dir, `${machine.id}.png`)
   const data = new Uint8Array(64 * 64 * 4).fill(cut === 'upload' ? 94 : 93)
   await writeFile(init, await codec.encode({ width: 64, height: 64, data }))
@@ -1786,7 +1789,7 @@ async function interruptedClip(cut: 'upload' | 'receipt') {
     }
     return result
   })
-  const from = { index: 0, state, machine: { on, collect: true } }
+  const from = { index: 0, state, machine: { id: machine.id, on, collect: true } }
   const orders = () => [
     ...submits,
     ...lookups.mock.calls.flatMap(([name, args]) => (name === 'jobsSubmit' ? [(args as unknown[])[2]] : [])),
@@ -1797,6 +1800,7 @@ async function interruptedClip(cut: 'upload' | 'receipt') {
 
 it('collects an accepted clip by its saved key after restart and a second disconnect without uploading or submitting again', async () => {
   const { next, clip, from, heard, orders, key, machine } = await interruptedClip('receipt')
+  await next.machines.settings(machine.id, { cap: { amount: 0, currency: 'CNY' } })
   const found = generate(next, clip, { from, serverRate: null })
   await reaches(next, machine.id, 'lost')
   relay.restore()
@@ -1813,7 +1817,7 @@ it('holds a restarted upload with no receipt and reprices before explicit contin
   expect(heard()).toContain('jobsList')
   expect(heard()).not.toContain('storeHas')
   expect(orders()).toEqual([])
-  const resume = { ...from, machine: { on, collect: false } }
+  const resume = { ...from, machine: { ...from.machine, collect: false } }
   const verifyVideo = (job: Job, backend: string) => {
     if (job.inputs[0]?.asset !== clip.inputs[0]?.asset || backend !== on) throw new RunFailure('视频输入已变')
   }
@@ -1828,6 +1832,14 @@ it('holds a restarted upload with no receipt and reprices before explicit contin
         if (!quote.cost || quote.cost.amount > limit) throw new RunFailure('视频价格已变')
       },
     })
+  const { id } = from.machine
+  await next.machines.settings(id, { cap: { amount: 0, currency: 'CNY' } })
+  await expect(continueAt(1).done).rejects.toMatchObject({
+    message: '机房 已到花费上限（¥0.00）',
+    fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: id } }],
+  })
+  expect(orders()).toEqual([])
+  await next.machines.settings(id, { cap: null })
   await expect(continueAt(0).done).rejects.toThrow('视频价格已变')
   expect(orders()).toEqual([])
   const confirmed = continueAt(1)
@@ -1855,6 +1867,34 @@ it('waits to submit while the connection went during an upload, then submits and
   await done
   expect(ran.phases).toContain(AWAY_SUBMITTING)
   expect(ran.made).toHaveLength(1)
+})
+
+it('cancels an accepted order by its saved key through the GPU runner before receipt collection gets a turn', async () => {
+  relay = await startRelay(server.port)
+  const first = await client()
+  const machine = await added(first)
+  const jobs = firstSubmitAnswerLost()
+  const stop = new AbortController()
+  const { ran, done } = generate(first, job(400), { signal: stop.signal })
+  await reaches(first, machine.id, 'lost')
+  const events = ended(jobs[0]!)
+  await first.close()
+  stop.abort(new Error('应用退出'))
+  await expect(done).rejects.toThrow('应用退出')
+  relay.restore()
+  const next = await client(first.folder)
+  await reaches(next, machine.id, 'connected')
+  const runner = gpuRunner(
+    next.backends.runner(() => null),
+    {
+      model: () => ({ cloud: false }),
+      settings: () => [],
+      gpu: () => ({ pressure: 'ok', devices: [], holders: [], others: [] }),
+    },
+  )
+  await runner.cancelMachine!(`fake@${machine.id}`, ran.states[0]!)
+  expect((await events).at(-1)?.type).toBe('cancelled')
+  expect(jobs).toHaveLength(1)
 })
 
 it('cancels the job made by a submit whose answer was lost when the run is cancelled while it waits to submit again', async () => {

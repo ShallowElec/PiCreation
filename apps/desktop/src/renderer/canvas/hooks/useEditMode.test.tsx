@@ -3,6 +3,7 @@ import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import type { Step } from '@picreation/kernel/shared/steps'
 import {
+  castOf,
   defaultRecipe,
   IMAGE,
   nodeRect,
@@ -33,7 +34,7 @@ import { TOOLBAR_EDGE } from '../geometry'
 import { frameNameScale } from '../lod'
 import { View } from '../view'
 import { useAdding } from './useAdding'
-import { useDraft, type DraftState } from './useDraft'
+import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
 import { useEditing, useEditMode } from './useEditMode'
 import { NOTHING } from './useScene'
 
@@ -1378,6 +1379,32 @@ it('keeps the storyboard’s full video recipe instead of fitting the canvas def
       expect(adding.opened).toBeNull()
       expect(drafting.draft).toMatchObject({ moves: 'p', inputs: videoDraft.inputs, castOut: ['lin'] })
       expect(drafting.draft?.recipe).toEqual(chosenVideo.recipe)
+      drafting.cancelDraft()
+    },
+  )
+})
+
+it.each<[string, Partial<ImageParams>, boolean]>([
+  ['the shot after the video cleared its exclusions', { castOut: ['lin'] }, true],
+  ['the shot after the video dropped its own cast', { cast: [] }, true],
+  ['the first frame when no settings came from the storyboard', { castOut: ['lin'] }, false],
+])('the video draft takes its prompt and reference pictures from %s', async (_, first, restored) => {
+  const portrait = `${'8'.repeat(64)}.png`
+  await fromBoard(
+    'm',
+    ({ store }) => {
+      const { doc } = store.state
+      const source = doc.nodes.p!
+      const p = { ...source, params: { ...source.params, ...first } }
+      store.set({ doc: { ...doc, nodes: { ...doc.nodes, ...linOf(portrait, 's3'), p } } })
+      const { recipe, on } = chosenVideo
+      videoFromShot(store, 'p', restored ? { recipe, on } : undefined)
+    },
+    ({ store, drafting }) => {
+      const draft = drafting.draft!
+      const doc = withDraft(store.state.doc, draft)
+      expect(runRecipe(doc, DRAFT, draft.recipe).prompt).toBe(restored ? '船靠岸。林夏：短发。' : '船靠岸')
+      expect(castOf(doc, DRAFT, draft.recipe, store.state.backend).flatMap((member) => member.sent)).toEqual(restored ? [portrait] : [])
       drafting.cancelDraft()
     },
   )
