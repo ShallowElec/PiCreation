@@ -91,7 +91,7 @@ export function projectRoutes(
       s.project.name = name
       await s.project.save(s.bus.document)
       if (gateway) await gateway.ask('renamed', { name })
-      else await projects.named({ [s.project.dir]: name }, accountOf(ctx.principal))
+      else await projects.named({ [await projects.shownDir(s.project.dir)]: name }, accountOf(ctx.principal))
     },
     async moveProjects(given, ctx) {
       const folder = await jailed(ctx.principal, given)

@@ -366,12 +366,17 @@ export class ProjectInUse extends KernelError {
  * it is gone, its disk not mounted say, one made here would stand in its place.
  */
 export async function lockProject(dir: string, folder: ProjectFolder = 'shared'): Promise<() => Promise<void>> {
-  // Release the lock where we took it, even if a link used to open the project changes meanwhile.
-  const lock = join(await realpath(dir), LOCK)
-  return take(lock, folder).catch((error: unknown) => {
-    if (error instanceof Held) throw new ProjectInUse(error, join(dir, LOCK), folder)
+  return (await lockedProject(dir, folder)).unlock
+}
+
+/** Resolve a link once, so opening, saving and releasing the lock cannot follow it to different projects. */
+export async function lockedProject(chosen: string, folder: ProjectFolder) {
+  const dir = await realpath(chosen)
+  const unlock = await take(join(dir, LOCK), folder).catch((error: unknown) => {
+    if (error instanceof Held) throw new ProjectInUse(error, join(chosen, LOCK), folder)
     throw error
   })
+  return { dir, chosen, unlock }
 }
 
 /**

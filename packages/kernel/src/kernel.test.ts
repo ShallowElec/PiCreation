@@ -1961,6 +1961,41 @@ it('renames an open project through its other path without surrendering its lock
   }
 })
 
+it('keeps edits in the locked project when its directory link is redirected to another project', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const projectsDir = join(dir, 'projects')
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir, version: '1.2.3', fakeBackend: true })
+  try {
+    const [a, b, link] = [join(projectsDir, 'A'), join(projectsDir, 'B'), join(projectsDir, 'link')]
+    const pointTo = (target: string) => symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+    await Promise.all([withProject(a), withProject(b)])
+    await pointTo(a)
+    await kernel.openProject(link)
+    const { documentId, project } = await kernel.session()
+    expect(project.dir).toBe(link)
+    const args = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词', text: '海边' } }
+    expect(await kernel.execute({ command: 'node.create', args })).toMatchObject({ ok: true })
+    await kernel.saved()
+    await rm(link)
+    await pointTo(b)
+    await kernel.renameProject('山间', b)
+    const active = await kernel.session()
+    expect(active).toMatchObject({ documentId, project: { name: 'A' } })
+    expect(active.project.dir).not.toBe(link)
+    expect(await kernel.execute({ command: 'node.create', args })).toMatchObject({ ok: true })
+    const { document } = await kernel.session()
+    await kernel.openProject(link)
+    const other = await kernel.session()
+    expect(other.project.name).toBe('山间')
+    expect(other.document.nodes).toEqual({})
+    await kernel.openProject(a)
+    expect((await kernel.session()).document).toEqual(document)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each(['succeeds', 'fails'])('keeps another kernel out until an offline rename %s', async (result) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const projectsDir = join(dir, 'projects')

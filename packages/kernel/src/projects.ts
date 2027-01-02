@@ -11,7 +11,7 @@ import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { FORMAT, mayBeExperimental, newerStudio, type RawProject } from './formats'
-import { LOCK, lockProject, refuseInUse, sameDirectory, type ProjectFolder } from './lock'
+import { LOCK, lockedProject, lockProject, refuseInUse, sameDirectory, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import {
@@ -247,8 +247,8 @@ export interface ProjectsOptions {
    * them: another kernel may have the project open.
    */
   gateway?: GatewayLink
-  /** The open project's folder, if one is open. */
-  open(): string | null
+  /** The locked directory and the path the person chose, if a project is open. */
+  open(): { dir: string; chosen: string } | null
   /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
   close(): Promise<void>
   /**
@@ -428,9 +428,15 @@ export class Projects {
     return dirname(at) === this.#projects && !basename(at).startsWith('.')
   }
 
-  #open(): string | null {
+  /** Show the chosen path only while it still leads to this project. */
+  async shownDir(dir: string): Promise<string> {
+    const chosen = this.#o.open()?.chosen
+    return chosen && (await sameDirectory(dir, chosen)) ? chosen : dir
+  }
+
+  async #open(): Promise<string | null> {
     const open = this.#o.open()
-    return open === null ? null : resolve(open)
+    return open && this.shownDir(open.dir)
   }
 
   /** The projects the person `account` opened last, most recent first. */
@@ -557,7 +563,7 @@ export class Projects {
         .moved(join(trash, batch), null)
         .catch((error: unknown) => warn(`could not delete what was kept of ${batch}, emptied from the trash: ${messageOf(error)}`))
     const recent = this.#recent(account)
-    const open = this.#open()
+    const open = await this.#open()
     const { gateway } = this.#o
     // On a server the gateway judges which are elsewhere, against the person's projects folder rather than this kernel's.
     const indexed = gateway ? await gateway.ask('list', { account }) : null
@@ -633,7 +639,7 @@ export class Projects {
    * projects folder; on a server, the gateway's index of theirs.
    */
   async folders(account: string): Promise<string[]> {
-    const open = this.#open()
+    const open = await this.#open()
     const { gateway } = this.#o
     const listed = gateway
       ? (await gateway.ask('list', { account })).map((p) => p.dir)
@@ -911,7 +917,7 @@ export class Projects {
     )
     const plan = checked.filter((entry) => entry !== undefined)
     if (!force && plan.some((p) => p.lost.length > 0)) return plan
-    const open = this.#open()
+    const open = await this.#open()
     const closing = plan.find((p) => resolve(p.dir) === open)
     if (closing) {
       await this.#o.close()
@@ -925,8 +931,8 @@ export class Projects {
   }
 
   async isOpen(dir: string): Promise<boolean> {
-    const open = this.#open()
-    return open !== null && (await sameDirectory(open, resolve(dir))) && open === this.#open()
+    const open = this.#o.open()
+    return open !== null && (await sameDirectory(open.dir, resolve(dir))) && open.dir === this.#o.open()?.dir
   }
 
   /**
@@ -971,19 +977,19 @@ export class Projects {
     this.refuseMoving(at)
     await holdsProject(at)
     const folder = this.#o.gateway ? 'home' : 'shared'
-    const open = () => Project.open(at, basename(at), app, (message) => this.#o.warn(message))
+    const open = (path: string) => Project.open(path, basename(at), app, (message) => this.#o.warn(message))
     if (!change) {
       await refuseInUse(at, folder)
-      return open()
+      return open(at)
     }
-    const unlock = await lockProject(at, folder)
+    const locked = await lockedProject(at, folder)
     try {
-      const project = await open()
+      const project = await open(locked.dir)
       project.name = change.rename
       await project.save(project.document)
       return project
     } finally {
-      await unlock()
+      await locked.unlock()
     }
   }
 
