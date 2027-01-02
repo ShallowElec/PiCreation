@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { card, file } from '../fakeFilm'
 import { replying } from '../fixtures/decided'
 import { filmTools } from '../fixtures/filmTools'
 import { pictureClip } from '../shared/assemble'
@@ -430,6 +431,34 @@ it('returns to the storyboard only in the selected cut and restores the previous
   expect(cut()).toMatchObject({ follows: true, clips: [{ shotId: 'steps' }, { shotId: 'door' }] })
   expect(session.bus.undoTurn('follow', { actor: 'user' })).toMatchObject({ ok: true })
   expect(cut()).toEqual(before)
+})
+
+it.each([false, true])('requires this agent to reread a new take before replacing it (lock first: %s)', async (lock) => {
+  const { call, cut, edit, session } = await cutting()
+  const { type, position, params } = card('stairs', [file('c'), file('d')], 'steps')
+  expect(session.execute({ command: 'node.create', args: { type, position, params } }, undefined)).toMatchObject({ ok: true })
+  const read = () => call('read_film', { parts: ['cut'] })
+  expect((await read()).isError).not.toBe(true)
+  const args = { id: cut().clips[0]!.source!.nodeId, index: 0 }
+  expect(session.execute({ command: 'image.setCurrent', args }, undefined)).toMatchObject({ ok: true })
+
+  // A trim, another agent's read and a read of the script show this agent no new picture.
+  expect((await edit([{ op: 'trim', item: 'i1', frames: 36 }])).isError).not.toBe(true)
+  expect((await call('read_film', {}, { actor: 'agent:builtin' })).isError).not.toBe(true)
+  expect((await call('read_film', { parts: ['script'] })).isError).not.toBe(true)
+  const before = cut()
+  expect(before.clips[0]).toMatchObject({ frames: 36, source: { asset: file('c') } })
+  const replace = () =>
+    edit([
+      { op: 'rename', name: '夜景' },
+      ...(lock ? [{ op: 'lockVersion', item: 'i1' }] : []),
+      { op: 'replace', item: 'i1', source: 'm2' },
+    ])
+  expect(await replace()).toMatchObject({ isError: true, text: expect.stringContaining('read_film') })
+  expect(cut()).toEqual(before)
+  expect((await read()).isError).not.toBe(true)
+  expect((await replace()).isError).not.toBe(true)
+  expect(cut().clips[0]?.source).toEqual(still)
 })
 
 it('uses the picture currently shown by a canvas card even when it is not a shot card', async () => {
