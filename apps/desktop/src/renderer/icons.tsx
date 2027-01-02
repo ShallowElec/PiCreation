@@ -151,7 +151,7 @@ export const Minimap = () => (
   </Icon>
 )
 
-export const Queue = () => (
+const Queue = () => (
   <Icon>
     <path d="M5 6.5h14M5 12h14M5 17.5h8" />
   </Icon>
