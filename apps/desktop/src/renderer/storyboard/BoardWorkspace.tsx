@@ -424,7 +424,7 @@ export function BoardWorkspace(props: Props) {
           onSetLength={(id, text) => props.onSetLength(id, text, 'strip')}
         />
       ) : (
-        <BoardFoot store={store} episode={episode.id} makes={makes} ways={ways} primary={primary} />
+        <BoardFoot store={store} episode={episode.id} makes={makes} rows={rows} ways={ways} primary={primary} />
       )}
     </main>
   )

@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { equal, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
-import type { GenerateHooks, Job, Runner } from './backend'
+import { Unsubmitted, type GenerateHooks, type Job, type Runner } from './backend'
 import { dearer, stoppedWords } from './estimate'
 import type { GenerationResults } from './generationResults'
 import type { KeptRun, KeptRuns, PaidRequest } from './keptRuns'
 import type { About, Followed } from './paid'
-import { drawingOf, forAccount, type PictureJobs } from './pictureJobs'
+import { drawingOf, forAccount, videoKey, type PictureJobs } from './pictureJobs'
 import type { ProjectEdits } from './projectEdits'
 import type { RunCosts } from './runCosts'
 import { spentOn, type RunEstimates } from './runEstimates'
-import { sentOf } from './runRecovery'
+import { machineState, sentOf } from './runRecovery'
 import {
   LOCAL_LANE,
   orEnded,
@@ -25,10 +25,11 @@ import {
   type RunQueue,
 } from './runs'
 import type { SessionBackends } from './session'
-import { inputEdges, isSettingNode, madeFrom, readImage, sendable, shownAsset, sumCosts, type Recipe } from './shared/image'
+import { inputEdges, isSettingNode, madeFrom, madeNow, readImage, sendable, shownAsset, sumCosts, type Recipe } from './shared/image'
 import { dearerWords, offerOfAll, priceOf, type JobCheck, type RunPlaces, type ShownPlaces, type ShownPrice } from './shared/places'
 import { because, worded } from './shared/reason'
-import { hasPicture } from './shared/shots'
+import { shotAt } from './shared/shotPlaces'
+import { hasPicture, shotShows } from './shared/shots'
 import type { Step } from './shared/steps'
 import { agreedCost, beyond, NOTHING, together, unpaid, type Estimate, type GenerationTerms, type WeighMore } from './spend'
 import { NOWHERE, type StepRuns } from './stepRuns'
@@ -105,7 +106,7 @@ function executeGeneration(
 
 interface GenerationRunsOptions {
   edits: Pick<ProjectEdits, 'bus' | 'closed' | 'accountNeeded' | 'startedBy' | 'renameModels'>
-  backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'keepPlace' | 'laneOf' | 'platforms' | 'newRecipe'>
+  backends: Pick<SessionBackends, 'priceable' | 'listed' | 'blocked' | 'keepPlace' | 'laneOf' | 'platforms' | 'newRecipe' | 'offering'>
   runner: Runner
   kept: Pick<KeptRuns, 'list' | 'set'>
   runs: Pick<RunQueue, 'madeFrom' | 'spent' | 'where' | 'latest' | 'cancel' | 'states'>
@@ -267,6 +268,14 @@ export class GenerationRuns {
       this.#keep(kept)
       const { index: first, state, origin, told, press } = kept
       const sent = sentOf(kept, this.#use.costs.paid.all())
+      const machine =
+        !sent && told?.video && machineState(state) ? { id: state.machine, on: told.video.on, collect: mode.kind === 'collect' } : undefined
+      // A platform order is fetched as sent, even if the person has since picked another version.
+      const clip = !sent && mode.kind !== 'collect' ? told?.video : undefined
+      const video = state === undefined ? clip : undefined
+      // A saved machine key need not have reached its worker. Verify it only if it still needs a new order.
+      const verifyVideo = clip && ((job: Job, backend: string) => this.#verifyVideo(run, clip, job, backend))
+      if (video) this.#verifyVideo(run, video, job)
       let call: Followed | undefined
       const capped = job.bound || job.recipe.speech
       let quoted: Cost | undefined
@@ -276,12 +285,15 @@ export class GenerationRuns {
       try {
         await executeGeneration(this.#use.runner, job, mode.kind, {
           signal,
+          ...(verifyVideo && { verifyVideo }),
+          ...(told?.video && { serverRate: told.hourly?.rate ?? null }),
           progress,
           preview,
           from: {
             index: first,
             state: state === undefined ? sent?.state : state,
             ...(sent?.to ? { sent: { to: sent.to, ...(sent.request ? { request: sent.request } : {}) } } : {}),
+            ...(machine && { machine }),
           },
           ...(account ? { account } : {}),
           ...(capped
@@ -315,15 +327,23 @@ export class GenerationRuns {
             // A generation ends on a request that fails, which counts as open from the same moment (`openCosts`).
             return {
               ...followed,
-              ...(capped &&
+              ...((capped || video) &&
                 !known && {
                   sending: async (cost) => {
                     // Let the journal mark the first unanswered order as uncertain, even if a plugin retries.
                     if (index <= ordered) throw new Error('本次只批准了一次生成，不能重复提交')
                     ordered = index
-                    withinQuote(quoted, cost)
+                    verifyVideo?.(job, to.backend)
+                    if (capped || cost?.amount) withinQuote(capped ? quoted : told?.cost, cost)
                     await followed.sending(cost)
                   },
+                  ...(video && {
+                    ended: () => {
+                      // Only a refusal before acceptance (e.g. 429) allows another attempt. A lost reply never ends it.
+                      if (ordered === index && this.#use.costs.paid.find(followed.id)?.status === 'sending') ordered = -1
+                      followed.ended()
+                    },
+                  }),
                 }),
               failed: (shown, error) => (this.#use.costs.ends(kept.job.node, signal), followed.failed(shown, error)),
             }
@@ -340,7 +360,9 @@ export class GenerationRuns {
               if (asked.state === undefined) this.#use.costs.paid.expire(asked)
               return
             }
-            const results = await this.#use.results.storePaid(call, forRun(kept), made, since)
+            // The worker may have accepted the order before the model moved to another machine.
+            const sentTo = machineState(kept.state) ? told?.video?.on : undefined
+            const results = await this.#use.results.storePaid(call, forRun(kept), made, since, sentTo)
             since = performance.now()
             if (signal.aborted) unseen += results.length
             // Without `missing`: its shot has a picture now, for which 重试 would leave out the rest of its own.
@@ -361,6 +383,13 @@ export class GenerationRuns {
           },
         })
       } catch (error) {
+        if (mode.kind === 'collect' && machine && error instanceof Unsubmitted) {
+          signal.throwIfAborted()
+          // Keep the same key in case a late receipt arrives, but a second restart must still wait for the person.
+          const { sent: _sent, ...waiting } = kept
+          mode.hold(waiting, run)
+          return
+        }
         this.#use.costs.ends(kept.job.node, signal)
         // What the requests before it made was paid for, so it stays when a later one fails or is cancelled.
         if (kept.results.length && !this.#use.results.finishGeneration(kept, kept.results.length - unseen)) throw error
@@ -414,6 +443,7 @@ export class GenerationRuns {
     const now = await orEnded(() => dearer(job, told, check), signal)
     if (!now) return void this.#agreed.add(job.node)
     const price = priceOf(job.recipe, job.recipe.count - index, now.one)
+    if (told?.video) price.video = told.video
     if (press !== undefined) {
       // The one that stops first takes the others along, one after another, so that no two take the same.
       const before = this.#stops.get(press)
@@ -587,6 +617,12 @@ export class GenerationRuns {
   callOff(node: string): void {
     const kept = this.#use.kept.list().find((entry) => entry.job.node === node)
     if (kept?.results.length) this.#use.results.finishGeneration(kept)
+    // A held clip loses `sent` after an empty lookup, not its key. The worker could have accepted it since.
+    if (kept?.told?.video && machineState(kept.state)) {
+      const cancel = this.#use.runner.cancelMachine?.(kept.told.video.on, kept.state)
+      if (cancel) this.#use.alongside(cancel.catch(this.#use.error))
+      return
+    }
     const cancelled = AbortSignal.abort(new Error('cancelled'))
     const sent = this.#use.costs.paid.all().filter((r) => r.node === node && r.status === 'sent')
     for (const request of sent) this.fetch({ ...request, status: 'cancelling', at: Date.now() }, cancelled)
@@ -608,7 +644,7 @@ export class GenerationRuns {
     { job, index, state, origin }: KeptRun,
     to = this.#use.backends.platforms.platformOf(job.recipe.model, origin?.account),
   ): PaidRequest | undefined {
-    if (state === undefined) return undefined
+    if (state === undefined || machineState(state)) return undefined
     // The form the app's own platforms keep a job in; a machine's and an engine's are others.
     const platform = typeof state === 'object' && state !== null && 'operation' in state
     if (to === null || (!to && !platform)) return undefined
@@ -620,6 +656,43 @@ export class GenerationRuns {
       state,
       ...(to ? { to } : {}),
     }
+  }
+
+  /** Unlike an ordinary canvas connection, the first frame was selected and priced before this clip was queued. */
+  #verifyVideo(run: Run, video: NonNullable<ShownPrice['video']>, job: Job, backend = video.on): void {
+    const { shot, first, key, on } = video
+    const { recipe, node } = job
+    const doc = this.#use.edits.bus.document
+    const refuse = (why: string) => {
+      // No order left. This refusal belongs to the edit that invalidated the quote, not the old recipe it replaced.
+      this.#use.runs.madeFrom(run, madeNow(doc, node))
+      throw new RunFailure(why)
+    }
+    const shown = shotShows(doc, shot)
+    const input = job.inputs.find((i) => i.role === 'first')
+    if (on !== backend || on !== this.#use.backends.listed(job)?.on) refuse('运行位置已更改，请重新确认视频')
+    if (
+      shotAt(doc.nodes, shot)?.card !== node ||
+      shown?.card !== first.node ||
+      shown.source.asset !== first.asset ||
+      input?.node !== first.node ||
+      input.asset !== first.asset
+    )
+      refuse('镜头画面已更改，请重新选择首帧')
+    // A spend question may have captured an older job; neither that job nor a newer edit can replace the one shown.
+    const current = this.#use.jobs.job(node, job.account)
+    const offering = this.#use.backends.offering(job.account)
+    if (
+      recipe.output !== 'video' ||
+      recipe.count !== 1 ||
+      job.skip ||
+      videoKey(job, offering) !== key ||
+      typeof current === 'string' ||
+      current.recipe.count !== 1 ||
+      this.#stepsOn(node).length ||
+      videoKey(current, offering) !== key
+    )
+      refuse('视频参数已更改，请重新确认')
   }
 
   /** What request `index` of generation `job` is kept as being for. */

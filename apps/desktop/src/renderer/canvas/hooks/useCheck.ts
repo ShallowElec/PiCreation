@@ -83,7 +83,7 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
 export const butWords = ({ english: _, ...recipe }: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
 
 /** The pictures `settings` can send along, for the key of a check. */
-export const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
+const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
 
 /** What feeds picture `id`, as its check reads it: each picture with what it shows, whether a text does, and its settings' pictures. */
 export const fedBy = (doc: ProjectDocument, id: string, recipe: Recipe): unknown[] => [
@@ -497,10 +497,10 @@ export function stepsCostKey(s: Store['state'], id: string): string | null {
  * checks: every step that is on, as the new picture puts each out of date, or, when the run makes the same picture again
  * (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it has run it on.
  */
-export async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
+export async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useEditSteps>, newSeed = false): Promise<StepsEstimate> {
   const { doc } = store.state
   const p = readImage(doc.nodes[id])
-  const same = remakesSame(doc, id)
+  const same = !newSeed && remakesSame(doc, id)
   const fresh = new Set(p ? stepChain(p).flatMap((l) => (l.fresh ? [l.step.id] : [])) : [])
   const on = p?.steps.filter((step) => step.on && !(same && fresh.has(step.id))) ?? []
   const { entries } = store.state.contributions

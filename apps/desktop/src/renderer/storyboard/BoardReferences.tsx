@@ -1,8 +1,10 @@
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { lacksPicture, withCurrent, withLatest } from '@picreation/kernel/shared/settingPictures'
+import { lacksPicture, revised, withCurrent, withLatest } from '@picreation/kernel/shared/settingPictures'
+import { useState } from 'react'
+import { randomId } from '../bridge'
 import { OlderElsewhere } from '../film/OlderElsewhere'
 import { changeFilm } from '../film/project'
-import { SettingPicture } from '../film/SettingPicture'
+import { SettingNotes, SettingPicture } from '../film/SettingPicture'
 import { givePicture } from '../film/settingPictures'
 import type { Store } from '../store'
 import { Status } from '../ui/labels'
@@ -19,6 +21,28 @@ function episodeIssues(rows: readonly BoardRow[]) {
   return { missing: [...missing.values()], older: [...older.values()] }
 }
 
+/** A pictured setting is frozen. Keep the previous version for every other shot, including unfinished ones. */
+function EditDescription({ store, entity, shot }: { store: Store; entity: Entity; shot: string }) {
+  const [typed, type] = useState<string>()
+  const save = (notes: string) => {
+    const id = randomId()
+    void changeFilm(store, (now) => {
+      const entities = now.entities.map((item) => (item.id === entity.id ? revised(item, { notes }, id) : item))
+      return withLatest({ ...now, entities }, entity.id, { shot })
+    }).then((saved) => {
+      if (saved) type((text) => (text === notes ? undefined : text))
+    })
+  }
+  return (
+    <div className="detail-field">
+      <span>{entity.name}的说明</span>
+      <SettingNotes entity={entity} as="input" frozen typed={typed} type={type} write={save} save={save}>
+        <small>只更新此镜</small>
+      </SettingNotes>
+    </div>
+  )
+}
+
 export function BoardReferences(props: { store: Store; film: OpenFilm } & ({ row: BoardRow } | { rows: readonly BoardRow[] })) {
   const { store, film } = props
   const only = 'row' in props ? props.row.shot.id : undefined
@@ -26,6 +50,14 @@ export function BoardReferences(props: { store: Store; film: OpenFilm } & ({ row
   const named = only === undefined || missing.length > 1
   return (
     <>
+      {'row' in props && props.row.refStatus.detail && (
+        <>
+          <p className="shot-reference-detail">{props.row.refStatus.detail}</p>
+          {props.row.refStatus.editable.map((entity) => (
+            <EditDescription key={entity.id} store={store} entity={entity} shot={props.row.shot.id} />
+          ))}
+        </>
+      )}
       {missing.map((entity) => (
         <div key={entity.id} className="board-lacking">
           {named && <b>{entity.name}</b>}

@@ -244,6 +244,43 @@
   font-size: var(--sr-f14);
 }
 
+.board-omissions {
+  min-width: 0;
+  max-width: min(24em, 100%);
+}
+
+.board-omissions .shot-gap-action {
+  max-width: 100%;
+}
+
+.menu.board-skipped {
+  width: min(372px, calc(100vw - 28px));
+  max-height: 50vh;
+  overflow: auto;
+
+  & > button {
+    display: grid;
+    width: 100%;
+    text-align: left;
+    gap: 4px;
+    padding: 8px;
+    border-radius: var(--sr-r6);
+  }
+
+  & > button:is(:hover, :focus-visible) {
+    background: var(--sr-s4);
+  }
+}
+
+.shot-reference-detail,
+.menu.board-skipped span {
+  margin: 0;
+  color: var(--sr-t2);
+  font-size: var(--sr-f13);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .board-foot-sum {
   display: inline-flex;
   align-items: center;

@@ -525,6 +525,45 @@ const p: NodeRecord = {
   params: { name: '海边', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} },
 }
 
+it('does not replace or run a video configured on the storyboard when the start makes only another model available', async () => {
+  const video = (id: string, ready: boolean): BackendInfo => {
+    const info = startedBackend(ready)
+    return { ...info, models: info.models.map((model) => ({ ...model, id, capabilities: ['image-to-video' as const] })) }
+  }
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }]
+  const frame = { ...p, params: { ...p.params, results } }
+  const store = storeOf({ p: frame })
+  store.set({ backend: video('chosen', true) })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  vi.mocked(toast).mockClear()
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockImplementation(async ({ command, args }) => {
+      if (command === 'canvas.paste') {
+        const { nodes } = args as { nodes: NodeRecord[] }
+        const a = { ...nodes[0]!, id: 'a' }
+        const e = { id: 'e', from: { node: 'p', port: 'image' }, to: { node: 'a', port: 'first' } }
+        store.set({ doc: { nodes: { p: frame, a }, edges: { e } } })
+      }
+      return { ok: true, rev: 1, result: { ids: ['a'] } }
+    })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  const recipe = act.newRecipe(store, '雾中灯塔', { model: 'chosen', output: 'video' })
+  await page.settle(() =>
+    seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 'p', role: 'first' }], recipe, { moves: 'p', boardChoice: true }),
+  )
+  await page.settle(() => store.set({ backend: video('chosen', false), awaitingStart: { ask: 1, call: 'taken' } }))
+  await react(() => seen.drafting.finishDraft(false))
+  expect(store.state.awaitingStart?.picture).toBe('a')
+  await page.settle(() => store.set({ backend: video('other', true) }))
+  expect(store.state.awaitingStart).toBeNull()
+  expect(vi.mocked(toast).mock.lastCall?.[0]).toBe('所选模型不可用，未生成，请换个模型')
+  expect(execute.mock.calls.map(([request]) => request.command)).toEqual(['canvas.paste'])
+  expect(run).not.toHaveBeenCalled()
+})
+
 /** Its picture `a` on the canvas, beside `p` and with the line from it. */
 const withMade = (a: NodeRecord): ProjectDocument => ({
   nodes: { p, a },

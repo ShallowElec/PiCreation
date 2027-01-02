@@ -35,7 +35,7 @@ import type { Rect } from '../camera'
 import { addsOnly, CardInputs, ControlRow, DraftGo, PromptWith, type LinkedInput } from '../CardControls'
 import { choicesOf } from '../cardControls/RecipeChips'
 import { Chip, Text } from '../controls'
-import { DRAFT, keepDraftEnglish, ownWordsShown, type NotMade } from '../hooks/useDraft'
+import { DRAFT, draftKeepsModel, keepDraftEnglish, ownWordsShown, type NotMade } from '../hooks/useDraft'
 import { useNewPicture } from '../hooks/useNewPicture'
 import type { DropZones } from '../ImageNode'
 import { ModelTools, planForCard } from '../ModelTools'
@@ -163,7 +163,7 @@ export function DraftCard({
     store,
     target,
     recipe,
-    picked: draft.sameSeed !== undefined,
+    picked: draftKeepsModel(draft),
     chooseModel: () => modelMenu[1](true),
     others,
     inputs: draft.inputs,

@@ -54,6 +54,9 @@ export type Lane = RunLane
 /** The kernel's machine's GPU. A run of edit steps waits here, as a step may run on an engine of this machine. */
 export const LOCAL_LANE: Lane = { id: 'local', slots: 1 }
 
+/** A worker keeps its own lane even while its catalog is offline or the model has moved. */
+export const machineLane = (machine: string): Lane => ({ id: `machine:${machine}`, slots: 1 })
+
 /**
  * How many runs at one cloud platform go at once. No plugin says how many its platform allows, so this is few enough
  * to stay under the usual per-key limits.
@@ -65,7 +68,7 @@ export const CLOUD_SLOTS = 2
  * or the kernel's machine's GPU, also for a backend not known yet.
  */
 export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machine'> | undefined): Lane {
-  if (backend?.machine !== undefined) return { id: `machine:${backend.machine}`, slots: 1 }
+  if (backend?.machine !== undefined) return machineLane(backend.machine)
   if (backend?.cloud) return { id: `cloud:${backend.plugin}`, slots: CLOUD_SLOTS }
   return LOCAL_LANE
 }
@@ -619,7 +622,7 @@ export class RunQueue {
     const job = this.#jobOf(run)
     if (!job) return
     const { cost: _, ...same } = job
-    job.rest = { ...same, ...held, run: rest, paused: true, initial: false }
+    job.rest = { ...same, ...held, run: rest, paused: true, initial: held.kind === 'generate' && !held.partial }
   }
 
   /** While `held`, no run that waits starts: the session is closing, or goes on after all once it is not. */

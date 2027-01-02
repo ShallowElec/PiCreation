@@ -23,6 +23,7 @@ import {
   keptRecipe,
   nameFromPrompt,
   OUT,
+  pictureTargets,
   placeOf,
   PROMPT,
   promptSource,
@@ -53,6 +54,7 @@ import {
   type Socket,
   type Start,
 } from '@picreation/kernel/shared/image'
+import { currentValues, droppedFields, fieldsProblem } from '@picreation/kernel/shared/modelFields'
 import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
@@ -77,6 +79,7 @@ import { amounts, mayCharge, priceText } from '../canvas/RecipeBar'
 import { variantCost } from '../canvas/hooks/useCheck'
 import { offerOf } from '../canvas/stepState'
 import { cardsSaved, savedDoc } from '../film/project'
+import type { VideoSetup } from '../state/workspace'
 import type { State, Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { leftFiles, LONGEST, lostMasks, lostSoFar, saveAll } from '../unsaved'
@@ -92,6 +95,22 @@ export function newRecipe(store: Store, prompt = '', pick?: Pick<Recipe, 'model'
   const { settings, backend } = store.state
   const base = newPictureRecipe(settings, backend, prompt)
   return pick ? initialSampling(fitRecipe({ ...base, ...pick }, backend), backend) : base
+}
+
+/** Check the exact offer again after saving the shot and on arrival. Fitting a draft silently could change what it costs. */
+export function videoDraftIssue(info: State['backend'], { recipe, on }: VideoSetup): string | null {
+  if (!recipe || info.starting) return null
+  if (placeOf(info, recipe.model) !== on)
+    return info.models.some((m) => m.id === recipe.model) ? '视频模型的运行位置已更改，请重新选择' : '找不到所选视频模型，请重新选择'
+  for (const { model, input } of pictureTargets(info, 'video')) {
+    if (input.role !== 'first' || model.id !== recipe.model || (on !== undefined && model.backend !== on)) continue
+    const offer = { models: [model], backends: info.backends }
+    if (recipe.output !== 'video' || !equal(fitRecipe(recipe, offer), recipe) || droppedFields(recipe, offer.models).length)
+      return '当前模型不再支持这组视频参数，请重新选择'
+    const plugin = info.backends.find((b) => b.id === model.backend)!.plugin
+    return fieldsProblem(model, currentValues(recipe)?.[plugin])
+  }
+  return '所选视频模型不可用或不支持首帧，请重新选择'
 }
 
 /** The model that redraws a part of a picture made with `recipe`, none for one brought in, while the step names none. */
@@ -170,6 +189,8 @@ export interface Draft {
   /** The settings it is made with and those taken off it, where they are its own (`ImageParams`). */
   cast?: ImageParams['cast']
   castOut?: ImageParams['castOut']
+  /** The storyboard supplied a specific video recipe. Keep its model and its full cast, even when it cleared both overrides. */
+  boardChoice?: true
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
   /** A copied or hand-set value stays even when it equals the model's default. Only the draft needs this distinction. */
@@ -216,6 +237,8 @@ export const picturesAt = (doc: ProjectDocument, { x, y }: { x: number; y: numbe
 /** `recipe` to tell it from another by, whatever way the kernel keeps it: less the file it finds for the model, and empty sets. */
 const plain = ({ source: _source, plugins = {}, modelFields = {}, ...recipe }: Recipe) => ({ ...recipe, plugins, modelFields })
 
+export const sameDraftRecipe = (made: Recipe, draft: Recipe): boolean => equal(plain(made), plain(draft))
+
 /**
  * The picture the kernel made of draft `d`, once the project has it: the one that stands just where the draft was, with the
  * recipe and the lines it was asked for with, less those of cards deleted since. One made of it before it was written
@@ -230,9 +253,7 @@ export function draftPicture({ doc }: Pick<State, 'doc'>, d: Draft): NodeRecord 
     const made = readImage(node)?.recipe
     const into = Object.values(doc.edges).filter((e) => e.to.node === node.id)
     return (
-      made &&
-      equal(plain(made), plain(kept)) &&
-      equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
+      made && sameDraftRecipe(made, kept) && equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
     )
   })
 }
@@ -251,11 +272,16 @@ export function goneInputs(doc: ProjectDocument, d: Draft, names?: ReadonlyMap<s
  * What the picture draft `d` becomes takes of the one 图生视频 was asked of, its name and its shot (`videoOf`). A first
  * frame alone does not tell: a wire let go on empty canvas may start another shot on it.
  */
-const draftShows = (doc: ProjectDocument, d: Draft) => ({
-  ...(d.moves !== undefined && videoOf(doc, d.recipe.output, d.inputs, d.moves)),
-  ...(d.cast && { cast: d.cast }),
-  ...(d.castOut && { castOut: d.castOut }),
-})
+const draftShows = (doc: ProjectDocument, d: Draft) => {
+  const shown: ReturnType<typeof videoOf> = d.moves === undefined ? {} : videoOf(doc, d.recipe.output, d.inputs, d.moves)
+  if (d.boardChoice) {
+    delete shown.cast
+    delete shown.castOut
+  }
+  if (d.cast) shown.cast = d.cast
+  if (d.castOut) shown.castOut = d.castOut
+  return shown
+}
 
 /** Whose settings draft `d` goes by: its shot's, or its own. */
 export function draftOf(doc: ProjectDocument, d: Draft): Pick<ImageParams, 'shotId' | 'cast' | 'castOut'> {
@@ -353,8 +379,9 @@ async function addPicture(
   ask?: string,
   refused?: (why: Worded) => void,
   visit?: string,
+  seen?: { documentId: string; baseRev: number },
 ): Promise<string | null | undefined> {
-  const add = (command: string, args: unknown) => send(command, args, { store, id: ask, refused, visit })
+  const add = (command: string, args: unknown) => send(command, args, { store, id: ask, refused, visit, ...seen })
   const alone = !lines.length && params.shotId === undefined
   const outcome = alone
     ? await add('node.create', { type: IMAGE, position, params })
@@ -363,6 +390,7 @@ async function addPicture(
         edges: lines,
         ...(use && { use: [NEW] }),
       })
+  if (!outcome.ok && seen && outcome.code === 'stale') toast('项目已更新，请重新确认')
   if (!outcome.ok) return outcome.rev >= 0 && outcome.code !== 'unsaved' ? null : undefined
   return alone ? createdId(outcome) : ((outcome.result as { ids: string[] }).ids[0] ?? null)
 }
@@ -384,7 +412,15 @@ export async function createPicture(
     refused,
     asks = () => undefined,
     visit,
-  }: { whole?: boolean; visit?: string | undefined; refused?: (why: Worded) => void; asks?: (ask: Ask | undefined) => void } = {},
+    seen,
+  }: {
+    whole?: boolean
+    visit?: string | undefined
+    refused?: (why: Worded) => void
+    asks?: (ask: Ask | undefined) => void
+    /** Taking over a shot must not replace a selection made since the page saw it. */
+    seen?: { documentId: string; baseRev: number }
+  } = {},
 ): Promise<string | null> {
   const standing = draftPicture(store.state, draft)
   if (standing) return standing.id
@@ -392,7 +428,7 @@ export async function createPicture(
   if (!ask) return null
   if (ask !== draft.ask) asks(ask)
   const { x, y } = draftRect(draft)
-  const id = await addPicture(store, { x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit)
+  const id = await addPicture(store, { x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit, seen)
   if (id === null) asks(undefined)
   return id ?? null
 }
@@ -820,12 +856,18 @@ async function started(store: Store, ids: string[], { said = {}, lost, ...how }:
  * Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. With `missing`,
  * so are those whose shot has a picture by the time the kernel comes to them.
  */
-export async function run(store: Store, ids: string[], said = saidNow(store, ids), how: Pick<Starting, 'missing'> = {}): Promise<void> {
+export async function run(
+  store: Store,
+  ids: string[],
+  said = saidNow(store, ids),
+  { confirmed, ...how }: Pick<Starting, 'missing'> & { confirmed?(): boolean } = {},
+): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
   // Those that wait to start do so by themselves.
   const more = runnable.filter((id) => !store.state.starting.has(id))
   const goes = runnable.length ? await ready(store, more.length ? more : runnable) : null
-  if (goes) await started(store, goes, { said, ...how })
+  // A storyboard confirmation belongs to one visit and first frame, even while `ready` is saving edits.
+  if (goes && (!confirmed || confirmed())) await started(store, goes, { said, ...how })
 }
 
 /** What `makePicture` last asked for of each recipe, with the card it became once the kernel told, and its undo step. */
@@ -885,7 +927,13 @@ export async function runDraft(store: Store, id: string, draft: Draft, said: Sai
  */
 export async function retryPicture(store: Store, { node, retry }: Extract<RunState, { state: 'failed' }>, said?: SaidCosts): Promise<void> {
   if (!retry) return run(store, [node], said)
-  const { cost, hourly, missing, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
+  const {
+    cost,
+    hourly,
+    video,
+    missing,
+    all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }), ...(video && { video }) } },
+  } = retry
   const ids = Object.keys(all)
   if (missing && ids.every((id) => hasPicture(store.state.doc, id, new Set()))) return void toast('镜头已有画面，未重新生成')
   await run(store, ids, Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])), missing && { missing })

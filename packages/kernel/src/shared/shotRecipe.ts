@@ -3,7 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import type { Episode } from './film'
 import { clipsInCut } from './followCut'
-import { fitChange, initialSampling, shownResult, sizeOnGrid, takes, usualSizes, type Offering, type Recipe } from './image'
+import { fitChange, initialSampling, recipeSchema, shownResult, sizeOnGrid, takes, usualSizes, type Offering, type Recipe } from './image'
 import { newVideoSeconds } from './shotLength'
 import { shotAt, type ShotPlace } from './shotPlaces'
 import { askedSeconds, cardsOf, shotShows } from './shots'
@@ -87,6 +87,8 @@ const boardPick = z.object({
   model: z.string(),
   tier: z.string(),
   size: z.object({ width: z.number().positive(), height: z.number().positive() }).optional(),
+  /** A choice for this shot alone. An explicit random seed differs from leaving it to the cast. */
+  seed: recipeSchema.shape.seed.optional(),
 })
 export type BoardPick = z.infer<typeof boardPick>
 

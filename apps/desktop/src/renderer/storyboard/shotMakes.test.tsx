@@ -523,6 +523,8 @@ it('takes the selected still to a video draft on the canvas without ordering any
   await press('灯塔')
   await press('单镜')
   await press('生成视频')
+  expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  await press('去画布细调')
   const [selected] = cards()
   expect(store.state).toMatchObject({
     workspace: 'canvas',
@@ -551,12 +553,14 @@ it.each(['online', 'after reconnecting'] as const)('a video waits for the new sh
     await page.settle(() => store.set({ online: true }))
     await settle()
   }
-  expect(store.state).toMatchObject(
-    when === 'after reconnecting' ? { workspace: 'board', draftVideo: null } : { workspace: 'canvas', draftVideo: { shot: 's1' } },
-  )
+  expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  expect(page.said().includes('去画布细调')).toBe(when === 'online')
   if (when === 'after reconnecting') await press('生成视频')
+  expect(page.said()).toContain('8 秒')
+  await press('去画布细调')
   stop()
   expect(seconds).toBe(8)
+  expect(store.state.draftVideo?.recipe?.duration).toBe(8)
   expect(run).not.toHaveBeenCalled()
 })
 
@@ -588,12 +592,394 @@ it.each(['chosen', 'refused', 'left the shot'] as const)('a video waits for a ve
   }
   pick.resolve()
   await settle()
+  expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  expect(page.said().includes('去画布细调')).toBe(how === 'chosen')
+  if (how === 'chosen') await press('去画布细调')
   expect(store.state).toMatchObject(
     how === 'chosen'
       ? { workspace: 'canvas', draftVideo: { card: 'still', shot: 's1', asset: results[1]!.asset } }
       : { workspace: 'board', draftVideo: null },
   )
   expect(run).not.toHaveBeenCalled()
+})
+
+const clipModel = (id: string, at = 'one') =>
+  model(id, { backend: at, capabilities: ['image-to-video'], tiers: ['high', 'turbo'], limits: { durations: [3, 5, 8], fps: [12, 24] } })
+const clipInfo = backend(model('sketch'), model('words', { capabilities: ['text-to-video'] }), clipModel('motion'))
+const clipPrice = (amount: number): JobCheck => ({ ...priced(amount), videoKey: 'a'.repeat(64) })
+const frameResults = ['a', 'b'].map((letter) => ({ asset: `${letter.repeat(64)}.png`, width: 512, height: 512 }))
+const withFrames = { still: { ...still, params: { ...still.params, shotId: 's1', shotSince: 1, results: frameResults } } }
+
+async function videoBoard(options: Parameters<typeof board>[0] = {}) {
+  const test = await board({ info: clipInfo, nodes: withFrames, answer: clipPrice(0.23), ...options })
+  await test.press('单镜')
+  await test.press('生成视频')
+  return test
+}
+
+async function chosenVideo() {
+  const info = backend(model('sketch'), clipModel('motion'), clipModel('film'), clipModel('film', 'two'))
+  const test = await board({ nodes: withFrames, info, count: 4 })
+  const { store, cards, page, checkNew, run, press } = test
+  const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, place) => {
+    store.set({ backend: { ...info, runsOn: { [id]: place } } })
+  })
+  checkNew.mockImplementation(async (r) => (r.output === 'video' ? clipPrice((r.duration ?? 0) * 0.2) : priced(0.23)))
+  await press('单镜')
+  await press('版本 2')
+  await page.type('画面', '灯塔亮起')
+  await page.type('时长', '4s')
+  await press('生成视频')
+  expect(page.said()).toContain('5 秒')
+  await press('motion')
+  await press('film')
+  expect(page.said().some((name) => name.startsWith('确认生成'))).toBe(false)
+  await press('云端二')
+  expect(runOn).toHaveBeenCalledWith('film', 'two')
+  await press('高')
+  await press('极速')
+  await press('5 秒')
+  await press('8 秒')
+  await press('24 帧/秒')
+  await press('12 帧/秒')
+  expect(cards().map((c) => c.id)).toEqual(['still'])
+  expect(run).not.toHaveBeenCalled()
+  const chosen = { output: 'video', model: 'film', tier: 'turbo', count: 1, duration: 8, fps: 12 }
+  return { ...test, chosen }
+}
+
+it('takes the selected first frame and video controls to the canvas without ordering or freezing the shot’s words', async () => {
+  const { store, cards, press, run, chosen } = await chosenVideo()
+  await press('去画布细调')
+  expect(store.state).toMatchObject({
+    workspace: 'canvas',
+    draftVideo: { card: 'still', shot: 's1', asset: frameResults[1]!.asset, on: 'two', recipe: { ...chosen, prompt: '' } },
+  })
+  expect(cards().map((c) => c.id)).toEqual(['still'])
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('stays on the shot when the model no longer offers the selected video length', async () => {
+  const { store, page, press, cards, run } = await chosenVideo()
+  const info = backend(clipModel('motion'), { ...clipModel('film', 'two'), limits: { durations: [3, 5], fps: [12, 24] } })
+  await page.settle(() => store.set({ backend: info }))
+  await press('去画布细调')
+  expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  expect(cards().map((c) => c.id)).toEqual(['still'])
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('quotes one clip at the chosen model, place, quality and length, then makes it from the saved version without leaving the shot', async () => {
+  const { store, cards, page, checkNew, run, press, bus, chosen } = await chosenVideo()
+  expect(checkNew.mock.lastCall).toEqual([
+    expect.objectContaining({ ...chosen, prompt: '灯塔亮起' }),
+    [{ node: 'still', role: 'first' }],
+    { shotId: 's1' },
+  ])
+  await press('确认生成US$1.60')
+  const [, clip] = cards()
+  expect(clip).toMatchObject({ shot: 's1', p: { recipe: chosen } })
+  const { id } = clip!
+  expect(inputEdges(bus.document, id)).toMatchObject([{ role: 'first', edge: { from: { node: 'still' } } }])
+  expect(run.mock.calls).toEqual([
+    [
+      [id],
+      {
+        prices: {
+          [id]: {
+            cost: { amount: 1.6, currency: 'USD' },
+            video: expect.objectContaining({
+              first: { node: 'still', asset: frameResults[1]!.asset },
+              shot: 's1',
+              on: 'two',
+              key: 'a'.repeat(64),
+            }),
+          },
+        },
+      },
+    ],
+  ])
+  const versions = () =>
+    page
+      .tagged('button')
+      .filter((button) => button['aria-label']?.startsWith('版本 '))
+      .map((button) => [button['aria-label'], button['aria-pressed']])
+  expect(versions()).toEqual([
+    ['版本 1', false],
+    ['版本 2', true],
+  ])
+  const made = { asset: `${'d'.repeat(64)}.mp4`, kind: 'video', width: 512, height: 512, duration: 8 }
+  await page.settle(() => {
+    bus.execute({ command: 'node.setParams', actor: 'system', args: { id, params: { results: [made], current: 0 } } })
+  })
+  expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  const playing = [
+    ['版本 1', false],
+    ['版本 2', false],
+    ['版本 3', true],
+  ]
+  expect(versions()).toEqual(playing)
+  expect(page.tagged('video')[0]?.src).toContain(made.asset)
+  await press('版本 2')
+  expect(versions()).toEqual([
+    ['版本 1', false],
+    ['版本 2', true],
+    ['版本 3', false],
+  ])
+  expect(page.tagged('video')).toEqual([])
+  await press('版本 3')
+  expect(versions()).toEqual(playing)
+  expect(page.tagged('video')[0]?.src).toContain(made.asset)
+})
+
+it('fills a required reference from the shot and runs the imported workflow even when paste keeps its source file', async () => {
+  const info = backend(model('sketch'), {
+    ...clipModel('flow'),
+    capabilities: ['image-to-video', 'references'],
+    imageInputs: { references: 1 },
+  })
+  const nodes = { ...withFrames, ...linOf(`${'c'.repeat(64)}.png`, 's1') }
+  const { bus, cards, execute, checkNew, press, run } = await videoBoard({ info, nodes })
+  await press('高')
+  await press('极速')
+  expect(checkNew.mock.lastCall).toEqual([
+    expect.objectContaining({ model: 'flow', prompt: '码头。林夏：短发。', negative: '眼镜', tier: 'turbo' }),
+    [{ role: 'first', node: 'still' }],
+    { shotId: 's1' },
+  ])
+  const source = { model: 'flow', plugin: 'one', asset: `${'e'.repeat(64)}.json` }
+  execute.mockImplementationOnce(async ({ command, args, id }) => {
+    const made = bus.execute({ command, args, actor: 'user', ...(id && { id }) })
+    bus.execute({ command: 'image.setRecipe', args: { id: cards()[1]!.id, recipe: { source } }, actor: 'system' })
+    return made
+  })
+  await press('确认生成US$0.23')
+  expect(cards()).toMatchObject([{ id: 'still' }, { p: { recipe: { source, tier: 'turbo' } } }])
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[cards()[1]!.id]])
+})
+
+it.each(['own', 'removed'] as const)('quotes the unfinished video card with its %s settings, not the first frame’s', async (use) => {
+  const nodes = { ...withFrames, ...linOf(`${'c'.repeat(64)}.png`, use === 'removed' ? 's1' : undefined) }
+  const { bus, cards, store, page, checkNew, press, run } = await videoBoard({ nodes })
+  await press('确认生成')
+  const id = cards()[1]!.id
+  await page.settle(() =>
+    store.pushed({ runs: new Map([[id, { node: id, kind: 'generate', state: 'running', phase: '制作视频', progress: 0.4 }]]) }),
+  )
+  const own = use === 'own'
+  const cast = [{ entityId: 'lin', revisionId: 'v1' }]
+  checkNew.mockImplementation(async (recipe, _, of) =>
+    recipe.output !== 'video' ? priced(0.23) : clipPrice(of?.cast ? 0.5 : of?.castOut ? 0.1 : 0.23),
+  )
+  await page.settle(() => {
+    if (own) bus.execute({ command: 'image.setCast', args: { id, cast }, actor: 'user' })
+    else bus.execute({ command: 'image.takeSettingOff', args: { id, entityId: 'lin' }, actor: 'user' })
+    store.pushed({ runs: new Map([[id, { node: id, kind: 'generate', state: 'failed', message: '暂时不可用' }]]) })
+  })
+  await press('重试视频')
+  await press(own ? '确认重试US$0.50' : '确认重试US$0.10')
+  expect(checkNew.mock.calls.filter(([r]) => r.output === 'video').at(-1)).toEqual([
+    expect.objectContaining({ prompt: own ? '码头。林夏：短发。' : '码头', negative: own ? '眼镜' : '' }),
+    [{ role: 'first', node: 'still' }],
+    { shotId: 's1', ...(own ? { cast } : { castOut: ['lin'] }) },
+  ])
+  expect(cards().map((card) => card.id)).toEqual(['still', id])
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[id], [id]])
+  expect(run.mock.calls[1]?.[1]?.prices?.[id]?.cost).toEqual({ amount: own ? 0.5 : 0.1, currency: 'USD' })
+})
+
+it('offers a real setup destination when no model takes the shot as a first frame', async () => {
+  const { page, store, press, cards, run } = await videoBoard({ info: backend(model('words', { capabilities: ['text-to-video'] })) })
+  expect(page.text()).toContain('未找到支持首帧的视频模型')
+  await press('去引擎与平台')
+  expect(store.state.place).toMatchObject({ place: 'engines' })
+  expect(cards().map(({ id }) => id)).toEqual(['still'])
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each<[string, string[]]>([
+  ['viewer', ['view']],
+  ['editor', ['view', 'edit']],
+  ['runner', ['view', 'run']],
+])('does not order a clip without edit and run permission (%s)', async (_, scopes) => {
+  const { page, run, cards } = await videoBoard({ scopes })
+  expect(page.text()).toContain('仅查看')
+  await page.click('确认生成')
+  expect(run).not.toHaveBeenCalled()
+  expect(cards().map(({ id }) => id)).toEqual(['still'])
+})
+
+it.each([
+  ['an unknown price', { ok: true }, '价格未知'],
+  ['a price with no confirmed inputs', priced(0.23), '未能核对视频输入'],
+  ['a refusal', { ok: false, reason: '不支持这个尺寸' }, '不支持这个尺寸'],
+] as const)('will not charge a shot with %s', async (_, answer, why) => {
+  const { page, run, cards } = await videoBoard({ answer })
+  expect(page.text()).toContain(why)
+  expect(page.said().some((name) => name.startsWith('确认生成'))).toBe(false)
+  expect([run.mock.calls, cards().map(({ id }) => id)]).toEqual([[], ['still']])
+})
+
+it('requires fresh confirmation when the kernel sees a different request at the same price', async () => {
+  const { press, checkNew, cards, run } = await videoBoard()
+  const videoKey = 'b'.repeat(64)
+  checkNew.mockResolvedValue({ ...clipPrice(0.23), videoKey })
+  await press('确认生成US$0.23')
+  expect([run.mock.calls, cards().map(({ id }) => id)]).toEqual([[], ['still']])
+  await press('确认生成US$0.23')
+  expect(run.mock.calls[0]?.[1]?.prices?.[cards()[1]!.id]?.video?.key).toBe(videoKey)
+})
+
+it('shows a higher video price for fresh confirmation before making anything and accepts a discount', async () => {
+  const { press, checkNew, cards, run, page } = await videoBoard()
+  checkNew.mockResolvedValue(clipPrice(0.6))
+  await press('确认生成US$0.23')
+  expect(run).not.toHaveBeenCalled()
+  expect(cards().map(({ id }) => id)).toEqual(['still'])
+  expect(page.said()).toContain('确认生成US$0.60')
+  checkNew.mockResolvedValue(clipPrice(0.5))
+  await press('确认生成US$0.60')
+  const [, clip] = cards()
+  expect(run.mock.calls[0]?.[1]?.prices?.[clip!.id]?.cost).toEqual({ amount: 0.6, currency: 'USD' })
+})
+
+it.each(['picture', 'project', 'permission', 'connection', 'shot', 'place'] as const)(
+  'does not spend a video confirmation after a change of %s while its card is being saved',
+  async (what) => {
+    const { store, press, page, run, execute, bus, settle } = await videoBoard()
+    const save = Promise.withResolvers<void>()
+    execute.mockImplementationOnce(async ({ command, args, id }) => {
+      await save.promise
+      return bus.execute({ command, args, actor: 'user', ...(id && { id }) })
+    })
+    await page.click('确认生成US$0.23')
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ command: 'canvas.paste' }))
+    if (what === 'shot') {
+      await press('下一镜')
+      await press('上一镜')
+    }
+    await page.settle(() => {
+      if (what === 'picture') bus.execute({ command: 'image.setCurrent', actor: 'user', args: { id: 'still', index: 1 } })
+      if (what === 'project') store.set({ documentId: 'another' })
+      if (what === 'permission') store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } })
+      if (what === 'connection') {
+        store.set({ online: false })
+        store.set({ online: true })
+      }
+      if (what === 'place') store.set({ backend: { ...clipInfo, runsOn: { motion: 'two' } } })
+    })
+    save.resolve()
+    await settle()
+    expect(run).not.toHaveBeenCalled()
+    expect(store.state.workspace).toBe('board')
+  },
+)
+
+it('orders a clip only once across repeated confirmation and a lost card reply; a failed clip retries at its own price on the same card', async () => {
+  const { store, cards, press, run, page, checkNew, execute, bus, settle } = await videoBoard()
+  const save = Promise.withResolvers<void>()
+  execute.mockImplementationOnce(async ({ command, args, id }) => {
+    await save.promise
+    bus.execute({ command, args, actor: 'user', ...(id && { id }) })
+    throw new TypeError('Failed to fetch')
+  })
+  await page.click('确认生成US$0.23')
+  await page.click('正在提交…US$0.23')
+  save.resolve()
+  await settle()
+  expect(cards()).toHaveLength(2)
+  const id = cards()[1]!.id
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[id]])
+  await page.settle(() =>
+    store.pushed({ runs: new Map([[id, { node: id, kind: 'generate', state: 'running', phase: '制作片段', progress: 0.5 }]]) }),
+  )
+  expect(page.text()).toContain('制作片段')
+  expect(page.said()).toContain('停止生成')
+  checkNew.mockResolvedValue(clipPrice(0.41))
+  const failure = { node: id, kind: 'generate', state: 'failed', message: '视频生成失败' } as const
+  await page.settle(() => store.pushed({ runs: new Map([[id, failure]]) }))
+  await settle()
+  expect(page.text().match(/视频生成失败/g)).toHaveLength(1)
+  expect(page.said().some((name) => name.startsWith('再来一张'))).toBe(true)
+  await press('参数')
+  expect(page.text()).toMatch(/模型.*sketch/)
+  await press('参数')
+  await press('重试视频')
+  expect(run).toHaveBeenCalledTimes(1)
+  const recheck = Promise.withResolvers<JobCheck>()
+  checkNew.mockReturnValueOnce(recheck.promise)
+  await page.click('确认重试US$0.41')
+  // The event stream sends the whole queue on every progress update, including a new copy of this unchanged failure.
+  await page.settle(() => store.pushed({ runs: new Map([[id, { ...failure }]]) }))
+  recheck.resolve(clipPrice(0.41))
+  await settle()
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[id], [id]])
+  expect(run.mock.calls[1]?.[1]?.prices?.[id]?.cost).toEqual({ amount: 0.41, currency: 'USD' })
+  expect(cards()).toHaveLength(2)
+})
+
+it('can still redraw the frame after an immediate video refusal and cancelling its retry', async () => {
+  const { store, cards, page, run, press } = await videoBoard()
+  await press('确认生成')
+  const clip = cards()[1]!.id
+  await page.settle(() => store.pushed({ runs: new Map([[clip, { node: clip, kind: 'generate', state: 'failed', message: '平台拒绝' }]]) }))
+  await press('重试视频')
+  await press('取消')
+  await press('再来一张')
+  expect(cards().map(({ p }) => p.recipe?.output)).toEqual([undefined, 'video', 'image'])
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[clip], [cards()[2]!.id]])
+})
+
+it.each(['absent', 'lost', 'unknown'] as const)('synchronises a missing run acknowledgement without resubmitting (%s)', async (status) => {
+  const { store, cards, page, run, press, bus } = await videoBoard()
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  run.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await press('确认生成US$0.23')
+  const id = cards()[1]!.id
+  const { documentId, principal, rev } = store.state
+  const request = { id: 'order', node: id, title: '生成', kind: 'generate', at: 1, status, reconnects: status === 'lost' }
+  const session = {
+    document: bus.document,
+    documentId,
+    principal,
+    rev,
+    runs: [],
+    asks: [],
+    openRequests: status === 'absent' ? [] : [request],
+  }
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session as unknown as Session)
+  await press('刷新任务状态')
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[id]])
+  expect(reconnect).not.toHaveBeenCalled()
+  expect(page.text().includes('请先在队列中核对视频任务')).toBe(status === 'unknown')
+  if (status === 'absent') {
+    await press('生成视频')
+    await press('确认生成US$0.23')
+  } else if (status === 'lost') await press('重新连接')
+  expect(cards().map((card) => card.id)).toEqual(['still', id])
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(status === 'absent' ? [[id], [id]] : [[id]])
+  expect(reconnect.mock.calls).toEqual(status === 'lost' ? [['order']] : [])
+})
+
+it('never resubmits a video after a lost run reply and reconnects only to the outstanding job', async () => {
+  const { store, page, cards, press, run } = await videoBoard()
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  run.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await press('确认生成')
+  const id = cards()[1]!.id
+  await press('总览')
+  await press('单镜')
+  expect(page.text()).toContain('正在等待视频任务状态')
+  await press('版本 2')
+  expect(page.said().some((n) => n.startsWith('生成视频'))).toBe(false)
+  await page.settle(() =>
+    store.set({
+      openRequests: [{ id: 'job', title: '生成', node: id, kind: 'generate', at: 1, status: 'lost', reconnects: true }],
+    }),
+  )
+  await press('重新连接')
+  expect([reconnect.mock.calls, run.mock.calls.map(([ids]) => ids)]).toEqual([[['job']], [[id]]])
+  expect(cards()).toHaveLength(2)
 })
 
 it('offers the three generation controls together without covering the price of the first picture', async () => {

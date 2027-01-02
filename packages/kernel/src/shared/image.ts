@@ -954,9 +954,10 @@ export function castAmong(
 ): CastMember[] {
   const taken = lines.flatMap(({ role }) => (role === PROMPT ? [] : [role]))
   const spec = modelInputs(catalog, model, output)
-  const slot = spec.images.find(({ role }) => role === 'reference')
+  // An explicit base image can already be the portrait, even where there is no reference socket.
+  const slot = inputSlot(catalog, model, spec, 'reference') ?? spec.images.find((i) => i.role === 'init')
   const known = catalog.models.some((m) => m.id === model)
-  const isReference = (role: Socket) => role !== PROMPT && inputSlot(catalog, model, spec, role) === slot
+  const isReference = (role: Socket) => slot && role !== PROMPT && inputSlot(catalog, model, spec, role) === slot
   const brought = new Set(lines.flatMap(({ role, asset }) => (asset && isReference(role) ? [asset] : [])))
   const fits = (): boolean => {
     const next: Role[] = [...taken, 'reference']
@@ -970,7 +971,8 @@ export function castAmong(
   const give = ({ sent, adds }: (typeof cast)[number], asset: string) => {
     if (!known || !slot) return
     if (!brought.has(asset)) {
-      if (!fits()) return
+      // An explicit line can carry a portrait as the sole source. Never choose a source on the person's behalf.
+      if (slot.role !== 'reference' || !fits()) return
       taken.push('reference')
       brought.add(asset)
       adds.add(asset)
@@ -980,7 +982,8 @@ export function castAmong(
   for (const one of cast) for (const main of one.setting.pictures.slice(0, 1)) give(one, main)
   for (const one of cast) for (const more of one.setting.pictures.slice(1)) give(one, more)
   return cast.map(({ setting, sent, adds }) => {
-    const lacks = known && sent.size < setting.pictures.length && (slot ? 'full' : isFramed ? 'first-frame' : 'unsupported')
+    const lacks =
+      known && sent.size < setting.pictures.length && (slot?.role === 'reference' ? 'full' : isFramed ? 'first-frame' : 'unsupported')
     return { ...setting, sent: [...sent], adds: [...adds], ...(lacks && { lacks }) }
   })
 }

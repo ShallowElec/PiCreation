@@ -253,7 +253,104 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
   }
 })
 
-test("a video made with 生成视频 from a shot's picture is among that shot's versions", async () => {
+test('生成视频 quotes the selected duration in 单镜, keeps the film strip and uses the confirmed first frame for the new version', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 720))
+    await startOf(window).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = window.getByRole('main', { name: '剧本' })
+    await script.getByLabel('剧本', { exact: true }).fill('阿遥停在码头。\n船笛响起。')
+    await splitLines(window)
+    const board = window.getByRole('main', { name: '分镜' })
+    const shot = board.getByRole('article', { name: '单镜', exact: true })
+    await board.getByRole('button', { name: '单镜', exact: true }).click()
+    await shot.getByRole('button', { name: /^生成画面/ }).click()
+    const picture = shot.getByRole('img', { name: '镜头 1', exact: true })
+    await expect(picture).toBeVisible()
+    const first = await picture.getAttribute('src')
+    await board.getByLabel('时长', { exact: true }).fill('3s')
+    const video = shot.getByRole('button', { name: /^生成视频.*¥1\.00/ })
+    await video.press('Enter')
+    const settings = shot.getByRole('region', { name: '视频参数' })
+    const strip = board.getByRole('region', { name: '镜头胶片条' })
+    const model = settings.getByRole('button', { name: '演示视频' })
+    const option = window.getByRole('menuitemradio', { name: '演示视频', exact: true })
+    const closeSettings = async () => {
+      await window.keyboard.press('Escape')
+      await expect(settings).toHaveCount(0)
+      await expect(shot).toBeVisible()
+      await expect(video).toBeFocused()
+    }
+    await expect(model).toBeVisible()
+    await expect(settings.getByRole('button', { name: /确认生成.*¥1\.00/ })).toBeEnabled()
+    await model.click()
+    await expect(option).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(option).toHaveCount(0)
+    await expect(model).toBeFocused()
+    await closeSettings()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(800, 620))
+    await video.click()
+    await model.click()
+    await option.click()
+    await closeSettings()
+
+    // Pointer picks can leave the keyboard on the body. The same Escape must not also return to the wall.
+    const shorter = async () => {
+      await settings.getByRole('button', { name: '4 秒', exact: true }).click()
+      await window.getByRole('menuitemradio', { name: '2 秒', exact: true }).click()
+    }
+    await video.click()
+    await shorter()
+    await expect(settings.getByRole('button', { name: '2 秒', exact: true })).toBeVisible()
+    await closeSettings()
+    await video.click()
+    await expect(model).toBeVisible()
+    await strip.getByRole('button', { name: '切换到镜头 2' }).click()
+    await expect(board.getByRole('heading', { name: '镜头 2', exact: true })).toBeVisible()
+    await expect(settings).toHaveCount(0)
+    await window.keyboard.press('Escape')
+    await expect(board.getByLabel('分镜列表')).toBeVisible()
+    await board.getByRole('button', { name: '镜头 1', exact: true }).dblclick()
+    await video.click()
+    await shorter()
+    const confirm = settings.getByRole('button', { name: /确认生成.*¥0\.50/ })
+    await expect(confirm).toBeEnabled()
+    await expect(strip).toBeInViewport({ ratio: 1 })
+    await expect(confirm).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => picture.evaluate((el) => el.getBoundingClientRect().height / innerHeight)).toBeGreaterThanOrEqual(0.5)
+    await expect(shot.getByRole('button', { name: /^版本 / })).toHaveCount(1)
+    await confirm.click()
+    const versions = shot.getByRole('region', { name: '版本', exact: true })
+    await expect(versions.getByRole('button', { name: '版本 2', exact: true, pressed: true })).toBeVisible()
+    await expect(shot.locator('video')).toBeVisible()
+    const made = await window.evaluate(async () => {
+      const response = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+      type Result = { asset: string; made?: { recipe: { output: string; duration: number }; inputs: { role: string; asset: string }[] } }
+      const { document } = (await response.json()) as { document: { nodes: Record<string, { params: { results?: Result[] } }> } }
+      const results = Object.values(document.nodes).flatMap(({ params }) => params.results ?? [])
+      const still = results.find((r) => r.made?.recipe.output === 'image')
+      return results
+        .filter((r) => r.made?.recipe.output === 'video')
+        .map(({ made }) => ({
+          duration: made?.recipe.duration,
+          first: !!still && made?.inputs.some((i) => i.role === 'first' && i.asset === still.asset),
+        }))
+    })
+    expect(made).toEqual([{ duration: 2, first: true }])
+    await versions.getByRole('button', { name: '版本 1', exact: true }).click()
+    await expect(picture).toHaveAttribute('src', first!)
+    await strip.getByRole('button', { name: '切换到镜头 2' }).click()
+    await strip.getByRole('button', { name: '切换到镜头 1' }).click()
+    await versions.getByRole('button', { name: '版本 2', exact: true }).click()
+    await expect(shot.locator('video')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test("a video fine-tuned on the canvas from a shot's picture is among that shot's versions", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -269,13 +366,21 @@ test("a video made with 生成视频 from a shot's picture is among that shot's 
       .click()
     await expect(board.getByLabel('分镜列表').locator('img')).toHaveCount(1)
     await board.getByRole('button', { name: '镜头 1', exact: true }).dblclick()
-    // The shot's picture opens a video draft on the canvas. Nothing runs until we choose the model and confirm.
+    // The explicit handoff carries the shot's choices into one editable draft, without ordering a video.
     await board.getByRole('button', { name: /^生成视频/ }).click()
+    const settings = board.getByRole('region', { name: '视频参数' })
+    await settings.getByRole('button', { name: '4 秒', exact: true }).click()
+    await window.getByRole('menuitemradio', { name: '2 秒', exact: true }).click()
+    await settings.getByRole('button', { name: '去画布细调', exact: true }).click()
+    const draft = window.locator('.draft-card')
+    await expect(draft.getByRole('button', { name: '演示视频', exact: true })).toBeVisible()
+    await expect(draft.getByRole('button', { name: '2 秒', exact: true })).toBeVisible()
+    await expect(draft.getByText('首帧', { exact: true })).toBeVisible()
     await expect(window.locator('.node.card2d:not(.text)')).toHaveCount(1)
-    await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
-    await window.locator('.draft-card .card2d-field').click()
-    await window.keyboard.type('他回头')
-    await makeAt(window, '¥')
+    const field = draft.locator('.card2d-field')
+    await expect(field).toHaveValue('阿遥提着录音机跑向灯塔')
+    await field.fill('阿遥提着录音机跑向灯塔，他回头')
+    await makeAt(window, '¥0.50')
     await expect(window.locator('.node video[aria-label="阿遥提着录音机跑向灯塔"]')).toBeVisible()
 
     // 分镜 opens at the shot of the video just made, the card selected.

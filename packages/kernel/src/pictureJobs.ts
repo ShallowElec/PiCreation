@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CommandBus, ProjectDocument } from '@picreation/core'
 import type { Made } from '@picreation/plugin-api'
-import type { CallCheck, Job, TaskCall } from './backend'
+import { requestFor, type CallCheck, type Job, type TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import type { DepthMaps } from './depthMaps'
 import { untilStopped } from './film/jobs'
@@ -42,7 +43,7 @@ import {
 import { isPictureAsset } from './shared/mediaId'
 import type { JobCheck } from './shared/places'
 import { KernelError } from './shared/rpc'
-import { cardSettings } from './shared/shotPlaces'
+import { cardSettings, type SettingRef } from './shared/shotPlaces'
 import type { Listed } from './shared/steps'
 import { replacesOwn } from './shared/text'
 import type { Spend } from './spend'
@@ -67,6 +68,19 @@ function jobOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Off
   const words = jobWords(doc, node, recipe)
   const negative = words.recipe.negative === recipe.negative ? {} : { ownNegative: recipe.negative }
   return { node, ...words, ...negative, ...inputsOf(doc, node, recipe, offering) }
+}
+
+/**
+ * Compare what would actually be sent, including active workflow values but not the file the kernel attaches on paste.
+ * Use asset ids in place of paths and bind the source cards and setting revisions even when two show the same file.
+ */
+export function videoKey(job: Job, offering: Offering, settings: readonly SettingRef[] = job.cast ?? []): string {
+  const request = requestFor(job, 0, { controls: [], offering }, (asset) => asset, '')
+  const inputs = job.inputs.map(({ role, node, asset }) => [role, node, asset])
+  const cast = settings.map(({ entityId, revisionId }) => [entityId, revisionId])
+  return createHash('sha256')
+    .update(JSON.stringify([request, inputs, cast]))
+    .digest('hex')
 }
 
 /** The pictures that `cast` adds, as inputs. */
@@ -185,8 +199,8 @@ export class PictureJobs {
     const shown = inputs.map((input) => ({ ...input, asset: shownAsset(doc, input.node) }))
     const settings = recipe.output === 'audio' ? [] : cardSettings(doc.nodes, of)
     const info = this.#use.backends.offering(account)
-    const cast = castInputs(castAmong(settings, shown, recipe, info))
-    const used = [...shown.filter((i): i is Input => i.asset !== null), ...cast]
+    const cast = castAmong(settings, shown, recipe, info)
+    const used = [...shown.filter((i): i is Input => i.asset !== null), ...castInputs(cast)]
     if (recipe.creation || used.some((i) => i.role === 'control')) {
       const reason = creativePlan(
         info,
@@ -196,7 +210,9 @@ export class PictureJobs {
       if (reason) return Promise.resolve({ ok: false, reason })
     }
     const job = { node: '', recipe, inputs: used, ...drawingOf(doc, recipe, used) }
-    return this.#checkJob(forAccount(job, account))
+    const checked = this.#checkJob(forAccount(job, account))
+    if (recipe.output !== 'video' || !of.shotId || shown.length !== 1 || shown[0]?.role !== 'first' || !shown[0].asset) return checked
+    return checked.then((answer) => (answer.ok ? { ...answer, videoKey: videoKey(job, info, cast) } : answer))
   }
 
   /**

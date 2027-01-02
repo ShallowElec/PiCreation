@@ -4,7 +4,7 @@
  */
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { money, recipeSchema, type Recipe } from './image'
+import { inputSchema, money, recipeSchema, type Recipe } from './image'
 import { costSchema, listedSchema, type Hourly, type StepCheck } from './steps'
 
 /** Where an engine task goes, as a check or a run named it (`Backends.named`), and what it asks there. */
@@ -76,7 +76,17 @@ export const stepsShown = (checks: readonly StepCheck[]): ShownPlaces =>
 /** What a check of a picture says: besides the answer, what an hour costs where it runs, on a server that charges by the time. */
 export interface JobCheck extends CheckResult {
   rate?: Cost
+  /** A shot's effective clip request, without copying the prompt or model fields into the price record. */
+  videoKey?: string
 }
+
+/** A storyboard's confirmation applies to this first frame and these controls, not a later selection waiting in the queue. */
+const videoSchema = z.object({
+  shot: z.string(),
+  first: inputSchema.pick({ node: true, asset: true }),
+  on: z.string(),
+  key: z.string().regex(/^[0-9a-f]{64}$/),
+})
 
 /**
  * What a page showed of making a picture, without its edit steps: what all that the run is to make cost together, left
@@ -86,6 +96,7 @@ export interface JobCheck extends CheckResult {
 export interface ShownPrice {
   cost?: Cost
   hourly?: { rate: Cost; card: NamedPlace['card'] & Pick<Recipe, 'count'> }
+  video?: z.infer<typeof videoSchema>
 }
 /** What `count` pictures of `recipe` cost where a check says so of one, as a page shows it and the run it starts is held to. */
 export function priceOf(recipe: Recipe, count: number, { cost, rate }: Pick<JobCheck, 'cost' | 'rate'>): ShownPrice {
@@ -97,6 +108,7 @@ export function priceOf(recipe: Recipe, count: number, { cost, rate }: Pick<JobC
 }
 export const shownPriceSchema = z.object({
   cost: costSchema.optional(),
+  video: videoSchema.optional(),
   hourly: z.object({ rate: costSchema, card: placeSchema.shape.card.extend({ count: recipeSchema.shape.count }) }).optional(),
 }) satisfies z.ZodType<ShownPrice>
 

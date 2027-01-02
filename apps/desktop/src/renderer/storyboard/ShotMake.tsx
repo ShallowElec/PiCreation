@@ -97,7 +97,7 @@ export function MakeButton({
   const menu = useState(false)
   const isStarting = useStore(store, (s) => s.starting.has(makingOf(make.shot)) || (make.card !== undefined && s.starting.has(make.card)))
   const isMaking = press ? !!starting : isStarting
-  const mayMake = useStore(store, (s) => holds(s, 'run') && (make.card !== undefined || holds(s, 'edit')))
+  const mayMake = useStore(store, (s) => holds(s, 'run') && ((make.card !== undefined && !make.vary) || holds(s, 'edit')))
   const lost = useStore(store, (s) => (make.card === undefined ? undefined : lostJob(s, make.card)))
   const backend = useStore(store, (s) => s.backend)
   const { shot, card, recipe, stop } = make
@@ -128,7 +128,8 @@ export function MakeButton({
       })
   }
   const waits = !press && lost ? waitLabel(lost) : null
-  const tip = told?.tip ?? (waits && lost ? waitTip(lost) : `${children}${estimateTip(make.cost, !!make.cost?.unpriced, rate)}`)
+  const estimate = `${children}${estimateTip(make.cost, !!make.cost?.unpriced, rate)}`
+  const tip = told?.tip ?? (waits && lost ? waitTip(lost) : make.vary ? `${estimate}，换用随机种子` : estimate)
   const button = (
     <button
       type="button"
@@ -296,6 +297,7 @@ export function ShotCell({
   ways,
   choices,
   primary = false,
+  video,
   offerTranslation = false,
 }: {
   store: Store
@@ -305,9 +307,14 @@ export function ShotCell({
   ways: MakeWays
   choices: readonly { id: string; name: string }[]
   primary?: boolean
+  /** A single shot gives this clip its own failure and priced retry, without taking away the still's controls. */
+  video?: string | undefined
   offerTranslation?: boolean
 }) {
-  const run = useStore(store, (s) => runOf(s, shot, make?.card))
+  const run = useStore(store, (s) => {
+    const active = runOf(s, shot, make?.card)
+    return active?.state === 'failed' && active.node === video ? undefined : active
+  })
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const failed = run?.state === 'failed' && !run.interrupted
   // A card whose run failed is made again by the ways of its failure, but another picture will do as well.

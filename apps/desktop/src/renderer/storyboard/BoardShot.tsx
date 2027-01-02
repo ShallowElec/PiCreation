@@ -6,20 +6,25 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'r
 import { failed } from '../actions'
 import { AgentMark } from '../agent/AgentMark'
 import { filmPiece } from '../agent/marks'
+import { busy } from '../canvas/cardControls/run'
 import { Flyout } from '../chrome/Flyout'
 import * as icon from '../icons'
 import { videoFromShot } from '../pages'
 import { moveInMenu } from '../popover'
+import type { VideoSetup } from '../state/workspace'
+import { holds, useStore } from '../store'
 import { toast } from '../toast'
 import { BoardReferences } from './BoardReferences'
 import type { BoardAccess, BoardRow, ShotActions } from './boardRows'
 import type { StoryShot } from './draft'
 import { ShotGeneration, type Choosing } from './ShotGeneration'
 import { ShotCell, type MakeWays } from './ShotMake'
-import { drawingCard, type ShotMake } from './shotMakes'
+import { drawingCard, makingOf, type ShotMake } from './shotMakes'
 import { resolveShotMedia, ShotThumbImage, stillUrl } from './shotPresentation'
-import { ShotState } from './ShotState'
+import { runOf, ShotState } from './ShotState'
 import { ShotSteps } from './ShotSteps'
+import { ShotVideo } from './ShotVideo'
+import { videoCard } from './videoOrder'
 
 const SIZES = ['大远景', '远景', '全景', '中远景', '中景', '中近景', '近景', '特写', '大特写']
 const MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持']
@@ -155,7 +160,7 @@ function References({ access: { store, editable }, film, row, choices, validChoi
             )
           })}
         </div>
-      ) : !choices.length && !refStatus.missing.length && !refStatus.withNames.length ? (
+      ) : !choices.length && !refStatus.missing.length && !refStatus.withNames.length && !refStatus.detail ? (
         <span>项目中还没有图片</span>
       ) : null}
     </section>
@@ -230,7 +235,7 @@ function Tags(props: Props) {
   const entered = (key: Field) => (key === 'imageIds' ? shot.imageIds.length > 0 || !!refStatus.withNames.length : !!shot[key]?.trim())
   const empty = fields.filter((key) => !entered(key))
   const refs = [refStatus.validCount > 0 && `${refStatus.validCount} 张`, ...refStatus.withNames].filter(Boolean).join('、')
-  const warning = [refStatus.label, refStatus.unsupported && '不支持参考图'].filter(Boolean).join('，')
+  const warning = refStatus.warning
   const field = fields.find((key) => key === popup)
   const editing = popup === 'add' || popup === 'source' || field
   const fromAdd = popup === 'add' || (field && !entered(field) && (field !== 'imageIds' || !warning))
@@ -283,7 +288,7 @@ function Tags(props: Props) {
           className="shot-gap-action"
           aria-label={refStatus.missing.length ? `缺参考图：${warning}` : warning}
           aria-expanded={popup === 'imageIds'}
-          data-tip={warning}
+          data-tip={refStatus.detail ?? warning}
           onClick={() => toggle('imageIds')}
         >
           <icon.Alert />
@@ -428,6 +433,16 @@ export function BoardShot(props: Props) {
   const picking = actions.usingVersion?.shot === shot.id ? actions.usingVersion : null
   const intended = picking?.version ?? current
   const still = intended?.source.kind === 'image' ? intended : undefined
+  const documentId = useStore(store, (s) => s.documentId)
+  const running = useStore(store, (s) => busy(runOf(s, shot.id, make?.card)))
+  const starting = useStore(store, (s) => s.starting.has(makingOf(shot.id)))
+  const card = still && videoCard(doc, shot.id, still.card)
+  // A refusal can be the only event for a submission, with no running state before it.
+  const ordered = useStore(store, (s) => !!card && s.ordered.includes(card.id))
+  const [video, setVideo] = useState<string>()
+  const frame = still && JSON.stringify([documentId, still.card, still.result.asset, still.source.asset])
+  const expanded = !!video && video === frame && !running && !ordered && editable
+  if (video && !expanded) setVideo(undefined)
   const [waiting, setWaiting] = useState(false)
   const opening = useRef(false)
   // Going back to the wall or stepping to another shot ends this visit, even if the same shot is opened again.
@@ -437,8 +452,8 @@ export function BoardShot(props: Props) {
     },
     [],
   )
-  const openVideo = async (from: Version) => {
-    if (!editable || opening.current) return
+  const openVideo = async (from: Version, canvas?: VideoSetup) => {
+    if (!editable || opening.current || starting || running) return
     opening.current = true
     setWaiting(true)
     const { here } = store.operation()
@@ -449,6 +464,7 @@ export function BoardShot(props: Props) {
       const saved = await actions.saveForVideo()
       if (!opening.current || !here()) return
       if (!saved) return void toast('分镜未保存，未打开视频草稿')
+      if (!holds(store.state, 'edit')) return
       const shown = shotVersions(store.state.doc, shot.id).find((version) => version.inUse)
       if (
         shown?.card !== from.card ||
@@ -458,7 +474,8 @@ export function BoardShot(props: Props) {
         toast('镜头画面已更改，请重新选择')
         return
       }
-      videoFromShot(store, from.card)
+      if (canvas) videoFromShot(store, from.card, canvas)
+      else setVideo(JSON.stringify([documentId, shown.card, shown.result.asset, shown.source.asset]))
     } finally {
       if (opening.current) setWaiting(false)
       opening.current = false
@@ -489,8 +506,11 @@ export function BoardShot(props: Props) {
                     ref={version.inUse ? chosen : undefined}
                     aria-label={`版本 ${i + 1}`}
                     aria-pressed={version.inUse}
-                    disabled={!editable || !!actions.usingVersion || waiting}
-                    onClick={() => actions.onUse(shot.id, version)}
+                    disabled={!editable || !!actions.usingVersion || waiting || starting}
+                    onClick={() => {
+                      setVideo(undefined)
+                      actions.onUse(shot.id, version)
+                    }}
                   >
                     {url && <ShotThumbImage key={url} src={url} alt="" fallback="暂无画面" />}
                     {version.source.kind === 'video' && <icon.Film />}
@@ -519,31 +539,38 @@ export function BoardShot(props: Props) {
           }
         }}
       />
-      <Tags {...props} />
+      {!expanded && <Tags {...props} />}
       <div className="shot-actions">
-        <Parameters {...props} />
-        <ShotCell
-          store={store}
-          episode={film.activeEpisode}
-          shot={shot.id}
-          make={make}
-          ways={ways}
-          choices={choices}
-          primary={primary && !still}
-          offerTranslation={editable && !picking && !waiting}
-        />
-        {still && (
-          <button
-            type="button"
-            className={primary ? 'story-btn primary' : 'story-btn'}
-            disabled={!editable || waiting}
-            aria-busy={waiting}
-            data-tip="在画布中生成视频"
-            onClick={() => void openVideo(still).catch(failed)}
-          >
-            <icon.Film />
-            {waiting ? '正在打开…' : '生成视频'}
-          </button>
+        {!expanded && (
+          <>
+            <Parameters {...props} />
+            <ShotCell
+              store={store}
+              episode={film.activeEpisode}
+              shot={shot.id}
+              make={running && still ? undefined : make}
+              video={card?.id}
+              ways={ways}
+              choices={choices}
+              primary={primary && !still}
+              offerTranslation={editable && !picking && !waiting}
+            />
+          </>
+        )}
+        {still && !running && (
+          <ShotVideo
+            key={frame}
+            access={props.access}
+            shot={shot.id}
+            frame={still}
+            card={card}
+            actions={actions}
+            primary={primary}
+            expanded={expanded}
+            waiting={waiting}
+            open={(canvas) => void openVideo(still, canvas).catch(failed)}
+            close={() => setVideo(undefined)}
+          />
         )}
       </div>
     </article>

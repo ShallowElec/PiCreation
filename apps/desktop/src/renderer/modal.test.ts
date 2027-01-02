@@ -1,7 +1,7 @@
-import { createElement, type ReactNode } from 'react'
+import { createElement, useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
-import { covered, holdModal, ownsKeys, useDismiss, useEscapeBack } from './modal'
+import { covered, held, holdModal, ownsKeys, useDismiss, useEscapeBack } from './modal'
 import { Popover } from './popover'
 
 /** What listens for keys on the window. */
@@ -42,6 +42,34 @@ it.each([
   const release = new Map(opened.map(([name, above]) => [name, hold(name, above)]))
   for (const name of closed) release.get(name)?.()
   expect(['settings', 'files', 'ask'].filter(ownsKeys)).toEqual([owner])
+})
+
+it('an Escape on the body closes one step even when its hold is released before the next window listener runs', async () => {
+  function Shot() {
+    const [expanded, setExpanded] = useState(true)
+    useEscapeBack('video', () => setExpanded(false), expanded)
+    return expanded ? '视频参数' : '单镜'
+  }
+  const page = mount(createElement(Shot))
+  const press = async (key: string, flags: { isComposing?: boolean; defaultPrevented?: boolean } = {}) => {
+    let reachedPage = true
+    const event = { key, target: document.body, ...flags, stopImmediatePropagation: () => void (reachedPage = false) }
+    // A browser can run React's cleanup between native listeners. The page takes Escape only with no hold left.
+    for (const listener of [...heard]) {
+      await page.settle(() => listener(event))
+      if (!reachedPage) break
+    }
+    const back = reachedPage && !held() && key === 'Escape'
+    return [back ? '总览' : page.text(), reachedPage]
+  }
+  const menu = hold('model', true)
+  expect(await press('Escape')).toEqual(['视频参数', true])
+  menu()
+  expect(await press('Enter')).toEqual(['视频参数', true])
+  expect(await press('Escape', { isComposing: true })).toEqual(['视频参数', true])
+  expect(await press('Escape', { defaultPrevented: true })).toEqual(['视频参数', true])
+  expect(await press('Escape')).toEqual(['单镜', false])
+  expect(await press('Escape')).toEqual(['总览', true])
 })
 
 it.each<[string, (close: () => void) => ReactNode]>([

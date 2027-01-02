@@ -47,8 +47,9 @@ export function pastShown(
   now: Pick<Estimate, 'cost' | 'hourly'>,
   { cost: told, hourly = [] }: Pick<ShownStep, 'cost' | 'hourly'>,
   said: Cost[],
+  leeway = LEEWAY,
 ): CallCheck['dearer'] {
-  const agreed = told.map((c) => ({ ...c, amount: c.amount * LEEWAY }))
+  const agreed = leeway === 1 ? told : told.map((c) => ({ ...c, amount: c.amount * leeway }))
   if (!beyond({ cost: agreed, unpriced: [], hourly }, { ...now, unpriced: [] }).past.cost.length) return undefined
   if (!told.length) return { why: '运行前未显示价格' }
   const was = list(told)
@@ -56,7 +57,8 @@ export function pastShown(
 }
 
 /** What a page showed of making `of` pictures of a recipe, for `left` of them. */
-export const shareOf = ({ cost, hourly }: ShownPrice, left: number, of: number): ShownPrice => ({
+export const shareOf = ({ cost, hourly, video }: ShownPrice, left: number, of: number): ShownPrice => ({
+  ...(video && { video }),
   ...(cost && { cost: { ...cost, amount: (cost.amount * left) / of } }),
   ...(hourly && { hourly: { ...hourly, card: { ...hourly.card, count: left } } }),
 })
@@ -77,16 +79,20 @@ export async function dearer(
   const [one, before] = await Promise.all([check(recipe), hourly && check({ ...recipe, ...hourly.card })])
   if (!one.ok) throw new Error(one.reason ?? '不支持当前参数：检查模型设置')
   const { cost, hourly: now } = priceOf(recipe, recipe.count - skip, one)
-  const sameRate = hourly && now && !pastShown({ cost: [now.rate] }, { cost: [hourly.rate] }, [now.rate])
+  // A single shot orders one clip with an exact first frame and length. There is no size rounding between steps.
+  const leeway = shown?.video ? 1 : LEEWAY
+  const sameRate = hourly && now && !pastShown({ cost: [now.rate] }, { cost: [hourly.rate] }, [now.rate], leeway)
+  if (shown?.video && now && !sameRate) return { why: '显卡费率已变，请重新确认', one }
   if (!cost) {
     if (said) return { why: `现在的价格未知，运行前显示的是 ${money(said)}`, one }
+    if (shown?.video && !now) return { why: '视频价格未知，请重新确认', one }
     if (hourly && now && !sameRate) return { why: `显卡费率从 ${money(hourly.rate)} 涨到 ${money(now.rate)}/显卡小时`, one }
     return shown ? null : { why: '运行前未显示价格', one }
   }
   if (sameRate && !said) return null
   const then = sameRate && hourly && before?.cost && priceOf(recipe, hourly.card.count, before).cost
   const asSaid = said && then && then.amount > 0 ? { ...cost, amount: (cost.amount * said.amount) / then.amount } : cost
-  const past = pastShown({ cost: [asSaid] }, { cost: said ? [said] : [] }, [cost])
+  const past = pastShown({ cost: [asSaid] }, { cost: said ? [said] : [] }, [cost], leeway)
   return past ? { why: past.why, one } : null
 }
 

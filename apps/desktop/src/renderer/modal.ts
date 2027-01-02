@@ -83,7 +83,10 @@ export function useEscapeBack(name: string, back: () => void, on = true): void {
     if (!on) return
     const release = holdModal(name)
     const key = (e: KeyboardEvent) => {
-      if (escapes(e) && ownsKeys(name)) latest.current()
+      if (e.defaultPrevented || !escapes(e) || !ownsKeys(name)) return
+      // Closing can release our hold before the next window listener sees this very same Escape.
+      e.stopImmediatePropagation()
+      latest.current()
     }
     window.addEventListener('keydown', key)
     return () => {

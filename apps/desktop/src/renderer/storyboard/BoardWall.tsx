@@ -124,7 +124,7 @@ function Cell({
   const clock = `${editable && length.clips <= 1 ? '编辑' : '查看'}镜头 ${num} 时长`
   const text = shot.action.trim() || shot.sound.trim()
   const notes = !hideNotes && [shot.size, shot.camera, shot.people, shot.scene, shot.action.trim() && shot.sound].filter(Boolean)
-  const issue = [refStatus.label, refStatus.unsupported && '不支持参考图'].filter(Boolean).join('，')
+  const issue = refStatus.warning
   const more = `镜头 ${num} 更多操作`
   const { className, ...events } = drag
   return (
@@ -153,7 +153,7 @@ function Cell({
         <span className="wall-notices">
           {media?.kind === 'ref' && <span>参考图</span>}
           {issue && (
-            <button type="button" className="shot-gap-action" data-tip={issue} onClick={() => ways.details(shot.id)}>
+            <button type="button" className="shot-gap-action" data-tip={refStatus.detail ?? issue} onClick={() => ways.details(shot.id)}>
               <icon.Alert />
               <span>{issue}</span>
             </button>

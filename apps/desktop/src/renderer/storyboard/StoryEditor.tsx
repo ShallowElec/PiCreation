@@ -5,7 +5,7 @@
  */
 import { CommandError, equal, type ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type Episode, type FilmEdit } from '@picreation/kernel/shared/film'
-import { castOf, readImage } from '@picreation/kernel/shared/image'
+import { cardSettings } from '@picreation/kernel/shared/shotPlaces'
 import { withJoined } from '@picreation/kernel/shared/editCut'
 import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
@@ -177,9 +177,9 @@ export function StoryEditor({ store, mode }: { store: Store; mode: 'script' | 'b
   useStore(store, (s) => s.settings)
   const refOf = (shot: StoryShot) => {
     const card = mode === 'board' ? drawingCard(doc, shot) : linked(shot.id)
-    if (card === undefined) return shotRefStatus(shot, validChoiceIds, film, startCast(store, doc, episode, shot))
-    const recipe = readImage(doc.nodes[card])?.recipe
-    return shotRefStatus(shot, validChoiceIds, film, recipe ? castOf(doc, card, recipe, backend) : startCast(store, doc, episode, shot))
+    const hasInputs = card !== undefined || shot.imageIds.length || cardSettings(doc.nodes, { shotId: shot.id }).length
+    const plan = hasInputs ? startCast(store, doc, episode, shot, card) : undefined
+    return shotRefStatus(shot, validChoiceIds, film, plan)
   }
   const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 

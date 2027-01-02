@@ -15,6 +15,7 @@ import { shotShows } from '@picreation/kernel/shared/shots'
 import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
+import { videoDraftIssue } from '../../actions/image'
 import { MOD } from '../../labels'
 import { goTo } from '../../pages'
 import { jump } from '../../places/places'
@@ -135,29 +136,43 @@ export function useAdding(a: Adding) {
 
   /** The same action from a card's toolbar, its menu and the storyboard. Ask only if the chosen model cannot take it. */
   const fromPicture = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point, video?: ShotVideo) => {
-    if (category === 'video' ? a.imageToVideo(id) : a.drawFrom(id)) return
+    if (!video?.recipe && (category === 'video' ? a.imageToVideo(id) : a.drawFrom(id))) return
     const item = scene.byId.get(id)
-    if (!item) return
+    if (!item) {
+      if (video) toast('镜头画面已更改，请回到分镜重新选择')
+      return
+    }
     const { x, y, w, h } = item.rect
+    const world = { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }
+    if (video?.recipe) {
+      const { recipe, cast, castOut } = video
+      startDraft(world, [{ from: id, role: 'first' }], recipe, { moves: id, cast, castOut, boardChoice: true })
+      return
+    }
     const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
     const by = from ? a.measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
-    const world = { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }
     setOpened({ kind: 'add', at, world, from: { from: 'output', node: id, category }, by, video })
   }
 
   /** A different version can arrive while the canvas opens, or while a model or run location is being chosen. */
-  const stillChosen = ({ card, shot, asset }: ShotVideo) => {
+  const stillChosen = (video: ShotVideo) => {
+    const { card, shot, asset } = video
     const s = store.state
-    if (s.home || s.workspace !== 'canvas' || s.place.place !== 'canvas' || !holds(s, 'edit')) return false
-    if (s.focusShot !== shot || s.selected.size !== 1 || !s.selected.has(card)) return false
+    if (s.home || s.workspace !== 'canvas' || s.place.place !== 'canvas' || !holds(s, 'edit') || s.focusShot !== shot) return false
     const shown = shotShows(s.doc, shot)
     if (!shotAt(s.doc.nodes, shot) || shown?.card !== card || shown.source.kind !== 'image' || shown.source.asset !== asset) {
       toast('镜头画面已更改，请回到分镜重新选择')
       return false
     }
+    if (s.selected.size !== 1 || !s.selected.has(card)) return false
     if (a.draftRef.current || (s.awaitingStart && s.awaitingStart.picture === undefined)) {
       toast('先完成或收起当前草稿')
       return false
+    }
+    if (video.recipe) {
+      const issue = videoDraftIssue(s.backend, video)
+      if (issue) toast(issue)
+      return !issue
     }
     if (!canStartFromPicture(s.backend, 'video')) {
       toast('没有可用的图生视频模型', 6000, { label: '引擎与平台', run: () => jump(store, { place: 'engines' }) })

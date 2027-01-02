@@ -147,8 +147,13 @@ export interface GpuRunDeps {
  */
 export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
   return {
+    ...(runner.cancelMachine && { cancelMachine: runner.cancelMachine.bind(runner) }),
     generate: async (job, hooks) => {
-      const place = deps.model(job.recipe.model, job.account)
+      // A receipt follows the worker that owns it, not the model's current default location.
+      const original = hooks.from?.machine
+      const place: ReturnType<GpuRunDeps['model']> = original
+        ? { cloud: false, machine: original.id }
+        : deps.model(job.recipe.model, job.account)
       const machine = place?.machine
       const local = onThisMachine(place)
       const progress: typeof hooks.progress = (p) => {
@@ -164,7 +169,7 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
         if (error instanceof PluginGone && error.code) throw new RunFailure(error.message, { code: error.code })
         if (!(error instanceof PluginError)) throw error
         // An engine still starting as the run began has listed its models since.
-        const now = deps.model(job.recipe.model, job.account) ?? place
+        const now = original ? place : (deps.model(job.recipe.model, job.account) ?? place)
         const limits = now?.limits
         throw runFailure(error, {
           recipe: job.recipe,

@@ -9,6 +9,7 @@ import {
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
 import { shotsNaming, withNamedShots } from '@picreation/kernel/shared/shotNames'
+import { describe } from '@picreation/kernel/shared/shotWords'
 import { withBinding } from '@picreation/kernel/shared/storyboard'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
@@ -23,6 +24,7 @@ import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import { useStore, type Store } from '../store'
+import { drawingCard, startCast } from '../storyboard/shotMakes'
 import { OlderElsewhere } from './OlderElsewhere'
 import { ScriptPeople } from './ScriptPeople'
 import { isUnsaved, SettingNotes, SettingPicture } from './SettingPicture'
@@ -158,6 +160,33 @@ function MediaPreview({ source }: { source: FilmSource }) {
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => !compatibleReference(entity, source))
 
+/** Binding a setting and sending its picture are separate choices. Say which one this shot can use before the click. */
+function settingUse(plan: ReturnType<typeof startCast> | undefined, entity: Entity, notes: string) {
+  if (!plan || !takesPictures(entity)) return
+  const member = plan.cast.find(({ entityId }) => entityId === entity.id)
+  if ((plan.own || plan.excluded?.includes(entity.id)) && !member) return '这张卡片单独选过设定，请在画布中调整。'
+  const full = member?.lacks === 'full'
+  if (!plan.noRefs && !full && !plan.source) return
+  if (plan.conflict) return `${plan.conflict}，请换模型或移除手选参考图。`
+  if (plan.source?.asset) {
+    const pictures =
+      member?.pictures ??
+      currentRevision(entity)
+        .references.filter(({ kind }) => kind === 'image')
+        .map(({ asset }) => asset)
+    if (pictures.includes(plan.source.asset))
+      return `${entity.name}的设定图将作为原图上传。${pictures.length > 1 ? '其余设定图不会上传。' : ''}`
+  }
+  const reason = plan.source?.label ?? (full ? '参考图已满' : '此镜的模型不支持参考图')
+  const picture = `${entity.name}的${member?.sent.length ? '其余' : ''}设定图不会上传`
+  const words = !plan.accepts.prompt
+    ? '此模型也不接收提示词，请换模型。'
+    : describe(member ?? { name: entity.name, description: notes })
+      ? '改用说明中的文字，外观可能不同。'
+      : '请在上方补写说明。'
+  return `${reason}，${picture}。${words}`
+}
+
 export function Library({ store, film, onChange, readOnly, onUse, onPreview, preview, onClose, shotId, useLabel }: LibraryProps) {
   const [asked, setTab] = useState<Tab>('materials')
   const tab = asked === 'source' && !preview ? 'materials' : asked
@@ -194,6 +223,12 @@ export function Library({ store, film, onChange, readOnly, onUse, onPreview, pre
   const materialRefs = useRef(new Map<string, HTMLElement>())
   const episode = activeEpisode(film)
   const shot = shotId ? episode.shots.find((item) => item.id === shotId) : undefined
+  const row = tab === 'entities' && shotId ? episode.story.shots.find((item) => item.id === shotId) : undefined
+  const doc = useStore(store, (s) => row && s.doc)
+  const backend = useStore(store, (s) => row && s.backend)
+  useStore(store, (s) => row && s.boardPicks)
+  useStore(store, (s) => row && s.settings)
+  const plan = row && doc && backend?.models.length ? startCast(store, doc, episode, row, drawingCard(doc, row)) : undefined
   const sources = canvasMedia(store)
   const canvasAssets = new Set(film.materials.map((material) => material.source.asset))
   const canvasSources = sources.filter((source) => {
@@ -691,6 +726,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onPreview, pre
               const frozen = isFrozen(film, store.state.doc.nodes, entity)
               const older = olderShots(film, entity.id)
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
+              const notice = settingUse(plan, entity, current.notes)
               const usableMaterials = film.materials.filter(
                 ({ source }) => compatibleReference(entity, source) && !current.references.some((ref) => ref.asset === source.asset),
               )
@@ -842,12 +878,13 @@ export function Library({ store, film, onChange, readOnly, onUse, onPreview, pre
                       )}
                     </>
                   )}
+                  {notice && <em role="status">{notice}</em>}
                   {shotId && (
                     <div className="film-library-assignment">
                       <span>{assigned ? (assigned.revisionId === entity.current ? '当前版本' : '旧版本') : '未用于此镜'}</span>
                       {(!assigned || assigned.revisionId === entity.current) && (
                         <button type="button" disabled={readOnly || !!assigned} onClick={() => assign(entity)}>
-                          {assigned ? '已用于此镜' : '用于此镜'}
+                          {assigned ? (notice ? '已选设定' : '已用于此镜') : '用于此镜'}
                         </button>
                       )}
                       {assigned && assigned.revisionId !== entity.current && (

@@ -555,7 +555,11 @@ it('closes the export dialog with Escape', async () => {
   await page.settle()
 
   // The button pressed last may be gone, so the window hears the key, not the dialog.
-  await page.settle(() => keys.forEach((heard) => heard({ key: 'Escape' })))
+  await page.settle(() => {
+    let stopped = false
+    const event = { key: 'Escape', stopImmediatePropagation: () => (stopped = true) }
+    for (const heard of keys) if (!stopped) heard(event)
+  })
 
   expect(onClose).toHaveBeenCalledOnce()
 })

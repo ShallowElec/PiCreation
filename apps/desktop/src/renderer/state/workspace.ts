@@ -49,7 +49,7 @@ export interface AwaitedStart {
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
    */
   picture?: string
-  /** A copy already has a chosen model. Installing a different one does not authorize running it instead. */
+  /** A copy or a video configured on the storyboard has a chosen model. Installing another does not authorize running it instead. */
   keepModel?: true
   /** What that picture is run with as the person last knew it, which someone else may change while another project is open. */
   runsWith?: RunsWith
@@ -87,6 +87,12 @@ export interface StartDraft {
   picked?: boolean | undefined
   /** The model they picked for this computer to start with under 其他模型, by the id of what it is offered. */
   offer?: string | undefined
+}
+
+/** The storyboard's own recipe, before its shot's words are added. Without a model the canvas still offers its chooser. */
+export interface VideoSetup extends Pick<Draft, 'cast' | 'castOut'> {
+  recipe?: Recipe | undefined
+  on?: string | undefined
 }
 
 /** A project deleted while it was the open one, or only taken off the list with `forget` (`State.toRemove`). */
@@ -297,7 +303,7 @@ interface PersonalWorkspace {
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
   /** The still chosen on the storyboard to start a video from, until the canvas takes it or another page opens. */
-  draftVideo: { card: string; shot: string; asset: string } | null
+  draftVideo: ({ card: string; shot: string; asset: string } & VideoSetup) | null
   /**
    * What was typed on 添加机器's first step, kept when the page is left by ‹ or Escape so going back finds it, and
    * cleared by its 取消 or once the machine is added. Not saved.

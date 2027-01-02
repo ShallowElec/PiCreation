@@ -3447,6 +3447,25 @@ it.each<[string, Scope[], Partial<ImageParams>]>([
   expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1', draftVideo: null })
 })
 
+it('keeps the video model chosen on the storyboard when it disappears instead of substituting another in the draft', async () => {
+  const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
+  const draft: act.Draft = {
+    at: { x: 0, y: 0 },
+    recipe: { ...recipe, output: 'video' },
+    inputs: [{ from: 'n1', role: 'first' }],
+    moves: 'n1',
+    boardChoice: true,
+  }
+  const change = vi.fn()
+  const create = vi.fn()
+  const page = mount(drafted(store, { draft, change, create }))
+  const { backend } = store.state
+  await page.settle(() => store.set({ backend: { ...backend, models: backend.models.map((model) => ({ ...model, id: 'other' })) } }))
+  expect(page.said()).toContainEqual(expect.stringContaining('找不到所选模型'))
+  expect(change).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('a video draft has a way back to the shot it follows without asking to run', async () => {
   const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
   store.set({ doc: { nodes: { ...store.state.doc.nodes, ...storyOf('s1', '船靠岸') }, edges: {} } })

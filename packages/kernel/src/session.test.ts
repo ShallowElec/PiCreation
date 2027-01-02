@@ -42,8 +42,9 @@ import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
-import type { NamedPlaces, ShownPrice } from './shared/places'
-import { Backends, nothing, requestFor, type BackendCalls, type Call, type Job } from './backend'
+import { shownPriceSchema, type NamedPlaces, type ShownPrice } from './shared/places'
+import { Backends, nothing, requestFor, Unsubmitted, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
+import { gpuRunner } from './gpu/fixes'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
@@ -6459,31 +6460,40 @@ describe('a card of a shot, made with the people and places of the shot', () => 
   const refs = (settings: Record<string, Setting>, version = 'v1') =>
     Object.keys(settings).map((entityId) => ({ entityId, revisionId: version }))
 
-  /** A session whose backend offers model `m` with `able` and `limits`, with the requests it was sent. */
+  /** A session whose backend offers the requested model with `able` and `limits`, with the requests it was sent. */
   async function shoot(
     able: string[] = ['text-to-image', 'text-to-video', 'references'],
     imageInputs: object = {},
     settings: Record<string, Setting> = { lin: LIN, dock: DOCK },
     own: Partial<Recipe> = { prompt: '' },
+    submit?: (hooks: GenerateHooks) => Promise<void>,
   ) {
     const sent: GenerateRequest[] = []
     const checked: Job[] = []
-    const model = { id: 'm', name: 'M', capabilities: able, tiers: [], imageInputs }
+    const model = {
+      id: own.model ?? 'm',
+      name: 'M',
+      capabilities: able,
+      tiers: [],
+      imageInputs,
+      ...(able.includes('image-to-video') && { creative: { motion: { mode: 'prompt' } } }),
+    }
     const cloud = { ...model, id: 'cloud', name: 'Cloud', capabilities: ['text-to-image', 'references'] }
     const using: SessionBackends = {
       ...backends,
-      offering: (account) => ({ models: account ? [model, cloud] : [model], backends: [] }) as unknown as Offering,
-      // Each picture it is given costs more, as on a platform that charges by them.
+      offering: (account) => ({ models: account && model.id !== cloud.id ? [model, cloud] : [model], backends: [] }) as unknown as Offering,
+      // The clip is priced per request; the image model charges by the pictures it receives.
       check: async (job) => {
         checked.push(job)
-        return { ok: true, cost: yuan(job.inputs.length) }
+        return { ok: true, cost: yuan(job.recipe.output === 'video' && job.recipe.model === 'cloud' ? price : job.inputs.length) }
       },
       runner: (assetPath) => {
         const { generate, ...rest } = backends.runner(assetPath)
         return {
           ...rest,
-          generate: (job, hooks) => {
+          generate: async (job, hooks) => {
             sent.push(requestFor(job, 0, { controls: [] }, (asset) => asset, dir))
+            if (submit) await submit(hooks)
             return generate(job, hooks)
           },
         }
@@ -6519,8 +6529,239 @@ describe('a card of a shot, made with the people and places of the shot', () => 
       if (!outcome.ok) throw new Error(outcome.message)
     }
     const fresh = () => freshness(session.bus.document, id)
-    return { ...opened, id, at, run, put, fresh, save, entity, record, checked }
+    return { ...opened, id, at, run, put, fresh, save, entity, record, checked, using }
   }
+
+  async function clipOrder(settings: Record<string, Setting> = {}, submit?: (hooks: GenerateHooks) => Promise<void>) {
+    const shot = await shoot(
+      ['image-to-video', 'references'],
+      {},
+      settings,
+      { output: 'video', model: 'cloud', duration: 5, fps: 24, prompt: '' },
+      submit,
+    )
+    const { session, id, create, save, record } = shot
+    const results = [file('a'), file('b')].map((asset) => ({ asset, width: 96, height: 64 }))
+    const node = create({ ...params(), recipe: null, shotId: 's1', results })
+    save(record('episode-1/s1', 'shot', { references: refs(settings), card: id }))
+    const connected = session.execute(
+      { command: 'edge.connect', args: { from: { node, port: 'image' }, to: { node: id, port: 'first' } } },
+      undefined,
+    )
+    if (!connected.ok) throw new Error(connected.message)
+    const job = session.job(id, undefined)
+    if (typeof job === 'string') throw new Error(job)
+    const quote = await session.checkNew(job.recipe, [{ node, role: 'first' }], undefined, { shotId: 's1' })
+    const start = (on = 'fal') => {
+      const told = shownPriceSchema.parse({
+        cost: quote.cost,
+        video: { shot: 's1', first: { node, asset: file('a') }, on, key: quote.videoKey },
+      })
+      session.generate([id], undefined, { prices: { [id]: told } })
+    }
+    return { ...shot, node, start }
+  }
+
+  it.each([
+    ['first frame', '镜头画面已更改'],
+    ['location', '运行位置已更改'],
+    ['length', '视频参数已更改'],
+    ['model field', '视频参数已更改'],
+    ['motion', '视频参数已更改'],
+    ['prompt', '视频参数已更改'],
+    ['negative', '视频参数已更改'],
+    ['setting removed', '视频参数已更改'],
+    ['setting picture replaced', '视频参数已更改'],
+    ['slight price increase', '运行前显示的是 ¥0.25'],
+    ['source attached', null],
+    ['same price', null],
+    ['discount', null],
+  ] as const)('checks the terms of a queued storyboard video before it can charge for a clip: %s', async (change, refusal) => {
+    const { session, id, create, idle, at, node, put, save, entity, start } = await clipOrder(
+      change.startsWith('setting') ? { dock: DOCK } : {},
+    )
+    // A collaborator can edit the card before the kernel admits it or later, while another picture holds its lane.
+    if (change === 'length') put({ recipe: { duration: 3 } }, 'image.setRecipe')
+    if (change === 'model field') put({ recipe: { plugins: { workflow: { fast: true } } } }, 'image.setRecipe')
+    if (change === 'setting removed') put({ entityId: 'dock' }, 'image.takeSettingOff')
+    if (change === 'source attached')
+      put({ recipe: { source: { model: 'cloud', plugin: 'flow', asset: `${'c'.repeat(64)}.json` } } }, 'image.setRecipe')
+    session.generate([create(params({ count: 1 }))])
+    start(change === 'location' ? 'another' : 'fal')
+    if (change === 'prompt') put({ recipe: { prompt: '换到山顶' } }, 'image.setRecipe')
+    if (change === 'negative') put({ recipe: { negative: '雨' } }, 'image.setRecipe')
+    if (change === 'motion') {
+      const motion = {
+        subject: '纸船',
+        points: [
+          { x: 0, y: 0.8, t: 0 },
+          { x: 0.8, y: 0.2, t: 1 },
+        ],
+      }
+      put({ recipe: { creation: { motion } } }, 'image.setRecipe')
+    }
+    if (change === 'setting picture replaced') save(entity('dock', { ...DOCK, pictures: [file('c')] }))
+    if (change === 'first frame') session.execute({ command: 'image.setCurrent', args: { id: node, index: 1 } }, undefined)
+    if (change === 'slight price increase') price = 0.251
+    if (change === 'discount') price = 0.2
+    await idle()
+    expect(at().results.length).toBe(refusal ? 0 : 1)
+    expect(session.ledger.total()).toEqual(refusal ? [] : [yuan(0.2)])
+    const failures = session.runs.states()
+    expect(failures).toMatchObject(refusal ? [{ node: id, state: 'failed' }] : [])
+    expect(at().results[0]?.made?.inputs).toEqual(refusal ? undefined : [{ role: 'first', node, asset: file('a') }])
+    if (!refusal) return
+    expect(failures[0]).toMatchObject({ message: expect.stringContaining(refusal) })
+  })
+
+  /** Quit with just the worker's key on disk. On return the model defaults to a different machine. */
+  async function heldClip(waitForLane = false, accepted = false) {
+    const uploading = Promise.withResolvers<void>()
+    const { id, node, start, session, using } = await clipOrder({ dock: DOCK }, async (hooks) => {
+      await hooks.submitted(0, { machine: 'remote', key: 'clip' })
+      return new Promise<never>((_, reject) => {
+        hooks.signal.addEventListener('abort', () => reject(hooks.signal.reason), { once: true })
+        uploading.resolve()
+      })
+    })
+    start()
+    await uploading.promise
+    await session.close(true)
+    const lookups: string[] = []
+    const cancelled: JobState[] = []
+    class Worker {
+      readonly #cancelled = cancelled
+
+      async cancelMachine(_: string, state: JobState) {
+        this.#cancelled.push(state)
+      }
+
+      async generate(job: Job, hooks: GenerateHooks) {
+        const { state, machine } = hooks.from ?? {}
+        if (machine?.collect) {
+          lookups.push((state as { key: string }).key)
+          if (!accepted) throw new Unsubmitted('远程机器尚未接收视频任务')
+          hooks.progress({ fraction: 0.6, phase: '取回视频' })
+          const file = await mp4('collected.mp4', 12)
+          return hooks.made(0, {
+            outputs: [{ kind: 'video', file, mime: 'video/mp4', width: 16, height: 16, duration: 0.5, fps: 24 }],
+            cost: yuan(0.2),
+          })
+        }
+        hooks.verifyVideo?.(job, 'fal')
+        await backends.runner(() => null).generate(job, hooks)
+      }
+    }
+    const original = { id: 'fal', plugin: 'test.original', version: '1' }
+    const other = { id: 'another', plugin: 'test.other', machine: 'another', version: '2' }
+    const remote: SessionBackends = {
+      ...using,
+      laneOf: () => laneAt(other),
+      provenance: (_, sentTo) => ({ app: '1', backend: sentTo === original.id ? original : other, models: [] }),
+      runner: () =>
+        gpuRunner(new Worker(), {
+          model: () => ({ cloud: false, machine: other.machine }),
+          settings: () => [],
+          gpu: () => ({ pressure: 'ok', devices: [], holders: [], others: [] }),
+        }),
+    }
+    const reopen = async (hold = false) => {
+      const next = await open(APP_NODE_TYPES, remote)
+      const progress: RunState[] = []
+      // The UI coalesces short progress reports; capture the queue's reports before they are throttled.
+      const stop = next.session.runs.listen((runs) => progress.push(...runs))
+      next.session.runs.hold(hold)
+      next.session.resume()
+      await next.session.runs.settled()
+      stop()
+      return { ...next, progress }
+    }
+    return { ...(await reopen(waitForLane)), id, node, lookups, cancelled, reopen }
+  }
+
+  it('schedules and credits the worker that accepted a clip, not the model’s new machine', async () => {
+    const { id, session, progress, lookups } = await heldClip(false, true)
+    expect(lookups).toEqual(['clip'])
+    const running = progress.filter((run) => run.node === id && run.state === 'running')
+    expect(running).toContainEqual(expect.objectContaining({ lane: { id: 'machine:remote', slots: 1 }, machine: 'remote' }))
+    expect(running.every((run) => run.lane?.id === 'machine:remote')).toBe(true)
+    expect(readImage(session.bus.document.nodes[id])?.results).toMatchObject([
+      { kind: 'video', made: { provenance: { backend: { id: 'fal', plugin: 'test.original', version: '1' } } } },
+    ])
+    expect(session.ledger.total()).toEqual([yuan(0.2)])
+  })
+
+  it.each([
+    ['same terms', null],
+    ['first frame', '镜头画面已更改'],
+    ['model field', '视频参数已更改'],
+    ['setting', '视频参数已更改'],
+    ['higher price', '运行前显示的是 ¥0.25'],
+  ] as const)(
+    'holds a machine clip with just a key across restarts, then checks the explicit continuation: %s',
+    async (change, refusal) => {
+      const first = await heldClip()
+      const { id, node, lookups } = first
+      const paused = [{ node: id, state: 'queued', paused: true, lane: { id: 'machine:remote', slots: 1 } }]
+      expect(first.runs()).toMatchObject(paused)
+      await first.session.close(true)
+      const { session, runs, idle } = await first.reopen()
+      expect(lookups).toEqual(['clip'])
+      expect(runs()).toMatchObject(paused)
+      expect(session.ledger.total()).toEqual([])
+      if (change === 'first frame') session.execute({ command: 'image.setCurrent', args: { id: node, index: 1 } }, undefined)
+      if (change === 'model field')
+        session.execute({ command: 'image.setRecipe', args: { id, recipe: { plugins: { workflow: { fast: true } } } } }, undefined)
+      if (change === 'setting') session.execute({ command: 'image.takeSettingOff', args: { id, entityId: 'dock' } }, undefined)
+      if (change === 'higher price') price = 0.251
+      session.continueRuns([id], undefined)
+      await idle()
+      const failures = runs()
+      expect(failures).toMatchObject(refusal ? [{ node: id, state: 'failed' }] : [])
+      expect(readImage(session.bus.document.nodes[id])?.results.length).toBe(refusal ? 0 : 1)
+      expect(session.ledger.total()).toEqual(refusal ? [] : [yuan(0.2)])
+      if (!refusal) return
+      expect(failures[0]).toMatchObject({ message: expect.stringContaining(refusal) })
+    },
+  )
+
+  it.each(['before lookup', 'after an empty lookup', 'after a second restart'])('cancels a retained machine key %s', async (when) => {
+    const queued = when === 'before lookup'
+    const { id, session, reopen, lookups, cancelled } = await heldClip(queued)
+    let current = session
+    if (when === 'after a second restart') {
+      await current.close(true)
+      current = (await reopen()).session
+    }
+    current.runs.cancel(id)
+    await current.close(true)
+    const after = await reopen()
+    expect(cancelled).toEqual([{ machine: 'remote', key: 'clip' }])
+    expect(lookups).toEqual(queued ? [] : ['clip'])
+    expect([after.runs(), after.session.ledger.total()]).toEqual([[], []])
+    expect(readImage(after.session.bus.document.nodes[id])?.results).toEqual([])
+  })
+
+  it.each(['refused', 'unanswered', 'accepted'] as const)('allows a provider retry only after a definite refusal (%s)', async (status) => {
+    const { session, id, at, start, idle } = await clipOrder({}, async (hooks) => {
+      const call = hooks.paid!(0, { backend: 'fal', plugin: 'test.fal', platform: 'fal' })
+      await call.sending(yuan(0.25))
+      if (status === 'refused') call.ended()
+      if (status === 'accepted') await call.submitted({ job: 1 })
+      try {
+        await call.sending(yuan(0.25))
+        await call.submitted({ job: 2 })
+      } catch (error) {
+        throw call.failed(error, error)
+      }
+    })
+    start()
+    await idle()
+    expect(at().results.length).toBe(status === 'refused' ? 1 : 0)
+    expect(session.ledger.total()).toEqual(status === 'refused' ? [yuan(0.2)] : [])
+    const pending = status === 'refused' ? [] : [{ node: id, status: status === 'accepted' ? 'lost' : 'unknown' }]
+    expect(session.openRequests(OWNER)).toMatchObject(pending)
+  })
 
   it('sends their pictures, what they look like and what they are to be without', async () => {
     const { run, at, fresh } = await shoot()
