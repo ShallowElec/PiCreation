@@ -120,6 +120,7 @@ const START_ROOM = 768 * 2 ** 20
 export class LocalKernel {
   readonly #d: KernelDeps
   #running = true
+  #returning = 0
   #attempt = 0
   #untilStop = new AbortController()
   #restarts = new Restarts()
@@ -216,10 +217,25 @@ export class LocalKernel {
     })
   }
 
+  /** A move back to 本机 may start the kernel and then be cancelled while the server page saves. */
+  async returning<T>(move: () => Promise<T>): Promise<T> {
+    this.#returning++
+    try {
+      return await move()
+    } finally {
+      this.#returning--
+      if (this.#canSettle) await this.settle()
+    }
+  }
+
+  get #canSettle(): boolean {
+    return this.#running && this.#returning === 0 && this.#d.onServer()
+  }
+
   /** Stops the kernel if the window shows a server and nothing else relies on it. */
   settle(): Promise<void> {
     return this.#step(async () => {
-      if (!this.#running || !this.#d.onServer()) return
+      if (!this.#canSettle) return
       const relied = await this.#d.reliance().then(
         (reliance) => reliedOn(reliance, Date.now()),
         // Kept running: stopping a kernel that could not say what relies on it might cut off what does.
@@ -229,7 +245,7 @@ export class LocalKernel {
         },
       )
       // The window may have come back to 本机 while the kernel was asked.
-      if (relied || !this.#d.onServer()) return
+      if (relied || !this.#canSettle) return
       this.#running = false
       await this.#d.stop()
     })

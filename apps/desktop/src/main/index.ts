@@ -770,9 +770,10 @@ async function openWindow(to: ServerEntry | null, leave?: () => Promise<boolean>
     await localKernel.run()
     return { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
   }
+  const move = () => theWindow.move(ready, (before) => makeWindow(at, before), leave)
   let opened: BrowserWindow | null
   try {
-    opened = await theWindow.move(ready, (before) => makeWindow(at, before), leave)
+    opened = await (to ? move() : localKernel.returning(move))
   } catch (error) {
     if (!to) throw error
     return fallBack(to, error, leave)

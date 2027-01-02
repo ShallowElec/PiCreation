@@ -131,6 +131,11 @@ export class Store {
     return this.#commands.track(answer)
   }
 
+  /** Unlike waiting for a fresh session or a broadcast, these changes have no answer from the project yet. */
+  get hasPendingCommands(): boolean {
+    return this.#commands.pending
+  }
+
   /** Roll back only this person's outstanding change, not changes they made after it or someone else's settings. */
   async noteSaving(change: Saving, answer: Promise<unknown>): Promise<void> {
     this.#saving.add(change)
