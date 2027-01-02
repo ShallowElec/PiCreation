@@ -8,6 +8,7 @@ import { api } from '../bridge'
 import { uses } from '../chrome/settings/Components'
 import { retryFor } from '../chrome/settings/libraryRow'
 import { bytes } from '../chrome/settings/primitives'
+import { cancelledFile, forStarter } from '../state/workspace'
 import { holds, type State } from '../store'
 
 export const mayDownload = (s: Pick<State, 'principal' | 'server'>) => holds(s, 'admin') && s.server?.role !== 'member'
@@ -59,7 +60,7 @@ export function paceOf(progress: readonly (Pace | undefined)[]) {
 }
 
 export type Transfer =
-  | { state: 'paused' | 'cancelled' | 'done' }
+  | { state: 'paused' | 'cancelled' | 'restart' | 'done' }
   | { state: 'downloading' | 'installing'; fraction: number | undefined; pace?: ReturnType<typeof paceOf> }
   | {
       state: 'failed'
@@ -73,8 +74,7 @@ export type Transfer =
     }
 
 /** A group resume also resumes paused parts and withdraws a pending cancellation. Neither belongs in a retry. */
-const cancelled = (g: DownloadGroup) =>
-  g.state === 'cancelled' || g.cancelPending || act.downloads.cancelled(g.id) || g.parts.some((p) => p.state === 'cancelled')
+const cancelled = (g: DownloadGroup) => g.cancelPending || act.downloads.cancelled(g.id) || cancelledFile(g)
 const paused = (g: DownloadGroup) => g.state === 'paused' || g.parts.some((p) => p.state === 'paused')
 const resumable = (g: DownloadGroup) => g.state === 'failed' && !cancelled(g) && !paused(g)
 
@@ -83,13 +83,19 @@ export function planTransfer(
   downloads: readonly DownloadGroup[],
   env: EnvInfo | undefined,
   offer?: { models: LibraryEntry[]; page: string; size: number | undefined },
+  earlier?: readonly string[],
 ): Transfer | undefined {
-  const files = downloads.filter((d) => d.starter === plan && ownMachine(d) && !d.upload)
-  if (files.some(cancelled)) return { state: 'cancelled' }
+  const files = downloads.filter((d) => forStarter(d, plan))
+  // A final cancellation is history for a new offer. Until then the queue alone can undo it.
+  for (const d of files) {
+    if (d.cancelPending) return { state: 'cancelled' }
+    if (offer && d.state === 'cancelled') continue
+    if (cancelledFile(d, earlier) || (d.state !== 'cancelled' && act.downloads.cancelled(d.id))) return { state: 'cancelled' }
+  }
   if (files.some(paused)) return { state: 'paused' }
   // Neither a shared environment nor a completed history entry means that this model is here. When offering a new
   // start, ask explicitly for a download if the file is gone. A picture already waiting never starts it again.
-  if (offer && files.every((d) => d.state === 'done')) {
+  if (offer && files.every((d) => d.state === 'done' || d.state === 'cancelled')) {
     const held =
       files.some((d) => d.path && entryFor(offer.models, d.path)) ||
       offer.models.some(
@@ -100,7 +106,7 @@ export function planTransfer(
           m.source.page &&
           (m.source.page === offer.page || files.some((d) => d.page === m.source.page)),
       )
-    if (!held) return
+    if (!held) return files.some((d) => d.state === 'cancelled') ? { state: 'restart' } : undefined
   }
   if (env?.state === 'failed')
     return {
@@ -129,7 +135,7 @@ export function planTransfer(
       },
     }
   }
-  const moving = files.filter((g) => g.state !== 'done')
+  const moving = files.filter((g) => g.state !== 'done' && g.state !== 'cancelled')
   if (moving.length) {
     const size = moving.reduce((sum, g) => sum + (g.size ?? 0), 0)
     return {
@@ -139,7 +145,7 @@ export function planTransfer(
     }
   }
   if (env?.state === 'installing') return { state: 'installing', fraction: env.progress?.fraction }
-  if (files.length || offer) return { state: 'done' }
+  if (offer || files.some((d) => d.state === 'done')) return { state: 'done' }
 }
 
 /** A busy engine and one still fetching its runtime have not failed, even if their problem names what they lack. */

@@ -835,8 +835,12 @@ it('a start whose download was cancelled in 下载 says 已取消 in the neutral
   const store = firstRun()
   const cancelled = { id: 'd', name: 'SDXL Turbo', state: 'cancelled', parts: [], bytes: 0, starter: 'diffusers/sdxl-turbo' }
   store.set({ backend: reported(false), downloads: { ...store.state.downloads, downloads: [cancelled] } as State['downloads'] })
-  const { text, tones } = await startCard(store, { call: 'taken', plan: 'diffusers/sdxl-turbo' })
+  const { page, text, tones } = await startCard(store, { call: 'taken', plan: 'diffusers/sdxl-turbo' })
   expect({ said: text.includes('已取消'), tones }).toEqual({ said: true, tones: ['neutral'] })
+  const other = { ...cancelled, id: 'next', state: 'running' as const, etaSeconds: 20 }
+  await page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads: [other] } }))
+  expect(page.text()).toContain('已取消')
+  expect(page.text()).not.toMatch(/剩余|重新下载|下载中/)
 })
 
 /** `store` with the download of the plan `p/sdxl` as `d` has it. */
@@ -846,6 +850,41 @@ const fetching = (d: Partial<DownloadGroup>) => {
   store.set({ backend: reported(false), components: [], downloads: { ...store.state.downloads, downloads: [group] } as State['downloads'] })
   return store
 }
+
+it.each([false, true])('a cancelled draft needs a new explicit request to run (asked again: %s)', async (again) => {
+  const store = fetching({ state: 'running' })
+  const create = vi.fn()
+  const { page } = drafting(store, { create })
+  const ask = () => awaitStart(store, { call: Promise.resolve(), plan: 'p/sdxl' })
+  await page.settle(ask)
+  const group = store.state.downloads.downloads[0]!
+  await page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads: [{ ...group, state: 'cancelled' }] } }))
+  expect(page.text()).toContain('已取消')
+  if (again) await page.settle(ask)
+  await page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads: [{ ...group, id: 'new' }] } }))
+  expect(page.text()).toContain(again ? '下载中' : '已取消')
+  await page.settle(() => store.set({ backend: reported(true) }))
+  expect(create.mock.calls).toEqual(again ? [[true, []]] : [])
+})
+
+it('replacing a cancelled folder one file at a time does not cancel the new picture, but a new cancellation does', async () => {
+  const old = { id: 'd', name: 'config', state: 'cancelled' as const, bytes: 0 }
+  const last = { ...old, id: 'last', name: 'weights' }
+  const store = fetching({ state: 'cancelled', parts: [old, last] })
+  const { page } = drafting(store)
+  const { downloads } = store.state
+  const group = downloads.downloads[0]!
+  const ask = Promise.withResolvers<void>()
+  await page.settle(() => awaitStart(store, { call: ask.promise, plan: 'p/sdxl' }))
+  const part = { ...old, id: 'replacement', state: 'queued' as const }
+  const replacing = { ...group, state: 'queued' as const, id: last.id, parts: [last, part] }
+  await page.settle(() => store.set({ downloads: { ...downloads, downloads: [replacing] } }))
+  expect(page.text()).toContain('下载中')
+  await page.settle(() => ask.resolve())
+  const stopped = { ...group, id: part.id, parts: [{ ...part, state: 'cancelled' as const }] }
+  await page.settle(() => store.set({ downloads: { ...downloads, downloads: [stopped] } }))
+  expect(page.text()).toContain('已取消')
+})
 
 it('a start whose download runs says how long it still takes and how fast it comes', async () => {
   const store = fetching({ state: 'running', bytes: 2 ** 30, size: 4 * 2 ** 30, bytesPerSecond: 8 * 2 ** 20, etaSeconds: 384 })

@@ -227,6 +227,13 @@ export function keepStart(store: Store, storage: VisitStorage | undefined): void
       const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
       const renamed = recipe && { runsWith: { ...runsWith, recipe } }
       store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
+      // A cancellation or undo while the page was away is first seen before the subscription below.
+      // Keep it now: the history may be gone by the time the picture is opened again.
+      const restored = store.state.awaitingStart
+      if (restored && restored.cancellation !== awaited.cancellation) {
+        kept.awaited = restored
+        write(all)
+      }
     }
   }
   let warned = false

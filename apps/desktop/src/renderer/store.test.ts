@@ -149,15 +149,25 @@ const offered = { capabilities: [], models: [], samplers: [], schedulers: [], co
 const written = (prompt: string): StartDraft => ({ recipe: defaultRecipe(settings, offered, prompt), picked: true, offer: 'sd' })
 
 /** A window, by how a page loads in it with the project in `dir` for the person of `account`. */
-function windowed() {
+function windowed(writing?: () => void) {
   const kept = new Map<string, string>()
   const storage = {
     getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
+    setItem: (key: string, value: string) => {
+      writing?.()
+      kept.set(key, value)
+    },
     removeItem: (key: string) => void kept.delete(key),
   }
-  return (dir: string, account: string) => {
-    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '未命名项目', dir }, principal: { account } }
+  return (dir: string, account: string, downloads: DownloadGroup[] = []) => {
+    const session = {
+      document: { nodes: {}, edges: {} },
+      rev: 0,
+      runs: [],
+      project: { name: '未命名项目', dir },
+      principal: { account },
+      downloads: { downloads },
+    }
     const store = new Store(session as unknown as Session, { state: 'idle' })
     keepStart(store, storage)
     return store

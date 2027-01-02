@@ -11,6 +11,7 @@ import { useOwnStart } from '../chrome/settings/Components'
 import { bytes, Pace } from '../chrome/settings/primitives'
 import { jump, placeAt } from '../places/places'
 import { Said } from '../said'
+import { forStarter } from '../state/workspace'
 import { useStore, type AwaitedStart, type Store } from '../store'
 import { Stat, stateTip, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -58,7 +59,16 @@ let asks = 0
  */
 export function awaitStart(store: Store, { call, ...start }: StartAsk & Pick<AwaitedStart, 'picture' | 'runsWith'>): void {
   const ask = ++asks
-  store.set({ awaitingStart: { ask, call: 'asking', ...start } })
+  const plan = start.plan
+  const earlier: string[] = []
+  if (plan) {
+    for (const group of store.state.downloads.downloads) {
+      if (!forStarter(group, plan) || group.state !== 'cancelled' || group.cancelPending) continue
+      earlier.push(group.id)
+      for (const part of group.parts) if (part.id !== group.id && part.state === 'cancelled') earlier.push(part.id)
+    }
+  }
+  store.set({ awaitingStart: { ask, call: 'asking', ...start, ...(earlier.length && { earlier }) } })
   const answered = (answer: Pick<AwaitedStart, 'call' | 'refused'>) => {
     const now = store.state.awaitingStart
     if (now?.ask === ask) store.set({ awaitingStart: { ...now, ...answer } })
@@ -88,31 +98,36 @@ export function StartProgress({ store }: { store: Store }) {
   const allowed = useStore(store, mayDownload)
   const start = plan === undefined && own?.model && own.backend.id === asked?.backend ? own : undefined
   const env = envs.find((e) => e.plugin === asked?.env?.plugin && e.id === asked.env.id)
-  const transfer = plan !== undefined ? planTransfer(plan, downloads, env) : start && localTransfer(start)
+  const transfer = asked?.cancellation
+    ? { state: 'cancelled' as const }
+    : plan !== undefined
+      ? planTransfer(plan, downloads, env, undefined, asked?.earlier)
+      : start && localTransfer(start)
   const lost = transfer?.state === 'failed' ? transfer : undefined
   const at = backends.find((b) => b.id === asked?.backend)
   const problem = useStore(store, (s) => startupProblem(s, at))
   const moving = transfer?.state === 'downloading' || transfer?.state === 'installing' ? transfer : undefined
   const refused = asked?.call === 'failed' ? asked.refused : undefined
-  const step = ready
-    ? { word: '就绪', tone: 'ok' as const }
-    : transfer?.state === 'paused'
-      ? { word: '已暂停', tone: 'warn' as const }
-      : transfer?.state === 'cancelled'
-        ? { word: '已取消', tone: 'neutral' as const }
-        : moving
-          ? { word: moving.state === 'downloading' ? '下载中' : '安装中', tone: 'info' as const, ...moving }
-          : asked?.call === 'asking'
-            ? { word: '下载中', tone: 'info' as const }
-            : lost || refused
-              ? {
-                  word: lost?.word ?? '下载失败',
-                  tone: 'danger' as const,
-                  why: { problem: refused?.message ?? lost?.problem, detail: refused?.detail ?? lost?.detail },
-                }
-              : problem
-                ? { word: '安装失败', tone: 'danger' as const, tip: stateTip('安装失败', problem) }
-                : { word: '安装中', tone: 'info' as const }
+  const step =
+    transfer?.state === 'cancelled'
+      ? { word: '已取消', tone: 'neutral' as const }
+      : ready
+        ? { word: '就绪', tone: 'ok' as const }
+        : transfer?.state === 'paused'
+          ? { word: '已暂停', tone: 'warn' as const }
+          : moving
+            ? { word: moving.state === 'downloading' ? '下载中' : '安装中', tone: 'info' as const, ...moving }
+            : asked?.call === 'asking'
+              ? { word: '下载中', tone: 'info' as const }
+              : lost || refused
+                ? {
+                    word: lost?.word ?? '下载失败',
+                    tone: 'danger' as const,
+                    why: { problem: refused?.message ?? lost?.problem, detail: refused?.detail ?? lost?.detail },
+                  }
+                : problem
+                  ? { word: '安装失败', tone: 'danger' as const, tip: stateTip('安装失败', problem) }
+                  : { word: '安装中', tone: 'info' as const }
   const fraction = 'fraction' in step ? step.fraction : undefined
   const pace = 'pace' in step ? step.pace : undefined
   const why = 'why' in step ? step.why : undefined

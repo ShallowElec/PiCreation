@@ -377,7 +377,9 @@ export class Downloads {
       ...(state === 'done' && ended ? { ended } : {}),
       ...(page ? { page } : {}),
       ...(starter ? { starter } : {}),
-      ...(items.some((i) => i.cancelAt !== undefined || this.#cancelling.has(i.id)) ? { cancelPending: true } : {}),
+      ...(items.some((i) => i.cancelAt !== undefined || (i.state !== 'cancelled' && this.#cancelling.has(i.id)))
+        ? { cancelPending: true }
+        : {}),
     }
   }
 

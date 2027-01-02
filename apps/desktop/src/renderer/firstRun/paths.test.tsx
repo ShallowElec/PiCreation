@@ -448,7 +448,7 @@ it('the local card gives the slowest time of the plan’s own transfers, and kee
 
 it.each<[string, Partial<DownloadGroup>, string]>([
   ['paused', { state: 'paused', etaSeconds: 10 }, '已暂停'],
-  ['cancelled', { state: 'cancelled', etaSeconds: 10 }, '已取消'],
+  ['still reversible', { state: 'paused', cancelPending: true, etaSeconds: 10 }, '已取消'],
   ['cancelled in another window', { state: 'failed', cancelPending: true }, '已取消'],
   ['queued', { state: 'queued' }, '下载中'],
   ['stalled', { state: 'running', bytesPerSecond: 0, etaSeconds: 10 }, '下载中'],
@@ -459,6 +459,81 @@ it.each<[string, Partial<DownloadGroup>, string]>([
   expect(white(page)).toEqual(['查看下载'])
   expect(page.text()).toContain(word)
   expect(page.text()).not.toMatch(/剩余|重试/)
+})
+
+const cancelledStart: DownloadGroup = {
+  id: 'old',
+  starter: 'diffusers/sdxl-turbo',
+  name: 'SDXL Turbo',
+  state: 'cancelled',
+  parts: [],
+  bytes: 6e9,
+  size: 7e9,
+  etaSeconds: 10,
+}
+
+it('a saved cancellation offers a new download on reopening, with its full size, licence and price, only on an explicit press', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const resume = vi.spyOn(api, 'resumeDownload').mockClear().mockResolvedValue(undefined)
+  const { page, started } = await ways({ downloads: [cancelledStart] })
+  expect(white(page)).toEqual(['重新下载 9.0 GB'])
+  expect(page.text()).toContain('已取消')
+  expect(page.text()).toContain('免费，约 15 秒一张')
+  expect(page.text()).toContain('非商用')
+  expect(page.text()).not.toMatch(/剩余|重试|查看下载/)
+  expect(start).not.toHaveBeenCalled()
+  await page.click('重新下载 9.0 GB')
+  expect(start).toHaveBeenCalledExactlyOnceWith('diffusers/sdxl-turbo')
+  expect(started).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ plan: 'diffusers/sdxl-turbo', env: { plugin: 'diffusers', id: 'diffusers' }, backend: 'diffusers' }),
+  )
+  expect(resume).not.toHaveBeenCalled()
+})
+
+it('the undo period offers only the queue; undo restores progress, expiry only offers a new download', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const resume = vi.spyOn(api, 'resumeDownload').mockClear().mockResolvedValue(undefined)
+  const pending = { ...cancelledStart, state: 'paused' as const, cancelPending: true as const }
+  const { page, store, started } = await ways({ downloads: [pending] })
+  const show = (...downloads: DownloadGroup[]) => page.settle(() => store.set({ downloads: { ...store.state.downloads, downloads } }))
+  expect(white(page)).toEqual(['查看下载'])
+  await show({ ...cancelledStart, state: 'running' })
+  expect(page.text()).toContain('下载中')
+  await show(pending)
+  expect(white(page)).toEqual(['查看下载'])
+  await show(cancelledStart)
+  expect(white(page)).toEqual(['重新下载 9.0 GB'])
+  await show(cancelledStart, { ...cancelledStart, id: 'next', state: 'queued' })
+  expect(white(page)).toEqual(['查看下载'])
+  expect(page.text()).toContain('下载中')
+  expect(page.text()).not.toContain('已取消')
+  expect(started).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+  expect(resume).not.toHaveBeenCalled()
+})
+
+it('a new download after cancellation cannot count discarded bytes or bypass the disk check', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const { page } = await ways({ downloads: [cancelledStart], free: 8e9 })
+  expect(page.text()).toContain('需要 9.0 GB，只剩 8.0 GB')
+  expect(white(page)).toEqual(['更改模型位置'])
+  expect(start).not.toHaveBeenCalled()
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 9e9, total: 500e9 })
+  await page.click('重新检查')
+  await page.click('重新下载 9.0 GB')
+  expect(start).toHaveBeenCalledExactlyOnceWith('diffusers/sdxl-turbo')
+})
+
+it('a cancelled recommendation cannot bypass a refusal to list its files or a missing install permission', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const { page, store, started } = await ways({ downloads: [cancelledStart], site: new Error('无法读取模型文件') })
+  await page.click('重新下载')
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run'] } }))
+  vi.mocked(api.starterSize).mockResolvedValue({ bytes: 7e9 })
+  await page.click('重试')
+  await page.click('重新下载 9.0 GB')
+  expect(start).not.toHaveBeenCalled()
+  expect(started).not.toHaveBeenCalled()
 })
 
 it('a failed transfer checks space for what remains and keeps the original explanation reachable', async () => {

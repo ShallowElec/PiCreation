@@ -558,7 +558,7 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
           parts: planParts(plan, size, env?.state === 'ready' || env?.state === 'installing'),
           source: upstream?.sources.find((s) => s.id === upstream.current),
           transfer,
-          unbuilt: !transfer && env?.state === 'failed' ? env : undefined,
+          unbuilt: (!transfer || transfer.state === 'restart') && env?.state === 'failed' ? env : undefined,
           unread: size instanceof Error ? { why: act.wordsOf(size, '无法读取模型文件，请检查网络'), again: reread } : undefined,
           signIn: plan.signIn && { site: upstream?.name ?? '模型网站', page: plan.model.page },
           start: () => ({
@@ -703,6 +703,7 @@ function LocalWay({
   )
   const gpu = lookup && !(lookup instanceof Error) ? lookup.gpu : undefined
   const download = ({ start, unreadBy }: Offer) => {
+    if (starting || !mayDownload(store.state)) return
     setStarting(true)
     const ask = start()
     void ask.call.catch(act.failed).finally(() => setStarting(false))
@@ -760,6 +761,8 @@ function LocalWay({
     next = { word: '重试', disabled: starting || !allowed, run: () => download(offer) }
   } else {
     const { unread, estimate, total } = offer
+    const restart = transfer?.state === 'restart'
+    const word = restart ? '重新下载' : '下载'
     line =
       unread !== undefined ? (
         <Failed why={unread.why} again={unread.again} />
@@ -771,12 +774,15 @@ function LocalWay({
           {why}
         </>
       ) : (
-        <span data-tip={estimate.tip} aria-description={estimate.tip}>
-          免费，{estimate.text}
-        </span>
+        <>
+          {restart && <Status tone="neutral">已取消</Status>}
+          <span data-tip={estimate.tip} aria-description={estimate.tip}>
+            免费，{estimate.text}
+          </span>
+        </>
       )
     next = {
-      word: typeof total === 'number' ? `下载 ${bytes(total)}` : '下载',
+      word: typeof total === 'number' ? `${word} ${bytes(total)}` : word,
       icon: <Download />,
       tip: downloadTip(offer),
       disabled: !allowed || starting || unread !== undefined,

@@ -16,7 +16,7 @@ import { shell } from './shell'
 import { DocumentCommands, withSaving, type Saving } from './state/pending'
 import { bindStorage, browserStorage, keepPage, lastPage, personOf, projectKey } from './state/persistence'
 import { fromSession, holds, keepSlices, projectUpdate, type SessionState } from './state/session'
-import { personalWorkspace, workspaceState, type ToRemove, type WorkspaceState } from './state/workspace'
+import { followStarter, personalWorkspace, workspaceState, type ToRemove, type WorkspaceState } from './state/workspace'
 import { keep as keepToast, toast } from './toast'
 import { giveUp, leaveField, leaving, saveToOpen } from './unsaved'
 
@@ -192,6 +192,9 @@ export class Store {
       this.ownRev = null
     }
     this.#state = { ...this.#state, ...patch }
+    // Keep the stop even if the picture is off screen and the queue history is later cleared.
+    if ((patch.downloads || patch.awaitingStart) && this.#state.awaitingStart?.plan && this.#state.downloads)
+      this.#state.awaitingStart = followStarter(this.#state.awaitingStart, this.#state.downloads.downloads)
     // A restarted kernel may never acknowledge the old prompt. Its edits cannot follow the person into the new document.
     const resetAgent = replaced || ((patch.principal || patch.agent) && !holds(this.#state, 'edit'))
     // The old orders' finally blocks must not release a new order for the same shot after a restart.
