@@ -1310,7 +1310,7 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
 })
 
 test('a card being written moves out from under 小派’s conversation only once as it grows, and the next letter lands in it', async () => {
-  const app = await launch()
+  const app = await launch(newHome(), { PICREATION_FAKE_AGENT: '1' })
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '黄昏灯塔')

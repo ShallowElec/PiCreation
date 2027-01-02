@@ -1318,10 +1318,8 @@ it.each(['picked', 'cancelled', 'replaced'] as const)('the board asks for a comp
     },
     ({ drafting, adding }) => {
       expect(adding.opened).toBeNull()
-      if (how === 'picked') {
-        expect(drafting.draft).toMatchObject(videoDraft)
-        drafting.cancelDraft()
-      } else expect(drafting.draft).toBeNull()
+      expect(drafting).toMatchObject({ draft: how === 'picked' ? videoDraft : null })
+      if (how === 'picked') drafting.cancelDraft()
     },
   )
 })

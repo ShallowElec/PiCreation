@@ -534,9 +534,11 @@ it.each(['online', 'after reconnecting'] as const)('a video waits for the new sh
   if (when === 'after reconnecting') {
     await page.settle(() => store.set({ online: true }))
     await settle()
-    expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
-    await press('生成视频')
   }
+  expect(store.state).toMatchObject(
+    when === 'after reconnecting' ? { workspace: 'board', draftVideo: null } : { workspace: 'canvas', draftVideo: { shot: 's1' } },
+  )
+  if (when === 'after reconnecting') await press('生成视频')
   stop()
   expect(seconds).toBe(8)
   expect(run).not.toHaveBeenCalled()
@@ -570,9 +572,11 @@ it.each(['chosen', 'refused', 'left the shot'] as const)('a video waits for a ve
   }
   pick.resolve()
   await settle()
-  if (how === 'chosen') {
-    expect(store.state).toMatchObject({ workspace: 'canvas', draftVideo: { card: 'still', shot: 's1', asset: results[1]!.asset } })
-  } else expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  expect(store.state).toMatchObject(
+    how === 'chosen'
+      ? { workspace: 'canvas', draftVideo: { card: 'still', shot: 's1', asset: results[1]!.asset } }
+      : { workspace: 'board', draftVideo: null },
+  )
   expect(run).not.toHaveBeenCalled()
 })
 

@@ -3189,15 +3189,14 @@ it.each<[string, boolean, number | null | undefined, number, boolean, 'button'?]
   const press = () => (activate ? page.fire('click', 'card2d-run', { detail: 0 }, button) : page.press(field, 'Enter'))
   await page.type(field, '海上的雾')
   await press()
-  if (defer) {
-    expect(store.state.agentLine).toBe(false)
-    expect(page.valueOf(field)).toBe('海上的雾')
-    expect(sent).not.toHaveBeenCalled()
-    expect(change).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
-    await press()
-  }
   expect(store.state.agentLine).toBe(!defer)
+  expect(run).toHaveBeenCalledTimes(defer ? 0 : 1)
+  if (!defer) return
+  expect(page.valueOf(field)).toBe('海上的雾')
+  expect(sent).not.toHaveBeenCalled()
+  expect(change).not.toHaveBeenCalled()
+  await press()
+  expect(store.state.agentLine).toBe(false)
   expect(run).toHaveBeenCalledOnce()
 })
 
