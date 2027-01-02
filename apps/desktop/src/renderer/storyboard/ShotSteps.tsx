@@ -18,15 +18,11 @@ export function ShotSteps({
     return (
       <button
         type="button"
+        role={board ? undefined : 'menuitem'}
         aria-label={label}
         data-tip={board ? label : undefined}
         disabled={!shot}
-        onClick={(event) => {
-          if (!shot) return
-          // A disabled button loses focus. Keep Escape and Tab inside the panel at either end.
-          if (board && !shots[index + 2 * by]) event.currentTarget.closest<HTMLElement>('.side-panel')?.focus({ preventScroll: true })
-          onStep(shot)
-        }}
+        onClick={() => shot && onStep(shot)}
       >
         <Back />
         {!board && label}

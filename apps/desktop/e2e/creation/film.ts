@@ -24,9 +24,8 @@ async function snapshot(t: Trial) {
 }
 
 async function shown(t: Trial, label: string, field: Locator) {
-  await expect(field).toBeEditable()
   await expect(field).toBeInViewport({ ratio: 1 })
-  t.check(`${label}: editable target in sight`, await t.visible(field))
+  t.check(`${label}: target in sight`, await t.visible(field))
   await t.capture(label)
 }
 
@@ -84,6 +83,7 @@ export async function filmEdits(t: Trial) {
   const body = script.getByRole('textbox', { name: '剧本', exact: true })
   await expect(script.getByLabel('场景名称')).toHaveValue(title)
   await expect(body).toHaveValue(story.script)
+  await expect(body).toBeEditable()
   await shown(t, 'script', body)
 
   await t.turn('board', '把刚写的剧本按原顺序拆成八个分镜。每行原句直接放进对应镜头的「画面」，标点也保留。别改剧本，先不出图。', [
@@ -100,17 +100,20 @@ export async function filmEdits(t: Trial) {
   )
   t.check('The script is unchanged', board.script === story.script && board.title === story.title)
   const rows = page.getByRole('main', { name: '分镜' }).getByLabel('分镜列表').getByRole('article')
-  const fields = rows.getByLabel('画面', { exact: true })
+  const descriptions = rows.locator('.shot-description')
   await expect(rows).toHaveCount(8)
-  await expect.poll(() => fields.evaluateAll((inputs: HTMLTextAreaElement[]) => inputs.map((input) => input.value))).toEqual(lines)
-  await shown(t, 'board', page.locator('.board-page .story-shot.selected .shot-text-input'))
+  await expect(descriptions).toHaveText(lines)
+  await shown(t, 'board', page.locator('.board-page .story-shot.selected .wall-select'))
 
   const manual = '阿禾把票折成纸船，红色日期露在船头。'
-  await fields.nth(3).click()
-  await fields.nth(3).fill(manual)
+  await rows.nth(3).getByRole('button', { name: '镜头 4', exact: true }).press('Enter')
+  const field = page.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面', exact: true })
+  await expect(field).toBeEditable()
+  await field.fill(manual)
   await expect.poll(async () => (await snapshot(t)).episode.story.shots[3]?.action).toBe(manual)
   const before = (await snapshot(t)).episode
   await t.capture('manual')
+  await page.getByRole('button', { name: '总览', exact: true }).click()
   await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
   await expect(page.locator('.canvas')).toBeVisible()
   const action = '路灯忽明忽暗，最后一滴雨从灯罩落下。'
@@ -125,9 +128,14 @@ export async function filmEdits(t: Trial) {
     before.story.shots[6]?.action !== action && isDeepStrictEqual(edited.episode, { ...before, story: { ...before.story, shots } }),
   )
   await expect(rows.nth(6)).toHaveClass(/\bselected\b/)
-  await expect(fields.nth(3)).toHaveValue(manual)
-  await expect(fields.nth(6)).toHaveValue(action)
-  await shown(t, 'shot-7', fields.nth(6))
+  await expect(descriptions.nth(3)).toHaveText(manual)
+  await expect(descriptions.nth(6)).toHaveText(action)
+  const seventh = rows.nth(6).getByRole('button', { name: '镜头 7', exact: true })
+  await shown(t, 'shot-7', seventh)
+  await seventh.press('Enter')
+  await expect(field).toBeEditable()
+  await expect(field).toHaveValue(action)
+  await page.getByRole('button', { name: '总览', exact: true }).click()
 
   const caption = '下一班车，天亮才来。'
   await t.turn('caption', `在剪辑时间线加一条字幕「${caption}」，从第 1 秒开始，显示 2 秒。保留镜头和原来的时长，不用导出。`, [
@@ -164,6 +172,7 @@ export async function filmEdits(t: Trial) {
     subtitle,
   )
   t.check('The preview subtitle is clear of the missing-shot actions', !covered)
+  await expect(words).toBeEditable()
   await shown(t, 'caption', words)
   await expect.poll(async () => (await t.rpc<Session>('session')).saved.state).toBe('saved')
   await t.reopen()

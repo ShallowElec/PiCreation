@@ -85,7 +85,7 @@ test('L likes the selected picture, and F fades every picture not liked', async 
     await expect(liked).toBeVisible()
     await media(window, '甲').click()
     await expect(liked).toBeHidden()
-    await expect(node(window, '甲').getByRole('button', { name: /^喜欢/ })).toBeVisible()
+    await expect(window.locator('.toolbar2d').getByRole('button', { name: /^喜欢/ })).toBeVisible()
     await window.keyboard.press('f')
     await expect(node(window, '甲')).toHaveCSS('opacity', '0.16')
     await expect(node(window, '乙')).toHaveCSS('opacity', '1')
@@ -132,7 +132,7 @@ test('Shift+1 brings every picture into view, and Shift+2 only the selected one'
     await node(window, '甲').click()
     const inspector = await openParams(window)
     await window.keyboard.press('Shift+Digit2')
-    // ⇧2 fits the card as drawn, title and control row too; the card's wrapper pads that box evenly on every side.
+    // ⇧2 fits the card as drawn, title and line too; the card's wrapper pads that box evenly on every side.
     await expect.poll(async () => offCentre(window, [node(window, '甲')], (await boxOf(inspector)).x)).toBeLessThan(2)
   } finally {
     await app.close()

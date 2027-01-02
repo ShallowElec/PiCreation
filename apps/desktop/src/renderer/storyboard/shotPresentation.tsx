@@ -139,5 +139,15 @@ export const isSourceChanged = (script: string, shot: Pick<StoryShot, 'source' |
 export function ShotThumbImage({ src, alt, fallback }: { src: string; alt: string; fallback: string }) {
   const [broken, setBroken] = useState(false)
   if (broken) return <span className="story-thumb-empty">{fallback}</span>
-  return <img className="story-thumb-img" src={src} alt={alt} draggable={false} onError={() => setBroken(true)} />
+  return (
+    <img
+      className="story-thumb-img"
+      src={src}
+      alt={alt}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      onError={() => setBroken(true)}
+    />
+  )
 }

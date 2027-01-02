@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makePicture, newHome, node, startWire, test, TWO_RUNS, openParams } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, startWire, test, TWO_RUNS, openParams, openCard } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom', async () => {
   const app = await launch()
@@ -98,7 +98,8 @@ test('a chip’s menu opened with Enter takes the keyboard: Tab reaches the next
     const window = await app.firstWindow()
     // One picture selected, whose Enter flies into it: on the chip, Enter is the chip's.
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
-    const chip = node(window, '雾中灯塔').locator('[data-tip^="质量："]')
+    await openCard(node(window, '雾中灯塔'))
+    const chip = node(window, '雾中灯塔').locator('[data-tip^="尺寸 "]')
     await chip.focus()
     await window.keyboard.press('Enter')
     await expect(window.locator('.menu [aria-checked="true"]')).toBeFocused()
@@ -119,6 +120,7 @@ test('after a pick with the pointer from a card chip’s menu, Enter flies into 
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    await openCard(node(window, '雾中灯塔'))
     await node(window, '雾中灯塔').locator('[data-tip^="模型："]').click()
     await window.locator('.menu .picker-row[aria-label]:not([aria-disabled])').first().click()
     await expect(window.locator('.menu')).toHaveCount(0)
@@ -139,6 +141,7 @@ test('a card’s model menu beside the inspector shows whole, over the inspector
     // Its right edge near the panel, which takes the right of the window: the menu, opening at its chip, is over it.
     await makePicture(window, [0.55, 0.3], '雾中灯塔')
     await openParams(window)
+    await openCard(node(window, '雾中灯塔'))
     const model = node(window, '雾中灯塔').locator('[data-tip^="模型："]')
     await model.click()
     await expect(window.locator('.menu')).toBeVisible()
@@ -186,6 +189,7 @@ test('the inspector of a picture with an input and a text for its prompt does no
     const lighthouse = node(window, '雾中灯塔')
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
+    await openCard(cabin)
     await cabin.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     // The new snippet's field takes the keys; left, the drag below types nothing into it.
@@ -220,15 +224,18 @@ test('a model and where it runs, picked in 更多参数 while the card is too sm
     const card = node(window, '雾中灯塔')
     await expect(card).toBeVisible(TWO_RUNS)
     const panel = await openParams(window)
-    const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-shared .chip').last()]
+    await openCard(card)
+    const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-chips .chip').nth(1)]
 
     await expect(panel.locator('[data-tip^="模型："]')).toHaveCount(0)
-    for (let out = 0; out < 2; out++) await window.keyboard.press('Control+Minus')
+    for (let out = 0; out < 2; out++) await window.locator('.zoom-cluster').getByRole('button', { name: /^缩小/ }).click()
     await panel.locator('[data-tip="模型：MOSS-Image Base"]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await window.getByRole('menuitemradio', { name: '第二个演示后端', exact: true }).click()
     await expect(panel.locator('[data-tip="运行于：第二个演示后端"]')).toBeVisible()
     for (let back = 0; back < 2; back++) await window.keyboard.press('Control+Equal')
+    // A card drawn too small for its controls closes.
+    await openCard(card)
     await expect(model).toHaveText('MOSS-Image SFT')
     await expect(where).toHaveText('第二个演示后端')
   } finally {
@@ -279,6 +286,7 @@ test('a model’s own fields show in a section under its name, and a change to o
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    await openCard(node(window, '雾中灯塔'))
     await node(window, '雾中灯塔').locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: '演示工作流' }).click()
     const panel = await openParams(window)

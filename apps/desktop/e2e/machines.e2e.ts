@@ -184,7 +184,7 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await draftAt(window, [0.5, 0.4])
     const card = window.locator('.draft-card')
     // The 运行于 chip, beside 模型.
-    const where = card.locator('.card2d-shared .chip').last()
+    const where = card.locator('.card2d-chips .chip').nth(1)
     await where.click()
     const remote = window.locator('.place-row', { hasText: '测试机' })
     const pick = remote.getByRole('menuitemradio', { name: '演示引擎（测试机）' })

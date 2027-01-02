@@ -9,11 +9,11 @@ import { useKeyOf } from '../../registry'
 import { awaitStart, StartMenu } from '../../firstRun/start'
 import { holds, useStore, type Store } from '../../store'
 import type { useNewCost } from '../hooks/useCheck'
-import { saidOf, useDrawn } from '../prices'
+import { runClick, saidOf, useDrawn } from '../prices'
 import type { PlaceBlocker } from '../ModelPicker'
 import { heldCost, ReadinessChip, useServerRate } from '../RecipeBar'
 import { busy, startsFrom, type CardActions } from './run'
-import { estimateText, estimateTip, inputShortLabel, useRunGo, type RunText } from './runCheck'
+import { estimateText, estimateTip, inputShortLabel, mayCost, timingOf, useRunGo } from './runCheck'
 import { DeclinedMenu, TierMenu } from './RunMenus'
 
 /**
@@ -33,6 +33,7 @@ export function RunGo({
   others,
   go,
   needing,
+  apart,
 }: {
   store: Store
   id: string
@@ -45,12 +46,16 @@ export function RunGo({
   go(): void
   /** Whether the 缺 N 项 menu is open and how to open it, for a card whose Enter and 重试 open it too. */
   needing?: readonly [boolean, (open: boolean) => void] | undefined
+  apart?: 'all' | 'price' | undefined
 }) {
   const said = useRunGo(store, id, recipe, made, run, freshness, others)
-  return <RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />
+  return <RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} apart={apart} />
 }
 
-/** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
+/**
+ * RunGo's button, from what `said` of it (`useRunGo`). On a card its estimate stands `apart`, before it: whatever it
+ * says (`all`), or only a price (`price`) on one that is closed, whose button tells the time in its tip.
+ */
 export function RunButton({
   store,
   id,
@@ -58,7 +63,7 @@ export function RunButton({
   go,
   needing,
   said,
-  lacksApart = false,
+  apart,
 }: {
   store: Store
   id: string
@@ -66,9 +71,9 @@ export function RunButton({
   go(): void
   needing?: readonly [boolean, (open: boolean) => void] | undefined
   said: ReturnType<typeof useRunGo>
-  lacksApart?: boolean
+  apart?: 'all' | 'price' | undefined
 }) {
-  const { blocked, needs, input, inputLabel, refusal, stop, label, about, estimate } = said
+  const { blocked, needs, input, inputLabel, refusal, stop, label, about, estimate, paid, timing } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
@@ -87,10 +92,11 @@ export function RunButton({
   if (busy(run)) return null
   if (stopped) return <Stopped said={stopped} />
   if (ordering) return <Stopped said="生成中" icon={<Generate />} />
-  return (
+  const button = (
     <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
       <button
         className="card2d-run"
+        data-may-charge={said.charge || undefined}
         aria-description={tip}
         data-tip={tip}
         onClick={
@@ -98,18 +104,18 @@ export function RunButton({
             ? () => store.set({ studio: { id } })
             : needs || declined || offTier || starts
               ? () => shown[1](true)
-              : go
+              : runClick(store, go)
         }
       >
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
-        {estimate && <span className="card2d-estimate">{estimate}</span>}
+        {!apart && estimate && <span className="card2d-estimate">{estimate}</span>}
         {/* What it lacks is said beside it, and is why the check fails too. */}
         {(blocked || inputLabel || (refusal && !needs)) && (
           <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
         )}
       </button>
-      {needs && !lacksApart && !studio && (
+      {needs && !studio && (
         <ReadinessChip
           store={store}
           state={needs}
@@ -123,11 +129,27 @@ export function RunButton({
       {starts && <StartMenu store={store} anchor={at} shown={shown} />}
     </span>
   )
+  if (!estimate || !apart || (apart === 'price' && !paid)) return button
+  return (
+    <>
+      <Estimate text={estimate} timing={timing} />
+      {button}
+    </>
+  )
+}
+
+/** What a run takes or costs, before its button, with why it takes that long in the tip. */
+function Estimate({ text, timing }: { text: string; timing: string | undefined }) {
+  return (
+    <span className="card2d-estimate" data-tip={timing} aria-description={timing}>
+      {text}
+    </span>
+  )
 }
 
 /**
  * The run button of a new picture not made yet: 生成 with what a run of `recipe` takes and costs (`cost`), or, while
- * `blocked`, what keeps it from running (`blockedText`). `go` makes it, or goes to the fix. The fix may be its menu, open while
+ * `blocked`, what keeps it from running. `go` makes it, or goes to the fix. The fix may be its menu, open while
  * `menu` says: the way out of a workflow its server's owner declined (DeclinedMenu), whose 换成默认模型 puts the model in
  * by `put`, or, while nothing at all can run, the ways to start (StartMenu), whose start the card then waits on to run.
  * On the empty canvas the estimate stands before the button (`apart`), which is `wordless`, and dimmed, until there are
@@ -161,7 +183,8 @@ export function DraftGo({
   put(model: string): void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const rate = useServerRate(store, [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)])
+  const models = [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)]
+  const rate = useServerRate(store, models)
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
@@ -173,18 +196,21 @@ export function DraftGo({
     (inputLabel ? issue : null) ??
     (typeof wordless === 'string' ? wordless : null) ??
     `生成${estimateTip(estimated, unknownCost, rate)}${keyless ? '' : ` ${key('run')}`}`
-  const took = estimate && <span className="card2d-estimate">{estimate}</span>
+  const took = estimate && <Estimate text={estimate} timing={timingOf(estimated)} />
+  // useNewCost waits only for checks of models that may charge, including a comparison copy.
+  const charge = !keyless && !wordless && !blocked && !issue && (!cost || mayCost(backend, models, cost, rate))
   return (
     <>
       {apart && took}
       <span className={`card2d-go${blocked || inputLabel ? ' blocked' : ''}`} ref={at}>
         <button
           className="card2d-run"
+          data-may-charge={charge || undefined}
           aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
           aria-description={tip}
           data-tip={tip}
           disabled={!!wordless}
-          onClick={go}
+          onClick={runClick(store, go)}
         >
           <Generate />
           {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
@@ -236,12 +262,6 @@ export const RESTART_TIP = '引擎中的其他任务也会中断'
 /** Whether `run` was called off, and its engine does not answer that. */
 export const isUnanswered = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.unanswered
 
-/** What BusyRun's button shows of `run`, `held` after a restart, for the room it takes. */
-export const busyText = (run: RunState | undefined, held: boolean): RunText => ({
-  word: held ? '继续' : isUnanswered(run) ? RESTART : cancelLabel(run),
-  estimate: (held && heldCost(run)) || null,
-})
-
 /**
  * The controls of `run`, which waits or is under way, in its run button's place, worded, as a bare stop sign could be
  * read as clearing the description or closing a panel: its stop, and for one held after a restart that the page may let
@@ -256,7 +276,12 @@ export function BusyRun({ store, id, run, actions }: { store: Store; id: string;
   if (held)
     return (
       <span className="card2d-go">
-        <button className="card2d-run" data-tip={estimate ? `继续，预计${estimate}` : undefined} onClick={go}>
+        <button
+          className="card2d-run"
+          data-may-charge={(run?.state === 'queued' && (run.unpriced || !!run.cost?.amount || !!run.asks?.price?.hourly)) || undefined}
+          data-tip={estimate ? `继续，预计${estimate}` : undefined}
+          onClick={runClick(store, go)}
+        >
           <Play playing={false} />
           <span className="card2d-value">继续</span>
           {estimate && <span className="card2d-estimate">{estimate}</span>}

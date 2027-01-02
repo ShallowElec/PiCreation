@@ -187,6 +187,7 @@ it('offers editing alongside the storyboard and extracts selected text into a sh
 
   expect(shown.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '剧本' })])
 
+  await shown.click('自己写')
   await shown.type('剧本', '潮水退去。\n  阿遥听见远处的船笛。\n')
   expect(shown.said()).not.toContain('添加到分镜')
 
@@ -458,22 +459,22 @@ it('matches whole source excerpts when locating, alerts when edited past 12 char
   expect(findSourceRange('', shot)).toBeNull()
   expect(isSourceChanged('', shot)).toBe(true)
 
-  // Clicking the shot in the script sidebar when edited or fully deleted alerts instead of selecting unrelated text.
+  // A shot with a changed passage moves below the manuscript and never selects unrelated text.
   draftHarness.initial = { title: '潮声', script: tailEdited, shots: [shot] }
   const setSelectionRange = vi.fn()
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
   await shown.fire('mouseup', 'script-editor', {}, { setSelectionRange })
-  await shown.click('原文索引')
+  expect(shown.saidIn('script-loose')).toEqual([`镜头 1：${quote}`])
   expect(shown.text()).toContain('剧本已改')
-  await shown.click('1 剧本已改')
+  await shown.click(`镜头 1：${quote}`)
   expect(shown.text()).toContain('原文已修改或删除')
   expect(setSelectionRange).not.toHaveBeenCalled()
 
   // Deleting the entire script still shows 剧本已改 and warns without selecting anything.
   await shown.type('剧本', '')
   expect(shown.text()).toContain('剧本已改')
-  await shown.click('1 剧本已改')
+  await shown.click(`镜头 1：${quote}`)
   expect(shown.text()).toContain('原文已修改或删除')
   expect(setSelectionRange).not.toHaveBeenCalled()
 })
@@ -486,24 +487,31 @@ it('steps through exact passages and keeps the current shot when the writer sele
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
   const button = (label: string) => shown.tagged('button')[shown.said().indexOf(label)]
+  await shown.click('剧本更多')
   await shown.click('下一镜')
+  await shown.click('剧本更多')
   expect([shown.caret(), store.state.focusShot, button('上一镜')?.disabled]).toEqual([0, shots[0]!.id, ''])
   expect(shown.text()).toContain('镜头 A1')
   await shown.click('下一镜')
+  await shown.click('剧本更多')
   expect([shown.caret(), store.state.focusShot, button('下一镜')?.disabled]).toEqual([script.indexOf('灯塔'), shots[1]!.id, ''])
   expect(shown.text()).toContain('镜头 A2')
+  await shown.click('剧本更多')
   await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: 2 })
   expect(shown.text()).toContain('已选 2 字')
   expect(shown.text()).not.toContain('镜头 A2')
+  await shown.click('剧本更多')
   await shown.click('专注')
+  expect(shown.saidIn('script-lines')).toEqual([])
+  await shown.click('剧本更多')
   expect(shown.said()).not.toContain('下一镜')
   await shown.click('显示对照')
+  await shown.click('剧本更多')
   await shown.click('上一镜')
   expect(shown.text()).toContain('镜头 A1')
   await shown.click('取消选择')
   expect(shown.said()).not.toContain('添加到分镜')
-  await shown.click('原文索引')
-  await shown.click('A2 灯塔亮起。')
+  await shown.click('镜头 A2：灯塔亮起。')
   expect([shown.caret(), store.state.focusShot]).toEqual([script.indexOf('灯塔'), shots[1]!.id])
 })
 
@@ -549,8 +557,7 @@ it('takes the field with the caret and the selection away when the page turns to
   const store = storyStore({ document: { nodes, edges: {} } })
   store.set({ opened: { episode: 'two', cuts: {} } })
   const shown = mount(<StoryEditor store={store} mode="script" />)
-  await shown.click('原文索引')
-  await shown.click('1 灯塔亮了。')
+  await shown.click('镜头 1：灯塔亮了。')
   expect(shown.text()).toContain('已选 5 字')
   await shown.settle(() => store.set({ doc: { ...store.state.doc }, opened: { cuts: {} } }))
   expect(shown.text()).not.toContain('已选')
@@ -582,20 +589,25 @@ it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inli
   }
   const shown = mount(<StoryEditor store={store} mode="script" />)
 
+  await shown.click('自己写')
   await shown.type('剧本', '镜号\t声音\n\t潮声')
+  await shown.click('剧本更多')
   await shown.click('复制指令')
   expect(shown.text()).toContain('无法访问剪贴板，请手动复制剧本')
   expect(shown.valueOf('剧本')).toBe('镜号\t声音\n\t潮声')
 
   // Sound-only shot table parses cleanly and switches to storyboard without forcing picture text.
   await shown.type('剧本', '镜号\t声音\n3\t潮声')
-  await shown.click('按行拆分')
+  await shown.click('拆成分镜')
+  await shown.click('按行拆')
   expect(store.state.workspace).toBe('board')
   replaced({ number: '3', sound: '潮声', action: '' })
 
   // Saving the words the person saw as they confirmed must not invalidate the confirmation.
   shown.show(<StoryEditor store={store} mode="board" />)
+  await shown.click('单镜')
   await shown.type('画面', '退潮')
+  await shown.click('更多')
   await shown.click('导入分镜')
   await shown.type('粘贴分镜表', '镜号\t画面\n1\t灯塔远景')
   await shown.click('确认导入')
@@ -603,7 +615,9 @@ it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inli
   expect(execute).not.toHaveBeenCalled()
   await shown.click('确认替换')
   replaced({ number: '1', action: '灯塔远景' })
+  await shown.click('单镜')
   expect(shown.valueOf('画面')).toBe('灯塔远景')
+  await shown.click('更多')
   await shown.click('导入分镜')
   expect(shown.valueOf('粘贴分镜表')).toBe('')
 })
@@ -618,13 +632,17 @@ describe('replacing the shots of an episode', () => {
     store.set({ workspace: mode })
     const execute = takeCommands()
     const shown = mount(<StoryEditor store={store} mode={mode} />)
-    if (kind === 'split') await shown.click('按行拆分')
-    else {
+    if (mode === 'board') await shown.click('单镜')
+    if (kind === 'split') {
+      await shown.click(empty ? '拆成分镜' : '剧本更多')
+      await shown.click(empty ? '按行拆' : '重新拆分全部')
+    } else {
+      await shown.click(mode === 'board' ? '更多' : '剧本更多')
       await shown.click('导入分镜')
       await shown.type('粘贴分镜表', table)
       await shown.click('确认导入')
     }
-    if (!empty) expect(shown.said()).toContain('确认替换')
+    expect(shown.said().includes('确认替换')).toBe(!empty)
     return { store, shown, execute, story }
   }
 
@@ -705,6 +723,10 @@ it.each(['script', 'board'] as const)('says in the %s what an import takes and l
   const store = storyStore()
   store.set({ workspace: mode })
   const shown = mount(<StoryEditor store={store} mode={mode} />)
+  if (mode === 'script') {
+    await shown.click('自己写')
+    await shown.click('剧本更多')
+  }
   await shown.click('导入分镜')
   await shown.type('粘贴分镜表', '镜号\t画面\t备注\t机型\n1\t灯塔远景\t日落前\tA7\n2\t码头\t\t')
   expect(shown.text()).toContain('2 个镜头')
@@ -714,7 +736,7 @@ it.each(['script', 'board'] as const)('says in the %s what an import takes and l
   expect(shown.text()).toContain('分镜表只有表头，请添加镜头')
 })
 
-it('supports list/grid/strip layouts, direct prose edits without requiring shot numbers, optional details, reordering and delete confirmation', async () => {
+it('moves a shot from the wall menu and confirms deletion of the shot under the pointer', async () => {
   const refAsset = asset('a')
   draftHarness.initial = {
     title: '潮声',
@@ -732,26 +754,15 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(shown.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '分镜' })])
   expect(shown.text()).toContain('缺参考图')
 
-  // Switch layouts via the merged view menu: 网格 then 横排 (with collapsible duration ruler).
-  await shown.click('列表')
-  await shown.click('网格')
-  expect(shown.said()).toContain('网格')
-  await shown.click('网格')
-  await shown.click('横排')
-  expect(shown.text()).toContain('镜头时长')
-  await shown.click('展开')
-  expect(shown.said()).toContain('收起')
-
-  // Reorder shots via 后移镜头 on first card.
+  expect(shown.tagged('textarea')).toEqual([])
+  expect(shown.text()).toContain('码头黄昏')
+  expect(shown.tagged('aside')).toEqual([])
   takeSaves(store)
+  await shown.click('镜头 1 更多操作')
   await shown.click('后移镜头')
   expect(savedEpisode(store).story.shots.map(({ id }) => id)).toEqual(['s2', 's1'])
 
-  // Close the first shot's details, which the board opens with, open them again, and delete with inline confirmation.
-  await shown.click('详情')
-  expect(shown.tagged('aside')).toEqual([])
-  await shown.click('详情')
-  expect(shown.tagged('aside')).toEqual([expect.objectContaining({ 'aria-label': '镜头详情' })])
+  await shown.fire('contextmenu', '镜头 1', { clientX: 80, clientY: 80 })
   await shown.click('删除镜头')
   expect(shown.text()).toContain('删除镜头 1？')
   const execute = takeCommands()
@@ -805,6 +816,7 @@ describe('beside a cut somebody has edited', () => {
       const { story, cuts } = savedEpisode(store)
       return [story.shots[0]!.duration, story.shots[0]!.held, cuts[0]!.clips[0]!.frames, shown.valueOf('时长')]
     }
+    await shown.click('单镜')
     expect(shown.valueOf('时长')).toBe('2s')
     await shown.type('时长', '0:04')
     expect(execute).not.toHaveBeenCalled()
@@ -822,6 +834,7 @@ describe('beside a cut somebody has edited', () => {
 
   it('keeps a length entered without a connection, and saves it with the clip once there is one', async () => {
     const { store, execute, shown } = edited()
+    await shown.click('单镜')
     act(() => store.set({ online: false }))
     await shown.type('时长', '4')
     await shown.fire('focusout', '时长')
@@ -832,6 +845,7 @@ describe('beside a cut somebody has edited', () => {
 
   it('says why it takes no length where the clip is on a locked track', async () => {
     const { execute, shown } = edited('s1', { locked: true })
+    await shown.click('单镜')
     await shown.type('时长', '4')
     await shown.fire('focusout', '时长')
     expect(shown.text()).toContain('的画面轨已锁定')
@@ -848,18 +862,21 @@ describe('beside a cut somebody has edited', () => {
 
   it('says what goes with a shot before it is deleted', async () => {
     const { shown } = edited()
+    await shown.click('镜头 1 更多操作')
     await shown.click('删除镜头')
     expect(shown.text()).toContain('删除镜头 1，同时删除 1 张卡片和 1 个剪辑片段？')
   })
 
   it('says of the voice and the captions of a shot that they go with it', async () => {
     const { shown } = edited('s2', { voice: true })
+    await shown.click('镜头 2 更多操作')
     await shown.click('删除镜头')
     expect(shown.text()).toContain('删除镜头 2，同时删除 1 张卡片、2 个剪辑片段、1 段声音和 1 条字幕？')
   })
 
   it('asks before it joins two shots that are both in the cut, naming the clips that go, and not what stays to be heard', async () => {
     const { store, execute, shown } = edited('s1', { voice: true })
+    await shown.click('镜头 1 更多操作')
     await shown.click('合并下一镜')
     expect(execute).not.toHaveBeenCalled()
     expect(shown.text()).toContain('合并镜头 1 和 2，同时删除 2 个剪辑片段？')
@@ -903,6 +920,7 @@ it.each(['undo', 'delete', 'another episode'] as const)('leaves the board empty 
       takeAway()
       return { ok: true, rev: store.state.rev, result: null }
     })
+    await shown.click('更多')
     await shown.click('删除镜头')
   }
   if (change === 'another episode') await shown.settle(() => store.set({ opened: { episode: 'two', cuts: {} } }))
@@ -949,6 +967,7 @@ it('opens the line draft from home and appends only confirmed nonblank lines, se
   await shown.type('拆分分镜', lines)
   await shown.click('取消')
   expect(draftHarness.latest).toEqual({ title: '', script: '林夏上船。', shots: [kept] })
+  await shown.click('更多')
   await shown.click('导入分镜')
   await shown.type('粘贴分镜表', '镜号\t画面\n1\t新稿')
   await shown.click('拆分分镜')
@@ -961,6 +980,7 @@ it('opens the line draft from home and appends only confirmed nonblank lines, se
   ])
   expect(store.state.focusShot).toBe(draftHarness.latest?.shots[1]?.id)
   expect(shown.said()).not.toContain('追加到分镜')
+  await shown.click('更多')
   await shown.click('导入分镜')
   expect(shown.valueOf('粘贴分镜表')).toBe('镜号\t画面\n1\t新稿')
   await shown.click('拆分分镜')
@@ -973,26 +993,69 @@ it('without a shot offers only what works then, adding one with the page’s one
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
   const bright = shown.tagged('button').flatMap(({ class: look }, i) => (look?.includes('primary') ? [shown.said()[i]] : []))
-  // The first is the view's menu, which is hidden.
-  expect([shown.said().slice(1), bright]).toEqual([['导入分镜', '添加镜头', '添加镜头', '回到剧本'], ['添加镜头']])
+  expect([shown.said(), bright]).toEqual([['从剧本拆', '添加镜头', '导入分镜'], ['添加镜头']])
 })
 
-it('selects the shot whose row is pressed, whose 详情 then closes and opens the panel at the right', async () => {
+it('selects a cell without opening it and edits the same shot in place on double-click', async () => {
   draftHarness.initial = { title: '', script: '', shots: ['s1', 's2'].map((id) => ({ ...makeShot({ action: id }), id })) }
   const store = storyStore()
   store.set({ workspace: 'board', focusShot: 's2' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
-  await shown.fire('click', 'board-row')
-  const panel = () => [store.state.focusShot, ...shown.headings().filter((heading) => heading?.startsWith('镜头'))]
-  const seen = [panel()]
-  for (const press of ['详情', '详情']) {
-    await shown.click(press)
-    seen.push(panel())
-  }
-  expect(seen).toEqual([['s1', '镜头 1'], ['s1'], ['s1', '镜头 1']])
+  await shown.click('镜头 1')
+  expect([store.state.focusShot, shown.tagged('textarea')]).toEqual(['s1', []])
+  await shown.fire('dblclick', '镜头 1')
+  expect([shown.headings(), shown.valueOf('画面')]).toEqual([['镜头 1'], 's1'])
+  await shown.type('画面', '黄昏')
+  await shown.click('总览')
+  expect([shown.focused(), draftHarness.latest?.shots.map(({ action }) => action)]).toEqual(['镜头 1', ['黄昏', 's2']])
+  expect(shown.text()).toContain('黄昏')
 })
 
-it('edits the duration from its row and keeps shot changes within the filtered details', async () => {
+it('navigates the wall by column and row, steps by shot outside fields and returns the keys to the current cell', async () => {
+  const style = globalThis.getComputedStyle
+  vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '3' }))
+  onTestFinished(() => {
+    vi.stubGlobal('getComputedStyle', style)
+  })
+  draftHarness.initial = { title: '', script: '', shots: ['海', '船', '港', '岸', '潮', '灯'].map((action) => makeShot({ action })) }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.fire('keydown', '镜头 1', { key: 'ArrowRight' })
+  expect(shown.focused()).toBe('镜头 2')
+  await shown.key('ArrowDown')
+  expect(shown.focused()).toBe('镜头 5')
+  await shown.key('ArrowLeft')
+  await shown.key('ArrowUp')
+  expect(shown.focused()).toBe('镜头 1')
+  await shown.key('Enter')
+  expect(shown.valueOf('画面')).toBe('海')
+  await shown.key('ArrowRight')
+  expect(shown.valueOf('画面')).toBe('船')
+  await shown.fire('keydown', '时长', { key: 'ArrowLeft' })
+  expect(shown.valueOf('画面')).toBe('船')
+  await shown.key('Escape')
+  expect([shown.focused(), store.state.focusShot]).toEqual(['镜头 2', draftHarness.initial.shots[1]!.id])
+})
+
+it('drops a shot on the far edge after its neighbour, with no second write on drag end', async () => {
+  const shots = ['海', '船', '港'].map((action) => makeShot({ action }))
+  draftHarness.initial = { title: '', script: '', shots }
+  const store = storyStore({ document: savedStoryDocument('', '', { story: draftHarness.initial }) })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const execute = takeSaves(store)
+  const drag = { dataTransfer: { setData: vi.fn() }, clientX: 10 }
+  await shown.fire('dragstart', '镜头 1', drag)
+  await shown.fire('dragover', '镜头 2', drag)
+  await shown.fire('drop', '镜头 2', drag)
+  await shown.fire('dragend', '镜头 1', drag)
+  expect(savedEpisode(store).story.shots.map(({ action }) => action)).toEqual(['船', '海', '港'])
+  expect(store.state.focusShot).toBe(shots[0]!.id)
+  expect(execute).toHaveBeenCalledOnce()
+})
+
+it('edits the duration from its cell and steps through only the filtered shots', async () => {
   const shots = [
     makeShot({ people: '阿遥', sound: '海浪' }),
     makeShot({ action: '远景' }),
@@ -1002,15 +1065,18 @@ it('edits the duration from its row and keeps shot changes within the filtered d
   const store = storyStore()
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
-  await shown.click('关闭镜头详情')
   await shown.click('编辑镜头 3B 时长')
-  expect([shown.focused(), shown.valueOf('声音')]).toEqual(['时长', '船笛'])
+  expect(shown.focused()).toBe('时长')
+  await shown.click('声音')
+  expect(shown.valueOf('声音')).toBe('船笛')
   await shown.type('时长', '5s')
   await shown.click('缺参考 2')
   await shown.click('上一镜')
+  await shown.click('声音')
   expect([shown.valueOf('声音'), shown.valueOf('时长')]).toEqual(['海浪', ''])
   expect(shown.tagged('button')[shown.said().indexOf('上一镜')]?.disabled).toBe('')
   await shown.click('下一镜')
+  await shown.click('声音')
   expect([shown.valueOf('声音'), shown.valueOf('时长')]).toEqual(['船笛', '5s'])
   expect(shown.tagged('button')[shown.said().indexOf('下一镜')]?.disabled).toBe('')
 })
@@ -1026,6 +1092,9 @@ it('inserts below the original shot when only the second and fourth shots pass t
   await shown.click('镜头 2 更多操作')
   await shown.click('在下方插入镜头')
   expect(draftHarness.latest?.shots.map((shot) => shot.action)).toEqual(['海', '船', '', '港', '岸'])
+  expect([shown.focused(), shown.valueOf('画面')]).toEqual(['画面', ''])
+  await shown.click('总览')
+  expect(shown.tagged('article')).toHaveLength(5)
 })
 
 it('the menu of a shot says why it cannot be split or joined', async () => {
@@ -1034,8 +1103,11 @@ it('the menu of a shot says why it cannot be split or joined', async () => {
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
   await shown.click('镜头 1 更多操作')
+  await shown.click('拆分')
+  expect(shown.focused()).toBe('画面')
+  await shown.click('更多')
   const whys = shown.tagged('button').flatMap((b) => (b.role === 'menuitem' && b['aria-disabled'] ? [b['data-tip']] : []))
-  expect(whys).toEqual(['先把光标放到要拆分的位置', '没有下一镜可合并'])
+  expect(whys).toEqual(['先把光标放到要拆分的位置', '没有下一镜可合并', '已经是第一镜', '已经是最后一镜'])
 })
 
 it.each(['缺参考', '已上画布'])('keeps the %s filter across tabs but reveals a shot added with 添加并查看', async (filter) => {
@@ -1050,7 +1122,7 @@ it.each(['缺参考', '已上画布'])('keeps the %s filter across tabs but reve
     return mode === 'script' || mode === 'board' ? headed(store, mode) : null
   }
   const shown = mount(<Page />)
-  await shown.click('列表')
+  await shown.click('更多')
   await shown.click(filter)
   await shown.click('剧本')
   await shown.click('分镜')
@@ -1058,8 +1130,10 @@ it.each(['缺参考', '已上画布'])('keeps the %s filter across tabs but reve
   await shown.click('剧本')
   await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
   await shown.click('添加并查看')
-  expect(shown.headings()).toContain('镜头 2')
   expect(shown.tagged('article')[1]?.class).toContain('selected')
+  await shown.click('单镜')
+  expect(shown.headings()).toContain('镜头 2')
+  expect(shown.valueOf('画面')).toBe(script)
 })
 
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
@@ -1067,11 +1141,22 @@ it('accepts custom framing and camera notes without requiring a preset or a valu
   const store = storyStore()
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('单镜')
+  expect(shown.said()).not.toContain('景别')
+  await shown.click('添加')
+  await shown.click('景别')
   await shown.type('景别', '中远景，留出左侧船灯')
+  await shown.click('添加')
+  await shown.click('运镜')
   await shown.type('运镜', '贴水面横移，再跟焦')
   expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '中远景，留出左侧船灯', camera: '贴水面横移，再跟焦' })
+  await shown.click('景别')
+  expect(shown.valueOf('景别')).toBe('中远景，留出左侧船灯')
   await shown.type('景别', '')
+  await shown.click('运镜')
   await shown.type('运镜', '')
+  expect(shown.said()).not.toContain('景别')
+  expect(shown.said()).not.toContain('运镜')
   expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '', camera: '' })
 })
 
@@ -1080,6 +1165,9 @@ it('has a shot be as long as its lines until somebody types a length, and again 
   const store = storyStore()
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('单镜')
+  await shown.click('添加')
+  await shown.click('声音')
   await shown.type('声音', '林晚：船要开了，我们得走了，快一点。')
   expect(shown.text()).toContain('4.5s')
   await shown.type('时长', '0:06')
@@ -1098,9 +1186,26 @@ it.each([
   const store = storyStore()
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('单镜')
   expect(shown.valueOf('时长')).toBe('3秒12帧')
   expect(shown.tagged('input').find((input) => input['aria-label'] === '时长')?.['aria-invalid']).toBe(true)
   expect(shown.text()).toContain('无法识别，按 4.5s 计算')
+})
+
+it.each(['ctrlKey', 'metaKey'])('splits at the caret with Shift+Enter and %s but never while composing', async (modifier) => {
+  const story = { title: '', script: '', shots: [makeShot({ action: '黄昏。船到岸。' })] }
+  draftHarness.initial = story
+  const store = storyStore({ document: savedStoryDocument('', '', { story }) })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const execute = takeSaves(store)
+  await shown.click('单镜')
+  const key = { key: 'Enter', shiftKey: true, [modifier]: true }
+  const caret = { selectionStart: 3, nodeName: 'INPUT' }
+  await shown.fire('keydown', '画面', { ...key, isComposing: true }, caret)
+  expect(execute).not.toHaveBeenCalled()
+  await shown.fire('keydown', '画面', key, caret)
+  expect(savedEpisode(store).story.shots.map(({ action }) => action)).toEqual(['黄昏。', '船到岸。'])
 })
 
 it('splits a shot at the text caret while preserving the existing canvas linkage', async () => {
@@ -1124,7 +1229,9 @@ it('splits a shot at the text caret while preserving the existing canvas linkage
 
   takeSaves(store)
   // The visible command reads the last caret and keeps the shot its card names on the first part.
+  await shown.click('单镜')
   await shown.fire('mouseup', '画面', {}, { selectionStart: 5 })
+  await shown.click('更多')
   await shown.click('拆分')
   const { story, shots: records } = savedEpisode(store)
   expect(story.shots).toEqual([
@@ -1174,7 +1281,8 @@ it('shows real linked canvas thumbnails with error fallback, and the cards of al
 
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : 'node-2'))
   shown.show(<StoryEditor store={store} mode="board" />)
-  store.set(leftAt)
+  await shown.settle(() => store.set(leftAt))
+  await shown.click('更多')
   await shown.click('在画布中查看')
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
   expect(store.state.bringIntoSight?.ids).toEqual(['board', 'node-1', 'node-2'])
@@ -1205,6 +1313,10 @@ it('renders read-only in view-only mode without offering edit or add controls', 
   expect(store.state.homeAction).toBeNull()
   await shown.click('查看镜头 1 时长')
   expect(shown.focused()).toBe('时长')
+  expect(shown.said()).not.toContain('添加')
+  await shown.click('更多')
+  expect(shown.said()).not.toContain('删除镜头')
+  expect(shown.said()).not.toContain('导入分镜')
   await shown.type('画面', '试图修改')
   expect(draftHarness.latest?.shots[0]?.action).toBe('只读镜头')
 })
@@ -1228,7 +1340,7 @@ it('shows only one missing-ref hint per shot, keeps an independent button when s
   expect(shown.text().match(/参考图已失效/g)).toHaveLength(1)
 
   // Hiding stills and notes keeps an independent missing/stale reference button visible once per shot.
-  await shown.click('列表')
+  await shown.click('更多')
   await shown.fire('click', '隐藏画面')
   await shown.fire('click', '隐藏标注')
   expect(shown.said()).toContain('缺参考图')
@@ -1357,7 +1469,7 @@ it('缺参考 lists who has no picture, and a picture of the canvas picked there
   const store = storyStore({ document })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
-  await shown.click('缺参考')
+  await shown.click('缺参考 1')
   await shown.click('添加图片：定妆')
   await vi.waitFor(() => expect(execute).toHaveBeenCalled())
   expect(execute.mock.lastCall![0]).toMatchObject({
@@ -1418,11 +1530,13 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
   expect(shown.text()).toContain('参考图')
-  // The row says so, and the panel beside it.
-  expect(shown.text().split('未生成')).toHaveLength(3)
-  // Only the row's reference preview renders an <img>; the shot has no version to show.
+  expect(shown.text().split('未生成')).toHaveLength(2)
   expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
+  await shown.click('单镜')
+  expect(shown.text()).toContain('参考图')
+  expect(shown.text().split('未生成')).toHaveLength(2)
   expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('版本')
+  expect(shown.said().filter((name) => name.startsWith('版本 '))).toEqual([])
 
   // The script's column of shots marks the preview as 「参考图」 too, and says the same of the shot, once.
   shown.show(<StoryEditor store={store} mode="script" />)
@@ -1430,10 +1544,11 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   expect(shown.text()).toContain('参考图')
   expect(shown.text().split('未生成')).toHaveLength(2)
 
-  // Clicking the reference preview in board still locates the linked pending card on canvas.
+  // The wall menu locates the linked pending card, not the card that supplied the reference.
   shown.show(<StoryEditor store={store} mode="board" />)
-  store.set(leftAt)
-  await shown.click('在画布中查看镜头 1')
+  await shown.settle(() => store.set(leftAt))
+  await shown.click('镜头 1 更多操作')
+  await shown.click('在画布中查看')
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: 's1' })
 })
 
@@ -1445,6 +1560,7 @@ it('lists the versions of a shot, and uses the one clicked once what the page ch
   store.set({ workspace: 'board' })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
   const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('单镜')
   const versions = shown.tagged('button').filter((button) => String(button['aria-label']).startsWith('版本'))
   expect(versions.map((button) => [button['aria-label'], button['aria-pressed']])).toEqual([
     ['版本 1', true],
@@ -1493,15 +1609,15 @@ it.each([
   const store = storyStore({ document: { nodes: storedFilm({ ...emptyFilm, episodes, entities: [entity] }), edges: {} } })
   store.set({ workspace: 'board', focusShot })
   const shown = mount(headed(store, 'board'))
-  const open = shown.headings().includes('镜头 1')
+  const open = shown.tagged('article').some((row) => row.class?.includes('selected'))
   await shown.click('设定与素材')
   await shown.click('设定')
   expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])
 })
 
 it.each([
-  ['shows the first shot that a filter leaves when it hides the one in the panel', '灯塔', ['镜头 2']],
-  ['closes the panel when a filter leaves no shot', '', null],
+  ['shows the first shot that a filter leaves when it hides the open shot', '灯塔', ['镜头 2']],
+  ['returns to the wall when a filter leaves no shot', '', null],
 ])('%s', async (_, people, shows) => {
   const shots = [
     { ...makeShot({ action: '船' }), id: 's1' },
@@ -1512,11 +1628,16 @@ it.each([
   store.set({ workspace: 'board', focusShot: null })
   const shown = mount(<StoryEditor store={store} mode="board" />)
   await shown.click('镜头 1 更多操作')
-  await shown.click('编辑详情')
-  expect(shown.text().match(/镜头 \d/g)).toEqual(['镜头 1'])
-  await shown.click('列表')
+  await shown.click('打开单镜')
+  expect(shown.headings()).toContain('镜头 1')
+  await shown.click('更多')
   await shown.click('缺参考')
-  expect(shown.text().match(/镜头 \d/g)).toEqual(shows)
+  expect(
+    shown
+      .headings()
+      .join('')
+      .match(/镜头 \d/g),
+  ).toEqual(shows)
 })
 
 it('缺参考 offers the people the script has speak who are not there yet in any case, and adds them all in one step', async () => {

@@ -71,6 +71,9 @@ interface ConnectionState {
 
 export type State = SessionState & WorkspaceState & ConnectionState
 
+/** Whether picture `id` is queued or being made: a run that failed stays listed after it ended. */
+const underWay = (runs: SessionState['runs'], id: string): boolean => (runs.get(id)?.state ?? 'failed') !== 'failed'
+
 export class Store {
   #state: State
   #commands = new DocumentCommands()
@@ -214,8 +217,19 @@ export class Store {
   /** Each kept channel replaces its whole slice, so only its last push can be newer than the session. */
   pushed(patch: Partial<SessionState>): void {
     if (this.#state.paused || this.#state.signedOut || this.#held === 'waiting') return
-    if (this.#held) Object.assign(this.#held.slices, patch)
-    else this.set(patch)
+    if (this.#held) {
+      Object.assign(this.#held.slices, patch)
+      return
+    }
+    const { runs: before, ordered } = this.#state
+    const { runs } = patch
+    if (!runs || !ordered.length) return this.set(patch)
+    // A refusal can be the first and last news of a run. Absence alone says nothing until it was in the queue.
+    const isOver = (id: string) => {
+      const run = runs.get(id)
+      return run ? run.state === 'failed' : underWay(before, id)
+    }
+    this.set(ordered.some(isOver) ? { ...patch, ordered: ordered.filter((id) => !isOver(id)) } : patch)
   }
 
   update(update: Update | HistoryNews): void {
@@ -321,6 +335,8 @@ export class Store {
         ...(changedPerson && { ...personalWorkspace(), agent: null, joins: [] }),
         ...held.slices,
       })
+      // Whichever ended, or never began, went unheard.
+      this.set({ ordered: this.#state.ordered.filter((id) => underWay(this.#state.runs, id)) })
       tellOnce(this, session)
       if (changedPerson)
         void restoreBackground(this).catch((error: unknown) => console.warn('[background] could not restore device background:', error))

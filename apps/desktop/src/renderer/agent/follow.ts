@@ -165,6 +165,8 @@ function yieldToPerson(store: Store, turn: string) {
     if (visiting.has(store) || now.documentId !== before.documentId) return
     if (
       before.workspace !== now.workspace ||
+      // The board's arrows and strip change the shot in place. A tool's own visit was excluded above.
+      (now.workspace === 'board' && before.focusShot !== now.focusShot) ||
       before.home !== now.home ||
       before.place.place !== now.place.place ||
       before.opened !== now.opened
@@ -180,7 +182,9 @@ function yieldToPerson(store: Store, turn: string) {
       return
     }
     if (
-      el.closest('.film-timeline, .film-transport, .film-monitor-wrap, .film-alert, .story-shot, .minimap-map, .zoom-cluster') ||
+      el.closest(
+        '.film-timeline, .film-transport, .film-monitor-wrap, .film-alert, .story-shot, .board-strip, .minimap-map, .zoom-cluster',
+      ) ||
       (el.closest('.canvas') && !el.closest(OWN_WHEEL))
     )
       release()

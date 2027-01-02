@@ -253,6 +253,17 @@ export function cardActions(
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
+    one?.verbs.edit &&
+      mayEdit && {
+        id: 'edit',
+        label: '编辑',
+        group: 'make',
+        about: '加步骤修改这张图',
+        icon: <icon.Pencil />,
+        hint: key('editPicture'),
+        bar: true,
+        run: one.verbs.edit,
+      },
     one &&
       mayEdit &&
       holds(store.state, 'run') &&
@@ -310,27 +321,6 @@ export function cardActions(
       },
     one &&
       mayEdit &&
-      result && {
-        id: 'like',
-        label: liked ? '取消喜欢' : '喜欢',
-        group: 'make',
-        icon: <icon.Heart filled={liked} />,
-        hint: key('like'),
-        run: () => void act.like(store, ids, !liked),
-      },
-    one?.verbs.edit &&
-      mayEdit && {
-        id: 'edit',
-        label: '编辑',
-        group: 'make',
-        about: '加步骤修改这张图',
-        icon: <icon.Pencil />,
-        hint: key('editPicture'),
-        bar: true,
-        run: one.verbs.edit,
-      },
-    one &&
-      mayEdit &&
       first !== undefined && {
         id: 'studio',
         label: '创作工具箱',
@@ -354,13 +344,25 @@ export function cardActions(
       !!one.verbs.imageToVideo &&
       canStartFromPicture(store.state.backend, 'video') && {
         id: 'imageToVideo',
-        label: '图生视频',
+        label: '生成视频',
         group: 'make',
         about: '用这张图新建视频',
         icon: <icon.Film />,
         bar: true,
         ...awaited,
         run: one.verbs.imageToVideo,
+      },
+    one &&
+      mayEdit &&
+      (result || awaitsImage) && {
+        id: 'like',
+        label: liked ? '取消喜欢' : '喜欢',
+        group: 'make',
+        icon: <icon.Heart filled={liked} />,
+        hint: key('like'),
+        bar: true,
+        ...awaited,
+        run: () => void act.like(store, ids, !liked),
       },
     one &&
       (mayUseImage || awaitsImage) &&
@@ -370,7 +372,6 @@ export function cardActions(
         group: 'make',
         about: '新建以它为参考的图片',
         icon: <icon.Plus />,
-        bar: true,
         ...awaited,
         run: one.verbs.reference,
       },
@@ -400,7 +401,6 @@ export function cardActions(
         group: 'make',
         about: '用这张的参数新建',
         icon: <icon.Recipe />,
-        bar: true,
         run: () => one.verbs.same(),
       },
     one?.verbs.focus && {
@@ -410,7 +410,6 @@ export function cardActions(
       about: '输入、历史和细节',
       icon: <icon.Layers />,
       hint: key('openDepth'),
-      bar: true,
       run: one.verbs.focus,
     },
     one &&

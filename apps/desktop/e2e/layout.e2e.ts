@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, newHome, node, PROBING, test, TWO_RUNS, openParams } from './app'
+import { draftAt, launch, newHome, node, PROBING, test, TWO_RUNS, openCard } from './app'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/backends', import.meta.url)) }
 const layout = (card: Locator) => card.getByRole('button', { name: /^布局 \d/ })
@@ -70,6 +70,7 @@ test('MOSS boxes survive another engine, a run and a restart, and changing the l
     await card.locator('.card2d-field').press('Enter')
     const made = node(page, '海边海报')
     await expect(made).toBeVisible(TWO_RUNS)
+    await openCard(made)
     await layout(made).click()
     await button(page, '显示区域 2').click()
     await button(page, '删除区域 1').click()
@@ -86,6 +87,7 @@ test('MOSS boxes survive another engine, a run and a restart, and changing the l
     const page = await reopened.firstWindow()
     const made = node(page, '海边海报')
     await made.locator('.card2d-media').click()
+    await openCard(made)
     await layout(made).click()
     const box = page.locator('.layout-region').first()
     const board = await page.locator('.layout-board').boundingBox()
@@ -127,9 +129,8 @@ test('tracing stays local unless image analysis is confirmed, and a plan can be 
     const made = node(page, '黄昏的灯塔')
     await expect(made).toBeVisible(TWO_RUNS)
     // Trace a square picture on a wide board. The boxes must follow its letterboxed position.
-    // 比例 is on the card, or in 更多参数 where the card's row has no room for it.
-    await openParams(page)
-    await page.locator('.node.selected, .inspector').locator('[data-tip^="尺寸 "]').click()
+    await openCard(made)
+    await made.locator('[data-tip^="尺寸 "]').click()
     await page.getByRole('menuitemradio', { name: /1344×768/ }).click()
     await layout(made).click()
     await button(page, '描图底板').click()

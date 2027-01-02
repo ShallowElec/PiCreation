@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
-import { launch, newHome, node, test, TWO_RUNS, openSidebar } from './app'
+import { launch, newHome, node, test, TWO_RUNS, openSidebar, openCard } from './app'
 import { recording } from './fixtures/studio/local/recording'
 
 const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/studio', import.meta.url)) }
@@ -50,6 +50,8 @@ async function drop(page: Page, video: boolean | 'audio' = false) {
 async function open(page: Page, card: Locator, tool?: string) {
   await expect(card).toBeVisible(TWO_RUNS)
   await card.locator('.card2d-media').click()
+  // A picture brought in has the button on its card; one made has it once opened.
+  if (await card.locator('button.card2d-prompt').count()) await openCard(card)
   await button(card, '创作工具箱').click()
   if (tool) await dialog(page).locator(`[data-studio-tool="${tool}"]`).click()
   return dialog(page)
@@ -278,7 +280,10 @@ test('turns an annotated manga panel into a shot with reviewed dialogue', async 
     await expect(field(page, '说话人')).toHaveValue('小舟')
     await field(page, '对白文字').fill('今天出发')
     await button(studio, '追加到分镜').click()
-    await expect(page.locator('.shot-sound-line').filter({ hasText: '今天出发' })).toBeVisible()
+    const board = page.getByRole('main', { name: '分镜' })
+    await button(board, '单镜').click()
+    await button(board, '声音').click()
+    await expect(board.getByRole('textbox', { name: '声音', exact: true })).toHaveValue(/小舟：今天出发/)
   } finally {
     await app.close()
   }

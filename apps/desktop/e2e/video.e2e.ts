@@ -17,6 +17,7 @@ import {
   TWO_RUNS,
   openSidebar,
   openParams,
+  openCard,
 } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
@@ -76,7 +77,11 @@ test('makes a short video from a picture connected as its first frame, plays and
     await expect(replace.getByRole('menuitem', { name: '取消' })).toBeVisible()
     await replace.getByRole('menuitem', { name: '取消' }).click()
     await clip.locator('.card2d-media').click()
+    await openCard(clip)
     await expect(clip.locator('.card2d-input-thumb')).toHaveAttribute('alt', '海边的灯塔')
+    // Closed again, so that nothing stands over it as it plays.
+    await window.keyboard.press('Escape')
+    await expect(clip.locator('button.card2d-prompt')).toBeVisible()
     // Out of date: the card says it was changed, and the run key makes it again.
     await expect(clip.locator('.card2d-tag.warn')).toHaveText('已改动')
     // Checked anew with its first frame; a run asked for before its price shows stops to name it.
@@ -107,6 +112,40 @@ test('makes a short video from a picture connected as its first frame, plays and
         .update(readFileSync(join(folder, '海浪.mp4')))
         .digest('hex')}.mp4`,
     ).toBe(src)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a closed card keeps its words and its run button whole beside a long price, which takes the button down a row', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app
+      .context()
+      .route('**/rpc/check', (route) => route.fulfill({ json: { ok: true, seconds: 7, cost: { amount: 12345.67, currency: 'CNY' } } }))
+    await draftAt(window, [0.5, 0.35])
+    const draft = window.locator('.draft-card')
+    await draft.locator(`[data-tip="${MORE}"]`).click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await draft.locator('.card2d-field').fill('海浪一层一层涌上沙滩，远处有灯塔')
+    await makeAt(window, '¥1.00')
+    const card = window.locator('.node.selected')
+    await expect(card.locator('video')).toBeVisible()
+    await expect(card.locator('.card2d-line')).toContainText('12,345.67')
+    const { words, inside, whole } = await card.evaluate((el) => {
+      const [box, line, run] = ['.card2d-box', '.card2d-prompt', '.card2d-run'].map((s) => el.querySelector(s)!.getBoundingClientRect())
+      const zoom = box!.width / el.querySelector<HTMLElement>('.card2d-box')!.offsetWidth
+      const word = el.querySelector('.card2d-run .card2d-value')!
+      return {
+        words: line!.width / zoom,
+        inside: run!.left >= box!.left && run!.right <= box!.right && run!.top >= box!.top && run!.bottom <= box!.bottom,
+        whole: word.scrollWidth <= word.clientWidth,
+      }
+    })
+    expect({ inside, whole }).toEqual({ inside: true, whole: true })
+    // Six characters or so: enough to know the picture by.
+    expect(words).toBeGreaterThan(80)
   } finally {
     await app.close()
   }
@@ -249,8 +288,8 @@ test('weighs a video made with a second priced model against the budget as a who
     // The new picture is kept, not made, and stays selected with its second model, to try again.
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-run')).toHaveText(/^生成/)
-    await expect(window.locator('.node.selected [data-tip^="质量："]')).toHaveText('高')
     const inspector = await openParams(window)
+    await expect(inspector.locator('[data-tip="质量"]')).toHaveText('高')
     await inspector.getByRole('button', { name: '对比与网格', exact: true }).click()
     await expect(inspector.locator('[data-tip="同时用其他模型生成"]')).toHaveText('另用 1 个模型')
   } finally {

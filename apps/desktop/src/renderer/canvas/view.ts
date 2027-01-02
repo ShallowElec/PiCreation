@@ -41,6 +41,9 @@ const MAX_STEP_MS = 50
 /** How long, in ms, the zoom has to stay put after a step of a pinch or a wheel notch before it counts as settled. */
 export const ZOOM_REST = 120
 
+/** How long, in ms, the camera stays still before the canvas counts it as settled and stops being `moving`. */
+export const MOVE_REST = 150
+
 export class View {
   camera: Camera = { x: 0, y: 0, z: 1 }
   viewport: Viewport = { w: 1, h: 1 }

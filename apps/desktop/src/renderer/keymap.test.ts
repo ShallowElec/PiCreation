@@ -33,7 +33,7 @@ const NOTES = keymapOf([
     ],
     keybindings: [
       { command: 'addNote', keys: ['Shift+J'], when: 'canvas' },
-      { command: 'pin', keys: ['P'] },
+      { command: 'pin', keys: ['J'] },
     ],
   }),
 ])
@@ -127,7 +127,7 @@ describe('matchKey', () => {
     ['] outside edit mode', press(']'), on('canvas', 'selection')],
     ['Delete in the depth view', press('Delete'), on('depth')],
     ['N in review, which keeps the camera still', press('n'), on('review')],
-    ["a plugin's key whose command's when is false", press('p'), on('canvas')],
+    ["a plugin's key whose command's when is false", press('j'), on('canvas')],
     ["Mod+Z on a viewer's page", press('z', MOD), viewing('canvas')],
     ["Delete on a viewer's page", press('Delete'), viewing('canvas', 'selection')],
     ["Mod+Enter on a viewer's page", press('Enter', MOD), viewing('canvas', 'selection')],

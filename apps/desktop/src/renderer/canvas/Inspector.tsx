@@ -2,7 +2,7 @@
  * 更多参数: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
  * It holds what is set on the picture selected that its card does not show, in sections that fold, and only while the
  * card is drawn too small for controls what the card holds too. For several pictures it holds the
- * fields they share. It is closed until ⚙ on the card or I opens it, and then stays open for every selection until
+ * fields they share. It is closed until ⚙ on the toolbar or I opens it, and then stays open for every selection until
  * closed, as this device keeps it. How far a run is, the card says, or the bar over it.
  */
 import { Children, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -84,11 +84,10 @@ import {
   TierChip,
   Value,
   type CardActions,
-  type LeftOut,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
-import { paramsOpen, showParams } from './params'
+import { begun, cardOpen, paramsOpen, showParams } from './params'
 import { useWordDraft } from './cardControls/Prompt'
 import { CardEnglish } from './EnglishPrompt'
 import { StateRow } from './StateRow'
@@ -272,9 +271,6 @@ export function openSweep(store: Store, id: string): void {
   })
 }
 
-/** What a card's row leaves out until it says otherwise. */
-const ALL_SHOWN: LeftOut = { shape: false, tier: false }
-
 function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, editStep }: Props & { id: string; tier: Tier | undefined }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
@@ -287,9 +283,8 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const own = useDetailBodies(store, id)
   const sections = useDetailSections(store)
-  // What the card's own row holds, and what that had no room for; every card drawn in full has the row while selected.
-  const left = useStore(store, (s) => (s.rowLeft?.id === id ? s.rowLeft : ALL_SHOWN))
-  const card = tier === 'full' ? left : undefined
+  const opened = useStore(store, (s) => cardOpen(s, id))
+  const has = useStore(store, (s) => begun(s, id))
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
@@ -300,6 +295,9 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
   const { recipe } = p
+  // What the card shows itself is not repeated here: while it is open, or has nothing in its picture's place yet.
+  const free = !p.results.length && !has
+  const card = tier === 'full' && (opened || free || !!recipe?.creation?.studio)
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const blocked = recipe ? placeStop({ backend, plugins, envs, principal }, recipe) : null
@@ -340,7 +338,7 @@ function PictureInspector({ store, id, tier, actions, picks, setPicks, sweep, ed
         <Section store={store} name="结果">
           <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
           <MadeStats store={store} made={p.results[p.current]?.made} />
-          {mayEdit && tier !== 'full' && !recipe?.creation?.studio && <StudioButton store={store} id={id} />}
+          {mayEdit && !card && !recipe?.creation?.studio && <StudioButton store={store} id={id} />}
         </Section>
       )}
       {recipe && p.current < p.results.length - 1 && (
@@ -576,8 +574,7 @@ function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
  * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
  * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`, `vae` and `lackedVae` are its detail cards'
  * settings by layer, its VAE field and whether that field is such a VAE (useDetailBodies); `go` runs it, as Enter in its
- * description does, on a page that may run. What the picture's own card shows, `card` leaves out here, but for what its
- * row had no room for. `compare` is 对比与网格; without it, as on the page of one picture, which
+ * description does, on a page that may run. What the picture's own card shows, `card` leaves out here. `compare` is 对比与网格; without it, as on the page of one picture, which
  * makes no others beside it, all after 模型设置 waits folded under 更多参数.
  */
 export function RecipeSections({
@@ -589,7 +586,7 @@ export function RecipeSections({
   vae,
   lackedVae,
   choosing,
-  card,
+  card = false,
   go,
   compare,
   locked,
@@ -602,7 +599,7 @@ export function RecipeSections({
   vae: ReactNode
   lackedVae: boolean
   choosing: readonly [boolean, (open: boolean) => void]
-  card?: LeftOut | undefined
+  card?: boolean
   go: (() => void) | undefined
   compare?: ReactNode
   locked: boolean
@@ -748,10 +745,7 @@ export function RecipeSections({
         {hasPlace(backend, recipe.model)
           ? !card && field('运行于', <PlaceChip store={store} recipe={recipe} node={id} choosing={choosing} />)
           : field('运行于', <NoPlace store={store} recipe={recipe} />)}
-        {(!card || card.tier) &&
-          model &&
-          (model.tiers.length > 1 || offTier) &&
-          field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
+        {model && (model.tiers.length > 1 || offTier) && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
         {model && better !== undefined && better !== recipe.tier && !locked && (
           <button className="link" onClick={() => set({ tier: better })}>
             {toTier(better, model)}
@@ -776,29 +770,28 @@ export function RecipeSections({
         </Section>
       )}
       <Section store={store} name="输出" locked={locked}>
-        {taken.size && card && !card.shape && !video && !model?.limits?.sizes?.length && (
+        {taken.size && card && !video && !model?.limits?.sizes?.length && (
           <Field label="自定义尺寸">
             <CustomSize model={model} recipe={recipe} set={set} />
           </Field>
         )}
         {taken.size &&
-          (!card || card.shape || video) &&
+          (!card || video) &&
           field(
             '比例',
             <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
               {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
-        {!card &&
-          field(
-            '数量',
-            <Chip label={`${recipe.count} ${unit}`} title="数量">
-              {(close) => <CountItems recipe={recipe} set={set} close={close} />}
-            </Chip>,
-          )}
+        {field(
+          '数量',
+          <Chip label={`${recipe.count} ${unit}`} title="数量">
+            {(close) => <CountItems recipe={recipe} set={set} close={close} />}
+          </Chip>,
+        )}
         {video &&
           taken.duration &&
-          (!card || card.shape) &&
+          !card &&
           field(
             '时长',
             <Chip label={`${recipe.duration} 秒`} title="视频时长">

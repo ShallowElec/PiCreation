@@ -13,6 +13,7 @@ import { marksOf } from '../agent/marks'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { commandsOf, mount } from '../fakeDom'
+import { videoFromShot } from '../pages'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { linOf, storyOf } from '../storyboard/fakeStory'
@@ -487,29 +488,127 @@ it('a plugin’s card the canvas draws again with the same values does not draw 
 const soloCard = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) =>
   card(store, { selected: true, solo: true, ...props })
 
-it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: boolean; row: boolean; run: boolean }]>([
-  ['the one picture selected', { selected: true, solo: true }, ['view', 'edit', 'run'], { field: true, row: true, run: true }],
-  [
-    'a picture selected with others, which does not grow',
-    { selected: true },
-    ['view', 'edit', 'run'],
-    { field: false, row: false, run: false },
-  ],
-  ['a picture not selected', {}, ['view', 'edit', 'run'], { field: false, row: false, run: false }],
-  [
-    'the one selected, on a page that may not run',
-    { selected: true, solo: true },
-    ['view', 'edit'],
-    { field: true, row: true, run: false },
-  ],
-])('%s shows its prompt field, control row and run button only as it should', async (_, props, scopes, shows) => {
-  const page = mount(card(storeWith(picture(), [], scopes), props))
+/** Opens a closed card at its line, as a person does, and presses Enter in its prompt. */
+const writesAndEnters = async (page: ReturnType<typeof mount>) => {
+  await page.fire('click', 'card2d-prompt')
+  await page.settle()
+  return page.press('描述你想要的画面，回车生成', 'Enter')
+}
+
+/** The same card, opened for its prompt and controls. */
+const opened = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => {
+  store.set({ openCard: props.id ?? 'n1' })
+  return soloCard(store, props)
+}
+
+const MADE = { results: [result] }
+const EMPTY = { results: [] }
+
+it.each<
+  [string, Partial<ImageParams>, boolean, Partial<ComponentProps<typeof PictureCard>>, { field: boolean; row: boolean; run: boolean }]
+>([
+  ['a made picture, the one selected', MADE, false, { selected: true, solo: true }, { field: false, row: false, run: true }],
+  ['a made picture, the one selected, opened', MADE, true, { selected: true, solo: true }, { field: true, row: true, run: true }],
+  ['a picture not made yet, the one selected', EMPTY, false, { selected: true, solo: true }, { field: true, row: true, run: true }],
+  ['a picture selected with others', MADE, false, { selected: true }, { field: false, row: false, run: false }],
+  ['a picture not selected', MADE, false, {}, { field: false, row: false, run: false }],
+])('%s shows its prompt field, its controls and its run button only as it should', async (_, params, open, props, shows) => {
+  const store = storeWith(picture(params))
+  if (open) store.set({ openCard: 'n1' })
+  const page = mount(card(store, props))
   await page.settle()
   expect({
     field: page.tagged('textarea').length === 1,
-    row: page.said().some((b) => b.startsWith('更多参数')),
-    run: page.said().some((b) => b.startsWith('再生成')),
+    row: page.tagged('button').some((b) => String(b['data-tip']).startsWith('模型：')),
+    run: page.tagged('button').some((b) => b.class === 'card2d-run'),
   }).toEqual(shows)
+})
+
+it('a click on the line of a made picture opens its card with the keys in its prompt, and 收起 closes it again', async () => {
+  const store = storeWith()
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.fire('click', 'card2d-prompt')
+  await page.settle()
+  const open = { writing: page.valueOf('描述你想要的画面，回车生成'), kept: store.state.openCard }
+  await page.click(page.said().find((b) => b.startsWith('收起')) ?? '')
+  await page.settle()
+  expect({ open, fields: page.tagged('textarea').length, kept: store.state.openCard }).toEqual({
+    open: { writing: '海边的灯塔', kept: 'n1' },
+    fields: 0,
+    kept: null,
+  })
+})
+
+it('a run that asks where it runs opens the card, which stays open once that is chosen', async () => {
+  const store = storeWith()
+  const page = mount(soloCard(store))
+  await page.settle(() => store.set({ choosingPlace: 'n1' }))
+  await page.settle(() => store.set({ choosingPlace: null }))
+  expect(page.tagged('textarea')).toHaveLength(1)
+})
+
+it.each([
+  ['someone else begins, their words as they were', false, '夜里的灯塔', 'n1'],
+  ['they begin, as what they wrote is being made', true, null, null],
+])('a picture being written keeps its field open through a run only where %s', async (_, own, words, openCard) => {
+  const store = storeWith(picture({ results: [] }))
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.type('描述你想要的画面，回车生成', '夜里的灯塔')
+  const run: RunState = { node: 'n1', state: 'queued', kind: 'generate' }
+  await page.settle(() => store.set({ runs: new Map([['n1', run]]), ordered: own ? ['n1'] : [] }))
+  await page.settle()
+  const field = page.tagged('textarea').length ? page.valueOf('描述你想要的画面，回车生成') : null
+  expect({ field, openCard: store.state.openCard }).toEqual({ field: words, openCard })
+})
+
+it('after a refusal before queueing, a collaborator starting the corrected picture leaves the prompt being written open', async () => {
+  const store = storeWith(picture({ results: [] }))
+  const refused: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '参考图还没有结果' }
+  store.set({ ordered: ['n1'] })
+  store.pushed({ runs: new Map([['n1', refused]]) })
+  // Correcting the input dismisses the failure.
+  store.pushed({ runs: new Map() })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const field = '描述你想要的画面，回车生成'
+  await page.type(field, '雾中的渡轮')
+  await page.settle(() => store.pushed({ runs: new Map([['n1', waits]]) }))
+  expect(page.valueOf(field)).toBe('雾中的渡轮')
+})
+
+it.each<[string, Partial<Recipe>, string, string[], RunState?]>([
+  ['as a new picture starts', {}, '', []],
+  ['at another 质量', { tier: 'high' }, '', ['质量']],
+  // 再来 2 张 says the 数量 while nothing has changed; 重新生成 does not.
+  ['of two pictures', { count: 2 }, '', []],
+  ['of two pictures, changed since', { count: 2, prompt: '海' }, 'stale-recipe', ['数量']],
+  // 重试 2 张 says it too.
+  ['of two pictures that failed', { count: 2 }, '', [], { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }],
+])(
+  'the closed card of a picture set %s has a tag for each of 质量 and 数量 that differs and is not said',
+  async (_, change, stale, tags, run) => {
+    const info = { ...backend, models: [{ ...backend.models[0], tiers: ['fast', 'high'] }] }
+    const store = storeWith(picture({ recipe: { ...recipe, tier: 'fast', ...change } }), run ? [run] : [], undefined, info)
+    store.set({ settings: { ...store.state.settings, tier: 'fast' } })
+    const page = mount(soloCard(store, stale ? { freshness: 'stale-recipe' } : {}))
+    await page.settle()
+    expect(page.tagged('span').flatMap((a) => (a.class === 'card2d-tag' ? [a['data-tip']] : []))).toEqual(tags)
+  },
+)
+
+it.each<[string, object, string | null]>([
+  ['what a platform charges', { cost: { amount: 0.4, currency: 'USD' } }, 'US$0.40'],
+  ['no time of a run that costs nothing', { seconds: 20 }, null],
+])('a closed card says beside its run button %s', async (_, answer, said) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, ...answer })
+  const info = said ? { ...backend, backends: [{ ...backend.backends[0], cloud: true }] } : backend
+  const page = mount(soloCard(storeWith(picture(), [], undefined, info)))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(/US\$0\.40|约 \d+ 秒/.exec(page.text())?.[0] ?? null).toBe(said)
 })
 
 it.each<[string, Scope[], string[]]>([
@@ -520,24 +619,6 @@ it.each<[string, Scope[], string[]]>([
   await page.settle()
   const run = page.tagged('button').filter((b) => b.class === 'card2d-run unavailable' && b['aria-disabled'] === 'true')
   expect(run.map((b) => b['data-tip'])).toEqual(greyed)
-})
-
-it.each([
-  [273, [''], ['card2d-row', 'card2d-row tight']],
-  [274, [''], ['card2d-row', 'card2d-row']],
-  [481, [''], ['card2d-row', 'card2d-row']],
-  [482, [''], ['card2d-row']],
-  [344, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
-  [345, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [553, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [554, ['fast', 'high'], ['card2d-row']],
-])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
-  const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
-  // Of a tier the model has, so the run button says its word rather than 不支持.
-  const node = picture({ size: w, recipe: { ...recipe, tier: tiers[0] ?? '' } })
-  const page = mount(soloCard(storeWith(node, [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
-  await page.settle()
-  expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
 
 it('a card times the copies on the chosen engine, and drops the measured estimate when its history is cleared', async () => {
@@ -553,7 +634,7 @@ it('a card times the copies on the chosen engine, and drops the measured estimat
   const store = storeWith(picture({ recipe: { ...recipe, count: 2 } }), [], undefined, info)
   store.set({ gpu: { ...store.state.gpu, devices: [device] } })
   vi.spyOn(api, 'check').mockResolvedValueOnce({ ok: true, seconds: 7 }).mockResolvedValue({ ok: true, seconds: 30 })
-  const page = mount(soloCard(store))
+  const page = mount(opened(store))
   await page.settle(() => vi.advanceTimersByTime(400))
   const tip = () => page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip']
   expect(page.text()).toContain('约 14 秒')
@@ -565,64 +646,19 @@ it('a card times the copies on the chosen engine, and drops the measured estimat
   expect(page.text()).not.toContain('约 14 秒')
 })
 
-it.each([
-  [240, 'card2d-row tight'],
-  [300, 'card2d-row tight'],
-  [320, 'card2d-row tight priced'],
-  [400, 'card2d-row'],
-])(
-  'a card %i px wide whose run button says 再生成 2 张 and an estimate keeps the estimate only where both fit, and ⚙ always: %s',
-  async (w, row) => {
-    vi.useFakeTimers()
-    vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
-    const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, count: 2 } })), { rect: { x: 0, y: 0, w, h: 240 } }))
-    await page.settle(() => vi.advanceTimersByTime(400))
-    vi.useRealTimers()
-    const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
-    expect({
-      estimate: page.text().includes('约 40 秒'),
-      row: rows.at(-1),
-      gear: page.said().some((b) => b.startsWith('更多参数')),
-    }).toEqual({
-      estimate: true,
-      row,
-      gear: true,
-    })
-  },
-)
-
-it.each([
-  [456, ['card2d-row', 'card2d-row']],
-  [457, ['card2d-row']],
-])('a card %i px wide that lacks its model takes a second row rather than leave out 比例 or ⚙ for 缺 1 项: %j', async (w, rows) => {
-  const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w, h: 240 } }))
-  await page.settle()
-  expect({
-    rows: page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : [])),
-    shape: page.tagged('button').some((b) => b['data-tip'] === '尺寸 512 × 512'),
-    gear: page.said().some((b) => b.startsWith('更多参数')),
-  }).toEqual({ rows, shape: true, gear: true })
-})
-
 it('a card’s controls show their tips in the app’s style, none in the browser’s', async () => {
-  const page = mount(soloCard(storeWith()))
+  const page = mount(opened(storeWith()))
   await page.settle()
-  const controls = [...page.tagged('button'), ...page.tagged('span').filter((a) => a.class === 'card2d-count-step')]
+  const controls = page.tagged('button')
   expect(controls.filter((a) => a.title !== undefined)).toEqual([])
-  expect(controls.map((a) => a['data-tip'])).toEqual(expect.arrayContaining([expect.stringMatching(/^模型：/), '数量']))
-})
-
-it('the count stepper asks for one more picture per run', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(soloCard(storeWith()))
-  await page.settle()
-  await page.click('多一张')
-  expect(commandsOf(execute)).toContainEqual({ command: 'image.setRecipe', args: { id: 'n1', recipe: { count: 2 } } })
+  expect(controls.map((a) => a['data-tip'])).toEqual(
+    expect.arrayContaining([expect.stringMatching(/^模型：/), expect.stringMatching(/^尺寸 /)]),
+  )
 })
 
 it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
-  ['Enter in its prompt', [], () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+  ['Enter in its prompt', [], () => writesAndEnters],
   // A failed generation's 重试 is the run button of the one card selected.
   ['重试', [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-run')],
 ])('a model offered in two places and not told where it runs opens the 运行于 chooser from %s instead of running', async (_, runs, how) => {
@@ -648,7 +684,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
 const failed: RunState[] = [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }]
 it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
-  ['Enter in its prompt', [], { selected: true, solo: true }, () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+  ['Enter in its prompt', [], { selected: true, solo: true }, () => writesAndEnters],
   ['重试, its run button', failed, { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
   // Its run button and the menu with it show only on the one card selected, which 重试 does not make it.
   ['重试 on a card selected with others', failed, { selected: true }, () => (page) => page.fire('click', 'card2d-retry')],
@@ -711,7 +747,7 @@ it('a card of the sample board says nothing of what it lacks while nothing can r
   })
 })
 
-it('a picture at a 质量 its model has none of says so on its 质量, and its run button offers the highest the model has instead of running', async () => {
+it('a picture at a 质量 its model has none of says so on its run button, which offers the highest the model has instead of running', async () => {
   // An open menu fits itself into the window and closes on Escape.
   Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   actions.run.mockClear()
@@ -733,7 +769,7 @@ it('a picture at a 质量 its model has none of says so on its 质量, and its r
   const ways = page.text().match(/改为.{1,2}质量/g)
   await page.click('改为最高质量')
   expect({ said, clicked, ways, chosen: store.state.choosingModel, ran: actions.run.mock.calls, sent: commandsOf(execute) }).toEqual({
-    said: ['chip warn', 'card2d-run'],
+    said: ['card2d-run'],
     clicked: 0,
     ways: ['改为最高质量'],
     chosen: null,
@@ -744,11 +780,11 @@ it('a picture at a 质量 its model has none of says so on its 质量, and its r
 
 it.each<[string, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', () => (page) => page.fire('click', 'card2d-run')],
-  ['Enter in its prompt', () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+  ['Enter in its prompt', () => writesAndEnters],
 ])('a picture with no prompt asks for one from %s and queues no run', async (_, how) => {
   actions.run.mockClear()
   actions.askPrompt.mockClear()
-  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: ' ' } }))))
+  const page = mount(opened(storeWith(picture({ recipe: { ...recipe, prompt: ' ' } }))))
   await page.settle()
   await how()(page)
   await page.settle()
@@ -813,7 +849,7 @@ it.each([
 const refusal = { ok: false, reason: '输入「海」还没有图片' }
 const refused = { warned: true, tip: '无法生成：输入「海」还没有图片' }
 it.each<[string, string, JobCheck, { warned: boolean; tip: string }]>([
-  ['with no prompt is no refusal: it asks for one once pressed', ' ', { ok: true }, { warned: false, tip: '再生成 1 张' }],
+  ['with no prompt is no refusal: it asks for one once pressed', ' ', { ok: true }, { warned: false, tip: '再来一张' }],
   ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', refusal, refused],
   ['a backend refuses says so before it has a prompt', ' ', refusal, refused],
 ])('the run button of a picture %s', async (_, prompt, answer, said) => {
@@ -865,7 +901,7 @@ it('the run button of a picture whose last run made three of its four makes the 
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
-  expect(run?.['data-tip']).toMatch(/^重试：只生成剩余的 1 张/)
+  expect(run?.['data-tip']).toMatch(/^重试 1 张：只生成剩余的 1 张/)
   expect(page.text()).toContain('¥0.10')
 })
 
@@ -878,7 +914,7 @@ it('the run button of a picture whose platform charged for a result it no longer
 })
 
 it.each<[string, RunState[], boolean]>([
-  ['not made yet shows its empty picture', [], true],
+  ['not made yet is written in the picture’s place', [], true],
   ['waiting shows its place in the queue there instead', [{ node: 'n1', state: 'queued', kind: 'generate' }], false],
   [
     'under way shows its progress there instead',
@@ -888,7 +924,7 @@ it.each<[string, RunState[], boolean]>([
 ])('a picture %s', async (_, runs, empty) => {
   const page = mount(soloCard(storeWith(picture({ results: [] }), runs)))
   await page.settle()
-  expect(page.tagged('span').some((s) => s.class === 'card2d-empty')).toBe(empty)
+  expect(page.tagged('div').some((s) => s.class === 'card2d-body in-place')).toBe(empty)
 })
 
 it.each([
@@ -945,28 +981,20 @@ it.each<[string, StepCheck['costs'][number] | undefined, boolean, string]>([
   expect({
     face: page.tagged('span').some((a) => a.class === 'card2d-estimate') && page.text().includes(said),
     tip: String(run?.['data-tip']).trim(),
-  }).toEqual({ face: true, tip: `再生成 1 张${on ? '：包含 1 个编辑步骤' : ''}，预计约 20 秒，${said}` })
+  }).toEqual({ face: true, tip: `再来一张${on ? '：包含 1 个编辑步骤' : ''}，预计约 20 秒，${said}` })
 })
 
 it.each<[string, Partial<ImageParams>]>([
   ['a card', { recipe: { ...recipe, count: 2 } }],
   ['a new card', { results: [] }],
-])('%s as wide as a new one shows beside its run button what a platform charges, ⚙ kept', async (_, params) => {
+])('%s as wide as a new one shows beside its run button what a platform charges', async (_, params) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.4, currency: 'USD' } })
   const cloud = { ...backend, backends: [{ ...backend.backends[0], cloud: true }] }
-  const page = mount(soloCard(storeWith(picture(params), [], undefined, cloud), { rect: { x: 0, y: 0, w: 320, h: 240 } }))
+  const page = mount(opened(storeWith(picture(params), [], undefined, cloud), { rect: { x: 0, y: 0, w: 320, h: 240 } }))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  const row = page
-    .tagged('div')
-    .filter((a) => a.class?.startsWith('card2d-row'))
-    .at(-1)?.class
-  expect({
-    price: page.text().includes(params.results ? 'US$0.40' : 'US$0.80'),
-    hidden: row === 'card2d-row tight',
-    gear: page.said().some((b) => b.startsWith('更多参数')),
-  }).toEqual({ price: true, hidden: false, gear: true })
+  expect(page.text()).toContain(params.results ? 'US$0.40' : 'US$0.80')
 })
 
 it('a card whose edit steps changed the shape of its picture says the shape it shows', async () => {
@@ -977,7 +1005,7 @@ it('a card whose edit steps changed the shape of its picture says the shape it s
     made: { input: ASSET, step: { kind: step('s1').kind, version: 1, settings: {} } },
   }
   const page = mount(
-    soloCard(storeWith(picture({ steps: [step('s1')], outputs: { s1: cropped }, results: [{ ...result, width: 912, height: 512 }] })), {
+    opened(storeWith(picture({ steps: [step('s1')], outputs: { s1: cropped }, results: [{ ...result, width: 912, height: 512 }] })), {
       rect: { x: 0, y: 0, w: 480, h: 480 },
     }),
   )
@@ -1003,11 +1031,11 @@ it('a card made larger prices its edit steps on the picture its run button makes
 })
 
 it.each<[string, object, string]>([
-  ['adds its time to the picture’s', {}, '再生成 1 张：包含 1 个编辑步骤，预计约 40 秒'],
+  ['adds its time to the picture’s', {}, '再来一张：包含 1 个编辑步骤，预计约 40 秒'],
   [
     'names it where the run stops, timing the picture alone, when it cannot run',
     { blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused' },
-    '再生成 1 张：包含 1 个编辑步骤，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
+    '再来一张：包含 1 个编辑步骤，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
   ],
 ])('a card’s run tip, with an edit step of 20 seconds on, %s', async (_, blocked, tip) => {
   vi.useFakeTimers()
@@ -1026,9 +1054,9 @@ it.each<[string, number | null, string]>([
   [
     'a new seed for every run times its edit step too, which the new picture puts out of date',
     null,
-    '再生成 1 张：包含 1 个编辑步骤，预计约 40 秒',
+    '再来一张：包含 1 个编辑步骤，预计约 40 秒',
   ],
-  ['a fixed seed, which makes the same picture again, times only the picture, as its step stays current', 314, '再生成 1 张，预计约 20 秒'],
+  ['a fixed seed, which makes the same picture again, times only the picture, as its step stays current', 314, '再来一张，预计约 20 秒'],
 ])('a card whose edit step is current, with %s', async (_, seed, tip) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
@@ -1219,22 +1247,22 @@ it('a card making 3 pictures that an edit step comes after says ×3 while it mak
 it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
-  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count: 3 } }))))
+  const page = mount(opened(storeWith(picture({ recipe: { ...recipe, count: 3 } }))))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   // A tight row hides the estimate on the button, which the tip still says.
-  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
+  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('再来 3 张，预计约 60 秒') }).toEqual({
     shown: true,
     tip: true,
   })
 })
 
 it.each<[string, Partial<Recipe>, string]>([
-  ['1 picture', { count: 1 }, '再生成 1 张'],
-  ['3 pictures', { count: 3 }, '再生成 3 张'],
-  ['2 clips of video', { count: 2, output: 'video' }, '再生成 2 段'],
-  ['a recording', { count: 1, output: 'audio' }, '再生成 1 段'],
+  ['1 picture', { count: 1 }, '再来一张'],
+  ['3 pictures', { count: 3 }, '再来 3 张'],
+  ['2 clips of video', { count: 2, output: 'video' }, '再来 2 段'],
+  ['a recording', { count: 1, output: 'audio' }, '再来一段'],
 ])('a card whose result matches its recipe, which makes %s a run, says it adds that many on its run button', async (_, change, label) => {
   const own = { ...recipe, ...change }
   const clip =
@@ -1296,7 +1324,7 @@ it.each<[string, RunState, string]>([
   const page = mount(soloCard(storeWith(picture(), [run])))
   await page.settle()
   await page.click(label)
-  expect({ run: page.said().some((b) => b.startsWith('再生成')), cancelled: actions.cancel.mock.calls }).toEqual({
+  expect({ run: page.said().some((b) => b.startsWith('再来')), cancelled: actions.cancel.mock.calls }).toEqual({
     run: false,
     cancelled: [['n1']],
   })
@@ -1311,7 +1339,7 @@ it('a card’s stop is its run button, worded, in that place, which says 已停�
   const running = { inPlace: inPlace(), stop: page.said().filter((b) => b === '停止生成').length }
   await page.click('停止生成')
   await page.settle(() => store.set({ runs: new Map() }))
-  expect({ running, said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再生成')) }).toEqual({
+  expect({ running, said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再来')) }).toEqual({
     running: { inPlace: 1, stop: 1 },
     said: true,
     run: false,
@@ -1369,7 +1397,7 @@ it('a card whose run has not ended 30 s after its stop shows the run as it is fr
   await page.settle(() => vi.advanceTimersByTime(30_000))
   await page.settle(() => store.set({ runs: new Map() }))
   vi.useRealTimers()
-  expect({ said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再生成')) }).toEqual({ said: false, run: true })
+  expect({ said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再来')) }).toEqual({ said: false, run: true })
 })
 
 /** An imported picture, which has no recipe and so no control row, with an edit step to run. */
@@ -1414,6 +1442,25 @@ it('继续 on a card says what the run costs, which its press and the run key ca
   expect({ says: page.said().includes('继续US$0.14'), key: drawnCost(store, 'n1') }).toEqual({ says: true, key: { price, steps } })
   await page.click('继续US$0.14')
   expect(going.mock.calls).toEqual([[['n1'], { prices: { n1: price }, shown: { n1: steps } }]])
+})
+
+it('a card not selected whose run the app was closed on offers 重新生成 under the pointer', async () => {
+  const page = mount(card(storeWith(picture(), [interrupted])))
+  await page.settle()
+  const offers = () => page.said().includes('重新生成')
+  const before = offers()
+  await page.fire('pointerover', 'card2d-stack')
+  expect([before, offers()]).toEqual([false, true])
+})
+
+it.each([
+  ['all four', undefined, '重试 4 张'],
+  ['the two its last run left', { made: 2, of: 4 }, '重试 2 张'],
+])('重试 that makes %s says how many', async (_, partial, says) => {
+  const run: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', ...(partial && { partial }) }
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count: 4 } }), [run])))
+  await page.settle()
+  expect(page.tagged('button').find((b) => b.class === 'card2d-run')?.['aria-label'] ?? page.text()).toContain(says)
 })
 
 it('a failed card, selected or not, says why with 重试 and the kernel’s fixes, each of which it hands to the canvas', async () => {
@@ -1697,7 +1744,7 @@ it.each<[string, Partial<Store['state']>, boolean]>([
   expect(page.said().includes('详情')).toBe(details)
 })
 
-it('a finished still keeps its picture and output alone on hover, revealing its results and settings only while selected', async () => {
+it('a finished still keeps its picture and output alone on hover, revealing its prompt, results and run only while selected', async () => {
   const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' }, results: [result, result] }))
   const props = { feeds: true, freshness: 'stale-recipe' } as const
   const page = mount(card(store, props))
@@ -1707,14 +1754,16 @@ it('a finished still keeps its picture and output alone on hover, revealing its 
     expect(page.tagged('span').some((a) => a['data-port'] === 'n1')).toBe(true)
     expect(page.said()).toEqual([])
     expect(page.text()).not.toMatch(/海边的灯塔|缺 1 项|已改动/)
-    expect(page.tagged('span').some((a) => a.class === 'card2d-count')).toBe(false)
+    expect(page.tagged('button').some((a) => a.class === 'card2d-count')).toBe(false)
   }
   browsing()
   await page.fire('pointerover', 'card2d-stack')
   browsing()
   await page.settle(() => page.show(soloCard(store, props)))
-  expect(page.valueOf('描述你想要的画面，回车生成')).toBe('海边的灯塔')
-  expect(page.said()).toEqual(expect.arrayContaining(['浏览全部 2 个结果', '缺 1 项', expect.stringMatching(/^喜欢/)]))
+  expect(page.text()).toContain('海边的灯塔')
+  expect(page.said()).toEqual(expect.arrayContaining(['浏览全部 2 个结果', '缺 1 项']))
+  // Its toolbar has it, and once is enough.
+  expect(page.said().some((b) => b.startsWith('喜欢'))).toBe(false)
   expect(page.text()).toContain('已改动')
   await page.settle(() => page.show(card(store, props)))
   browsing()
@@ -1731,51 +1780,30 @@ it('an agent marking a resting still reveals its card only as long as the mark i
   expect(page.text()).not.toMatch(/小派|海边的灯塔/)
 })
 
-it('a failed card shows its control row and heart while the pointer is on it, also where what the pointer was on is gone', async () => {
+it('a failed card shows its heart while the pointer is on it, also where what the pointer was on is gone', async () => {
   const around = createRef<HTMLDivElement>()
   const page = mount(<div ref={around}>{card(storeWith(picture(), failed))}</div>)
   await page.settle()
-  const shown = () => page.said().filter((b) => b.startsWith('更多参数') || b.startsWith('喜欢')).length
+  const shown = () => page.said().filter((b) => b.startsWith('喜欢')).length
   // From a dot zoomed in to the card: with it gone, the browser says the pointer came from what held them both.
   await page.fire('pointerover', 'card2d-stack', { relatedTarget: around.current })
   const under = shown()
   // The pointer comes onto something else. What it was on is gone, so no `pointerout`, by which React tells of a leave.
   await page.tell('pointerover', {})
-  expect({ under, left: shown() }).toEqual({ under: 2, left: 0 })
+  expect({ under, left: shown() }).toEqual({ under: 1, left: 0 })
 })
 
-it('⚙ on an empty card under the pointer selects it and opens 更多参数, and on the one selected closes it again', async () => {
-  actions.select.mockClear()
-  const store = storeWith(picture({ results: [] }))
-  store.set({ inspectorFolded: true })
-  const page = mount(card(store))
-  await page.settle()
-  await page.fire('pointerover', 'card2d-stack')
-  const panel = () => page.said().find((b) => b.startsWith('更多参数')) ?? ''
-  await page.click(panel())
-  const opened = { selected: actions.select.mock.calls, folded: store.state.inspectorFolded }
-  page.show(soloCard(store))
-  await page.settle()
-  const pressed = page.tagged('button').find((b) => String(b['aria-label']).startsWith('更多参数'))?.['aria-pressed']
-  await page.click(panel())
-  expect({ opened, pressed, folded: store.state.inspectorFolded }).toEqual({
-    opened: { selected: [['n1']], folded: false },
-    pressed: true,
-    folded: true,
-  })
-})
-
-it('the one selected, on a page that may only view, opens the inspector from ⚙ but greys its 模型 chip', async () => {
+it('the one selected, on a page that may only view, says its line opens it to look at, and greys its 模型 chip', async () => {
   const store = storeWith(picture(), [], ['view'])
-  store.set({ inspectorFolded: true })
   const page = mount(soloCard(store))
   await page.settle()
-  await page.click(page.said().find((b) => b.startsWith('更多参数')) ?? '')
+  const line = page.tagged('button').find((b) => b.class?.includes('card2d-prompt'))?.['data-tip']
+  await page.settle(() => store.set({ openCard: 'n1' }))
   await page.click('SDXL')
-  expect({
-    folded: store.state.inspectorFolded,
-    model: page.tagged('button').find((b) => b['data-tip'] === '模型：SDXL')?.['aria-expanded'],
-  }).toEqual({ folded: false, model: false })
+  expect({ line, model: page.tagged('button').find((b) => b['data-tip'] === '模型：SDXL')?.['aria-expanded'] }).toEqual({
+    line: expect.stringMatching(/^查看提示词和参数/),
+    model: false,
+  })
 })
 
 it.each([
@@ -1784,7 +1812,7 @@ it.each([
   [400, 6],
 ])('the results strip of a card %i px wide shows the %i newest of 8 results, 全部 still inside it', async (w, shown) => {
   const page = mount(
-    soloCard(storeWith(picture({ size: w, results: Array.from({ length: 8 }, () => result) })), { rect: { x: 0, y: 0, w, h: 240 } }),
+    opened(storeWith(picture({ size: w, results: Array.from({ length: 8 }, () => result) })), { rect: { x: 0, y: 0, w, h: 240 } }),
   )
   await page.settle()
   expect(page.said().filter((b) => b.startsWith('第 ')).length).toBe(shown)
@@ -1801,86 +1829,21 @@ it.each([
   expect({
     reason: page.text().includes('显存不足'),
     strip: page.said().filter((b) => b.startsWith('第 ')).length,
-    count: page.tagged('span').some((a) => a.class === 'card2d-count'),
+    count: page.tagged('button').some((a) => a.class === 'card2d-count'),
   }).toEqual({ reason: true, strip: 0, count: true })
 })
 
 it('a picture not selected whose run failed still shows how many results it has', async () => {
   const page = mount(card(storeWith(picture({ results: [result, result] }), failedAs('generate'))))
   await page.settle()
-  expect(page.tagged('span').filter((a) => a.class === 'card2d-count').length).toBe(1)
-})
-
-it.each([
-  [330, { tight: true, gear: true, shape: true, tier: true }],
-  [270, { tight: true, gear: true, shape: false, tier: true }],
-  [230, { tight: true, gear: true, shape: false, tier: false }],
-])(
-  'a 1:1 card %i px wide at 最高 gives up its estimate, 比例 and 质量 in that order, and keeps ⚙ and 再生成 1 张: %j',
-  async (w, keeps) => {
-    const info = { ...backend, models: [{ ...backend.models[0], tiers: ['low', 'high', 'reference'] }] }
-    const page = mount(
-      soloCard(storeWith(picture({ size: w, recipe: { ...recipe, tier: 'reference' } }), [], undefined, info), {
-        rect: { x: 0, y: 0, w, h: w },
-      }),
-    )
-    await page.settle()
-    const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
-    const chips = page.tagged('button').map((b) => b['data-tip'])
-    expect({
-      tight: rows.at(-1) === 'card2d-row tight',
-      gear: page.said().some((b) => b.startsWith('更多参数')),
-      shape: chips.includes('尺寸 512 × 512'),
-      tier: chips.includes('质量：最高'),
-      run: page.said().includes('再生成 1 张'),
-    }).toEqual({ ...keeps, run: true })
-  },
-)
-
-it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so its run button keeps 再生成 1 张', async () => {
-  const page = mount(
-    soloCard(storeWith(picture({ size: 230, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w: 230, h: 230 } }),
-  )
-  await page.settle()
-  const said = page.said()
-  // The first row's buttons come before the second's, whose first is the 数量 stepper's 少一张.
-  expect({ lacks: said.slice(0, said.indexOf('少一张')).includes('缺 1 项'), run: said.includes('再生成 1 张') }).toEqual({
-    lacks: true,
-    run: true,
-  })
-})
-
-// 300 is the sample board's, the narrowest the app makes; a document may hold a narrower one.
-it.each([
-  [300, 'm', { brief: true, shape: true }],
-  [300, 'gone', { brief: false, shape: true }],
-  [230, 'm', { brief: true, shape: false }],
-])('a card %i px wide of model %s whose check fails gives the badge’s words up before 比例: %j', async (w, model, keeps) => {
-  vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockRejectedValue(new Error('ECONNRESET'))
-  const node = picture({ size: w, recipe: { ...recipe, model, prompt: '海边的灯塔' } })
-  const page = mount(soloCard(storeWith(node), { rect: { x: 0, y: 0, w, h: w } }))
-  await page.settle(() => vi.advanceTimersByTime(400))
-  vi.useRealTimers()
-  const lacks = model === 'gone'
-  expect({
-    brief: page.tagged('div').some((a) => a.class?.split(' ').includes('brief')),
-    shape: page.tagged('button').some((b) => b['data-tip'] === '尺寸 512 × 512'),
-    // What it lacks is the one reason said; else the failed check, whose tip has the rest.
-    badges: ['缺 1 项', '未能预检'].filter((word) => page.text().includes(word)),
-    tip: page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip'],
-  }).toEqual({
-    ...keeps,
-    badges: [lacks ? '缺 1 项' : '未能预检'],
-    tip: lacks ? '缺 1 项：补齐后才能生成' : '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。',
-  })
+  expect(page.tagged('button').filter((a) => a.class === 'card2d-count').length).toBe(1)
 })
 
 it.each<[string, JobCheck, string]>([
   ['¥0.50', { ok: true, seconds: 12, cost: { amount: 0.5, currency: 'CNY' } }, '¥0.50'],
   ['¥128.00', { ok: true, cost: { amount: 128, currency: 'CNY' } }, '¥128.00'],
   ['nobody knows how much', { ok: true, seconds: 12 }, '价格未知'],
-])('a card of any width that costs %s says so without a tip', async (_, answer, price) => {
+])('a card that costs %s says so without a tip, open or closed', async (_, answer, price) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue(answer)
   const cloud = {
@@ -1889,23 +1852,11 @@ it.each<[string, JobCheck, string]>([
     backends: [{ ...backend.backends[0], name: 'Replicate', cloud: true }],
   }
   const silent: string[] = []
-  for (let w = 200; w <= 640; w += 20)
-    for (const [word, change] of [
-      ['再生成', {}],
-      ['重新生成', { prompt: '海' }],
-    ] as const) {
-      const node = picture({ size: w, recipe: { ...recipe, tier: 'reference', ...change } })
-      const page = mount(
-        soloCard(storeWith(node, [], undefined, cloud), {
-          rect: { x: 0, y: 0, w, h: w },
-          freshness: word === '再生成' ? 'fresh' : 'stale-recipe',
-        }),
-      )
+  for (const freshness of ['fresh', 'stale-recipe'] as const)
+    for (const show of [soloCard, opened]) {
+      const page = mount(show(storeWith(picture({ recipe: { ...recipe, tier: 'reference' } }), [], undefined, cloud), { freshness }))
       await page.settle(() => vi.advanceTimersByTime(400))
-      const said = page.tagged('span').filter((a) => a.class === 'card2d-estimate').length
-      const row = page.tagged('div').findLast((a) => a.class?.startsWith('card2d-row'))?.class ?? ''
-      // A tight row hides the estimate on its button (canvas2d.css), so there the price stands beside the names or over it.
-      if (!page.text().includes(price) || !(said > 1 || !row.includes('tight') || row.includes('priced'))) silent.push(`${w} ${word}`)
+      if (!page.text().includes(price)) silent.push(`${show.name} ${freshness}`)
     }
   vi.useRealTimers()
   expect(silent).toEqual([])
@@ -2280,7 +2231,7 @@ it.each<[string, RunState]>([
 it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {
   actions.review.mockClear()
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(soloCard(storeWith(picture({ results: [result, { ...result, liked: true }, result], current: 0 }))))
+  const page = mount(opened(storeWith(picture({ results: [result, { ...result, liked: true }, result], current: 0 }))))
   await page.settle()
   await page.click('第 3 张')
   await page.click('浏览全部 3 个结果')
@@ -2306,7 +2257,7 @@ it('the strip shows the result shown as its edit steps made it, as the card show
     height: 384,
     made: { input: three[1]!.asset, step: { kind: step('s1').kind, version: 1, settings: {} } },
   }
-  const page = mount(soloCard(storeWith(picture({ results: three, current: 1, steps: [step('s1')], outputs: { s1: output } }))))
+  const page = mount(opened(storeWith(picture({ results: three, current: 1, steps: [step('s1')], outputs: { s1: output } }))))
   await page.settle()
   // The strip's thumbnails are the pictures with no words of their own; the card's picture is named.
   const strip = page.tagged('img').flatMap((a) => (a.alt === '' ? [a.src?.split('/').at(-1)?.[0]] : []))
@@ -2321,14 +2272,14 @@ it.each<[string, Scope[], string[]]>([
   ],
   ['a page that may only view offers none', ['view'], []],
 ])('the one picture selected with three results: %s', async (_, scopes, offered) => {
-  const page = mount(soloCard(storeWith(picture({ results: three }), [], scopes)))
+  const page = mount(opened(storeWith(picture({ results: three }), [], scopes)))
   await page.settle()
   expect(page.said().filter((b) => b.startsWith('删除第'))).toEqual(offered)
 })
 
 it('the × on a result in the strip removes that result alone, by its file, in one command', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(soloCard(storeWith(picture({ results: three }))))
+  const page = mount(opened(storeWith(picture({ results: three }))))
   await page.settle()
   await page.click('删除第 2 张')
   expect(execute.mock.calls.map(([request]) => request)).toEqual([
@@ -2482,7 +2433,7 @@ it.each<[string, TextMode | undefined, number]>([
   ['adds to keeps a field to write its own prompt in', 'after', 1],
   ['takes the words of in place of its own has no field, as its own would not be used', undefined, 0],
 ])('the one picture selected that a text %s', async (_, textMode, fields) => {
-  const page = mount(soloCard(fed(textMode), { wired: 'prompt:e1' }))
+  const page = mount(opened(fed(textMode), { wired: 'prompt:e1' }))
   await page.settle()
   expect(page.tagged('textarea').length).toBe(fields)
 })
@@ -2494,7 +2445,7 @@ it('a resting still keeps a linked text’s anchor, and selection reveals the pr
   await page.fire('pointerover', 'card2d-stack')
   expect(ports(page)).toMatchObject([{ end: 'e1', says: '文本：已连接 1' }])
   expect(page.said()).not.toContain('断开')
-  await page.settle(() => page.show(soloCard(store, { wired: 'prompt:e1' })))
+  await page.settle(() => page.show(opened(store, { wired: 'prompt:e1' })))
   expect(page.text()).toContain('海边的灯塔，雪中灯塔')
   await page.click('断开')
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e1' } })
@@ -2727,7 +2678,7 @@ it.each([
 })
 
 it('a picture’s description is not marked by the spelling checker', () => {
-  const page = mount(soloCard(storeWith()))
+  const page = mount(opened(storeWith()))
   expect(page.tagged('textarea').map((a) => a.spellCheck)).toEqual([false])
 })
 
@@ -2739,7 +2690,7 @@ it('the model picker lists the model a picture was made with once, under 最近'
   vi.stubGlobal('innerHeight', 900)
   const offered = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
   const info = { ...backend, backends: [{ id: 'b', name: '本机', ready: true, offers: offered }] }
-  const page = mount(soloCard(storeWith(picture(), [], undefined, info)))
+  const page = mount(opened(storeWith(picture(), [], undefined, info)))
   await page.settle()
   await page.click('SDXL')
   await page.settle()
@@ -2765,7 +2716,7 @@ it.each<[string, object, Partial<Recipe>, { solo: boolean; wired?: string }, str
     false,
   ],
   [
-    'single-use reference model exposes a direct data-port-in button when selected',
+    'single-use reference model exposes a direct data-port-in button when opened',
     { capabilities: ['text-to-image', 'references'], imageInputs: { mode: 'references', maxImages: 4 } },
     {},
     { solo: true },
@@ -2808,6 +2759,7 @@ it.each<[string, object, Partial<Recipe>, { solo: boolean; wired?: string }, str
       },
     })
   }
+  if (opts.solo) store.set({ openCard: 'n1' })
   const page = mount(card(store, { selected: opts.solo, solo: opts.solo, ...(opts.wired ? { wired: opts.wired } : {}) }))
   await page.settle()
   const addButtons = page.tagged('button').filter((b) => b.class?.startsWith('card2d-input-add'))
@@ -2831,7 +2783,7 @@ it.each<[string, object, Partial<Recipe>, string, string]>([
   'a card run button replaces 生成 with a single short label for %s while keeping full details in its tip',
   async (_, modelExtra, patch, short, tip) => {
     const info = { ...backend, models: [{ ...backend.models[0], ...modelExtra }] }
-    const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, ...patch } }), [], undefined, info)))
+    const page = mount(opened(storeWith(picture({ recipe: { ...recipe, ...patch } }), [], undefined, info)))
     await page.settle()
     const btn = page.tagged('button').find((b) => b.class === 'card2d-run')
     expect({ said: page.said().includes(short), noDouble: !page.said().some((s) => s.includes('生成')), tip: btn?.['data-tip'] }).toEqual({
@@ -2842,8 +2794,25 @@ it.each<[string, object, Partial<Recipe>, string, string]>([
   },
 )
 
+it('添加输入 stands among the chips while nothing goes in, and with what goes in, over them, once something does', async () => {
+  const order = async (page: ReturnType<typeof mount>) => {
+    await page.settle()
+    const said = page.said()
+    return said.indexOf('添加输入') < said.findIndex((b) => b.includes('SDXL')) ? 'over' : 'among'
+  }
+  const store = storeWith()
+  const none = await order(mount(opened(store)))
+  store.set({
+    doc: {
+      nodes: { n1: picture(), s1: { ...picture({ name: '海岸' }), id: 's1' } },
+      edges: { e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'reference' } } },
+    },
+  })
+  expect([none, await order(mount(opened(store, { wired: 'reference:e1' })))]).toEqual(['among', 'over'])
+})
+
 it('a multi-use selected card expands an in-card menu of data-port-in options', async () => {
-  const page = mount(soloCard(storeWith()))
+  const page = mount(opened(storeWith()))
   await page.settle()
   expect(page.said()).toContain('添加输入')
   await page.click('添加输入')
@@ -2910,7 +2879,7 @@ it.each<[TextMode | undefined, string, string, string]>([
   ['replace', '远景，{prompt}，有雾', '按 {prompt} 插入', '远景，海边的灯塔，有雾'],
   [undefined, '远景，{prompt}', '替换', '远景，{prompt}'],
 ])('the selected card immediately shows what will be sent for %s with %s', async (mode, text, label, final) => {
-  const page = mount(soloCard(fed(mode, text), { wired: 'prompt:e1' }))
+  const page = mount(opened(fed(mode, text), { wired: 'prompt:e1' }))
   await page.settle()
   expect(page.text()).toContain(label)
   expect(page.text()).toContain(final)
@@ -2919,10 +2888,23 @@ it.each<[TextMode | undefined, string, string, string]>([
   expect(page.text().includes('原提示词已保留')).toBe(label === '替换')
 })
 
+it.each<[TextMode | undefined, string, boolean]>([
+  ['replace', '有雾', false],
+  [undefined, '远景，{prompt}', false],
+  ['replace', '远景，{prompt}', true],
+])('a card fed by %s with %s focuses only its own field and closes again', async (mode, text, own) => {
+  const page = mount(soloCard(fed(mode, text), { wired: 'prompt:e1' }))
+  await page.fire('click', 'card2d-prompt')
+  expect(page.said()).toContain('完整提示词')
+  expect(page.focused() !== undefined).toBe(own)
+  await page.click(page.said().find((b) => b.startsWith('收起')) ?? '')
+  expect(page.said()).not.toContain('完整提示词')
+})
+
 it('typing updates the full prompt before blur without sending a project edit', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
-  const page = mount(soloCard(fed('after', '阴天'), { wired: 'prompt:e1' }))
+  const page = mount(opened(fed('after', '阴天'), { wired: 'prompt:e1' }))
   await page.type('描述你想要的画面，回车生成', '江上的渡轮')
   expect(page.text()).toContain('江上的渡轮，阴天')
   expect(page.text()).not.toContain('海边的灯塔，阴天')
@@ -2932,7 +2914,7 @@ it('typing updates the full prompt before blur without sending a project edit', 
 it('a refused edit leaves the next run’s full prompt at the saved wording', async () => {
   const store = fed('after', '阴天')
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'failed', message: '找不到这张图', rev: 0 })
-  const page = mount(soloCard(store, { wired: 'prompt:e1' }))
+  const page = mount(opened(store, { wired: 'prompt:e1' }))
   await page.type('描述你想要的画面，回车生成', '江上的渡轮')
   expect(page.text()).toContain('江上的渡轮，阴天')
   await page.fire('focusout', 'card2d-field')
@@ -2947,7 +2929,7 @@ it('a card of a shot says what the shot does, until it is written in, and again 
     const store = storeWith()
     const n2 = { ...picture({ shotId: 's1', recipe: { ...recipe, prompt } }), id: 'n2' }
     store.set({ doc: { nodes: { n2, ...storyOf('s1', '船靠岸') }, edges: {} } })
-    return mount(soloCard(store, { id: 'n2' }))
+    return mount(opened(store, { id: 'n2' }))
   }
   const follows = saying('')
   expect([follows.valueOf(field), follows.said().includes('恢复为分镜文字')]).toEqual(['船靠岸', false])
@@ -2968,7 +2950,7 @@ it('copying a long prompt includes the original lines and the entire snippet', a
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   const words = '水面有薄雾\n'.repeat(20) + '远处有一艘渡轮'
-  const page = mount(soloCard(fed('after', words), { wired: 'prompt:e1' }))
+  const page = mount(opened(fed('after', words), { wired: 'prompt:e1' }))
   await page.click('复制完整提示词')
   expect(writeText).toHaveBeenCalledWith('海边的灯塔，' + words)
 })
@@ -2976,23 +2958,23 @@ it('copying a long prompt includes the original lines and the entire snippet', a
 it('the card can change the join without editing its own prompt or the shared snippet', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
-  const page = mount(soloCard(fed('after'), { wired: 'prompt:e1' }))
+  const page = mount(opened(fed('after'), { wired: 'prompt:e1' }))
   await page.click('加在后面')
   await page.click('加在前面')
   expect(commandsOf(execute)).toEqual([{ command: 'node.setParams', args: { id: 'n1', params: { textMode: 'before' } } }])
 })
 
 it('a card offers an on-demand prompt snippet button, expands 完整提示词 only when linked, and flags legacy prompts on promptless workflows', async () => {
-  const plain = mount(soloCard(storeWith()))
+  const plain = mount(opened(storeWith()))
   await plain.settle()
   expect({
-    addSnippet: plain.tagged('button').some((b) => b.class === 'card2d-snippet-add' && b['data-port-in'] === 'prompt'),
+    addSnippet: plain.tagged('button').some((b) => b.class?.includes('card2d-snippet-add') && b['data-port-in'] === 'prompt'),
     fullToggle: plain.said().includes('完整提示词'),
   }).toEqual({ addSnippet: true, fullToggle: false })
 
-  const linked = mount(soloCard(fed('after'), { wired: 'prompt:e1' }))
+  const linked = mount(opened(fed('after'), { wired: 'prompt:e1' }))
   await linked.settle()
-  expect(linked.tagged('button').some((b) => b.class === 'card2d-snippet-add')).toBe(false)
+  expect(linked.tagged('button').some((b) => b.class?.includes('card2d-snippet-add'))).toBe(false)
   expect(linked.text()).toContain('海边的灯塔，雪中灯塔')
   await linked.click('完整提示词')
   expect(linked.tagged('div').some((d) => d.class === 'prompt-full-preview')).toBe(false)
@@ -3009,7 +2991,7 @@ it('a card offers an on-demand prompt snippet button, expands 完整提示词 on
       edges: { e1: { id: 'e1', from: { node: 't1', port: 'text' }, to: { node: 'n1', port: 'prompt' } } },
     },
   })
-  const legacy = mount(soloCard(noPrompt, { wired: 'prompt:e1' }))
+  const legacy = mount(opened(noPrompt, { wired: 'prompt:e1' }))
   await legacy.settle()
   expect({
     textarea: legacy.tagged('textarea').length,
@@ -3114,7 +3096,7 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
   })
 })
 
-it('a new video, as wide as a card is made, shows its price beside its button', async () => {
+it('a new video shows its price beside its button', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: true, seconds: 40, cost: { amount: 0.8, currency: 'USD' } })
   const cloud = {
@@ -3135,8 +3117,7 @@ it('a new video, as wide as a card is made, shows its price beside its button', 
   )
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
-  expect({ price: page.text().includes('US$0.80'), row: rows.at(-1) }).toEqual({ price: true, row: expect.not.stringMatching(/tight$/) })
+  expect(page.text()).toContain('US$0.80')
 })
 
 it('a draft that comes back with its words has the caret after them', async () => {
@@ -3167,6 +3148,90 @@ const drafted = (store: Store, props: Partial<ComponentProps<typeof DraftCard>>)
     {...props}
   />
 )
+
+it.each<[string, boolean, number | null | undefined, number, boolean, 'button'?]>([
+  ['a paid draft with the button partly covered', true, 0.4, 999, true],
+  ['native activation of a covered draft button', true, 0.4, 900, true, 'button'],
+  ['native activation of a button beside a covered price', false, 0.4, 750, true, 'button'],
+  ['native activation of a free button', false, 0, 900, false, 'button'],
+  ['a made picture with just the price covered', false, 0.4, 750, true],
+  ['a platform with no known price', true, null, 900, true],
+  ['a free local draft', true, undefined, 900, false],
+  ['an explicit zero price', false, 0, 900, false],
+  ['a paid picture clear of the conversation', false, 0.4, 1000, false],
+])('a press reveals a covered price before starting a paid run: %s', async (_, draft, amount, left, defer, activate) => {
+  vi.useFakeTimers()
+  const check: JobCheck = { ok: true, ...(typeof amount === 'number' && { cost: { amount, currency: 'USD' } }) }
+  vi.spyOn(api, 'check').mockResolvedValue(check)
+  vi.spyOn(api, 'checkNew').mockResolvedValue(check)
+  const sent = vi.spyOn(api, 'execute').mockClear().mockResolvedValue({ ok: true, rev: 1, result: null })
+  const info = amount === undefined ? backend : { ...backend, backends: [{ ...backend.backends[0], cloud: true }] }
+  const store = caughtUp(storeWith(picture(), [], undefined, info))
+  store.set({ agentLine: true })
+  const run = vi.fn()
+  const change = vi.fn()
+  const page = mount(draft ? drafted(store, { create: run, change }) : opened(store, { actions: { ...actions, run } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  // The fake DOM has no layout. Give the rendered button and the estimate before it separate places.
+  const at = (x: number) => ({
+    getBoundingClientRect: () => ({ left: x, right: x + 100, width: 100, top: 200, bottom: 228, height: 28 }),
+  })
+  const button = {
+    ...at(900),
+    hasAttribute: (name: string) => page.tagged('button').some((b) => b.class === 'card2d-run' && name in b),
+    closest: () => ({ querySelector: () => at(700) }),
+  }
+  Object.assign(document, {
+    querySelector: (selector: string) => (selector === '.ask-panel' ? at(left) : selector.includes('.card2d-run') ? button : null),
+  })
+  const field = '描述你想要的画面，回车生成'
+  const press = () => (activate ? page.fire('click', 'card2d-run', { detail: 0 }, button) : page.press(field, 'Enter'))
+  await page.type(field, '海上的雾')
+  await press()
+  expect(store.state.agentLine).toBe(!defer)
+  expect(run).toHaveBeenCalledTimes(defer ? 0 : 1)
+  if (!defer) return
+  expect(page.valueOf(field)).toBe('海上的雾')
+  expect(sent).not.toHaveBeenCalled()
+  expect(change).not.toHaveBeenCalled()
+  await press()
+  expect(store.state.agentLine).toBe(false)
+  expect(run).toHaveBeenCalledOnce()
+})
+
+const boardVideoBackend = { ...backend, models: [{ ...backend.models[0], capabilities: ['image-to-video'] }] }
+it.each<[string, Scope[], Partial<ImageParams>]>([
+  ['the viewer is read-only', ['view'], {}],
+  ['there is no picture yet', ['view', 'edit'], { results: [] }],
+  [
+    'the shot already shows a video',
+    ['view', 'edit'],
+    { results: [{ ...result, kind: 'video', asset: `${'c'.repeat(64)}.mp4`, poster: ASSET, duration: 4 }] },
+  ],
+])('the storyboard keeps its selection instead of opening a video draft when %s', (_, scopes, params) => {
+  const store = storeWith(picture({ shotId: 's1', ...params }), [], scopes, boardVideoBackend)
+  const nodes = { ...store.state.doc.nodes, ...storyOf('s1', '船靠岸') }
+  store.set({ workspace: 'board', focusShot: 's1', doc: { nodes, edges: {} } })
+  videoFromShot(store, 'n1')
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1', draftVideo: null })
+})
+
+it('a video draft has a way back to the shot it follows without asking to run', async () => {
+  const store = storeWith(picture({ shotId: 's1' }), [], undefined, boardVideoBackend)
+  store.set({ doc: { nodes: { ...store.state.doc.nodes, ...storyOf('s1', '船靠岸') }, edges: {} } })
+  const create = vi.fn()
+  const draft: act.Draft = {
+    at: { x: 0, y: 0 },
+    recipe: { ...recipe, output: 'video' },
+    inputs: [{ from: 'n1', role: 'first' }],
+    moves: 'n1',
+  }
+  const page = mount(drafted(store, { draft, create }))
+  await page.click('在分镜中查看镜头 1')
+  expect(store.state).toMatchObject({ workspace: 'board', focusShot: 's1' })
+  expect(create).not.toHaveBeenCalled()
+})
 
 it('creative tools title an unnamed wordless card from visible lettering without replacing a custom name', () => {
   const own: Recipe = {
@@ -3333,7 +3398,7 @@ it.each([false, true])(
     vi.spyOn(api, 'importImage').mockResolvedValue(asset)
     const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['new'] } })
     execute.mockClear()
-    const page = mount(soloCard(store, { wired: 'control:e' }))
+    const page = mount(opened(store, { wired: 'control:e' }))
     expect(page.said().includes('创作设置提示')).toBe(fullRange)
     await page.click('构图')
     expect(page.said()).toEqual(expect.arrayContaining(['线稿', '姿势', '应用控制图']))
@@ -3401,7 +3466,7 @@ it('creative tools preview the composed video prompt with motion and use only th
   await page.click('提交内容')
   expect(page.text()).toContain('海边的灯塔，雪中灯塔\n运动提示：海鸥')
   expect(page.text()).toContain('0–4 秒向右移动')
-  page.show(soloCard(store, { wired: 'first:f' }))
+  page.show(opened(store, { wired: 'first:f' }))
   await page.click('运动提示 2')
   expect(page.tagged('img').find((i) => i.alt === '运动底板')?.src).toBe(thumbUrl(ASSET, 1024))
 })

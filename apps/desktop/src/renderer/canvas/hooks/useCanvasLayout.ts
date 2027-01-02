@@ -40,11 +40,11 @@ export function useCanvasLayout({ scene, placed, view, rootRef, worldRef, naviga
   const { rectOf, restOf } = placed
   const { tiers } = view
   useLayoutEffect(() => {
-    // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which
-    // being selected shows, as measured while it is drawn in full; else with the row's usual height.
+    // A selected card is fitted as it is drawn close up: with its title and its line, as measured while it is drawn in
+    // full; else with their usual height.
     const fitted = (id: string, rect: Rect): Rect => {
       const el = tiers.of(id) === 'full' ? worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) : null
-      return asDrawn(cardBox(rect, 'full'), el ? drawnBox(el, rect, 'full').h : null, byId.has(id))
+      return drawnBox(el ?? null, rect, 'full')
     }
     navigation.places = {
       all: () => [...byId.values(), ...cardById.values()].map((i) => i.rect),

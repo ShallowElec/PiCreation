@@ -34,6 +34,17 @@ function splice(before: string, after: string) {
   return { start, end, delta, multiline: /[\r\n]/u.test(before.slice(start, end) + after.slice(start, end + delta)) }
 }
 
+/**
+ * A multiline splice can end inside a repeated phrase. If the unchanged prefix of that line and the common suffix
+ * put the same quote at different columns, neither tells us which copy moved. Leave its saved anchor alone.
+ */
+function ambiguousShift(before: string, after: string, { start, end }: Span, delta: number): boolean {
+  const was = before.lastIndexOf('\n', start - 1) + 1
+  const now = after.lastIndexOf('\n', start + delta - 1) + 1
+  if (was + delta === now) return false
+  return after.startsWith(before.slice(was, end), now) || before.startsWith(after.slice(now, end + delta), was)
+}
+
 /** Match the entire spoken part of one line. Keep the original speaker, punctuation around the name and acting notes. */
 function spokenEdit(sound: string, was: string, now: string) {
   const [old] = linesOf(was.trim())
@@ -72,7 +83,7 @@ function followQuote(
   const atStart = insertion && edit.start === start && (!start || story.script[start - 1] === '\n')
   const atEnd = insertion && edit.start === end && (end === story.script.length || /[\r\n]/u.test(story.script[end]!))
   if (edit.end <= start && !atStart) {
-    if (!edit.delta) return shot
+    if (!edit.delta || (edit.multiline && ambiguousShift(story.script, script, anchor, edit.delta))) return shot
     return { ...shot, anchor: { start: start + edit.delta, end: end + edit.delta } }
   }
   if (shared || (edit.start >= end && !atEnd) || edit.start < start || edit.end > end || edit.multiline) return shot

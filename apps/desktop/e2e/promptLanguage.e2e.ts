@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { draftAt, launch, newHome, node, startOf, test } from './app'
+import { draftAt, launch, newHome, node, openCard, startOf, test } from './app'
 
 const PICREATION_PLUGIN_DIRS = fileURLToPath(new URL('fixtures/english', import.meta.url))
 
@@ -27,7 +27,9 @@ test('Enter on the first picture waits for 小派 instead of sending Chinese to 
     answer.resolve()
     await expect(start.getByRole('region', { name: '发送的英文' })).toHaveText('a lighthouse by the sea, number 1')
     await field.press('Enter')
-    await expect(node(window, '灯塔')).toBeVisible()
+    const made = node(window, '灯塔')
+    await expect(made).toBeVisible()
+    await openCard(made)
     await expect(window.locator('.node.selected .prompt-field .card2d-field')).toHaveValue('灯塔')
   } finally {
     answer.resolve()
@@ -55,7 +57,7 @@ test('a model that reads no Chinese says so, and draws from the English 小派 m
     const made = node(window, '灯塔')
     await expect(made).toBeVisible()
     await expect.poll(() => lines).toContain('[test.reader] drew "a lighthouse by the sea, number 1"')
-    await made.click()
+    await openCard(made)
     await expect(made.locator('.prompt-field .card2d-field')).toHaveValue('灯塔')
     // The notice must be there before Enter can commit and run in one keypress.
     const field = window.locator('.node.selected .prompt-field .card2d-field')
