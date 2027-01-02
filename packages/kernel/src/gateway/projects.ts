@@ -44,7 +44,7 @@ export interface ProjectEntry {
   folder: string
   /** The other accounts it is shared with, and whether they may edit it or only look. */
   members: { account: string; role: ProjectRole }[]
-  /** Its batch in the trash of its projects folder, while it is there; `folder` is then the batch's. */
+  /** Its batch in the trash. During a move `folder` is the live path, otherwise it points to this batch. */
   trashed?: string
   /** The ids of its share links, as its kernel last reported them, so a link reaches it while no kernel of it runs. */
   shares?: string[]
@@ -64,6 +64,11 @@ export class ProjectIndex {
 
   async load(): Promise<void> {
     for (const project of await readList<ProjectEntry>(this.#file, 'projects')) this.#projects.set(project.id, project)
+  }
+
+  /** Unlike `get`, includes projects in the trash and those being moved. */
+  indexed(id: string): ProjectEntry | undefined {
+    return this.#projects.get(id)
   }
 
   /** The project of `id`; none for one in the trash. */
@@ -126,9 +131,11 @@ export class ProjectIndex {
     return shared
   }
 
-  /** The projects `account` owns in the trash. */
-  trashedOf(account: string): ProjectEntry[] {
-    return [...this.#projects.values()].filter((project) => project.owner === account && project.trashed !== undefined)
+  /** Projects in the trash or being moved, restricted to their owner when given. */
+  trashedOf(account?: string): ProjectEntry[] {
+    return [...this.#projects.values()].filter(
+      (project) => project.trashed !== undefined && (account === undefined || project.owner === account),
+    )
   }
 
   /** Keeps `id` as the worker client of `project`'s kernel. */
@@ -165,6 +172,7 @@ export class ProjectIndex {
   }
 
   async remove(project: ProjectEntry): Promise<void> {
+    if (this.#projects.get(project.id) !== project) return
     this.#projects.delete(project.id)
     await this.#save()
   }

@@ -9,7 +9,7 @@
  * new job below the disk's floor (`--disk-floor`). One that exits is started again on the same port, which the
  * running kernels reach it at, after a wait that doubles with each start that did not last.
  */
-import { fork, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -18,6 +18,7 @@ import type { KernelReport, ShellMessage } from '../cli'
 import { Unreachable, WorkerClient } from '../machines/client'
 import { writeAtomic } from '../project'
 import { KernelError } from '../shared/rpc'
+import { forkKernel } from './kernels'
 import type { ProjectEntry, ProjectIndex } from './projects'
 
 /** Where the worker keeps its data, under the root. */
@@ -76,19 +77,22 @@ export class GatewayWorker {
 
   async start(): Promise<void> {
     await rm(join(this.#o.root, OLD_ADMIN_TOKEN), { force: true })
-    this.#run()
+    if (!this.#closed) this.#run()
   }
 
   /** The worker's address once it is ready; rejects when it is not within two minutes. */
-  async url(): Promise<string> {
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('服务器的后台服务启动超时')), READY_MS)
-    })
+  async url(signal?: AbortSignal): Promise<string> {
+    this.#connection.signal.throwIfAborted()
+    signal?.throwIfAborted()
+    const stopped = Promise.withResolvers<never>()
+    const abort = () => stopped.reject(signal?.reason)
+    signal?.addEventListener('abort', abort)
+    const timer = setTimeout(() => stopped.reject(new Error('服务器的后台服务启动超时')), READY_MS)
     try {
-      return await Promise.race([this.#ready.promise, late])
+      return await Promise.race([this.#ready.promise, stopped.promise])
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
     }
   }
 
@@ -109,17 +113,21 @@ export class GatewayWorker {
    * its plugins. The client is made the first time, or again when its token is lost; it may name the
    * project's people only.
    */
-  async clientFor(project: ProjectEntry, projects: ProjectIndex): Promise<string[]> {
-    const url = await this.url()
+  async clientFor(project: ProjectEntry, projects: ProjectIndex, signal: AbortSignal): Promise<string[]> {
+    const url = await this.url(signal)
+    const connection = AbortSignal.any([signal, this.#connection.signal])
+    const worker = new WorkerClient(url, this.#token, connection)
     const dir = join(this.#o.root, 'kernels', project.id)
     const file = join(dir, 'worker-token')
     const accounts = this.#named(project)
     const known = project.workerClient
-    const named = known === undefined ? false : await this.call('clientAccounts', [known, ...accounts]).then(() => true, notFound)
+    const named = known === undefined ? false : await worker.call('clientAccounts', [known, ...accounts]).then(() => true, notFound)
     if (!named || !(await present(file))) {
-      if (named && known !== undefined) await this.call('clientRevoke', [known])
-      const { id, token } = await this.call<{ id: string; token: string }>('clientAdd', ['kernel', `project ${project.id}`])
-      await this.call('clientAccounts', [id, ...accounts])
+      if (named && known !== undefined) await worker.call('clientRevoke', [known])
+      const { id, token } = await worker.call<{ id: string; token: string }>('clientAdd', ['kernel', `project ${project.id}`])
+      await worker.call('clientAccounts', [id, ...accounts])
+      // Once we start writing, finish the pair before another kernel can open this project or the gateway lets go.
+      connection.throwIfAborted()
       await mkdir(dir, { recursive: true })
       await writeAtomic(file, token, 0o600)
       await projects.setWorkerClient(project, id)
@@ -155,7 +163,7 @@ export class GatewayWorker {
     this.#connection.abort(new Unreachable('服务器正在关闭'))
     this.#ready.reject(new Error('服务器正在关闭'))
     const child = this.#child
-    if (!child || child.exitCode !== null || child.signalCode !== null) return
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
     if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
     else child.kill('SIGTERM')
@@ -177,16 +185,12 @@ export class GatewayWorker {
       String(this.#port),
       ...this.#o.args,
     ]
-    // The token in the environment, out of `ps`; JSON, as the kernel reports to any shell.
-    const child = fork(this.#o.entry, args, {
-      serialization: 'json',
-      env: { ...process.env, PICREATION_TOKEN: this.#token },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    })
+    const child = forkKernel(this.#o, args, this.#token, "the server's worker")
     this.#child = child
     // This start's connection, taken now: a `ready` heard only after the worker exited must not take the next start's.
     const signal = this.#connection.signal
     const startedAt = Date.now()
+    let ready = false
     let lastLine = ''
     for (const stream of [child.stdout, child.stderr])
       if (stream)
@@ -198,16 +202,15 @@ export class GatewayWorker {
       child.kill('SIGTERM')
     }, READY_MS)
     child.on('message', (report: KernelReport) => {
-      if (report.type !== 'ready') return
+      if (report.type !== 'ready' || signal.aborted) return
       clearTimeout(late)
       this.#port = report.port
       const url = `http://127.0.0.1:${report.port}`
       this.#o.log(`started the server's worker on port ${report.port}`)
-      const ready = this.#ready
       void this.#follow(url, child, signal).then(() => {
-        // A worker that exited meanwhile is not ready: the next start resolves the next wait.
-        if (this.#child !== child || child.exitCode !== null || child.signalCode !== null) return
-        ready.resolve(url)
+        if (signal.aborted || child.exitCode !== null || child.signalCode !== null) return
+        ready = true
+        this.#ready.resolve(url)
         this.#o.started()
       })
     })
@@ -219,11 +222,15 @@ export class GatewayWorker {
     child.once('exit', (code, signal) => ended(`exited (${code ?? signal})`))
     const ended = (how: string) => {
       clearTimeout(late)
+      this.#child = null
       this.#connection.abort(new Unreachable('服务器的后台服务已退出'))
-      this.#connection = new AbortController()
       if (this.#closed) return
-      this.#ready = Promise.withResolvers()
-      this.#ready.promise.catch(() => undefined)
+      this.#connection = new AbortController()
+      // A failed start has callers still waiting on this promise. The next worker answers them too.
+      if (ready) {
+        this.#ready = Promise.withResolvers()
+        this.#ready.promise.catch(() => undefined)
+      }
       this.#waitMs = Date.now() - startedAt >= LASTED_MS ? FIRST_WAIT_MS : Math.min(this.#waitMs * 2, MOST_WAIT_MS)
       this.#o.log(`the server's worker ${how}${lastLine && `: ${lastLine}`}; starting it again in ${this.#waitMs / 1000} s`)
       this.#again()

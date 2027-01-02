@@ -3,7 +3,7 @@
  * `people/<account>/` moves there whole, so it can move back (`restore`), and is deleted for good only from there
  * (`purge`), never anywhere a link or a damaged entry would lead.
  */
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { jailedTo } from '../jail'
 import { KernelError } from '../shared/rpc'
@@ -67,19 +67,24 @@ export class Archive {
     await rename(await this.#inside(folder), to)
   }
 
-  /** Deletes the archived `folder` for good; nothing when it is gone already. */
-  async purge(folder: string): Promise<void> {
-    await rm(await this.#inside(folder), { recursive: true, force: true })
+  /** Check every target first. Keep the archive until its kernels are gone, so a failed purge can be retried. */
+  async purge(folder: string, kernels: string[]): Promise<void> {
+    const archived = await this.#inside(folder)
+    const data = await Promise.all(kernels.map((id) => this.#inside(id, 'kernels')))
+    for (const dir of data) await rm(dir, { recursive: true, force: true })
+    await rm(archived, { recursive: true, force: true })
   }
 
-  /** The path of the archived `folder`, followed through any link; refused unless that is a folder inside the archive. */
-  async #inside(folder: string): Promise<string> {
-    const archive = join(this.#root, ARCHIVE)
-    const refused = new KernelError('refused', '只能删除归档文件夹里的内容')
-    const at = await jailedTo(archive, join(archive, folder)).catch((error: unknown) => {
+  /** A link must not redirect even to a sibling: it may be another person's archive or kernel. */
+  async #inside(folder: string, parent = ARCHIVE): Promise<string> {
+    const refused = new KernelError('refused', parent === ARCHIVE ? '只能删除归档文件夹里的内容' : '只能删除已归档项目的内核文件夹')
+    if (!folder || folder === '.' || folder === '..' || /[/\\]/.test(folder)) throw refused
+    if (parent === 'kernels' && !/^[0-9a-f]{16}$/.test(folder)) throw refused
+    const base = join(this.#root, parent)
+    const at = await jailedTo(base, join(base, folder)).catch((error: unknown) => {
       throw error instanceof KernelError ? refused : error
     })
-    if (at === (await jailedTo(archive, archive))) throw refused
+    if (at !== join(await realpath(this.#root), parent, folder)) throw refused
     return at
   }
 }
