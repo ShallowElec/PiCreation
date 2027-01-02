@@ -9,6 +9,7 @@ import {
   withRecord,
   type AnyRecord,
   type Change,
+  type EdgeRecord,
   type ProjectDocument,
   type Table,
 } from './document'
@@ -126,6 +127,7 @@ export function parted(redone: Write[], step: readonly Write[]): Write[] {
 /** What the host knows of its records, which decides what of a step can go back beside later writes; see `BusOptions`. */
 export interface Rules {
   check: (changes: readonly Change[], document: ProjectDocument) => string | null
+  occupied: (document: ProjectDocument, edge: EdgeRecord) => EdgeRecord | undefined
   basis: (record: AnyRecord) => unknown
   restate: (record: AnyRecord) => Restate | undefined
   prose: (record: AnyRecord) => readonly string[] | undefined
@@ -214,8 +216,8 @@ function joined(changes: readonly Write[], others: (write: Write) => readonly Wr
  * A record the undo deletes counts as `removes-edited` only when another step is among its `writes` since, as writes
  * outside history (a run storing its results) are nobody's work to lose.
  * Of a text whose words are kept (`Rules.texts`) the words of all writes of the step go back at once.
- * What goes back exactly to what it was needs none of the `rules`, but values of the step beside someone else's later
- * ones may make a record its type cannot read, or be counted in something else than those, and that record stays whole.
+ * Even an exact copy of a line needs its input free. Other records restored exactly need no validation, but values
+ * beside someone else's later ones may make a record its type cannot read, and that record stays whole.
  */
 export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, rules: Rules): Reverted {
   const { check, basis, restate, prose, texts } = rules
@@ -248,14 +250,12 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     let next: AnyRecord | undefined
     /** Whether someone else's later value stands where the write put its own. */
     let stays = false
-    // On a card that stays, a line of the step's own that it took away again is not put back, and neither is another's
-    // whose socket has a line of the step's by now.
-    const gone = before && !after && !stored && 'from' in before && rules.holds?.(before) ? before.to : undefined
-    const ousted = gone && !drawn.has(id) && [...drawn].some((line) => equal(doc.edges[line]?.to, gone))
-    if ((!before && stored && rules.holds?.(stored)) || (gone && drawn.has(id)) || ousted) {
+    // On a card that stays, a line of the step's own that it took away again is not put back.
+    const gone = before && !after && !stored && 'from' in before && drawn.has(id) && rules.holds?.(before)
+    if ((!before && stored && rules.holds?.(stored)) || gone) {
       next = stored
       stays = true
-      conflict(table, id, ousted ? 'kept' : 'held')
+      conflict(table, id, 'held')
       refused.add(keyOf(write))
     } else if (!before || (!write.before && !stored)) {
       // The record ends up gone, whoever deleted it, so nothing of it stays. A step may have made it more than once: a redo
@@ -295,6 +295,11 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
       continue
     }
     const changed = !equal(current, next)
+    if (changed && next && 'from' in next && start.nodes[next.to.node] && rules.occupied(doc, next)) {
+      conflict(table, id, 'kept')
+      refused.add(keyOf(write))
+      continue
+    }
     if (changed || !stays) taken.push({ write, from: current, to: next })
     if (!changed) continue
     if (table === 'nodes' && !next) {
@@ -370,9 +375,10 @@ export function replace(doc: ProjectDocument, changes: Write[], kept: readonly C
       const [before, after] = ends(write)
       if (before && after) next = share(next, merge(after, before, next, { clash: ({ mine }) => mine })) as AnyRecord
     }
+    if (equal(current, next) || ('from' in next && rules.occupied(doc, next))) continue
     const change: Change = { table, id, before: current, after: next }
     const changed = withRecord(doc, table, id, deepFreeze(next))
-    if (equal(current, next) || rules.check([change], changed) !== null) continue
+    if (rules.check([change], changed) !== null) continue
     doc = changed
     applied.push(change)
     revs.set(keyOf(change), new Set(own.flatMap(revsOf)))

@@ -34,6 +34,7 @@ import {
   NOTHING_OFFERED,
   readImage,
   recipeSchema,
+  singleInput,
   type GridAxis,
   type ImageParams,
   type Offering,
@@ -185,6 +186,7 @@ export class ProjectEdits {
       (kind) => backends.steps.contribution(kind),
       (asset) => project.peekAsset(asset) !== null,
     )
+    const authorize = authorizer(grants)
     this.bus = new CommandBus([...builtinCommands, ...commands], {
       newId,
       idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
@@ -192,7 +194,10 @@ export class ProjectEdits {
       onListenerError: report,
       onStep,
       batch: currentBatch,
-      authorize: authorizer(grants),
+      // A caller may still hold this bus after the project switched. Only internal work may finish writing.
+      authorize: (by, command) =>
+        this.#closed && by.actor !== 'system' && command.effect !== 'read' ? '项目正在关闭' : authorize(by, command),
+      singleInput,
       check: (changes, doc, historyFrom) =>
         nodeTypes.check(changes, doc) ??
         undoCutProblem(changes, doc, historyFrom) ??

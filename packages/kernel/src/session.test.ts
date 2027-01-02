@@ -1640,6 +1640,26 @@ describe('Session', () => {
     return (made.result as { id: string }).id
   }
 
+  it('keeps the other account’s prompt when undoing a disconnect, with no hidden line after reopening', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const [ann, bo] = [pageOf('ann', 'ann'), pageOf('bo', 'bo')]
+    const to = create(params())
+    const connect = (from: string, by: Principal) => session.execute({ command: 'edge.connectText', args: { from, to, mode: 'after' } }, by)
+    expect(connect(textIn(session, '水彩'), ann).ok).toBe(true)
+    const [id] = Object.keys(session.bus.document.edges)
+    expect(session.execute({ command: 'edge.disconnect', args: { id } }, ann).ok).toBe(true)
+    const later = textIn(session, '油画')
+    expect(connect(later, bo).ok).toBe(true)
+    expect(session.bus.undoByAccount('ann', { actor: 'user:ann' })).toMatchObject({ ok: false, code: 'conflict' })
+    expect(session.redo('user:ann', undefined, 'ann')).toMatchObject({ code: 'nothing_to_redo' })
+    await session.close()
+    const { session: again } = await open(undefined, undefined, true)
+    const lines = Object.values(again.bus.document.edges)
+    expect(lines.map((e) => e.from.node)).toEqual([later])
+    expect(again.execute({ command: 'edge.disconnect', args: { id: lines[0]!.id } }, bo).ok).toBe(true)
+    expect(again.bus.document.edges).toEqual({})
+  })
+
   it.each([
     ['made from the text’s words', true],
     ['made before the text was connected', false],
@@ -1829,6 +1849,47 @@ describe('Session', () => {
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: c, port: 'init' })
     session.bus.undo({ actor: 'user' })
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: b, port: 'reference' })
+  })
+
+  it('refuses a competing connection or rewire from the same revision only on a single input', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const [ann, bo] = [pageOf('ann', 'ann'), pageOf('bo', 'bo')]
+    const [a, b, target] = [create(params()), create(params()), create(params())]
+    const connect = (node: string, port: string, by: Principal, baseRev: number) =>
+      session.execute({ command: 'edge.connect', args: { from: { node, port: 'image' }, to: { node: target, port } }, baseRev }, by)
+    const start = session.bus.rev
+    expect(connect(a, 'reference', ann, start).ok).toBe(true)
+    expect(connect(b, 'reference', bo, start).ok).toBe(true)
+    const [id] = Object.keys(session.bus.document.edges)
+    const baseRev = session.bus.rev
+    expect(connect(b, 'init', bo, baseRev).ok).toBe(true)
+    const before = session.bus.document
+    const stale = { ok: false, code: 'stale', by: 'user:bo' }
+    expect(connect(a, 'init', ann, baseRev)).toMatchObject(stale)
+    const move = { command: 'edge.rewire', args: { id, to: { node: target, port: 'init' } } }
+    expect(session.execute({ ...move, baseRev }, ann)).toMatchObject(stale)
+    expect(session.execute(move, ann)).toMatchObject({ ok: false, code: 'failed' })
+    expect(session.bus.document).toBe(before)
+    expect(Object.values(before.edges).map((e) => e.to.port)).toEqual(['reference', 'reference', 'init'])
+  })
+
+  it('does not redo a line over another account’s input, but can redo it once that input is free', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const to = { node: create(params()), port: 'init' }
+    const connect = (who: string) => {
+      const args = { from: { node: create(params()), port: 'image' }, to }
+      return session.execute({ command: 'edge.connect', args }, pageOf(who, who))
+    }
+    expect(connect('ann').ok).toBe(true)
+    const first = session.bus.document.edges
+    expect(session.bus.undoByAccount('ann', { actor: 'user:ann' }).ok).toBe(true)
+    expect(connect('bo').ok).toBe(true)
+    const second = session.bus.document.edges
+    expect(session.redo('user:ann', undefined, 'ann')).toMatchObject({ ok: false, code: 'conflict' })
+    expect(session.bus.document.edges).toBe(second)
+    expect(session.bus.undoByAccount('bo', { actor: 'user:bo' }).ok).toBe(true)
+    expect(session.redo('user:ann', undefined, 'ann').ok).toBe(true)
+    expect(session.bus.document.edges).toEqual(first)
   })
 
   it('moves a line onto a taken port in place of the line there, as one step that undo puts back', async () => {

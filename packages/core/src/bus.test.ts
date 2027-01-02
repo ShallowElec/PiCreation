@@ -181,6 +181,27 @@ describe('CommandBus', () => {
     expect(run('edge.connect', edge)).toMatchObject({ code: 'failed' })
   })
 
+  it('keeps a later line between the same ports and offers the disconnect again once that line leaves', () => {
+    const { bus, run, create } = setup()
+    const [a, b] = [{ actor: 'user:a' }, { actor: 'user:b' }] as const
+    const line = { from: { node: create(), port: 'out' }, to: { node: create(), port: 'in' } }
+    run('edge.connect', line)
+    const old = Object.keys(bus.document.edges)[0]!
+    run('edge.disconnect', { id: old }, a)
+    run('edge.connect', line, b)
+    const latest = bus.document
+    expect(bus.undoPreview(a)?.conflicts).toEqual([{ table: 'edges', id: old, kind: 'kept' }])
+    expect(bus.undoByActor(a.actor, a)).toMatchObject({ ok: false, code: 'conflict' })
+    expect(bus.document).toBe(latest)
+    expect(bus.undoRevOf(a)).toBeUndefined()
+    run('edge.disconnect', { id: Object.keys(latest.edges)[0] }, b)
+    expect(bus.undoRevOf(a)).toBeDefined()
+    expect(bus.undoByActor(a.actor, a).ok).toBe(true)
+    expect(Object.keys(bus.document.edges)).toEqual([old])
+    expect(bus.redoByActor(a.actor, a).ok).toBe(true)
+    expect(bus.document.edges).toEqual({})
+  })
+
   it('puts a new line in the place of the one at its port, and one undo brings the old line back', () => {
     const { bus, run, create } = setup()
     const [a, b, c] = [create(), create(), create()]

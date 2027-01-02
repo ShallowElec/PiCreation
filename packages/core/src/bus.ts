@@ -250,6 +250,8 @@ export interface BusOptions {
    * Only for that merge, `historyFrom` is the document before the undo or redo.
    */
   check?: (changes: readonly Change[], document: ProjectDocument, historyFrom?: ProjectDocument) => string | null
+  /** An input that takes just one line. Other inputs take one per distinct source port. */
+  singleInput?: (node: NodeRecord, port: string) => boolean
   /**
    * What the values of a node are counted in, as the frames of a cut are at its rate; the same for every version of a
    * node without it. An undo or redo puts a step's old values beside later ones only where all are counted in the same:
@@ -353,6 +355,17 @@ export class CommandBus {
     const prose = (record: AnyRecord) => ('params' in record ? options.prose?.(record)?.map((field) => `params.${field}`) : undefined)
     this.#rules = {
       check: (changes, document) => options.check?.(changes, document, this.#doc) ?? null,
+      occupied: ({ nodes, edges }, { id, from, to }) => {
+        const target = nodes[to.node]
+        const single = target && options.singleInput?.(target, to.port)
+        return Object.values(edges).find(
+          (e) =>
+            e.id !== id &&
+            e.to.node === to.node &&
+            e.to.port === to.port &&
+            (single || (e.from.node === from.node && e.from.port === from.port)),
+        )
+      },
       basis: (record) => ('params' in record ? options.basis?.(record) : undefined),
       restate: (record) => ('params' in record ? (options.restate?.(record) as Restate | undefined) : undefined),
       prose,
@@ -480,16 +493,26 @@ export class CommandBus {
     if (command.effect !== 'read' && baseRev !== undefined && baseRev > this.#rev) return this.#staleOutcome(baseRev)
     const reason = draft ? null : (this.#options.authorize?.(invocation, command) ?? null)
     if (reason !== null) return this.#fail('denied', reason)
-    const tx = new Transaction(draft?.document ?? this.#doc, draft?.newId ?? this.#options.newId)
+    const before = draft?.document ?? this.#doc
+    const tx = new Transaction(before, draft?.newId ?? this.#options.newId)
     let result: unknown
+    let changes: Change[]
     try {
       // A copy, so the caller keeps no handle on what ends up in the document.
       result = command.run(tx, jsonCopy(parsed.data), { ...invocation, named: () => this.#named(invocation) })
+      changes = tx.changes()
+      for (const { after } of changes) {
+        // A copied node can bring all its old lines. On an existing one, only a line removed in this transaction makes room.
+        if (!after || !('from' in after) || !before.nodes[after.to.node]) continue
+        const taken = this.#rules.occupied(tx.document, after)
+        if (taken) throw new CommandError(`this input is already connected by edge ${taken.id}`, taken.id)
+      }
     } catch (error) {
-      if (error instanceof CommandError) return this.#fail('failed', error.message)
-      throw error
+      if (!(error instanceof CommandError)) throw error
+      if (error.edge !== undefined && baseRev !== undefined && this.writtenAt('edges', error.edge) > baseRev)
+        return this.#staleOutcome(baseRev, this.writerBut(invocation.actor, 'edges', error.edge, baseRev))
+      return this.#fail('failed', error.message)
     }
-    const changes = tx.changes()
     if (changes.length > 0) {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
@@ -754,7 +777,8 @@ export class CommandBus {
     if (!back.every(({ table, id, after }) => equal(this.#doc[table][id], after))) return []
     return back.flatMap(({ table, id, before, after }) => {
       const now = doc[table][id]
-      return before && after && now && !equal(now, before) ? [{ table, id, before: now, after: before }] : []
+      if (!before || !after || !now || equal(now, before) || ('from' in before && this.#rules.occupied(doc, before))) return []
+      return [{ table, id, before: now, after: before }]
     })
   }
 
@@ -980,9 +1004,15 @@ export class CommandBus {
     let nil: HistoryEntry['changes'] = []
     for (const { entry: one, restores } of this.#ofTarget(command, target)) {
       const entry = command === 'undo' && restores === undefined && !matches(one, target) ? this.#wholeTurn(one) : one
-      // Whether an edge comes back also depends on the nodes it joins.
-      const read = entry.changes.flatMap((write) => touches({ ...write, after: write.after ?? write.before }))
-      for (const record of read) records?.add(record)
+      // A rewire depends on the nodes and inputs at both ends of its move.
+      if (records)
+        for (const write of entry.changes) {
+          for (const key of touches(write)) records.add(key)
+          if (write.before && 'from' in write.before) {
+            records.add(`nodes:${write.before.from.node}`)
+            records.add(`nodes:${write.before.to.node}`)
+          }
+        }
       const changes = [...entry.changes, ...(restores === undefined ? nil : [])].sort((a, b) => a.rev - b.rev)
       const next: Next = { entry, changes, ...(restores === undefined ? {} : { restores }) }
       const { outcome, conflicts } = this.#taking(directionOf(command, next), next, this.#answerFor(next))
@@ -1128,8 +1158,11 @@ export class CommandBus {
     }
     this.#doc = doc
     this.#rev += 1
-    for (const [step, { records }] of this.#steps)
-      if (changes.some(({ table, id }) => records.has(`${table}:${id}`))) this.#steps.delete(step)
+    for (const [step, { records }] of this.#steps) {
+      // A different edge id can occupy or free an input this step needs.
+      const input = (record?: AnyRecord) => record && 'to' in record && records.has(`nodes:${record.to.node}`)
+      if (changes.some((c) => records.has(keyOf(c)) || input(c.before) || input(c.after))) this.#steps.delete(step)
+    }
     for (const change of changes) {
       const key = `${change.table}:${change.id}`
       this.#written.set(key, this.#rev)
