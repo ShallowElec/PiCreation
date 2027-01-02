@@ -314,7 +314,8 @@ it.each(['dismiss', 'accept'] as const)('keeps the personal decision to %s after
   for (let n = 5; n < 10; n++) await fresh.observe(other, page, vote(n))
   const result = await fresh.read(other, page)
   expect(result.suggestions).toBeUndefined()
-  expect(result.entries).toEqual(op === 'accept' ? [expect.objectContaining({ text, scope: 'personal', via: 'suggestion' })] : [])
+  const accepted = expect.objectContaining({ text, scope: 'personal', via: 'suggestion' })
+  expect(result.entries).toEqual(op === 'accept' ? [accepted] : [])
 })
 
 it('never replaces a lost key needed only by a different holder’s personal notebook', async () => {
