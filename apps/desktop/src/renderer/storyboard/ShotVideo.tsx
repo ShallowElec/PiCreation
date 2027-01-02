@@ -17,6 +17,7 @@ import { RunStatus } from '../canvas/RunStatus'
 import * as icon from '../icons'
 import { useEscapeBack } from '../modal'
 import { jump } from '../places/places'
+import type { VideoSetup } from '../state/workspace'
 import { holds, lostJob, ordersAgain, useStore, type Store } from '../store'
 import { ORDERS_AGAIN, Unavailable } from '../ui/labels'
 import type { BoardAccess, ShotActions } from './boardRows'
@@ -34,7 +35,7 @@ interface Props {
   primary: boolean
   expanded: boolean
   waiting: boolean
-  open(canvas: boolean): void
+  open(canvas?: VideoSetup): void
   close(): void
 }
 
@@ -196,7 +197,7 @@ export function ShotVideo({
             disabled={locked}
             aria-expanded={false}
             aria-busy={locked}
-            onClick={() => open(false)}
+            onClick={() => open()}
           >
             <icon.Film />
             {waiting ? '正在打开…' : failed ? '重试视频' : '生成视频'}
@@ -272,7 +273,12 @@ export function ShotVideo({
         <button type="button" className="story-btn sm quiet" autoFocus={!recipe || !allowed} onClick={dismiss}>
           取消
         </button>
-        <button type="button" className="story-btn sm" disabled={locked} onClick={() => open(true)}>
+        <button
+          type="button"
+          className="story-btn sm"
+          disabled={locked}
+          onClick={() => open({ recipe, on, cast: plan?.of.cast, castOut: plan?.of.castOut })}
+        >
           去画布细调
         </button>
         {again && <span className="shot-video-warning">{ORDERS_AGAIN}</span>}

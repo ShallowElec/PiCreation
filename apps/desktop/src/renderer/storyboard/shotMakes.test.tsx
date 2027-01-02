@@ -560,6 +560,7 @@ it.each(['online', 'after reconnecting'] as const)('a video waits for the new sh
   await press('去画布细调')
   stop()
   expect(seconds).toBe(8)
+  expect(store.state.draftVideo?.recipe?.duration).toBe(8)
   expect(run).not.toHaveBeenCalled()
 })
 
@@ -616,9 +617,10 @@ async function videoBoard(options: Parameters<typeof board>[0] = {}) {
   return test
 }
 
-it('quotes one clip at the chosen model, place, quality and length, then makes it from the saved version without leaving the shot', async () => {
+async function chosenVideo() {
   const info = backend(model('sketch'), clipModel('motion'), clipModel('film'), clipModel('film', 'two'))
-  const { store, cards, page, checkNew, run, press, bus } = await board({ nodes: withFrames, info, count: 4 })
+  const test = await board({ nodes: withFrames, info, count: 4 })
+  const { store, cards, page, checkNew, run, press } = test
   const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, place) => {
     store.set({ backend: { ...info, runsOn: { [id]: place } } })
   })
@@ -643,6 +645,32 @@ it('quotes one clip at the chosen model, place, quality and length, then makes i
   expect(cards().map((c) => c.id)).toEqual(['still'])
   expect(run).not.toHaveBeenCalled()
   const chosen = { output: 'video', model: 'film', tier: 'turbo', count: 1, duration: 8, fps: 12 }
+  return { ...test, chosen }
+}
+
+it('takes the selected first frame and video controls to the canvas without ordering or freezing the shot’s words', async () => {
+  const { store, cards, press, run, chosen } = await chosenVideo()
+  await press('去画布细调')
+  expect(store.state).toMatchObject({
+    workspace: 'canvas',
+    draftVideo: { card: 'still', shot: 's1', asset: frameResults[1]!.asset, on: 'two', recipe: { ...chosen, prompt: '' } },
+  })
+  expect(cards().map((c) => c.id)).toEqual(['still'])
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('stays on the shot when the model no longer offers the selected video length', async () => {
+  const { store, page, press, cards, run } = await chosenVideo()
+  const info = backend(clipModel('motion'), { ...clipModel('film', 'two'), limits: { durations: [3, 5], fps: [12, 24] } })
+  await page.settle(() => store.set({ backend: info }))
+  await press('去画布细调')
+  expect(store.state).toMatchObject({ workspace: 'board', draftVideo: null })
+  expect(cards().map((c) => c.id)).toEqual(['still'])
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('quotes one clip at the chosen model, place, quality and length, then makes it from the saved version without leaving the shot', async () => {
+  const { store, cards, page, checkNew, run, press, bus, chosen } = await chosenVideo()
   expect(checkNew.mock.lastCall).toEqual([
     expect.objectContaining({ ...chosen, prompt: '灯塔亮起' }),
     [{ node: 'still', role: 'first' }],

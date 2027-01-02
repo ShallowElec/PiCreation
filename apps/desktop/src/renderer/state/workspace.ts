@@ -59,6 +59,12 @@ export interface StartDraft {
   offer?: string | undefined
 }
 
+/** The storyboard's own recipe, before its shot's words are added. Without a model the canvas still offers its chooser. */
+export interface VideoSetup extends Pick<Draft, 'cast' | 'castOut'> {
+  recipe?: Recipe | undefined
+  on?: string | undefined
+}
+
 /** A project deleted while it was the open one, or only taken off the list with `forget` (`State.toRemove`). */
 export interface ToRemove {
   /** As it was listed, for what the project page keeps of it (`homeProjectKey`). */
@@ -267,7 +273,7 @@ interface PersonalWorkspace {
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
   /** The still chosen on the storyboard to start a video from, until the canvas takes it or another page opens. */
-  draftVideo: { card: string; shot: string; asset: string } | null
+  draftVideo: ({ card: string; shot: string; asset: string } & VideoSetup) | null
   /**
    * What was typed on 添加机器's first step, kept when the page is left by ‹ or Escape so going back finds it, and
    * cleared by its 取消 or once the machine is added. Not saved.

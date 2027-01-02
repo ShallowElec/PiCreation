@@ -163,7 +163,7 @@ export function DraftCard({
     store,
     target,
     recipe,
-    picked: draft.sameSeed !== undefined,
+    picked: draft.sameSeed !== undefined || draft.moves !== undefined,
     chooseModel: () => modelMenu[1](true),
     others,
     inputs: draft.inputs,
