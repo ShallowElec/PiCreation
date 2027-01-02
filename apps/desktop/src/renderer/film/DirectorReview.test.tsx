@@ -1,7 +1,7 @@
 import { cutChanges } from '@picreation/kernel/shared/cutChanges'
 import type { EditReview } from '@picreation/kernel/shared/editReview'
-import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
-import { storedCut } from '@picreation/kernel/shared/followCut'
+import { activeCut, emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
 import type { ReviewNote, ReviewRecord } from '@picreation/kernel/shared/reviewArchive'
 import { emptyShot } from '@picreation/kernel/shared/shotTable'
@@ -352,6 +352,41 @@ it('reads coverage without rendering, then checks changed spans locally and seek
   await page.click(page.said().find((name) => name.includes('画面跳动'))!)
   expect(frame()).toBe(23)
   expect(prompt).not.toHaveBeenCalled()
+})
+
+it('compares the visible inspection with the picture the kernel read, including after undo and a failed rescan', async () => {
+  const { source: _, ...shown } = before.clips[1]!
+  const { page, inspect, store, others, undoTheirs } = await open([], true, {
+    ...before,
+    clips: [before.clips[0]!, { ...shown, shotId: 'shot', follows: true }],
+  })
+  await page.click('工程检查')
+  const scan = Promise.withResolvers<EditReview>()
+  inspect.mockReturnValueOnce(scan.promise)
+  await page.click('复查改动')
+  others('picture.finish', { asset: `${'e'.repeat(64)}.png`, shotId: 'shot' })
+  const { doc, backend, rev } = store.state
+  const episode = readFilm(doc.nodes).film.episodes[0]!
+  const cut = followCut(doc, episode, activeCut(episode), backend)
+  await page.settle(() => scan.resolve({ ...pending, pending: 0, checked: 1, workedOn: { rev, cut } }))
+  expect(page.text()).not.toContain('的画面已更新')
+  undoTheirs()
+  expect(page.text()).toContain('镜头 1 的画面已更新')
+  inspect.mockRejectedValueOnce(new Error('检查失败'))
+  await page.click('复查改动')
+  expect(page.text()).toContain('检查失败')
+  expect(page.text()).toContain('镜头 1 的画面已更新')
+})
+
+it('does not mark an inspection stale when an excluded shot gets a picture', async () => {
+  const { source: _, ...shown } = before.clips[1]!
+  const { page, others } = await open([], true, {
+    ...before,
+    clips: [before.clips[0]!, { ...shown, shotId: 'shot', follows: true, excluded: true }],
+  })
+  await page.click('工程检查')
+  others('picture.finish', { asset: `${'e'.repeat(64)}.png`, shotId: 'shot' })
+  expect(page.text()).not.toContain('的画面已更新')
 })
 
 it.each(['停止复查', 'a change of the film'])(

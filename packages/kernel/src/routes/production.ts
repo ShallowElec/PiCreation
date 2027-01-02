@@ -5,7 +5,7 @@ import { reviewEdits } from '../film/editReview'
 import type { EditReviewRequest } from '../shared/editReview'
 import type { FilmWork } from '../film/jobs'
 import { produce } from '../film/production'
-import { productionInput } from '../film/productionInput'
+import { productionInput, type ProductionInput } from '../film/productionInput'
 import { repairPlanFor } from '../film/repairLoop'
 import type { FilmRuntime } from '../film/render'
 import { regenerate, regenerationEstimate } from '../film/studioGeneration'
@@ -160,7 +160,12 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     )
     const owner = JSON.stringify([account, ctx.principal?.id])
     const resolve = resolveAsset(session)
-    if (!job) return reviewEdits(session, owner, cut, episode, film.entities, resolve, check)
+    const review = async (input?: ProductionInput) => {
+      const report = await reviewEdits(session, owner, cut, episode, film.entities, resolve, check, input, input && request.range)
+      if (!tool) report.workedOn = { rev: session.bus.rev, cut }
+      return report
+    }
+    if (!job) return review()
     await session.films.yieldCache()
     check()
     tool?.signal.throwIfAborted()
@@ -184,7 +189,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           },
           !ctx.remote && !gateway && !parts.accountNeeded,
         )
-        return reviewEdits(session, owner, cut, episode, film.entities, resolve, check, input, request.range)
+        return review(input)
       }),
     )
   }

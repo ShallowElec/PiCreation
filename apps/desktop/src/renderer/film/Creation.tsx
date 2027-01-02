@@ -233,7 +233,9 @@ function Preview({ proposal, view, blocked }: { proposal: Proposal; view: Props;
 }
 
 export function Creation(props: Props) {
-  const key = useStore(props.store, (state) => JSON.stringify([state.principal.id, state.documentId, props.episode.id, props.cut.id]))
+  const key = useStore(props.store, (state) =>
+    JSON.stringify([state.principal.account, state.principal.id, state.documentId, props.episode.id, props.cut.id]),
+  )
   return <Panel key={key} {...props} />
 }
 

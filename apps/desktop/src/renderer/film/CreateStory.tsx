@@ -6,7 +6,7 @@ import { endOf, pictureLength, type PlayedClip } from '@picreation/kernel/shared
 import { wordsOf } from '../../shared/failure'
 import { timecode } from './assemble'
 import { useCreateRange } from './CreateRhythm'
-import type { CreateTab } from './creationJob'
+import { sameStoryInput, type CreateTab } from './creationJob'
 
 type View = Pick<
   CreateTab,
@@ -84,12 +84,20 @@ function Trailer({ view, selection }: Section) {
       return { clips, problem: wordsOf(error, '请调整入出点或防剧透范围。').message }
     }
   }, [cut, played, scope.range, spoilerFrom, start, pictureEnd])
-  const stale =
-    choice &&
-    (choice.task.spoilerFrom !== spoilerFrom ||
-      !equal(choice.task.range, scope.range) ||
-      !equal(choice.cut, cut) ||
-      (choice.reason && (choice.task.frames !== frames || !equal(choice.story, episode.story))))
+  const stale = useMemo(
+    () =>
+      choice &&
+      (choice.task.spoilerFrom !== spoilerFrom ||
+        !equal(choice.task.range, scope.range) ||
+        (choice.reason
+          ? choice.task.frames !== frames ||
+            !equal(choice.story, episode.story) ||
+            !sameStoryInput(choice.cut, cut, episode, choice.task) ||
+            choice.picks.some((id) => !clips.has(id)) ||
+            choice.avoid.some((id) => !clips.has(id))
+          : !equal(choice.cut, cut))),
+    [choice, spoilerFrom, scope.range, frames, episode, cut, clips],
+  )
   const current = stale ? undefined : choice
   const picks = current?.picks ?? []
   const avoid = current?.avoid ?? []
