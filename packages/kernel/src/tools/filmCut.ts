@@ -1,5 +1,6 @@
 import { equal } from '@picreation/core'
 import { z } from 'zod'
+import { showsSince } from '../filmWatch'
 import { nameIn } from '../plain'
 import { withoutSecrets } from '../said'
 import { changeRate, copyCut, pictureClip, renameCut } from '../shared/assemble'
@@ -33,7 +34,7 @@ import { MAX_TEXT } from './dispatcher'
 import { filmAt, filmFields, filmSource, saveFilm, sawFilm, shotIn, sourceField, type FilmAt, type FilmToolsOptions } from './filmContext'
 import { filmInstall, renderCaller } from './filmRender'
 import { applySound, itemField, mayTranscribe, mixOperation, soundOperation } from './filmSound'
-import { handle } from './handles'
+import { handle, type Handles } from './handles'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
 const words = {
@@ -340,6 +341,18 @@ function editFailure(error: unknown, i: number, op: string): never {
 
 const changedCut = () => new KernelError('conflict', '剪辑或素材已更改，请用 read_film 重新读取。')
 
+// A write advances the cut record's revision but its receipt shows clip IDs, not the pictures they now play.
+const takeReads = new WeakMap<Handles, Map<string, number>>()
+
+export function sawCutTakes(handles: Handles, cut: Cut, rev: number): void {
+  let seen = takeReads.get(handles)
+  for (const { follows, shotId, source } of cut.clips) {
+    if (!follows || !shotId || !source) continue
+    if (!seen) takeReads.set(handles, (seen = new Map()))
+    seen.set(shotId, rev)
+  }
+}
+
 /** Keep the sources selected for the batch through a component check, transcription or audio probe. */
 function targetOf(ctx: ToolContext, options: FilmToolsOptions, args: EditArgs<Operation>) {
   const at = filmAt(ctx, options, args)
@@ -503,6 +516,18 @@ async function saveBatch<T extends Operation>(
   let captionNotes: Map<string, 'script' | 'write'> | undefined
   for (const [i, operation] of operations.entries()) {
     try {
+      if (apply === applyCut && operation.op === 'replace') {
+        // An earlier operation in this batch may already have locked the version.
+        const clip = before.clips.find(({ id }) => id === operation.item)
+        if (
+          clip?.follows &&
+          clip.shotId &&
+          clip.source &&
+          clip.source.asset !== work.source(operation.source).asset &&
+          !showsSince(ctx.session.bus, takeReads.get(ctx.handles)?.get(clip.shotId) ?? 0, clip.shotId)
+        )
+          throw changedCut()
+      }
       const pending = apply(work, operation)
       const next = pending instanceof Promise ? await pending : pending
       const locked = changedLock(work.cut, next)

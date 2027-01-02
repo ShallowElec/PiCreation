@@ -28,8 +28,7 @@ const areaOf = (doc: ProjectDocument, id: string): Box => {
   return { ...position, w, h }
 }
 
-/** The frames that hold cards of the shots of `episode`, the one with the most first, and of two in each other the inner. */
-export function boardsOf(doc: ProjectDocument, episode: Pick<Episode, 'story'>): string[] {
+function boardFrames(doc: ProjectDocument, episode: Pick<Episode, 'story'>) {
   const cards = new Set(episode.story.shots.flatMap(({ id }) => cardsOf(doc.nodes, id).map((card) => card.id)))
   if (!cards.size) return []
   return Object.values(doc.nodes)
@@ -40,7 +39,11 @@ export function boardsOf(doc: ProjectDocument, episode: Pick<Episode, 'story'>):
       return held ? [{ id: node.id, held, area: w * h }] : []
     })
     .toSorted((a, b) => b.held - a.held || a.area - b.area)
-    .map(({ id }) => id)
+}
+
+/** The frames that hold cards of the shots of `episode`, the one with the most first, and of two in each other the inner. */
+export function boardsOf(doc: ProjectDocument, episode: Pick<Episode, 'story'>): string[] {
+  return boardFrames(doc, episode).map(({ id }) => id)
 }
 
 /**
@@ -73,7 +76,7 @@ const heightOf = ({ width, height }: BoardCard['shape']) => (NODE_SIZE * height)
 /**
  * Where new cards of `episode` go: in its frame, at the place its shot has in the order of the board, or the next one
  * free there. A frame with no room grows down, or else to the right, but never over anything that is not in it; one that
- * cannot is left as it is, and the cards go in a new one, never into a frame round it that holds cards of another storyboard too.
+ * cannot is left as it is, and the cards go in a new one, not a larger frame round the same storyboard cards.
  * The new one stands under everything on the canvas, with a place for every shot, so that the cards added later stand in
  * order without any being moved. Nothing already there moves.
  */
@@ -142,20 +145,16 @@ export function boardPlaces(doc: ProjectDocument, episode: Pick<Episode, 'story'
     return undefined
   }
 
-  /** Whether frame `id` holds a card of a shot in another storyboard too. */
-  const isShared = (id: string) =>
-    membersOf(doc, id, pictureBox).some((card) => {
-      const shot = readImage(doc.nodes[card])?.shotId
-      return shot !== undefined && !order.has(shot) && shotAt(doc.nodes, shot) !== undefined
-    })
-  // One that a person puts round several storyboards is not this one's own; one with a group of its shots in it is.
-  const held = boardsOf(doc, episode)
-  const boards = held.filter((id) => !(isShared(id) && held.some((other) => other !== id && encloses(areas.get(id)!, areas.get(other)!))))
+  // Every card in an inner frame also belongs to its outer one. Equal counts therefore mean exactly the same
+  // episode cards; use only the inner frame in that case, but keep a board round a smaller group of its cards.
+  const boards = boardFrames(doc, episode).filter(
+    ({ id, held }, i, all) => !all.some((other, j) => j < i && other.held === held && encloses(areas.get(id)!, areas.get(other.id)!)),
+  )
   const positions = cards.map(({ shot }, i) => {
     const size = boxes[i]!
     // Another version of a shot leaves the places of the others to them.
     const at = cardsOf(doc.nodes, shot).length ? order.size : (order.get(shot) ?? order.size)
-    for (const id of boards) {
+    for (const { id } of boards) {
       const spot = inFrame(id, size, at)
       if (spot) return spot
     }

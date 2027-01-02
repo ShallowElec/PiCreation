@@ -1,5 +1,5 @@
 import { existsSync, renameSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -134,6 +134,26 @@ it.each<[how: string, said: MaterialChange, change: () => Promise<void>, path: s
   expect(names()).toEqual([name])
   expect(materials.details([id])).toMatchObject([{ name, note: '反光', places: [{ path }] }])
   expect(hashed).toEqual(hashedAgain)
+})
+
+it.each(['a lookup', 'a refresh'])('recognizes a replacement of the same size and date on %s and keeps the note', async (first) => {
+  await put('海.png', '蓝')
+  await link()
+  const { id, hash } = tiles()[0]!
+  materials.change([id], { note: '反光' })
+  const path = join(root, '海.png')
+  const replacement = join(dir, '海.png')
+  const { mtime } = await stat(path)
+  await writeFile(replacement, bytesOf('海.png', '绿'))
+  await utimes(replacement, mtime, mtime)
+  await rename(replacement, path)
+  if (first === 'a refresh') await settle()
+  expect(await materials.file(hash)).toBeNull()
+  if (first === 'a lookup') await settle()
+  const fresh = await sha256Of(path)
+  expect(await materials.file(hash)).toBeNull()
+  expect((await materials.file(fresh))?.path).toBe(path)
+  expect(materials.details([id])).toMatchObject([{ hash: fresh, note: '反光' }])
 })
 
 it('shows what is in a folder while it is away, and knows it again where it is now', async () => {

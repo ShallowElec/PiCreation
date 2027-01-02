@@ -109,6 +109,17 @@ describe('the results of a step', () => {
     ])
   })
 
+  it('keeps a turn’s choice when a deterministic preview makes the same file again', () => {
+    const old = result(0, 1)
+    old.made.kept = true
+    const repeated = withResults(withResults(undefined, [old]), [result(0, 1, 0, 8)])
+    const { output } = newestOnly(withResults(repeated, [result(0, 2, 1, 9)]))
+    expect(resultsOf(output).map((r) => [r.asset, r.made.at])).toEqual([
+      [asset(2), 9],
+      [asset(1), 8],
+    ])
+  })
+
   it('from before runs were kept are all of its one run, each with its own seed', () => {
     const { made, ...one } = result(0, 1)
     const variants = [

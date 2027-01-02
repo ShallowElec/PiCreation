@@ -556,12 +556,12 @@ it('keeps every stroke painted while the project’s answers to the strokes befo
   const stroke = async () => {
     const sent = files.length
     for (const type of ['pointerdown', 'pointerup']) await tool.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
-    await vi.waitFor(() => expect(files).toHaveLength(sent + 1))
+    await act(() => vi.waitFor(() => expect(files).toHaveLength(sent + 1)))
   }
   /** What the kernel answers comes to the page, which draws the tool as it is by then. */
   const comes = async (what: () => void) => {
     await page.settle(what)
-    tool.show(drawn())
+    await tool.settle(() => tool.show(drawn()))
   }
   await stroke()
   await comes(() => files[0]!(asset('d')))
@@ -595,12 +595,13 @@ async function painting(of?: Step, more: Setup = {}) {
   if (!of) await page.settle(() => at()!.do.take(KIND))
   const drawn = () => <EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />
   const tool = mount(drawn())
+  await tool.settle()
   /** Draws the tool as the page is by now. */
-  const redraw = () => tool.show(drawn())
+  const redraw = () => tool.settle(() => tool.show(drawn()))
   const stroke = async () => {
     const sent = files.length
     for (const type of ['pointerdown', 'pointerup']) await tool.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
-    await vi.waitFor(() => expect(files).toHaveLength(sent + 1))
+    await act(() => vi.waitFor(() => expect(files).toHaveLength(sent + 1)))
   }
   return { ...opened, kernel, tool, redraw, files, stroke }
 }
@@ -612,7 +613,7 @@ it.each([
   const { page, store, kernel, redraw, files, stroke } = await painting(paint({ mask: null }))
   await stroke()
   await page.settle(() => kernel.change(paint({ mask: asset('e') })))
-  redraw()
+  await redraw()
   await page.settle(() => files[0]!.resolve(asset('d')))
   const notice = mount(<SaveProblem store={store} />)
   expect([kernel.execute.mock.calls, notice.said()]).toEqual([[], ['我的已修改', '对方的已修改']])
@@ -625,7 +626,7 @@ it('has nothing left of a stroke still being stored once 清除 is pressed', asy
   const { page, kernel, redraw, files, stroke } = await painting(paint({ mask: asset('c') }))
   await stroke()
   await page.click('清除')
-  redraw()
+  await redraw()
   await page.settle(() => files[0]!.resolve(asset('d')))
   expect([kernel.step().settings['mask'], left()]).toEqual([null, []])
 })
@@ -685,7 +686,7 @@ it.each<[string, string | null, (opened: Awaited<ReturnType<typeof finding>>) =>
   const { page, store, kernel, redraw, files, found } = opened
   const during = [page.text().includes('正在分析图片…'), left()]
   await press(opened)
-  redraw()
+  await redraw()
   await found()
   const notice = mount(<SaveProblem store={store} />)
   expect({ during, after: page.text().includes('正在分析图片…') }).toEqual({ during: [true, []], after: false })
@@ -696,11 +697,11 @@ it('turns the mask round with a stroke painted after an object was given up that
   vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
   const { page, kernel, redraw, files, stroke } = await finding()
   await page.click('画笔')
-  redraw()
+  await redraw()
   await stroke()
   await page.click('反选')
   await page.settle(() => files[0]!.resolve(asset('d')))
-  redraw()
+  await redraw()
   expect([vi.mocked(invertMask).mock.calls.map(([mask]) => mask), kernel.step().settings['mask'], left()]).toEqual([
     [asset('d')],
     asset('f'),
@@ -712,7 +713,7 @@ it('turns the mask round with the object found first, still being stored, while 
   vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
   const { page, tool, files, found } = await finding()
   await found()
-  await vi.waitFor(() => expect(files).toHaveLength(1))
+  await act(() => vi.waitFor(() => expect(files).toHaveLength(1)))
   vi.mocked(api.selectObject).mockReturnValue(new Promise(() => undefined))
   await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
   await page.click('反选')
@@ -743,7 +744,7 @@ it('offers to load a mask again that did not load', async () => {
     },
   )
   await page.settle(() => kernel.change(paint({ mask: asset('e') })))
-  await page.settle(redraw)
+  await redraw()
   expect(page.text()).toContain('选区加载失败')
   lost = false
   await page.click('重试')
@@ -757,7 +758,7 @@ it.each([[['重绘']], [['全部更新']], [['重绘', '全部更新']], [['全�
     for (const name of names) await page.click(name)
     expect(kernel.run).not.toHaveBeenCalled()
     await found()
-    await vi.waitFor(() => expect(files).toHaveLength(1))
+    await act(() => vi.waitFor(() => expect(files).toHaveLength(1)))
     await page.settle(() => files[0]!.resolve(asset('d')))
     await page.settle()
     expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('d'), 1])
@@ -801,10 +802,10 @@ it.each(['重绘', '全部更新'].flatMap((name) => WAYS_BACK.map((back) => [na
     const opened = await finding()
     const { page, kernel, files, found, redraw } = opened
     await found()
-    await vi.waitFor(() => expect(files).toHaveLength(1))
+    await act(() => vi.waitFor(() => expect(files).toHaveLength(1)))
     await page.click(name)
     await back(opened)
-    redraw()
+    await redraw()
     await page.settle(() => files[0]!.resolve(asset('d')))
     await page.settle()
     expect([told(), kernel.run.mock.calls]).toEqual([['参数刚有变化，未运行'], []])
@@ -817,7 +818,7 @@ it.each(['重绘', '全部更新'])('%s runs nothing while what looks for the ob
   await page.settle(() => store.set(lackingFor(store, 'segment')))
   onTestFinished(() => chooseMaskMode('brush'))
   await page.click('选择对象')
-  await page.settle(redraw)
+  await redraw()
   await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
   await page.click(name)
   const during = [kernel.run.mock.calls.length, told()]
@@ -1659,14 +1660,15 @@ it('says that a mark’s erase is being started once the kernel takes longer tha
 
 /** The tool on the picture, with 套索 in hand, whose pointer `fire` moves. */
 async function lasso({ page, store, at }: Pick<Fetching, 'page' | 'store' | 'at'>) {
+  vi.stubGlobal('Image', LoadedImage)
   await page.settle(() => chooseMaskMode('lasso'))
   onTestFinished(() => act(() => chooseMaskMode('brush')))
   const drawn = () => <EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />
   const tool = mount(drawn())
   const fire = (type: string) => tool.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
   /** Whether there is something to draw with, as the page is by now. */
-  const draws = () => {
-    tool.show(drawn())
+  const draws = async () => {
+    await tool.settle(() => tool.show(drawn()))
     return tool.tagged('div').some((d) => d.class?.includes('mask-tool'))
   }
   return { fire, draws }
@@ -1679,15 +1681,15 @@ it('erases a mark only once what was begun after it is drawn, and lets nothing b
   await page.settle(() => at()!.set.now({ mask: asset('d') }, { mask: null }, asset('a')))
   await fire('pointerdown')
   await later()
-  const before = [kernel.run.mock.calls.length, draws()]
+  const before = [kernel.run.mock.calls.length, await draws()]
   const answer = Promise.withResolvers<void>()
   kernel.run.mockReturnValue(answer.promise)
   await fire('pointerup')
   await later()
-  expect([before, kernel.run.mock.calls.length, draws()]).toEqual([[0, true], 1, false])
+  expect([before, kernel.run.mock.calls.length, await draws()]).toEqual([[0, true], 1, false])
   await page.settle(() => answer.reject(new Error('refused')))
   await later()
-  expect([draws(), kernel.run.mock.calls.length]).toEqual([true, 1])
+  expect([await draws(), kernel.run.mock.calls.length]).toEqual([true, 1])
 })
 
 it('has what is being drawn as someone else starts a run drawn to its end', async () => {
@@ -1696,9 +1698,9 @@ it('has what is being drawn as someone else starts a run drawn to its end', asyn
   const { fire, draws } = await lasso(opened)
   await fire('pointerdown')
   await page.settle(() => store.set({ runs: new Map([['p', { ...onStep, kind: 'generate' } as RunState]]) }))
-  const during = draws()
+  const during = await draws()
   await fire('pointerup')
-  expect([during, draws()]).toEqual([true, false])
+  expect([during, await draws()]).toEqual([true, false])
 })
 
 it('with 选好后立即擦除 on, a step marked again while it runs stays in hand and runs again', async () => {

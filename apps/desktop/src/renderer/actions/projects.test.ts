@@ -223,6 +223,16 @@ it.each<[string, () => ReturnType<typeof api.exportProject>, string]>([
   expect(exports.mock.calls).toEqual([asked, asked])
 })
 
+it('does not start an export the next page could not follow', async () => {
+  local.shell = { pickPath: () => Promise.resolve('/out') } as unknown as Shell
+  vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  await projects.export(harbor)
+  expect(api.exportProject).not.toHaveBeenCalled()
+  expect(vi.mocked(toast).mock.lastCall?.[0]).toContain('未能保存「雾港」的导出记录')
+})
+
 it('does not delete the open project while it is being exported, nor opens another in its place', async () => {
   await exportHarbor()
   const { dir, name } = harbor

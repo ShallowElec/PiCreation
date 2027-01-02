@@ -1,7 +1,7 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { register } from '../unsaved'
-import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './ConnectionNotice'
+import { ConnectionNotice, PageFailed, ProjectClosed, SignedOut, StartFailed } from './ConnectionNotice'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
@@ -15,6 +15,36 @@ it('offers a paused project to be opened again, which reloads the page, instead 
   const page = mount(<ConnectionNotice online={false} paused reconnect={() => undefined} />)
   expect(page.text()).not.toContain('正在重连')
   await page.click('重新打开')
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['重新打开', <ConnectionNotice online={false} paused reconnect={() => undefined} />, 'SecurityError', '允许站点存储'],
+  ['重新载入', <PageFailed error="Page failed" />, 'QuotaExceededError', '释放空间'],
+] as const)('explains why %s stayed, offers the words to copy and lets the person retry', async (button, notice, why, fix) => {
+  const reload = vi.fn()
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('location', { reload })
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  let blocked = true
+  onTestFinished(
+    register({
+      left: () => '剧本：未连接',
+      save: async () => false,
+      words: () => ['灯塔灭了。'],
+      keep: () => {
+        if (blocked) throw new DOMException('Storage blocked', why)
+      },
+    }),
+  )
+  const page = mount(notice)
+  await page.click(button)
+  expect(reload).not.toHaveBeenCalled()
+  expect(page.text()).toContain(fix)
+  await page.click('复制文字')
+  expect(writeText).toHaveBeenCalledWith('灯塔灭了。')
+  blocked = false
+  await page.click(button)
   expect(reload).toHaveBeenCalledOnce()
 })
 

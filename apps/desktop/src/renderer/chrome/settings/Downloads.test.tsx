@@ -135,9 +135,7 @@ async function cancelled(state: DownloadStage, then: 'undo' | 'lapse') {
   await page.settle()
   const row = { said: page.said(), status: page.text().includes('已取消') }
   const [text, , action] = toasted.mock.calls.at(-1) as [string, number, { label: string; run(): void; lapse(): void }]
-  if (then === 'undo') action.run()
-  else action.lapse()
-  await page.settle()
+  await page.settle(then === 'undo' ? action.run : action.lapse)
   return { row, notice: `${text} ${action.label}`, sent, after: page.said() }
 }
 

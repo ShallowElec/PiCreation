@@ -613,7 +613,7 @@ export function workerRoutes({
   gpu: Pick<Gpu, 'devices'>
   components: Pick<Components, 'found' | 'present'>
   files: Pick<FileStore, 'has' | 'path'>
-  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
+  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'receipts' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall' | 'pluginOf'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
@@ -726,12 +726,11 @@ export function workerRoutes({
       const named = accountFor(account, ctx)
       const refused = unapproved(backend, request.model, ctx)
       if (refused !== undefined) throw new KernelError('refused', refused)
-      await roomLeft()
-      return { job: await jobs.submit(backend, request, key, caller, named) }
+      return { job: await jobs.submit(backend, request, key, caller, named, roomLeft) }
     },
     jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
-    jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
+    jobsList: (ctx) => jobs.receipts(callerOf(ctx.principal)),
     jobsRestartEngine: restartEngine,
     queuePause: () => jobs.pause(),
     queueClose: () => jobs.closing(),

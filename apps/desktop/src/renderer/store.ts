@@ -14,11 +14,11 @@ import { openPlace } from './places/places'
 import { loadPage } from './reload'
 import { shell } from './shell'
 import { DocumentCommands, withSaving, type Saving } from './state/pending'
-import { bindStorage, keepPage, lastPage, personOf, projectKey } from './state/persistence'
+import { bindStorage, browserStorage, keepPage, lastPage, personOf, projectKey } from './state/persistence'
 import { fromSession, holds, keepSlices, projectUpdate, type SessionState } from './state/session'
 import { followStarter, personalWorkspace, workspaceState, type ToRemove, type WorkspaceState } from './state/workspace'
 import { keep as keepToast, toast } from './toast'
-import { giveUp, leaveField, left, saveToOpen } from './unsaved'
+import { giveUp, leaveField, leaving, saveToOpen } from './unsaved'
 
 export {
   drafterOf,
@@ -129,6 +129,11 @@ export class Store {
 
   noteSending<T extends { rev: number } | void>(answer: Promise<T>): Promise<T> {
     return this.#commands.track(answer)
+  }
+
+  /** Unlike waiting for a fresh session or a broadcast, these changes have no answer from the project yet. */
+  get hasPendingCommands(): boolean {
+    return this.#commands.pending
   }
 
   /** Roll back only this person's outstanding change, not changes they made after it or someone else's settings. */
@@ -375,7 +380,15 @@ function tellOnce(store: Store, { notice, lostTasks }: Session): void {
 }
 
 /** Has the page that loads next, with another project open, remove `project`. */
-export const removeNext = (project: ToRemove): void => sessionStorage.setItem(TO_REMOVE, JSON.stringify(project))
+export function removeNext(project: ToRemove): void {
+  try {
+    sessionStorage.setItem(TO_REMOVE, JSON.stringify(project))
+  } catch (error) {
+    // The kernel already switched. A toast would disappear as soon as this page reloads.
+    console.warn('[store] could not hand over the project removal:', error)
+    window.alert(`浏览器未能保存移除请求，「${project.name}」仍保留在首页，请从首页重新移除。`)
+  }
+}
 
 /** Only a confirmed reload may leave an import report or a removal for the next page. */
 let opening: Promise<(() => void) | undefined> = Promise.resolve(undefined)
@@ -399,15 +412,20 @@ export function reloadAfter<T>(call: Promise<T>, prepare?: (answer: T) => void):
 async function loadNext(by: string, home: boolean, store: Store | null, prepare?: () => void): Promise<void> {
   if (store) {
     leaveField()
-    if (left().length) {
+    if (leaving().length) {
       standStill()
-      if (!(await giveUp(left(), '打开'))) return
+      if (!(await giveUp(leaving(), '打开'))) return
     }
   }
   prepare?.()
   // An empty mark still tells the next load it switched projects.
-  sessionStorage.setItem(SWITCHED_BY, by)
-  sessionStorage.setItem(ON_HOME, String(home))
+  try {
+    sessionStorage.setItem(SWITCHED_BY, by)
+    sessionStorage.setItem(ON_HOME, String(home))
+  } catch (error) {
+    // The kernel already switched. The old window must reload even without the navigation hint.
+    console.warn('[store] could not keep the page across a project switch:', error)
+  }
   loadPage()
 }
 
@@ -471,17 +489,22 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     })
   const [session, updates] = await first.promise
   first = null
-  const switchedBy = sessionStorage.getItem(SWITCHED_BY)
+  const visit = browserStorage('sessionStorage')
+  const device = browserStorage('localStorage')
+  const switchedBy = visit?.getItem(SWITCHED_BY) ?? null
   if (switchedBy !== null) {
-    sessionStorage.removeItem(SWITCHED_BY)
+    visit?.removeItem(SWITCHED_BY)
     if (switchedBy) toast(`${switchedBy} 打开了另一个项目`)
   }
   const ready = new Store(session, updates)
   tellOnce(ready, session)
-  ready.set({ toRemove: JSON.parse(sessionStorage.getItem(TO_REMOVE) ?? 'null') as ToRemove | null })
-  sessionStorage.removeItem(TO_REMOVE)
-  ready.set({ readings: savedReadings() })
-  bindStorage(ready, localStorage, sessionStorage)
+  if (visit) {
+    const removal = visit.getItem(TO_REMOVE)
+    visit.removeItem(TO_REMOVE)
+    ready.set({ toRemove: JSON.parse(removal ?? 'null') as ToRemove | null, readings: savedReadings() })
+  }
+  if (!visit || !device) toast('浏览器限制了存储，刷新后部分草稿和页面设置可能丢失')
+  bindStorage(ready, device, visit)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)
@@ -490,7 +513,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     shouldStartOnHome(ready.state, {
       pathname: location.pathname ?? '',
       imported: options.imported === true,
-      switched: switchedBy !== null && sessionStorage.getItem(ON_HOME) !== 'true',
+      switched: switchedBy !== null && visit?.getItem(ON_HOME) !== 'true',
     })
   )
     ready.set({ home: true })

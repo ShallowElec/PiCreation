@@ -4,7 +4,7 @@ import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
 import { findingLabels } from '@picreation/kernel/shared/filmReview'
 import { plotOf, shapeOf, updatedNote } from '@picreation/kernel/shared/takes'
 import type { Cut } from '@picreation/kernel/shared/timeline'
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { wordsOf } from '../../shared/failure'
 import { failed } from '../actions'
 import { api, randomId } from '../bridge'
@@ -133,18 +133,20 @@ function Inspection({ store, episode, cut, onSeek }: Props) {
   const [target] = useState(() => ({ documentId: store.state.documentId, episodeId: episode.id, cutId: cut.id }))
   const [{ request, of }, load] = useState<{ request: { job?: string }; of: Cut }>({ request: {}, of: cut })
   const job = useStore(store, (s) => (s.filmJob?.id === request.job ? s.filmJob : undefined))
-  const [result, show] = useState<{ report: EditReview; job?: string }>()
+  const [result, show] = useState<{ report: EditReview; of: Cut; job?: string }>()
   const [problem, fail] = useState('')
   const [busy, setBusy] = useState(true)
   useEffect(() => {
     let here = true
     let running = true
     void api.agentEditReview({ ...target, rev: store.state.rev, ...request }).then(
-      (reply) => {
+      async (reply) => {
         if (!here) return
         running = false
+        if (reply.workedOn && reply.workedOn.rev > store.state.rev) await store.received(target.documentId, reply.workedOn.rev)
+        if (!here) return
         setBusy(false)
-        show({ report: reply, ...request })
+        show({ report: reply, of: reply.workedOn?.cut ?? of, ...request })
       },
       (error: unknown) => {
         if (!here) return
@@ -157,8 +159,15 @@ function Inspection({ store, episode, cut, onSeek }: Props) {
       here = false
       if (running && request.job) void api.cancelFilm(request.job).catch(failed)
     }
-  }, [request, store, target])
-  const updated = updatedNote(of, cut, episode)
+  }, [request, of, store, target])
+  const updated = useMemo(() => {
+    if (!result || result.of === cut) return ''
+    // The report covers the programme, not excluded shots or another card showing the same file.
+    const ids = result.of.clips.flatMap(({ id, follows, excluded, source }, i) =>
+      follows && !excluded && source?.asset !== cut.clips[i]?.source?.asset ? [id] : [],
+    )
+    return ids.length ? updatedNote(result.of, cut, episode, { ids }) : ''
+  }, [result, cut, episode])
   const run = (scan: boolean) => {
     fail('')
     setBusy(true)

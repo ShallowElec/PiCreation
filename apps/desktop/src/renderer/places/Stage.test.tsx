@@ -308,8 +308,7 @@ it('a link from the canvas into a place shows 返回, which finds the canvas wit
       <Canvas />
     </Stage>,
   )
-  jump(store, placeAt('engine'))
-  await page.settle()
+  await page.settle(() => jump(store, placeAt('engine')))
   await page.click('返回')
   expect({ place: store.state.place, camera: view.camera, selected: [...store.state.selected], mounts }).toEqual({
     place: { place: 'canvas' },
@@ -331,8 +330,7 @@ it('a link from another place into 设置 shows its sections, not a search left 
 it('another section of a place a link opened still shows 返回 to where the link was', async () => {
   const store = ownPage()
   const page = mount(<Stage store={store}>{null}</Stage>)
-  jump(store, placeAt('network'))
-  await page.settle()
+  await page.settle(() => jump(store, placeAt('network')))
   await page.click('画布与输入')
   expect({ back: page.said().includes('返回'), place: store.state.place }).toEqual({
     back: true,
@@ -448,7 +446,7 @@ it('Ctrl+, in another place opens 设置, as it does on the canvas', async () =>
   await page.settle()
   const key = listening.mock.calls.findLast(([type]) => type === 'keydown')![1] as (e: object) => void
   const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
-  key({
+  const event = {
     key: ',',
     code: 'Comma',
     metaKey: false,
@@ -459,8 +457,8 @@ it('Ctrl+, in another place opens 设置, as it does on the canvas', async () =>
     ...mod,
     target: null,
     preventDefault() {},
-  })
-  await page.settle()
+  }
+  await page.settle(() => key(event))
   expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
 })
 

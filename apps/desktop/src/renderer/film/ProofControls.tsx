@@ -187,7 +187,7 @@ export function ProofControls(props: Props) {
   const { cut, index, frame, length, hasTake, trial, viewing, playing, context, block, problem, wait } = props
   const { onStart, onPlay, onTrial, onContext, onLength, onUse } = props
   const { frames } = cut.clips[index]!
-  const edit = block || (viewing ? '请先返回对比' : undefined)
+  const edit = block || (viewing ? '请先返回对比' : playing ? '请先暂停播放' : undefined)
   const shorter = edit || (frames === 1 ? '最短为一帧' : undefined)
   const use = edit || problem || (!trial ? '先在预览中选择备选' : undefined)
   return (

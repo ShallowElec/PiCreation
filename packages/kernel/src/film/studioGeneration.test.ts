@@ -10,7 +10,9 @@ import { recipe as defaults, shot } from '../fakeFilm'
 import { replying } from '../fixtures/decided'
 import { createKernel, type Kernel } from '../kernel'
 import { emptyEpisode, filmEdit, readFilm } from '../shared/film'
-import { currentInputs, readImage } from '../shared/image'
+import { addFindings } from '../shared/filmReview'
+import { storedCut } from '../shared/followCut'
+import { currentInputs, readImage, shownResult } from '../shared/image'
 import { shotShows } from '../shared/shots'
 import type { BackendInfo } from '../shared/api'
 import { boardClips, emptyCut, type Cut } from '../shared/timeline'
@@ -551,6 +553,53 @@ it('sends no picture of a batch whose project changed while the gate was asking'
   })
   expect(await kernel.studioBatchRun(documentId, plan.id, plan.confirmation)).toMatchObject({ state: 'paused', spent: [] })
   expect(session.ledger.total()).toEqual([])
+})
+
+it('reports the first paid repair candidate when the next shot is repriced', async () => {
+  const { kernel, session, parts, run, quote } = await project()
+  const original = await run((await quote()).fingerprint)
+  const initial = session.ledger.total()[0]!.amount
+  const story = { ...episode.story, shots: [board, shot('second')] }
+  const clips = boardClips(story.shots.map(({ id }) => ({ id, frames: 4 }))).map((clip) => ({
+    ...clip,
+    name: clip.id,
+    source: original.source,
+    inFrame: 0,
+  }))
+  const cut = { ...emptyCut(episode.activeCut), width: 96, height: 64, fps: 8, clips }
+  const stored = storedCut(cut)
+  let review = 0
+  const reviewed = addFindings(
+    { ...episode, story, cuts: [stored] },
+    cut,
+    clips.map(({ id }, i) => ({ code: 'anatomy', item: id, frame: i * 4, text: 'Check the shape' })),
+    () => `review-${++review}`,
+    1,
+  )
+  const { nodes } = session.bus.document
+  const { film } = readFilm(nodes)
+  const saved = await kernel.execute({ command: 'film.save', args: filmEdit(film, { ...film, episodes: [reviewed] }, nodes, 1) })
+  if (!saved.ok) throw new Error(saved.message)
+  const ids = reviewed.reviews.map(({ id }) => id)
+  const operation = { type: 'repairLoop' as const, rounds: 1, ids, generate: true, cap: yuan(1) }
+  const request = { documentId: session.documentId, episodeId: episode.id, cut: stored, rev: saved.rev, operation }
+  const before = readFilm(session.bus.document.nodes).film
+  const { approval } = await kernel.productionPlan(request)
+  const check = parts.backends.check.bind(parts.backends)
+  vi.spyOn(parts.backends, 'check').mockImplementation(async (...args) =>
+    session.ledger.total()[0]!.amount > initial ? { ok: true, cost: yuan(0.6) } : check(...args),
+  )
+  const result = kernel.produceFilm({ ...request, approval: approval! }, 'repair')
+  await expect(result).rejects.toThrow('制作计划、生成位置或素材已变')
+  await expect(result).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('已生成的候选保留在画布上') })
+  expect(session.ledger.total()).toEqual([yuan(initial + 0.5)])
+  const after = session.bus.document.nodes
+  const candidates = Object.values(after)
+    .flatMap((node) => readImage(node) ?? [])
+    .filter((card) => card.from === original.node)
+  expect(candidates).toHaveLength(1)
+  expect(shownResult(candidates[0]!)?.asset).toBeDefined()
+  expect(readFilm(after).film).toEqual(before)
 })
 
 it.each(['approve', 'decline', 'cancel', 'change'])(

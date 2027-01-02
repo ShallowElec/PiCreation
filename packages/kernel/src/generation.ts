@@ -481,6 +481,8 @@ export class GenerationRuns {
         const { node } = kept.job
         if (
           kept.press !== press ||
+          // One retry has one `missing` flag. A partly made card must finish even though it now has a picture.
+          kept.missing !== first.missing ||
           node === first.job.node ||
           kept.index ||
           kept.state !== undefined ||

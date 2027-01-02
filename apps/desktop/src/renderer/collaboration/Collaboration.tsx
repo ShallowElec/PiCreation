@@ -575,8 +575,55 @@ export function CollaborationButton() {
   )
 }
 
+function LocalDrafts() {
+  const [saved, setSaved] = useState<Awaited<ReturnType<typeof api.peerSavedDrafts>>>()
+  const [reading, setReading] = useState(false)
+  const [index, setIndex] = useState(0)
+  const draft = saved?.drafts[index]
+  const show = async () => {
+    setReading(true)
+    try {
+      setSaved(await api.peerSavedDrafts())
+      setIndex(0)
+    } catch (reason) {
+      toast(errorMessage(reason).message)
+    } finally {
+      setReading(false)
+    }
+  }
+  return (
+    <div className="collaboration-import">
+      <button type="button" className="link" disabled={reading} onClick={() => (saved ? setSaved(undefined) : void show())}>
+        {saved ? '收起本机草稿' : '查看本机草稿'}
+      </button>
+      {saved?.unreadable && <p className="collaboration-error">部分协作记录损坏，无法显示。</p>}
+      {saved && !draft && !saved.unreadable && <p className="collaboration-note">本机没有保存的协作草稿。</p>}
+      {saved && draft && (
+        <>
+          <p className="collaboration-note">这里也保留了旧版本的草稿。请核对原项目和已提交的内容，复制不会自动提交。</p>
+          <select aria-label="选择本机草稿" value={index} onChange={(event) => setIndex(Number(event.currentTarget.value))}>
+            {saved.drafts.map(({ status }, i) => (
+              <option key={i} value={i}>
+                草稿 {i + 1} · {status === 'sent' ? '已发送，未确认' : status === 'conflict' ? '有冲突' : '未发送'}
+              </option>
+            ))}
+          </select>
+          <textarea aria-label="草稿原文" value={draft.value} readOnly />
+          <button type="button" className="link" onClick={() => copyText(draft.value, '草稿')}>
+            复制草稿
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
 export function CollaborationSettings({ store }: { store: Store }) {
   const own = useStore(store, (s) => holds(s, 'own'))
+  const localOwner = useStore(
+    store,
+    (s) => !s.signedOut && s.principal.kind === 'owner' && s.principal.account === undefined && holds(s, 'admin'),
+  )
   const plugin = useStore(store, easyTierState)
   const collaboration = useCollaboration()
   const [value, setValue] = useState('')
@@ -666,6 +713,7 @@ export function CollaborationSettings({ store }: { store: Store }) {
           )}
         </>
       )}
+      {localOwner && <LocalDrafts />}
       {collaboration.error && <p className="collaboration-error">{collaboration.error.message}</p>}
       <Said text={collaboration.error?.detail} />
     </section>
@@ -1195,11 +1243,11 @@ function SharedWorkspace({
         {view === 'script' && <div className="collaboration-shared-fields wide">{fields(['script', 'text'])}</div>}
         {view === 'board' && (
           <div className="collaboration-shared-fields wide">
-            {/* Shots are stored with the script: while that cannot be read, there may well be some. */}
-            {document.items.some((item) => item.kind === 'script' && item.closed) ? (
-              fields(['script'])
-            ) : document.items.some((item) => item.kind === 'shot') ? (
+            {/* A long script can be closed on its own. An unreadable story also hides its shots. */}
+            {document.items.some((item) => item.kind === 'shot') ? (
               fields(['shot'])
+            ) : document.items.some((item) => item.kind === 'script' && item.closed) ? (
+              fields(['script'])
             ) : (
               <p className="collaboration-note">没有分镜</p>
             )}

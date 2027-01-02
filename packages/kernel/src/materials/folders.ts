@@ -107,7 +107,8 @@ async function sightingOf(root: string, path: string): Promise<Sighting | null> 
   return { path, inode: String(there.ino), bytes: Number(there.size), modified: Number(there.mtimeNs) / 1e6 }
 }
 
-const isAsBefore = (now: Sighting | null, before: Sighting) => now?.bytes === before.bytes && now.modified === before.modified
+const isAsBefore = (now: Sighting | null, before: Sighting) =>
+  now?.inode === before.inode && now.bytes === before.bytes && now.modified === before.modified
 const isRecent = (file: Sighting) => Math.abs(Date.now() - file.modified) < SETTLED_MS
 
 /** Whether nothing is in the folder at `path`. */
@@ -435,10 +436,7 @@ export class LinkedFolders {
         )
         // What the person took out stays out, whatever is written to it.
         if (kept?.state === 'out') continue
-        if (kept && kept.state !== 'changing' && isAsBefore(file, kept)) {
-          if (kept.inode !== inode) index.run('UPDATE place SET inode = ? WHERE key = ?', inode, kept.key)
-          continue
-        }
+        if (kept && kept.state !== 'changing' && isAsBefore(file, kept)) continue
         if (isRecent(file)) {
           this.#unsettled({ folder, path })
           continue
@@ -446,7 +444,7 @@ export class LinkedFolders {
         // Moved or renamed, or there under two names. Drives that tell the time to the second number their files as they
         // please, and may give one the number that another had.
         const same =
-          modified % 1000 === 0
+          modified % 1000 === 0 || (kept && kept.inode !== inode)
             ? undefined
             : index.get<{ file: number }>(
                 "SELECT file FROM place WHERE inode = ? AND bytes = ? AND modified = ? AND state = 'ready'",
@@ -648,13 +646,14 @@ export class LinkedFolders {
   }
 
   /** Gives the file hashed at a place its material. */
-  #enter({ folder, path, bytes, modified }: Place, found: FileBytes): void {
+  #enter({ folder, path, inode, bytes, modified }: Place, found: FileBytes): void {
     const index = this.#o.index()
     index.transaction(() => {
       const place = index.get<{ key: number; file: number | null; added: number }>(
-        "SELECT key, file, added FROM place WHERE folder = ? AND path = ? AND state = 'waiting' AND bytes = ? AND modified = ?",
+        "SELECT key, file, added FROM place WHERE folder = ? AND path = ? AND state = 'waiting' AND inode = ? AND bytes = ? AND modified = ?",
         folder,
         path,
+        inode,
         bytes,
         modified,
       )

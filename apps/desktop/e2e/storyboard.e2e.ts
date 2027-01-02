@@ -560,7 +560,7 @@ test('the app asks about what it could not save, and quits without it on 仍然�
   await app.evaluate(({ app }) => app.quit())
   await expect
     .poll(() => answered(app), { timeout: 10_000 })
-    .toEqual([expect.stringMatching(/^还有未保存的改动 .*剧本.*：正在保存 取消 仍然退出$/)])
+    .toEqual(['还有未保存的改动 剧本：正在保存\n项目：还有改动未收到保存确认 取消 仍然退出'])
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true)
   await expect(scene).toHaveValue('潮声')
 

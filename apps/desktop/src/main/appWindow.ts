@@ -45,10 +45,11 @@ export class AppWindow<W extends Replaceable> {
 
   /**
    * Moves to what `ready` resolves with, the page and its origin, which this machine's kernel knows only once it runs:
-   * `open` makes the window, which replaces the one before it is given. Null, with nothing made, when another move began
-   * meanwhile; `ready`'s failure is thrown only while this move is the latest.
+   * `open` makes the window, which replaces the one before it is given. The old page can still be edited while the
+   * destination is prepared, so `leave` gets the last word right before replacement. Null when it says to stay or
+   * another move began meanwhile; `ready`'s failure is thrown only while this move is the latest.
    */
-  async move(ready: () => Promise<Shown>, open: (before: W | null) => W): Promise<W | null> {
+  async move(ready: () => Promise<Shown>, open: (before: W | null) => W, leave?: () => Promise<boolean>): Promise<W | null> {
     const move = ++this.#latest
     let shown: Shown
     try {
@@ -59,6 +60,7 @@ export class AppWindow<W extends Replaceable> {
     }
     if (move !== this.#latest) return null
     const before = this.window
+    if (before && leave && (!(await leave()) || move !== this.#latest || before.isDestroyed())) return null
     const opened = open(before)
     this.#window = opened
     this.#shown = shown

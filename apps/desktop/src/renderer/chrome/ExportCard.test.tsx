@@ -4,6 +4,7 @@ import type { ShareInfo } from '@picreation/kernel/shared/delivery'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { SERVER_SAVES_VERSION } from '../../shared/shell'
+import { mount } from '../fakeDom'
 
 // The page reads the location at import: the desktop app's window and a browser on this machine reach the kernel at its
 // loopback address. React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in
@@ -57,12 +58,11 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
     },
   )
   vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText } })
-  const [{ DeliveryHost, openShares }, { Finder }, { Store }, { api }, { mount }] = await Promise.all([
+  const [{ DeliveryHost, openShares }, { Finder }, { Store }, { api }] = await Promise.all([
     import('./ExportCard'),
     import('./settings/Finder'),
     import('../store'),
     import('../bridge'),
-    import('../fakeDom'),
   ])
   const list = vi.spyOn(api, 'listShares').mockResolvedValue([SHARE])
   const revoke = vi.spyOn(api, 'revokeShare').mockResolvedValue(undefined)
@@ -198,7 +198,7 @@ const picture = (id: string, name: string, asset = `${'a'.repeat(64)}.png`, like
 
 it('the settings search opens the share card for the picture selected on the canvas, as ⋯ › 分享链接 does', async () => {
   const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔') } })
-  store.set({ selected: new Set(['a']) })
+  await page.settle(() => store.set({ selected: new Set(['a']) }))
   await page.type('搜索设置', '分享')
   await page.click('分享链接导出')
   expect(page.said()).toContain('创建链接')
@@ -341,7 +341,7 @@ it.each([
 ] as const)('the %s card in %s offers the same ways out', async (kind, _, shell, ways) => {
   const card = await shareCard(shell ? { shell } : {})
   // The person's own folder on the kernel's machine, which a desktop window on a server never saves into.
-  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: '/home/阿明/交付' } })
+  await card.page.settle(() => card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: '/home/阿明/交付' } }))
   const { openDelivery } = await import('./ExportCard')
   await card.page.settle(() => openDelivery(card.store, kind, { picks: [{ node: 'a' }, { node: 'b' }] }))
   expect(card.page.said().filter((name) => ['下载', '保存到上次的文件夹', '保存…'].includes(name))).toEqual(ways)
@@ -398,7 +398,7 @@ it('says that AI 标识 shows on pictures alone when a video is among what it ex
 it('says how many of the files it saved went without the AI label, and why, until AI 标识 changes', async () => {
   const card = await shareCard({ shell: desktop(OFF) })
   const folder = '/home/阿明/交付'
-  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: folder } })
+  await card.page.settle(() => card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: folder } }))
   const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
   vi.spyOn(api, 'exportPictures').mockResolvedValue({ files: 2, bytes: 2000, folder, unlabelled: 1 })
   await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
@@ -455,7 +455,7 @@ it('covers a sheet along the bottom of a short window rather than shrink a card 
 
 it('keeps the share card clear of where the inspector rests while the canvas still slides home', async () => {
   const card = await shareCard({ nodes: { a: picture('a', '灯塔') } })
-  card.store.set({ selected: new Set(['a']) })
+  await card.page.settle(() => card.store.set({ selected: new Set(['a']) }))
   // The settings search sends the canvas home as it opens the card: the inspector is drawn a window's width to the left.
   const inspector = {
     getBoundingClientRect: () => ({ x: -380, y: 60, width: 380, height: 880 }),
@@ -498,7 +498,7 @@ it.each([
   const { page, store } = await shareCard({ nodes: { a: { ...a, params } } })
   const { openDelivery } = await import('./ExportCard')
   const entry = { kind: 'editSteps', plugin: 'test.steps', id: 'cut', enabled: true, data: { name: '抠图' } }
-  store.set({ contributions: { entries: [entry] } as unknown as typeof store.state.contributions })
+  await page.settle(() => store.set({ contributions: { entries: [entry] } as unknown as typeof store.state.contributions }))
   await page.settle(() => openDelivery(store, 'export', typeof state === 'object' ? { picks: [{ node: 'a', state }] } : ['a']))
   expect(page.text()).toContain(title)
   expect(page.text()).toContain(says)

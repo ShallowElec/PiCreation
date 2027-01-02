@@ -24,7 +24,8 @@ import {
 import { statedAmount } from '@picreation/provider-kit'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
-import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
+import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
+import { nothing } from './backendCatalog'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
@@ -105,47 +106,42 @@ const JSON_VALUE = z.json()
 const STATUS = z.enum(['running', 'completed', 'failed', 'unknown']) satisfies z.ZodType<JobStatus>
 
 /** Values returned by a plugin cross a process boundary, so their TypeScript declarations cannot make them safe here. */
-const COST = costSchema.passthrough()
+const COST = costSchema.loose()
 /** A field a result can do without: one that is not what it should be is left out, as what was made is paid for. */
 const spared = <T extends z.ZodType>(type: T) => type.optional().catch(undefined)
 const OUTPUT = z.discriminatedUnion('kind', [
-  z
-    .object({ kind: z.literal('image'), file: z.string(), mime: z.string(), width: z.number().finite(), height: z.number().finite() })
-    .passthrough(),
-  z
-    .object({
-      kind: z.literal('video'),
-      file: z.string(),
-      mime: z.string(),
-      width: z.number().finite(),
-      height: z.number().finite(),
-      duration: z.number().finite(),
-      fps: z.number().finite(),
-      poster: spared(z.string()),
-    })
-    .passthrough(),
-  z.object({ kind: z.literal('audio'), file: z.string(), mime: z.string(), duration: z.number().finite() }).passthrough(),
+  z.looseObject({ kind: z.literal('image'), file: z.string(), mime: z.string(), width: z.number(), height: z.number() }),
+  z.looseObject({
+    kind: z.literal('video'),
+    file: z.string(),
+    mime: z.string(),
+    width: z.number(),
+    height: z.number(),
+    duration: z.number(),
+    fps: z.number(),
+    poster: spared(z.string()),
+  }),
+  z.looseObject({ kind: z.literal('audio'), file: z.string(), mime: z.string(), duration: z.number() }),
 ])
-const CHECK_RESULT = z
-  .object({ ok: z.boolean(), reason: z.string().optional(), seconds: z.number().nonnegative().optional(), cost: COST.optional() })
-  .passthrough()
-const MADE = z
-  .object({
-    outputs: z.array(OUTPUT),
-    seed: spared(z.int()),
-    cost: spared(COST.extend({ amount: z.unknown().transform(statedAmount).pipe(z.number()) })),
-    gpuSeconds: spared(z.number().nonnegative()),
-    note: spared(z.string().trim()),
-  })
-  .passthrough()
-const PROGRESS = z
-  .object({
-    fraction: z.number().min(0).max(1).optional(),
-    phase: z.string().optional(),
-    etaSeconds: z.number().nonnegative().optional(),
-    preview: z.boolean().optional(),
-  })
-  .passthrough()
+const CHECK_RESULT = z.looseObject({
+  ok: z.boolean(),
+  reason: z.string().optional(),
+  seconds: z.number().nonnegative().optional(),
+  cost: COST.optional(),
+})
+const MADE = z.looseObject({
+  outputs: z.array(OUTPUT),
+  seed: spared(z.int()),
+  cost: spared(COST.extend({ amount: z.unknown().transform(statedAmount).pipe(z.number()) })),
+  gpuSeconds: spared(z.number().nonnegative()),
+  note: spared(z.string().trim()),
+})
+const PROGRESS = z.looseObject({
+  fraction: z.number().min(0).max(1).optional(),
+  phase: z.string().optional(),
+  etaSeconds: z.number().nonnegative().optional(),
+  preview: z.boolean().optional(),
+})
 
 function invalidBackendReply(part: string): Error {
   return new Error(`引擎${part}返回的数据无效`)

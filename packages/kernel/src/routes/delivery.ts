@@ -9,6 +9,7 @@ import {
   exportToFolder,
   exportZip,
   freeName,
+  freeNames,
   resolvePictures,
   settingsMetas,
   type Making,
@@ -71,7 +72,7 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(
-  parts: Pick<KernelParts, 'current' | 'backends' | 'library' | 'shares' | 'emit' | 'formats' | 'steps' | 'logs' | 'temp'>,
+  parts: Pick<KernelParts, 'current' | 'backends' | 'library' | 'shares' | 'emit' | 'formats' | 'steps' | 'logs' | 'temp' | 'unfinished'>,
   prepared: PreparedDownloads,
 ): Handlers<typeof deliveryCalls> {
   const { current, backends, library, shares, emit, formats, steps, logs, temp } = parts
@@ -189,34 +190,39 @@ export function deliveryRoutes(
       const dir = await jailed(ctx.principal, given)
       const { path, name, extension, subtitles } = filmOf(id)
       await mkdir(dir, { recursive: true })
-      // Part of a film is not to pass for all of it: the files get their names once they are whole.
-      const temporary = () => join(dir, `.picreation-${randomUUID()}`)
-      const parts = [{ extension, part: temporary(), write: (to: string) => copyFile(path, to, constants.COPYFILE_EXCL) }]
-      if (subtitles) parts.push({ extension: 'srt', part: temporary(), write: (to) => writeFile(to, subtitles, { flag: 'wx' }) })
-      const written = new Set<string>()
-      try {
-        let bytes = 0
-        for (const { part, write } of parts) {
-          written.add(part)
-          await write(part)
-          bytes += (await stat(part)).size
+      return parts.unfinished.in(dir, async (temporary) => {
+        await mkdir(temporary)
+        const video = join(temporary, extension)
+        await copyFile(path, video, constants.COPYFILE_EXCL)
+        let bytes = (await stat(video)).size
+        const extensions = [extension]
+        if (subtitles) {
+          await writeFile(join(temporary, 'srt'), subtitles, { flag: 'wx' })
+          bytes += Buffer.byteLength(subtitles)
+          extensions.push('srt')
         }
-        // Players find a film's captions by its name.
-        const base = await freeName(dir, name, ...parts.map((one) => one.extension))
-        for (const { extension, part } of parts) {
-          const file = join(dir, `${base}.${extension}`)
-          // The name is taken with an empty file, as a move goes over one that came there meanwhile.
-          await writeFile(file, '', { flag: 'wx' })
-          written.add(file)
-          await rename(part, file)
-          written.delete(part)
+
+        // Players pair captions by name. Claim the whole set before moving either file, so another window
+        // taking a name only costs another choice of name, not another copy of the film.
+        const nextName = await freeNames(dir, name, ...extensions)
+        for (;;) {
+          const base = nextName()
+          const claimed: string[] = []
+          try {
+            for (const ext of extensions) {
+              const file = join(dir, `${base}.${ext}`)
+              await writeFile(file, '', { flag: 'wx' })
+              claimed.push(file)
+            }
+            for (const [i, ext] of extensions.entries()) await rename(join(temporary, ext), claimed[i]!)
+            return { files: claimed.length, bytes, folder: dir }
+          } catch (error) {
+            const cleared = await Promise.allSettled(claimed.map((file) => rm(file, { force: true })))
+            const collision = claimed.length < extensions.length && (error as NodeJS.ErrnoException).code === 'EEXIST'
+            if (!collision || cleared.some((r) => r.status === 'rejected')) throw error
+          }
         }
-        return { files: parts.length, bytes, folder: dir }
-      } catch (error) {
-        // What the save failed for is what the person is told, not that a file of it stayed, too.
-        await Promise.allSettled([...written].map((file) => rm(file, { force: true })))
-        throw error
-      }
+      })
     },
     async prepareFilm(id) {
       const { path, name, extension } = filmOf(id)

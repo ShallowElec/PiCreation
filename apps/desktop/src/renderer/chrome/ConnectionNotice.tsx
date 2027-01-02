@@ -1,12 +1,36 @@
 import { ASK_OWNER, SIGNED_OUT } from '@picreation/kernel/shared/gateway'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { wordsOf } from '../../shared/failure'
 import type { SignedOutFor } from '../bridge'
 import { Said } from '../said'
 import { signOut } from '../shell'
 import { reopen, useUnsavedWords } from '../unsaved'
 import { CopyWords } from './CopyWords'
 import { LeaveQuestion } from './LeaveQuestion'
+
+/** The error boundary has no toast host, so keep recovery beside the button that failed. */
+function Reopen({ paused = false }: { paused?: boolean }) {
+  const [problem, setProblem] = useState('')
+  const open = () => {
+    setProblem('')
+    void reopen().catch((error: unknown) => {
+      const name = error instanceof Error || error instanceof DOMException ? error.name : ''
+      if (name === 'SecurityError') setProblem('浏览器已阻止暂存，请允许站点存储后重试')
+      else if (name === 'QuotaExceededError') setProblem('浏览器存储空间不足，请释放空间后重试')
+      else setProblem(`${wordsOf(error, '无法暂存改动').message}，请检查浏览器存储后重试`)
+    })
+  }
+  return (
+    <>
+      {problem ? <span>{problem}</span> : paused && '这个项目已暂停'}
+      <button type="button" className={paused ? undefined : 'pill primary'} onClick={open}>
+        {paused ? '重新打开' : '重新载入'}
+      </button>
+      {paused && problem && <CopyWords className="pill" />}
+    </>
+  )
+}
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -17,10 +41,7 @@ export function ConnectionNotice({ online, paused, reconnect }: { online: boolea
   if (paused)
     return (
       <p className="offline" role="alert">
-        这个项目已暂停
-        <button type="button" onClick={() => void reopen()}>
-          重新打开
-        </button>
+        <Reopen paused />
       </p>
     )
   if (!online)
@@ -120,9 +141,7 @@ export const StartFailed = ({ why }: { why: Worded }) => (
 export const PageFailed = ({ error }: { error: string }) => (
   <>
     <PageGone reason="PiCreation 出错了">
-      <button type="button" className="pill primary" onClick={() => void reopen()}>
-        重新载入
-      </button>
+      <Reopen />
       <Said text={error} />
     </PageGone>
     <LeaveQuestion />

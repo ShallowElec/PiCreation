@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import type { WorkerLink } from './gatewayLink'
+import type { Session } from './shared/api'
 import { queryModels } from './modelQuery'
 import { modelQuerySchema, type LibraryModel, type ModelSearch } from './shared/models'
 import { ServerAdmin } from './serverAdmin'
@@ -117,10 +118,9 @@ it('shows the owner’s personal cloud stars alongside the worker’s file stars
   }
 })
 
-it('reads the worker’s channels once more a moment later when no owner’s stream could read them as it started again', async () => {
+function watching(answer: () => unknown) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const listeners = new Set<(message: ShellMessage) => void>()
-  let answer: () => unknown = () => stateSaying('before')
   const link: WorkerLink = {
     ask: (async (op: string) => (op === 'worker' ? answer() : null)) as WorkerLink['ask'],
     on: (listener) => {
@@ -136,6 +136,71 @@ it('reads the worker’s channels once more a moment later when no owner’s str
     ask: () => Promise.reject(new Error('no page asks here')),
     log: () => undefined,
   })
+  const send = (message: ShellMessage) => {
+    for (const listener of listeners) listener(message)
+  }
+  return { admin, send }
+}
+
+const page = { principal: OWNER_PAGE, request: 'page' }
+const update: ShellMessage = { type: 'worker-event', channel: 'envs', data: JSON.stringify('live') }
+
+it.each(['retry', 'session'])('resumes events on the original stream after a failed first read and a successful %s', async (how) => {
+  let online = false
+  const { admin, send } = watching(() => {
+    if (!online) throw new Error('restarting')
+    return stateSaying('current')
+  })
+  try {
+    const envs: unknown[] = []
+    admin.on('envs', (payload) => envs.push(payload), OWNER_PAGE, 'stream')
+    await vi.advanceTimersByTimeAsync(0)
+    online = true
+    if (how === 'session') await admin.session({} as Session, page)
+    else await vi.advanceTimersByTimeAsync(1000)
+    send(update)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(envs).toEqual(['current', 'live'])
+  } finally {
+    admin.stop()
+  }
+})
+
+it.each(['another stream', 'a new connection', 'a worker restart', 'a session'])(
+  'keeps the latest worker event when a snapshot overlaps %s',
+  async (overlap) => {
+    const old = Promise.withResolvers<WorkerState>()
+    let first = true
+    const { admin, send } = watching(() => {
+      if (!first) return stateSaying('current')
+      first = false
+      return old.promise
+    })
+    try {
+      const envs: unknown[] = []
+      const listen = (payload: unknown) => envs.push(payload)
+      const session = overlap === 'a session' ? admin.session({} as Session, page) : undefined
+      const release = admin.on('envs', listen, OWNER_PAGE, 'first')
+      await vi.advanceTimersByTimeAsync(0)
+      if (overlap === 'a worker restart') send({ type: 'worker-started' })
+      if (overlap === 'a new connection') release?.()
+      if (overlap === 'another stream' || overlap === 'a new connection') admin.on('envs', listen, OWNER_PAGE, 'second')
+      await vi.advanceTimersByTimeAsync(0)
+      send(update)
+      old.resolve(stateSaying('old'))
+      await session
+      await vi.advanceTimersByTimeAsync(0)
+      expect(envs).toEqual(['current', 'live'])
+      expect((await admin.session({} as Session, page)).envs).toBe('live')
+    } finally {
+      admin.stop()
+    }
+  },
+)
+
+it('reads the worker’s channels once more a moment later when no owner’s stream could read them as it started again', async () => {
+  let answer: () => unknown = () => stateSaying('before')
+  const { admin, send } = watching(() => answer())
   try {
     const envs: unknown[] = []
     admin.on('envs', (payload) => envs.push(payload), OWNER_PAGE, 'stream')
@@ -144,7 +209,7 @@ it('reads the worker’s channels once more a moment later when no owner’s str
     answer = () => {
       throw new Error('restarting')
     }
-    for (const listener of listeners) listener({ type: 'worker-started' })
+    send({ type: 'worker-started' })
     await vi.advanceTimersByTimeAsync(0)
     answer = () => stateSaying('after')
     await vi.advanceTimersByTimeAsync(1000)
@@ -156,35 +221,18 @@ it('reads the worker’s channels once more a moment later when no owner’s str
 })
 
 it('asks the worker nothing more once stopped while its channels were being read again', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const listeners = new Set<(message: ShellMessage) => void>()
   const reads: PromiseWithResolvers<unknown>[] = []
-  const link: WorkerLink = {
-    ask: (async (op: string) => {
-      if (op !== 'worker') return null
-      const read = Promise.withResolvers<unknown>()
-      reads.push(read)
-      return read.promise
-    }) as WorkerLink['ask'],
-    on: (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-  }
-  const admin = new ServerAdmin({
-    link,
-    staging: '',
-    machineCredentials: () => false,
-    workerBackends: () => new Set(),
-    ask: () => Promise.reject(new Error('no page asks here')),
-    log: () => undefined,
+  const { admin, send } = watching(() => {
+    const read = Promise.withResolvers<unknown>()
+    reads.push(read)
+    return read.promise
   })
   const envs: unknown[] = []
   admin.on('envs', (payload) => envs.push(payload), OWNER_PAGE, 'stream')
   await vi.waitFor(() => expect(reads).toHaveLength(1))
   reads[0]!.resolve(stateSaying('before'))
   await vi.waitFor(() => expect(envs).toEqual(['before']))
-  for (const listener of listeners) listener({ type: 'worker-started' })
+  send({ type: 'worker-started' })
   await vi.waitFor(() => expect(reads).toHaveLength(2))
   admin.stop()
   reads[1]!.reject(new Error('the kernel is closing'))

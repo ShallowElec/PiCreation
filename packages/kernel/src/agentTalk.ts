@@ -24,7 +24,7 @@ const TURN_TEXT = 60_000
 const TURN_PARTS = 400
 /** Live words reach the pages this often at most: faster than anyone reads, and far fewer than the model's tokens. */
 const TELL_MS = 100
-/** A running turn is kept this often at most, as each write derives a key anew; its end is kept at once. */
+/** Batch live updates between the question, its sharing decision and the turn's end, as each write derives a key anew. */
 const KEEP_MS = 2_000
 /** How much of earlier turns a model that was not there is told. */
 const RECAP = 6_000
@@ -120,11 +120,12 @@ export class AgentTalk {
   }
 
   /** The turn reads no private memories, so the person's other devices may show its words too. */
-  share(session: Session, account: string, turn: string): void {
+  async share(session: Session, account: string, turn: string): Promise<void> {
     const kept = this.#find(session, account, turn)
     if (!kept) return
     delete kept.private
-    this.#changed(session, account, turn)
+    await this.#keep(session, account)
+    this.#tell(session, account, turn)
   }
 
   add(session: Session, account: string, turn: string, part: TalkPart): void {

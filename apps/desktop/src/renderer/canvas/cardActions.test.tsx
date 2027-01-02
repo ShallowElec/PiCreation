@@ -4,6 +4,7 @@ import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, readImage, settingNode } from '@picreation/kernel/shared/image'
 import type { JobCheck } from '@picreation/kernel/shared/places'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
+import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
@@ -146,8 +147,9 @@ it.each<[string, Omit<StepCheck, 'id'>, string]>([
   await toolbar.click('更多')
   const anew = () => toolbar.said().find((name) => name.startsWith('重新生成'))
   expect(anew()).toBeUndefined()
-  store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] })
-  await toolbar.settle()
+  await toolbar.settle(() =>
+    store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] }),
+  )
   expect(anew()).not.toContain('US$')
   await toolbar.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
@@ -328,8 +330,7 @@ it('the video shortcut follows the compatible location until the user chooses an
   const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
   const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
   expect(toolbar.said().some((name) => name.startsWith('生成视频'))).toBe(true)
-  store.set({ backend: { ...store.state.backend, runsOn: { v: 'other' } } })
-  await toolbar.settle()
+  await toolbar.settle(() => store.set({ backend: { ...store.state.backend, runsOn: { v: 'other' } } }))
   expect(toolbar.said().some((name) => name.startsWith('生成视频'))).toBe(false)
 })
 
@@ -674,9 +675,11 @@ it.each([
   // Another member's removal reaches the page's copy while the menu, opened on the second result, is open.
   const p = store.state.doc.nodes.p!
   const { results } = p.params as { results: object[] }
-  store.set({
-    doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, results: left.map((i) => results[i]), current: 0 } } } },
-  })
+  act(() =>
+    store.set({
+      doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, results: left.map((i) => results[i]), current: 0 } } } },
+    }),
+  )
   entry(menu, '删除这张')?.run()
   const sent = files.map((i) => ({ command: 'image.removeResults', args: { id: 'p', assets: [`${String(i).repeat(64)}.png`] } }))
   expect(execute.mock.calls.map(([request]) => request)).toEqual(sent)
@@ -739,7 +742,7 @@ it('the desktop app offers 保存参数到上次的文件夹 once settings went 
     const before = first.said().includes('保存参数到上次的文件夹')
     // Drawn before the folder is kept, as the toolbar stays while 导出参数 saves.
     const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
-    store.set({ preferences: { ...store.state.preferences, exportFolder: '/home/阿明/参数' } })
+    await toolbar.settle(() => store.set({ preferences: { ...store.state.preferences, exportFolder: '/home/阿明/参数' } }))
     await toolbar.click('更多')
     await toolbar.click('保存参数到上次的文件夹')
     await toolbar.settle()
@@ -837,7 +840,7 @@ it('设为参考 gives the picture to the person picked under it, and greys one 
   const { put } = (given.mock.lastCall![0] as { args: { put: { params: Entity }[] } }).args
   const references = put[0]?.params.revisions[0]?.references
   expect(references).toEqual([{ asset: shown, kind: 'image', name: '灯塔', nodeId: 'p', width: 4, height: 3 }])
-  store.set({ doc: { nodes: { ...nodes, ...linOf(shown) }, edges } })
+  await toolbar.settle(() => store.set({ doc: { nodes: { ...nodes, ...linOf(shown) }, edges } }))
   const menu = await menuOf(store, ['p'])
   expect(entry(menu, '设为设定图')?.choices).toEqual([expect.objectContaining({ label: '林夏', disabled: '已是「林夏」的主图' })])
 })

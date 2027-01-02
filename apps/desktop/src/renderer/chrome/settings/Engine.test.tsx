@@ -6,7 +6,7 @@ import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstR
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { StartWays } from '../../firstRun/paths'
@@ -36,6 +36,8 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+
+afterEach(() => vi.restoreAllMocks())
 
 const LIBRARY: LibraryState = {
   items: [
@@ -468,7 +470,7 @@ it('a member of a server sees the server’s engines, each with whether it runs,
   }).toEqual({ engine: true, runs: true, server: true, install: false })
 })
 
-it('a member reads each server engine as its owner does, ready ones first, without those the owner has not installed', () => {
+function memberWithEngines() {
   const store = placeStore({}, [])
   const engine = (id: string, ready: boolean) => ({
     id: `${id}@server`,
@@ -503,9 +505,28 @@ it('a member reads each server engine as its owner does, ready ones first, witho
       },
     },
   })
-  const shown = mount(<Engines store={store} />)
+  return store
+}
+
+it('a member reads each server engine as its owner does, ready ones first, without those the owner has not installed', () => {
+  const shown = mount(<Engines store={memberWithEngines()} />)
   expect(shown.headings().filter((h) => ['diffusers', 'moss', 'sdcpp'].includes(h))).toEqual(['sdcpp', 'moss'])
   expect(shown.text()).toContain('未启动')
+})
+
+it('a member sees an engine as disconnected while the last server view still says it is ready', async () => {
+  const store = memberWithEngines()
+  const shown = mount(<Engines store={store} />)
+  expect(shown.text()).toContain('sdcpp可用')
+  const { serverState, backend } = store.state
+  await shown.settle(() =>
+    store.set({
+      serverState: { ...serverState!, online: false },
+      backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, ready: false })) },
+    }),
+  )
+  expect(shown.text()).toContain('sdcpp未连接')
+  expect(shown.headings()).not.toContain('diffusers')
 })
 
 it('a server’s engine under 服务器引擎 is titled by its own name and lists the runtimes its manifest names', async () => {

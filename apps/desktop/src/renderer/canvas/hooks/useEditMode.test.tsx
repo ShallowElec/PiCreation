@@ -470,7 +470,7 @@ it('a selected card is brought into sight again as the canvas opens in a window 
   frames(21)
   Object.assign(root, { clientWidth: 1100 })
   select('p', true)
-  view.setViewport({ w: 1100, h: 1000 })
+  act(() => view.setViewport({ w: 1100, h: 1000 }))
   frames(1)
   expect(view.camera).toEqual({ ...START, x: START.x - 74 })
 })
@@ -737,7 +737,7 @@ it.each([
   ['is on its way out', true],
 ])('shows the edited card large enough to read in a narrow window whose conversation %s', (_, closing) => {
   const { store, view, item } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
-  view.setViewport({ w: 480, h: 740 })
+  act(() => view.setViewport({ w: 480, h: 740 }))
   const box = { left: 46, top: 54, width: 420, height: 590 }
   const talk = Object.assign(document.createElement('div'), { getBoundingClientRect: () => box })
   vi.spyOn(document, 'querySelector').mockImplementation((selector) =>

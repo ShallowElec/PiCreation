@@ -1,5 +1,6 @@
 import { equal } from '@picreation/core'
 import { applyCreation } from '@picreation/kernel/shared/applyCreation'
+import { assistStory } from '@picreation/kernel/shared/assistStory'
 import type { Assistance, AssistTask, CreateOp, Creation, MediaEntry } from '@picreation/kernel/shared/filmCreation'
 import { activeCut, activeEpisode, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
 import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
@@ -29,7 +30,7 @@ export interface CreateTab extends CreateView {
 
 export function creationTarget(view: CreateView) {
   const { doc, documentId, rev, principal, backend } = view.store.state
-  return { view, doc, documentId, rev, principal: principal.id, backend, connection: view.store.cuts }
+  return { view, doc, documentId, rev, principal: principal.id, account: principal.account, backend, connection: view.store.cuts }
 }
 
 type Target = ReturnType<typeof creationTarget>
@@ -98,6 +99,20 @@ export function proposalNow(proposal: Proposal, { episode, cut }: Pick<CreateVie
   return next
 }
 
+/** A new take can change which timed descriptions are eligible even though no picture goes to the model. */
+export function sameStoryInput(then: Cut, now: Cut, episode: Episode, task: Extract<AssistTask, { type: 'story' }>) {
+  if (then === now) return true
+  const takes = newTakes(then, now)
+  if (!takes) return false
+  if (!takes.size) return true
+  try {
+    return equal(assistStory(then, episode, task), assistStory(now, episode, task))
+  } catch (error) {
+    if (!(error instanceof Error) || error.constructor !== Error) throw error
+    return false
+  }
+}
+
 /** Seeking or selecting must not invalidate a request, which names what it is for. Changing the source or recipient must. */
 export function creationBlock(request: CreationJob['request'], now: CreateView) {
   const { view, documentId, principal, connection, backend } = request.target
@@ -107,10 +122,13 @@ export function creationBlock(request: CreationJob['request'], now: CreateView) 
   if (
     state.documentId !== documentId ||
     state.principal.id !== principal ||
+    state.principal.account !== request.target.account ||
     now.store.cuts !== connection ||
     !samePlot(view.editor.film, now.editor.film) ||
     now.episode.id !== view.episode.id ||
-    !newTakes(view.cut, now.cut)
+    (request.type === 'assist' && request.task.type === 'story'
+      ? !sameStoryInput(view.cut, now.cut, now.episode, request.task)
+      : !newTakes(view.cut, now.cut))
   )
     return stale
   if (!('model' in request)) return holds(state, 'own') ? '' : '本地处理需要项目所有者或成员权限'
@@ -167,13 +185,10 @@ export async function creationJob(job: CreationJob, current: () => CreateView | 
     }
     const answer = await api.agentFilmAssist({ ...target, id, provider, model, task: request.task })
     answered = true
-    const { episode: now } = check()
+    check()
+    // Translation and story ranking read text; visual search reads fixed media refs, not the pictures the cut follows.
     request.accept(answer)
-    const note =
-      request.task.type === 'translate'
-        ? ''
-        : updatedNote(cut, cutNow(view, { episode: now }) ?? cut, now, 'range' in request.task ? { range: request.task.range } : undefined)
-    return { type: 'done', message: `已收到小派的建议，尚未修改剪辑。${note && `${note}，请核对。`}` }
+    return { type: 'done', message: '已收到小派的建议，尚未修改剪辑。' }
   }
   if (filmUnderWay(store.state.filmJob)) throw new Error('请等待当前影片任务完成')
   const { operation } = request

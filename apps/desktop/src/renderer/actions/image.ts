@@ -910,7 +910,8 @@ export async function makePicture(
     }
   }
   orders.set(key, { draft, card: id })
-  if (id !== known.card) added(id)
+  // A reused card can outlive the login that was watching for its result.
+  added(id)
   if (current() && !isCut()) await runDraft(store, id, draft, said ? { [id]: said } : {})
 }
 

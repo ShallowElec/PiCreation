@@ -471,7 +471,7 @@ export function registerCutProduction(
     audience: ['builtin'],
     effect: 'edit',
     description: 'Apply the exact latest produce_cut preview once on its original target. No re-render or new model request.',
-    input: z.strictObject({ ...cutTarget, preview: z.string().uuid() }),
+    input: z.strictObject({ ...cutTarget, preview: z.uuid() }),
     async run(args, ctx) {
       const before = answered(ctx, args)
       const value = previews.get(ctx.handles)

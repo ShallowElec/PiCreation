@@ -147,7 +147,8 @@ it('a model stays under the pointer and is refused over another card', async () 
     steps: [],
     outputs: {},
   }
-  store.set({ doc: { nodes: { picture: { id: 'picture', type: IMAGE, position: { x: occupied.x, y: occupied.y }, params } }, edges: {} } })
+  const picture = { id: 'picture', type: IMAGE, position: { x: occupied.x, y: occupied.y }, params }
+  await page.settle(() => store.set({ doc: { nodes: { picture }, edges: {} } }))
   const newRecipe = vi.spyOn(act, 'newRecipe')
   let protectedData = true
   const drag = {
@@ -184,7 +185,7 @@ it('a model stays under the pointer and is refused over another card', async () 
   expect(draft).not.toHaveBeenCalled()
   expect(draftExact).not.toHaveBeenCalled()
 
-  store.set({ doc: { nodes: {}, edges: {} } })
+  await page.settle(() => store.set({ doc: { nodes: {}, edges: {} } }))
   protectedData = true
   await page.settle(() =>
     bring()?.handlers.onDragOver({

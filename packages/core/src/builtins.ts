@@ -97,10 +97,6 @@ const connect = defineCommand({
     tx.node(to.node)
     if (from.node === to.node) throw new CommandError('a node cannot connect to itself')
     if (replace !== undefined) removeAt(tx, replace, to)
-    const same = Object.values(tx.document.edges).find(
-      (e) => e.from.node === from.node && e.from.port === from.port && e.to.node === to.node && e.to.port === to.port,
-    )
-    if (same) throw new CommandError(`these ports are already connected by edge ${same.id}`)
     const id = tx.newId()
     tx.add('edges', { id, from, to })
     return { id }
@@ -110,7 +106,8 @@ const connect = defineCommand({
 /** Removes line `id`, which must arrive at `to`: what a new line there takes the place of. */
 export function removeAt(tx: Transaction, id: string, to: { node: string; port: string }): void {
   const edge = tx.edge(id)
-  if (edge.to.node !== to.node || edge.to.port !== to.port) throw new CommandError(`edge ${id} does not arrive at ${to.node}:${to.port}`)
+  if (edge.to.node !== to.node || edge.to.port !== to.port)
+    throw new CommandError(`edge ${id} does not arrive at ${to.node}:${to.port}`, id)
   tx.remove('edges', id)
 }
 

@@ -15,7 +15,7 @@ import { workload } from '@picreation/kernel/shared/performance'
 import type { JobCheck, NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
-import { createRef, type ComponentProps } from 'react'
+import { act as react, createRef, type ComponentProps } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as act from '../actions'
 import { marksOf } from '../agent/marks'
@@ -1103,7 +1103,7 @@ it('重新生成 with a fixed seed agrees to pay only for the edit steps its but
   const page = mount(soloCard(store))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  await act.run(store, ['n1'])
+  await react(() => act.run(store, ['n1']))
   const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1'])
   expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
 })
@@ -1149,9 +1149,9 @@ it('a card’s run button agrees to no price of an edit step after one that cann
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const said = page.text().includes('US$0.08')
-  await act.run(store, ['n1'])
+  await react(() => act.run(store, ['n1']))
   await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: { n1: at(false) } } }))
-  await act.run(store, ['n1'])
+  await react(() => act.run(store, ['n1']))
   const agreed = started.mock.calls.map(([, options]) => Object.keys(options?.shown?.['n1'] ?? {}))
   expect({ said, agreed }).toEqual({ said: true, agreed: [['s1'], []] })
 })
@@ -2930,20 +2930,24 @@ it.each<[string, object, Partial<Recipe>, string, string]>([
 )
 
 it('添加输入 stands among the chips while nothing goes in, and with what goes in, over them, once something does', async () => {
-  const order = async (page: ReturnType<typeof mount>) => {
-    await page.settle()
+  const store = storeWith()
+  const page = mount(opened(store))
+  const order = () => {
     const said = page.said()
     return said.indexOf('添加输入') < said.findIndex((b) => b.includes('SDXL')) ? 'over' : 'among'
   }
-  const store = storeWith()
-  const none = await order(mount(opened(store)))
-  store.set({
-    doc: {
-      nodes: { n1: picture(), s1: { ...picture({ name: '海岸' }), id: 's1' } },
-      edges: { e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'reference' } } },
-    },
+  await page.settle()
+  const none = order()
+  await page.settle(() => {
+    store.set({
+      doc: {
+        nodes: { n1: picture(), s1: { ...picture({ name: '海岸' }), id: 's1' } },
+        edges: { e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'reference' } } },
+      },
+    })
+    page.show(soloCard(store, { wired: 'reference:e1' }))
   })
-  expect([none, await order(mount(opened(store, { wired: 'reference:e1' })))]).toEqual(['among', 'over'])
+  expect([none, order()]).toEqual(['among', 'over'])
 })
 
 it('a multi-use selected card expands an in-card menu of data-port-in options', async () => {

@@ -211,10 +211,14 @@ export interface MachineDeps {
   transport(record: MachineRecord): Transport
   /** The machine's record changed: its known backends or its pending messages. */
   changed(): void
+  /** Wait for pending instructions to reach the machine store without delaying the cancellation itself. */
+  saved?(): Promise<void>
   /** What pages see of the machine changed (`info`): its state, name, backends, models or hardware. */
   shown(): void
   /** A line for the kernel's log: a warning unless `level` says it is news that asks nothing of the person. */
   log(message: string, level?: 'info'): void
+  /** The run itself may already be gone when the worker refuses its cancellation. */
+  warn?(message: string): void
   /**
    * How long to wait before trying to reconnect the `attempt`th time in a row, from 1; the longest wait for `Infinity`,
    * which a machine that shut itself down is tried again at.
@@ -601,6 +605,8 @@ export class Machine {
   readonly #following = new Set<string>()
   /** Keys not yet handed off to `#following`, and any submit whose answer is still on its way. */
   readonly #ordering = new Map<string, Promise<{ job: string }> | undefined>()
+  /** Report a pending cancellation once, not on every attempt to reconnect. */
+  readonly #warned = new WeakSet<Pending>()
   /** The worker's downloads as last heard, and its network settings, which its mirror choice is sent within. */
   #downloads: DownloadGroup[] = []
   #net: NetSettings | null = null
@@ -917,7 +923,7 @@ export class Machine {
       ...keys.map(([key, answer]) => this.#send({ op: 'cancel', key }, answer)),
     ])
     // Removing the record would also discard the only way to cancel a submit that lost its receipt.
-    const uncertain = forget && this.#record.pending?.some((pending) => 'key' in pending)
+    const uncertain = forget && this.#record.pending?.some((pending) => pending.op === 'cancel')
     const warning = '尚未确认在途任务已取消，已保留远程机器。请重新连接后再移除'
     if (uncertain) this.#gone = warning
     await this.stop()
@@ -1069,6 +1075,7 @@ export class Machine {
         attempt = 0
       } catch (error) {
         if (signal.aborted) return
+        for (const pending of this.#record.pending ?? []) if (pending.op === 'cancel') this.#unconfirmed(pending)
         if (!(error instanceof Unreachable)) {
           const reason = inWords(error) ?? '无法连接这台机器'
           this.#log(`failed: ${messageOf(error)}`)
@@ -2046,29 +2053,91 @@ export class Machine {
 
   /** Sends what waited for the machine to be connected, in the order it happened, before anything else. */
   async #flush(client: WorkerClient): Promise<void> {
-    for (const pending of [...(this.#record.pending ?? [])]) {
-      await this.#tell(client, pending)
-      this.#record = { ...this.#record, pending: (this.#record.pending ?? []).filter((p) => p !== pending) }
-      this.#d.changed()
+    for (const pending of this.#record.pending ?? []) await this.#tell(client, pending)
+  }
+
+  #remember(pending: Pending): Pending {
+    const previous = this.#record.pending?.find((p) =>
+      'key' in pending ? 'key' in p && p.key === pending.key : 'job' in p && p.op === pending.op && p.job === pending.job,
+    )
+    if (previous) return previous
+    this.#record = { ...this.#record, pending: [...(this.#record.pending ?? []), pending] }
+    this.#d.changed()
+    return pending
+  }
+
+  /** Only the request that got an answer is retired. A lost acknowledgement must not turn back into a cancellation. */
+  #answered(pending: Pending, next?: Pending): void {
+    const entries = this.#record.pending
+    if (!entries?.includes(pending)) return
+    this.#record = {
+      ...this.#record,
+      pending: next ? entries.map((p) => (p === pending ? next : p)) : entries.filter((p) => p !== pending),
+    }
+    this.#d.changed()
+  }
+
+  #unconfirmed(pending: Pending): void {
+    if (this.#warned.has(pending)) return
+    this.#warned.add(pending)
+    this.#d.warn?.('远程任务尚未确认取消，可能仍会计费。请勿重启远程机器或重新提交，检查磁盘后重新连接以重试取消')
+  }
+
+  /** A running engine can still finish successfully after cancellation. Never acknowledge a result we did not collect. */
+  async #cancelled(client: WorkerClient, job: JobSummary): Promise<boolean> {
+    const waiting = new AbortController()
+    const stuck = () => {
+      if (this.#unanswered) waiting.abort(new KernelError('unavailable', STUCK))
+    }
+    this.#lineHeard.add(stuck)
+    try {
+      stuck()
+      const events = await client.stream(`/jobs/${job.job}/events?from=${job.seq + 1}`, waiting.signal)
+      for await (const { type, data } of events) {
+        if (type !== 'job') continue
+        const event = heard(jobEvent, data)
+        if (event.type === 'cancelled') return true
+        if (event.type === 'done' || event.type === 'failed' || event.type === 'interrupted' || event.type === 'acked') return false
+      }
+      throw new Unreachable('远程任务的取消确认中断了')
+    } finally {
+      this.#lineHeard.delete(stuck)
     }
   }
 
-  /**
-   * Tells the worker `pending`; one it refuses, such as a job it no longer has, is only logged, as is a key it made no
-   * job for.
-   */
   async #tell(client: WorkerClient, pending: Pending, answer?: Promise<{ job: string }>): Promise<void> {
-    const { op } = pending
-    const named = 'job' in pending ? pending.job : `under key ${pending.key}`
     try {
-      // Prefer a receipt already visible to the worker; the reply may be blocked. A submit still being accepted
-      // can instead become visible after the lookup, in which case wait for its reply before dropping the machine.
-      const job = 'job' in pending ? pending.job : ((await this.#byKey(client, pending.key)) ?? (await answer)?.job)
-      if (job === undefined) return this.#d.log(`machine ${this.id}: the worker has no job ${named} to ${op}`)
-      await client.call(op === 'cancel' ? 'jobsCancel' : 'jobsAck', [job])
+      if ('key' in pending) {
+        // The submit reply can be blocked even when the worker already knows the receipt.
+        const job = (await this.#byKey(client, pending.key)) ?? (await answer)?.job
+        if (job === undefined) return this.#answered(pending)
+        const known: Pending = { op: 'cancel', job }
+        this.#answered(pending, known)
+        pending = known
+      }
+      const { job } = pending
+      if (pending.op === 'cancel') {
+        await client.call('jobsCancel', [job])
+        const listed = (await client.call<JobList>('jobsList', [])).jobs.find((item) => item.job === job)
+        if (listed?.status === 'queued') return this.#unconfirmed(pending)
+        // The second flush has the worker's state and can hear if the engine does not stop.
+        if (listed?.status === 'running' && this.#client !== client) return
+        const cancelled = listed?.status === 'running' ? await this.#cancelled(client, listed) : listed?.status === 'cancelled'
+        if (!cancelled) return this.#answered(pending)
+        const ack: Pending = { op: 'ack', job }
+        this.#answered(pending, ack)
+        pending = ack
+      }
+      await client.call('jobsAck', [job])
+      this.#answered(pending)
     } catch (error) {
-      if (!(error instanceof KernelError)) throw error
-      this.#d.log(`machine ${this.id}: the worker refused to ${op} job ${named}: ${error.message}`)
+      if (error instanceof Unreachable) throw error
+      // A malformed reply, like a refusal, confirms nothing. Never put the worker's response in a project-wide warning.
+      const code = error instanceof KernelError ? error.code : 'invalid response'
+      if (pending.op === 'cancel') this.#unconfirmed(pending)
+      else if (code === 'not-found') this.#answered(pending)
+      else this.#remember(pending)
+      this.#log(`the worker did not confirm ${pending.op}: ${code}`)
     }
   }
 
@@ -2077,18 +2146,22 @@ export class Machine {
 
   /** Tells the worker `pending` now, or once the machine is connected again. */
   async #send(pending: Pending, answer?: Promise<{ job: string }>): Promise<void> {
+    // The run stops listening immediately. Keep the instruction until the worker confirms it, even while connected.
+    if (pending.op === 'cancel') pending = this.#remember(pending)
     const client = this.#client
     if (client) {
       try {
         await this.#tell(client, pending, answer)
+        if (pending.op === 'cancel') await this.#d.saved?.()
         return
       } catch (error) {
         if (!(error instanceof Unreachable)) throw error
         this.#lost(client)
       }
     }
-    this.#record = { ...this.#record, pending: [...(this.#record.pending ?? []), pending] }
-    this.#d.changed()
+    if (pending.op === 'ack') this.#remember(pending)
+    else if (this.#record.pending?.some((entry) => entry.op === 'cancel')) this.#unconfirmed(pending)
+    await this.#d.saved?.()
   }
 
   /** How the kernel reaches the worker's backends, each by its id here. */
@@ -2396,6 +2469,7 @@ export class Machine {
                 ? new RunFailure(reason, { code: event.code, detail: event.detail })
                 : new Error(reason)
             } else if (event.type === 'cancelled') {
+              if (this.#gone === null) await this.#send({ op: 'ack', job })
               // A job cancelled as the machine was taken away ends its run with the reason for that.
               throw new Error(this.#gone ?? '远程机器上的任务被取消了')
             }

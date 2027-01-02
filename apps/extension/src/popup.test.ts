@@ -1,7 +1,8 @@
 import type { SiteOffer, SiteShellRule, SiteStep } from '@picreation/kernel/shared/sites'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { remember } from './consent'
 import { UNREACHABLE } from './kernel'
-import { opened, pairWith, pick } from './popup'
+import { mount, opened, pairWith, pick } from './popup'
 
 const KERNEL = 'http://192.168.1.5:47600'
 const PAGE = 'https://huggingface.co/stabilityai/sdxl'
@@ -28,7 +29,7 @@ let asked: { origins: string[] }[]
 let kernelCalls: { path: string; init: RequestInit; body: unknown }[]
 let injected: { tabId: number }[]
 /** How the fake kernel answers each call, by path. */
-let answers: Record<string, (body: unknown) => Response>
+let answers: Record<string, (body: unknown) => Response | Promise<Response>>
 /** What the site answers in the tab, by URL. */
 let site: Record<string, unknown>
 
@@ -129,6 +130,48 @@ it('says a download on a server was requested of its owner', async () => {
   // Its row reads 等待批准 from then on, as a second click asks for nothing new.
   const files = [{ ...OFFER.files[0]!, asked: 'waiting' }]
   expect(await pick(shown, { file: 'f1' })).toEqual({ ...shown, offer: { ...OFFER, files }, note: '已请求，等待所有者批准' })
+})
+
+it('keeps both files marked as waiting when the server answers two clicks in reverse order', async () => {
+  paired()
+  await remember(RULE, KERNEL, false)
+  const files = ['first', 'second'].map((id) => ({ id, name: `${id}.safetensors` }))
+  answers['/rpc/siteRules'] = () => json([RULE])
+  answers['/rpc/siteStep'] = () => json({ offer: { ...OFFER, files } })
+  const first = Promise.withResolvers<Response>()
+  const second = Promise.withResolvers<Response>()
+  const replies = [first, second]
+  answers['/rpc/downloadModel'] = () => replies.shift()!.promise
+
+  class Part extends EventTarget {
+    className = ''
+    textContent = ''
+    children: Part[] = []
+    append(...parts: Part[]) {
+      this.children.push(...parts)
+    }
+    replaceChildren(...parts: (Part | string)[]) {
+      this.children = parts.filter((part) => typeof part !== 'string')
+      const rows = this.children.filter((part) => part.className === 'item')
+      if (rows.length) drawn.resolve(rows)
+    }
+    querySelector(selector: string) {
+      return this.children.find((part) => `.${part.className}` === selector)
+    }
+  }
+  vi.stubGlobal('document', { createElement: () => new Part() })
+  onTestFinished(() => void vi.unstubAllGlobals())
+  let drawn = Promise.withResolvers<Part[]>()
+  mount(document.createElement('main'))
+  const rows = await drawn.promise
+  const details = (rows: Part[]) => rows.map((row) => row.children[1]?.textContent)
+  drawn = Promise.withResolvers<Part[]>()
+  for (const row of rows) row.dispatchEvent(new Event('click'))
+  second.resolve(json({ queued: [], already: [], requested: ['r2'] }))
+  expect(details(await drawn.promise)).toEqual(['', '等待批准'])
+  drawn = Promise.withResolvers<Part[]>()
+  first.resolve(json({ queued: [], already: [], requested: ['r1'] }))
+  expect(details(await drawn.promise)).toEqual(['等待批准', '等待批准'])
 })
 
 it('asks to pair again after a 401', async () => {

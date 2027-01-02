@@ -14,7 +14,7 @@ export const productionCalls = {
   }),
   produceFilm: call(
     { scope: 'own', spending: '运行' },
-    task.extend({ folder: absolutePath('保存位置').optional(), approval: z.string().uuid().optional() }),
+    task.extend({ folder: absolutePath('保存位置').optional(), approval: z.uuid().optional() }),
     z.string().min(1).max(128),
   ).returns<ProductionResult>({
     plumbing: 'Runs a production operation for the cut editor or its dedicated, approval-aware tools',

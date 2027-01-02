@@ -40,14 +40,14 @@ const origin = z.string().transform((value, ctx) => {
 const serviceDescriptorSchema = z
   .object({
     protocolVersion: z.literal(VERSION),
-    serviceId: z.string().uuid(),
+    serviceId: z.uuid(),
     origin,
     publicKey: z.string().min(1),
-    turnUri: z.string().url().optional(),
+    turnUri: z.url().optional(),
   })
   .strict()
 export const servicePackageSchema = serviceDescriptorSchema.extend({
-  credentialId: z.string().uuid(),
+  credentialId: z.uuid(),
   credential: z.string().regex(/^pc_collab_[0-9a-f-]{36}_[A-Za-z0-9_-]{43}$/),
   expiresAt: z.number().int().positive(),
 })
@@ -57,7 +57,7 @@ export type ServiceDescriptor = z.infer<typeof serviceDescriptorSchema>
 /** A public one-time invitation. It never contains a creator or room bearer credential. */
 export const trustedInviteSchema = serviceDescriptorSchema
   .extend({
-    room: z.string().uuid(),
+    room: z.uuid(),
     ownerKey: z.string().min(1),
     invite: z.string().min(1).max(256),
     expiresAt: z.number().int().positive(),
@@ -68,7 +68,7 @@ export type TrustedInvite = z.infer<typeof trustedInviteSchema>
 const identitySchema = z.object({ privateKey: z.string().min(1), publicKey: z.string().min(1) }).strict()
 const sessionSchema = z
   .object({
-    room: z.string().uuid(),
+    room: z.uuid(),
     role: z.enum(['owner', 'member']),
     token: z.string().min(1),
     expiresAt: z.number().int().positive(),
@@ -85,7 +85,7 @@ const savedSchema = z
       .record(
         z.string(),
         serviceDescriptorSchema.extend({
-          credentialId: z.string().uuid().optional(),
+          credentialId: z.uuid().optional(),
           credential: z
             .string()
             .regex(/^pc_collab_[0-9a-f-]{36}_[A-Za-z0-9_-]{43}$/)
@@ -185,7 +185,7 @@ const easyTierMessage = z
 const joinEventSchema = z
   .object({
     type: z.literal('join'),
-    requestId: z.string().uuid(),
+    requestId: z.uuid(),
     memberKey: z.string().min(1),
     easyTier: easyTierMessage,
     seq: z.number().int().positive(),
@@ -194,7 +194,7 @@ const joinEventSchema = z
 const approvedEventSchema = z
   .object({
     type: z.literal('approved'),
-    requestId: z.string().uuid(),
+    requestId: z.uuid(),
     memberToken: z.string().min(1),
     ownerKey: z.string().min(1),
     memberKey: z.string().min(1),
@@ -492,7 +492,7 @@ export class CollaborationClient {
     const parsed = z
       .object({
         protocolVersion: z.literal(VERSION),
-        serviceId: z.string().uuid(),
+        serviceId: z.uuid(),
         publicKey: z.string().min(1),
         nonce: z.string().min(1),
         signature: z.string().min(1),
@@ -518,7 +518,7 @@ export class CollaborationClient {
     const parsed = z
       .object({
         protocolVersion: z.literal(VERSION),
-        roomId: z.string().uuid(),
+        roomId: z.uuid(),
         ownerToken: z.string().min(1),
         expiresAt: z.number().int().positive(),
       })
@@ -559,7 +559,7 @@ export class CollaborationClient {
     })
     const parsed = z
       .object({
-        requestId: z.string().uuid(),
+        requestId: z.uuid(),
         waitToken: z.string().min(1),
         verifyCode: z.string().regex(/^[A-Z0-9]{3}-[A-Z0-9]{3}$/),
         ownerKey: z.string().min(1),
@@ -643,7 +643,7 @@ export class CollaborationClient {
     })
     const parsed = z
       .object({
-        uris: z.array(z.string().url()).min(1),
+        uris: z.array(z.url()).min(1),
         username: z.string().min(1),
         credential: z.string().min(1),
         expiresAt: z.number().int().positive(),

@@ -4,7 +4,7 @@ import type { Box } from '@picreation/kernel/shared/finish'
 import type { Transform } from '@picreation/kernel/shared/motion'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { rateAt } from '@picreation/kernel/shared/retime'
-import { audible, type PlayedClip, type PlayedCut } from '@picreation/kernel/shared/timeline'
+import { audible, type FilmSource, type PlayedClip, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import type { CacheStatus } from '@picreation/kernel/shared/workprint'
 import {
   createContext,
@@ -38,6 +38,8 @@ export interface MonitorProps {
   timebase?: PlayedCut
   /** The other monitor advances the timeline and plays sound. */
   passive?: boolean
+  /** The take desk seeks both pictures itself, but still needs the programme clock and one uninterrupted mix. */
+  audioOnly?: boolean
   boxing?: boolean
   box?: Box
   onBox?(box: Box | undefined): void
@@ -112,7 +114,7 @@ export function Monitor(props: MonitorProps | PreviewProps) {
   const position = !passive && playing && looping && (frame < start || frame >= end) ? start : frame
   const at = clock === cut ? position : Math.floor((position * cut.fps) / clock.fps)
   const context = useContext(MonitorCache)
-  const cache = !passive && context?.cutId === cut.id ? context : null
+  const cache = !passive && !props.audioOnly && context?.cutId === cut.id ? context : null
   const fail = cache?.fail
   // A render already contains the whole mix and titles. Pausing restores the individual, editable layers.
   const hit = playing ? cache?.renders?.find(({ range }) => at >= range.start && at < range.end) : undefined
@@ -287,6 +289,46 @@ export function Monitor(props: MonitorProps | PreviewProps) {
     return () => cancelAnimationFrame(animation)
   }, [clock.fps, end, length, looping, onPause, onSeek, passive, playing, start, stopAll])
 
+  const soundPlayer = (id: string, source: FilmSource) => {
+    const proxy = proxies?.get(source.asset)
+    return (
+      <audio
+        key={`${id}:${proxy ?? source.asset}`}
+        ref={stableMediaRef(id)}
+        src={proxy ?? assetUrl(source.asset)}
+        preload="auto"
+        onError={(event) => showMediaError(id, source.name, event.currentTarget.error?.message, proxy)}
+      />
+    )
+  }
+  const tracks = sounds.map(({ sound }) => soundPlayer(sound.id, sound.source))
+  const errors = Object.entries(mediaErrors).map(([id, { message, detail }]) => (
+    <div key={id} className="film-monitor-error" role="alert">
+      {message}
+      <Said text={detail} />
+    </div>
+  ))
+  const warning = !passive && playing && !render && audioWarning && (
+    <span className="film-monitor-mute" role="status">
+      {audioWarning}
+    </span>
+  )
+  if (props.audioOnly) {
+    return (
+      <>
+        {audible(cut, 'dialogue') &&
+          visual.map(({ clip, end }) => {
+            if (at >= end || clip.source?.kind !== 'video' || clip.retime?.freeze) return null
+            if (!clip.volume && !clip.keyframes?.some((key) => key.volume)) return null
+            return soundPlayer(clip.id, clip.source)
+          })}
+        {tracks}
+        {errors}
+        {warning}
+      </>
+    )
+  }
+
   const usingProxy =
     proxies?.size &&
     (visual.some(({ clip }) => clip.source && proxies.has(clip.source.asset)) ||
@@ -324,24 +366,8 @@ export function Monitor(props: MonitorProps | PreviewProps) {
                 )
               })}
             </MonitorPictures>
-            {sounds.map(({ sound }) => {
-              const proxy = proxies?.get(sound.source.asset)
-              return (
-                <audio
-                  key={`${sound.id}:${proxy ?? sound.source.asset}`}
-                  ref={stableMediaRef(sound.id)}
-                  src={proxy ?? assetUrl(sound.source.asset)}
-                  preload="auto"
-                  onError={(event) => showMediaError(sound.id, sound.source.name, event.currentTarget.error?.message, proxy)}
-                />
-              )
-            })}
-            {Object.entries(mediaErrors).map(([id, { message, detail }]) => (
-              <div key={id} className="film-monitor-error" role="alert">
-                {message}
-                <Said text={detail} />
-              </div>
-            ))}
+            {tracks}
+            {errors}
             <MonitorCaptions cut={cut} frame={at} {...(!passive && !boxing && { onCaptionHeight, onCaptionPosition, onSelect })} />
           </>
         )}
@@ -352,11 +378,7 @@ export function Monitor(props: MonitorProps | PreviewProps) {
             <MonitorBox key={`${cut.id}:${at}`} active={!!boxing} box={box} onBox={onBox} />
           )}
       </div>
-      {!passive && playing && !render && audioWarning && (
-        <span className="film-monitor-mute" role="status">
-          {audioWarning}
-        </span>
-      )}
+      {warning}
       {!boxing && cache?.controls(cut, length, render ? '预渲染' : usingProxy ? '代理' : '原片')}
     </section>
   )

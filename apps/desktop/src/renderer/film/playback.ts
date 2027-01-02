@@ -107,7 +107,7 @@ export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
 
 /** An outgoing picture uses any spare source frames after its trim. Hold only once its media runs out. */
 export function visualSource(
-  { clip, start }: ActiveVisual,
+  { clip, start }: Pick<ActiveVisual, 'clip' | 'start'>,
   frame: number,
   fps: number,
   duration?: number,

@@ -58,8 +58,8 @@ export const peerDocument = z.strictObject({
       z.strictObject({
         id: z.string().min(1).max(256),
         kind: z.enum(['image', 'text']),
-        x: z.number().finite(),
-        y: z.number().finite(),
+        x: z.number(),
+        y: z.number(),
         preview: sourceSchema.optional(),
       }),
     )
@@ -127,6 +127,9 @@ export const collaborationCalls = {
     note: '双方开启并同意协作后尝试打洞，第三方发现节点和 STUN 服务能看到公网 IP 和端口，不中转协作数据',
   }),
   peerSettings: call('admin').returns<PeerSettings>({ plumbing: 'What the page draws 协作服务 from' }),
+  peerSavedDrafts: call('admin').returns<{ drafts: PeerDraft[]; unreadable: boolean }>({
+    plumbing: 'The local owner explicitly opens the read-only draft list in collaboration settings',
+  }),
   peerInspect: call('admin', z.enum(['service', 'invite']), z.string().trim().min(1).max(16384)).returns<PeerIdentityReview>({
     plumbing: 'Reads a pasted service or invite for the person to compare',
     of: 'peerAccept',

@@ -410,8 +410,6 @@ const connectText = defineCommand({
     tx.node(from)
     if (from === to) throw new CommandError('a node cannot connect to itself')
     if (replace !== undefined) removeAt(tx, replace, { node: to, port: PROMPT })
-    if (Object.values(tx.document.edges).some((e) => e.from.node === from && e.to.node === to && e.to.port === PROMPT))
-      throw new CommandError('this text already feeds this picture')
     joinBy(tx, to, mode)
     const id = tx.newId()
     tx.add('edges', { id, from: { node: from, port: TEXT_OUT }, to: { node: to, port: PROMPT } })
@@ -447,8 +445,6 @@ const connectLayout = defineCommand({
     if (from === to) throw new CommandError('a node cannot connect to itself')
     if (replace === undefined) layoutIs(tx, to, 'picture')
     else removeAt(tx, replace, { node: to, port: LAYOUT })
-    if (Object.values(tx.document.edges).some((e) => e.from.node === from && e.to.node === to && e.to.port === LAYOUT))
-      throw new CommandError('this picture is its layout already')
     const id = tx.newId()
     tx.add('edges', { id, from: { node: from, port: OUT }, to: { node: to, port: LAYOUT } })
     return { id }
@@ -508,8 +504,10 @@ const paste = defineCommand({
       const from = ids.get(edge.from) ?? tx.node(edge.from).id
       const to = ids.get(edge.to) ?? tx.node(edge.to).id
       if (edge.replace !== undefined) removeAt(tx, edge.replace, { node: to, port: edge.port })
-      else if (!ids.has(edge.to) && replacedLine(tx.document, to, edge.port as Socket))
-        throw new CommandError('this input has a line already')
+      else if (!ids.has(edge.to)) {
+        const taken = replacedLine(tx.document, to, edge.port as Socket)
+        if (taken) throw new CommandError('this input has a line already', taken.id)
+      }
       if (edge.mode !== undefined && edge.port !== PROMPT) throw new CommandError('only a line into a prompt port joins a prompt')
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
       if (edge.control) {

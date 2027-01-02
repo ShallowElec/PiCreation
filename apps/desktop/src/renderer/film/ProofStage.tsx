@@ -1,10 +1,10 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { clipAt, type PlayedClip, type PlayedCut } from '@picreation/kernel/shared/timeline'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from 'react'
 import { ArrowBack, ArrowForward, BeforeAfter, Compare, Headphones, Sort } from '../icons'
 import { stillUrl } from '../storyboard/shotPresentation'
 import { Monitor, type MonitorProps } from './Monitor'
-import { activeVisuals, visualSource } from './playback'
+import { visualSource } from './playback'
 import { pictureFit } from './previewCanvas'
 import './proofStage.css'
 
@@ -26,23 +26,22 @@ interface Props extends Pick<MonitorProps, 'cut' | 'frame' | 'playing' | 'onSeek
 const shotNumber = (index: number) => String(index + 1).padStart(2, '0')
 const nameOf = (clip: PlayedClip) => (clip.source ? clip.source.name.trim() || clip.name || '未命名素材' : '待补画面')
 
-/** Compare just the two originals. Use the monitor's trim and retime mapping without decoding the rest of the mix twice. */
-function Still({ cut, frame, index, onLoad }: Pick<Props, 'cut' | 'frame' | 'index'> & { onLoad?: Props['onLoad'] }) {
-  const clip = cut.clips[index]!
+function seek(player: HTMLVideoElement | null, clip: PlayedClip, frame: number, fps: number) {
+  if (!player?.readyState) return
+  const { time } = visualSource({ clip, start: clip.start }, frame, fps, player.duration)
+  if (Math.abs(player.currentTime - time) > 0.00001) player.currentTime = time
+}
+
+interface PictureProps {
+  clip: PlayedClip
+  video: RefObject<HTMLVideoElement | null>
+  align(event: SyntheticEvent<HTMLVideoElement>): void
+  onLoad?: Props['onLoad']
+}
+
+function Still({ clip, video, align, onLoad }: PictureProps) {
   const { source } = clip
   const [state, setState] = useState<LoadState>('loading')
-  const video = useRef<HTMLVideoElement>(null)
-  const align = useCallback(() => {
-    const player = video.current
-    if (!player?.readyState) return
-    const layer = activeVisuals(cut, frame).find((layer) => layer.clip === clip)!
-    const { time } = visualSource(layer, frame, cut.fps, player.duration)
-    if (Math.abs(player.currentTime - time) > 0.00001) {
-      setState('loading')
-      player.currentTime = time
-    }
-  }, [clip, cut, frame])
-  useLayoutEffect(align, [align])
   useLayoutEffect(() => onLoad?.(state), [state, onLoad])
 
   if (!source || source.kind === 'audio') return <div className="proof-layer">待补画面</div>
@@ -73,7 +72,10 @@ function Still({ cut, frame, index, onLoad }: Pick<Props, 'cut' | 'frame' | 'ind
           preload="auto"
           onLoadedMetadata={align}
           onLoadedData={ready}
-          onSeeked={ready}
+          onSeeked={(event) => {
+            ready()
+            align(event)
+          }}
           onError={failed}
         />
       )}
@@ -115,6 +117,21 @@ export function ProofStage({
   const current = clips[index]!
   const candidate = alternative?.clips[index]
   const compare = !viewing && alternative
+  const left = useRef<HTMLVideoElement>(null)
+  const right = useRef<HTMLVideoElement>(null)
+  const queued = useRef(false)
+  // Neither picture free-runs with the soundtrack. If one decoder is busy, send both the latest frame when it catches up.
+  const align = useCallback(
+    (event?: SyntheticEvent<HTMLVideoElement>) => {
+      if (!compare || !candidate || (event?.type === 'seeked' && !queued.current)) return
+      queued.current = !!(left.current?.seeking || right.current?.seeking)
+      if (queued.current) return
+      seek(left.current, current, frame, cut.fps)
+      seek(right.current, candidate, frame, compare.fps)
+    },
+    [compare, candidate, current, frame, cut.fps],
+  )
+  useLayoutEffect(align, [align])
   const wipe = !!current.source && !paired
   const played = trial && alternative ? alternative : cut
   const visible = viewing ? clipAt(played.clips, frame) : current
@@ -153,10 +170,10 @@ export function ProofStage({
         <div
           className="proof-screen"
           onErrorCapture={({ target }) => {
-            if (!viewing) return
+            if (!viewing && !playing) return
             onPause()
             if (
-              trial &&
+              (trial || !viewing) &&
               candidate?.source &&
               target instanceof Element &&
               target.getAttribute('src') === assetUrl(candidate.source.asset)
@@ -172,8 +189,9 @@ export function ProofStage({
                 data-wipe={wipe}
                 style={{ '--proof-split': `${split}%`, '--film-aspect': `${cut.width} / ${cut.height}` } as CSSProperties}
               >
-                <Still key={`${current.id}:${current.source?.asset}`} cut={cut} index={index} frame={frame} />
-                <Still key={`${candidate.id}:${candidate.source?.asset}`} cut={compare} index={index} frame={frame} onLoad={onLoad} />
+                <Still key={`${current.id}:${current.source?.asset}`} clip={current} video={left} align={align} />
+                <Still key={`${candidate.id}:${candidate.source?.asset}`} clip={candidate} video={right} align={align} onLoad={onLoad} />
+                {playing && <Monitor cut={played} timebase={cut} frame={frame} playing audioOnly onSeek={onSeek} onPause={onPause} />}
                 {wipe && (
                   <>
                     <input

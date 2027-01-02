@@ -44,7 +44,7 @@ import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePrefe
 import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
 import { kernelMemory } from './kernelMemory'
-import { mayLeave, savedToReload, savePage, type LeaveDeps } from './leaveGuard'
+import { mayLeave, savedToReload, type LeaveDeps } from './leaveGuard'
 import { LocalKernel, openFirst, rejoin } from './localKernel'
 import { portFree, readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
@@ -514,29 +514,31 @@ async function choose(id: string | null): Promise<boolean> {
   // The local page stays interactive while the server connects. Close admission before checking its outstanding GPUs.
   const local = kernel
   const move = id !== null && local && theWindow.shown.page === 'local' ? randomUUID() : undefined
-  let opening: Promise<void> | undefined
   try {
     if (move) await admin('colabMove', move, true)
-    const others = async () => id === null || (await mayMove(beforeMove))
-    if (!(await (isThere() ? others() : mayLeave(beforeLeaving, '继续', others)))) return false
-    await servers.choose(id)
-    // A window already there stays, as 断开 is asked from 本机 after a server was not shown, and a move under way to
-    // elsewhere is dropped: the window goes where it was asked to last.
-    if (isThere()) theWindow.stay()
-    else
-      // Not awaited: the page that asked is replaced before the new one loads. What is typed until then is saved too.
-      opening = openWindow(id === null ? null : servers.list.get(id)!, () => savePage(beforeLeaving)).catch((error: unknown) =>
-        console.error('[window] could not move the window:', error),
-      )
-    return true
-  } finally {
-    if (move) {
-      const resume = async () => {
-        if (kernel === local) await admin('colabMove', move, false)
-      }
-      if (opening) void opening.then(resume).catch((error: unknown) => console.error('[window] could not resume Colab:', error))
-      else await resume()
+    const others = () => mayMove(beforeMove)
+    if (id !== null && !(await (isThere() ? others() : mayLeave(beforeLeaving, '继续', others)))) return false
+    if (isThere()) {
+      // Disconnecting an unreachable server from 本机 changes only the next start and cancels any move under way.
+      await servers.choose(id)
+      theWindow.stay()
+      return true
     }
+    if (id === null) {
+      // Keep the server selected and its SSH tunnel alive until the page has saved and actually left it.
+      if (!(await openWindow(null, confirmMove))) return false
+      await servers.choose(null)
+      return true
+    }
+    // The selected server keeps its tunnel open while it connects. A cancelled switch stays on 本机 next start too.
+    await servers.choose(id)
+    return await openWindow(servers.list.get(id)!, async () => {
+      if (await confirmMove()) return true
+      if (servers.list.current?.id === id) await servers.choose(null)
+      return false
+    })
+  } finally {
+    if (move && kernel === local) await admin('colabMove', move, false)
   }
 }
 
@@ -741,10 +743,12 @@ function handleShellRequests(): void {
   })
 }
 
+const confirmMove = () => mayLeave(beforeLeaving, '继续')
+
 /** Sends the window back to 本机 from server `to`, which could not be shown, keeping why for the 服务器 place. */
-async function fallBack(to: ServerEntry, error: unknown): Promise<void> {
+async function fallBack(to: ServerEntry, error: unknown, leave = confirmMove): Promise<boolean> {
   await servers.unreachable(to, error)
-  return openWindow(null)
+  return openWindow(null, leave)
 }
 
 /**
@@ -752,42 +756,39 @@ async function fallBack(to: ServerEntry, error: unknown): Promise<void> {
  * the one open: a server's page gets a session and a preload of its own (`servers.ts`), which a window cannot change
  * once made. A move overtaken while it waited makes nothing (`appWindow.ts`). A server that cannot be shown, or speaks
  * another protocol, sends the window back to 本机, where the 服务器 place says why. Once a server shows, this machine's
- * kernel stops unless something else relies on it (`localKernel.ts`). `last` is done right before the window goes.
+ * kernel stops unless something else relies on it (`localKernel.ts`). False when the move was cancelled or overtaken.
  */
-async function openWindow(to: ServerEntry | null, last?: () => Promise<unknown>): Promise<void> {
+async function openWindow(to: ServerEntry | null, leave?: () => Promise<boolean>): Promise<boolean> {
   // A server reached over SSH is where its tunnel opened, which may be another port than last time.
   let at = to
   const ready = async (): Promise<Shown> => {
     if (to) {
       if (to.ssh) await localKernel.run()
       at = await servers.open(to)
-      await last?.()
       return { page: 'server', serverId: at.id, origin: at.url }
     }
     await localKernel.run()
-    await last?.()
     return { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
   }
+  const move = () => theWindow.move(ready, (before) => makeWindow(at, before), leave)
   let opened: BrowserWindow | null
   try {
-    opened = await theWindow.move(ready, (before) => makeWindow(at, before))
+    opened = await (to ? move() : localKernel.returning(move))
   } catch (error) {
     if (!to) throw error
-    return fallBack(to, error)
+    return fallBack(to, error, leave)
   }
-  // Another move overtook this one.
-  if (!opened) return
+  if (!opened) return false
   await load(opened, at)
   if (to && theWindow.is(opened)) {
     void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
     // A tunnel that closes for good, as for a changed host key, leaves a page that no longer answers: 本机 says why.
     const shown = at ?? to
     servers.watch(shown, (error) => {
-      mayLeave(beforeLeaving, '继续')
-        .then((go) => (go ? fallBack(shown, error) : undefined))
-        .catch((failure: unknown) => console.error('[window] could not go back to 本机:', failure))
+      fallBack(shown, error).catch((failure: unknown) => console.error('[window] could not go back to 本机:', failure))
     })
   }
+  return true
 }
 
 /** How long a kernel whose connections broke has to be heard to end. */
@@ -796,7 +797,7 @@ const EXIT_MS = 1000
 /** Opens the app's first window as `openWindow` does, also over a kernel that ends meanwhile (`openFirst`). */
 const openFirstWindow = (to: ServerEntry | null) =>
   openFirst(
-    () => openWindow(to),
+    async () => void (await openWindow(to)),
     () =>
       new Promise((resolve) => {
         if (!kernel) return resolve()
@@ -927,7 +928,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   } catch (error) {
     // A page the window moved on from while it loaded is no matter.
     if (!theWindow.is(opened)) return
-    if (to) return fallBack(to, error)
+    if (to) return void (await fallBack(to, error))
     theWindow.notLoaded(opened)
     throw error
   } finally {

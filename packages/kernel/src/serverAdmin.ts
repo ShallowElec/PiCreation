@@ -58,6 +58,10 @@ export class ServerAdmin {
   readonly #listeners = new Map<Relayed, Set<(payload: never) => void>>()
   /** The owner's event streams open here, by the ids of their requests, with how many relayed listeners each holds. */
   readonly #streams = new Map<string, number>()
+  /** Only a stream the gateway follows already can keep a snapshot current. */
+  readonly #following = new Set<string>()
+  /** A fresh read, the end of the last stream or a restart supersedes outstanding snapshots. */
+  #generation = 0
   /** Whether `#state` is what the worker says now: read once followed, until no stream follows or the worker restarts. */
   #read = false
   /** The one more read of the worker's channels after none could be read once it started, while it waits. */
@@ -74,7 +78,7 @@ export class ServerAdmin {
   stop(): void {
     this.#stopped = true
     this.#unlisten()
-    clearTimeout(this.#reread)
+    this.#invalidate()
   }
 
   /**
@@ -251,12 +255,7 @@ export class ServerAdmin {
    */
   async session(session: Session, ctx: CallContext): Promise<Session> {
     if (!ctx.principal?.scopes.includes('admin')) return session
-    if (!this.#read && ctx.request !== undefined)
-      try {
-        this.#state = pick((await this.#call('workerState', [], ctx)) as WorkerState)
-      } catch (error) {
-        this.#d.log(`could not read the server's worker for the owner's page: ${error instanceof Error ? error.message : String(error)}`)
-      }
+    if (!this.#stopped && !this.#read && ctx.request !== undefined) await this.#readState(ctx.request)
     return { ...session, ...this.#state }
   }
 
@@ -294,11 +293,13 @@ export class ServerAdmin {
   #heard(message: ShellMessage): void {
     if (message.type === 'worker-event' && this.#read && relayed(message.channel))
       this.#tell(message.channel, JSON.parse(message.data) as never)
-    if (message.type !== 'worker-started') return
-    // What was read is from before; the events from now on are heard once it is read again.
+    if (message.type === 'worker-started') void this.#readAnew(true)
+  }
+
+  #invalidate(): void {
+    this.#generation++
     this.#read = false
     clearTimeout(this.#reread)
-    void this.#readAnew(true)
   }
 
   /**
@@ -307,13 +308,12 @@ export class ServerAdmin {
    * them otherwise before the worker's next start, and the open pages hear none of its news meanwhile.
    */
   async #readAnew(again: boolean): Promise<void> {
-    for (const request of [...this.#streams.keys()]) if (await this.#readState(request)) return
-    if (!again || this.#stopped || this.#streams.size === 0) return
-    clearTimeout(this.#reread)
-    this.#reread = setTimeout(() => {
-      // A stream opened meanwhile read them already.
-      if (!this.#read) void this.#readAnew(false)
-    }, REREAD_MS)
+    this.#invalidate()
+    const generation = this.#generation
+    // Try the newest stream first: an older one may already be waiting on a request that is ending.
+    for (const request of [...this.#following].reverse())
+      if ((await this.#readState(request)) || generation !== this.#generation || this.#read) return
+    if (again && this.#following.size) this.#reread = setTimeout(() => void this.#readAnew(false), REREAD_MS)
   }
 
   #hold(request: string): void {
@@ -327,7 +327,7 @@ export class ServerAdmin {
     if (held > 0) return void this.#streams.set(request, held)
     this.#streams.delete(request)
     // The gateway tells the kernel nothing more once no stream it follows for is open, so what was read gets old.
-    if (this.#streams.size === 0) this.#read = false
+    if (this.#following.delete(request) && this.#following.size === 0) this.#invalidate()
   }
 
   /** Has the gateway tell the worker's channels for stream `request`, then reads them, once, if not read yet. */
@@ -339,17 +339,23 @@ export class ServerAdmin {
       this.#d.log(`could not follow the server's worker for the owner's page: ${error instanceof Error ? error.message : String(error)}`)
       return
     }
-    if (!this.#read) await this.#readState(request)
+    if (this.#stopped || !this.#streams.has(request)) return
+    this.#following.add(request)
+    if (!this.#read) await this.#readAnew(true)
   }
 
-  /** Reads the worker's channels through stream `request`; false when the gateway would not, or the worker did not answer. */
+  /** A session can also restore a failed stream read, but only if the gateway was already following when it asked. */
   async #readState(request: string): Promise<boolean> {
+    const generation = this.#generation
     try {
       const state = (await this.#d.link.ask('worker', { request, name: 'workerState', args: [] })) as unknown as WorkerState
-      // A stream that closed meanwhile leaves nothing to follow, and the gateway tells nothing more.
-      if (this.#streams.size === 0) return true
-      for (const channel of RELAYED) this.#tell(channel, state[channel] as never)
-      this.#read = true
+      if (generation !== this.#generation || this.#read) return true
+      if (this.#following.size === 0) this.#state = pick(state)
+      else {
+        clearTimeout(this.#reread)
+        this.#read = true
+        for (const channel of RELAYED) this.#tell(channel, state[channel] as never)
+      }
       return true
     } catch (error) {
       this.#d.log(`could not read the server's worker for the owner's page: ${error instanceof Error ? error.message : String(error)}`)

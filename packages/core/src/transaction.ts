@@ -13,7 +13,15 @@ import {
 } from './document'
 
 /** Thrown by a command to fail with a message the caller sees; the transaction is discarded. */
-export class CommandError extends Error {}
+export class CommandError extends Error {
+  /** The line that prevented the command, so a sender who missed its latest change hears that their view is stale. */
+  readonly edge?: string
+
+  constructor(message: string, edge?: string) {
+    super(message)
+    if (edge !== undefined) this.edge = edge
+  }
+}
 
 /** The draft a command edits. Records it stores are frozen; its changes are the net effect per record. */
 export class Transaction {
@@ -38,7 +46,7 @@ export class Transaction {
 
   edge(id: string): EdgeRecord {
     const edge = this.#doc.edges[id]
-    if (!edge) throw new CommandError(`no edge ${id}`)
+    if (!edge) throw new CommandError(`no edge ${id}`, id)
     return edge
   }
 

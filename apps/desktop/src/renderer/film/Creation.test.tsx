@@ -1,9 +1,11 @@
 import type { AgentProvider } from '@picreation/kernel/shared/agent'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { refOf } from '@picreation/kernel/shared/creationMedia'
 import type { Assistance, Creation as Result } from '@picreation/kernel/shared/filmCreation'
 import { activeCut, activeEpisode, emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
 import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -62,6 +64,7 @@ const change: Result = { cut: { ...original, captions: [] }, points: [], notices
 
 function open(tool: AiTool = '文本', cut = original) {
   const episode = { ...emptyEpisode('ep', '第 1 集'), cuts: [storedCut(cut)], activeCut: 'v' }
+  episode.story.shots = [{ ...emptyShot('1'), id: 'pier', action: '码头', imageIds: [] }]
   const { film } = readFilm({})
   const { put } = filmEdit(film, { ...film, episodes: [episode] }, {}, 1)
   const nodes = Object.fromEntries(put.map(({ id, params }) => [id, { id, params, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }]))
@@ -159,14 +162,17 @@ it('keeps where a clip was trimmed to in a picture that came before the kernel r
     clips: following.clips.map((clip, i) => (i ? { ...clip, trims } : clip)),
   })
   const stored = () => readFilm(store.state.doc.nodes).film.episodes[0]!
+  const read = Promise.withResolvers<void>()
   compose.mockImplementation(async () => {
-    others('picture.finish', { ...pier, shotId: 'pier' })
+    await read.promise
     const cut = structuredClone(followCut(store.state.doc, stored(), activeCut(stored()), backend))
     const louder = cut.clips.map((clip) => ({ ...clip, volume: 0.5 }))
     return { ...change, cut: { ...cut, clips: louder }, workedOn: { rev: store.state.rev, cut } }
   })
   await page.click('预览节奏优化')
-  await page.settle()
+  expect(compose).toHaveBeenCalledOnce()
+  others('picture.finish', { ...pier, shotId: 'pier' })
+  await page.settle(read.resolve)
   await page.click('应用到当前剪辑')
   expect(activeCut(stored()).clips[1]).toMatchObject({ volume: 0.5, trims })
 })
@@ -276,6 +282,51 @@ it('shows only the chosen visual sample names and discards a result after the ma
   expect(abort).toHaveBeenCalledExactlyOnceWith(request.id)
   await page.settle(() => delayed.resolve({ type: 'vision', matches: [] }))
   expect(page.said()).not.toContain('画面匹配')
+})
+
+it('keeps a match for a fixed sample without warning about another picture in the cut', async () => {
+  const { page, assist, others } = open('素材', following)
+  const pending = Promise.withResolvers<Assistance>()
+  assist.mockReturnValueOnce(pending.promise)
+  await page.type('搜索项目素材', '灯塔')
+  await page.fire('click', '画面样本 灯塔', {}, { type: 'checkbox', checked: true })
+  await page.click('小派查找画面')
+  await page.click('确认发送画面')
+  others('picture.finish', { asset: elsewhere, shotId: 'pier' })
+  const ref = refOf(original.clips[0]!.source!.asset)
+  await page.settle(() => pending.resolve({ type: 'vision', matches: [{ ref, reason: '白色灯塔' }] }))
+  expect(page.text()).toContain('白色灯塔')
+  expect(page.text()).not.toContain('的画面已更新')
+})
+
+it('keeps text-only picks through an equivalent take but not a shorter candidate or an account switch', async () => {
+  const { page, assist, store, others, undoTheirs } = open('预告片', following)
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png`, shotId: 'pier' })
+  const pending = Promise.withResolvers<Assistance>()
+  assist.mockReturnValueOnce(pending.promise)
+  await page.fire('change', '防剧透', {}, { value: 'all' })
+  await page.click('请小派选镜')
+  expect(page.text()).toContain('48 帧 · 码头')
+  await page.click('确认发送剧情')
+  others('picture.finish', { asset: elsewhere, shotId: 'pier' })
+  await page.settle(() => pending.resolve({ type: 'story', picks: ['clip-1'], avoid: [], reason: '以码头开场' }))
+  expect(page.text()).toContain('小派建议：以码头开场')
+  expect(page.text()).not.toContain('的画面已更新')
+  others('picture.finish', { asset: `${'f'.repeat(64)}.mp4`, shotId: 'pier', duration: 0.5 })
+  expect(page.text()).toContain('取材条件已变')
+  undoTheirs()
+  expect(page.text()).toContain('小派建议：以码头开场')
+  await page.settle(() => store.set({ principal: { ...store.state.principal, account: 'bob' } }))
+  expect(page.text()).not.toContain('以码头开场')
+})
+
+it('still invalidates manual picks when their picture is replaced', async () => {
+  const { page, others } = open('预告片', following)
+  others('picture.finish', { asset: `${'d'.repeat(64)}.png`, shotId: 'pier' })
+  await page.click('手动选镜')
+  await page.fire('change', '取舍 00:00:02:00 · 码头', {}, { value: 'picks' })
+  others('picture.finish', { asset: elsewhere, shotId: 'pier' })
+  expect(page.text()).toContain('取材条件已变')
 })
 
 it('previews the actual dialogue in the spoiler-safe story range and requires new consent on a change of the film', async () => {

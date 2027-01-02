@@ -12,6 +12,7 @@ import { crc32 } from 'node:zlib'
 import type { CheckResult, Choice, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
+import * as disk from './diskFloor'
 import { useProxy } from './download'
 import { workUnderWay } from './downloadWork'
 import { GatewayLink, type WorkerAsk, type WorkerLink } from './gatewayLink'
@@ -267,6 +268,39 @@ async function events(job: string, from = 0, token = TOKEN, at = base): Promise<
   const text = await (await fetch(`${at}/jobs/${job}/events?from=${from}`, { headers: { authorization: `Bearer ${token}` } })).text()
   return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data ?? '') as JobEvent)
 }
+
+it.each(['disk space', 'inputs'])('recovers a receipt by key when jobsList arrives while checking %s', async (step) => {
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const hold = () => {
+    checking.resolve()
+    return release.promise
+  }
+  const floor = disk.belowFloor
+  const has = worker.files.has.bind(worker.files)
+  const check =
+    step === 'disk space'
+      ? vi.spyOn(disk, 'belowFloor').mockImplementationOnce((...args) => hold().then(() => floor(...args)))
+      : vi.spyOn(worker.files, 'has').mockImplementationOnce((inputs) => hold().then(() => has(inputs)))
+  worker.jobs.pause()
+  try {
+    const key = randomUUID()
+    const submitting = worker.dispatch('jobsSubmit', ['fake', request, key], {})
+    await checking.promise
+    const recovered = worker.dispatch('jobsList', [], {})
+    const retry = worker.dispatch('jobsSubmit', ['fake', request, key], {})
+    release.resolve()
+    const { job } = (await submitting) as { job: string }
+    const listed = (await recovered) as JobList
+    await worker.dispatch('jobsCancel', [job], {})
+    await worker.dispatch('jobsAck', [job], {})
+    expect(await retry).toEqual({ job })
+    expect(listed.jobs).toContainEqual(expect.objectContaining({ key, job, seq: 0 }))
+  } finally {
+    check.mockRestore()
+    worker.jobs.resume()
+  }
+})
 
 it('runs a job on a backend of its own and hands out what it made by the job and the file’s index', async () => {
   const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'k1'], {})) as { job: string }

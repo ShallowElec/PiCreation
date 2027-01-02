@@ -43,7 +43,8 @@ import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
 import { shownPriceSchema, type NamedPlaces, type ShownPrice } from './shared/places'
-import { Backends, nothing, requestFor, Unsubmitted, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
+import { Backends, requestFor, Unsubmitted, type BackendCalls, type Call, type GenerateHooks, type Job } from './backend'
+import { nothing } from './backendCatalog'
 import { gpuRunner } from './gpu/fixes'
 import { codec } from './codec'
 import { Contributions } from './contributions'
@@ -1640,6 +1641,26 @@ describe('Session', () => {
     return (made.result as { id: string }).id
   }
 
+  it('keeps the other account’s prompt when undoing a disconnect, with no hidden line after reopening', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const [ann, bo] = [pageOf('ann', 'ann'), pageOf('bo', 'bo')]
+    const to = create(params())
+    const connect = (from: string, by: Principal) => session.execute({ command: 'edge.connectText', args: { from, to, mode: 'after' } }, by)
+    expect(connect(textIn(session, '水彩'), ann).ok).toBe(true)
+    const [id] = Object.keys(session.bus.document.edges)
+    expect(session.execute({ command: 'edge.disconnect', args: { id } }, ann).ok).toBe(true)
+    const later = textIn(session, '油画')
+    expect(connect(later, bo).ok).toBe(true)
+    expect(session.bus.undoByAccount('ann', { actor: 'user:ann' })).toMatchObject({ ok: false, code: 'conflict' })
+    expect(session.redo('user:ann', undefined, 'ann')).toMatchObject({ code: 'nothing_to_redo' })
+    await session.close()
+    const { session: again } = await open(undefined, undefined, true)
+    const lines = Object.values(again.bus.document.edges)
+    expect(lines.map((e) => e.from.node)).toEqual([later])
+    expect(again.execute({ command: 'edge.disconnect', args: { id: lines[0]!.id } }, bo).ok).toBe(true)
+    expect(again.bus.document.edges).toEqual({})
+  })
+
   it.each([
     ['made from the text’s words', true],
     ['made before the text was connected', false],
@@ -1733,6 +1754,30 @@ describe('Session', () => {
     expect(moved && runRecipe(session.bus.document, b, moved).prompt).toBe(prompt)
     session.bus.undo({ actor: 'user' })
     expect([session.bus.document.edges[edge]?.to, joins()]).toEqual([{ node: a, port: 'prompt' }, before])
+  })
+
+  it('keeps the prompt join with a rewire that cannot go back until another account frees its old input', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const [a, b] = [create(params({ prompt: '猫' })), create(params({ prompt: '狗' }))]
+    const [ann, bo] = [pageOf('ann', 'ann'), pageOf('bo', 'bo')]
+    const connect = (words: string, who: Principal) =>
+      session.execute({ command: 'edge.connectText', args: { from: textIn(session, words), to: a, mode: 'after' } }, who)
+    expect(connect('水彩', ann).ok).toBe(true)
+    const [id] = Object.keys(session.bus.document.edges)
+    expect(session.execute({ command: 'edge.rewire', args: { id, to: { node: b, port: 'prompt' } } }, ann).ok).toBe(true)
+    expect(connect('油画', bo).ok).toBe(true)
+    const undo = () => session.bus.undoByAccount('ann', { actor: 'user:ann' })
+    const prompts = () => {
+      const doc = session.bus.document
+      return [a, b].map((node) => runRecipe(doc, node, readImage(doc.nodes[node])!.recipe!).prompt)
+    }
+    expect(undo()).toMatchObject({ ok: false, code: 'conflict' })
+    expect(prompts()).toEqual(['猫，油画', '狗，水彩'])
+    expect(session.bus.undoByAccount('bo', { actor: 'user:bo' }).ok).toBe(true)
+    expect(undo().ok).toBe(true)
+    expect(prompts()).toEqual(['猫，水彩', '狗'])
+    expect(session.redo('user:ann', undefined, 'ann').ok).toBe(true)
+    expect(prompts()).toEqual(['猫', '狗，水彩'])
   })
 
   it('has the finished run forgotten on disk once a flush returns', async () => {
@@ -1829,6 +1874,47 @@ describe('Session', () => {
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: c, port: 'init' })
     session.bus.undo({ actor: 'user' })
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: b, port: 'reference' })
+  })
+
+  it('refuses a competing connection or rewire from the same revision only on a single input', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const [ann, bo] = [pageOf('ann', 'ann'), pageOf('bo', 'bo')]
+    const [a, b, target] = [create(params()), create(params()), create(params())]
+    const connect = (node: string, port: string, by: Principal, baseRev: number) =>
+      session.execute({ command: 'edge.connect', args: { from: { node, port: 'image' }, to: { node: target, port } }, baseRev }, by)
+    const start = session.bus.rev
+    expect(connect(a, 'reference', ann, start).ok).toBe(true)
+    expect(connect(b, 'reference', bo, start).ok).toBe(true)
+    const [id] = Object.keys(session.bus.document.edges)
+    const baseRev = session.bus.rev
+    expect(connect(b, 'init', bo, baseRev).ok).toBe(true)
+    const before = session.bus.document
+    const stale = { ok: false, code: 'stale', by: 'user:bo' }
+    expect(connect(a, 'init', ann, baseRev)).toMatchObject(stale)
+    const move = { command: 'edge.rewire', args: { id, to: { node: target, port: 'init' } } }
+    expect(session.execute({ ...move, baseRev }, ann)).toMatchObject(stale)
+    expect(session.execute(move, ann)).toMatchObject({ ok: false, code: 'failed' })
+    expect(session.bus.document).toBe(before)
+    expect(Object.values(before.edges).map((e) => e.to.port)).toEqual(['reference', 'reference', 'init'])
+  })
+
+  it('does not redo a line over another account’s input, but can redo it once that input is free', async () => {
+    const { session, create } = await open(undefined, undefined, true)
+    const to = { node: create(params()), port: 'init' }
+    const connect = (who: string) => {
+      const args = { from: { node: create(params()), port: 'image' }, to }
+      return session.execute({ command: 'edge.connect', args }, pageOf(who, who))
+    }
+    expect(connect('ann').ok).toBe(true)
+    const first = session.bus.document.edges
+    expect(session.bus.undoByAccount('ann', { actor: 'user:ann' }).ok).toBe(true)
+    expect(connect('bo').ok).toBe(true)
+    const second = session.bus.document.edges
+    expect(session.redo('user:ann', undefined, 'ann')).toMatchObject({ ok: false, code: 'conflict' })
+    expect(session.bus.document.edges).toBe(second)
+    expect(session.bus.undoByAccount('bo', { actor: 'user:bo' }).ok).toBe(true)
+    expect(session.redo('user:ann', undefined, 'ann').ok).toBe(true)
+    expect(session.bus.document.edges).toEqual(first)
   })
 
   it('moves a line onto a taken port in place of the line there, as one step that undo puts back', async () => {
@@ -2387,10 +2473,10 @@ describe('Session', () => {
     })
   })
 
-  /** Makes a card of three pictures that the person was `told` the price of, which rises to ¥0.4 each once the first is made. */
-  const risen = async (told?: ShownPrice) => {
+  /** One lane, so the price rises after the first picture while the other cards still wait. */
+  const risesAfterOne = (): SessionBackends => {
     const { generate } = backends.runner(() => null)
-    const rising: SessionBackends = {
+    return {
       ...backends,
       runner: () => ({
         generate: (job, hooks) =>
@@ -2403,7 +2489,11 @@ describe('Session', () => {
           }),
       }),
     }
-    const opened = await open(APP_NODE_TYPES, rising)
+  }
+
+  /** Makes a card of three pictures that the person was `told` the price of, which rises to ¥0.4 each once the first is made. */
+  const risen = async (told?: ShownPrice) => {
+    const opened = await open(APP_NODE_TYPES, risesAfterOne())
     const id = opened.create(params({ model: 'cloud', count: 3 }))
     const generated = async (shown = told) => {
       opened.session.generate([id], undefined, shown && { prices: { [id]: shown } })
@@ -2627,22 +2717,7 @@ describe('Session', () => {
   })
 
   it('one of several that made some before the price went up says how many it made, and stops the rest with it', async () => {
-    const { generate } = backends.runner(() => null)
-    // One at a time, so that the other still waits as it rises.
-    const rising: SessionBackends = {
-      ...backends,
-      runner: () => ({
-        generate: (job, hooks) =>
-          generate(job, {
-            ...hooks,
-            made: async (index, made) => {
-              await hooks.made(index, made)
-              price = 0.4
-            },
-          }),
-      }),
-    }
-    const { session, ids, made, stopped, press, idle } = await several([{ count: 3 }, {}], rising)
+    const { session, ids, made, stopped, press, idle } = await several([{ count: 3 }, {}], risesAfterOne())
     await press([at(0.75), at(0.25)])
     expect({ made: made(), stopped: stopped().map((r) => [r.node, r.message, r.partial]) }).toEqual({
       made: [1, 0],
@@ -4335,6 +4410,38 @@ describe('Session', () => {
     const ann = { actor: 'user:ann', account: 'ann', accountName: 'Ann' } as const
     const bob = { actor: 'user:bob', account: 'bob', accountName: 'Bob' } as const
 
+    it('retries the rest of a partial card after restart without paying again for a shot another person filled', async () => {
+      const first = await open(APP_NODE_TYPES, risesAfterOne(), true)
+      const card = (shotId: string, count = 1) => first.create({ ...params({ model: 'cloud', count }), shotId })
+      const [a, b, c, other] = [card('a', 3), card('b'), card('c'), card('b')]
+      first.session.generate([a, b, c], ann, { missing: true, prices: { [a]: at(0.75), [b]: at(0.25), [c]: at(0.25) } })
+      await first.idle()
+      first.session.generate([other], bob, { prices: { [other]: at(0.4) } })
+      await first.idle()
+      await first.session.close(true)
+
+      const { session, runs, idle } = await open(APP_NODE_TYPES, backends, true)
+      session.resume()
+      const spend = new SpendGate({
+        session: () => session,
+        accountNeeded: true,
+        budget: () => yuan(100),
+        ask: () => expect.fail('asked'),
+        warn: (m) => expect.fail(m),
+      })
+      const stopped = runs().flatMap((r) => (r.state === 'failed' ? [r] : []))
+      expect(stopped.find((r) => r.node === a)?.partial).toEqual({ made: 1, of: 3 })
+      for (const { node, retry } of stopped) {
+        const { all, cost, missing } = retry!
+        const prices = all ?? { [node]: { cost: cost! } }
+        const press = () => spend.run({ ...ann, kind: 'generate', nodes: Object.keys(prices), prices, ...(missing && { missing }) })
+        await Promise.all([press(), press()])
+      }
+      await idle()
+      expect([a, b, c, other].map((id) => readImage(session.bus.document.nodes[id])!.results.length)).toEqual([3, 0, 1, 1])
+      expect([session.ledger.spentBy('ann'), session.ledger.spentBy('bob')]).toEqual([[yuan(0.8)], [yuan(0.2)]])
+    })
+
     it("puts a person's run down to their account, so re-running someone else's picture is the re-runner's spend", async () => {
       const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params({ model: 'cloud' }))
@@ -4810,6 +4917,229 @@ describe('Session', () => {
       const results = resultsOf(image()?.outputs['a'])
       expect(results.map((r) => r.made.seed)).toEqual([1, 2, 3])
       expect(shownResult(image()!)?.asset).toBe(results[0]?.asset)
+    })
+
+    describe('a result chosen by a turn of 小派', () => {
+      const pia = { actor: 'agent:builtin', account: OWNER, turn: 't', call: 'edit' } as const
+      const again = { how: { until: 's', again: true } } as const
+      const user = { actor: 'user' } as const
+      const choices = (p: ImageParams) => resultsOf(p.outputs['s']).map((r) => r.asset)
+
+      it('undoes and redoes the choice without another run or charge, keeping both choices when reopened', async () => {
+        const { session, id, idle, image, run } = await edited([step('s', PAID)])
+        vi.useFakeTimers({ toFake: ['Date'] })
+        await run()
+        const old = shownResult(image()!)!.asset
+        const base = currentResult(image()!)!.asset
+        vi.advanceTimersByTime(100)
+        session.turnBegan(pia.turn, pia.actor)
+        session.runSteps(id, pia, again)
+        session.turnEnded(pia.turn, '小派：放大')
+        await idle()
+        const made = shownResult(image()!)!.asset
+        expect(made).not.toBe(old)
+        const cost = projectCost(session.bus.document)
+        expect(session.bus.undo(user)).toMatchObject({ ok: true })
+        expect([shownResult(image()!)!.asset, choices(image()!)]).toEqual([old, [made, old]])
+        expect(session.redo('user')).toMatchObject({ ok: true })
+        expect([shownResult(image()!)!.asset, currentResult(image()!)!.asset, projectCost(session.bus.document)]).toEqual([
+          made,
+          base,
+          cost,
+        ])
+        await session.close()
+        const { session: reopened } = await open()
+        const saved = () => readImage(reopened.bus.document.nodes[id])!
+        expect([shownResult(saved())!.asset, choices(saved())]).toEqual([made, [made, old]])
+        const runEntry = reopened.activityFor(OWNER, { limit: 20 }).entries.find((entry) => entry.turn === pia.turn && entry.kind === 'run')
+        expect(runEntry).toMatchObject({ outcome: 'done' })
+        expect(runEntry).not.toHaveProperty('stepChoices')
+        expect(undoTask(reopened, user, { task: pia.turn })).toMatchObject({ ok: true })
+        expect([shownResult(saved())!.asset, choices(saved())]).toEqual([old, [made, old]])
+        expect(reopened.bus.undo(user)).toMatchObject({ ok: true, result: { restored: true } })
+        expect(shownResult(saved())!.asset).toBe(made)
+        expect(reopened.execute({ command: 'image.chooseVariant', args: { id, step: 's', asset: old } }, undefined)).toMatchObject({
+          ok: true,
+        })
+        expect(undoTask(reopened, user, { task: pia.turn })).toMatchObject({ code: 'conflict' })
+        expect([shownResult(saved())!.asset, edits.length]).toEqual([old, 2])
+      })
+
+      it.each(['during', 'after'])('leaves a manual choice made %s the run intact', async (when) => {
+        const pick = vi.fn<() => void>()
+        const make: MakeStep = (s, input) => {
+          if (when === 'during') pick()
+          return makeOne(s, input)
+        }
+        const { session, id, idle, image, run } = await edited([step('s', PAID)], {}, { ...backends, steps: stepsOf(make) })
+        await run()
+        const first = shownResult(image()!)!.asset
+        session.runSteps(id, undefined, again)
+        await idle()
+        pick.mockImplementation(() => {
+          const args = { id, step: 's', asset: first }
+          expect(session.bus.execute({ command: 'image.chooseVariant', args, actor: 'user:b' })).toMatchObject({ ok: true })
+        })
+        session.turnBegan(pia.turn, pia.actor)
+        session.runSteps(id, pia, again)
+        await idle()
+        session.turnEnded(pia.turn, '小派：放大')
+        if (when === 'after') pick()
+        const saved = image()!.outputs['s']
+        undoTask(session, user, { task: pia.turn, edited: { choice: 'keep', rev: session.bus.rev } })
+        expect([shownResult(image()!)!.asset, image()!.outputs['s'], choices(image()!).length]).toEqual([first, saved, 3])
+      })
+
+      it('does not reach back through a newly chosen base picture to change the step on the previous input', async () => {
+        const { session, id, idle, image, run } = await edited([step('s', PAID)], { count: 2 })
+        await run()
+        session.turnBegan(pia.turn, pia.actor)
+        session.runSteps(id, pia, again)
+        await idle()
+        session.turnEnded(pia.turn, '小派：放大')
+        const output = image()!.outputs['s']
+        expect(session.execute({ command: 'image.setCurrent', args: { id, index: 1 } }, undefined)).toMatchObject({ ok: true })
+        await session.close()
+        const { session: reopened } = await open()
+        expect(undoTask(reopened, user, { task: pia.turn })).toMatchObject({ code: 'conflict' })
+        expect(readImage(reopened.bus.document.nodes[id])).toMatchObject({ current: 1, outputs: { s: output } })
+      })
+
+      it('leaves a delivered result selected if the previous file went missing', async () => {
+        const { session, id, idle, image, run } = await edited([step('s', PAID)])
+        await run()
+        const old = shownResult(image()!)!.asset
+        session.turnBegan(pia.turn, pia.actor)
+        session.runSteps(id, pia, again)
+        await idle()
+        session.turnEnded(pia.turn, '小派：放大')
+        const made = shownResult(image()!)!.asset
+        await rm(session.project.assetPath(old)!)
+        expect(session.bus.undo(user)).toMatchObject({ ok: false, code: 'conflict' })
+        expect([shownResult(image()!)!.asset, choices(image()!)]).toEqual([made, [made, old]])
+      })
+
+      it('restores a disabled step when the same turn enabled it and ran it with new settings', async () => {
+        const { session, id, idle, image, run } = await edited([step('s')])
+        await run()
+        const old = shownResult(image()!)!.asset
+        const off = { ...step('s'), on: false }
+        session.execute({ command: 'image.setSteps', args: { id, steps: [off] } }, undefined)
+        const base = shownResult(image()!)!.asset
+        const on = step('s', FREE, { brightness: 1 })
+        session.turnBegan(pia.turn, pia.actor)
+        session.bus.execute({ command: 'image.setSteps', args: { id, steps: [on] }, ...pia })
+        session.runSteps(id, pia)
+        await idle()
+        session.turnEnded(pia.turn, '小派：开启调色')
+        const made = shownResult(image()!)!.asset
+        expect(session.bus.undo(user)).toMatchObject({ ok: true })
+        expect([image()!.steps, shownResult(image()!)!.asset, image()!.outputs['s']!.asset]).toEqual([[off], base, old])
+        expect(session.redo('user')).toMatchObject({ ok: true })
+        expect([image()!.steps, shownResult(image()!)!.asset, choices(image()!)]).toEqual([[on], made, [made, old]])
+      })
+
+      it('leaves a step disabled by the person after the turn with its chosen result intact', async () => {
+        const { session, id, idle, image, run } = await edited([step('s', PAID)])
+        await run()
+        session.turnBegan(pia.turn, pia.actor)
+        session.runSteps(id, pia, again)
+        await idle()
+        session.turnEnded(pia.turn, '小派：放大')
+        const made = shownResult(image()!)!.asset
+        const off = { ...step('s', PAID), on: false }
+        session.execute({ command: 'image.setSteps', args: { id, steps: [off] } }, undefined)
+        expect(session.bus.undoTurn(pia.turn, user)).toMatchObject({ ok: false, code: 'conflict' })
+        expect([image()!.steps, image()!.outputs['s']!.asset]).toEqual([[off], made])
+      })
+
+      it('shows the new paid result when the upstream step regenerated a previous input', async () => {
+        const a = picture()
+        let toneA = true
+        const make: MakeStep = async (s, input) => {
+          const result = await makeOne(s, input)
+          if (s.id === 'tone' && toneA) await writeFile(result.made.outputs[0]!.path, a)
+          return result
+        }
+        const using = { ...backends, steps: stepsOf(make) }
+        const chain = (brightness: number) => [step('tone', FREE, { brightness }), step('s', PAID)]
+        const { session, id, run, image } = await edited(chain(0), {}, using)
+        await run()
+        const oldA = shownResult(image()!)!.asset
+        toneA = false
+        session.execute({ command: 'image.setSteps', args: { id, steps: chain(1) } }, undefined)
+        await run()
+        const oldB = shownResult(image()!)!.asset
+        await session.close()
+        const reopened = await open(APP_NODE_TYPES, using)
+        const active = reopened.session
+        const saved = () => readImage(active.bus.document.nodes[id])!
+        toneA = true
+        active.turnBegan(pia.turn, pia.actor)
+        active.bus.execute({ command: 'image.setSteps', args: { id, steps: chain(0) }, ...pia })
+        active.runSteps(id, pia)
+        await reopened.idle()
+        active.turnEnded(pia.turn, '小派：调色后重绘')
+        const [made, ...kept] = choices(saved())
+        expect(kept).toEqual([oldB, oldA])
+        expect(shownResult(saved())!.asset).toBe(made)
+        expect(active.bus.undo(user)).toMatchObject({ ok: true })
+        expect(shownResult(saved())!.asset).toBe(oldB)
+        expect(active.redo('user')).toMatchObject({ ok: true })
+        expect(shownResult(saved())!.asset).toBe(made)
+      })
+
+      it('keeps the two sides of a tone change but not subsequent slider previews across a restart', async () => {
+        const { session, id, idle, image, run } = await edited([step('s')])
+        vi.useFakeTimers({ toFake: ['Date'] })
+        await run()
+        const old = shownResult(image()!)!.asset
+        const tone = (brightness: number) => ({ id, steps: [step('s', FREE, { brightness })] })
+        vi.advanceTimersByTime(100)
+        session.turnBegan(pia.turn, pia.actor)
+        session.bus.execute({ command: 'image.setSteps', args: tone(1), ...pia })
+        session.runSteps(id, pia)
+        await idle()
+        session.turnEnded(pia.turn, '小派：调色')
+        const made = shownResult(image()!)!.asset
+        expect(session.bus.undo(user)).toMatchObject({ ok: true })
+        expect([shownResult(image()!)!.asset, image()!.steps[0]!.settings]).toEqual([old, { brightness: 0 }])
+        expect(session.redo('user')).toMatchObject({ ok: true })
+        expect([shownResult(image()!)!.asset, choices(image()!)]).toEqual([made, [made, old]])
+        await session.close()
+        const reopened = await open()
+        const saved = () => readImage(reopened.session.bus.document.nodes[id])!
+        for (const value of [2, 3]) {
+          vi.advanceTimersByTime(100)
+          reopened.session.execute({ command: 'image.setSteps', args: tone(value) }, undefined)
+          reopened.session.runSteps(id)
+          await reopened.idle()
+        }
+        expect(choices(saved())).toEqual([shownResult(saved())!.asset, made, old])
+        const unused = (await reopened.session.unusedFiles([])).map((f) => f.name)
+        expect(unused).not.toContain(made)
+        expect(unused).not.toContain(old)
+      })
+
+      it('keeps the choice in the history of the account which started the turn', async () => {
+        const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
+        const id = create({ ...params(), results: [{ asset: await photo(session), width: 40, height: 30 }], steps: [step('s', PAID)] })
+        const shown = () => shownResult(readImage(session.bus.document.nodes[id])!)!.asset
+        session.runSteps(id, { actor: 'user:ann', account: 'ann' })
+        await idle()
+        const old = shown()
+        const ann = { ...pia, actor: 'agent:ann', account: 'ann' } as const
+        session.turnBegan(ann.turn, ann.actor)
+        session.runSteps(id, ann, again)
+        await idle()
+        session.turnEnded(ann.turn, '小派：放大')
+        const made = shown()
+        const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account, only: true }, { task: ann.turn })
+        expect(undo('bo')).toMatchObject({ code: 'denied' })
+        expect(shown()).toBe(made)
+        expect(undo('ann')).toMatchObject({ ok: true })
+        expect(shown()).toBe(old)
+      })
     })
 
     it('makes a current step again when asked, adding to the results it has, and counts what each run cost', async () => {

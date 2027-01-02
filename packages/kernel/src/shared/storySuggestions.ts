@@ -8,7 +8,7 @@ const anchor = z.strictObject({ start: z.int().nonnegative(), end: z.int().nonne
 export const suggestionSchema = z.strictObject({
   id: z.string().min(1),
   requestId: z.string().min(1).max(256).optional(),
-  created: z.number().finite().nonnegative(),
+  created: z.number().nonnegative(),
   by: z.string().min(1),
   title: z.string(),
   source: z.string(),

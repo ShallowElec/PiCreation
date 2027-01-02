@@ -363,7 +363,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ...(options.sampleBoard ? ['--sample-board', options.sampleBoard] : []),
         ...plugins,
       ],
-      workerArgs: (project) => worker.clientFor(project, projects),
+      workerArgs: (project, signal) => worker.clientFor(project, projects, signal),
       max: options.maxProjects,
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
@@ -394,6 +394,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ),
       log,
     })
+    await lifecycle.recover()
     /** The requests being answered, and what is written for a page or a kernel that may be gone before it is done. */
     const writing = new Set<Promise<unknown>>()
     /** `work`, which `close` waits for. */
@@ -499,6 +500,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         people,
         worker,
         archive: new Archive(root),
+        inTurn: (account, work) => lifecycle.forAccount(account, work),
         lessened: endPending,
         online,
         presenceChanged: (notify) => {
@@ -864,11 +866,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
-     * Sends `account` on to the project it opened last, or the newest it owns; one is made when none is there, as on its
+     * Sends a person on to the project they opened last, or the newest they own; one is made when none is there, as on their
      * first visit. A device that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
      */
-    async function home(res: ServerResponse, account: Account, joined: boolean) {
+    async function home(req: IncomingMessage, res: ServerResponse, { account, device }: Caller, joined: boolean) {
       let project = await lifecycle.last(account.id)
+      if (account.disabled || account.archived || devices.get(device.id) !== device) return notSignedIn(req, res)
       if (!project) {
         const made = making.get(account.id) ?? lifecycle.create(account.id, true).finally(() => making.delete(account.id))
         making.set(account.id, made)
@@ -1095,7 +1098,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (safe && pathname === '/') {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res, { href: '/join', text: '我已有账号' })
-        return home(res, who.account, url.searchParams.has('joined'))
+        return home(req, res, who, url.searchParams.has('joined'))
       }
       const call = /^\/gateway\/rpc\/([^/]+)$/.exec(pathname)?.[1]
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {

@@ -286,21 +286,26 @@ test('in the smallest window the wheel scrolls an empty canvas’s platforms dow
   }
 })
 
+async function dropPicture(app: ElectronApplication, window: Page, width: number, height: number) {
+  const png = await app.evaluate(
+    ({ nativeImage }, size) => Array.from(nativeImage.createFromBitmap(Buffer.alloc(size.width * size.height * 4, 0x80), size).toPNG()),
+    { width, height },
+  )
+  const dataTransfer = await window.evaluateHandle((bytes) => {
+    const data = new DataTransfer()
+    data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
+    return data
+  }, png)
+  const at = { clientX: 512, clientY: 320 }
+  await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+  await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+  await expect(node(window, 'lighthouse')).toBeVisible()
+}
+
 test('a picture brought in on an empty canvas takes the place of what it starts with, which would cover it', async () => {
   const { app, window, start } = await smallFirstRun()
   try {
-    const png = await app.evaluate(({ nativeImage }) =>
-      Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
-    )
-    const dataTransfer = await window.evaluateHandle((bytes) => {
-      const data = new DataTransfer()
-      data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
-      return data
-    }, png)
-    const at = { clientX: 512, clientY: 320 }
-    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
-    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
-    await expect(node(window, 'lighthouse')).toBeVisible()
+    await dropPicture(app, window, 64, 64)
     await expect(start).toHaveCount(0)
   } finally {
     await app.close()
@@ -2588,6 +2593,28 @@ test('a toast about a selected card at the bottom shows at the top, clear of the
     if (!card || !shown) throw new Error('no card or no toast')
     // The card reaches down into the band above the window's bottom where toasts show.
     expect({ low: card.y + card.height > h - 64 - shown.height, covered: overlap(card, shown) }).toEqual({ low: true, covered: false })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a toast stays beside a 9:16 card that reaches both the top and bottom of a short window', async () => {
+  const { app, window } = await smallFirstRun()
+  try {
+    await dropPicture(app, window, 90, 160)
+    const selected = window.locator('.node.selected')
+    await expect(selected).toBeVisible()
+    await stillCamera(window)
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多', exact: true }).click()
+    await window.getByText('拖出到其他应用', { exact: true }).click()
+    const toast = window.locator('.toasts p', { hasText: '拖到桌面或其他应用' })
+    await expect(toast).toBeInViewport({ ratio: 1 })
+    const card = await selected.boundingBox()
+    const shown = await toast.boundingBox()
+    if (!card || !shown) throw new Error('no card or no toast')
+    expect(card.y).toBeLessThan(64 + shown.height)
+    expect(card.y + card.height).toBeGreaterThan(640 - 64 - shown.height)
+    expect(overlap(card, shown)).toBe(false)
   } finally {
     await app.close()
   }

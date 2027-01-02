@@ -5,7 +5,7 @@ import { LeaveQuestion } from './chrome/LeaveQuestion'
 import { mount } from './fakeDom'
 import { saveBeforeLeaving, saveToLeave } from './leave'
 import { Store } from './store'
-import { changed, register, saveAll, saveToOpen, useFailedSave } from './unsaved'
+import { changed, LONGEST, register, saveAll, saveToOpen, useFailedSave } from './unsaved'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 const unloads = vi.hoisted(() => {
@@ -18,10 +18,13 @@ const unloads = vi.hoisted(() => {
   return listeners
 })
 
-const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+let store: Store
 const forget: (() => void)[] = []
 
-beforeEach(() => void vi.useFakeTimers())
+beforeEach(() => {
+  vi.useFakeTimers()
+  store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+})
 afterEach(() => {
   vi.useRealTimers()
   vi.stubGlobal('document', { activeElement: null })
@@ -65,13 +68,63 @@ it('waits for the commands on their way, though nothing else is left', async () 
   expect(isDone).toBe(true)
 })
 
-it('saves what a field gives only as it is left, and puts the person back in it', async () => {
+it('warns when an offline command outlives the save deadline, not just because the page is offline', async () => {
+  store.set({ online: false })
+  const answer = Promise.withResolvers<void>()
+  const sent = store.noteSending(answer.promise)
+  expect(await leave(LONGEST)).toEqual(['项目：还有改动未收到保存确认'])
+  answer.resolve()
+  await sent
+  expect(await saveToLeave(store)).toEqual([])
+})
+
+it('does not call a change unsaved when only the broadcast of the acknowledged command is late', async () => {
+  await store.noteSending(Promise.resolve({ rev: 1 }))
+  expect(await leave(LONGEST)).toEqual([])
+  store.set({ rev: 1 })
+})
+
+it('warns about a command sent while an earlier edit was being saved', async () => {
+  holding('剧本：正在保存', 100)
+  const saving = saveToLeave(store)
+  const answer = Promise.withResolvers<void>()
+  const sent = store.noteSending(answer.promise)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(await saving).toEqual(['项目：还有改动未收到保存确认'])
+  answer.resolve()
+  await sent
+})
+
+it.each(['', '海鸥'])('saves a field on blur, restores focus and reports anything typed meanwhile: %j', async (more) => {
   const held = holding('', 10)
   const did: string[] = []
-  const activeElement = { blur: () => did.push((held.words = '灯塔')), focus: () => did.push('back') }
+  let typed = '灯塔'
+  const activeElement = {
+    blur: () => {
+      if (typed) did.push((held.words = typed))
+      typed = ''
+    },
+    focus: () => did.push('back'),
+  }
   vi.stubGlobal('document', { activeElement })
-  expect(await leave(10)).toEqual([])
-  expect([did, held.words]).toEqual([['灯塔', 'back'], ''])
+  const saving = saveToLeave(store)
+  typed = more
+  await vi.advanceTimersByTimeAsync(10)
+  expect(await saving).toEqual(more ? [more] : [])
+  expect([did, held.words]).toEqual([['灯塔', 'back', ...(more ? [more] : []), 'back'], more])
+})
+
+it('asks before a browser closes over an unanswered command that has no draft', async () => {
+  const answer = Promise.withResolvers<void>()
+  const sent = store.noteSending(answer.promise)
+  saveBeforeLeaving(store)
+  const preventDefault = vi.fn()
+  unloads.at(-1)!({ preventDefault })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  answer.resolve()
+  await sent
+  unloads.at(-1)!({ preventDefault })
+  expect(preventDefault).toHaveBeenCalledOnce()
 })
 
 it('asks about a new edit made while saving the previous one before a project switch', async () => {

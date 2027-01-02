@@ -111,14 +111,19 @@ it('shows a billed machine in a session with its cost and idle countdown, and ta
   expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: MACHINE.id, from: CANVAS })
 })
 
-it('shows in the header of a film’s pages', () => {
-  const { store } = pills([MACHINE])
-  store.set({ documentId: 'document', doc: { nodes: {}, edges: {} }, rev: 0, project: { name: '潮汐来信', dir: '/projects/tide' } })
-  expect(mount(<Header store={store} />).text()).toContain('机房')
+it('shows in the header of a film’s pages', async () => {
+  const { store, shown } = pills([MACHINE])
+  await shown.settle(() =>
+    store.set({ documentId: 'document', doc: { nodes: {}, edges: {} }, rev: 0, project: { name: '潮汐来信', dir: '/projects/tide' } }),
+  )
+  shown.show(<Header store={store} />)
+  await shown.settle()
+  expect(shown.text()).toContain('机房')
 })
 
-it('says 生成中 while a job holds the idle countdown', () => {
+it('says 生成中 while a job holds the idle countdown', async () => {
   const { shown } = pills([{ ...MACHINE, idle: { since: null, shutdownAt: null } }])
+  await shown.settle()
   expect(shown.text()).toContain('生成中')
 })
 
@@ -129,13 +134,15 @@ it('keeps the machine on 15 minutes longer', async () => {
   expect(keep).toHaveBeenCalledExactlyOnceWith(MACHINE.id, 15)
 })
 
-it('shows a failed shutdown on the pill', () => {
+it('shows a failed shutdown on the pill', async () => {
   const { shown } = pills([{ ...MACHINE, idle: { ...MACHINE.idle!, shutdown: { at: NOW, failed: 'shutdown: Access denied' } } }])
+  await shown.settle()
   expect(shown.text()).toContain('关机失败')
 })
 
-it('says a billed machine the app lost the connection to is out of reach, not running, with the next try as a countdown', () => {
+it('says a billed machine the app lost the connection to is out of reach, not running, with the next try as a countdown', async () => {
   const { shown } = pills([{ ...MACHINE, state: { state: 'lost', retries: 2, retryAt: NOW + 5000 }, idle: undefined }])
+  await shown.settle()
   expect(shown.text()).toContain('连接中断')
   expect(shown.text()).toContain('5 秒')
   expect(shown.text()).not.toContain('重试')
@@ -146,19 +153,22 @@ it('says a billed machine the app lost the connection to is out of reach, not ru
 it.each<[string, Partial<MachineInfo>, string]>([
   ['the countdown to its shutdown', {}, '机房：运行中，5 分钟后空闲关机。'],
   ['a lost connection', { state: { state: 'lost', retries: 2, retryAt: NOW + 5000 }, idle: undefined }, '机房：连接中断。'],
-])('says %s in the tip too, as a narrow header has room for the figures alone', (_, more, said) => {
+])('says %s in the tip too, as a narrow header has room for the figures alone', async (_, more, said) => {
   const { shown } = pills([{ ...MACHINE, ...more }])
+  await shown.settle()
   expect(shown.tagged('button')[0]!['data-tip']).toContain(said)
 })
 
-it('shows no pill for a machine that shut itself down', () => {
+it('shows no pill for a machine that shut itself down', async () => {
   const { shown } = pills([{ ...MACHINE, state: { state: 'stopped' }, idle: undefined }])
+  await shown.settle()
   expect(shown.text()).toBe('')
 })
 
-it('shows two pills at most, then how many more', () => {
+it('shows two pills at most, then how many more', async () => {
   const ids = ['m-aaaaaaaaaa', 'm-bbbbbbbbbb', 'm-cccccccccc', 'm-dddddddddd']
   const { shown } = pills(ids.map((id, i) => ({ ...MACHINE, id, name: `机器${i + 1}` })))
+  await shown.settle()
   expect(shown.text()).toContain('机器2')
   expect(shown.text()).not.toContain('机器3')
   // The second count is for a header with room for one pill, which its style shows instead.

@@ -6,6 +6,7 @@ import { Components } from '../components'
 import { serve } from '../http'
 import { card, shot } from '../fakeFilm'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
+import { KeptSources } from '../keptSources'
 import { fileSays, labelFile } from '../label/file'
 import { whiteOf } from '../label/testing'
 import { aiLabel, APP } from '../shared/aiLabel'
@@ -24,7 +25,7 @@ import { Project } from '../project'
 
 /** What the disk does in place of a write of `text`, or as a file is copied, while a test says so. */
 const disk = vi.hoisted(() => ({
-  write: undefined as ((data: unknown) => void) | undefined,
+  write: undefined as ((data: unknown, path: unknown) => void | Promise<void>) | undefined,
   copy: undefined as (() => Promise<void>) | undefined,
 }))
 vi.mock(import('node:fs/promises'), async (original) => {
@@ -32,7 +33,7 @@ vi.mock(import('node:fs/promises'), async (original) => {
   return {
     ...actual,
     writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
-      disk.write?.(args[1])
+      if (disk.write) await disk.write(args[1], args[0])
       return actual.writeFile(...args)
     },
     copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
@@ -910,6 +911,56 @@ it('does one film job at a time, and counts it as work until it ends', async () 
   expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0, exports: [], unsaved: false })
 })
 
+it('refuses edits and history from another page while the old project is closing', async () => {
+  const changed = replaceEpisode(film, { ...activeEpisode(film), name: '启航' })
+  await save(changed)
+  expect(await kernel.undo()).toMatchObject({ ok: true })
+  const { document, documentId, project, rev } = await kernel.session()
+  const { finish } = await exporting()
+  const stopping = Promise.withResolvers<void>()
+  vi.mocked(ProcessSupervisor.prototype.stop).mockImplementation(async () => stopping.resolve())
+  const page = { principal: owner, client: 'page-b' }
+  const send = (command: string, args: unknown) => kernel.dispatch('execute', [{ command, args, documentId, baseRev: rev }], page)
+  // This command gets past the initial project lookup but not its asynchronous file lookup.
+  vi.spyOn(KeptSources.prototype, 'into').mockReturnValueOnce(stopping.promise.then(() => undefined))
+  const { type, position, params } = card('late')
+  const pending = send('node.create', { type, position, params })
+  const opening = kernel.dispatch('newProject', [], { principal: owner, client: 'page-a' })
+  try {
+    await stopping.promise
+    await expect(pending).rejects.toMatchObject({ code: 'unavailable' })
+    const args = filmEdit(readFilm(document.nodes).film, changed, document.nodes, 1)
+    await expect(send('film.save', args)).rejects.toMatchObject({ code: 'unavailable' })
+    for (const action of ['undo', 'redo']) await expect(kernel.dispatch(action, [rev], page)).rejects.toMatchObject({ code: 'unavailable' })
+  } finally {
+    finish()
+    await opening
+  }
+  await kernel.openProject(project.dir)
+  expect((await kernel.session()).document).toEqual(document)
+})
+
+it('saves an export already in the project before switching to another project', async () => {
+  const { project } = await kernel.session()
+  const { job, finish } = await exporting()
+  const taken = Promise.withResolvers<string>()
+  const { takeFile } = Project.prototype
+  vi.spyOn(Project.prototype, 'takeFile').mockImplementationOnce(async function (this: Project, file, signal) {
+    const asset = await takeFile.call(this, file, signal)
+    taken.resolve(asset)
+    await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+    return asset
+  })
+  const end = ended()
+  finish()
+  const asset = await taken.promise
+  await kernel.newProject()
+  expect(await end).toMatchObject({ id: job.id, state: 'done' })
+  await kernel.openProject(project.dir)
+  expect((await saved()).exports).toMatchObject([{ id: job.id, video: { asset } }])
+  expect((await stat(kernel.assetPath(asset)!)).size).toBeGreaterThan(0)
+})
+
 it('ends an export and removes its files when another project opens, and tells the pages there', async () => {
   const { job } = await exporting()
   // By that name the next kernel would know it as this one's, had this one been killed.
@@ -1027,6 +1078,78 @@ it('gives a film and its captions one name, which neither has in the folder yet,
   await writeFile(join(folder, '验片.srt'), 'of another film')
   await saveFilm()
   expect((await readdir(folder)).toSorted()).toEqual(['验片 (2).srt', '验片 (2).webm', '验片.srt'])
+})
+
+it('keeps the last whole character of a long film name in downloads and repeated saves', async () => {
+  const base = `${'a'.repeat(119)}\u{20bb7}`
+  cut = { ...cut, name: `${base}cut` }
+  const { job, folder, saveFilm } = await captioned()
+  const url = (await kernel.dispatch('prepareFilm', [job.id], { principal: owner })) as string
+  expect(kernel.download(url.split('/')[2]!)!.name).toBe(`${base}.webm`)
+  await saveFilm()
+  await saveFilm()
+  expect((await readdir(folder)).toSorted()).toEqual([`${base} (2).srt`, `${base} (2).webm`, `${base}.srt`, `${base}.webm`])
+})
+
+it('moves on from film and caption names the disk refuses but does not list', async () => {
+  const { folder, saveFilm } = await captioned()
+  const taken = new Set([join(folder, '验片.srt'), join(folder, '验片 (2).webm')])
+  onTestFinished(() => void (disk.write = undefined))
+  disk.write = (_, path) => {
+    if (typeof path === 'string' && taken.delete(path)) throw Object.assign(new Error('file exists'), { code: 'EEXIST' })
+  }
+  await saveFilm()
+  expect((await readdir(folder)).toSorted()).toEqual(['验片 (3).srt', '验片 (3).webm'])
+})
+
+it('saves two films concurrently without recopying either when another caption takes their first choice of name', async () => {
+  const { folder, made, subtitles, saveFilm } = await captioned()
+  const both = Promise.withResolvers<void>()
+  let claims = 0
+  const copied = vi.fn(async () => undefined)
+  onTestFinished(() => {
+    disk.copy = undefined
+    disk.write = undefined
+  })
+  disk.copy = copied
+  disk.write = async (_, path) => {
+    if (path !== join(folder, '验片.webm')) return
+    if (++claims === 2) {
+      disk.write = undefined
+      await writeFile(join(folder, '验片.srt'), 'other')
+      both.resolve()
+    }
+    await both.promise
+  }
+  await Promise.all([saveFilm(), saveFilm()])
+  expect(copied).toHaveBeenCalledTimes(2)
+  expect((await readdir(folder)).toSorted()).toEqual(['验片 (2).srt', '验片 (2).webm', '验片 (3).srt', '验片 (3).webm', '验片.srt'])
+  expect(await readFile(join(folder, '验片.srt'), 'utf8')).toBe('other')
+  for (const base of ['验片 (2)', '验片 (3)']) {
+    expect(await readFile(join(folder, `${base}.webm`))).toEqual(made)
+    expect(await readFile(join(folder, `${base}.srt`), 'utf8')).toBe(subtitles)
+  }
+})
+
+it('clears the unfinished film on restart if the app stopped during the copy', async () => {
+  const { folder, saveFilm } = await captioned()
+  const copied = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<void>()
+  disk.copy = () => {
+    disk.copy = undefined
+    copied.resolve()
+    return stopped.promise
+  }
+  const saving = saveFilm()
+  try {
+    await copied.promise
+    await kernel.close()
+    kernel = await start()
+    await vi.waitFor(async () => expect(await readdir(folder)).toEqual([]))
+  } finally {
+    stopped.reject(new Error('interrupted'))
+    await expect(saving).rejects.toThrow()
+  }
 })
 
 it('leaves nothing of a film whose captions the disk has no room for, and what was there', async () => {

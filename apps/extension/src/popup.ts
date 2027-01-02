@@ -244,7 +244,22 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
 
 /** Draws the popup in `root` and keeps it current with what each click leads to. */
 export function mount(root: HTMLElement): void {
-  const draw = (work: Promise<View>) => void work.then((view) => root.replaceChildren(...render(view)))
+  let current: View
+  const show = (view: View) => {
+    current = view
+    root.replaceChildren(...render(view))
+  }
+  const draw = (work: Promise<View>, from?: OfferView) =>
+    void work.then((next) => {
+      if (!from || current === from) return show(next)
+      // Another pick finished first. Keep its waiting rows, but never return to an offer the user left.
+      if (current.kind !== 'offer' || current.kernel !== from.kernel || current.offer.id !== from.offer.id) return
+      if (next.kind !== 'offer') return show(next)
+      const waiting = new Map<string, SiteFileOffer>()
+      for (const file of current.offer.files) if (file.asked === 'waiting') waiting.set(file.id, file)
+      const files = next.offer.files.map((file) => waiting.get(file.id) ?? file)
+      show({ ...next, offer: { ...next.offer, files } })
+    })
 
   function item(label: string, detail: string, onClick: () => void): HTMLButtonElement {
     const button = element('button', '', 'item')
@@ -272,7 +287,7 @@ export function mount(root: HTMLElement): void {
     const again = element('button', '↻', 'icon')
     again.title = '重新配对'
     again.setAttribute('aria-label', '重新配对')
-    again.addEventListener('click', () => root.replaceChildren(...render({ kind: 'pair', address })))
+    again.addEventListener('click', () => show({ kind: 'pair', address }))
     const row = element('div', '', 'fault')
     row.append(said, again)
     return row
@@ -284,7 +299,7 @@ export function mount(root: HTMLElement): void {
       const { offer } = view
       const picked = (choice: Choice) => {
         root.querySelector('.note')?.replaceChildren('正在加入下载队列…')
-        draw(pick(view, choice))
+        draw(pick(view, choice), view)
       }
       return [
         element('h1', offer.card.name),

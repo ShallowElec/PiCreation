@@ -426,6 +426,27 @@ test('Enter on a draft, the run shortcut and Space on its finished card uncover 
   }
 })
 
+test('a long conversation leaves the open minimap clear and grows back when it folds', async () => {
+  const { app, window, say } = await beside()
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await say('雾中灯塔，远处是海岸。\n'.repeat(30))
+    await expect(endOf(window)).toBeVisible(TWO_RUNS)
+    const talk = window.locator('.ask-panel')
+    const bottom = () => talk.evaluate((el) => el.getBoundingClientRect().bottom)
+    await window.getByRole('button', { name: /^展开小地图/ }).click()
+    const map = window.getByRole('application', { name: '小地图' })
+    await expect(map).toBeVisible()
+    const top = await map.evaluate((el) => el.getBoundingClientRect().top)
+    expect(await bottom()).toBeLessThan(top)
+    await window.getByRole('button', { name: /^收起小地图/ }).click()
+    await expect(map).toHaveCount(0)
+    await expect.poll(bottom).toBeGreaterThan(top)
+  } finally {
+    await app.close()
+  }
+})
+
 test('what the agent adds to the sample board lands with its control row clear of the zoom pill', async () => {
   const app = await launch(undefined, FAKE_AGENT)
   try {

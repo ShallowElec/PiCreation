@@ -19,6 +19,7 @@ export function documentRoutes(
   parts: Pick<
     KernelParts,
     | 'current'
+    | 'projects'
     | 'backends'
     | 'plugins'
     | 'contributions'
@@ -87,7 +88,7 @@ export function documentRoutes(
         // The project's folder is a path on the kernel's machine, so only whoever may edit the project is told it.
         project: {
           name: s.project.name,
-          dir: scopes.includes('edit') ? s.project.dir : '',
+          dir: scopes.includes('edit') ? await parts.projects.shownDir(s.project.dir) : '',
           ...(ctx.principal?.projectOwner === undefined ? {} : { owner: ctx.principal.projectOwner }),
         },
         documentId: s.documentId,

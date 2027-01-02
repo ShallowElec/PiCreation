@@ -73,7 +73,7 @@ function newLibrary(moveJournal?: string): Projects {
     workspace,
     ...(moveJournal ? { moveJournal } : {}),
     persons,
-    open: () => open,
+    open: () => (open === null ? null : { dir: open, chosen: open }),
     close: () => {
       open = null
       return Promise.resolve()

@@ -17,7 +17,7 @@ import {
 } from '@picreation/core'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry } from '@picreation/plugin-api'
 import { callUnderWay, type Activity } from './activity'
-import { atMost, changesOf, nameOf as nameIn, pictureChange, shownOn, turnWords } from './activityChanges'
+import { atMost, changesOf, nameOf as nameIn, pictureChange, shownOn, TurnName } from './activityChanges'
 import { AgentColours } from './agentColours'
 import type { AgentModes } from './agentModes'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -53,8 +53,9 @@ import {
   type ActivityEntry,
   type ActivityPage,
   type ActivityView,
+  type StepChoice,
 } from './shared/activity'
-import { PIA, PRIVATE_TURN } from './shared/agent'
+import { builtinAgent, PIA } from './shared/agent'
 import type { History, HistoryNews, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
@@ -185,7 +186,7 @@ export class Session {
   /** Tells the pages that another step may be the next to undo, though the document is as it was. */
   readonly #stepsMoved: () => void
   /** The turns of 小派's, with the cards each drew anew, and once it is over what it is called where what it did has no words. */
-  readonly #turns = new Map<string, { redrawn: Set<string>; label?: string }>()
+  readonly #turns = new Map<string, TurnName & { actor: Actor }>()
   /** The cards each step was taken back of one by one (`UndoParts.nodes`). */
   readonly #partsUndone = new Map<number, Set<string>>()
   /** All changes of the entries that leave some out (`atMost`). */
@@ -322,6 +323,13 @@ export class Session {
       costs,
       runs,
       labelOf: (assets) => this.#results.labelOf(assets),
+      stepTurn: (origin) => {
+        const { turn, actor, account } = origin
+        if (turn === undefined || this.#turns.get(turn)?.actor !== actor) return
+        if (accountNeeded ? !account : account !== undefined && account !== OWNER) return
+        if (actor !== builtinAgent(accountNeeded ? account : undefined)) return
+        return (before, choice) => this.#redrawn(origin, before, choice)
+      },
       estimated: (node, run, account, shown) => this.#estimates.estimated(node, 'steps', run, account, shown),
     })
     const jobs = this.#jobs
@@ -353,9 +361,11 @@ export class Session {
         .join()
     let told = ''
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
+      // An export already in the project still needs its record saved, without waking the closing session.
+      if (this.#edits.closed) return this.#edits.save()
       const isTravel = broadcast.command === 'undo' || broadcast.command === 'redo'
       // What is left or back of a turn may be less or more than it was last named after.
-      if (isTravel) for (const [turn, { label }] of this.#turns) if (label !== undefined) this.#nameTurn(turn)
+      if (isTravel) bus.nameTurns((turn, changes) => this.#turns.get(turn)?.of(changes, bus.document))
       update({ broadcast, history: this.history() })
       costs.changed(broadcast.changes)
       this.runs.recheck()
@@ -401,7 +411,7 @@ export class Session {
 
   /** `actor`, 小派, is at work on `turn` till `turnEnded`: none of its turns is the person's to undo by then. */
   turnBegan(turn: string, actor: Actor): void {
-    this.#turns.set(turn, { redrawn: new Set() })
+    this.#turns.set(turn, Object.assign(new TurnName(), { actor }))
     this.bus.startTurn(turn, actor)
     this.#stepsMoved()
   }
@@ -417,13 +427,12 @@ export class Session {
 
   /** Names what stands of `turn` after what that did. */
   #nameTurn(turn: string): void {
-    const { redrawn, label } = this.#turns.get(turn) ?? {}
-    const did = label === PRIVATE_TURN ? undefined : turnWords(this.bus.turnChanges(turn), this.bus.document, redrawn)
-    this.bus.nameTurn(turn, did ? `${PIA}${did}` : label)
+    const label = this.#turns.get(turn)?.of(this.bus.turnChanges(turn), this.bus.document)
+    this.bus.nameTurn(turn, label)
   }
 
   /** Has the picture a run of 小派's put in the place of another, which `before` shows, go back with its turn, though it comes after. */
-  #redrawn({ turn, account, call }: RunOrigin, before: NodeRecord): void {
+  #redrawn({ turn, account, call, actor }: RunOrigin, before: NodeRecord, choice?: StepChoice): void {
     const known = turn === undefined ? undefined : this.#turns.get(turn)
     const after = this.bus.document.nodes[before.id]
     // A card the turn made goes or stays as a whole.
@@ -434,8 +443,14 @@ export class Session {
       { label: known.label ?? PIA, ...this.stepAccount(account) },
     )
     if (step === undefined) return
-    known.redrawn.add(before.id)
-    if (call !== undefined) this.#madeIn(step, runEntry(call, before.id))
+    if (!choice) known.redrawn.add(before.id)
+    if (call !== undefined) {
+      const entry = runEntry(call, before.id)
+      this.#madeIn(step, entry)
+      const run = choice && this.activity?.get(entry)
+      if (choice && run?.kind === 'run' && run.title === EDIT_RUN && run.turn === turn && run.account === account && run.actor === actor)
+        this.activity?.amend(entry, { stepChoices: [...(run.stepChoices ?? []), choice] })
+    }
     if (known.label === undefined) return
     this.#nameTurn(turn)
     this.#stepsMoved()
@@ -838,7 +853,7 @@ export class Session {
   /** Lets no request leave any more, and waits for those just sent to be answered, before the plugins stop as the app quits. */
   hold(): Promise<void> {
     this.#keeping = true
-    this.#end()
+    this.#edits.close()
     return this.#paid.hold()
   }
 
@@ -923,19 +938,14 @@ export class Session {
     const unwatched = new Unwatched(now)
     // In the same tick, before the runs hear their requests fail, so they are kept rather than forgotten as failed.
     this.#keeping = true
-    this.#end()
+    this.#edits.close()
     this.#paid.end()
     this.#ending.abort(unwatched)
     for (const run of this.runs.states()) if (run.state !== 'failed') this.runs.cancel(run.node, unwatched)
     await Promise.all([this.runs.settled(), this.films.close(), this.#depth.close(), ...this.#beside])
+    this.#unsubscribe()
     this.#recovery.keepForNext(quitting)
     await this.flush()
-  }
-
-  /** Stops telling the pages anything and saving the document. */
-  #end(): void {
-    this.#edits.close()
-    this.#unsubscribe()
   }
 
   /**

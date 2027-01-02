@@ -5,6 +5,7 @@ import { directConnect, easyTierStatus } from '../collaboration/easyTier'
 import { EasyTierKeys } from '../collaboration/easyTierKeys'
 import { Room } from '../collaboration/room'
 import { collaborationVault, projectKey } from '../collaboration/storage'
+import { savedDrafts } from '../collaboration/sync'
 import { checkService, fingerprint, inspect, inviteLink, pinned, stun, type Review } from '../collaboration/trust'
 import type { KernelParts } from '../parts'
 import { EASY_TIER_PLUGIN } from '../plugins'
@@ -153,6 +154,12 @@ export function collaborationRoutes(
   }
   const handlers: Handlers<typeof collaborationCalls> = {
     peerSettings: settings,
+    async peerSavedDrafts(ctx) {
+      // The desktop keychain belongs to its launch owner, not to an agent or a signed-in server account.
+      if (ctx.agent || ctx.principal?.acting || ctx.principal?.account !== undefined)
+        throw new KernelError('forbidden', '仅限本机所有者查看协作草稿')
+      return savedDrafts(await storage(ctx))
+    },
     async peerEnable(on, ctx) {
       const vault = await storage(ctx)
       return joining(ctx, async () => {

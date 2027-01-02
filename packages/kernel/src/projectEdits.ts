@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import {
   builtinCommands,
   CommandBus,
+  equal,
   type Actor,
   type Change,
   type Effect,
@@ -34,6 +35,8 @@ import {
   NOTHING_OFFERED,
   readImage,
   recipeSchema,
+  singleInput,
+  stepChain,
   type GridAxis,
   type ImageParams,
   type Offering,
@@ -46,7 +49,7 @@ import { invalidParams } from './shared/nodeTypes'
 import { readiness } from './shared/readiness'
 import { inWords, UNKNOWN } from './shared/reason'
 import { resolveRefs } from './shared/refs'
-import { mapCalls, type StepCallRecord } from './shared/steps'
+import { callOf, isSame, mapCalls, usedOf, type Output, type StepCallRecord } from './shared/steps'
 import { newTakes, otherLength } from './shared/takes'
 import type { StoredCut } from './shared/timeline'
 import { keepWordsOnUndo } from './shotCommands'
@@ -73,6 +76,43 @@ function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
   }
   const outputs = new Set(Object.values(before?.outputs ?? {}).map((r) => r.asset))
   return Object.values(current.outputs).some((r) => !outputs.has(r.asset))
+}
+
+/** A choice names a whole variant, not just its file. A field-wise merge must not mix it with a later choice. */
+function canRestoreChoice({ before, after }: Change, writes: readonly Change[], project: Pick<Project, 'peekAsset'>): boolean {
+  if (!before || !after || !('params' in before) || !('params' in after) || before.type !== IMAGE || after.type !== IMAGE) return true
+  if (before.params.outputs === after.params.outputs) return true
+  const current = readImage(before)
+  const next = readImage(after)
+  if (!current || !next) return true
+  for (const [id, selected] of Object.entries(next.outputs)) {
+    const prior = current.outputs[id]
+    if (!prior || equal(prior, selected)) continue
+    const choice = writes.findLast(({ before: was, after: left }) => {
+      if (!was || !left || !('params' in was) || !('params' in left)) return false
+      const a = (was.params as ImageParams).outputs?.[id]
+      const b = (left.params as ImageParams).outputs?.[id]
+      return a?.made?.kept && b?.made?.kept && !isSame(a, b)
+    })
+    if (!choice?.after || !('params' in choice.after)) continue
+    const expected = (choice.after.params as ImageParams).outputs[id]!
+    if (!isSame(prior, expected) || !equal(prior.variants, selected.variants)) return false
+    const uses = (p: ImageParams, { variants: _variants, ...result }: Output, recorded: Change['before']) => {
+      const link = stepChain(p).find((item) => item.step.id === id)
+      if (!link || link.step.kind !== expected.made.step.kind || !recorded || !('params' in recorded)) return false
+      // The turn can itself switch the step on or change what feeds it. A later edit doing so must still stand.
+      const saved = recorded.params as ImageParams
+      if (saved.steps?.find((s) => s.id === id)?.on !== link.step.on) return false
+      let used = link.used
+      if (link.input !== expected.made.input) {
+        if (stepChain(saved).find((item) => item.step.id === id)?.input !== link.input) return false
+        used = usedOf(link.output, expected.made.input, callOf(link.step))
+      }
+      return equal(used, result) && project.peekAsset(result.asset) && (!result.poster || project.peekAsset(result.poster))
+    }
+    if (!uses(current, prior, writes.at(-1)?.after) || !uses(next, selected, writes[0]?.before)) return false
+  }
+  return true
 }
 
 function linkedModels(recipe: Recipe | null, results?: Result[]): Set<string> | undefined {
@@ -185,6 +225,7 @@ export class ProjectEdits {
       (kind) => backends.steps.contribution(kind),
       (asset) => project.peekAsset(asset) !== null,
     )
+    const authorize = authorizer(grants)
     this.bus = new CommandBus([...builtinCommands, ...commands], {
       newId,
       idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
@@ -192,7 +233,11 @@ export class ProjectEdits {
       onListenerError: report,
       onStep,
       batch: currentBatch,
-      authorize: authorizer(grants),
+      // A caller may still hold this bus after the project switched. Only internal work may finish writing.
+      authorize: (by, command) =>
+        this.#closed && by.actor !== 'system' && command.effect !== 'read' ? '项目正在关闭' : authorize(by, command),
+      singleInput,
+      canRestore: (change, writes) => canRestoreChoice(change, writes, project),
       check: (changes, doc, historyFrom) =>
         nodeTypes.check(changes, doc) ??
         undoCutProblem(changes, doc, historyFrom) ??

@@ -82,6 +82,38 @@ it('hides collaboration until the local owner enables an available service', asy
   expect(shown.said()).not.toContain('协作')
 })
 
+it('shows and copies a saved draft only on request, without joining a room or submitting it', async () => {
+  vi.stubGlobal('navigator', { clipboard })
+  const value = '  渡轮已经离开。\n'
+  const read = vi.spyOn(api, 'peerSavedDrafts').mockResolvedValue({
+    drafts: [{ key: 'story:episode-1', value, status: 'sent' }],
+    unreadable: false,
+  })
+  const store = page(['view', 'edit', 'own', 'admin'])
+  store.set({ principal: { ...store.state.principal, id: 'owner', kind: 'owner', name: 'Owner' } })
+  const shown = mount(
+    <CollaborationProvider store={store}>
+      <CollaborationSettings store={store} />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  expect(read).not.toHaveBeenCalled()
+  await shown.click('查看本机草稿')
+  expect(shown.valueOf('草稿原文')).toBe(value)
+  expect(clipboard.writeText).not.toHaveBeenCalled()
+  await shown.click('复制草稿')
+  expect(clipboard.writeText).toHaveBeenCalledWith(value)
+  await shown.click('收起本机草稿')
+  expect(shown.tagged('textarea')).toEqual([])
+  await shown.click('查看本机草稿')
+  await shown.settle(() => store.set({ principal: { ...store.state.principal, account: 'other' } }))
+  expect(shown.tagged('textarea')).toEqual([])
+  expect(shown.said()).not.toContain('查看本机草稿')
+  expect(link).not.toHaveBeenCalled()
+  expect(api.peerDraft).not.toHaveBeenCalled()
+  expect(api.peerSubmit).not.toHaveBeenCalled()
+})
+
 it('offers EasyTier only after its plugin and runtime arrive and saves the local choice in either direction', async () => {
   const store = page()
   const settings = { available: true, enabled: true }
@@ -428,8 +460,7 @@ it('leaves the peer room when the open project changes', async () => {
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
-  store.set({ documentId: '0c0f501d-4d3b-4c29-9de1-d67d531282b2' })
-  await shown.settle()
+  await shown.settle(() => store.set({ documentId: '0c0f501d-4d3b-4c29-9de1-d67d531282b2' }))
   expect(api.peerLeave).toHaveBeenCalledWith(room.room)
 })
 
@@ -507,6 +538,38 @@ it('offers no field for a script the owner’s app cannot read, and no way to wr
   expect(shown.said()).not.toContain('确认覆盖项目版本')
 })
 
+it('keeps the storyboard editable when only the shared script is too large', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  const [, , receive] = link.mock.calls[0] as unknown as Parameters<typeof openPeerLink>
+  const update: PeerUpdate = {
+    state: { ...room, owner: false, permission: 'edit', phase: 'connected' },
+    signals: [],
+    outgoing: [],
+    document: {
+      project: '海边灯塔',
+      document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+      rev: 1,
+      name: '第一场',
+      items: [
+        { key: 'scene', kind: 'script', name: '剧本（内容过大，协作只读）', value: '', closed: true },
+        { key: 'shot', kind: 'shot', name: '镜头 1', value: '落潮' },
+      ],
+    },
+  }
+  await shown.settle(() => receive(update, 'direct'))
+  await shown.click('分镜')
+  await shown.type('镜头 1', '涨潮')
+  expect(api.peerDraft).toHaveBeenCalledWith(room.room, 'shot', '涨潮')
+})
+
 it('keeps a typed draft through a stale poll and shows the member’s short code', async () => {
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
   let update: ((value: PeerUpdate, connection: 'direct') => void) | undefined
@@ -543,22 +606,19 @@ it('keeps a typed draft through a stale poll and shows the member’s short code
   await shown.click('剧本')
   await shown.settle()
   expect(api.peerDraft).toHaveBeenLastCalledWith(room.room, 'scene', '雨停了。')
-  update?.(
-    {
-      state: { ...room, owner: false, permission: 'edit', phase: 'connected', code: '384 291' },
-      signals: [],
-      outgoing: [],
-      document: {
-        project: '海边灯塔',
-        document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
-        rev: 1,
-        name: '第一场',
-        items: [{ key: 'scene', kind: 'script', name: '剧本', value: '海雾漫过堤岸。' }],
-      },
+  const stale: PeerUpdate = {
+    state: { ...room, owner: false, permission: 'edit', phase: 'connected', code: '384 291' },
+    signals: [],
+    outgoing: [],
+    document: {
+      project: '海边灯塔',
+      document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+      rev: 1,
+      name: '第一场',
+      items: [{ key: 'scene', kind: 'script', name: '剧本', value: '海雾漫过堤岸。' }],
     },
-    'direct',
-  )
-  await shown.settle()
+  }
+  await shown.settle(() => update?.(stale, 'direct'))
   expect([shown.valueOf('剧本'), shown.text().includes('请向发起人读出核对码：384 291'), shown.said().includes('同意')]).toEqual([
     '雨停了。',
     true,
@@ -875,8 +935,7 @@ it('unlocks the next edit after the owner confirms the previous draft', async ()
   await shown.click('提交')
   await shown.settle()
   expect(shown.text()).toContain('已发送')
-  update?.(snapshot(2, '雨停了。'), 'direct')
-  await shown.settle()
+  await shown.settle(() => update?.(snapshot(2, '雨停了。'), 'direct'))
   expect(shown.text()).not.toContain('已发送')
   await shown.type('剧本', '渡轮靠岸。')
   await shown.settle()

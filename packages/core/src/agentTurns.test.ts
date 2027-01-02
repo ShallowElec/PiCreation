@@ -95,6 +95,22 @@ it.each([
   expect([bus.undoLabelOf(target), bus.undoLabelOf({ turn: 't1' })]).toEqual([undefined, '小派：加几张'])
 })
 
+it('names the pieces left in undo history together without changing what a redo brings back', () => {
+  const { bus, create, begin } = setup()
+  const turn = begin('t1')
+  const first = create(turn)
+  create()
+  bus.undo(me)
+  const second = create(turn)
+  bus.endTurn('t1')
+  const name = () => bus.nameTurns((_, changes) => changes.map(({ id }) => id).join(','))
+  name()
+  expect(bus.undoLabel).toBe(`${first},${second}`)
+  bus.undoByActor(pia.actor, me)
+  name()
+  expect([bus.undoLabel, bus.redoLabel]).toEqual([first, `${first},${second}`])
+})
+
 it('takes a turn kept under an account as that person’s step, and for nobody else', () => {
   const { bus, create, begin, has } = setup()
   const made = create(begin('t1', { actor: 'agent:a', account: 'a' }))

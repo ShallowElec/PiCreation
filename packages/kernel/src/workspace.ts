@@ -36,15 +36,33 @@ export const personSchema = z.object({
   favourites: z.array(z.string()).optional(),
 })
 export type Person = z.infer<typeof personSchema>
-export type PersonPatch = Omit<Partial<Person>, 'preferences'> & { preferences?: PreferencesPatch }
+export type PersonPatch = Omit<Partial<Person>, 'preferences' | 'favourites'> & {
+  preferences?: PreferencesPatch
+  /** Project kernels only see a snapshot. Apply edits, including renames, to the gateway's latest list. */
+  favourites?: { ids: string[]; on: boolean } | { rename: [string, string][] }
+}
+
+function editStars(before: string[] = [], change: NonNullable<PersonPatch['favourites']>): string[] {
+  if ('rename' in change) {
+    const names = new Map(change.rename)
+    return [...new Set(before.map((id) => names.get(id) ?? id))]
+  }
+  const stars = new Set(before)
+  for (const id of change.ids) {
+    if (change.on) stars.add(id)
+    else stars.delete(id)
+  }
+  return [...stars]
+}
 
 /**
  * `person` with what `patch` names, of the preferences and the defaults for new pictures only the keys it has, as another
  * page may have changed the rest.
  */
-export const patched = (person: Person, { preferences, settings, ...patch }: PersonPatch): Person => ({
+export const patched = (person: Person, { preferences, settings, favourites, ...patch }: PersonPatch): Person => ({
   ...person,
   ...patch,
+  ...(favourites && { favourites: editStars(person.favourites, favourites) }),
   ...(settings ? { settings: { ...person.settings, ...settings } } : {}),
   ...(preferences ? { preferences: withPreferences(person.preferences ?? {}, preferences) } : {}),
 })

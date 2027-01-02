@@ -45,6 +45,7 @@ vi.hoisted(() => {
 
 // None of the person's projects uses a model, unless a test says otherwise.
 beforeEach(() => {
+  vi.restoreAllMocks()
   vi.spyOn(api, 'projectModels').mockResolvedValue([])
 })
 
@@ -1025,11 +1026,13 @@ it('an open comparison follows the transfer, resumes against the missing bytes a
   expect(call).toHaveBeenCalledExactlyOnceWith('download', [quant.id], local.id)
 })
 
-it('a single offer has no comparison with a missing sibling or a service that is not confirmed local', () => {
+it('a single offer has no comparison with a missing sibling or a service that is not confirmed local', async () => {
   const { store, local } = comparing([quant], [])
   const outside: BackendSummary = { ...engine('remote', '远端服务', 'ready'), offers, variants, library: { items: [full] } }
   store.set({ backend: { backends: [local, outside], models: [{ ...installed, backend: outside.id }], runsOn: {} } })
-  expect(mount(<OfferedModels store={store} />).said()).not.toContain('比较本机方案')
+  const shown = mount(<OfferedModels store={store} />)
+  await shown.settle()
+  expect(shown.said()).not.toContain('比较本机方案')
 })
 
 it('the 模型库 opens again as the list it was left as, which the preferences keep for the next start', async () => {

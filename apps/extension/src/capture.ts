@@ -58,27 +58,42 @@ async function offer(id: number): Promise<void> {
   )
 }
 
+/** Checks the offer again on the click and returns the file name only once the kernel has accepted it. */
+async function queue(id: number): Promise<string | undefined> {
+  const taken = await takeover(id)
+  if (!taken) return
+  const cookie = (await remembered(taken.site, taken.paired.address))?.give ? await loginOn(taken.site) : undefined
+  await kernel(taken.paired).captureDownload({ ...taken.request, ...(cookie ? { cookie } : {}) })
+  return taken.request.filename
+}
+
+const why = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 /** Takes over the download the notification `notification` offered, as the user clicked it. */
 async function accept(notification: string): Promise<void> {
   if (!notification.startsWith(OFFER)) return
-  await chrome.notifications.clear(notification)
   const id = Number(notification.slice(OFFER.length))
   const outcome = `${OUTCOME}${id}`
-  const taken = await takeover(id)
-  if (!taken) {
+  let filename: string | undefined
+  try {
+    await chrome.notifications.clear(notification)
+    filename = await queue(id)
+  } catch (error) {
+    // Nothing else shows a failure here, in the background; the browser's download goes on.
+    await tell(outcome, '加入下载队列失败', why(error))
+    return
+  }
+  if (filename === undefined) {
     await tell(outcome, '没有交给 PiCreation', '这次下载已经结束，或者不再能改用 PiCreation 下载')
     return
   }
-  const cookie = (await remembered(taken.site, taken.paired.address))?.give ? await loginOn(taken.site) : undefined
   try {
-    await kernel(taken.paired).captureDownload({ ...taken.request, ...(cookie ? { cookie } : {}) })
+    await chrome.downloads.cancel(id)
   } catch (error) {
-    // Nothing else shows a failure here, in the background; the browser's download goes on.
-    await tell(outcome, '加入下载队列失败', error instanceof Error ? error.message : String(error))
+    await tell(outcome, '已加入下载队列', `${filename} 已交给 PiCreation，但未能取消浏览器下载：${why(error)}`)
     return
   }
-  await chrome.downloads.cancel(id)
-  await tell(outcome, '已加入下载队列', `${taken.request.filename} 改由 PiCreation 下载`)
+  await tell(outcome, '已加入下载队列', `${filename} 改由 PiCreation 下载`)
 }
 
 /**

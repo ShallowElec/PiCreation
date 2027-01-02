@@ -297,7 +297,7 @@ it('waits for a job its platform still has rather than pay for another, and leav
   const { id } = cards()[0]!
   const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
   const lost = { id: 'job', title: '生成', node: id, kind: 'generate' as const, at: 1, status: 'lost' as const, reconnects: true as const }
-  store.set({ openRequests: [lost] })
+  act(() => store.set({ openRequests: [lost] }))
   await settle()
   expect(page.said()).toContain('重新连接')
   expect(page.text()).toMatch(/费用US\$0\.23/)
@@ -999,7 +999,8 @@ it('names on a card the shot it shows, and goes to it, also in another episode',
   const episodes = [first!, { ...first!, id: 'two', name: '第 2 集', story: { ...first!.story, shots } }]
   const { put } = filmEdit(film, { ...film, episodes }, store.state.doc.nodes, 1)
   const added = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
-  store.set({ workspace: 'canvas', doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(added) } } })
+  const nodes = { ...store.state.doc.nodes, ...Object.fromEntries(added) }
+  act(() => store.set({ workspace: 'canvas', doc: { ...store.state.doc, nodes } }))
   const page = mount(<ShotBadge store={store} shot="two-s2" />)
   expect(page.text()).toBe('分镜 2')
   await page.click('在分镜中查看镜头 2')

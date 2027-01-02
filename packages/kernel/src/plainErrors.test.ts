@@ -7,7 +7,7 @@
  * `message` got by destructuring or an error boundary from its state, nor the plugins and `packages/agent`, which it does
  * not read.
  */
-import { readdir, readFile } from 'node:fs/promises'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -203,10 +203,13 @@ const rawSentences = (path: string, source: string): string[] =>
     return putInto(node).some((part) => isCaughtError(part, true) || holdsRaw(part)) && !isLogged(node)
   })
 
-/** Every source under `folder`, by its path there, but for tests. */
-async function* sourcesOf(folder: string): AsyncGenerator<[path: string, source: string]> {
-  for (const name of await readdir(folder, { recursive: true }))
-    if (/(?<!\.test)\.tsx?$/.test(name)) yield [name.replaceAll('\\', '/'), await readFile(join(folder, name), 'utf8')]
+/** Give each source directory its own test deadline. Scanning the whole kernel in one test exceeded it on CI. */
+function sourcesOf(folder: string) {
+  const files = readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter((name) => /(?<!\.test)\.tsx?$/.test(name))
+    .map((name) => name.replaceAll('\\', '/'))
+    .sort()
+  return [...Map.groupBy(files, (path) => path.slice(0, path.lastIndexOf('/') + 1) || '.')]
 }
 
 it.each([
@@ -274,23 +277,27 @@ it.each([
   expect(placesOf('one.tsx', source, takesAny)).toHaveLength(times)
 })
 
-it('puts no system’s own words, English and with paths in them, into a sentence for a person', async () => {
-  const found: string[] = []
-  for await (const [path, source] of sourcesOf(SOURCES)) found.push(...rawSentences(path, source))
-  for await (const [path, source] of sourcesOf(SHELL)) found.push(...rawSentences(path, source))
-  expect(found, 'say these with `saying`, `because` or `worded` (shared/reason.ts)').toEqual([])
-})
+for (const [area, root] of [
+  ['kernel', SOURCES],
+  ['shell', SHELL],
+] as const) {
+  it.each(sourcesOf(root))(
+    `${area}/%s puts no system’s own words, English and with paths in them, into a sentence for a person`,
+    (_, files) => {
+      const found = files.flatMap((path) => rawSentences(path, readFileSync(join(root, path), 'utf8')))
+      expect(found, 'say these with `saying`, `because` or `worded` (shared/reason.ts)').toEqual([])
+    },
+  )
+}
 
 // What it says goes into a dialog or a state as it is, in no sentence the rule above could find.
-it('has the shell read an error’s words only through the table', async () => {
-  const found: string[] = []
-  for await (const [path, source] of sourcesOf(SHELL)) found.push(...placesOf(path, source, readsRaw))
+it.each(sourcesOf(SHELL))('shell/%s reads an error’s words only through the table', (_, files) => {
+  const found = files.flatMap((path) => placesOf(path, readFileSync(join(SHELL, path), 'utf8'), readsRaw))
   expect(found, 'tell these with `inFull` or `worded`, and log them with `messageOf`').toEqual([])
 })
 
 // The page hears of the kernel by a `KernelError`, in words already, so only those of any error are not to be read.
-it('has the page read any error’s words only through the table', async () => {
-  const found: string[] = []
-  for await (const [path, source] of sourcesOf(PAGE)) found.push(...placesOf(path, source, takesAny))
+it.each(sourcesOf(PAGE))('renderer/%s reads any error’s words only through the table', (_, files) => {
+  const found = files.flatMap((path) => placesOf(path, readFileSync(join(PAGE, path), 'utf8'), takesAny))
   expect(found, 'tell these with `wordsOf`, what they leave out behind 「详情」 (`Said`)').toEqual([])
 })

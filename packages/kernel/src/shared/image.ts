@@ -63,7 +63,10 @@ export const PROMPT = 'prompt'
 export const sockets = [...roles, PROMPT] as const
 export type Socket = (typeof sockets)[number]
 /** A picture can be redrawn from one picture and follow one layout, a video start and end on one each; references are many. */
-const singleRoles: ReadonlySet<Role> = new Set(['init', 'control', 'first', 'last'])
+const singleRoles: ReadonlySet<string> = new Set<Role>(['init', 'control', 'first', 'last'])
+
+/** Only pictures reserve these ports; another node type can use the same names differently. */
+export const singleInput = (node: NodeRecord, port: string): boolean => node.type === IMAGE && (port === PROMPT || singleRoles.has(port))
 
 /**
  * The inputs a picture takes by what it makes, in the order its sockets show top to bottom. A reference keeps its

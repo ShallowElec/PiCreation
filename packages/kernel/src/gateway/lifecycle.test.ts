@@ -96,6 +96,21 @@ async function setup() {
   return { root, accounts, devices, projects, people, first, second, connect, session, owner, member, device }
 }
 
+it('keeps concurrent model stars across projects and never resurrects a removed star during an id migration', async () => {
+  const { root, people, owner } = await setup()
+  const star = (id: string, on = true) => people.patch(owner.id, { favourites: { ids: [id], on } })
+  await Promise.all([star('cloud:old'), star('sha256:other')])
+  const both = await people.get(owner.id)
+  expect(both.favourites).toEqual(['cloud:old', 'sha256:other'])
+  await Promise.all([
+    star('cloud:old', false),
+    star('cloud:next'),
+    people.patch(owner.id, { favourites: { rename: [['cloud:old', 'cloud:new']] } }),
+  ])
+  const reopened = new People(root, (line) => expect.fail(line))
+  expect((await reopened.get(owner.id)).favourites).toEqual(['sha256:other', 'cloud:next'])
+})
+
 it('opens the existing project notebook at the gateway and serializes personal changes from separate kernels', async () => {
   const { root, people, first, second, session, connect, owner, device } = await setup()
   const caller = page(owner, device)

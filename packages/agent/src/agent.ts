@@ -320,8 +320,8 @@ export class BuiltInAgent {
     if (last.stopReason === 'aborted') {
       summary.aborted = true
       this.#o.onEvent({ type: 'aborted', turn })
-    } else if (last.stopReason === 'error') {
-      summary.error = last.errorMessage ?? 'the model request failed'
+    } else if (last.stopReason === 'error' || last.stopReason === 'length') {
+      summary.error = last.stopReason === 'length' ? '模型回复达到长度上限，已截断。' : (last.errorMessage ?? 'the model request failed')
       const failure = failureOf(summary.error)
       if (failure) summary.failure = failure
       this.#o.onEvent({ type: 'error', turn, message: summary.error })

@@ -1,13 +1,17 @@
 import { isReloading } from './reload'
 import { onLeave, serverShell, shell } from './shell'
 import type { Store } from './store'
-import { inTime, leaveField, left, saveAll } from './unsaved'
+import { inTime, leaveField, leaving, saveAll } from './unsaved'
 
 /** Saves everything as the window is about to go; resolves with what could not be, each with why. */
 export async function saveToLeave(store: Store): Promise<string[]> {
   leaveField()
   await Promise.all([inTime(store.settled()), saveAll(true)])
-  return left(true)
+  // The field can still be edited while saving. A command can also outlive the wait without a draft of its own.
+  leaveField()
+  const left = leaving(true)
+  if (store.hasPendingCommands) left.push('项目：还有改动未收到保存确认')
+  return left
 }
 
 /**
@@ -20,7 +24,7 @@ export function saveBeforeLeaving(store: Store): void {
     if (isReloading()) return
     leaveField()
     // A browser does not tell whether its window goes too. The app's asks before it does (`onLeave`).
-    if (!left(!shell && !serverShell).length) return
+    if (!leaving(!shell && !serverShell).length && !store.hasPendingCommands) return
     void saveAll()
     event.preventDefault()
   })

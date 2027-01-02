@@ -73,15 +73,15 @@ const baseName = (path: string) => path.replace(/^.*[\\/]/, '')
 
 /**
  * The library's entry a backend's choice is: the one of its SHA-256, wherever its copies are; else the one of the file
- * it names; else, for a backend that knows its file only by name, the one entry with a file of that name. Two of one
- * name could be either, so neither is taken.
+ * it names by path; else, for a backend that knows its file only by name, the one entry with a file of that name.
+ * A name alone cannot override a full digest or distinguish two files of the same name.
  */
 export function entryOf<E extends LibraryEntry>(choice: Choice, models: E[]): E | undefined {
   const hashed = choice.sha256 === undefined ? undefined : models.find((m) => m.sha256 === choice.sha256)
   if (hashed) return hashed
   if (choice.file !== undefined) return entryFor(models, choice.file)
   const name = choice.fileName
-  if (name === undefined) return undefined
+  if (name === undefined || (choice.sha256 !== undefined && /^[0-9a-f]{64}$/i.test(choice.sha256))) return undefined
   const named = models.filter((m) => pathsOf(m).some((p) => baseName(p) === name))
   return named.length === 1 ? named[0] : undefined
 }

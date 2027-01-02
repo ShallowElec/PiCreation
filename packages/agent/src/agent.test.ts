@@ -306,6 +306,23 @@ describe('BuiltInAgent', () => {
     },
   )
 
+  it.each([false, true])('reports a truncated final answer without replaying completed work (already ordered: %s)', async (ordered) => {
+    const order = fauxAssistantMessage(fauxToolCall('run', { once: 'first' }), { stopReason: 'toolUse' })
+    const reply = ordered ? '第一张已提交，接下来' : ''
+    const { agent, calls, events, usage } = setup([...(ordered ? [order] : []), fauxAssistantMessage(reply, { stopReason: 'length' })], {
+      cost: 0.01,
+    })
+
+    const summary = await agent.prompt('画一张灯塔', turn(1))
+
+    expect(summary).toMatchObject({ text: reply, aborted: false, error: expect.stringContaining('长度上限') })
+    expect(summary.failure).toBeUndefined()
+    expect(events.at(-1)).toEqual({ type: 'error', turn: 'turn-1', message: summary.error })
+    expect(summary.tools).toMatchObject(ordered ? [{ name: 'run', isError: false }] : [])
+    expect(calls.map((call) => call.args)).toEqual(ordered ? [{ once: 'first' }] : [])
+    expect(usage).toEqual(Array(ordered ? 2 : 1).fill({ cost: { amount: 0.01, currency: 'USD' }, billing: 'metered' }))
+  })
+
   it('reports a failed model request as the error of the turn', async () => {
     const { agent, events } = setup([fauxAssistantMessage([fauxText('')], { stopReason: 'error', errorMessage: 'overloaded' })])
 

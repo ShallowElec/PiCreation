@@ -5,7 +5,7 @@ import { reviewEdits } from '../film/editReview'
 import type { EditReviewRequest } from '../shared/editReview'
 import type { FilmWork } from '../film/jobs'
 import { produce } from '../film/production'
-import { productionInput } from '../film/productionInput'
+import { productionInput, type ProductionInput } from '../film/productionInput'
 import { repairPlanFor } from '../film/repairLoop'
 import type { FilmRuntime } from '../film/render'
 import { regenerate, regenerationEstimate } from '../film/studioGeneration'
@@ -61,7 +61,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
       check(undefined, paid)
       const before = session.bus.document
       const answer = await work()
-      if (!session.bus.document.nodes[answer.node] || before.nodes[answer.node]) throw stale()
+      if (!session.bus.document.nodes[answer.node] || before.nodes[answer.node]) throw stale(paid)
       check(undefined, true)
       return answer
     }
@@ -74,7 +74,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     const { steps, warnings, generate } = repairPlanFor(episode, cut, op)
     const runs = new Map<string, string>()
     const prices = []
-    for (const id of new Set(generate)) {
+    for (const id of generate) {
       if (!op.cap || !op.generate) throw new KernelError('refused', '没有授权生成修复素材')
       const { cost, disclosure, fingerprint } = await regenerationEstimate(parts, session, ctx, cut, id)
       check()
@@ -160,7 +160,12 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     )
     const owner = JSON.stringify([account, ctx.principal?.id])
     const resolve = resolveAsset(session)
-    if (!job) return reviewEdits(session, owner, cut, episode, film.entities, resolve, check)
+    const review = async (input?: ProductionInput) => {
+      const report = await reviewEdits(session, owner, cut, episode, film.entities, resolve, check, input, input && request.range)
+      if (!tool) report.workedOn = { rev: session.bus.rev, cut }
+      return report
+    }
+    if (!job) return review()
     await session.films.yieldCache()
     check()
     tool?.signal.throwIfAborted()
@@ -184,7 +189,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
           },
           !ctx.remote && !gateway && !parts.accountNeeded,
         )
-        return reviewEdits(session, owner, cut, episode, film.entities, resolve, check, input, request.range)
+        return review(input)
       }),
     )
   }
@@ -262,7 +267,11 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
               throw new KernelError('refused', '超出已确认的生成范围或预算')
             runs.delete(clip)
             const result = await target.generated(
-              () => regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip, made), approved, tool),
+              () =>
+                regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip), approved, tool).catch((error: unknown) => {
+                  if (!made || signal.aborted || tool?.signal.aborted) throw error
+                  throw because(goOn(true, ''), error)
+                }),
               made,
             )
             made = true

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { equal, type ProjectDocument } from '@picreation/core'
+import { callUnderWay } from '../activity'
 import { accountOf, actorOf } from '../auth'
+import { rememberFilmExport } from '../filmAcceptance'
 import type { KernelParts } from '../parts'
 import { renderFilmRecord, type filmService } from '../routes/film'
 import type { Session } from '../session'
@@ -14,6 +16,7 @@ import { filmChange } from '../shared/reviews'
 import { KernelError, type CallContext } from '../shared/rpc'
 import { latestSince, shotShows } from '../shared/shots'
 import { filmLength, playedCut, type Cut } from '../shared/timeline'
+import { backgroundEntry } from '../tools/longWork'
 import type { ToolContext } from '../tools/registry'
 import { auditProgram } from './auditProgram'
 import {
@@ -246,7 +249,8 @@ export async function runBatch(
             check()
             const record = await renderFilmRecord(session, cut, output, randomUUID(), dir, tools, service.room, at)
             const next = replaceEpisode(film, { ...episode, exports: [record, ...episode.exports] })
-            return { film: next, result: `已保存 MP4 · ${record.frames} 帧，验片 ${record.warnings?.length ?? 0} 条提醒。` }
+            const result = `已保存 MP4 · ${record.frames} 帧，验片 ${record.warnings?.length ?? 0} 条提醒。`
+            return { film: next, result, record, captions: output.captions }
           }
           const ids = step.kind === 'repair' ? repairIds(episode, cut) : []
           if (step.kind === 'repair' && !ids.length) return { film, result: '没有待处理的审片问题。' }
@@ -267,9 +271,16 @@ export async function runBatch(
       const ms = (filmLength(playedCut(cut)) * 1000) / cut.fps
       const next = await (parts.gateway ? watched(at, ms, service.room, processStep) : processStep(at))
       await store(next.film, next.result)
-      if (agent?.inspection && step.kind === 'export') {
-        const record = next.film.episodes.find((item) => item.id === episode.id)!.exports[0]!
-        agent.inspection(exportCheck(episode.id, record))
+      if (next.record) {
+        const { record, captions } = next
+        const filmProof = rememberFilmExport(session, episode.id, cut, captions, record)
+        const origin = agent && callUnderWay.getStore()
+        const call = origin && session.activity?.get(origin.id)
+        if (call) {
+          const entry = backgroundEntry(record.id, record.created, `已导出成片「${record.name}」· MP4`, call)
+          session.activity?.add({ ...entry, outcome: 'done', filmProof })
+        }
+        agent?.inspection?.(exportCheck(episode.id, record))
       }
     }
     await save()

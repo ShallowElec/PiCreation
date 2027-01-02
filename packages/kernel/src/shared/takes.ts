@@ -95,7 +95,7 @@ const unseeing = new Set([
   'transcript',
 ])
 /** What places files somebody chose, among them perhaps an older picture of a shot. */
-const choosing = new Set(['broll', 'exchange'])
+const choosing = new Set(['broll', 'exchange', 'templates'])
 
 /** The clips of `cut` whose picture or sound `op` looked at; every one for what names none, such as 小派看画面. */
 function lookedAt(op: object | undefined, cut: Cut, episode: Pick<Episode, 'reviews'>): (clip: FilmClip) => boolean {

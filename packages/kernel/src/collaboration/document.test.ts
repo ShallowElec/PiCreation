@@ -1,9 +1,14 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rename, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { builtinCommands, CommandBus, type Invocation, type ProjectDocument } from '@picreation/core'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { appCommands } from '../commands'
 import { card, file, setup, shot } from '../fakeFilm'
 import { NodeTypes } from '../nodeTypes'
+import { Project } from '../project'
 import type { Secrets, Vault } from '../secrets'
 import type { Session } from '../session'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, replaceEpisode, type Episode } from '../shared/film'
@@ -13,6 +18,7 @@ import { emptyCut, type Cut, type FilmSource } from '../shared/timeline'
 import { CollaborationClient } from './client'
 import { peerMedia, snapshot, writeItem } from './document'
 import { PeerFiles } from './peerMedia'
+import { projectKey } from './storage'
 import { PeerSync } from './sync'
 
 const project = '22222222-2222-4222-8222-222222222222'
@@ -203,20 +209,73 @@ it('offers only the open cut’s sources for transfers and edits, alongside expo
   expect(snapshot(at, project, alternate).media).toContainEqual(layer.source)
 })
 
+function collaboration() {
+  let state: Secrets = {}
+  const vault: Vault = { read: () => state, change: async (update) => (state = update(state)) }
+  const client = new CollaborationClient({ vault })
+  function invite(at: Session, id: string) {
+    const link = { serviceId: project, room: randomUUID(), generation: 1, permission: 'edit' as const }
+    const source = { project: id, current: () => at, opened: () => ({ cuts: {} }) }
+    const owner = new PeerSync(vault, client, { ...link, self: 'host', peer: 'bob' }, source)
+    const member = new PeerSync(vault, client, { ...link, self: 'bob', peer: 'host' }, undefined, () => at)
+    const refresh = async () => {
+      for (const part of (await owner.poll()).outgoing) await member.receive(part)
+      return member.poll()
+    }
+    return { member, refresh }
+  }
+  return { vault, invite }
+}
+
+it('recovers a draft on a new invitation but not for a new project at the same path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'picreation-peer-draft-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const dir = join(root, 'film')
+  const first = await Project.open(dir, 'Film', '0.1.0')
+  const { vault, invite } = collaboration()
+  const connect = async () => invite(host(setup([], { shots: [] }).bus), await projectKey(vault, dir))
+  const original = await connect()
+  const script = (await original.refresh()).document!.items[0]!
+  await original.member.draft(script.key, '落潮了。')
+  await original.member.close()
+  await first.save(first.document)
+  const again = await connect()
+  expect((await again.refresh()).draft).toEqual({ key: script.key, value: '落潮了。', status: 'draft' })
+  await again.member.close()
+
+  await rename(dir, join(root, 'trash'))
+  await Project.open(dir, 'Film', '0.1.0')
+  const next = await connect()
+  expect((await next.refresh()).draft).toBeUndefined()
+})
+
+it('closes oversized text without sharing a prefix or blocking edits to another shot', async () => {
+  const long = 'x'.repeat(100001)
+  const card = { id: 'words', type: 'text', position: { x: 0, y: 0 }, params: { name: '旁白', text: long } }
+  const shots = [shot('a', { action: long }), shot('b', { action: '落潮' })]
+  const film = setup([card], { shots })
+  expect(film.edit({ story: { title: '', script: long, shots } })).toMatchObject({ ok: true })
+  const at = host(film.bus)
+  const { member, refresh } = collaboration().invite(at, project)
+  const { document } = await refresh()
+  expect(JSON.stringify(document)).not.toContain('xxxxxxxx')
+  const item = (key: string) => document!.items.find((entry) => entry.key === key)!
+  for (const key of ['story:episode-1', 'shot:episode-1/a', 'text:words']) {
+    expect(item(key)).toMatchObject({ value: '', closed: true })
+    await expect(member.draft(key, 'partial')).rejects.toThrow('只读')
+  }
+  const other = item('shot:episode-1/b')
+  expect(other.value).toBe('落潮')
+  await writeItem(at, 'bob', other, '涨潮', { cuts: {} })
+  expect(film.episode().story).toMatchObject({ script: long, shots: [{ action: long }, { action: '涨潮' }] })
+  expect(at.bus.document.nodes['words']!.params).toEqual(card.params)
+})
+
 it('closes an oversized tracked cut without closing the script or accepting a partial replacement', async () => {
   const film = setup([], { shots: ['a', 'b', 'c', 'd'].map((id) => shot(id)) })
   const at = host(film.bus)
   const opened = { cuts: {} }
-  let state: Secrets = {}
-  const vault: Vault = { read: () => state, change: async (update) => (state = update(state)) }
-  const client = new CollaborationClient({ vault })
-  const link = { serviceId: project, room: project, generation: 1, permission: 'edit' as const }
-  const owner = new PeerSync(vault, client, { ...link, self: 'host', peer: 'bob' }, { project, current: () => at, opened: () => opened })
-  const member = new PeerSync(vault, client, { ...link, self: 'bob', peer: 'host' }, undefined, () => at)
-  const refresh = async () => {
-    for (const part of (await owner.poll()).outgoing) await member.receive(part)
-    return member.poll()
-  }
+  const { member, refresh } = collaboration().invite(at, project)
   const small = (await refresh()).document!.items.find(({ kind }) => kind === 'cut')!
   const draft = JSON.stringify(emptyCut('cut-1'))
   await member.draft(small.key, draft)

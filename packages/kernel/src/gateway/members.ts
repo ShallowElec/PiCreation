@@ -36,11 +36,12 @@ export interface MembersOptions {
   disk: Disk
   settings: Settings
   streams: GatewayStreams
-  projects: Pick<ProjectIndex, 'ownedBy' | 'trashedOf' | 'remove' | 'put' | 'unshareAll'>
+  projects: Pick<ProjectIndex, 'ownedBy' | 'trashedOf' | 'remove' | 'put' | 'unshareAll' | 'indexed'>
   kernels: Pick<Kernels, 'tell' | 'alone'>
   people: Pick<People, 'forget'>
   worker: Pick<GatewayWorker, 'call' | 'nameAccounts'>
   archive: Pick<Archive, 'put' | 'restore' | 'purge'>
+  inTurn(account: string, work: () => Promise<void>): Promise<void>
   /** Hears that the person `account` is disabled, as that is so and before it is written. */
   lessened(account: string): void
   /** Whether device `id` has a page or call open at the gateway now. */
@@ -128,6 +129,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     if (account?.role !== 'member' || !account.archived) throw new KernelError('not-found', NO_MEMBER)
     return { account, archived: account.archived }
   }
+  const change = (work: (id: string) => Promise<void>) => (id: string) => o.inTurn(id, () => work(id))
   /** The accounts being disabled, whose devices' revocations `disable` tells of once itself. */
   const disabling = new Set<string>()
   /**
@@ -237,15 +239,15 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       await devices.revoke(id)
       o.log(`signed out the device ${id} of ${device.account}`)
     },
-    'members.disable': async (id) => {
+    'members.disable': change(async (id) => {
       await disable(memberOf(id))
       o.log(`disabled the member ${id}`)
-    },
-    'members.enable': async (id) => {
+    }),
+    'members.enable': change(async (id) => {
       await accounts.set(memberOf(id), { disabled: false })
       o.log(`enabled the member ${id}`)
       streams.emit('members', everyone)
-    },
+    }),
     'members.deletePreview': (id) =>
       o.projects
         .ownedBy(memberOf(id).id)
@@ -255,7 +257,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
           name,
           members: members.map((m) => ({ id: m.account, name: accounts.get(m.account)?.name ?? m.account })),
         })),
-    'members.delete': async (id) => {
+    'members.delete': change(async (id) => {
       const account = memberOf(id)
       await disable(account)
       const projects = [...o.projects.ownedBy(id), ...o.projects.trashedOf(id)]
@@ -283,8 +285,8 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       }
       o.log(`deleted the member ${id}, their folder archived as ${folder}`)
       streams.emit('members', everyone)
-    },
-    'members.restore': async (id) => {
+    }),
+    'members.restore': change(async (id) => {
       const { account, archived } = archivedOf(id)
       const { folder, projects } = archived
       await o.archive.restore(folder, id)
@@ -301,14 +303,15 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       await accounts.set(account, { disabled: false, archived: null })
       o.log(`restored the member ${id} from ${folder}`)
       streams.emit('members', everyone)
-    },
-    'members.purge': async (id) => {
+    }),
+    'members.purge': change(async (id) => {
       const { account, archived } = archivedOf(id)
-      await o.archive.purge(archived.folder)
+      const kernels = archived.projects.filter((p) => p.owner === id && !o.projects.indexed(p.id)).map((p) => p.id)
+      await o.archive.purge(archived.folder, kernels)
       await accounts.remove(account)
       o.log(`deleted the member ${id} and their archived folder for good`)
       streams.emit('members', everyone)
-    },
+    }),
     'server.disk': () => o.disk.state(),
     'server.settings': () => o.settings.get(),
     'server.saveSettings': async (settings) => {

@@ -20,9 +20,9 @@
  */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { hostname, uptime } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { system, type Processes } from './processMark'
@@ -110,6 +110,21 @@ const thisMachine = () => (machine ??= machineId())
 const mine = async (processes: Processes) =>
   `${process.pid}\n${await thisMachine()}\n${`${BOOTED} ${await processes.mark(process.pid)}`.trimEnd()}\n${hostname()}\n`
 
+/** Follow links and junctions. On a volume without file ids, compare the real paths with the platform's case rules. */
+export async function sameDirectory(one: string, other: string): Promise<boolean> {
+  if (one === other) return true
+  try {
+    const [a, b] = await Promise.all([stat(one, { bigint: true }), stat(other, { bigint: true })])
+    if (a.ino && b.ino) return a.dev === b.dev && a.ino === b.ino
+    const [left, right] = await Promise.all([realpath(one), realpath(other)])
+    return relative(left, right) === ''
+  } catch (error) {
+    // A project whose folder disappeared or whose link broke must still be possible to leave.
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) return false
+    throw error
+  }
+}
+
 /** The locks this process holds, the second locks of takeovers under way included. */
 const held = new Set<string>()
 
@@ -167,7 +182,13 @@ async function judgeBySystem(lock: string, holder: Holder, folder: Folder, proce
     if (sameStart && (named || (await thisMachine()) !== hostname())) return 'may hold'
   }
   if (sameStart === false) return 'gone'
-  if (pid === process.pid) return held.has(lock) ? 'holds' : 'gone'
+  if (pid === process.pid) {
+    if (held.has(lock)) return 'holds'
+    for (const own of held) {
+      if (basename(own) === basename(lock) && (await sameDirectory(dirname(own), dirname(lock)))) return 'holds'
+    }
+    return 'gone'
+  }
   // Asked first, so that a process that ends meanwhile is found gone.
   const same = mark ? await processes.is(pid, mark) : null
   if (!processes.alive(pid)) return 'gone'
@@ -345,11 +366,17 @@ export class ProjectInUse extends KernelError {
  * it is gone, its disk not mounted say, one made here would stand in its place.
  */
 export async function lockProject(dir: string, folder: ProjectFolder = 'shared'): Promise<() => Promise<void>> {
-  const lock = join(dir, LOCK)
-  return take(lock, folder).catch((error: unknown) => {
-    if (error instanceof Held) throw new ProjectInUse(error, lock, folder)
+  return (await lockedProject(dir, folder)).unlock
+}
+
+/** Resolve a link once, so opening, saving and releasing the lock cannot follow it to different projects. */
+export async function lockedProject(chosen: string, folder: ProjectFolder) {
+  const dir = await realpath(chosen)
+  const unlock = await take(join(dir, LOCK), folder).catch((error: unknown) => {
+    if (error instanceof Held) throw new ProjectInUse(error, join(chosen, LOCK), folder)
     throw error
   })
+  return { dir, chosen, unlock }
 }
 
 /**

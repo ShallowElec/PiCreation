@@ -16,6 +16,7 @@ import { useFollowEdits } from '../agent/followEdits'
 import { usePageHints } from '../agent/pageHints'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
+import { freeOf } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
 import { type Navigation } from '../canvas/navigation'
 import type { View } from '../canvas/view'
@@ -261,15 +262,41 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
  */
 const UNDER_TOASTS = '.node.selected, .draft-card, .states, .compare-foot, .review-foot, .ask-panel'
 
+function placeToasts(el: HTMLElement) {
+  el.classList.remove('top')
+  el.style.left = ''
+  el.style.top = ''
+  el.style.width = ''
+  el.style.maxHeight = ''
+  if (!overlapsAny(el, UNDER_TOASTS)) return
+  el.classList.add('top')
+  if (!overlapsAny(el, UNDER_TOASTS)) return
+
+  // A portrait card can reach both edges. Wrap beside it, leaving room for the conversation too.
+  const { top, width, height } = el.getBoundingClientRect()
+  const covers = [...document.querySelectorAll(UNDER_TOASTS)].flatMap((other) => {
+    const r = other.getBoundingClientRect()
+    return r.width && r.height ? [{ x: r.left - 8, y: r.top - 8, w: r.width + 16, h: r.height + 16 }] : []
+  })
+  const room = freeOf({ x: 16, y: top, w: innerWidth - 32, h: innerHeight - top - 64 }, covers)
+  // A sliver is worse than overlap: keep the message and its action readable.
+  if (room.w < Math.min(width, 160) || room.h < Math.min(height, 48)) return
+  el.style.left = `${room.x + room.w / 2}px`
+  el.style.top = `${room.y}px`
+  el.style.width = `${Math.min(width, room.w)}px`
+  el.style.maxHeight = `${room.h}px`
+}
+
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()
-  // Where the bottom's middle is over something they must not hide, they show at the top instead.
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
-    el.classList.remove('top')
-    el.classList.toggle('top', overlapsAny(el, UNDER_TOASTS))
+    if (!el || !toasts.length) return
+    const place = () => placeToasts(el)
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
   }, [toasts])
   return (
     <div ref={ref} className="toasts" role="status">

@@ -11,7 +11,7 @@ import type { StoryShot } from '../shared/story'
 import { shotDisplayNumber } from '../shared/storyboard'
 import { laidOut, pictureLength, type FilmSource } from '../shared/timeline'
 import { filmAt, filmFields, sawFilm, type FilmAt, type FilmToolsOptions } from './filmContext'
-import { registerFilmCut } from './filmCut'
+import { registerFilmCut, sawCutTakes } from './filmCut'
 import { isFilmTarget, registerFilmRender } from './filmRender'
 import { canCaptionShots } from './filmSound'
 import { registerFilmStory } from './filmStory'
@@ -134,9 +134,9 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
       }
     })
   }
-  if (parts.includes('cut')) {
+  const view = parts.includes('cut') ? followCut(doc, episode, cut, offering) : undefined
+  if (view) {
     seen.add(cutRecord)
-    const view = followCut(doc, episode, cut, offering)
     const { clips, sounds, captions } = laidOut(view)
     if (
       offset === undefined &&
@@ -276,6 +276,7 @@ async function readSections(ctx: ToolContext, at: FilmAt, { parts: requested, fu
       handles.told(storyId, { ...node, params })
     }
     handles.saw(seen, { document: doc, rev: at.rev })
+    if (view) sawCutTakes(handles, view, at.rev)
     sawFilm(ctx, at, shownCards)
   }
   return { text }

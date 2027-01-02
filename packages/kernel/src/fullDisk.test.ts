@@ -185,7 +185,19 @@ it('writes down as a worker stops how long a job held the GPU that ended while t
     return found.id
   }, 10_000)
   const { job } = (await kernel.dispatch('jobsSubmit', ['fake', { ...REQUEST, model }, 'k'], {})) as { job: string }
-  await vi.waitFor(() => expect(kernel.jobs.list({ client: 'owner', admin: true }).queue?.[0]?.state).toBe('running'))
+  // The queue reserves the GPU before the start reaches disk. Fail the completion, not the start.
+  const running = Promise.withResolvers<void>()
+  const stop = kernel.jobs.events(
+    job,
+    0,
+    { client: 'owner', admin: true },
+    (event) => {
+      if (event.type === 'running') running.resolve()
+    },
+    () => running.reject(new Error('The job ended before it started')),
+  )
+  await running.promise
+  stop?.()
   disk.refuses = 'ENOSPC'
   // The usage write runs separately from the job's journal. Keep the disk full until its partial line is gone.
   await vi.waitFor(async () => {

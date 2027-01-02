@@ -1,6 +1,6 @@
 import type { Change, NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
-import { atMost, briefly, changesOf, turnWords } from './activityChanges'
+import { atMost, briefly, changesOf, TurnName, turnWords } from './activityChanges'
 import { recipe } from './fakeFilm'
 import { IMAGE } from './shared/image'
 
@@ -68,6 +68,15 @@ it.each<[string, Change[], string | undefined]>([
 ])('names a turn after %s', (_, changes, words) => {
   const nodes = Object.fromEntries(changes.flatMap(({ id, after }) => (after ? [[id, after]] : [])))
   expect(turnWords(changes, { nodes, edges: {} } as never)).toBe(words)
+})
+
+it('names the edits still standing when history replaces one write without changing their count', () => {
+  const name = new TurnName()
+  name.label = '小派：修改'
+  const first = edit('a')
+  const doc = { nodes: {}, edges: {} }
+  expect(name.of([first, edit('b')], doc)).toBe('小派：改了 2 处')
+  expect(name.of([first, change(undefined, picture('b'))], doc)).toBe('小派：加了 1 张图，改了 1 处')
 })
 
 it.each([

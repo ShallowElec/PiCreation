@@ -34,6 +34,11 @@
   body:has(.zoom-cluster) .ask-panel {
     --ask-foot: 64px;
   }
+
+  /* The map stays open through its fold: 60px above the edge, at most 160px tall, plus the canvas's 12px gap. */
+  body:has(:where(.stage:not(.away) .canvas:not(.comparing, .reviewing)) .minimap.open) .ask-panel {
+    --ask-foot: 232px;
+  }
 }
 
 /* Keep the board's view switch above even an open conversation. */
@@ -86,6 +91,11 @@ body:has(.edit-page) .ask-panel:where(:not(:has(> .agent-line:not(.folded)))) {
 }
 
 @media (width < 900px) {
+  /* The inspector sheet hides both the map and the zoom pill. */
+  body:has(.stage:not(.away) .canvas > .inspector) .ask-panel {
+    --ask-foot: 16px;
+  }
+
   /* There the sheet has the window's lower 55%, and all of this what is above it. */
   body:has(.page-sheet) .ask-panel {
     max-height: calc(45dvh - var(--ask-top) - 14px);

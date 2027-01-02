@@ -1,3 +1,4 @@
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { cardTitle, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { mediaOf } from '@picreation/kernel/shared/media'
 import { readFilm, type Entity } from '@picreation/kernel/shared/film'
@@ -11,14 +12,17 @@ import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { changeFilm } from './project'
 
+function cardMedia(doc: ProjectDocument, nodeId: string): FilmSource | undefined {
+  const image = readImage(doc.nodes[nodeId])
+  if (!image) return
+  const shown = shownResult(image)
+  return shown && mediaOf(cardTitle(doc, image), shown, nodeId)
+}
+
 /** What the cards of the canvas show, as sources. */
 export function canvasMedia(store: Store): FilmSource[] {
-  return Object.entries(store.state.doc.nodes).flatMap(([nodeId, node]) => {
-    const image = readImage(node)
-    if (!image) return []
-    const shown = shownResult(image)
-    return shown ? mediaOf(cardTitle(store.state.doc, image), shown, nodeId) : []
-  })
+  const { doc } = store.state
+  return Object.keys(doc.nodes).flatMap((id) => cardMedia(doc, id) ?? [])
 }
 
 /** Has card `id` go by the version setting `entityId` is at: its shot, where it follows that, else the card alone. */
@@ -54,12 +58,12 @@ export async function givePicture(store: Store, entity: Entity, source: FilmSour
 }
 
 /** Which setting each picture made from a 说明 in this window is of, by its card. */
-const madeFor = new WeakMap<Store, Map<string, string>>()
+const madeFor = new WeakMap<Store, Map<string, { id: string; stop?: () => void }>>()
 const madeOf = (store: Store) => madeFor.get(store) ?? madeFor.set(store, new Map()).get(store)!
 
 /** The cards that picture setting `entityId` as made here, and those made for another one, which are not offered to it. */
 export function madeHere(store: Store, entityId: string): { own: ReadonlySet<string>; others: ReadonlySet<string> } {
-  const of = (own: boolean) => new Set([...madeOf(store)].flatMap(([card, id]) => ((id === entityId) === own ? [card] : [])))
+  const of = (own: boolean) => new Set([...madeOf(store)].flatMap(([card, { id }]) => ((id === entityId) === own ? [card] : [])))
   return { own: of(true), others: of(false) }
 }
 
@@ -80,21 +84,32 @@ export const makeFor = (
     const visit = keep && randomId()
     if (visit && !((await keep(visit)) && current() && (await allSaved('生成', [])))) return
     if (!current() || !holds(store.state, 'edit') || !holds(store.state, 'run')) return
-    await makePicture(store, recipe, said, { added: (card) => becomesMain(store, entity, card), visit })
+    await makePicture(store, recipe, said, { added: (card) => becomesMain(store, entity.id, card, current), visit })
   })
 
-function becomesMain(store: Store, entity: Entity, card: string): void {
-  madeOf(store).set(card, entity.id)
-  const { documentId } = store.state
+function becomesMain(store: Store, entityId: string, card: string, current: () => boolean): void {
+  const made = madeOf(store)
+  made.get(card)?.stop?.()
+  let seen: NodeRecord | undefined
   const look = () => {
-    const { nodes } = store.state.doc
-    const source = canvasMedia(store).find(({ nodeId }) => nodeId === card)
-    const isGone = store.state.documentId !== documentId
-    if (!isGone && !source) return
+    const { doc } = store.state
+    const node = doc.nodes[card]
+    // The creation can be answered before its broadcast. Only a card seen here can have disappeared.
+    if (!current() || (seen && !node)) {
+      stop()
+      made.delete(card)
+      return
+    }
+    if (node === seen) return
+    seen = node
+    const source = cardMedia(doc, card)
+    if (!source) return
     stop()
-    const now = readFilm(nodes).film.entities.find(({ id }) => id === entity.id)
-    if (!isGone && source && now && lacksPicture(now)) void givePicture(store, now, source)
+    made.set(card, { id: entityId })
+    const now = readFilm(doc.nodes).film.entities.find(({ id }) => id === entityId)
+    if (now && lacksPicture(now)) void givePicture(store, now, source)
   }
   const stop = store.subscribe(look)
+  made.set(card, { id: entityId, stop })
   look()
 }

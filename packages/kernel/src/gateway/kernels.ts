@@ -66,7 +66,7 @@ export interface KernelsOptions {
   /** Arguments every project kernel gets besides its own, such as `--web <dir>`. */
   args: string[]
   /** The arguments that make `project`'s kernel run on the server's worker, a client of it of its own (`worker.ts`). */
-  workerArgs(project: ProjectEntry): Promise<string[]>
+  workerArgs(project: ProjectEntry, signal: AbortSignal): Promise<string[]>
   /** How many kernels may run at once. */
   max: number
   /** How long a kernel with nothing under way and no call that changes something runs on before it stops, as the owner set it now. */
@@ -84,6 +84,27 @@ export interface KernelsOptions {
    * people disabled: a kernel picks up the runs kept from before its start, a disabled person's among them.
    */
   cancelled(): string[]
+}
+
+/** A project kernel or the server's worker leads its own group so even a crash leaves no engine or export running. */
+export function forkKernel(options: Pick<KernelsOptions, 'entry' | 'log'>, args: string[], token: string, name: string): ChildProcess {
+  const child = fork(options.entry, args, {
+    serialization: 'json',
+    env: { ...process.env, PICREATION_TOKEN: token },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    // On Windows it would open a console window of its own.
+    detached: process.platform !== 'win32',
+  })
+  child.once('exit', () => {
+    if (!child.pid || process.platform === 'win32') return
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+    } catch (error) {
+      // Most leave nothing running.
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') options.log(`could not end what ${name} left running: ${String(error)}`)
+    }
+  })
+  return child
 }
 
 /** How long a kernel counts as in use after a page's call that changes something. */
@@ -108,6 +129,8 @@ interface Kernel {
   unsavedAt?: number | undefined
   /** The last line it printed, which says why when it stops before it is ready. */
   lastLine: string
+  connection: AbortController
+  /** Before the fork, the worker client's files must finish saving just as the child must exit after it. */
   exited: Promise<void>
   /** What the gateway asked it and waits for, by id. */
   waiting: Map<number, { resolve(): void; reject(error: Error): void }>
@@ -145,6 +168,7 @@ export class Kernels {
    * when the server runs as many kernels as it may and none is idle.
    */
   open(project: ProjectEntry): KernelState {
+    if (this.#closed) return { phase: 'failed', message: '服务器正在关闭' }
     const running = this.#kernels.get(project.id)
     if (running) return running.state
     const live = [...this.#kernels.values()].filter((k) => k.state.phase !== 'failed')
@@ -161,12 +185,15 @@ export class Kernels {
       lastCall: this.#now(),
       busy: { runs: 0, turns: 0, films: 0, exports: [], unsaved: false },
       lastLine: '',
-      exited: Promise.resolve(),
+      connection: new AbortController(),
+      exited: this.#stopping.get(project.id) ?? Promise.resolve(),
       waiting: new Map(),
       started: Promise.withResolvers(),
     }
     this.#kernels.set(project.id, kernel)
     this.#start(kernel, freed).catch((error: unknown) => {
+      const { signal } = kernel.connection
+      if (signal.aborted && error === signal.reason) return kernel.started.resolve()
       const { message, ...rest } = worded(error, true)
       this.#fail(kernel, message, rest)
     })
@@ -326,7 +353,8 @@ export class Kernels {
     const { id } = kernel.project
     if (this.#kernels.get(id) === kernel) this.#kernels.delete(id)
     const { child } = kernel
-    if (child && child.exitCode === null && child.signalCode === null) {
+    if (!child) kernel.connection.abort()
+    else if (child.exitCode === null && child.signalCode === null) {
       if (kernel.unsavedAt !== undefined)
         this.#o.log(`project ${id} has changes that could not be saved: they are lost unless its kernel saves them as it stops`)
       if (kernel.state.phase === 'ready' && child.connected)
@@ -377,8 +405,12 @@ export class Kernels {
     // The server holds no more kernels than it may at any moment. The project's kernel before, stopped by this gateway
     // or left by one before it, saves to the folder until it exits.
     const before = Promise.all([freed, this.#stopping.get(id)]).then(() => true)
-    while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)]))) if (this.#now() >= until) return this.#fail(kernel, '项目关闭超时')
+    while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)]))) {
+      if (kernel.connection.signal.aborted) return kernel.started.resolve()
+      if (this.#now() >= until) return this.#fail(kernel, '项目关闭超时')
+    }
     for (let held; (held = await dataFolderHeld(data)); await delay(LOCK_POLL_MS)) {
+      if (kernel.connection.signal.aborted) return kernel.started.resolve()
       if (this.#now() < until) continue
       const who = `另一个进程（pid ${held.holder.pid}）`
       if (held.sure) return this.#fail(kernel, `${who}正在使用这个项目`)
@@ -387,7 +419,9 @@ export class Kernels {
       })
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
-    const worker = await this.#o.workerArgs(kernel.project)
+    const { connection } = kernel
+    kernel.exited = kernel.started.promise
+    const worker = await this.#o.workerArgs(kernel.project, connection.signal)
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
     const token = randomBytes(32).toString('base64url')
     const args = [
@@ -414,14 +448,7 @@ export class Kernels {
       ...worker,
       ...this.#o.args,
     ]
-    // JSON, as the kernel's reports are made to cross into any shell; the token goes in the environment, out of `ps`.
-    const child = fork(this.#o.entry, args, {
-      serialization: 'json',
-      env: { ...process.env, PICREATION_TOKEN: token },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      // On Windows it would open a console window of its own.
-      detached: process.platform !== 'win32',
-    })
+    const child = forkKernel(this.#o, args, token, `the kernel of project ${id}`)
     kernel.child = child
     kernel.exited = new Promise((resolve) => {
       child.once('exit', () => resolve())
@@ -444,7 +471,6 @@ export class Kernels {
       this.#fail(kernel, '项目启动超时', { detail: kernel.lastLine })
       child.kill('SIGTERM')
     }, START_MS)
-    const connection = new AbortController()
     const hear = (report: KernelReport) => {
       if (report.type === 'ready' && kernel.state.phase === 'starting') {
         clearTimeout(late)
@@ -493,13 +519,6 @@ export class Kernels {
     child.once('exit', (code, signal) => {
       connection.abort()
       clearTimeout(late)
-      try {
-        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
-      } catch (error) {
-        // Most leave nothing running.
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
-          this.#o.log(`could not end what the kernel of project ${id} left running: ${String(error)}`)
-      }
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
       if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {

@@ -136,6 +136,41 @@ it('starts the kernel it stopped again before the window comes back to 本机, a
   expect(local.running).toBe(true)
 })
 
+it.each([
+  ['stops again with nothing using it', false],
+  ['stays running for remote access enabled meanwhile', true],
+])('after cancelling a return to 本机 the restarted kernel %s', async (_, remote) => {
+  const reliance = { ...NOTHING }
+  const { local, did } = kernel(reliance)
+  await local.settle()
+  await local.returning(async () => {
+    await local.run()
+    reliance.remote = remote
+    return false
+  })
+  expect(did).toEqual(remote ? ['stop', 'start'] : ['stop', 'start', 'stop'])
+  expect(local.running).toBe(remote)
+})
+
+it('does not stop the kernel when a cancelled move back to 本机 overlaps another return', async () => {
+  const { local, did, back } = kernel(NOTHING)
+  await local.settle()
+  const answer = Promise.withResolvers<void>()
+  const returning = local.returning(async () => {
+    await local.run()
+    await answer.promise
+    back()
+  })
+  await local.returning(async () => {
+    await local.run()
+    return false
+  })
+  answer.resolve()
+  await returning
+  expect(did).toEqual(['stop', 'start'])
+  expect(local.running).toBe(true)
+})
+
 it('leaves the kernel running when the window came back to 本机 while it was asked what relies on it', async () => {
   let answer!: (reliance: Reliance) => void
   let onServer = true

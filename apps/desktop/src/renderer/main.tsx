@@ -25,6 +25,7 @@ import { motionOff, setMotion } from './motion'
 import { keepPluginModules } from './plugins/load'
 import { startAsked } from './pages'
 import { shell } from './shell'
+import { browserStorage } from './state/persistence'
 import { connect } from './store'
 
 // The page shows faults its own checks find, such as a recipe file that does not fit, in Chinese like the kernel's.
@@ -45,7 +46,7 @@ try {
   saveBeforeLeaving(store)
   resumeEdits(store)
   keepDrafts(store)
-  followExports(store, localStorage)
+  followExports(store, browserStorage('localStorage'))
   hearHandoffs()
   hearExports()
   hearDrafts(store)

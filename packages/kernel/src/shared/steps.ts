@@ -83,6 +83,8 @@ const madeSchema = z.object({
   cost: costSchema.optional(),
   /** When the run was stored, in ms since the epoch, which its results share; none from before the app kept it. */
   at: z.int().nonnegative().optional(),
+  /** Either side of a turn's choice. These survive later slider previews and reopening the project. */
+  kept: z.literal(true).optional(),
   /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
   producer: z.string().optional(),
   /** What may be wrong with it, in words for the person, as a picture's own `made.note`. */
@@ -127,7 +129,13 @@ export function withResults(output: Output | undefined, made: readonly [StepResu
   const all = [...made, ...resultsOf(output)]
   const twice = (a: StepResult, b: StepResult) => a.asset === b.asset && a.made.input === b.made.input && same(a.made.step, b.made.step)
   const variants = all.filter((r, i) => all.findIndex((other) => twice(r, other)) === i)
-  return { ...made[0], ...(variants.length > 1 ? { variants } : {}) }
+  // A deterministic rerun may replace a result the turn kept with the very same file.
+  for (let i = 0; i < made.length && i < variants.length; i++) {
+    const result = variants[i]!
+    if (!result.made.kept && all.some((other) => other.made.kept && twice(result, other)))
+      variants[i] = { ...result, made: { ...result.made, kept: true } }
+  }
+  return { ...variants[0]!, ...(variants.length > 1 ? { variants } : {}) }
 }
 
 /**
@@ -145,7 +153,7 @@ export const worksAtOnce = ({ needs, settings }: Pick<EditStepContribution, 'nee
 export function newestOnly(output: Output, gone: ReadonlySet<string> = new Set()): { output: Output; left: StepResult[] } {
   const all = resultsOf(output)
   const stays = ({ made }: StepResult) => {
-    if (made.cost !== undefined) return true
+    if (made.cost !== undefined || made.kept) return true
     return all.find((o) => o.made.input === made.input)?.made.at === made.at && (made.input === output.made.input || !gone.has(made.input))
   }
   const kept = all.filter(stays)
@@ -350,7 +358,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * they run, and a picture put back before the step brings back what was made from it. The output only names the one
  * chosen: an undo of the choice, once the step ran again, leaves the new file there beside the old one's size and call.
  */
-function usedOf(output: Output | undefined, input: string, call: StepCallRecord): StepResult | undefined {
+export function usedOf(output: Output | undefined, input: string, call: StepCallRecord): StepResult | undefined {
   const made = resultsOf(output)
   const chosen = made.find((r) => isSame(r, output)) ?? made.find((r) => r.asset === output?.asset)
   const from = [...(chosen ? [chosen] : []), ...made].filter((r) => r.made.input === input)

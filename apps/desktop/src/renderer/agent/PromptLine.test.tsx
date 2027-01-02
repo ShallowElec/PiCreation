@@ -255,7 +255,7 @@ it.each([
   const { store, shown } = line()
   await shown.type(FIELD, '灯塔')
   await shown.press(FIELD, 'Enter')
-  store.set({ agentLine: true })
+  await shown.settle(() => store.set({ agentLine: true }))
   const event = Object.defineProperty(key ? new Key(type) : new Event(type), 'target', { value: new Target() })
   await shown.settle(() => void window.dispatchEvent(event))
   expect(store.state.followPrompt?.turn).toBe(follows ? 't1' : undefined)
@@ -333,7 +333,7 @@ it('keeps what is typed while a prompt is on its way and does not take the page 
   const pending = Promise.withResolvers<{ turn: string }>()
   vi.spyOn(api, 'agentPrompt').mockReturnValue(pending.promise)
   const { shown, store, news } = line()
-  store.set({ workspace: 'script', rev: 2, doc: { nodes: node('n1'), edges: {} } })
+  await shown.settle(() => store.set({ workspace: 'script', rev: 2, doc: { nodes: node('n1'), edges: {} } }))
   await shown.type(FIELD, '雾中灯塔')
   await shown.press(FIELD, 'Enter')
   await shown.settle(() => news({ entry: wrote }))
@@ -370,7 +370,7 @@ it('shows only the card this page’s turn made, even when the tool and receipt 
     store.set({ agent: { ...store.state.agent, receipts: [receipt] } as never })
     return { turn: 't1' }
   })
-  store.set({ workspace: 'script' })
+  await shown.settle(() => store.set({ workspace: 'script' }))
   await shown.type(FIELD, '雾中灯塔')
   await shown.press(FIELD, 'Enter')
   await shown.settle(() => store.set({ rev: 1, doc: { nodes: node('someone-else'), edges: {} } }))
@@ -398,7 +398,7 @@ it('waits for this prompt’s running card, not another window, an old turn or a
   const other = picture('other')
   const running = { ...checking, activePicture: other.id }
   vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: checking.turn })
-  store.set({ workspace: 'script', doc: { nodes: { other }, edges: {} } })
+  await shown.settle(() => store.set({ workspace: 'script', doc: { nodes: { other }, edges: {} } }))
   await shown.type(FIELD, '画灯塔')
   await shown.press(FIELD, 'Enter')
   await shown.settle(() =>
@@ -505,7 +505,7 @@ it.each(['following', 'wheel', 'other tab', 'other result'])('follows only this 
 it.each(['document', 'account', 'permission'])('drops an edit awaiting its revision after a change of %s', async (what) => {
   const { store, shown, news } = line()
   vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
-  store.set({ workspace: 'script' })
+  await shown.settle(() => store.set({ workspace: 'script' }))
   await shown.type(FIELD, '改成夜景')
   await shown.press(FIELD, 'Enter')
   await shown.settle(() => news({ entry: wrote }))
@@ -523,7 +523,7 @@ it.each(['document', 'account', 'permission'])('drops an edit awaiting its revis
 it('does not follow reads, previews, failed calls, history or another agent, account or turn', async () => {
   const { store, shown, news } = line()
   vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
-  store.set({ workspace: 'script', rev: 2, doc: { nodes: node('n1'), edges: {} } })
+  await shown.settle(() => store.set({ workspace: 'script', rev: 2, doc: { nodes: node('n1'), edges: {} } }))
   await shown.type(FIELD, '改成夜景')
   await shown.press(FIELD, 'Enter')
   const ignored: Partial<ActivityView>[] = [
@@ -552,7 +552,7 @@ it.each(['pointerdown', 'wheel', 'keydown', 'beforeinput', 'dialog', 'unsaved'])
   async (what) => {
     const { store, shown, news } = line()
     vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't1' })
-    store.set({ workspace: 'script' })
+    await shown.settle(() => store.set({ workspace: 'script' }))
     await shown.type(FIELD, '改成夜景')
     await shown.press(FIELD, 'Enter')
     await shown.settle(() => news({ entry: wrote }))

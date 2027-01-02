@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFil
 import { request, ServerResponse, type IncomingMessage } from 'node:http'
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { FORMAT } from '../formats'
@@ -15,10 +15,16 @@ import { KeptRuns } from '../keptRuns'
 import { Shares } from '../shares'
 import type { DeviceInfo } from '../shared/gateway'
 import type { Person } from '../workspace'
+import type { ProjectEntry } from './projects'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
-/** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
-const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
+/** Interrupt one look into the trash, move of a project, or read of a person's preferences. */
+const trashing = vi.hoisted(
+  (): { meanwhile: (() => Promise<void>) | null; restoring?: (to: string) => Promise<void>; moved?: () => Promise<void> } => ({
+    meanwhile: null,
+  }),
+)
+const reading = vi.hoisted((): { prefs?: () => Promise<void> } => ({}))
 /** While set, what each write of the file named waits for, and how many do. */
 const saving = vi.hoisted((): { file: string; held: Promise<void> | null; waiting: number } => ({ file: '', held: null, waiting: 0 }))
 
@@ -37,8 +43,29 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...fs,
     lstat: (async (path: string, ...rest: []) => (await vanish(path), fs.lstat(path, ...rest))) as typeof fs.lstat,
     readdir: (async (path: string, ...rest: []) => (await vanish(path), fs.readdir(path, ...rest))) as typeof fs.readdir,
+    readFile: (async (path: string, ...rest: []) => {
+      if (String(path).endsWith(`${sep}prefs.json`) && reading.prefs) {
+        const { prefs } = reading
+        delete reading.prefs
+        await prefs()
+      }
+      return fs.readFile(path, ...rest)
+    }) as typeof fs.readFile,
+    rename: async (from: string, to: string) => {
+      if (trashing.restoring && basename(dirname(from)) === '.trash') {
+        const { restoring } = trashing
+        delete trashing.restoring
+        await restoring(to)
+      }
+      await fs.rename(from, to)
+      if (trashing.moved && [from, to].some((path) => basename(dirname(path)) === '.trash')) {
+        const { moved } = trashing
+        delete trashing.moved
+        await moved()
+      }
+    },
     writeFile: (async (path: string, ...rest: [string]) => {
-      if (saving.held && String(path).includes(`/${saving.file}.`)) {
+      if (saving.held && String(path).includes(`${sep}${saving.file}.`)) {
         saving.waiting++
         await saving.held
       }
@@ -68,6 +95,9 @@ beforeEach(async () => {
   ahead = 0
   space = { free: 500e9, total: 1000e9 }
   diskHeld = null
+  delete reading.prefs
+  delete trashing.restoring
+  delete trashing.moved
 })
 afterEach(async () => {
   for (const gateway of running.splice(0)) await gateway.close()
@@ -778,6 +808,40 @@ describe("a server's people and their projects", () => {
     ])
   })
 
+  it('remembers both pages opened while the first save was pending, newest first after a restart', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const release = holdWrites('prefs.json')
+    await opened(url, a, cookie)
+    await vi.waitUntil(() => saving.waiting === 1)
+    await opened(url, b, cookie)
+    release()
+    await stop(running[0]!)
+    const again = await start()
+    expect((await get(again.url, '/', cookie)).headers.get('location')).toBe(`/p/${b}/`)
+    await opened(again.url, b, cookie)
+    expect((await ask(again.url, b, cookie, { op: 'person', account: await ownerId() })).value).toMatchObject({
+      recentProjects: [await folderOf(b), await folderOf(a)],
+    })
+  })
+
+  it('does not put a forgotten project back in recents when another page opens during its removal', async () => {
+    const { url, cookie, ids } = await serverWith(3)
+    const [a, b, c] = ids as [string, string, string]
+    const account = await ownerId()
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    await ask(url, a, cookie, { op: 'patch', account, patch: { preferences: { sky: true } } })
+    const release = holdWrites('prefs.json')
+    const forgetting = ask(url, a, cookie, { op: 'forget', account, dir: await folderOf(b) })
+    await vi.waitUntil(() => saving.waiting === 1)
+    await opened(url, c, cookie)
+    release()
+    expect(await forgetting).toEqual({ value: null })
+    const { value } = await ask(url, a, cookie, { op: 'patch', account, patch: { preferences: { sky: false } } })
+    expect(value).toMatchObject({ recentProjects: [await folderOf(c), await folderOf(a)] })
+  })
+
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
     const { url, cookie, ids } = await serverWith(2)
     await opened(url, ids[0]!, cookie)
@@ -899,6 +963,139 @@ describe("a server's people and their projects", () => {
     expect(await ask(url, a, cookie, { op: 'rename', account: await ownerId(), dir, name: '海报' })).toEqual({ value: null })
     expect((await heard(b)).filter((m) => m['type'] === 'rename')).toMatchObject([{ name: '海报' }])
     expect(await readFile(join(root, 'projects.json'), 'utf8')).toContain('"name": "海报"')
+  })
+
+  it('recovers a trash move on either side of the rename and keeps ambiguous entries through listings and restarts', async () => {
+    const { url, cookie, ids } = await serverWith(5)
+    const account = await ownerId()
+    const guest = await member(url, cookie, '小红')
+    const memberId = ((await accounts()) as { id: string }[])[1]!.id
+    await stop(running[0]!)
+    const file = join(root, 'projects.json')
+    const { projects } = JSON.parse(await readFile(file, 'utf8')) as { projects: ProjectEntry[] }
+    const [before, after, both, neither] = projects.slice(1) as [ProjectEntry, ProjectEntry, ProjectEntry, ProjectEntry]
+    for (const project of [before, after, both, neither]) {
+      project.trashed = `${basename(project.folder)}-20990101000000`
+      project.members.push({ account: memberId, role: 'edit' })
+    }
+    const trash = join(root, dirname(before.folder), '.trash')
+    await mkdir(trash)
+    await rename(join(root, after.folder), join(trash, after.trashed!))
+    await mkdir(join(trash, both.trashed!))
+    await writeFile(join(trash, both.trashed!, 'project.json'), await readFile(join(root, both.folder, 'project.json')))
+    await rename(join(root, neither.folder), join(root, 'detached'))
+    await writeFile(file, JSON.stringify({ projects }))
+
+    const reopen = async () => {
+      const again = await start()
+      await opened(again.url, ids[0]!, cookie)
+      const listed = await ask(again.url, ids[0]!, cookie, { op: 'list', account })
+      expect(listed.value).toMatchObject([{ dir: await folderOf(ids[0]!) }, { dir: join(root, before.folder), shared: true }])
+      expect(await folderOf(after.id)).toBe(join(trash, after.trashed!))
+      const saved = JSON.parse(await readFile(file, 'utf8')) as { projects: ProjectEntry[] }
+      expect(saved.projects).toEqual(expect.arrayContaining([both, neither]))
+      return again
+    }
+    await stop(await reopen())
+    const again = await reopen()
+    expect((await opened(again.url, before.id, guest)).heard.project).toBe(join(root, before.folder))
+    expect(await ask(again.url, ids[0]!, cookie, { op: 'restore', account, batch: after.trashed })).toEqual({ value: null })
+    expect((await opened(again.url, after.id, guest)).heard.project).toBe(join(root, after.folder))
+  })
+
+  it('waits for a new project to finish before restoring one under the same name', async () => {
+    const { url, cookie, ids } = await serverWith(1, 8, ['projects/未命名项目'])
+    const [a, b] = ids as [string, string]
+    const account = await ownerId()
+    const dir = await folderOf(b)
+    await opened(url, a, cookie)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir })
+    const release = holdWrites('project.json')
+    const making = ask(url, a, cookie, { op: 'create', account })
+    await vi.waitUntil(() => saving.waiting === 1)
+    const restore = { op: 'restore', account, batch: (value as { batch: string }).batch }
+    const sent = await post(url, `/p/${a}/ask?sent`, cookie, JSON.stringify(restore))
+    const restored = sent.json() as ReturnType<typeof ask>
+    // The list follows the restore over IPC while the new project's first save is still pending.
+    const during = await ask(url, a, cookie, { op: 'list', account })
+    release()
+    const made = (await making).value as { navigate: string }
+    expect(await restored).toEqual({ value: null })
+    expect(during.value).toMatchObject([{ dir: await folderOf(a) }])
+    expect(await folderOf(made.navigate.split('/')[2]!)).toBe(dir)
+    expect(await folderOf(b)).toBe(`${dir} 2`)
+  })
+
+  it('keeps a restore retryable with its links when another folder takes the destination just before the rename', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const account = await ownerId()
+    const dir = await folderOf(b)
+    const links = join(root, 'kernels', b, 'shares')
+    const shares = new Shares(links, () => undefined)
+    await shares.load()
+    const share = await shares.create(dir, '作品', [])
+    await opened(url, a, cookie)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir })
+    const restore = { op: 'restore', account, batch: (value as { batch: string }).batch }
+    await mkdir(dir)
+    trashing.restoring = async (to) => {
+      await mkdir(to)
+      await writeFile(join(to, 'keep'), 'other project')
+    }
+    expect((await ask(url, a, cookie, restore)).error).toBeDefined()
+    expect(await ask(url, a, cookie, restore)).toEqual({ value: null })
+    expect(await readFile(join(`${dir} 2`, 'keep'), 'utf8')).toBe('other project')
+    expect(await folderOf(b)).toBe(`${dir} 3`)
+    const restored = new Shares(links, () => undefined)
+    await restored.load()
+    expect(restored.list(`${dir} 3`)).toEqual([share])
+  })
+
+  it('recovers the exact free name chosen by a restore interrupted just after the rename', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const account = await ownerId()
+    const dir = await folderOf(b)
+    await opened(url, a, cookie)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir })
+    await mkdir(dir)
+    const file = join(root, 'projects.json')
+    let interrupted = ''
+    trashing.moved = async () => {
+      interrupted = await readFile(file, 'utf8')
+    }
+    expect(await ask(url, a, cookie, { op: 'restore', account, batch: (value as { batch: string }).batch })).toEqual({ value: null })
+    await stop(running[0]!)
+    await writeFile(file, interrupted)
+    const again = await start()
+    expect((await opened(again.url, b, cookie)).heard.project).toBe(`${dir} 2`)
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('lists a project consistently while its folder moves into the trash and back, before the index write', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const account = await ownerId()
+    const dir = await folderOf(b)
+    await opened(url, a, cookie)
+    const moving = async (operation: object) => {
+      let list: ReturnType<typeof ask> | undefined
+      trashing.moved = async () => {
+        const sent = await post(url, `/p/${a}/ask?sent`, cookie, JSON.stringify({ op: 'list', account }))
+        list = sent.json() as ReturnType<typeof ask>
+        // This reply means the preceding list has reached the gateway over the same IPC channel.
+        await ask(url, a, cookie, { op: 'people' })
+      }
+      const result = await ask(url, a, cookie, operation)
+      return { result, listed: (await list)?.value }
+    }
+    const moved = await moving({ op: 'trash', account, dir })
+    const first = { dir: await folderOf(a) }
+    expect(moved.listed).toMatchObject([first])
+    const back = await moving({ op: 'restore', account, batch: (moved.result.value as { batch: string }).batch })
+    expect(back.listed).toMatchObject([first, { dir }])
+    expect((await opened(url, b, cookie)).heard.project).toBe(dir)
   })
 
   it('stops the kernel of a project trashed from another, telling its pages who did it, and brings it back', async () => {
@@ -2015,6 +2212,20 @@ describe('disabling and deleting a member', () => {
     expect((await callGateway(url, cookie, 'me')).status).toBe(200)
   })
 
+  it('refuses a first visit whose member was archived while the gateway looked up their last project', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const cookie = await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string }[])[1]!.id
+    reading.prefs = async () => {
+      expect((await callGateway(url, owner, 'members.delete', id)).status).toBe(200)
+    }
+    expect((await get(url, '/', cookie)).status).toBe(401)
+    expect(existsSync(join(root, 'people', id))).toBe(false)
+    expect((await callGateway(url, owner, 'members.restore', id)).status).toBe(200)
+    expect(await indexed()).toEqual([])
+    expect(existsSync(join(root, 'people', id, 'projects'))).toBe(false)
+  })
+
   it('moves a deleted member’s folder to the archive and their projects off the index, and brings both back on restore', async () => {
     const { url, owner, id, project } = await withMember()
     expect((await callGateway(url, owner, 'members.delete', id)).status).toBe(200)
@@ -2029,6 +2240,57 @@ describe('disabling and deleting a member', () => {
     const listed = (await callGateway(url, owner, 'members.list')).body as { id: string; disabled: boolean }[]
     expect(listed.find((m) => m.id === id)).toMatchObject({ disabled: false })
     expect(listed.find((m) => m.id === id)).not.toHaveProperty('archived')
+  })
+
+  it('removes only the archived member’s kernel folders on purge, not on delete or restore', async () => {
+    const { url, owner, cookie, id, project } = await withMember()
+    await opened(url, project, cookie)
+    const own = (await get(url, '/', owner)).headers.get('location')!.split('/')[2]!
+    await opened(url, own, owner)
+    const data = join(root, 'kernels', project)
+    expect((await callGateway(url, owner, 'members.purge', id)).status).toBe(404)
+    for (const call of ['members.delete', 'members.restore', 'members.delete']) {
+      expect((await callGateway(url, owner, call, id)).status).toBe(200)
+      expect(existsSync(data)).toBe(true)
+    }
+    expect((await callGateway(url, owner, 'members.purge', id)).status).toBe(200)
+    expect(existsSync(data)).toBe(false)
+    expect(existsSync(join(root, 'kernels', own))).toBe(true)
+    expect(await readdir(join(root, 'archive'))).toEqual([])
+    expect(await accounts()).not.toContainEqual(expect.objectContaining({ id }))
+  })
+
+  it('spares an archived kernel id that is registered again, even in the trash', async () => {
+    const { url, owner, cookie, id, project } = await withMember()
+    await opened(url, project, cookie)
+    await callGateway(url, owner, 'members.delete', id)
+    await stop(running[0]!)
+    const account = await ownerId()
+    const trashed = '海报-20990101000000'
+    const folder = join('people', account, 'projects', '.trash', trashed)
+    await mkdir(join(root, folder), { recursive: true })
+    const projects = [{ id: project, name: '海报', owner: account, folder, trashed, members: [] }]
+    await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
+    const again = await start()
+    expect((await callGateway(again.url, owner, 'members.purge', id)).status).toBe(200)
+    expect(existsSync(join(root, 'kernels', project))).toBe(true)
+    expect(await indexed()).toEqual([project])
+  })
+
+  it('refuses to purge a damaged kernel id before removing the archive or the account', async () => {
+    const { url, owner, id } = await withMember()
+    await callGateway(url, owner, 'members.delete', id)
+    await stop(running[0]!)
+    const file = join(root, 'accounts.json')
+    const kept = JSON.parse(await readFile(file, 'utf8')) as { accounts: { id: string; archived?: { projects: ProjectEntry[] } }[] }
+    kept.accounts.find((a) => a.id === id)!.archived!.projects[0]!.id = '../outside'
+    await writeFile(file, JSON.stringify(kept))
+    await mkdir(join(root, 'outside'))
+    const again = await start()
+    expect((await callGateway(again.url, owner, 'members.purge', id)).status).toBe(422)
+    expect(existsSync(join(root, 'outside'))).toBe(true)
+    expect(await readdir(join(root, 'archive'))).toHaveLength(1)
+    expect(await accounts()).toContainEqual(expect.objectContaining({ id }))
   })
 
   it('deletes for good only a folder inside the archive', async () => {

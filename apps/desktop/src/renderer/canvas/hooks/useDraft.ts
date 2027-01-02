@@ -47,6 +47,7 @@ import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
 import { savedDoc } from '../../film/project'
+import { handOverStart } from '../../state/persistence'
 import { holds, personOf, startWritten, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { register } from '../../unsaved'
@@ -238,6 +239,10 @@ export function keepDrafts(store: Store): () => void {
   }
   return register({
     isOfWindow: true,
+    beforeReload: () => {
+      const active = writing.get(store)?.draft()
+      return handOverStart(store, active && written(active) ? active : undefined)
+    },
     left,
     words: () => {
       const { drafts, start } = store.state

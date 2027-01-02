@@ -108,7 +108,7 @@ function serve({
       envs,
       network: { upstreamOf: async () => 'huggingface' },
       queue,
-      projects: { isOpen: () => gateway !== undefined, removeEmpty: vi.fn() },
+      projects: { isOpen: async () => gateway !== undefined, removeEmpty: vi.fn() },
       current: vi.fn(() => ({
         project,
         bus: { document: { nodes: {}, edges: {} } },

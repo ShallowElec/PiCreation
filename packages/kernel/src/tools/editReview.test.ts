@@ -111,6 +111,9 @@ it('shows a brief cue without rendering and never treats missing footage, foreig
   delete cut.clips[2]!.source
   const target = await save(cut)
   const report = await call('read_edit_events', { ...target, range: { start: 23, end: 25 } })
+  expect(report).not.toHaveProperty('workedOn')
+  const panel = await kernel.agentEditReview(target)
+  expect(panel.workedOn?.cut.clips[0]?.source?.asset).toBe(cut.clips[0]!.source!.asset)
   expect(report.events).toContainEqual(expect.objectContaining({ item: 'short', start: 23, end: 25, pending: true }))
   expect(report.events.some((event) => event.item === 'p0')).toBe(false)
   expect(report.checked).toBe(0)
@@ -120,6 +123,7 @@ it('shows a brief cue without rendering and never treats missing footage, foreig
   const next = await save({ ...cut, clips: [cut.clips[2]!], captions: [] })
   await expect(kernel.agentEditReview(target)).rejects.toMatchObject({ code: 'conflict' })
   const checked = await call('review_edit_events', next)
+  expect(checked).not.toHaveProperty('workedOn')
   expect(checked).toMatchObject({ checked: 0, pending: 1, ranges: [{ start: 0, end: 10 }] })
   expect(checked.findings.some((f) => f.code === 'missing')).toBe(true)
 })

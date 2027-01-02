@@ -7,7 +7,7 @@ let frames: Set<number>
 let next = 0
 
 /** A canvas whose 2D context draws nothing, which is all the field and the veil need of one here. */
-const canvas = () =>
+const canvas = (drawImage: () => void = () => undefined) =>
   ({
     width: 0,
     height: 0,
@@ -18,7 +18,7 @@ const canvas = () =>
       setTransform: () => undefined,
       clearRect: () => undefined,
       fillRect: () => undefined,
-      drawImage: () => undefined,
+      drawImage,
       createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
       putImageData: () => undefined,
     }),
@@ -32,7 +32,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
   vi.stubGlobal('window', { devicePixelRatio: 1, matchMedia: () => ({ matches: false }) })
-  vi.stubGlobal('document', { createElement: canvas })
+  vi.stubGlobal('document', { createElement: () => canvas() })
   vi.stubGlobal('getComputedStyle', () => ({ opacity: '1' }))
 })
 afterEach(() => {
@@ -59,4 +59,21 @@ it('keeps a frozen veil still while it covers and thins, and boils it again when
   expect(frames.size).toBe(0)
   veil.thaw()
   expect(frames.size).toBe(1)
+})
+
+it('shows still noise without requesting frames even after thawing when motion is reduced', () => {
+  vi.stubGlobal('window', { devicePixelRatio: 1, matchMedia: () => ({ matches: true }) })
+  const drawImage = vi.fn()
+  const surface = canvas(drawImage)
+  const veil = new NoiseVeil(surface)
+  veil.cover(300)
+  expect(drawImage).toHaveBeenCalled()
+  expect(surface.style.opacity).toBe('1')
+  expect(frames.size).toBe(0)
+  veil.thin(0.5)
+  expect(surface.style.opacity).toBe('0.5')
+  expect(frames.size).toBe(0)
+  veil.freeze()
+  veil.thaw()
+  expect(frames.size).toBe(0)
 })

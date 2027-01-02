@@ -1262,23 +1262,21 @@ it('still recommends a reviewed original after declining an over-budget revision
     order('show', { items: ['p1'], recommend: true }),
     fauxAssistantMessage('保留第一张。'),
   ])
-  const agent = serviceFor(registry, dispatcher, models, 'auto')
+  const events = receiptEvents()
+  const agent = serviceFor(registry, dispatcher, models, 'auto', events.emit)
   session.questions!.listen(({ answered }) => answered && agent.answered(session, answered))
-  const receipts = async () => (await agent.state(OWNER)).receipts
   await agent.prompt('画两种不同的灯塔方案。')
-  await expect.poll(async () => (await receipts()).length).toBe(1)
-  expect(await answer(true)).toMatchObject([{ lines: [{ cost: [yuan(0.5)] }] }])
-  await expect.poll(async () => (await receipts()).length).toBe(2)
-  expect(await answer(false)).toMatchObject([{ lines: [{ cost: [yuan(0.25)] }] }])
+  const batchRequest = await events.received(1)
+  expect(await answer(true), batchRequest.message).toMatchObject([{ lines: [{ cost: [yuan(0.5)] }] }])
+  const revisionRequest = await events.received(2)
+  expect(await answer(false), revisionRequest.message).toMatchObject([{ lines: [{ cost: [yuan(0.25)] }] }])
   const { turn } = await agent.prompt('继续')
-  await expect.poll(async () => (await receipts())[0]?.turn).toBe(turn)
+  const final = await events.received(3)
+  expect(final).toMatchObject({ turn, counts: { generated: 0 } })
   const [first, second, draft] = Object.values(session.bus.document.nodes)
   expect([first, second, draft].map((c) => (c!.params as ImageParams).results.length)).toEqual([1, 1, 0])
   expect(focused).toEqual([[first!.id]])
-  expect((await receipts())[0]).toMatchObject({
-    counts: { generated: 0 },
-    recommendation: { node: first!.id, asset: (first!.params as ImageParams).results[0]!.asset },
-  })
+  expect(final.recommendation).toEqual({ node: first!.id, asset: (first!.params as ImageParams).results[0]!.asset })
   expect(session.questions!.pending()).toEqual([])
 })
 

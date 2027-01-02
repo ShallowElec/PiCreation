@@ -1,11 +1,10 @@
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { appendFile, lstat, mkdtemp, open, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { equal } from '@picreation/core'
 import { z } from 'zod'
 import { BUNDLE_LIMIT } from '../bundle'
+import { sha256Of } from '../download'
 import type { Session } from '../session'
 import type { Opened } from '../shared/film'
 import { MEDIA_ID } from '../shared/mediaId'
@@ -252,13 +251,14 @@ export class PeerFiles {
 
   async #commit(transfer: MemberTransfer) {
     this.#guardMember(transfer)
-    const checksum = createHash('sha256')
-    for await (const piece of createReadStream(transfer.file)) checksum.update(piece as Buffer)
-    if (checksum.digest('hex') !== transfer.asset.slice(0, 64)) throw new Error('媒体校验失败')
+    const { project } = transfer.session
+    if ((await sha256Of(transfer.file)) !== transfer.asset.slice(0, 64)) throw new Error('媒体校验失败')
     this.#guardMember(transfer)
-    const stored = await transfer.session.project.putFile(transfer.file)
+    const stored = await project.putFile(transfer.file)
     this.#guardMember(transfer)
     if (stored !== transfer.asset) throw new Error('媒体格式不符')
+    if (!(await this.#matchesAsset(project.assetPath(stored)!, stored))) throw new Error('媒体校验失败')
+    this.#guardMember(transfer)
     if (this.#availableSession === transfer.session) this.#available.set(transfer.asset, true)
     transfer.state = 'ready'
   }
@@ -267,9 +267,7 @@ export class PeerFiles {
     try {
       const facts = await lstat(path)
       if (!facts.isFile() || facts.size < 1 || facts.size > BUNDLE_LIMIT) return false
-      const checksum = createHash('sha256')
-      for await (const piece of createReadStream(path)) checksum.update(piece as Buffer)
-      return checksum.digest('hex') === asset.slice(0, 64)
+      return (await sha256Of(path)) === asset.slice(0, 64)
     } catch {
       return false
     }

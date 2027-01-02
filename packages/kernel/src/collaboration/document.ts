@@ -55,6 +55,13 @@ function projection(session: Session, opened: Opened) {
   return { episode, unreadable, cut, value: visible ? value : '', media }
 }
 
+function tooLarge(name: string) {
+  const notice = '（内容过大，协作只读）'
+  return { name: name.slice(0, 256 - notice.length) + notice, value: '', closed: true }
+}
+
+const sharedText = (name: string, value: string) => (peerItem.shape.value.safeParse(value).success ? { name, value } : tooLarge(name))
+
 /** Media addresses only. The transfer channel resolves and verifies the content locally. */
 export function peerMedia(session: Session, opened: Opened): FilmSource[] {
   return projection(session, opened).media
@@ -74,13 +81,12 @@ export function snapshot(session: Session, project: string, opened: Opened) {
   items.push({
     key: 'story:' + episode.id,
     kind: 'script',
-    name: (story.title || '剧本').slice(0, 256),
-    value: story.script,
+    ...sharedText((story.title || '剧本').slice(0, 256), story.script),
     ...closed(filmId('story', episode.id)),
   })
   for (const [index, shot] of story.shots.entries()) {
     const name = (shot.number || '镜头 ' + (index + 1)).slice(0, 256)
-    items.push({ key: 'shot:' + episode.id + '/' + shot.id, kind: 'shot', name, value: shot.action })
+    items.push({ key: 'shot:' + episode.id + '/' + shot.id, kind: 'shot', ...sharedText(name, shot.action) })
   }
   // The first episode and cut of a film nobody has started are only there to be filled, and not worth a mention.
   const started = Object.keys(nodes).some((id) => {
@@ -92,7 +98,7 @@ export function snapshot(session: Session, project: string, opened: Opened) {
     items.push({
       key: 'cut:' + episode.id + '/' + cut.id,
       kind: 'cut',
-      ...(value ? { name, value } : { name: `剪辑「${name}」（内容过大，协作只读）`, value: '', closed: true }),
+      ...(value ? { name, value } : tooLarge(`剪辑「${name}」`)),
       ...closed(filmId('cut', episode.id, cut.id)),
     })
   }
@@ -101,7 +107,7 @@ export function snapshot(session: Session, project: string, opened: Opened) {
     const words = readWords(node)
     if (!words && node.type !== IMAGE) continue
     const name = (words?.name || titleAt(session.bus.document, node.id) || '卡片 ' + ++number).slice(0, 256)
-    if (words) items.push({ key: 'text:' + node.id, kind: 'text', name, value: words.text })
+    if (words) items.push({ key: 'text:' + node.id, kind: 'text', ...sharedText(name, words.text) })
     items.push({ key: 'position:' + node.id, kind: 'position', name, value: node.position.x + ',' + node.position.y })
   }
   const layout = Object.values(nodes).flatMap((node) => {

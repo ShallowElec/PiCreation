@@ -10,7 +10,7 @@ import type { ProductionResult } from '@picreation/kernel/shared/production'
 import { emptyShot } from '@picreation/kernel/shared/shotTable'
 import { emptyCut, type Cut } from '@picreation/kernel/shared/timeline'
 import type { ViewCommand } from '@picreation/kernel/shared/view'
-import type { ReactNode } from 'react'
+import { act, type ReactNode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { download, redo, rename, undo } from '../actions'
 import { targetOf } from '../activity/Lines'
@@ -213,8 +213,9 @@ it('keeps what 小派 was paid to see of a shot that shows another picture since
 
 it('says of nothing that 小派 saw to be new where the picture came before the kernel read the project', async () => {
   const { page, others, store, current } = await open([], following)
-  vi.spyOn(api, 'agentDirection').mockImplementation(async () => {
-    others('picture.finish', { asset: elsewhere, shotId: 'shot-1' })
+  const read = Promise.withResolvers<void>()
+  const direction = vi.spyOn(api, 'agentDirection').mockImplementation(async () => {
+    await read.promise
     const cut = structuredClone(followCut(store.state.doc, current(), current().cuts[0]!, backend))
     const [words, scores] = [
       { emotion: '平静', lens: '平视', framing: '居中', reason: '海面平静' },
@@ -236,7 +237,9 @@ it('says of nothing that 小派 saw to be new where the picture came before the 
   await page.settle()
   await page.click('小派看画面 · 联网')
   await page.click('确认发送画面')
-  await page.settle()
+  expect(direction).toHaveBeenCalledOnce()
+  others('picture.finish', { asset: elsewhere, shotId: 'shot-1' })
+  await page.settle(read.resolve)
   expect(page.text()).toContain('画面连贯')
   expect(page.text()).not.toContain('的画面已更新')
   await page.click('返回')
@@ -320,8 +323,9 @@ it.each([
   land('c')
   others('picture.finish', { asset: elsewhere })
   await page.settle()
+  const readProject = Promise.withResolvers<void>()
   produce.mockImplementation(async () => {
-    if (window === 'read') land('d')
+    await readProject.promise
     const read = structuredClone(followCut(store.state.doc, current(), current().cuts[0]!, backend))
     const { follows: _, ...own } = read.clips[1]!
     const made = { ...own, source: { ...videoOf('e'), kind: 'video' as const, name: '稳定' } }
@@ -339,7 +343,9 @@ it.each([
   await page.click('预览导演剪辑')
   if (window === 'save') land('d')
   await page.settle(resolve)
-  await page.settle()
+  expect(produce).toHaveBeenCalledOnce()
+  if (window === 'read') land('d')
+  await page.settle(readProject.resolve)
   expect(page.text()).toContain('应用到当前剪辑')
   expect(page.text()).not.toMatch(/的画面已更新|应用后会替换新画面/)
   if (later) land(later)
@@ -491,8 +497,9 @@ it.each([
   await page.settle()
   const there = () => readFilm(store.state.doc.nodes).film.episodes[1]!
   const stored = there().cuts[0]!.clips
+  const readProject = Promise.withResolvers<void>()
   produce.mockImplementation(async () => {
-    if (lands) others('picture.finish', { ...videoOf('d'), shotId: 'shot-9' })
+    await readProject.promise
     const { doc, rev } = store.state
     const [open, read] = readFilm(doc.nodes).film.episodes.map((episode) =>
       structuredClone(followCut(doc, episode, episode.cuts[0]!, backend)),
@@ -502,7 +509,9 @@ it.each([
     return { points: [], notices: [], otherCuts: [{ episodeId: 'two', cut }], workedOn }
   })
   await page.click('预览导演剪辑')
-  await page.settle()
+  expect(produce).toHaveBeenCalledOnce()
+  if (lands) others('picture.finish', { ...videoOf('d'), shotId: 'shot-9' })
+  await page.settle(readProject.resolve)
   expect(page.text()).not.toContain('已锁定')
   await page.click('更新 1 个目标剪辑')
   await page.settle()
@@ -694,16 +703,18 @@ const ways: [string, string, (at: Awaited<ReturnType<typeof open>>) => Promise<v
       await page.fire('change', '当前版本', {}, { value: 'other' })
     },
   ],
-  ['a change listed in another version', '切换版本', ({ store }) => Promise.resolve(void showCutStep(store, inOther))],
+  ['a change listed in another version', '切换版本', ({ page, store }) => page.settle(() => showCutStep(store, inOther))],
   [
     'an entry of 活动 about another version',
     '切换版本',
-    ({ store }) => {
+    ({ page, store }) => {
       const show = targetOf({ kind: 'edit', targets: [{ id: 'cut/ep/other', name: '快剪' }] }, store.state.doc.nodes)
-      return Promise.resolve(typeof show === 'function' && show(store)).then(() => undefined)
+      return page.settle(() => {
+        if (typeof show === 'function') show(store)
+      })
     },
   ],
-  ['another page', '离开此页', ({ store }) => Promise.resolve(goTo(store, { workspace: 'board' }))],
+  ['another page', '离开此页', ({ page, store }) => page.settle(() => goTo(store, { workspace: 'board' }))],
 ]
 it.each(ways)('asks before %s ends a tool’s work, which only the person agreeing stops', async (_, what, go) => {
   const at = await open([], original, [other])
@@ -713,13 +724,11 @@ it.each(ways)('asks before %s ends a tool’s work, which only the person agreei
   const place = () => [store.state.workspace, store.state.opened.cuts['ep'], store.state.focusClip]
   const before = place()
   await go(at)
-  await page.settle()
   expect(page.text()).toContain(`「导演」处理中，${what}会停止。`)
   await page.click('取消')
   expect(place()).toEqual(before)
   expect(cancel).not.toHaveBeenCalled()
   await go(at)
-  await page.settle()
   await page.click(what)
   expect(cancel).toHaveBeenCalledOnce()
   expect(place()).not.toEqual(before)
@@ -751,13 +760,11 @@ it('asks before an undo that shows in another version, and undoes nothing where 
   store.set({ history: { undo: '改名', undoRev: 1, undoCuts: ['cut/ep/other'] } })
   const takeBack = takesBack(at, 'cut/ep/other', { name: '旧名' })
   await page.click('预览导演剪辑')
-  await undo(store)
-  await page.settle()
+  await act(() => undo(store))
   expect(page.text()).toContain('「导演」待确认，切换版本会放弃。')
   await page.click('取消')
   expect([takeBack.mock.calls.length, store.state.opened.cuts]).toEqual([0, {}])
-  await undo(store)
-  await page.settle()
+  await act(() => undo(store))
   await page.click('切换版本')
   await page.settle()
   expect([takeBack.mock.calls.length, store.state.opened.cuts]).toEqual([1, { ep: 'other' }])
@@ -772,8 +779,7 @@ it('asks before an undo in the version a tool is at work on, and takes back no l
   const takeBack = takesBack(at, 'cut/ep/live', { name: '旧名' })
   produce.mockReturnValue(new Promise(() => undefined))
   await page.click('预览导演剪辑')
-  await undo(store)
-  await page.settle()
+  await act(() => undo(store))
   expect(page.text()).toContain('「导演」处理中，撤销会停止。')
   expect(takeBack).not.toHaveBeenCalled()
   store.set({ history: { ...history, undoRev: 2 } })
@@ -781,7 +787,7 @@ it('asks before an undo in the version a tool is at work on, and takes back no l
   await page.settle()
   expect(takeBack).not.toHaveBeenCalled()
   expect(toast).toHaveBeenLastCalledWith('项目已改动，请再次撤销')
-  await undo(store)
+  await act(() => undo(store))
   expect(takeBack).toHaveBeenCalledOnce()
 })
 
@@ -795,13 +801,12 @@ it.each(['undo', 'redo'] as const)(
     produce.mockReturnValue(new Promise(() => undefined))
     await page.click('预览导演剪辑')
     over('cut/ep/live')
-    await takeBack(store)
-    await page.settle()
+    await act(() => takeBack(store))
     expect(page.text()).toContain(`「导演」处理中，${way === 'undo' ? '撤销' : '重做'}会停止。`)
     await page.click('取消')
     expect(back).not.toHaveBeenCalled()
     over('cut/ep/other')
-    await takeBack(store)
+    await act(() => takeBack(store))
     expect(back).toHaveBeenCalledOnce()
   },
 )
@@ -812,8 +817,7 @@ it('stays for a tool’s work on an undo that shows on another page, and tells o
   takesBack(at, 'story/ep', { script: '旧稿' })
   produce.mockReturnValue(new Promise(() => undefined))
   await page.click('预览导演剪辑')
-  await undo(store)
-  await page.settle()
+  await act(() => undo(store))
   expect([store.state.workspace, page.said().includes('取消')]).toEqual(['edit', false])
   expect(toast).toHaveBeenLastCalledWith('已撤销「改名」')
 })

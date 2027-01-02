@@ -590,14 +590,15 @@ it('keeps a server’s billing as it was opened with, changing nothing on its ca
 
 it('the owner’s server card counts the waiting downloads and dropped workflows as 请求', async () => {
   const { store, shown } = place()
-  store.set({
-    server: { name: '书房', role: 'owner' },
-    serverState: {
-      online: true,
-      view: { gpus: [], busy: false, queued: 0, positions: [], disk: { free: 0, size: 0 }, waiting: 3 },
-    } as never,
-  })
-  await shown.settle()
+  await shown.settle(() =>
+    store.set({
+      server: { name: '书房', role: 'owner' },
+      serverState: {
+        online: true,
+        view: { gpus: [], busy: false, queued: 0, positions: [], disk: { free: 0, size: 0 }, waiting: 3 },
+      } as never,
+    }),
+  )
   expect([shown.text().includes('请求3'), shown.text().includes('下载请求')]).toEqual([true, false])
   expect(shown.text()).not.toContain('Google Colab')
 })
@@ -638,13 +639,14 @@ it.each([
 
 it('a member reads on the server’s card that its engine has not stopped, with no button for it', async () => {
   const { store, shown } = place()
-  store.set({
-    server: { name: '书房', role: 'member' },
-    serverState: {
-      online: true,
-      view: { gpus: [], busy: true, unanswered: 'gpu', queued: 1, positions: [], disk: { free: 0, size: 0 }, waiting: 0 },
-    } as never,
-  })
-  await shown.settle()
+  await shown.settle(() =>
+    store.set({
+      server: { name: '书房', role: 'member' },
+      serverState: {
+        online: true,
+        view: { gpus: [], busy: true, unanswered: 'gpu', queued: 1, positions: [], disk: { free: 0, size: 0 }, waiting: 0 },
+      } as never,
+    }),
+  )
   expect([shown.text().includes('引擎还没有停止'), shown.said().includes('重新启动引擎')]).toEqual([true, false])
 })

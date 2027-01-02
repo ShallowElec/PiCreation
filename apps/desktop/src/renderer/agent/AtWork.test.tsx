@@ -35,7 +35,7 @@ const agent = (name: string, more: object = {}) =>
 const none = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
 const moving = { step: { id: '1', title: '移动', at: 'canvas', target: { id: 'a', name: '灯塔' } } }
 
-function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'admin']) {
+async function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'admin']) {
   const session = {
     project: { name: 'Sea', dir: '/sea' },
     document: { nodes: {}, edges: {} },
@@ -48,24 +48,26 @@ function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'ad
     agents,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
+  const view = mount(
+    <AgentsFrame store={store}>
+      <i />
+    </AgentsFrame>,
+  )
+  await view.settle()
   return {
     store,
-    ...mount(
-      <AgentsFrame store={store}>
-        <i />
-      </AgentsFrame>,
-    ),
-    say: (...list: AgentAtWork[]) => act(() => store.set({ agents: list })),
+    ...view,
+    say: (...list: AgentAtWork[]) => view.settle(() => store.set({ agents: list })),
   }
 }
 
-it('takes no room while no agent is at work', () => {
-  expect(page([]).said()).toEqual([])
+it('takes no room while no agent is at work', async () => {
+  expect((await page([])).said()).toEqual([])
 })
 
 it('says who is at work, what it does and what it has spent, and stops it at one press', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
-  const { text, click } = page([agent('Codex', { ...moving, spent: [{ amount: 1.2, currency: 'CNY' }] })])
+  const { text, click } = await page([agent('Codex', { ...moving, spent: [{ amount: 1.2, currency: 'CNY' }] })])
   expect(text()).toMatch(/Codex移动「灯塔」.*1\.2/)
   await click('停止「Codex」')
   expect(stop).toHaveBeenCalledWith('external:Codex')
@@ -73,7 +75,7 @@ it('says who is at work, what it does and what it has spent, and stops it at one
 
 it('lets an external agent that was stopped go on, and says what came of the stop', async () => {
   const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
-  const { text, said, click } = page([
+  const { text, said, click } = await page([
     agent('Codex', { stopped: { cancelled: 2, submitted: 1, charged: 0, unsure: 0, downloads: 0, kept: 5 } }),
   ])
   expect(text()).toContain('已停止取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张')
@@ -82,9 +84,9 @@ it('lets an external agent that was stopped go on, and says what came of the sto
   expect(resume).toHaveBeenCalledWith('external:Codex')
 })
 
-it('says that a stopped agent wants to begin a new task, beside 继续', () => {
+it('says that a stopped agent wants to begin a new task, beside 继续', async () => {
   const stopped = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0, wants: true as const }
-  const { text, said } = page([agent('Codex', { stopped })])
+  const { text, said } = await page([agent('Codex', { stopped })])
   expect(text()).toContain('Codex想开始新任务')
   expect(said()).toContain('继续「Codex」')
 })
@@ -94,9 +96,9 @@ it('does not let an agent go on at the second press of a double click on 停止'
   const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
   resume.mockClear()
   const now = vi.spyOn(Date, 'now').mockReturnValue(10_000)
-  const { click, say } = page([agent('Codex', moving)])
+  const { click, say } = await page([agent('Codex', moving)])
   await click('停止「Codex」')
-  say(agent('Codex', { stopped: none }))
+  await say(agent('Codex', { stopped: none }))
   now.mockReturnValue(10_200)
   await click('继续「Codex」')
   expect(resume).not.toHaveBeenCalled()
@@ -109,28 +111,28 @@ it('does not let an agent go on at the second press of a double click on 停止'
 it.each([
   ['speaks of agents to whoever may edit, not as a second status of the page', ['view', 'edit'], [undefined]],
   ['has nothing that speaks where one may only look', ['view'], []],
-])('%s', (_, scopes, roles) => {
-  const spoken = page([], scopes).tagged('span')
+])('%s', async (_, scopes, roles) => {
+  const spoken = (await page([], scopes)).tagged('span')
   expect(spoken.filter((a) => a['aria-live'] || a.role).map((a) => a.role)).toEqual(roles)
 })
 
 it.each([
   ['stopped', 'ui-chip', { stopped: { cancelled: 2, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 5 } }],
   ['silent', 'at-work-doing', { silent: 0 }],
-])('says an agent is %s in words the bar keeps when short of room', (_, look, more) => {
-  const words = page([agent('Codex', more)]).tagged('span')
+])('says an agent is %s in words the bar keeps when short of room', async (_, look, more) => {
+  const words = (await page([agent('Codex', more)])).tagged('span')
   expect(words.filter(({ class: c }) => c?.split(' ').includes(look) && !c.includes('wide-word'))).toHaveLength(1)
 })
 
 it.each([
   ["another person's agent", [agent('Codex', { person: '小林', locked: true })], undefined],
   ['an agent where one may only look', [agent('Codex')], ['view']],
-])('offers no stop for %s', (_, agents, scopes) => {
-  expect(page(agents, scopes).said()).not.toContain('停止「Codex」')
+])('offers no stop for %s', async (_, agents, scopes) => {
+  expect((await page(agents, scopes)).said()).not.toContain('停止「Codex」')
 })
 
 it('follows an agent from the list, and leads to where it works when that is not the canvas', async () => {
-  const { store, click, said, text } = page([
+  const { store, click, said, text } = await page([
     agent('Claude Code', { waiting: 'q' }),
     agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } }),
   ])
@@ -145,7 +147,7 @@ it('follows an agent from the list, and leads to where it works when that is not
 })
 
 it.each(['跟随', '在模型库'])('does not take the window from a page that keeps it by %s', async (way) => {
-  const { store, click, show } = page([agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } })])
+  const { store, click, show } = await page([agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } })])
   const at = placeAt('external-agents')
   const refused = vi.fn()
   function Keeps() {
@@ -164,7 +166,7 @@ it.each(['跟随', '在模型库'])('does not take the window from a page that k
 })
 
 it('shows the batch progress and opens the running picture rather than the last edit in the list', async () => {
-  const { store, settle, text, click } = page([agent('小派', { ...moving, id: 't1', actor: 'agent:builtin', runs: 1 })])
+  const { store, settle, text, click } = await page([agent('小派', { ...moving, id: 't1', actor: 'agent:builtin', runs: 1 })])
   const status = '已完成 2/3 · 剩余 1 张\n正在生成 · 蓝调时分'
   const cost = { amount: 0, currency: 'USD' }
   const turn = { turn: 't1', client, label: '画灯塔', status, activePicture: 'b', spent: [], model: { spent: cost, cap: cost } }
@@ -179,7 +181,7 @@ it('shows the batch progress and opens the running picture rather than the last 
 
 it('lists an agent long silent in one line, with what it did last and how long ago, and nothing to press', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(10 * 60_000)
-  const { click, said, text } = page([
+  const { click, said, text } = await page([
     agent('Codex', moving),
     agent('Gemini', { silent: 6 * 60_000, step: { id: '2', title: '整理', over: true } }),
   ])
@@ -192,9 +194,9 @@ it('lists an agent long silent in one line, with what it did last and how long a
 it('stops one agent at two presses on one place, though the next agent is first by the second', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   stop.mockClear()
-  const { click, say } = page([agent('Codex', moving), agent('Gemini', moving)])
+  const { click, say } = await page([agent('Codex', moving), agent('Gemini', moving)])
   await click('停止「Codex」')
-  say(agent('Gemini', moving), agent('Codex', { stopped: none }))
+  await say(agent('Gemini', moving), agent('Codex', { stopped: none }))
   await click('停止「Gemini」')
   expect(stop.mock.calls).toEqual([['external:Codex']])
 })
@@ -203,49 +205,49 @@ it.each([
   ['the pointer', 'pointerover'],
   ['the focus', 'focusin'],
 ])('goes on naming an agent under %s, whoever comes before it, and once it left offers no 停止 there', async (_, begins) => {
-  const { fire, say, said, text } = page([agent('Codex', moving)])
+  const { fire, say, said, text } = await page([agent('Codex', moving)])
   await fire(begins, 'at-work')
-  say(agent('Gemini', { waiting: 'q' }), agent('Codex', moving))
+  await say(agent('Gemini', { waiting: 'q' }), agent('Codex', moving))
   expect(said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止「Codex」']))
-  say(agent('Gemini', { waiting: 'q' }))
+  await say(agent('Gemini', { waiting: 'q' }))
   expect(said()).toEqual(['Agent：Codex'])
   expect(text()).toContain('Codex已结束')
 })
 
-it('goes on naming one of two agents that call in turns, until it is idle for ten seconds or another waits for an answer', () => {
+it('goes on naming one of two agents that call in turns, until it is idle for ten seconds or another waits for an answer', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(0)
   const calls = (n: number, over: boolean) => ({ step: { id: `${n}`, title: '移动', ...(over && { over: true }) } })
-  const { say, said } = page([agent('Codex', calls(0, false)), agent('Gemini')])
+  const { say, said } = await page([agent('Codex', calls(0, false)), agent('Gemini')])
   const named = () => said().find((name) => name.startsWith('Agent：'))
   for (let n = 1; n <= 6; n += 1) {
     now.mockReturnValue(n * 4000)
     // The one under way comes first; a short call of Codex is seen only once it is over.
-    say(agent('Gemini', calls(n, false)), agent('Codex', calls(n, true)))
+    await say(agent('Gemini', calls(n, false)), agent('Codex', calls(n, true)))
     expect(named()).toBe('Agent：Codex')
   }
-  say(agent('Claude', { waiting: 'q' }), agent('Gemini', calls(7, false)), agent('Codex', calls(7, false)))
+  await say(agent('Claude', { waiting: 'q' }), agent('Gemini', calls(7, false)), agent('Codex', calls(7, false)))
   expect(named()).toBe('Agent：Claude')
-  say(agent('Codex', calls(8, false)), agent('Gemini', calls(8, true)), agent('Claude', calls(8, true)))
+  await say(agent('Codex', calls(8, false)), agent('Gemini', calls(8, true)), agent('Claude', calls(8, true)))
   expect(named()).toBe('Agent：Claude')
   now.mockReturnValue(24_000 + 10_000)
-  say(agent('Codex', calls(9, false)), agent('Gemini', calls(8, true)), agent('Claude', calls(8, true)))
+  await say(agent('Codex', calls(9, false)), agent('Gemini', calls(8, true)), agent('Claude', calls(8, true)))
   expect(named()).toBe('Agent：Codex')
   now.mockRestore()
 })
 
 it('keeps the order of the open list, with one that came since at its end and one that left where it was', async () => {
-  const { click, say, text } = page([agent('Codex', moving), agent('Gemini', moving), agent('Kimi', moving)])
+  const { click, say, text } = await page([agent('Codex', moving), agent('Gemini', moving), agent('Kimi', moving)])
   await click('Agent：Codex')
-  say(agent('Claude Code', { waiting: 'q' }), agent('Kimi', moving), agent('Codex', moving))
+  await say(agent('Claude Code', { waiting: 'q' }), agent('Kimi', moving), agent('Codex', moving))
   expect(text().slice(text().indexOf('全部停止'))).toMatch(/Codex.*Gemini已结束.*Kimi.*Claude Code/)
 })
 
 it('folds a row to one line only as the list opens, and until then dims one that fell silent or left', async () => {
-  const { click, say, tagged } = page([agent('Codex', moving), agent('Gemini', { silent: 0 }), agent('Kimi', moving)])
+  const { click, say, tagged } = await page([agent('Codex', moving), agent('Gemini', { silent: 0 }), agent('Kimi', moving)])
   const looks = () => tagged('li').map((row) => row.class)
   await click('Agent：Codex')
   expect(looks()).toEqual([undefined, 'folded over', undefined])
-  say(agent('Codex', { silent: 0 }), agent('Gemini', moving))
+  await say(agent('Codex', { silent: 0 }), agent('Gemini', moving))
   expect(looks()).toEqual(['over', 'folded', 'over'])
   await click('Agent：Codex')
   await click('Agent：Codex')
@@ -255,7 +257,7 @@ it('folds a row to one line only as the list opens, and until then dims one that
 it('stops all agents that may be stopped at one press in the list', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   stop.mockClear()
-  const { click } = page([
+  const { click } = await page([
     agent('Codex', moving),
     agent('Gemini', { locked: true }),
     agent('Kimi', { stopped: none }),
@@ -268,7 +270,7 @@ it('stops all agents that may be stopped at one press in the list', async () => 
 })
 
 it('is on every page once: in its bar, over a place, and on the page of all projects with the name of the open one', async () => {
-  const { store } = page([agent('Codex', moving)])
+  const { store } = await page([agent('Codex', moving)])
   const frame = mount(
     <AgentsFrame store={store}>
       <header>
@@ -288,7 +290,7 @@ it('is on every page once: in its bar, over a place, and on the page of all proj
 })
 
 it('leads from 等你回答 to the question of that agent, before older ones', async () => {
-  const { store, click } = page([agent('Codex', { waiting: 'q2' })])
+  const { store, click } = await page([agent('Codex', { waiting: 'q2' })])
   const ask = (id: string, at: number) => ({
     id,
     at,
@@ -336,7 +338,7 @@ async function waiting(name: string) {
 it('opens the question an agent waits with at one press beside its name', async () => {
   const questions = await waiting('Codex')
   const { id } = questions[0]!
-  const { store, click } = page([agent('Codex', { waiting: id })])
+  const { store, click } = await page([agent('Codex', { waiting: id })])
   act(() => store.set({ questions }))
   await click('Codex：等你回答')
   expect(store.state.question).toBe(id)
@@ -346,7 +348,7 @@ it.each([
   ['gone', []],
   ['at work for something else', [agent('Codex', moving)]],
 ])('leads to a question whose agent is %s', async (_, agents) => {
-  const { store, click } = page(agents)
+  const { store, click } = await page(agents)
   const questions = await waiting('Gemini')
   act(() => store.set({ questions }))
   await click('Gemini：等你回答')
@@ -355,7 +357,7 @@ it.each([
 
 it('has one way to the agents in the bar with none at work and with one, whose open list stays as that begins', async () => {
   vi.spyOn(api, 'devices').mockResolvedValue([])
-  const { store } = page([])
+  const { store } = await page([])
   const frame = mount(
     <AgentsFrame store={store}>
       <AgentsSlot />
@@ -364,7 +366,7 @@ it('has one way to the agents in the bar with none at work and with one, whose o
   await frame.settle(() => store.set({ home: false }))
   await frame.click('外部 Agent')
   expect(frame.said()).toContain('接入与管理')
-  act(() => store.set({ agents: [agent('Codex', moving)] }))
+  await frame.settle(() => store.set({ agents: [agent('Codex', moving)] }))
   expect(frame.said()).toEqual(expect.arrayContaining(['Agent：Codex', '接入与管理']))
   expect(frame.said()).not.toContain('外部 Agent')
 })
@@ -372,9 +374,9 @@ it('has one way to the agents in the bar with none at work and with one, whose o
 it.each([
   ['its person', ['view', 'edit', 'own'], true],
   ['someone who may only edit', ['view', 'edit'], false],
-])('says beside an agent that it goes by 全部放行, with the way back, to %s', (_, scopes, says) => {
+])('says beside an agent that it goes by 全部放行, with the way back, to %s', async (_, scopes, says) => {
   const mode = modeShown(undefined, inPlaceOf({ is: 'bypass' }, { is: 'review' }), 0)
-  const { said } = page([agent('Codex', { ...moving, mode })], scopes)
+  const { said } = await page([agent('Codex', { ...moving, mode })], scopes)
   expect(said().includes('Codex：全部放行，改回「全部审核」')).toBe(says)
 })
 
@@ -386,9 +388,8 @@ it('keeps the time and the way back after an agent finishes until the grant expi
       { id: 'Codex', kind: 'agent', name: 'Codex', scopes: ['view', 'edit', 'run'], mode: own, createdAt: 1, expiresAt: null },
     ])
     vi.spyOn(api, 'agentModesHere').mockResolvedValue({})
-    const view = page([agent('Codex', { mode: modeShown(undefined, own, Date.now()) })])
-    await view.settle()
-    view.say()
+    const view = await page([agent('Codex', { mode: modeShown(undefined, own, Date.now()) })])
+    await view.say()
     expect(view.said()).toContain('Codex：全部放行，还剩 1 分钟，改回「全部审核」')
     await view.settle(() => void vi.advanceTimersByTime(4000))
     expect(view.said().some((word) => word.includes('改回'))).toBe(false)
@@ -401,23 +402,22 @@ it('can take back a project-only grant for an idle built-in agent at one press',
   vi.spyOn(api, 'devices').mockResolvedValue([])
   vi.spyOn(api, 'agentModesHere').mockResolvedValue({ builtin: { is: 'bypass' } })
   const reset = vi.spyOn(api, 'setAgentMode').mockResolvedValue(undefined)
-  const view = page([])
-  await view.settle()
+  const view = await page([])
   const badge = view.said().find((word) => word.startsWith('小派：全部放行') && word.includes('改回'))
   expect(badge).toContain('仅此项目')
   await view.click(badge!)
   expect(reset).toHaveBeenCalledExactlyOnceWith({ agent: 'builtin', mode: null, here: true })
 })
 
-it('tells a screen reader that an agent begins, needs an answer and is stopped, and none of its steps', () => {
-  const { say, text } = page([])
-  say(agent('Codex', moving))
+it('tells a screen reader that an agent begins, needs an answer and is stopped, and none of its steps', async () => {
+  const { say, text } = await page([])
+  await say(agent('Codex', moving))
   expect(text()).toMatch(/^Codex 开始工作/)
-  say(agent('Codex', { step: { ...moving.step, id: '2', title: '删除' } }))
+  await say(agent('Codex', { step: { ...moving.step, id: '2', title: '删除' } }))
   expect(text()).toMatch(/^Codex 开始工作/)
-  say(agent('Codex', { waiting: 'q' }))
+  await say(agent('Codex', { waiting: 'q' }))
   expect(text()).toMatch(/^Codex 需要你决定/)
-  say(agent('Codex', { stopped: none }))
+  await say(agent('Codex', { stopped: none }))
   expect(text()).toMatch(/^Codex 已停止/)
 })
 

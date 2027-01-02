@@ -2,6 +2,7 @@
 import { equal, type Change, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { z } from 'zod'
 import { joined, type ActivityChange, type ActivityEntry, type ActivityValue } from './shared/activity'
+import { PIA, PRIVATE_TURN } from './shared/agent'
 import { filmName, filmPlace } from './shared/film'
 import { cardTitle, readImage, RECIPE_TITLES, shownResult } from './shared/image'
 import { kindOf, stillOf } from './shared/media'
@@ -189,6 +190,34 @@ export function turnWords(changes: readonly Change[], document: ProjectDocument,
       .map(([, text]) => text)
       .join('，') || undefined
   )
+}
+
+/** A turn can lose part of its work or gain a late picture. Remember the order of its immutable writes, not their contents. */
+export class TurnName {
+  readonly redrawn = new Set<string>()
+  label?: string
+  #named?: { order: WeakMap<Change, number>; count: number; drawn: number; text: string }
+
+  of(changes: readonly Change[], document: ProjectDocument): string | undefined {
+    if (this.label === undefined || this.label === PRIVATE_TURN || !changes.length) return this.label
+    const named = this.#named
+    if (named && named.count === changes.length && named.drawn === this.redrawn.size && changes.every((c, i) => named.order.get(c) === i))
+      return named.text
+    const words = turnWords(changes, document, this.redrawn)
+    const text = words ? `${PIA}${words}` : this.label
+    // Lines and cast changes compare names read from other records, which may have changed independently.
+    const independent = changes.every(({ table, before, after }) => {
+      if (table !== 'nodes') return false
+      if (!before || !after || !('params' in before) || !('params' in after)) return true
+      return before.params.cast === after.params.cast && before.params.castOut === after.params.castOut
+    })
+    if (independent) {
+      const order = new WeakMap<Change, number>()
+      changes.forEach((change, i) => order.set(change, i))
+      this.#named = { order, count: changes.length, drawn: this.redrawn.size, text }
+    }
+    return text
+  }
 }
 
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */

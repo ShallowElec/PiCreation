@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { equal, type ProjectDocument } from '@picreation/core'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { Cost, Made, Output as MadeFile } from '@picreation/plugin-api'
 import { referencedAssets } from './assetUsage'
 import { OWNER } from './auth'
@@ -25,6 +25,7 @@ import {
   type RunQueue,
 } from './runs'
 import type { SessionBackends } from './session'
+import type { StepChoice } from './shared/activity'
 import { aiLabel } from './shared/aiLabel'
 import { currentResult, pictureToCome, readImage, runRecipe, stepChain, sumCosts, type ImageParams, type Recipe } from './shared/image'
 import { kindOf, type MediaAsset } from './shared/media'
@@ -33,12 +34,14 @@ import { placesShown, stepsShown, type NamedPlaces, type RunPlaces, type ShownPl
 import { worded } from './shared/reason'
 import {
   callOf,
+  isSame,
   madeAsNow,
   newestOnly,
   resultsOf,
   shown,
   stepsOf,
   stepsToRun,
+  usedOf,
   withResults,
   worksAtOnce,
   type Link,
@@ -54,7 +57,8 @@ import { agreedCost, beyond, NOTHING, together, unpaid, type Estimate, type Step
 
 interface StepRunsOptions {
   edits: Pick<ProjectEdits, 'bus' | 'accountNeeded' | 'closed' | 'renameModels' | 'renamedSettings' | 'system' | 'onDisk' | 'startedBy'>
-  project: Pick<Project, 'putFile' | 'assetPath'>
+  project: Pick<Project, 'putFile' | 'assetPath' | 'peekAsset'>
+  stepTurn(origin: RunOrigin): ((before: NodeRecord, choice: StepChoice) => void) | undefined
   backends: Pick<SessionBackends, 'current' | 'keepPlace' | 'laneOf' | 'named' | 'newRecipe' | 'quoted' | 'shown' | 'steps'>
   costs: Pick<RunCosts, 'paid' | 'charge' | 'ends' | 'weighed' | 'weigh' | 'onOrder'>
   runs: Pick<RunQueue, 'start' | 'has'>
@@ -750,7 +754,9 @@ export class StepRuns {
             const now = readImage(edits.bus.document.nodes[node])
             if (signal.aborted || edits.closed || !now) throw new Error('这次编辑已取消')
             this.#toMake.get(node)?.delete(step.id)
-            this.#keepResults(node, now, step, withResults(now.outputs[step.id], results), origin?.call)
+            const output = withResults(now.outputs[step.id], results)
+            if (free || !origin?.turn) this.#keepResults(node, now, step, output, origin?.call)
+            else this.#storeChoice(node, p, now, step, output, origin)
             this.#bought.delete(node)
             const used = paid.all().filter((r) => r.status === 'made' && r.node === node && r.of?.kind === 'step' && r.of.step === step.id)
             edits.onDisk(() => paid.release(...used.map((r) => r.id)))
@@ -809,6 +815,42 @@ export class StepRuns {
       const step = { id: left.step.id, input: left.input, call: callOf(left.step) }
       throw new RunFailure('其余步骤未运行：图片或步骤已更改', { step, interrupted: true })
     }
+  }
+
+  /** The files belong to the project. Only the choice between two delivered results goes into the agent's history. */
+  #storeChoice(node: string, start: ImageParams, now: ImageParams, step: ContributedStep, output: Output, origin: RunOrigin): void {
+    const store = (next: Output) => this.#keepResults(node, now, step, next, origin.call)
+    const remember = this.#o.stepTurn(origin)
+    if (!remember || !output.variants) return store(output)
+    const link = stepChain(now).find((l) => l.step.id === step.id)
+    const previous = link?.used
+    if (!link || !previous || !link.step.on || previous.made.step.kind !== step.kind || !this.#o.project.peekAsset(previous.asset))
+      return store(output)
+    const variants = resultsOf(output)
+    const prior = (r: StepResult) => isSame(r, previous) && r.made.input === link.input
+    const index = variants.findIndex(prior)
+    if (index < 1 || variants.findLastIndex(prior) !== index) return store(output)
+    // An upstream step may have changed the input during this very run. Compare choices on the input actually read.
+    const started = usedOf(start.outputs[step.id], output.made.input, output.made.step)
+    const held = link.input !== output.made.input || !isSame(previous, started) || !equal(callOf(link.step), output.made.step)
+    // Only the two choices are retained across slider changes. Other instantaneous previews still expire normally.
+    const keep = (result: StepResult): StepResult => ({ ...result, made: { ...result.made, kept: true } })
+    const old = keep(variants[index]!)
+    const made = keep(variants[0]!)
+    variants[index] = old
+    variants[0] = made
+    store({ ...(held ? old : made), variants })
+    if (held) return
+    const after = this.#o.edits.bus.document.nodes[node]
+    const outputs = (after?.params as ImageParams | undefined)?.outputs
+    const kept = outputs?.[step.id]
+    if (!after || !kept?.variants || !isSame(made, kept)) return
+    const before = { ...outputs, [step.id]: { ...old, variants: kept.variants } }
+    const key = ({ asset, made }: StepResult) => ({ asset, ...(made.at !== undefined && { at: made.at }) })
+    remember(
+      { ...after, params: { ...after.params, outputs: before } },
+      { step: step.id, input: made.made.input, before: key(old), after: key(made) },
+    )
   }
 
   /** Has `step` of picture `node`, which is `p` now, keep the results `output` has: of a step that works at once, the newest. */

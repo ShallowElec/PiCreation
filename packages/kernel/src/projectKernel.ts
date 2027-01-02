@@ -44,7 +44,7 @@ import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { expand } from './net/mirrors'
 import { NodeTypes } from './nodeTypes'
-import { lockProject } from './lock'
+import { lockedProject, sameDirectory } from './lock'
 import { openSession } from './openSession'
 import { personalViews, type Personal } from './personal'
 import type { KernelParts, Leaving } from './parts'
@@ -193,7 +193,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   const revokedAccounts = new Set<(account: string, closed?: string) => void>()
   let session: Session | null = null
   /** The folder of the project this kernel holds the lock of, the open one, and how to let go of it. */
-  let locked: { dir: string; unlock: () => Promise<void> } | null = null
+  let locked: Awaited<ReturnType<typeof lockedProject>> | null = null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
   let lostTasks: LostTasks | undefined
@@ -427,6 +427,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     downloadsChanged: () => emit('downloads', downloads()),
     enabled: () => machinePreferences().remoteMachines,
     emit: (state) => emit('machines', state),
+    warn: (message) => emit('error', message),
     log: (message, level) => logs.add('kernel', level ?? 'warn', message),
     project: () => session?.project.dir,
     charge: projectCharge({
@@ -727,7 +728,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     ...(!gateway ? { moveJournal: join(dataDir, 'local-project-moves') } : {}),
     persons,
     ...(gateway ? { gateway } : {}),
-    open: () => session?.project.dir ?? null,
+    open: () => (session ? locked : null),
     async close() {
       // The plugins still run, so the engines hear its runs cancelled; what runs at a platform is kept for a next opening.
       const closing = session
@@ -767,7 +768,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
   }
 
   function current(): Session {
-    if (!session) throw new KernelError('unavailable', '没有打开的项目')
+    if (!session || session.closed) throw new KernelError('unavailable', '没有打开的项目')
     return session
   }
 
@@ -848,14 +849,16 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     // one its gateway made.
     if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
     else await refuseMissing(at)
-    if (projects.isOpen(at)) return
+    if (await projects.isOpen(at)) return
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
-    const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
+    const beforeOpen = locked
+    const held = !session && beforeOpen && (await sameDirectory(beforeOpen.dir, at)) && locked === beforeOpen ? beforeOpen : null
+    const next = held ?? (await lockedProject(at, gateway ? 'home' : 'shared'))
     let opened: Session
     let takeBack: (() => Promise<void>) | undefined
     try {
-      const { name: called, start } = await openSession(parts, dir, name, (lost) => void (lostTasks = lost))
+      const { name: called, start } = await openSession(parts, next.dir, name, (lost) => void (lostTasks = lost))
       const closing = session
       if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
       // Before the one open closes, as a full disk may refuse it.
@@ -868,14 +871,14 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
       if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
       await takeBack?.().catch((left: unknown) => logs.failed('could not take a project that did not open off the list', left))
-      await unlock?.()
+      if (!held) await next.unlock()
       throw error
     }
     // A switch that finished meanwhile has its session closed rather than left running, and its lock let go.
     const other = session
-    setSession(opened)
     const before = locked
-    if (unlock) locked = { dir: at, unlock }
+    locked = next
+    setSession(opened)
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
     opened.chargeAgain()
@@ -885,7 +888,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     void machines.settleOwed()
     await other?.close()
     // The lock of one whose disk went stays there with it.
-    if (unlock) await before?.unlock().catch((error: unknown) => logs.failed('could not let go of the project before', error))
+    if (!held) await before?.unlock().catch((error: unknown) => logs.failed('could not let go of the project before', error))
   }
 
   const parts: KernelParts = {
@@ -903,7 +906,7 @@ export async function createProjectKernel(options: ProjectOptions, platform: Pro
     async openProject(dir, name, by, leaving) {
       const { principal, client } = by
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
-      await openProject(dir, name, accountOf(principal), leaving ?? (projects.isOpen(dir) ? undefined : await parts.leave(by)))
+      await openProject(dir, name, accountOf(principal), leaving ?? ((await projects.isOpen(dir)) ? undefined : await parts.leave(by)))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },

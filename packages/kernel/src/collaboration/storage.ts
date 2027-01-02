@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { ASSETS } from '../project'
+import { privateProjectFolder } from '../projectFiles'
 import { keychainVault, type Keychain, type Secrets, type Vault } from '../secrets'
 
 /** Kept outside projects and plugin credentials. Never fall back to a machine-derived secret. */
@@ -28,11 +30,13 @@ export async function collaborationVault(dir: string, keychain: Keychain): Promi
   }
 }
 
-/** Member-safe ID. A project at a different location needs a fresh approval and never inherits queued edits. */
+/** Only the random ID leaves the vault. A different project at the same path must not inherit a member's drafts. */
 export async function projectKey(vault: Vault, dir: string) {
+  // As in openSession, assets/ survives every save but is new even when a project starts in a reused empty folder.
+  const key = await privateProjectFolder('', join(dir, ASSETS))
   const saved: Secrets = await vault.change((all) => {
-    if (all.projects && Object.hasOwn(all.projects, dir)) return all
-    return { ...all, projects: { ...all.projects, [dir]: randomUUID() } }
+    if (all.projects && Object.hasOwn(all.projects, key)) return all
+    return { ...all, projects: { ...all.projects, [key]: randomUUID() } }
   })
-  return saved.projects![dir]!
+  return saved.projects![key]!
 }

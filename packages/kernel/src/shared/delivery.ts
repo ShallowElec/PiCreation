@@ -143,7 +143,8 @@ export const cleanName = (text: string): string =>
     .replace(/\p{Cf}/gu, '')
     .replace(UNSAFE, '_')
     .replace(/^[\s.]+|[\s.]+$/g, '')
-    .slice(0, 120) || '未命名'
+    .match(/^.{1,120}/su)?.[0]
+    .toWellFormed() ?? '未命名'
 
 /**
  * The file name, without extension, that `pattern` gives the `n`th of `total` pictures: {name}, {n} (padded to the

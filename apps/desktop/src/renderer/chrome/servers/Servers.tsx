@@ -75,10 +75,9 @@ function OnServer({ store, back }: { store: Store; back: () => Promise<void> }) 
   const [moving, setMoving] = useState(false)
   const go = () => {
     setMoving(true)
-    back().catch((error: unknown) => {
-      setMoving(false)
-      act.failed(error)
-    })
+    back()
+      .catch(act.failed)
+      .finally(() => setMoving(false))
   }
   return (
     <div className="settings-page">

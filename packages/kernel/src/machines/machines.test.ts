@@ -173,6 +173,7 @@ interface Client {
   budget: Cost | null
   /** What it wrote to its log, and each reconnect's attempt in a row its wait was asked for. */
   logs: string[]
+  warnings: string[]
   attempts: number[]
   close(): Promise<void>
 }
@@ -257,6 +258,7 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     ...(server ? { server: { ...server, changed: () => undefined, plugins: async () => undefined } } : {}),
     emit: (state) => (told = state),
     log: (message) => void made.logs.push(message),
+    warn: (message) => void made.warnings.push(message),
     retryMs: (attempt) => {
       made.attempts.push(attempt)
       return 20
@@ -296,6 +298,7 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     full: false,
     budget: null,
     logs: [],
+    warnings: [],
     attempts: [],
     async close() {
       open.splice(open.indexOf(made), 1)
@@ -1915,6 +1918,7 @@ it('cancels an accepted order by its saved key through the GPU runner before rec
   )
   await runner.cancelMachine!(`fake@${machine.id}`, ran.states[0]!)
   expect((await events).at(-1)?.type).toBe('cancelled')
+  expect((await ended(jobs[0]!)).at(-1)?.type).toBe('acked')
   expect(jobs).toHaveLength(1)
 })
 
@@ -1991,6 +1995,94 @@ it('tells pages no machine once the preference is turned off', async () => {
   on = false
   await c.machines.sync()
   await vi.waitFor(() => expect(c.told()?.machines).toEqual([]), WAIT)
+})
+
+it.each(['machine', 'server'])('keeps an unconfirmed %s cancellation across restart until the worker can record it', async (where) => {
+  const account = { id: 'cass', name: '甲' }
+  const first = where === 'server' ? await onServer([account.id]) : await client()
+  if (where === 'machine') {
+    relay = await startRelay(server.port)
+    await added(first)
+  }
+  const { id } = first.machines.list()[0]!
+  const { transport } = first.machines.machine(id).record
+  if (transport.kind !== 'direct') throw new Error('Expected a direct worker')
+  const reopen = () => client(first.folder, () => true, where === 'server' ? transport : undefined)
+  let refuse = 'jobsCancel'
+  const dispatch = worker.dispatch.bind(worker)
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    if (name === refuse) throw new KernelError('unavailable', 'private /worker/jobs/order.jsonl')
+    return dispatch(name, args, ctx)
+  })
+  worker.jobs.pause()
+  try {
+    const stop = new AbortController()
+    const { ran, done } = generate(first, job(1), { account, signal: stop.signal })
+    const remote = jobOf(await ran.handed)
+    stop.abort(new Error('取消'))
+    await expect(done).rejects.toThrow('取消')
+    await vi.waitFor(() => expect(first.warnings).toContainEqual(expect.stringContaining('尚未确认取消')), WAIT)
+    expect(first.warnings.join('')).not.toMatch(/private|worker\/jobs|order\.jsonl/)
+    const pending = [{ op: 'cancel', job: remote }]
+    expect(first.machines.machine(id).record.pending).toEqual(pending)
+    await first.close()
+    const files = await readdir(first.folder)
+    expect(files.includes('machines.json')).toBe(where === 'machine')
+    expect(files.includes('worker-pending.json')).toBe(where === 'server')
+    const saved =
+      where === 'server'
+        ? (JSON.parse(await readFile(join(first.folder, 'worker-pending.json'), 'utf8')) as unknown)
+        : (JSON.parse(await readFile(join(first.folder, 'machines.json'), 'utf8')) as { machines: MachineRecord[] }).machines[0]?.pending
+    expect(saved).toEqual(pending)
+
+    const next = await reopen()
+    await reaches(next, id, 'connected')
+    expect(next.machines.machine(id).record.pending).toEqual(pending)
+    expect(next.warnings).toContainEqual(expect.stringContaining('尚未确认取消'))
+    expect(worker.jobs.list({ client: 'owner', admin: true }).queue).toContainEqual(
+      expect.objectContaining({ id: remote, state: 'queued' }),
+    )
+    refuse = 'jobsAck'
+    await next.machines.connect(id)
+    await vi.waitFor(() => expect(next.machines.machine(id).record.pending).toEqual([{ op: 'ack', job: remote }]), WAIT)
+    expect((await ended(remote)).at(-1)?.type).toBe('cancelled')
+    await next.close()
+
+    // Only the acknowledgement is left. A second cancellation would still be refused.
+    refuse = 'jobsCancel'
+    const last = await reopen()
+    await reaches(last, id, 'connected')
+    expect(last.machines.machine(id).record.pending).toEqual([])
+    expect((await ended(remote)).map((event) => event.type)).toEqual(['queued', 'cancelled', 'acked'])
+    await last.close()
+    expect(await readdir(first.folder)).not.toContain('worker-pending.json')
+  } finally {
+    worker.jobs.resume()
+  }
+})
+
+it('does not acknowledge a result that finished before the cancellation reached the worker', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const { id } = await added(c)
+  const storing = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const { ran, done } = generate(c, job(1), {
+    made: () => {
+      storing.resolve()
+      return release.promise
+    },
+  })
+  const state = await ran.handed
+  await storing.promise
+  try {
+    await c.machines.machine(id).calls.cancelMachine!(state)
+    expect(await listed(state)).toBe('done')
+  } finally {
+    release.resolve()
+    await done
+  }
+  expect(await listed(state)).toBeUndefined()
 })
 
 it('sends a cancel made while the connection was gone first once it is back', async () => {
@@ -2270,17 +2362,25 @@ it('ends a run and cancels its job when its machine is removed', async () => {
   expect((await events).at(-1)?.type).toBe('cancelled')
 })
 
-it('ends a run waiting for its machine to come back when the machine is removed', async () => {
+it('keeps an offline machine until its known job can be cancelled before removal', async () => {
   relay = await startRelay(server.port)
   const c = await client()
   const machine = await added(c)
   const { ran, done } = generate(c, job(400))
-  await ran.handed
+  const remote = jobOf(await ran.handed)
+  const events = ended(remote)
   relay.cut()
   await reaches(c, machine.id, 'lost')
-  const ending = expect(done).rejects.toThrow('远程机器已移除')
-  await c.machines.remove(machine.id)
+  const ending = expect(done).rejects.toThrow('尚未确认在途任务已取消')
+  await expect(c.machines.remove(machine.id)).rejects.toThrow('请重新连接后再移除')
   await ending
+  expect(c.machines.machine(machine.id).record.pending).toContainEqual({ op: 'cancel', job: remote })
+  relay.restore()
+  await c.machines.connect(machine.id)
+  await reaches(c, machine.id, 'connected')
+  expect((await events).at(-1)?.type).toBe('cancelled')
+  await c.machines.remove(machine.id)
+  expect(c.machines.list()).toEqual([])
 })
 
 type Liar = Awaited<ReturnType<typeof lyingWorker>>

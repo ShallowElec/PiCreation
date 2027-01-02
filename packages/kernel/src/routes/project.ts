@@ -67,7 +67,7 @@ export function projectRoutes(
       const account = accountOf(ctx.principal)
       if (gateway) {
         // Its own kernel, which would be stopped, is this one, still to answer the page.
-        if (projects.isOpen(missing)) throw new KernelError('refused', '先打开其他项目')
+        if (await projects.isOpen(missing)) throw new KernelError('refused', '先打开其他项目')
         return gateway.ask('open', { account, dir, missing: resolve(missing) })
       }
       const at = await projects.locate(resolve(missing), dir, account, version)
@@ -75,24 +75,23 @@ export function projectRoutes(
     },
     async renameProject(name, given, ctx) {
       // The open project too, which on a server may be one only shared with the person: its owner names it.
-      if (given === undefined || projects.isOpen(given)) ownersOnly(ctx.principal, '重命名这个项目')
+      if (given === undefined) ownersOnly(ctx.principal, '重命名这个项目')
       const dir = await jailed(ctx.principal, given ?? current().project.dir)
-      if (given !== undefined && !projects.isOpen(dir)) {
+      if (given !== undefined && !(await projects.isOpen(dir))) {
         // Another kernel of a server's may have it open, and its next save would write the old name back.
         if (gateway) {
           await gateway.ask('rename', { account: accountOf(ctx.principal), dir, name })
           return
         }
-        const other = await projects.other(dir, version)
-        other.name = name
-        await other.save(other.document)
+        await projects.other(dir, version, { rename: name })
         return
       }
+      if (given !== undefined) ownersOnly(ctx.principal, '重命名这个项目')
       const s = current()
       s.project.name = name
       await s.project.save(s.bus.document)
       if (gateway) await gateway.ask('renamed', { name })
-      else await projects.named({ [s.project.dir]: name }, accountOf(ctx.principal))
+      else await projects.named({ [await projects.shownDir(s.project.dir)]: name }, accountOf(ctx.principal))
     },
     async moveProjects(given, ctx) {
       const folder = await jailed(ctx.principal, given)

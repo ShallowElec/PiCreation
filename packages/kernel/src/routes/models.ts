@@ -155,9 +155,7 @@ export function machineModelsRoutes({
         requireScope(ctx.principal, 'admin')
         return library.favourite(ids, on)
       }
-      const before = persons.get(account).favourites ?? []
-      const favourites = on ? [...new Set([...before, ...ids])] : before.filter((id) => !ids.includes(id))
-      await persons.patch(account, { favourites })
+      await persons.patch(account, { favourites: { ids, on } })
     },
     setModelType: (id, type) => library.setType(id, type),
     setModelCard: (id, card) => library.setCard(id, card),

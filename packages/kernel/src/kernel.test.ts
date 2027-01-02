@@ -9,7 +9,7 @@ import { API_VERSION, type Contributes, type ModelChoice, type ModelRef } from '
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
-import { encodePng } from '../../provider-kit/test/fake.ts'
+import { encodePng } from '@picreation/provider-kit/testing'
 import { triangle } from './fakeMesh'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
@@ -1933,6 +1933,94 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
+it('renames an open project through its other path without surrendering its lock to another kernel', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const projectsDir = join(dir, 'projects')
+  const start = (name: string) => createKernel({ dataDir: join(dir, name), projectsDir, version: '1.2.3', fakeBackend: true })
+  const one = await start('one')
+  const two = await start('two')
+  try {
+    const project = join(projectsDir, '灯塔')
+    const alias = join(dir, 'link')
+    await withProject(project)
+    await symlink(project, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    await one.openProject(alias)
+    const { documentId } = await one.session()
+    await one.renameProject('海边', project)
+    await one.openProject(project)
+    expect(await one.session()).toMatchObject({ documentId, project: { name: '海边' } })
+    await expect(two.openProject(project)).rejects.toMatchObject({ code: 'refused' })
+    await expect(two.renameProject('山间', alias)).rejects.toMatchObject({ code: 'refused' })
+    await expect(two.exportProject({ dir: alias, folder: dir })).rejects.toMatchObject({ code: 'refused' })
+    await one.newProject()
+    await two.openProject(project)
+    expect((await two.session()).project.name).toBe('海边')
+  } finally {
+    await Promise.all([one.close(), two.close()])
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('keeps edits in the locked project when its directory link is redirected to another project', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const projectsDir = join(dir, 'projects')
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir, version: '1.2.3', fakeBackend: true })
+  try {
+    const [a, b, link] = [join(projectsDir, 'A'), join(projectsDir, 'B'), join(projectsDir, 'link')]
+    const pointTo = (target: string) => symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+    await Promise.all([withProject(a), withProject(b)])
+    await pointTo(a)
+    await kernel.openProject(link)
+    const { documentId, project } = await kernel.session()
+    expect(project.dir).toBe(link)
+    const args = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词', text: '海边' } }
+    expect(await kernel.execute({ command: 'node.create', args })).toMatchObject({ ok: true })
+    await kernel.saved()
+    await rm(link)
+    await pointTo(b)
+    await kernel.renameProject('山间', b)
+    const active = await kernel.session()
+    expect(active).toMatchObject({ documentId, project: { name: 'A' } })
+    expect(active.project.dir).not.toBe(link)
+    expect(await kernel.execute({ command: 'node.create', args })).toMatchObject({ ok: true })
+    const { document } = await kernel.session()
+    await kernel.openProject(link)
+    const other = await kernel.session()
+    expect(other.project.name).toBe('山间')
+    expect(other.document.nodes).toEqual({})
+    await kernel.openProject(a)
+    expect((await kernel.session()).document).toEqual(document)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it.each(['succeeds', 'fails'])('keeps another kernel out until an offline rename %s', async (result) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const projectsDir = join(dir, 'projects')
+  const start = (name: string) => createKernel({ dataDir: join(dir, name), projectsDir, version: '1.2.3', fakeBackend: true })
+  const one = await start('one')
+  const two = await start('two')
+  try {
+    const shared = join(projectsDir, '灯塔')
+    await withProject(shared)
+    const { save } = Project.prototype
+    vi.spyOn(Project.prototype, 'save').mockImplementationOnce(async function (this: Project, document) {
+      await expect(two.openProject(shared)).rejects.toMatchObject({ code: 'refused', message: expect.stringContaining('使用这个项目') })
+      if (result === 'fails') throw new Error('ENOSPC')
+      await save.call(this, document)
+    })
+    const [renaming] = await Promise.allSettled([one.renameProject('海边', shared)])
+    expect(renaming).toMatchObject(result === 'fails' ? { status: 'rejected', reason: new Error('ENOSPC') } : { status: 'fulfilled' })
+    await two.openProject(shared)
+    expect((await two.session()).project.name).toBe(result === 'fails' ? '灯塔' : '海边')
+  } finally {
+    await Promise.all([one.close(), two.close()])
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('has what 素材库 keeps of a project lead to where it was moved, at the next start if the app stopped in between', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const open = () => createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
@@ -2469,18 +2557,27 @@ describe('a recipe’s workflow source', () => {
     ],
     ['a file read for another model', held, 'other', { code: 'invalid', message: '参数的来源文件属于另一个模型，请重新拖入这个工作流' }],
     ['a file the project holds for its model', held, 'flow', { ok: true }],
-  ])('a page’s new card names as its source only a file the project holds for its model: %s', async (_, asset, model, expected) => {
+  ])('a new card or replacement recipe can only name a source the project holds for its model: %s', async (_, asset, model, expected) => {
     await mkdir(join(dir, 'projects', 'flows', 'assets'), { recursive: true })
     await writeFile(join(dir, 'projects', 'flows', 'assets', held), text)
     expect(await kernel.adoptAssets([held])).toEqual([])
     const base = defaultRecipe({ model: 'flow', tier: 'high', width: 512, height: 512, count: 1 }, catalog, '灯塔')
     const recipe = { ...base, source: { model, plugin: 'acme.flow', asset } }
     const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
-    const answer = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }).then(
-      ({ ok }) => ({ ok }),
-      ({ code, message }: { code: string; message: string }) => ({ code, message }),
-    )
-    expect(answer).toEqual(expected)
+    const args = { type: IMAGE, position: { x: 0, y: 0 }, params }
+    const created = await kernel.execute({ command: 'node.create', args: { ...args, params: { ...params, recipe: base } } })
+    if (!created.ok) throw new Error(created.message)
+    const { id } = created.result as { id: string }
+    for (const request of [
+      { command: 'node.create', args },
+      { command: 'node.setParams', args: { id, params: { recipe } } },
+    ]) {
+      const answer = await kernel.execute(request).then(
+        ({ ok }) => ({ ok }),
+        ({ code, message }: { code: string; message: string }) => ({ code, message }),
+      )
+      expect(answer).toEqual(expected)
+    }
   })
 })
 

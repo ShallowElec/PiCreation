@@ -39,9 +39,13 @@ export class DocumentCommands {
     return rev < this.#sent
   }
 
+  get pending(): boolean {
+    return this.#unanswered.size > 0
+  }
+
   /** Only the commands already on their way count. A restarted kernel may never answer an old call. */
   answered(): Promise<void> | null {
-    if (!this.#unanswered.size) return null
+    if (!this.pending) return null
     const { promise, resolve } = Promise.withResolvers<void>()
     this.#waiting.add(resolve)
     void Promise.allSettled(this.#unanswered).then(() => {

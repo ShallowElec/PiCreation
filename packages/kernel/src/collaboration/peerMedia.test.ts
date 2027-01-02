@@ -155,9 +155,19 @@ describe('PeerFiles', () => {
     await finish(host, guest)
     expect(await guest.available([sourceFor(asset)])).toEqual([asset])
 
-    await writeFile(memberProject.assetPath(asset)!, 'changed')
+    await guest.close()
+    const path = memberProject.assetPath(asset)!
+    await writeFile(path, Buffer.alloc(64, 1))
     const reconnected = new PeerFiles({ member: () => currentMember })
     expect(await reconnected.available([sourceFor(asset)])).toEqual([])
+    await reconnected.request(asset, [sourceFor(asset)])
+    await deliver(reconnected, host)
+    await finish(host, reconnected)
+    expect(reconnected.status).toMatchObject({ asset, state: 'ready' })
+    expect(await readFile(path)).toEqual(await readFile(ownerProject.assetPath(asset)!))
+    await reconnected.close()
+    const reopened = new PeerFiles({ member: () => currentMember })
+    expect(await reopened.available([sourceFor(asset)])).toEqual([asset])
 
     currentMember = sessionFor(await Project.open(join(root, 'other'), '其他项目', '0.1.0'))
     const otherProject = new PeerFiles({ member: () => currentMember })
