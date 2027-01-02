@@ -331,9 +331,25 @@ it('offers another picture for a shot whose own failed', async () => {
 
 it('asks where a model runs before its first picture, and makes none until then', async () => {
   const { page, execute, press } = await board({ info: backend(model('sketch'), model('sketch', { backend: 'two' })) })
-  await press('选择运行位置')
+  await press('在哪里运行')
   expect(execute).not.toHaveBeenCalled()
   expect(page.text()).toMatch(/云端一.*云端二/)
+})
+
+it('selecting a shot’s only paid location shows its rate and does not create or run a card', async () => {
+  const rate = { amount: 6, currency: 'CNY' }
+  const info = backend(model('sketch', { prices: [{ tier: 'high', per: 'hour', ...rate }] }), model('sketch', { backend: 'two' }))
+  info.backends[0] = { ...info.backends[0]!, name: '机房', cloud: false, machine: SERVER_MACHINE }
+  info.backends[1]!.ready = false
+  const state: Partial<State> = { server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate } }
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  const { page, execute, run, press } = await board({ info, state })
+  expect(page.text()).toContain('服务器 ¥6.00/显卡小时')
+  expect(runOn).not.toHaveBeenCalled()
+  await press('选用服务器「机房」')
+  expect(runOn.mock.calls).toEqual([['sketch', 'one']])
+  expect(execute).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
 })
 
 it('lets who may only look make nothing', async () => {

@@ -92,6 +92,7 @@ function serve({
   const envs = {
     info: vi.fn((): EnvInfo => ({ plugin: 'picreation.local', id: 'torch', name: '运行环境', state: env, previous: false })),
     install: vi.fn(async () => {}),
+    joinInstall: vi.fn(),
   }
   const queue = { forStarter: vi.fn() }
   const library = {
@@ -168,11 +169,24 @@ it.each([
 
 it.each<[string, EnvInfo['state'], boolean]>([
   ['builds an environment not built yet', 'absent', true],
+  ['retries a shared environment that failed before this plan started', 'failed', true],
+  ['does not start another build of an environment already installing', 'installing', false],
   ['leaves a ready environment as it is', 'ready', false],
 ])('starting a plan %s', async (_, env, built) => {
-  const { routes, envs } = serve({ env })
+  const { routes, envs, sites } = serve({ env })
   await routes.startStarter('picreation.local/turbo', {})
   expect(envs.install.mock.calls.length > 0).toBe(built)
+  expect(envs.joinInstall.mock.calls).toEqual(env === 'installing' ? [['picreation.local', 'torch']] : [])
+  expect(sites.downloadModel).toHaveBeenCalledExactlyOnceWith({ offer: 'offer-1', group: 'model-group' }, {})
+})
+
+it.each(['installing', 'ready'] as const)('uses the environment that became %s while the site answered', async (state) => {
+  const { routes, envs } = serve({ env: 'absent' })
+  const starting = routes.startStarter('picreation.local/turbo', {})
+  envs.info.mockReturnValue({ plugin: 'picreation.local', id: 'torch', name: '运行环境', state, previous: false })
+  await starting
+  expect(envs.install).not.toHaveBeenCalled()
+  expect(envs.joinInstall.mock.calls).toEqual(state === 'installing' ? [['picreation.local', 'torch']] : [])
 })
 
 it('a plan whose page has no folder named after the model says why and starts nothing', async () => {

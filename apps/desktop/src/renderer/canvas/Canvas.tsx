@@ -507,7 +507,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     edit: enterEdit,
     variant: askVariant,
     chooseStepBy: edit.chooseStepBy,
-    pressBright: () => rootRef.current?.querySelector<HTMLButtonElement>('button[data-edit-action], [data-edit-action] button')?.click(),
+    editButton: () => rootRef.current?.querySelector<HTMLButtonElement>('button[data-edit-action], [data-edit-action] button'),
     fitEdit: edit.fitEdit,
     page,
     moveStep: edit.moveChosen,

@@ -350,6 +350,7 @@ export async function download(
   if (file.sha256) options.verifying?.()
   if (file.sha256 && (await sha256Of(part, signal)) !== file.sha256) {
     await rm(part, { force: true })
+    received(0, size ?? undefined)
     await rm(map, { force: true })
     throw new Error('文件校验失败，已删除：重新下载')
   }

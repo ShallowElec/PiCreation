@@ -65,6 +65,7 @@ export interface ShotMake {
   recipe: Recipe
   /** `recipe` as it runs, with all the words that go out. */
   runs: Recipe
+  plan(): PicturePlan
   /** Its platform has the job of its last run already, which is waited for at no further cost. */
   ordered?: true
   stop: MakeStop | null
@@ -207,7 +208,6 @@ interface Ask {
 interface Making extends Omit<ShotMake, 'shot' | 'cost'> {
   shot: StoryShot
   ask: Ask
-  plan(): PicturePlan
 }
 
 /**
@@ -367,6 +367,7 @@ export function useShotMakes(store: Store, doc: ProjectDocument, episode: Episod
       ...(card !== undefined && { card, ...(waits({ card }) && { ordered: true as const }) }),
       recipe,
       runs,
+      plan,
     }
     if (!answer) return { ...about, stop, cost: null }
     if (!answer.one.ok) {

@@ -4,7 +4,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { AddPanel, ContextMenu, PANEL, panelSpot } from './AddPanel'
-import type { AddRow } from './addRows'
+import type { AddFrom, AddRow } from './addRows'
 import { intersects } from './geometry'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -39,7 +39,7 @@ function page(recentAdds: string[] = []) {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
-it('a first frame is offered at a compatible second location and opens no draft until the user chooses it', async () => {
+function motion(another = false, from: AddFrom = { from: 'output', node: 'p', category: 'video' }) {
   const store = page()
   const model = { id: 'v', name: 'Motion', tiers: [''] }
   const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
@@ -48,10 +48,12 @@ it('a first frame is offered at a compatible second location and opens no draft 
       models: [
         { ...model, backend: 'local', capabilities: ['text-to-video'] },
         { ...model, backend: 'web', capabilities: ['image-to-video'] },
+        ...(another ? [{ ...model, backend: 'other', capabilities: ['image-to-video'] }] : []),
       ],
       backends: [
         { id: 'local', name: '本机引擎', ready: true, offers },
-        { id: 'web', name: '视频平台', ready: true, billed: true, offers },
+        { id: 'web', name: '视频平台', ready: true, cloud: true, billed: true, offers },
+        ...(another ? [{ id: 'other', name: '另一平台', ready: true, cloud: true, offers }] : []),
       ],
       runsOn: {},
     } as unknown as Session['backend'],
@@ -60,38 +62,128 @@ it('a first frame is offered at a compatible second location and opens no draft 
   const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, where) => {
     store.set({ backend: { ...store.state.backend, runsOn: { [id]: where } } })
   })
-  try {
-    const shown = mount(
-      <AddPanel
-        store={store}
-        from={{ from: 'output', node: 'p', category: 'video' }}
-        at={{ x: 600, y: 300 }}
-        room={{ x: 0, y: 0, w: 1440, h: 900 }}
-        solo={null}
-        canEdit={() => true}
-        close={() => undefined}
-        pick={pick}
-      />,
-    )
-    expect(shown.text()).toContain('视频平台')
-    expect(shown.text()).toContain('价格未知')
-    await shown.click('Motion · 首帧')
-    expect(shown.said()).toContain('视频平台')
-    expect(shown.said()).not.toContain('本机引擎')
-    expect(shown.text()).toContain('价格未知')
-    expect(shown.text()).not.toContain('免费')
-    await shown.click('返回')
-    expect(runOn).not.toHaveBeenCalled()
-    expect(pick).not.toHaveBeenCalled()
-    await shown.click('Motion · 首帧')
-    await shown.click('视频平台')
-    expect(runOn.mock.calls).toEqual([['v', 'web']])
-    expect(pick).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
-    )
-  } finally {
-    runOn.mockRestore()
-  }
+  onTestFinished(() => runOn.mockRestore())
+  const shown = mount(
+    <AddPanel
+      store={store}
+      from={from}
+      at={{ x: 600, y: 300 }}
+      room={{ x: 0, y: 0, w: 1440, h: 900 }}
+      solo={null}
+      canEdit={() => true}
+      close={() => undefined}
+      pick={pick}
+    />,
+  )
+  return { store, pick, runOn, shown }
+}
+
+it('choosing a first frame explicitly selects the only compatible platform and opens just the draft', async () => {
+  const { shown, pick, runOn } = motion()
+  expect(shown.text()).toContain('选用云端「视频平台」')
+  expect(shown.text()).toContain('价格未知')
+  expect(shown.text()).not.toContain('免费')
+  expect(runOn).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+  await shown.click('Motion · 首帧')
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  expect(pick).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
+  )
+})
+
+it('Enter on an add-panel model selects the displayed place before opening its unconnected draft', async () => {
+  const { store, shown, pick, runOn } = motion(false, { from: 'canvas' })
+  const backend = store.state.backend
+  await shown.settle(() => store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, ready: b.id === 'web' })) } }))
+  await shown.type(FIELD, 'Motion')
+  expect(shown.text()).toContain('选用云端「视频平台」')
+  await shown.press(FIELD, 'Enter')
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  expect(pick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video' } }))
+})
+
+it('waits for the saved location if the RPC finishes before the backend broadcast, then opens the draft once', async () => {
+  const { store, shown, pick, runOn } = motion()
+  runOn.mockResolvedValueOnce(undefined)
+  await shown.click('Motion · 首帧')
+  expect(pick).not.toHaveBeenCalled()
+  const backend = store.state.backend
+  await shown.settle(() => store.pushed({ backend: { ...backend, runsOn: { another: 'web' } } }))
+  expect(pick).not.toHaveBeenCalled()
+  const saved = { ...backend, runsOn: { v: 'web' } }
+  await shown.settle(() => store.pushed({ backend: saved }))
+  await shown.settle(() => store.pushed({ backend: { ...saved } }))
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  expect(pick).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
+  )
+})
+
+it.each(['leaving', 'closing', 'losing permission'])('a delayed broadcast cannot open a draft after %s', async (reason) => {
+  const { store, shown, pick, runOn } = motion()
+  runOn.mockResolvedValueOnce(undefined)
+  await shown.click('Motion · 首帧')
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  if (reason === 'closing') shown.show(null)
+  else if (reason === 'leaving') await shown.settle(() => store.set({ workspace: 'script' }))
+  else await shown.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } }))
+  await shown.settle(() => store.pushed({ backend: { ...store.state.backend, runsOn: { v: 'web' } } }))
+  expect(pick).not.toHaveBeenCalled()
+})
+
+it('a choice overwritten elsewhere does not open the draft and can be tried again', async () => {
+  const { store, shown, pick, runOn } = motion()
+  const backend = store.state.backend
+  runOn.mockResolvedValueOnce(undefined)
+  await shown.click('Motion · 首帧')
+  await shown.settle(() => store.pushed({ backend: { ...backend, runsOn: { v: 'local' } } }))
+  expect(pick).not.toHaveBeenCalled()
+  await shown.settle(() => store.pushed({ backend }))
+  await shown.click('Motion · 首帧')
+  expect(runOn.mock.calls).toEqual([
+    ['v', 'web'],
+    ['v', 'web'],
+  ])
+  expect(pick).toHaveBeenCalledTimes(1)
+})
+
+it('holding Enter in the add panel cannot choose a location in the menu that opens', async () => {
+  const { shown, pick, runOn } = motion(true)
+  await shown.press('搜索模型', 'Enter')
+  expect(shown.said()).toContain('视频平台')
+  const preventDefault = vi.fn()
+  await shown.fire('keydown', '视频平台', { key: 'Enter', repeat: true, preventDefault })
+  expect(preventDefault).toHaveBeenCalled()
+  expect(runOn).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+})
+
+it('a first frame with two compatible locations opens no draft until the user chooses one', async () => {
+  const { shown, pick, runOn } = motion(true)
+  await shown.click('Motion · 首帧')
+  expect(shown.said()).toContain('视频平台')
+  expect(shown.said()).toContain('另一平台')
+  expect(shown.said()).not.toContain('本机引擎')
+  expect(shown.text()).toContain('价格未知')
+  expect(shown.text()).not.toContain('免费')
+  await shown.click('返回')
+  expect(runOn).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+  await shown.click('Motion · 首帧')
+  await shown.click('视频平台')
+  expect(runOn.mock.calls).toEqual([['v', 'web']])
+  expect(pick).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
+  )
+})
+
+it('the add panel never pins a remote place or opens its wired draft without run permission', async () => {
+  const { store, shown, pick, runOn } = motion()
+  await shown.settle(() => store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit'] } }))
+  await shown.press('搜索模型', 'Enter')
+  expect(runOn).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
 })
 
 function panel(recentAdds?: string[]) {

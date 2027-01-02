@@ -5,7 +5,7 @@ import { defaultRecipe, IMAGE, PROMPT, type Socket } from '@picreation/kernel/sh
 import type { LibraryModel } from '@picreation/kernel/shared/models'
 import { workload } from '@picreation/kernel/shared/performance'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { ModelTile, OFFERED } from '../chrome/settings/Models'
@@ -86,7 +86,7 @@ it.each([
   [
     'leads to 运行于, when another place runs it',
     'gpu',
-    { label: '选择运行位置', reason: '该模型需要 8 GB 显存：在「运行于」中换一个', fix: 'choose' },
+    { label: '在哪里运行', reason: '该模型需要 8 GB 显存：在「运行于」中换一个', fix: 'choose' },
   ],
 ])('a model that does not fit where it was chosen to run %s', (_, other, blocked) => {
   const info = offeredBy({})
@@ -140,7 +140,7 @@ it('the chooser of where a model runs names one nothing here offers as its recip
       onKeys={() => undefined}
     />,
   )
-  expect({ named: page.text().includes('选择「SDXL base」的运行位置'), hashed: page.text().includes('sha256:') }).toEqual({
+  expect({ named: page.text().includes('「SDXL base」在哪里运行'), hashed: page.text().includes('sha256:') }).toEqual({
     named: true,
     hashed: false,
   })
@@ -389,6 +389,52 @@ it.each<[string, string, Partial<BackendSummary>]>([
   expect({ says: text.includes(says), counted: text.includes('2 个位置') }).toEqual({ says: true, counted: false })
 })
 
+it.each(['click', 'Enter'])(
+  '%s picks the only engine that takes the reference at its displayed price, not the first listing',
+  async (how) => {
+    const info = onTwo({ state: 'valid' }, {})
+    info.models[1]!.capabilities = ['text-to-image', 'references']
+    info.models[1]!.prices = [{ tier: '', amount: 0.15, currency: 'USD', per: 'run' }]
+    const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+    onTestFinished(() => runOn.mockRestore())
+    const page = modelMenu(info, '', [], undefined, undefined, ['reference'])
+    if (how === 'Enter') {
+      await page.enter('搜索模型', 'M')
+      await page.fire('keydown', '搜索模型', { key: 'Enter', isComposing: true })
+    }
+    expect(page.text()).not.toContain('输入需调整')
+    expect(page.text()).toMatch(/云端.*选用 平台.*US\$0\.15\/次/)
+    expect(runOn).not.toHaveBeenCalled()
+    if (how === 'Enter') await page.fire('keydown', '搜索模型', { key: 'Enter' })
+    else await page.click('M')
+    expect(runOn.mock.calls).toEqual([['m', 'c']])
+    expect(page.text()).not.toContain('第一次用这个模型时问一次')
+  },
+)
+
+it('does not replace a saved place when only a different one can run', async () => {
+  const info = onTwo({ state: 'invalid', reason: '401' }, {})
+  info.runsOn.m = 'b'
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  onTestFinished(() => runOn.mockRestore())
+  const page = modelMenu(info, 'm')
+  expect(page.text()).toContain('密钥无效')
+  await page.click('M')
+  expect(runOn).not.toHaveBeenCalled()
+})
+
+it('leaves the only free local engine to normal routing rather than saving a preference', async () => {
+  const info = offeredBy({ local: true })
+  info.models.push({ ...info.models[0]!, backend: 'other' })
+  info.backends.push({ ...info.backends[0]!, id: 'other', ready: false })
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  onTestFinished(() => runOn.mockRestore())
+  const page = modelMenu(info, '')
+  await page.click('M')
+  expect(page.text()).not.toContain('在哪里运行')
+  expect(runOn).not.toHaveBeenCalled()
+})
+
 it('a model whose platform refused its key reads 密钥无效 in the picker, as the platform’s card does, not 需密钥', () => {
   const text = modelMenu(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm').text()
   expect({ refused: text.includes('密钥无效'), none: text.includes('需密钥') }).toEqual({ refused: true, none: false })
@@ -481,8 +527,7 @@ it('a time from the chosen place’s check is an estimate of all the pictures, n
 
 const gpu = { index: 0, name: 'GPU A', totalBytes: 8 * 2 ** 30 }
 
-function chooser(info: BackendInfo, draft?: PicturePlan) {
-  const store = storeOf(info)
+function chooser(info: BackendInfo, draft?: PicturePlan, store = storeOf(info)) {
   const choose = vi.fn()
   const page = mount(
     <PlaceChooser
@@ -501,6 +546,26 @@ function chooser(info: BackendInfo, draft?: PicturePlan) {
   )
   return { page, store, choose }
 }
+
+it.each([
+  ['GPU', '¥6.00/显卡小时'],
+  ['CPU', '免费'],
+])('a member sees only the %s model’s own price in the direct choice and the detailed menu', (device, fee) => {
+  const info = offeredBy({ machine: SERVER_MACHINE, name: '引擎（服务器）' })
+  const rate = { amount: 6, currency: 'CNY' }
+  if (device === 'CPU') info.models[0]!.processorOnly = true
+  else info.models[0]!.prices = [{ tier: '', per: 'hour', ...rate }]
+  info.models.push({ ...info.models[0]!, backend: 'other' })
+  info.backends.push({ id: 'other', name: '另一处', plugin: 'q', ready: false, offers })
+  const store = storeOf(info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate } })
+  const picker = modelMenu(info, '', [], undefined, store)
+  const option = picker.tagged('button').find((b) => b['aria-label'] === 'M')
+  expect(option?.['aria-description']).toBe(`选用服务器「引擎（服务器）」，${fee}`)
+  const details = chooser(info, undefined, store).page
+  const row = details.tagged('button').find((b) => b['aria-label'] === '引擎（服务器）')
+  expect(row?.['aria-description']).toBe(`花费：${fee}`)
+})
 
 function withReference(hashed: boolean) {
   const info = offeredBy({ local: true, build: 'one' })

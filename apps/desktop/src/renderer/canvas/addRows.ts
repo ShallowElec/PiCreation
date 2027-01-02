@@ -98,7 +98,7 @@ export interface AddRow {
   search?: string
   /** Where a model runs, as an icon at the right. */
   runsOn?: 'local' | 'cloud' | 'machine'
-  /** Places that can take this precise input when a model's location still needs to be chosen. */
+  /** Places for this output and, on a wire, this precise input, when the location still needs to be chosen. */
   places?: string[]
   /** Why it cannot be used now; the row stays, saying so. */
   disabled?: string
@@ -375,7 +375,8 @@ function modelRows(s: AddSources): AddRow[] {
   return runnableModels(backend).flatMap((m): AddRow[] => {
     if (seen.has(m.id)) return []
     seen.add(m.id)
-    const { runsOn, about } = modelFacts(s, m)
+    const at = placeOf(backend, m.id)
+    const { runsOn, about } = modelFacts(s, m, at)
     const outputs = (['image', 'video'] as const).filter((output) => canMake(backend, m.id, output))
     return outputs.map((output) => ({
       key: `model:${m.id}:${output}`,
@@ -384,6 +385,11 @@ function modelRows(s: AddSources): AddRow[] {
       tile: output,
       category: output,
       ...(runsOn ? { runsOn } : {}),
+      ...(at === undefined && {
+        places: backend.models
+          .filter((x) => x.id === m.id && canMake({ models: [x], backends: backend.backends }, x.id, output))
+          .map((x) => x.backend),
+      }),
       action: { do: 'picture', output, model: m.id },
       about: { ...(m.note ? { text: m.note } : {}), ...about },
     }))

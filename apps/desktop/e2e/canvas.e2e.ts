@@ -436,6 +436,66 @@ test('下载 on an empty canvas makes a new picture of the words typed so far, w
   }
 })
 
+test('the first picture retries a failed model directly from its local card without restarting setup or losing its prompt', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    const chosen = plan('sdxl', 'SDXL Base 1.0', 12)
+    const failed = { id: 'a', state: 'failed', name: chosen.model.name, parts: [], bytes: 0, starter: chosen.id, problem: '下载中断' }
+    const calls: unknown[] = []
+    await app.context().route('**/rpc/session', async (route) => {
+      const session = (await (await route.fetch()).json()) as { downloads: object }
+      await route.fulfill({ json: { ...session, downloads: { ...session.downloads, downloads: [failed] } } })
+    })
+    await app.context().route('**/rpc/{startStarter,resumeDownload}', async (route) => {
+      calls.push([route.request().url().split('/').at(-1), route.request().postDataJSON()])
+      await route.fulfill({ status: 503, json: { code: 'unavailable', error: '下载源暂时不可用' } })
+    })
+    await offerPlans(app, window, [chosen])
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    const local = start.getByRole('region', { name: '这台电脑' })
+    await expect(local.getByText('模型下载失败')).toBeVisible()
+    await expect(local.getByRole('button', { name: '查看原因' })).toBeVisible()
+    await local.getByRole('button', { name: '重试', exact: true }).press('Enter')
+    const card = window.locator('.draft-card')
+    await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
+    await expect(card.locator('.draft-start')).toContainText('下载源暂时不可用')
+    expect(calls).toEqual([['resumeDownload', ['a', { starter: chosen.id }]]])
+  } finally {
+    await app.close()
+  }
+})
+
+test('a saved cancellation on reopening the canvas can start a new download, not resume the discarded one', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    const chosen = plan('sdxl', 'SDXL Base 1.0', 12)
+    const old = { id: 'old', state: 'cancelled', name: chosen.model.name, parts: [], bytes: 3e9, starter: chosen.id }
+    const calls: unknown[] = []
+    await app.context().route('**/rpc/session', async (route) => {
+      const session = (await (await route.fetch()).json()) as { downloads: object }
+      await route.fulfill({ json: { ...session, downloads: { ...session.downloads, downloads: [old] } } })
+    })
+    await app.context().route('**/rpc/{startStarter,resumeDownload,undoCancelSoonDownload}', async (route) => {
+      calls.push([route.request().url().split('/').at(-1), route.request().postDataJSON()])
+      await route.fulfill({ status: 503, json: { code: 'unavailable', error: '模型网站暂时不可用' } })
+    })
+    await offerPlans(app, window, [chosen])
+    const local = start.getByRole('region', { name: '这台电脑' })
+    await expect(local.getByText('已取消')).toBeVisible()
+    const again = local.getByRole('button', { name: '重新下载 9.5 GB' })
+    await expect(again).toBeEnabled()
+    expect(calls).toEqual([])
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await again.press('Enter')
+    const card = window.locator('.draft-card')
+    await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
+    await expect(card.locator('.draft-start')).toContainText('模型网站暂时不可用')
+    expect(calls).toEqual([['startStarter', [chosen.id]]])
+  } finally {
+    await app.close()
+  }
+})
+
 test('what was typed and picked on an empty canvas is there after 剧本, the project page and the sample', async () => {
   const { app, window, start } = await smallFirstRun()
   try {
@@ -3159,10 +3219,10 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     // The 运行于 chip, beside 模型.
     const where = card.locator('.card2d-chips .chip').nth(1)
     await expect(where).toHaveText('未选运行位置')
-    await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
+    await expect(card.locator('.card2d-warn')).toHaveText('在哪里运行')
     await card.locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
-    await expect(window.getByText('选择「MOSS-Image SFT」的运行位置')).toBeVisible()
+    await expect(window.getByText('「MOSS-Image SFT」在哪里运行')).toBeVisible()
     const choices = window.locator('.places')
     const twin = choices.getByRole('menuitemradio', { name: '第二个演示后端' })
     await expect(twin).toContainText('FP16')

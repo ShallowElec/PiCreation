@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { engineService } from '@picreation/kernel/testing'
+import { Downloads, engineService } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadQueue, DownloadRequest, EngineHost, GpuDevice } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { serverIn } from './engines.ts'
@@ -78,7 +78,7 @@ function libraryWith(hooks: Hooks, archive?: EngineHost['archive']): MossLibrary
  * A started library over `dir`, offline, with the files `present` in its model folder, the queue's downloads `list` and
  * the machine's GPUs `devices`; `queued` collects the requests it queues, `cancelled` the downloads it calls off.
  */
-async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [], devices: GpuDevice[] = []) {
+async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [], devices: GpuDevice[] = [], downloads?: DownloadQueue) {
   const models = join(dir, 'models')
   for (const file of present) {
     await mkdir(dirname(join(models, file)), { recursive: true })
@@ -87,7 +87,7 @@ async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [
   const cancelled: string[] = []
   const queued: DownloadRequest[] = []
   const hooks = {
-    downloads: {
+    downloads: downloads ?? {
       list: () => list,
       onProgress: () => () => {},
       cancel: (id: string) => cancelled.push(id),
@@ -163,21 +163,233 @@ describe('the moss library', () => {
     })
   })
 
-  it.each<[string, DownloadInfo['state'], string[]]>([
-    [
-      'asks for what it needs that another download still under way holds done, so cancelling that one leaves it',
-      'running',
-      ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors', 'someone--other/other.safetensors'],
-    ],
-    ['does not ask for what it needs that a finished download left', 'done', ['someone--other/other.safetensors']],
-  ])('%s', async (_, model, files) => {
-    const needed = ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors']
+  it('keeps resumable progress but drops the last speed and estimate as soon as the model is paused or fails', async () => {
+    const file = join(dir, 'models/someone--model/model.safetensors')
+    const part: Partial<DownloadInfo> = { file, state: 'running', bytes: 90, bytesPerSecond: 5, size: 100 }
+    const { library } = await started(['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'], [part])
+    const item = () => library.state().items.find((i) => i.id === 'model')
+    expect(item()?.progress).toEqual({ fraction: 0.9, bytesPerSecond: 5, etaSeconds: 2 })
+    part.state = 'paused'
+    expect(item()?.paused).toBe(true)
+    expect(item()?.progress).toEqual({ fraction: 0.9 })
+    part.state = 'failed'
+    part.problem = '连接中断'
+    expect(item()).toMatchObject({ state: 'failed', size: 100, problem: part.problem })
+    expect(item()?.progress).toEqual({ fraction: 0.9 })
+  })
+
+  async function withQueue(
+    present: string[],
+    exercise: (library: MossLibrary, transfers: Downloads, cancel: (item: string) => Promise<void>) => Promise<void>,
+  ) {
+    const transfers = new Downloads(
+      join(dir, 'downloads.json'),
+      {
+        changed() {},
+        finished: async () => {},
+        error(message) {
+          throw new Error(message)
+        },
+      },
+      {
+        async download() {
+          throw new Error('unexpected network request')
+        },
+      },
+    )
+    transfers.limit(0)
+    let cancelling = Promise.resolve()
+    try {
+      await transfers.load()
+      const { library } = await started(present, [], [], {
+        list: () => transfers.list(),
+        onProgress: () => () => {},
+        finished: (id) => transfers.finished(id),
+        enqueue: async ({ file, into, ...request }) => transfers.add('moss', { ...request, file: join(dir, into, file) }),
+        cancel: (id) => void (cancelling = transfers.cancel(id, { owner: 'moss' })),
+      })
+      await exercise(library, transfers, async (id) => {
+        library.cancel(id)
+        await cancelling
+      })
+    } finally {
+      await transfers.close()
+    }
+  }
+
+  it.each([false, true])('continuing a paused model keeps exactly the real requesters after cancellation (shared: %s)', async (shared) => {
+    const models = join(dir, 'models')
+    await withQueue([], async (library, transfers, cancel) => {
+      library.download('model')
+      await vi.waitFor(() => expect(transfers.list()).toHaveLength(3))
+      const id = transfers.groups(models)[0]!.id
+      transfers.pause(id)
+      const status = (name: string) => library.state().items.find((item) => item.id === name)
+      expect(status('model')?.paused).toBe(true)
+      expect(status('other')?.state).toBe('available')
+      await cancel('other')
+      expect(transfers.groups(models)).toMatchObject([{ id, state: 'paused' }])
+      const partial = join(models, 'someone--model/model.safetensors.part')
+      await mkdir(dirname(partial), { recursive: true })
+      await writeFile(partial, 'partial weights')
+      if (shared) library.download('other')
+      await vi.waitFor(() => expect(transfers.groups(models)).toHaveLength(shared ? 2 : 1))
+      library.download('model')
+      await vi.waitFor(() => expect(transfers.list().every((d) => d.state === 'queued')).toBe(true))
+      await cancel('model')
+      await expect(readFile(partial)).rejects.toMatchObject({ code: 'ENOENT' })
+      const remaining = transfers.groups(models).filter((d) => d.state !== 'cancelled')
+      expect(remaining.map((d) => [d.name, d.parts.length])).toEqual(shared ? [['Other', 3]] : [])
+      if (shared) await cancel('other')
+      expect(transfers.list().map((d) => d.state)).toEqual(Array<string>(shared ? 4 : 3).fill('cancelled'))
+    })
+  })
+
+  const needed = ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors']
+  const other = 'someone--other/other.safetensors'
+
+  it('a second model with only shared files registers once, resumes its parts and withdraws without cancelling the first', async () => {
+    await withQueue([other], async (library, transfers, cancel) => {
+      const status = () => library.state().items.find((i) => i.id === 'other')
+      library.download('model')
+      await vi.waitFor(() => expect(transfers.list()).toHaveLength(3))
+      expect(status()?.state).toBe('available')
+      library.download('other')
+      library.download('other')
+      const requests = () => transfers.list().flatMap((d) => d.shared ?? [])
+      await vi.waitFor(() => expect(requests()).toHaveLength(2))
+      const shared = requests()
+      expect(new Set(shared.map((r) => r.group)).size).toBe(1)
+      expect(status()?.state).toBe('downloading')
+      const first = transfers.list()[0]!.id
+      transfers.pause(first)
+      expect(status()?.paused).toBe(true)
+      library.download('other')
+      await vi.waitFor(() => expect(transfers.list().map((d) => d.state)).toEqual(['queued', 'queued', 'paused']))
+      expect(requests()).toEqual(shared)
+      await cancel('other')
+      expect(requests()).toEqual([])
+      expect(status()?.state).toBe('available')
+      expect(transfers.list().map((d) => d.state)).toEqual(['queued', 'queued', 'paused'])
+      await cancel('model')
+      expect(transfers.list().map((d) => d.state)).toEqual(['cancelled', 'cancelled', 'cancelled'])
+    })
+  })
+
+  it('cancelling while a shared request is being registered leaves no late requests', async () => {
+    await withQueue([other], async (library, transfers, cancel) => {
+      library.download('model')
+      await vi.waitFor(() => expect(transfers.list()).toHaveLength(3))
+      library.download('other')
+      expect(transfers.list().flatMap((d) => d.shared ?? [])).toHaveLength(1)
+      const cancelled = cancel('other')
+      expect(transfers.list().flatMap((d) => d.shared ?? [])).toEqual([])
+      await cancelled
+      await vi.waitFor(() => expect(transfers.list().flatMap((d) => d.shared ?? [])).toEqual([]))
+      await cancel('model')
+      expect(transfers.list().map((d) => d.state)).toEqual(['cancelled', 'cancelled', 'cancelled'])
+    })
+  })
+
+  it('a cancellation before the queue acknowledges a shared file withdraws the late claim, never the primary file', async () => {
+    const part: DownloadInfo = {
+      id: 'primary',
+      group: 'model:first',
+      owner: 'moss',
+      file: join(dir, 'models', needed[0]!),
+      name: 'config',
+      state: 'queued',
+      priority: 0,
+      bytes: 0,
+    }
+    const reply = Promise.withResolvers<string>()
+    const enqueue = vi.fn((_request: DownloadRequest) => reply.promise)
+    const cancel = vi.fn()
+    const { library } = await started([other], [], [], {
+      list: () => [part],
+      onProgress: () => () => {},
+      finished: async () => {},
+      enqueue,
+      cancel,
+    })
+    library.download('other')
+    library.cancel('other')
+    expect(cancel).not.toHaveBeenCalled()
+    part.shared = [{ group: enqueue.mock.calls[0]![0].group!.id, id: 'late' }]
+    reply.resolve(part.id)
+    await vi.waitFor(() => expect(cancel.mock.calls).toEqual([['late']]))
+    expect(enqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([true, false])('reports and retries a failed shared dependency in the requesting group (own transfer: %s)', async (own) => {
+    const group = 'other:second'
+    const failed = { problem: '编码器校验失败', detail: 'bad checksum' }
+    const { library, queued } = await started(
+      [other, needed[0]!],
+      [
+        {
+          file: join(dir, 'models', needed[1]!),
+          group: 'model:first',
+          id: 'primary',
+          state: 'failed',
+          shared: [{ group, id: 'second' }],
+          ...failed,
+        },
+        ...(own ? [{ file: join(dir, 'models', other), group, id: 'own', state: 'done' as const }] : []),
+      ],
+    )
+    expect(library.state().items.find((i) => i.id === 'other')).toMatchObject({ state: 'failed', ...failed })
+    library.download('other')
+    await vi.waitFor(() => expect(queued.map((r) => [r.file, r.group?.id])).toEqual([[needed[1], group]]))
+  })
+
+  it.each(['running', 'failed'] as const)('an earlier weight does not claim another model’s %s transfer', async (state) => {
+    const { library, cancelled } = await started(
+      [other, needed[0]!],
+      [
+        {
+          id: 'first',
+          file: join(dir, 'models', needed[1]!),
+          group: 'model:first',
+          state,
+          ...(state === 'failed' && { problem: '校验失败' }),
+        },
+        { id: 'old', file: join(dir, 'models', other), group: 'other:old', state: 'done' },
+      ],
+    )
+    expect(library.state().items.find((i) => i.id === 'other')?.state).toBe('available')
+    library.cancel('other')
+    expect(cancelled).toEqual([])
+  })
+
+  it.each<[string, DownloadInfo['state'], string | undefined, string | undefined, string[]]>([
+    ['asks for parts still held by a running download, so cancellation leaves them', 'running', 'model:a', 'model:a', [...needed, other]],
+    ['asks for parts still held by a paused download', 'paused', 'model:a', 'model:a', [...needed, other]],
+    ['does not ask for what it needs that a finished download left', 'done', 'model:a', 'model:a', [other]],
+    ['does not requeue completed parts from another group of the same model', 'running', 'model:a', 'model:b', [other]],
+    ['does not treat independent files as a group', 'running', undefined, undefined, [other]],
+  ])('%s', async (_, state, finished, current, files) => {
     const { library, queued } = await started(needed, [
-      ...needed.map((file, k) => ({ id: `need${k}`, file: join(dir, 'models', file), state: 'done' as const })),
-      { id: 'model', file: join(dir, 'models/someone--model/model.safetensors'), state: model },
+      ...needed.map((file, k) => ({
+        id: `need${k}`,
+        file: join(dir, 'models', file),
+        state: 'done' as const,
+        ...(finished && { group: finished }),
+      })),
+      { id: 'model', file: join(dir, 'models/someone--model/model.safetensors'), state, ...(current && { group: current }) },
     ])
     library.download('other')
     await vi.waitFor(() => expect(queued.map((r) => r.file)).toEqual(files))
+  })
+
+  it('resumes only the unfinished weights without asking again for its own completed parts', async () => {
+    const group = 'model:old'
+    const { library, queued } = await started(needed, [
+      ...needed.map((file, k) => ({ id: `need${k}`, file: join(dir, 'models', file), state: 'done' as const, group })),
+      { id: 'model', file: join(dir, 'models/someone--model/model.safetensors'), state: 'paused', group },
+    ])
+    library.download('model')
+    await vi.waitFor(() => expect(queued.map((r) => [r.file, r.group?.id])).toEqual([['someone--model/model.safetensors', group]]))
   })
 
   it.each<[string, (dir: string) => Promise<unknown>, string]>([
@@ -229,6 +441,7 @@ describe('the moss library', () => {
     const { library, queued } = await started()
     library.download('lora')
     await vi.waitFor(() => expect(queued).toHaveLength(1))
+    await vi.waitFor(() => expect(library.state().items.find((i) => i.id === 'lora')?.state).toBe('available'))
     library.download('lora')
     await vi.waitFor(() => expect(queued).toHaveLength(2))
     expect(queued[0]!.group!.id).not.toBe(queued[1]!.group!.id)

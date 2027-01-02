@@ -20,7 +20,7 @@ const planId = (plan: Plan) => `${plan.plugin}/${plan.id}`
 
 type MachineParts = Pick<KernelParts, 'library' | 'contributions' | 'logs'> & {
   gpuMonitor?: Pick<LocalCompute['gpuMonitor'], 'devices'>
-  envs?: Pick<LocalCompute['envs'], 'info' | 'install'>
+  envs?: Pick<LocalCompute['envs'], 'info' | 'install' | 'joinInstall'>
   network: Pick<KernelParts['network'], 'upstreamOf'>
   queue: Pick<KernelParts['queue'], 'forStarter'>
   /** The project bundle of the sample board the app came with; see KernelOptions. */
@@ -112,12 +112,13 @@ export function machineFirstRunRoutes(
       const plan = planOf(id)
       const { plugin } = plan
       const { env } = plan.data
+      // Read before anything starts. The environment may have changed while the site was answering.
+      const { offer, group } = await queued(plan, ctx)
       const engine = envs?.info(plugin, env)
       if (!envs || !engine) throw new KernelError('unavailable', `「${plan.data.name}」的运行环境没有声明`)
-      // Read before anything starts, so a site that cannot be read leaves nothing half begun.
-      const { offer, group } = await queued(plan, ctx)
-      // The build takes minutes and says how it went in the environments' state, which the new picture's card shows.
-      if (engine.state !== 'ready')
+      // The build takes minutes. A second caller shares it, so cancelling the first must not stop it.
+      if (engine.state === 'installing') envs.joinInstall(plugin, env)
+      else if (engine.state !== 'ready')
         void envs
           .install(plugin, env)
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not build ${plugin}/${env}: ${String(error)}`))

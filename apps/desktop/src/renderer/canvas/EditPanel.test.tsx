@@ -960,6 +960,53 @@ it('says that the picture’s words changed on 原图 alone, as its steps stand 
   ])
 })
 
+it('Ctrl+Enter on 原图 opens the full chooser and a held key cannot accept the price after a place is picked', async () => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.12) })
+  const { page, store, later, at } = await open({ made: true, state: null, steps: [] })
+  const local = store.state.backend.backends[0]!
+  const model = store.state.backend.models[0]!
+  const backend = {
+    runsOn: {},
+    backends: [
+      { ...local, ready: false },
+      { ...local, id: 'web', name: '画室', cloud: true },
+    ],
+    models: [model, { ...model, backend: 'web', prices: [{ tier: 'high', per: 'run' as const, ...usd(0.12) }] }],
+  }
+  const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, where) => {
+    store.set({ backend: { ...backend, runsOn: { [id]: where } } })
+  })
+  await page.settle(() => store.set({ backend, gpu: { devices: [], holders: [], others: [], pressure: 'ok' } }))
+  expect(page.said()).toContain('选用云端「画室」，US$0.12/次')
+  // The fake DOM does not search ancestors. Forward a press to the actual rendered primary button.
+  const press = async (repeat: boolean) => {
+    let clicked = false
+    const editButton = () => ({
+      closest: (selector: string) => page.tagged('span').find((span) => Object.keys(span).some((name) => selector === `[${name}]`)),
+      click: () => {
+        clicked = true
+      },
+    })
+    const { handlers } = keyHandlers({ store, scene: {}, page: at(), editButton } as unknown as Parameters<typeof keyHandlers>[0])
+    await page.settle(() => handlers.run({ key: 'Enter', ctrlKey: true, repeat } as KeyboardEvent))
+    if (clicked) await page.fire('click', 'card2d-run')
+    await later()
+  }
+  await press(false)
+  expect(page.text()).toContain('「M」在哪里运行')
+  expect(page.said()).toEqual(expect.arrayContaining(['本机', '画室']))
+  expect(runOn).not.toHaveBeenCalled()
+  await page.click('画室')
+  await later()
+  expect(runOn.mock.calls).toEqual([['m', 'web']])
+  expect(page.text()).toContain('US$0.12')
+  await press(true)
+  expect(run).not.toHaveBeenCalled()
+  await press(false)
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([['p']])
+})
+
 it('shows on 原图 the words of the shot its card is of, and makes it again with those, still the shot’s', async () => {
   const execute = executed()
   const run = vi.spyOn(api, 'run').mockResolvedValue({})

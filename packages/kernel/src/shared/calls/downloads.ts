@@ -18,8 +18,8 @@ export const downloadsCalls = {
     risks: ['interrupt'],
     undo: { by: 'resumeDownload' },
   }),
-  /** Queues a paused or failed download again; a failed file is tried from another source when there is one. */
-  resumeDownload: call(requester, z.string()).returns({
+  /** With a starter id, retry only its still-failed group on this machine; never continue a paused or cancelled transfer. */
+  resumeDownload: call(requester, z.string(), z.object({ starter: z.string().min(1) }).optional()).returns({
     title: '继续下载',
     at: 'models',
     risks: ['interrupt'],

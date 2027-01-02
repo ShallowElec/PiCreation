@@ -176,8 +176,17 @@ export function keepStart(store: Store, storage: VisitStorage): void {
       string,
       StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[]; added?: readonly Added[] }
     >
+  const write = (kept: ReturnType<typeof read>) => {
+    try {
+      if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
+      else storage.removeItem(key)
+    } catch (error) {
+      console.error('[store] the start could not be kept in this window:', error)
+    }
+  }
   const take = () => {
-    const kept = read()[personOf(store.state)]
+    const all = read()
+    const kept = all[personOf(store.state)]
     if (!kept) return
     const { recipe, picked, offer, awaited } = kept
     // One an older version of the app wrote may not fit this one.
@@ -200,6 +209,13 @@ export function keepStart(store: Store, storage: VisitStorage): void {
       const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
       const renamed = recipe && { runsWith: { ...runsWith, recipe } }
       store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
+      // A cancellation or undo while the page was away is first seen before the subscription below.
+      // Keep it now: the history may be gone by the time the picture is opened again.
+      const restored = store.state.awaitingStart
+      if (restored && restored.cancellation !== awaited.cancellation) {
+        kept.awaited = restored
+        write(all)
+      }
     }
   }
   take()
@@ -220,8 +236,7 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     }
     if (Object.keys(own).length) kept[personOf(now)] = own
     else delete kept[personOf(now)]
-    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
-    else storage.removeItem(key)
+    write(kept)
   })
 }
 

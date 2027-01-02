@@ -642,6 +642,14 @@ export class PythonEnvs {
     }
   }
 
+  /** Join an existing build without queuing a replacement if it was just cancelled. */
+  joinInstall(plugin: string, id: string): void {
+    const env = this.#env(plugin, id)
+    if (!env.installing) throw new KernelError('conflict', `运行环境「${env.spec.name}」已停止安装，请重试`)
+    env.share?.()
+    followInstall(env.installing, () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`)
+  }
+
   /**
    * Builds the environment for the plugin's lock; resolves when done, and rejects when the build failed, which the state
    * says too. A cancelled install resolves: whoever cancelled it knows.
@@ -675,10 +683,7 @@ export class PythonEnvs {
         signal.addEventListener('abort', stop, { once: true })
       }
       followInstall(installing, status, stop)
-    } else {
-      env.share?.()
-      followInstall(env.installing, status)
-    }
+    } else this.joinInstall(plugin, id)
     await env.installing
   }
 
@@ -729,11 +734,12 @@ export class PythonEnvs {
    */
   async repair(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
-    const signal = workUnderWay.getStore()?.signal
-    signal?.throwIfAborted()
+    workUnderWay.getStore()?.signal.throwIfAborted()
     this.cancel(plugin, id)
+    // Only followInstall still knows whether the first requester owns cancellation after somebody joins.
+    let stopped = false
     const repair = this.#queue(env, async (): Promise<Outcome> => {
-      signal?.throwIfAborted()
+      if (stopped) return 'cancelled'
       const { active, previous } = env.pointer
       if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
       env.markers.delete(active ?? '')
@@ -741,20 +747,32 @@ export class PythonEnvs {
       await mkdir(this.#folder(env), { recursive: true })
       await writeJson(this.#pointerFile(env), env.pointer)
       await this.#prune(env)
-      signal?.throwIfAborted()
+      if (stopped) return 'cancelled'
       const first = await this.#start(env, false)
       if (first !== 'failed') return first
+      if (stopped) return 'cancelled'
       console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
       const again = await this.#start(env, true)
       if (again === 'failed') throw unbuilt(env)
       return again
     })
+    env.installing = repair
     followInstall(
       repair,
       () => `${id} ${Math.floor((env.job?.fraction ?? 0) * 100)}%`,
-      () => this.cancel(plugin, id),
+      () => {
+        stopped = true
+        if (env.installing === repair) {
+          this.cancel(plugin, id)
+          delete env.installing
+        }
+      },
     )
-    await repair
+    try {
+      await repair
+    } finally {
+      if (env.installing === repair) delete env.installing
+    }
   }
 
   /** Makes the previous environment the active one; the one it replaces becomes the previous, to go forward again. */

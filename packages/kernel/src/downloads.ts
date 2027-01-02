@@ -20,6 +20,7 @@ import type { Net, Progress, Served, TransferOptions } from './net/service'
 import { writeAtomic } from './project'
 import type { DownloadGroup, DownloadPart, DownloadStage } from './shared/models'
 import { inWords, isFull, NO_ROOM, type Worded } from './shared/reason'
+import { KernelError } from './shared/rpc'
 
 /** What names one file to download, from a plugin: its canonical URLs, and the size, hash and headers it is fetched with. */
 const fileSchema = z.object({
@@ -99,6 +100,8 @@ interface Item extends Wanted {
    * being deleted.
    */
   also?: Asker[]
+  /** A second request's cancellation id, retained when that request takes over the file. */
+  claim?: string
   /** The source that delivers its attempt under way, once one has; between attempts, the last attempt's. */
   source?: { id: string; name: string }
   /** The sources, by id, whose attempts failed, which a retry does not take again. */
@@ -114,7 +117,7 @@ interface Item extends Wanted {
 }
 
 /** Who asked for a file, as much as says which download it is a part of (`keyOf`). */
-type Asker = Pick<Item, 'owner' | 'folder' | 'group'>
+type Asker = Pick<Item, 'owner' | 'folder' | 'group' | 'claim'>
 
 /** A download under way: how to stop it, and what it last said. */
 interface Running {
@@ -161,12 +164,11 @@ const PACE_S = 5
  * Which download a file is a part of: its model folder, whose files are one model; else the group its asker named by an
  * id of its own (`group.id`), never by what the group is called, which two downloads may share; else itself.
  */
-const keyOf = (item: Asker & Pick<Item, 'id'>) =>
-  item.folder !== undefined
-    ? `folder:${item.folder}`
-    : item.group !== undefined
-      ? `group:${item.owner}:${item.group.id}`
-      : `file:${item.id}`
+const keyFor = (item: Asker, id: string) =>
+  item.folder !== undefined ? `folder:${item.folder}` : item.group !== undefined ? `group:${item.owner}:${item.group.id}` : `file:${id}`
+
+const keyOf = (item: Item) => keyFor(item, item.id)
+const requestedBy = (item: Item, key: string) => keyOf(item) === key || item.also?.some((a) => keyFor(a, item.id) === key)
 
 /** What decides a download's state, first first: one failed file fails it, and one still fetching outweighs one checking. */
 const STAGES: readonly DownloadStage[] = ['failed', 'running', 'verifying', 'queued', 'paused', 'cancelled', 'done']
@@ -262,6 +264,8 @@ export class Downloads {
     this.#items = kept.map((item) => (item.state === 'running' ? { ...item, state: 'queued' } : item))
     const expiring = new Set<string>()
     for (const item of this.#items) {
+      // Queues saved before shared requests had cancellation ids still have their group identities.
+      for (const other of item.also ?? []) if (other.group && !other.folder) other.claim ??= randomUUID()
       if (item.cancelAt === undefined) continue
       if (item.cancelAt <= this.#now()) expiring.add(keyOf(item))
       else this.#armCancel(item.id, item.cancelAt)
@@ -278,12 +282,15 @@ export class Downloads {
 
   list(): DownloadInfo[] {
     return this.#items.map((item) => {
-      const progress = this.#running.get(item.id)?.progress
+      const running = this.#running.get(item.id)
+      const progress = item.state === 'running' && !running?.verifying && !running?.abort.signal.aborted ? running?.progress : undefined
+      const shared = item.also?.flatMap((a) => (a.owner === item.owner && a.group && a.claim ? [{ group: a.group.id, id: a.claim }] : []))
       return {
         id: item.id,
         name: item.name,
         owner: item.owner,
         ...(item.group ? { group: item.group.id } : {}),
+        ...(shared?.length ? { shared } : {}),
         file: item.file,
         state: item.state,
         priority: item.priority,
@@ -370,6 +377,9 @@ export class Downloads {
       ...(state === 'done' && ended ? { ended } : {}),
       ...(page ? { page } : {}),
       ...(starter ? { starter } : {}),
+      ...(items.some((i) => i.cancelAt !== undefined || (i.state !== 'cancelled' && this.#cancelling.has(i.id)))
+        ? { cancelPending: true }
+        : {}),
     }
   }
 
@@ -409,7 +419,11 @@ export class Downloads {
     const work = workUnderWay.getStore()
     work?.signal.throwIfAborted()
     const same = this.#items.find((i) => i.file === wanted.file)
-    const held = same?.state === 'done' && this.#members(same.id).some(active)
+    // A plugin retry must not replace a failed file while another page's cancellation still owns it.
+    if (same?.state === 'failed' && (same.cancelAt !== undefined || this.#cancelling.has(same.id)))
+      throw new KernelError('conflict', '下载已取消，无法重试')
+    const finishedGroup = same?.state === 'done' && keyOf(same)
+    const held = finishedGroup && this.#items.some((i) => active(i) && requestedBy(i, finishedGroup))
     if (same && (active(same) || held)) {
       // Continuing the same model from the library must withdraw the group's pending cancellation.
       // A different group sharing this file must not undo the original group's cancellation.
@@ -423,6 +437,7 @@ export class Downloads {
         this.resume(same.id)
         return same.id
       }
+      let joined = false
       // Else the folder would count as there while this file of it is still downloading.
       if (!held && wanted.folder !== undefined && same.folder === undefined) {
         this.#alsoFor(same, { owner: same.owner, ...(same.group ? { group: same.group } : {}) })
@@ -431,28 +446,41 @@ export class Downloads {
         this.#changed(true)
       } else {
         const folder = wanted.folder !== undefined ? { folder: wanted.folder } : {}
-        this.#alsoFor(same, { owner, ...folder, ...(wanted.group !== undefined ? { group: wanted.group } : {}) })
+        joined = this.#alsoFor(same, { owner, ...folder, ...(wanted.group !== undefined ? { group: wanted.group } : {}) })
       }
       // This file alone: the others of a download in parts were paused as they were.
-      if (same.state === 'paused') {
-        // A grace cancellation is still aborting this file. Let that attempt settle before the new owner starts it.
-        if (!this.#running.has(same.id)) {
-          this.#requeue(same)
-          this.#changed(true)
-          this.#pump()
-        }
-      }
+      // A grace cancellation is still aborting this file. Let that attempt settle before the new owner starts it.
+      if (same.state === 'paused' && !this.#running.has(same.id)) {
+        this.#requeue(same)
+        this.#changed(true)
+        this.#pump()
+      } else if (joined) this.#changed(true)
       if (this.#agents.get(same) !== work?.agent) this.#agents.delete(same)
       work?.file(this, same.id)
       this.#events.asked?.(same.id, false)
       return same.id
     }
+    if (this.#items.some((i) => (i !== same && i.id === id) || i.claim === id || i.also?.some((a) => a.claim === id)))
+      throw new KernelError('conflict', '下载标识重复')
+    // A retry of the same shared file replaces its transfer, not the other models' requests for it.
+    const shared =
+      same?.state === 'failed' &&
+      same.owner === owner &&
+      same.folder === wanted.folder &&
+      same.sha256 === wanted.sha256 &&
+      same.group &&
+      same.also &&
+      wanted.group &&
+      requestedBy(same, keyFor({ owner, group: wanted.group }, same.id))
+        ? { group: same.group, also: same.also, ...(same.claim && { claim: same.claim }) }
+        : undefined
     if (same) this.#items = this.#items.filter((i) => i !== same)
     const order = Math.max(0, ...this.#items.map((i) => i.order)) + 1
     // Asked for anew, as an engine's 重试 does, it is the same file: where it went wrong it would again.
     const avoid = same && toAvoid(same)
     this.#items.push({
       ...wanted,
+      ...shared,
       id,
       owner,
       state: 'queued',
@@ -463,7 +491,7 @@ export class Downloads {
     })
     this.#events.asked?.(id, true)
     if (work) {
-      this.#agents.set(this.#items.at(-1)!, work.agent)
+      if (!shared) this.#agents.set(this.#items.at(-1)!, work.agent)
       work.file(this, id)
     }
     this.#changed(true)
@@ -472,10 +500,11 @@ export class Downloads {
   }
 
   /** Notes that download `asker`, unless it is the one `item` is a part of already, wants `item` too. */
-  #alsoFor(item: Item, asker: Asker): void {
-    const key = keyOf({ ...asker, id: item.id })
-    if (key === keyOf(item) || item.also?.some((a) => keyOf({ ...a, id: item.id }) === key)) return
-    item.also = [...(item.also ?? []), asker]
+  #alsoFor(item: Item, asker: Asker): boolean {
+    if (requestedBy(item, keyFor(asker, item.id))) return false
+    if (asker.group && !asker.folder) asker.claim = randomUUID()
+    ;(item.also ??= []).push(asker)
+    return true
   }
 
   /**
@@ -513,9 +542,17 @@ export class Downloads {
     }
   }
 
-  /** Queues the paused and failed files of the download the file `id` is a part of again. */
-  resume(id: string): void {
+  /** A starter retry must still name its failed group at the moment it is queued, not merely when the page last saw it. */
+  resume(id: string, starter?: string): void {
     const members = this.#members(id)
+    const failed = members.some((i) => i.state === 'failed')
+    if ((failed || starter !== undefined) && members.some((i) => i.cancelAt !== undefined || this.#cancelling.has(i.id)))
+      throw new KernelError('conflict', '下载已取消，无法重试')
+    if (starter !== undefined) {
+      if (!failed || !members.some((i) => i.starter === starter)) throw new KernelError('conflict', '下载状态已变化，请查看下载队列')
+      if (members.some((i) => i.state === 'paused' || i.state === 'cancelled' || this.#running.get(i.id)?.abort.signal.aborted))
+        throw new KernelError('conflict', '下载已暂停或取消，请查看下载队列')
+    }
     this.#clearCancelSoon(members)
     for (const item of members) {
       if (item.cancelSoonState && this.#running.has(item.id)) continue
@@ -603,6 +640,16 @@ export class Downloads {
     this.#pump()
   }
 
+  /** A plugin may withdraw only its own request, including one that has no file exclusively to itself. */
+  #pluginRequest(id: string, owner: string, group: string | undefined): string | undefined {
+    for (const item of this.#items) {
+      if (item.owner === owner && (item.id === id || item.claim === id) && (group === undefined || item.group?.id === group))
+        return keyOf(item)
+      const other = item.also?.find((a) => a.claim === id && a.owner === owner && (group === undefined || a.group?.id === group))
+      if (other) return keyFor(other, item.id)
+    }
+  }
+
   /**
    * Stops the download the file `id` is a part of for good and deletes what it had: every file of it, done ones too,
    * as what is left of a download called off is no model (a pipeline's configs without its weights would be listed as
@@ -610,23 +657,25 @@ export class Downloads {
    * too is neither stopped nor deleted but goes on as a part of that one (`also`), and the files this one asked other
    * downloads for are no longer wanted by it.
    */
-  async cancel(id: string): Promise<void> {
-    const members = this.#members(id)
-    this.#clearCancelSoon(members)
+  async cancel(id: string, by?: { owner: string; group?: string }): Promise<void> {
+    const key = by ? this.#pluginRequest(id, by.owner, by.group) : keyOf(this.#find(id))
+    if (!key) return
+    const members = this.#items.filter((i) => (!by || i.owner === by.owner) && keyOf(i) === key)
+    if (members.length) this.#clearCancelSoon(members)
     for (const item of members) delete item.cancelSoonState
-    const key = keyOf(members[0]!)
-    const wanted = (i: Item) => i.also?.some((a) => keyOf({ ...a, id: i.id }) === key)
-    if (members.every((i) => i.state === 'done' || i.state === 'cancelled') && !this.#items.some(wanted)) return
-    for (const item of this.#items.filter(wanted)) {
-      const rest = item.also!.filter((a) => keyOf({ ...a, id: item.id }) !== key)
-      if (rest.length) item.also = rest
-      else delete item.also
+    let released = false
+    for (const item of this.#items) {
+      if (!item.also) continue
+      const index = item.also.findIndex((a) => (!by || a.owner === by.owner) && keyFor(a, item.id) === key)
+      if (index < 0) continue
+      released = true
+      if (item.also.length === 1) delete item.also
+      else item.also.splice(index, 1)
     }
+    if (!released && members.every((i) => i.state === 'done' || i.state === 'cancelled')) return
     const left = members.filter((i) => !this.#handOn(i))
-    if (left.length < members.length) {
-      this.#changed(true)
-      this.#pump()
-    }
+    if (released || left.length < members.length) this.#changed(true)
+    if (left.length < members.length) this.#pump()
     await Promise.all(left.map((i) => this.#cancel(i)))
   }
 
@@ -637,6 +686,8 @@ export class Downloads {
     if (item.also!.length > 1) item.also = item.also!.slice(1)
     else delete item.also
     item.owner = next.owner
+    if (next.claim) item.claim = next.claim
+    else delete item.claim
     if (next.folder !== undefined) item.folder = next.folder
     else delete item.folder
     if (next.group !== undefined) item.group = next.group
@@ -677,7 +728,12 @@ export class Downloads {
     }
     if (item.state === 'cancelled' || (item.state === 'done' && item.found)) return
     // Held for close(), or a cancel that ends while closing would be saved after the queue's last save.
-    await this.#hold(this.#discard(item, item.state === 'done').then(() => this.#end(item, 'cancelled')))
+    this.#cancelling.add(item.id)
+    try {
+      await this.#hold(this.#discard(item, item.state === 'done').then(() => this.#end(item, 'cancelled')))
+    } finally {
+      this.#cancelling.delete(item.id)
+    }
   }
 
   /**
@@ -699,9 +755,12 @@ export class Downloads {
    * done ones are what a cancel deletes.
    */
   clear(): void {
-    const kept = new Set(
-      this.#items.filter((i) => active(i) || i.cancelAt !== undefined || (i.state === 'failed' && i.folder !== undefined)).map(keyOf),
-    )
+    const kept = new Set<string>()
+    for (const i of this.#items) {
+      if (!active(i) && i.cancelAt === undefined && !(i.state === 'failed' && i.folder !== undefined)) continue
+      kept.add(keyOf(i))
+      for (const a of i.also ?? []) kept.add(keyFor(a, i.id))
+    }
     this.#items = this.#items.filter((i) => kept.has(keyOf(i)))
     this.#changed(true)
   }

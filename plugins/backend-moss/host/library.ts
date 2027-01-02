@@ -46,6 +46,13 @@ export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models
   log(message: string, level: LogLevel): void
 }
 
+interface Registration {
+  cancelled: boolean
+  /** The exact group to withdraw and the file whose enqueue may still be on its way to the queue. */
+  group?: string
+  awaiting?: string
+}
+
 interface Saved {
   /** The folder under engines/ of the engine in use. */
   engine?: string
@@ -101,6 +108,8 @@ export class MossLibrary implements Library {
   #unsupported: string | undefined
   /** Why a model download could not be asked for. */
   readonly #failed = new Map<string, string>()
+  /** Registration spans several queue calls. A second click must not register another group in the meantime. */
+  readonly #registering = new Map<string, Registration>()
   #problem: string | undefined
   /** Whose model list is shown, which a failed refresh names: the one last fetched and saved, or the one the plugin ships. */
   #catalogFrom: 'saved' | 'bundled' | undefined
@@ -182,28 +191,62 @@ export class MossLibrary implements Library {
     for (const listener of this.#listeners) listener()
   }
 
+  /** A model that needs only shared files has no primary file. Its cancellation id is the request's, never the other model's. */
+  #request(item: CatalogItem, part: DownloadInfo): Pick<DownloadInfo, 'id' | 'group'> | undefined {
+    if (part.state === 'cancelled') return
+    const owns = (group: string) => group.lastIndexOf(':') === item.id.length && group.startsWith(item.id)
+    if (part.group && owns(part.group)) return part
+    const shared = part.shared?.find((r) => owns(r.group))
+    if (shared) return shared
+    if (!part.group && item.files.some((f) => this.#fileOf(item, f.path) === part.file)) return part
+  }
+
   /** How an item stands, from the queue's downloads of its files (`targets`, with their sizes) and what is on disk. */
-  #status(id: string, installed: boolean, targets: { file: string; size: number }[]): Pick<LibraryItem, 'state' | 'progress' | 'problem'> {
-    const mine = this.#hooks.downloads.list().filter((d) => targets.some((t) => t.file === d.file))
-    const running = mine.filter(active)
-    if (running.length) {
+  #status(
+    item: CatalogItem,
+    installed: boolean,
+    targets: { file: string; size: number }[],
+  ): Pick<LibraryItem, 'state' | 'progress' | 'problem' | 'detail' | 'paused'> {
+    if (this.#registering.has(item.id)) return { state: 'downloading' }
+    const own = this.#hooks.downloads.list().filter((d) => targets.some((t) => t.file === d.file) && this.#request(item, d))
+    const failed = own.find((d) => d.state === 'failed' && !this.#present.has(d.file))
+    const problem = this.#failed.get(item.id) ?? failed?.problem
+    const paused = own.some((d) => d.state === 'paused')
+    const running = own.filter(active)
+    if (running.length && (!problem || paused)) {
       const total = targets.reduce((sum, t) => sum + t.size, 0)
       const have = targets.reduce(
         (sum, t) => sum + (this.#present.has(t.file) ? t.size : (running.find((d) => d.file === t.file)?.bytes ?? 0)),
         0,
       )
-      const bytesPerSecond = running.reduce((sum, d) => sum + (d.bytesPerSecond ?? 0), 0)
+      const bytesPerSecond =
+        paused || failed ? 0 : running.reduce((sum, d) => sum + (d.state === 'running' ? (d.bytesPerSecond ?? 0) : 0), 0)
       return {
         state: 'downloading',
+        ...(paused && { paused }),
         progress: {
           fraction: total ? Math.min(1, have / total) : 0,
-          ...(bytesPerSecond ? { bytesPerSecond, etaSeconds: (total - have) / bytesPerSecond } : {}),
+          ...(bytesPerSecond > 0 && have < total ? { bytesPerSecond, etaSeconds: (total - have) / bytesPerSecond } : {}),
         },
       }
     }
     if (installed) return { state: 'installed' }
-    const problem = this.#failed.get(id) ?? mine.find((d) => d.state === 'failed')?.problem
-    return problem ? { state: 'failed', problem } : { state: 'available' }
+    if (!problem) return { state: 'available' }
+    // The item's size counts incomplete files in full. Preserve the share already saved for a retry.
+    let size = 0
+    let kept = 0
+    for (const target of targets) {
+      if (this.#present.has(target.file)) continue
+      size += target.size
+      const part = own.find((d) => d.file === target.file && d.state === 'failed')
+      if (part && part.bytes < target.size) kept += part.bytes
+    }
+    return {
+      state: 'failed',
+      problem,
+      ...(failed && failed.problem === problem && failed.detail && { detail: failed.detail }),
+      ...(kept && { progress: { fraction: kept / size } }),
+    }
   }
 
   #builds(): EngineBuild[] {
@@ -267,7 +310,7 @@ export class MossLibrary implements Library {
       ...(item.kind === 'model' && { repo: item.repo, family: 'moss-image' }),
       ...(item.note ? { note: item.note } : {}),
       size: (installed ? item.files : missing).reduce((sum, f) => sum + f.size, 0),
-      ...this.#status(item.id, installed, targets),
+      ...this.#status(item, installed, targets),
       ...(item.recommended ? { recommended: true } : {}),
       ...(item.licence ? { licence: item.licence } : {}),
     }
@@ -355,20 +398,27 @@ export class MossLibrary implements Library {
   /** Queues what an item needs; an engine is installed once its archive is in. Failures show in the item's state. */
   download(id: string): void {
     if (id.startsWith('engine:')) return this.#life.download(id)
+    if (this.#registering.has(id)) return
+    const registration: Registration = { cancelled: false }
+    this.#registering.set(id, registration)
     this.#failed.delete(id)
-    void this.#downloadModel(id)
+    void this.#downloadModel(id, registration)
       .catch((error: unknown) => {
+        if (registration.cancelled) return
         const message = error instanceof Error ? error.message : String(error)
         this.#hooks.log(`download of ${id} failed: ${message}`, 'error')
         this.#failed.set(id, message)
       })
-      .finally(() => this.#changed())
+      .finally(() => {
+        this.#registering.delete(id)
+        if (registration.cancelled && registration.group) this.#withdraw(registration.group)
+        this.#changed()
+      })
   }
 
   /** The item and what it needs that is not there: its configs, and a text encoder and VAE unless one of that kind is. */
-  #plan(item: CatalogItem): CatalogItem[] {
+  #plan(item: CatalogItem, kept = this.#kept()): CatalogItem[] {
     const needs = (item.needs ?? []).flatMap((need) => this.#catalog.items.filter((i) => i.id === need))
-    const kept = this.#kept()
     const has = (i: CatalogItem) => i.files.every((f) => kept(this.#fileOf(i, f.path)))
     const hasKind = (kind: string) => this.#catalog.items.some((i) => i.kind === kind && !i.hidden && has(i))
     return [...needs.filter((n) => !has(n) && (n.hidden || !hasKind(n.kind))), item]
@@ -376,13 +426,18 @@ export class MossLibrary implements Library {
 
   /**
    * Whether a catalog file is there to stay: there whole, and not done as a part of a download still under way, which
-   * deletes it when cancelled unless another download asked for it too. The queue tells this plugin no more than its
-   * own downloads, so a done file counts as such a part while any of its model downloads is under way.
+   * deletes it when cancelled unless another download asked for it too. Ungrouped files stand alone; the group
+   * being resumed already owns its completed parts and need not ask for them again.
    */
-  #kept(): (file: string) => boolean {
-    const list = this.#hooks.downloads.list()
-    const live = list.some((d) => active(d) && d.file.startsWith(this.#hooks.models.dir + sep))
-    const held = new Set(live ? list.filter((d) => d.state === 'done').map((d) => d.file) : [])
+  #kept(list = this.#hooks.downloads.list(), resuming?: string): (file: string) => boolean {
+    const live = new Set<string>()
+    for (const d of list) {
+      if (!active(d)) continue
+      if (d.group && d.group !== resuming) live.add(d.group)
+      for (const r of d.shared ?? []) if (r.group !== resuming) live.add(r.group)
+    }
+    const held = new Set<string>()
+    for (const d of list) if (d.state === 'done' && d.group && live.has(d.group)) held.add(d.file)
     return (file) => this.#present.has(file) && !held.has(file)
   }
 
@@ -390,15 +445,25 @@ export class MossLibrary implements Library {
    * Queues the files an item needs that are not there to stay; the library lists each one as it comes in. A file another
    * download holds done is asked for too, so the queue keeps it for this one if that one is cancelled.
    */
-  async #downloadModel(id: string): Promise<void> {
+  async #downloadModel(id: string, registration: Registration): Promise<void> {
     const item = this.#catalog.items.find((i) => i.id === id)
     if (!item) throw new Error('列表中已没有此项')
-    const kept = this.#kept()
-    const group = { id: `${item.id}:${randomUUID()}`, name: item.name }
-    for (const owner of this.#plan(item)) {
+    // A fresh group on resume would be a second requester, keeping the files alive after this item is cancelled.
+    const list = this.#hooks.downloads.list()
+    const current = list.find((d) => (active(d) || d.state === 'failed') && this.#request(item, d))
+    const existing = current && this.#request(item, current)?.group
+    const kept = this.#kept(list, existing)
+    const group = { id: existing ?? `${item.id}:${randomUUID()}`, name: item.name }
+    registration.group = group.id
+    for (const owner of this.#plan(item, kept)) {
       for (const file of owner.files) {
-        if (kept(this.#fileOf(owner, file.path))) continue
+        if (registration.cancelled) return
+        const path = this.#fileOf(owner, file.path)
+        if (kept(path)) continue
+        const part = list.find((d) => d.file === path)
+        if (part && this.#request(item, part) && (part.state === 'running' || part.state === 'queued' || this.#present.has(path))) continue
         const one = owner.files.length === 1 && !owner.hidden
+        registration.awaiting = path
         await this.#hooks.downloads.enqueue({
           urls: urlsOf(owner, file),
           file: [owner.repo.replace('/', '--'), ...file.path.split('/')].join('/'),
@@ -422,25 +487,39 @@ export class MossLibrary implements Library {
               : {}),
           },
         })
+        delete registration.awaiting
       }
     }
   }
 
-  /**
-   * Calls off an item's download through one of its files, as the queue cancels a download's files as one: the item's
-   * own, else one it needs. A file it needs may be a part of another download, which cancelling it would call off.
-   */
+  /** The queue can publish a file before enqueue resolves. Withdraw immediately once the last request is visible. */
+  #withdraw(group: string, awaiting?: string): boolean {
+    for (const part of this.#hooks.downloads.list()) {
+      if (part.state === 'cancelled') continue
+      if (awaiting && (part.file !== awaiting || part.state === 'paused' || part.state === 'failed')) continue
+      const request = part.group === group ? part : part.shared?.find((r) => r.group === group)
+      if (!request) continue
+      this.#hooks.downloads.cancel(request.id)
+      return true
+    }
+    return false
+  }
+
   cancel(id: string): void {
     if (id.startsWith('engine:')) return this.#life.cancel(id)
+    const pending = this.#registering.get(id)
+    if (pending) {
+      if (pending.cancelled) return
+      pending.cancelled = true
+      if (pending.group && this.#withdraw(pending.group, pending.awaiting)) delete pending.group
+      return
+    }
     const item = this.#catalog.items.find((i) => i.id === id)
-    const files = (items: CatalogItem[]) => items.flatMap((i) => i.files.map((f) => this.#fileOf(i, f.path)))
-    const list = this.#hooks.downloads.list()
     if (!item) return
-    const own = files([item])
-    const needed = files(this.#plan(item))
-    const download =
-      list.find((d) => d.state !== 'cancelled' && own.includes(d.file)) ?? list.find((d) => active(d) && needed.includes(d.file))
-    if (download) this.#hooks.downloads.cancel(download.id)
+    const own = this.#hooks.downloads.list().filter((d) => this.#request(item, d))
+    const part = own.find(active) ?? own.find((d) => d.state === 'failed')
+    const request = part && this.#request(item, part)
+    if (request) this.#hooks.downloads.cancel(request.id)
   }
 
   /** Deletes an installed engine. Models are removed from the app's model library, which holds them. */

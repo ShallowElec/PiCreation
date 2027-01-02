@@ -1,6 +1,6 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -172,6 +172,19 @@ it.each<[string, StepCheck | undefined, BackendInfo['models'], boolean]>([
     />,
   )
   expect(page.text().includes('运行于')).toBe(kept)
+})
+
+it('a step can select its only capable place directly without changing its model or authorizing another task', async () => {
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  onTestFinished(() => runOn.mockRestore())
+  const onChange = vi.fn()
+  const models = offering.models.map((m) => (m.id === 'rmbg' && m.backend === 'local' ? { ...m, capabilities: ['inpaint'] } : m))
+  const page = mount(settings(onChange, { ...offering, models }))
+  expect(page.text()).toContain('价格未知')
+  expect(runOn).not.toHaveBeenCalled()
+  await page.click('选用云端「云端」，价格未知')
+  expect(runOn.mock.calls).toEqual([['rmbg', 'cloud']])
+  expect(onChange).not.toHaveBeenCalled()
 })
 
 it('where a step’s model runs is a chip of its own, whose menu tells the kernel the place chosen', async () => {
