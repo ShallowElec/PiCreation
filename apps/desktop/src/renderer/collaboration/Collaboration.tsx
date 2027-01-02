@@ -1195,11 +1195,11 @@ function SharedWorkspace({
         {view === 'script' && <div className="collaboration-shared-fields wide">{fields(['script', 'text'])}</div>}
         {view === 'board' && (
           <div className="collaboration-shared-fields wide">
-            {/* Shots are stored with the script: while that cannot be read, there may well be some. */}
-            {document.items.some((item) => item.kind === 'script' && item.closed) ? (
-              fields(['script'])
-            ) : document.items.some((item) => item.kind === 'shot') ? (
+            {/* A long script can be closed on its own. An unreadable story also hides its shots. */}
+            {document.items.some((item) => item.kind === 'shot') ? (
               fields(['shot'])
+            ) : document.items.some((item) => item.kind === 'script' && item.closed) ? (
+              fields(['script'])
             ) : (
               <p className="collaboration-note">没有分镜</p>
             )}

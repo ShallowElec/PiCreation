@@ -70,7 +70,9 @@ class Connection {
     return new Map() as unknown as RTCStatsReport
   }
 
-  close(): void {}
+  close(): void {
+    this.connectionState = 'closed'
+  }
 }
 
 const owner: PeerRoom = {
@@ -205,6 +207,40 @@ it('pauses instead of replaying a poll whose response may have lost ordered fram
   expect(lost.mock.calls).toEqual([[new Error('temporary network')]])
   expect(kernel.peerPoll).toHaveBeenCalledTimes(1)
   close()
+})
+
+it('closes a verified connection on poll failure and drops queued and late frames', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  vi.useFakeTimers()
+  const kernel = api({ state: owner, signals: [], outgoing: [] })
+  const receiving = Promise.withResolvers<void>()
+  vi.mocked(kernel.peerReceive).mockReturnValueOnce(receiving.promise)
+  const update = vi.fn()
+  const close = openPeerLink(kernel, owner, update, vi.fn())
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    const peer = Connection.all[0]!
+    const channel = peer.channels[0]!
+    channel.open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), 'direct')
+    const send = (text: string) => channel.onmessage?.(new MessageEvent('message', { data: new TextEncoder().encode(text).buffer }))
+    send('first')
+    send('queued')
+    vi.mocked(kernel.peerPoll).mockRejectedValueOnce(new Error('lost poll'))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(peer.connectionState).toBe('closed')
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), 'paused')
+    send('late')
+    receiving.resolve()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(vi.mocked(kernel.peerReceive).mock.calls).toEqual([[owner.room, 'first']])
+    expect(kernel.peerPause).toHaveBeenCalledOnce()
+    expect(kernel.peerPoll).toHaveBeenCalledTimes(2)
+  } finally {
+    close()
+    vi.useRealTimers()
+  }
 })
 
 it('lets a member obtain TURN credentials only to answer the owner relay offer', async () => {

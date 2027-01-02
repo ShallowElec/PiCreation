@@ -189,6 +189,17 @@ async function backup(dir: string, version: number, text: string): Promise<void>
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
+/** A damaged file can still have the name of the good copy being brought in. */
+async function intact(path: string, id: string, size?: number): Promise<boolean> {
+  try {
+    const stored = await lstat(path)
+    return stored.isFile() && (size === undefined || stored.size === size) && (await sha256Of(path)) === id.slice(0, 64)
+  } catch (error) {
+    if (gone(error)) return false
+    throw error
+  }
+}
+
 /** Whether there is a folder at `dir`. */
 export const folderThere = (dir: string): Promise<boolean> =>
   stat(dir).then(
@@ -376,11 +387,7 @@ export class Project {
     const { id, bytes } = await projectMesh(file, expected)
     const path = this.assetPath(id)!
     if (path === file) return id
-    const stored = await lstat(path).catch((error: unknown) => {
-      if (gone(error)) return null
-      throw error
-    })
-    if (!stored?.isFile() || stored.size !== bytes.length || (await sha256Of(path)) !== id.slice(0, 64)) await writeAtomic(path, bytes)
+    if (!(await intact(path, id, bytes.length))) await writeAtomic(path, bytes)
     return id
   }
 
@@ -405,15 +412,21 @@ export class Project {
   async putFile(file: string, label?: Label): Promise<string> {
     const ext = await typeOf(file)
     const temp = join(this.dir, ASSETS, `${randomUUID()}.tmp`)
-    const labelled = label !== undefined && (await this.#labelled(file, temp, label))
-    const id = `${await sha256Of(labelled ? temp : file)}.${ext}`
-    const path = join(this.dir, ASSETS, id)
-    if (await exists(path)) await rm(temp, { force: true })
-    else {
-      if (!labelled) await copyFile(file, temp)
-      await rename(temp, path)
+    try {
+      const labelled = label !== undefined && (await this.#labelled(file, temp, label))
+      const id = `${await sha256Of(labelled ? temp : file)}.${ext}`
+      const path = this.assetPath(id)!
+      if (await intact(path, id)) {
+        if (label !== undefined) await rm(temp, { force: true })
+      } else {
+        if (!labelled) await copyFile(file, temp)
+        await rename(temp, path)
+      }
+      return id
+    } catch (error) {
+      await rm(temp, { force: true })
+      throw error
     }
-    return id
   }
 
   /**

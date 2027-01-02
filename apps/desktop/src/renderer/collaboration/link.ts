@@ -30,7 +30,6 @@ export function openPeerLink(
   let current: PeerUpdate = { state: room, signals: [], outgoing: [] }
   let live = true
   let polling = false
-  let paused = false
   let started = false
   let verified = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -40,7 +39,10 @@ export function openPeerLink(
   const decoder = new TextDecoder()
 
   const serial = <T>(work: () => Promise<T>) => {
-    const next = calls.then(work, work)
+    const next = calls.then(() => {
+      if (!live) throw new Error('协作已结束')
+      return work()
+    })
     calls = next.then(
       () => undefined,
       () => undefined,
@@ -49,15 +51,21 @@ export function openPeerLink(
   }
 
   const update = (connection: Connection) => onUpdate(current, connection)
-  const pause = () => {
-    if (paused) return
-    paused = true
+  const close = () => {
     if (!live) return
+    live = false
+    if (timer !== undefined) clearTimeout(timer)
+    outgoing.length = 0
+    transport.close()
+  }
+  const pause = () => {
+    if (!live) return
+    close()
     update('paused')
-    void serial(() => api.peerPause(room.room)).catch(() => undefined)
+    void calls.then(() => api.peerPause(room.room)).catch(() => undefined)
   }
   const fail = (error: unknown) => {
-    if (!live || paused) return
+    if (!live) return
     onError(error)
     pause()
   }
@@ -83,10 +91,9 @@ export function openPeerLink(
       }),
     onState: (state) => {
       if (!live) return
-      const connection = connectionFor(state)
-      update(connection)
-      if (connection === 'paused') pause()
-      else void drain()
+      if (state === 'paused') return pause()
+      update(connectionFor(state))
+      void drain()
     },
     onApplicationMessage: (message) => {
       void serial(() => api.peerReceive(room.room, decoder.decode(message))).catch(fail)
@@ -110,13 +117,10 @@ export function openPeerLink(
   }
 
   const apply = async (next: PeerUpdate) => {
+    if (!live) return
     room = next.state
     current = next
-    if (room.phase === 'paused') {
-      transport.close()
-      pause()
-      return
-    }
+    if (room.phase === 'paused') return pause()
     if (room.easyTier === 'connecting' || room.easyTier === 'connected') {
       update(room.easyTier === 'connected' ? 'direct' : 'connecting')
       return
@@ -124,7 +128,7 @@ export function openPeerLink(
     if (next.outgoing.length) outgoing.push(...next.outgoing)
     update(connectionFor(transport.state))
     for (const signal of next.signals) await transport.acceptSignal(signalFrom(signal))
-    if (!started && !paused && room.owner && room.phase === 'approved') {
+    if (!started && live && room.owner && room.phase === 'approved') {
       started = true
       await transport.start()
     }
@@ -140,16 +144,10 @@ export function openPeerLink(
       fail(error)
     } finally {
       polling = false
-      if (live && !paused) timer = setTimeout(() => void poll(), POLL_MS)
+      if (live) timer = setTimeout(() => void poll(), POLL_MS)
     }
   }
 
   void poll()
-  return () => {
-    if (!live) return
-    live = false
-    if (timer !== undefined) clearTimeout(timer)
-    transport.close()
-    pause()
-  }
+  return close
 }
