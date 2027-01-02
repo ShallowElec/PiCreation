@@ -240,8 +240,11 @@ const second = (): NodeRecord[] => {
   return added.map(({ id, params }) => ({ id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }))
 }
 
-it('puts a new card in the storyboard’s own frame, beside a group a person made of some of its cards', () => {
-  const grouped = [frame('board', 0, 0, 1400, 1500), frame('night', 10, 10, 430, 480)]
+it.each<[string, NodeRecord[]]>([
+  ['on its own', []],
+  ['with a card of another episode', [...second(), at(card('t', [], 't1'), 914, 1040)]],
+])('puts new cards in the storyboard’s frame beside a group of some of its cards, %s', (_, others) => {
+  const grouped = [frame('board', 0, 0, 1400, 1500), frame('night', 10, 10, 430, 480), ...others]
   const film = setup([...grouped, at(card('one'), 66, 68), at(card('two', [], 's2'), 490, 68), at(card('three', [], 's3'), 914, 68)], {
     shots,
   })
@@ -263,6 +266,10 @@ it.each<[string, NodeRecord[]]>([
       frame('other', 460, 0, 800, 500),
       at(card('t', [], 't1'), 526, 68),
     ],
+  ],
+  [
+    'round the same storyboard cards',
+    [frame('both', -100, -100, 1400, 2400), frame('own', 0, 0, 452, 500), frame('other', 460, 0, 800, 500)],
   ],
   ['of something else that stands in its own', [frame('own', 0, 0, 1300, 500), frame('other', 460, 0, 800, 500)]],
 ])('puts a new card under everything, not into the frame %s, where its own is full and hemmed in', (_, around) => {
