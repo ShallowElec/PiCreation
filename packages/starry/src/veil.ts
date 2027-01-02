@@ -185,14 +185,14 @@ export class NoiseVeil {
 
   private boil(): void {
     this.live = true
-    if (this.frozen) {
+    if (this.frozen || this.reduce) {
       this.draw()
       return
     }
     if (this.raf || !this.ctx) return
     const step = (now: number): void => {
       this.raf = requestAnimationFrame(step)
-      if (this.reduce || now - this.last < 66) return
+      if (now - this.last < 66) return
       this.last = now
       this.index = (this.index + 1 + Math.floor(Math.random() * 4)) % 6
       this.draw()
