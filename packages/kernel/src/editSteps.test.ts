@@ -1233,8 +1233,12 @@ describe('EditSteps.run', () => {
 
   it.each([false, true])('holds the second request to one picture even when its video changes while waiting (%s)', async (change) => {
     const { run, keys } = await blendStep([2, 1], change)
-    if (change) await expect(run()).rejects.toThrow('US$0.50')
-    else await run()
+    const result = await run().then(
+      () => null,
+      (error: unknown) => error,
+    )
+    const higherPrice = expect.objectContaining({ message: expect.stringContaining('US$0.50') })
+    expect(result).toEqual(change ? higherPrice : null)
     expect(keys).toHaveLength(change ? 1 : 2)
   })
 
@@ -1260,7 +1264,7 @@ describe('EditSteps.run', () => {
     }
     await run(retry)
     // Paid requests are looked up by the same key on the next attempt.
-    if (counts[0] !== undefined) expect(keys[1]).toBe(keys[0])
+    expect(keys[1] === keys[0]).toBe(counts[0] !== undefined)
     expect(new Set(keys).size).toBe(2)
   })
 
