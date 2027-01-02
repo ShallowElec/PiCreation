@@ -1,6 +1,7 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
 import { draftSampling, fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { readsNoChinese, withEnglish } from '@picreation/kernel/shared/promptLanguage'
 import { withAvoided } from '@picreation/kernel/shared/shotWords'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
@@ -9,6 +10,7 @@ import { failureOf } from '../../shared/failure'
 import * as act from '../actions'
 import { api, randomId } from '../bridge'
 import { cancelLabel, DraftGo, isStopping } from '../canvas/CardControls'
+import { EnglishPrompt } from '../canvas/EnglishPrompt'
 import { useNewPicture } from '../canvas/hooks/useNewPicture'
 import { waiting, waitText } from '../canvas/RecipeBar'
 import { Said } from '../said'
@@ -216,7 +218,12 @@ function FromNotes({
   const notes = typed ?? saved
   const [base, setBase] = useState(() => act.newRecipe(store))
   const change = (update: (recipe: Recipe) => Recipe) => setBase((now) => draftSampling(now, update(now), store.state.backend))
-  const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: withAvoided(base.negative, [{ avoid }]) }
+  const own = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: withAvoided(base.negative, [{ avoid }]) }
+  // Saving the notes as another version changes its id, not the words already sent to 小派.
+  const target = JSON.stringify(['setting', entity.id, own.model, own.prompt, own.negative])
+  const words = useStore(store, (s) => s.settingEnglish.get(target))
+  const unread = useStore(store, (s) => readsNoChinese(s.backend.models.find((model) => model.id === base.model)))
+  const recipe = unread && words ? withEnglish(own, own, words) : own
   const wordless = !notes.trim()
   // One ordered before the page was loaded anew, or on another page, is known by its words.
   const run = useStore(store, (s) =>
@@ -229,6 +236,7 @@ function FromNotes({
   const ordering = useStore(store, (s) => s.starting.has(entity.id))
   const { blocked, issue, menu, go, cost } = useNewPicture({
     store,
+    target,
     recipe,
     inputs: [],
     change,
@@ -246,19 +254,40 @@ function FromNotes({
       </>
     )
   return (
-    <span className="setting-picture-make">
-      <DraftGo
-        store={store}
-        recipe={recipe}
-        cost={cost}
-        blocked={blocked}
-        issue={issue}
-        wordless={wordless && !blocked && !issue && '先填写说明'}
-        go={go}
-        menu={menu}
-        keyless
-        put={(model) => change((now) => fitChange(now, { model }, store.state.backend))}
-      />
-    </span>
+    <>
+      <span className="setting-picture-make">
+        <DraftGo
+          store={store}
+          recipe={recipe}
+          cost={cost}
+          blocked={blocked}
+          issue={issue}
+          wordless={wordless && !blocked && !issue && '先填写说明'}
+          go={go}
+          menu={menu}
+          keyless
+          put={(model) => change((now) => fitChange(now, { model }, store.state.backend))}
+        />
+      </span>
+      {!wordless && (
+        <EnglishPrompt
+          store={store}
+          runs={recipe}
+          target={{
+            key: target,
+            put: (words) => {
+              const settingEnglish = new Map(store.state.settingEnglish)
+              settingEnglish.set(target, withEnglish(recipe, recipe, words).english!)
+              store.set({ settingEnglish })
+            },
+            drop: () => {
+              const settingEnglish = new Map(store.state.settingEnglish)
+              settingEnglish.delete(target)
+              store.set({ settingEnglish })
+            },
+          }}
+        />
+      )}
+    </>
   )
 }

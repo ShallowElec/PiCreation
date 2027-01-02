@@ -194,6 +194,7 @@ export type RecipeRef = z.infer<typeof modelRefSchema>
 
 const STEP_RANGE = { min: 1, max: 200 }
 const CFG_RANGE = { min: 0, max: 30 }
+const SIDE_RANGE = { min: 64, max: 4096 }
 
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
@@ -219,8 +220,8 @@ export const recipeSchema = z.object({
     .min(0)
     .max(2 ** 32 - 1)
     .nullable(),
-  width: z.int().min(64).max(4096),
-  height: z.int().min(64).max(4096),
+  width: z.int().min(SIDE_RANGE.min).max(SIDE_RANGE.max),
+  height: z.int().min(SIDE_RANGE.min).max(SIDE_RANGE.max),
   count: z.int().min(1).max(4),
   /** For video: how long, in seconds, and frames per second. */
   duration: z.number().min(1).max(60).default(5),
@@ -850,7 +851,9 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   let inputs: boolean
   if (made.provenance?.backend.id === 'colab') {
     recipe =
-      current.output !== 'image' || current.prompt.trim() !== made.recipe.prompt || (current.seed !== null && current.seed !== made.seed)
+      current.output !== 'image' ||
+      sentRecipe(current).prompt.trim() !== sentRecipe(made.recipe).prompt.trim() ||
+      (current.seed !== null && current.seed !== made.seed)
     inputs = made.inputs.some((input) => input.node !== node && shownAsset(doc, input.node) !== input.asset)
   } else {
     const was = madeFrom(made.recipe, made.inputs, made.cast)
@@ -1235,28 +1238,32 @@ const START = ['steps', 'cfg', 'sampler', 'scheduler', 'negative'] as const sati
 export const startKeys = (patch: Partial<Recipe>): { [K in keyof Start]?: true } =>
   Object.fromEntries(START.filter((key) => patch[key] !== undefined).map((key) => [key, true]))
 
+const defaultNegative = (defaults: ModelChoice['samplingDefaults'], cfg: number) => (cfg > 1 ? (defaults?.negative ?? '') : '')
+
 /** What `model` starts from, with the app's own where neither it nor its family says. */
-function startOf(info: Offering, id: string): Start {
-  const { samplingDefaults, limits } = info.models.find((m) => m.id === id) ?? {}
-  const offers = offersFor(info, id)
+function startOf(model: ModelChoice | undefined, offers: Offers, cfg = model?.samplingDefaults?.cfg ?? BASE_SAMPLING.cfg): Start {
+  const { samplingDefaults, limits } = model ?? {}
   return {
-    negative: '',
-    cfg: BASE_SAMPLING.cfg,
     ...usualSampler(offers),
     ...samplingDefaults,
+    cfg,
+    negative: defaultNegative(samplingDefaults, cfg),
     steps: samplingDefaults?.steps ?? fittedSteps(BASE_SAMPLING.steps, limits?.steps),
   }
 }
 
 /** The size that a new recipe of `model` starts at for one of `size`: in its shape, at what the model draws best. */
-function startSize(size: Size, model: ModelChoice | undefined, info: Offering): Size {
+function startSize(size: Size, model: ModelChoice | undefined, known: readonly ModelChoice[]): Size {
   if (model?.limits?.sizes?.length) return size
   const own = usualSizes(model)
   const same = (a: Size) => a.width === size.width && a.height === size.height
   if (own.some(same)) return size
+  const shape = USUAL_SIZES.findIndex(same)
+  if (shape >= 0) return own[shape] ?? size
   // One that another model started at goes back to the shape it was of.
-  for (const sizes of [USUAL_SIZES, ...info.models.map(usualSizes)]) {
-    const at = sizes.findIndex(same)
+  for (const previous of known) {
+    if (previous === model) continue
+    const at = usualSizes(previous).findIndex(same)
     if (at >= 0) return own[at] ?? size
   }
   return size
@@ -1265,25 +1272,25 @@ function startSize(size: Size, model: ModelChoice | undefined, info: Offering): 
 /**
  * A new recipe with what its model starts from (`ModelStart`): every new recipe takes it here, once its model is final, so
  * that none keeps that of a model it was first drafted with. `set` holds what somebody asked for, which stays, as does a
- * negative prompt that no model starts with. Imports, variants and pictures that are there keep their own values.
+ * negative prompt that no model starts with. `known` can include other locations to recognize those earlier defaults;
+ * only `info` supplies the new ones. Imports, variants and pictures that are there keep their own values.
  */
-export function initialSampling(recipe: Recipe, info: Offering, set: Partial<Recipe> = {}): Recipe {
-  const start = startOf(info, recipe.model)
-  const written = recipe.negative !== '' && !info.models.some((m) => m.samplingDefaults?.negative === recipe.negative)
-  const size =
-    set.width === undefined && set.height === undefined
-      ? startSize(
-          recipe,
-          info.models.find((m) => m.id === recipe.model),
-          info,
-        )
-      : recipe
+export function initialSampling(
+  recipe: Recipe,
+  info: Offering,
+  set: Partial<Recipe> = {},
+  known: readonly ModelChoice[] = info.models,
+): Recipe {
+  const model = info.models.find((m) => m.id === recipe.model)
+  const start = startOf(model, offersFor(info, recipe.model), set.cfg)
+  const written = recipe.negative !== '' && !known.some((m) => m.samplingDefaults?.negative === recipe.negative)
+  const size = set.width === undefined && set.height === undefined ? startSize(recipe, model, known) : recipe
   return {
     ...recipe,
     width: size.width,
     height: size.height,
     steps: set.steps ?? start.steps,
-    cfg: set.cfg ?? start.cfg,
+    cfg: start.cfg,
     sampler: set.sampler ?? start.sampler,
     scheduler: set.scheduler ?? start.scheduler,
     negative: set.negative ?? (written ? recipe.negative : start.negative),
@@ -1295,19 +1302,19 @@ export function initialSampling(recipe: Recipe, info: Offering, set: Partial<Rec
  * reapply defaults on an existing card or an imported recipe.
  */
 export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept: { [K in keyof Start]?: boolean } = {}): Recipe {
-  if ((before.model === next.model && before.output === next.output) || before.source || before.refs.some((r) => r.kind === 'model'))
-    return next
+  const changed = before.model !== next.model || before.output !== next.output
+  if ((!changed && before.cfg > 1 === next.cfg > 1) || before.source || before.refs.some((r) => r.kind === 'model')) return next
   const [old, model] = [before, next].map((r) => info.models.find((m) => m.id === r.model))
   const [was, now] = [old?.samplingDefaults, model?.samplingDefaults]
-  if (!was && !now) return next
-  const start = startOf(info, next.model)
-  const { samplers, schedulers } = offersFor(info, next.model)
+  const sized = changed && next.width === before.width && next.height === before.height ? startSize(next, model, old ? [old] : []) : next
+  if (!was && !now) return sized === next ? next : { ...next, ...sized }
+  const offers = offersFor(info, next.model)
   // The draft's own as `fitRecipe` brings it to the new model: anything else was set along with the model.
   const carried: Start = {
     steps: fittedSteps(before.steps, model?.limits?.steps),
     cfg: before.cfg,
-    sampler: listed(samplers, before.sampler),
-    scheduler: listed(schedulers, before.scheduler),
+    sampler: listed(offers.samplers, before.sampler),
+    scheduler: listed(offers.schedulers, before.scheduler),
     negative: before.negative,
   }
   const given = START.filter(
@@ -1315,9 +1322,9 @@ export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept
       !kept[key] &&
       (was?.[key] !== undefined || now?.[key] !== undefined) &&
       next[key] === carried[key] &&
-      (key !== 'negative' || before.negative === (was?.negative ?? '')),
+      (key === 'negative' ? before.negative === defaultNegative(was, before.cfg) : changed),
   )
-  const sized = next.width === before.width && next.height === before.height ? startSize(next, model, info) : next
+  const start = startOf(model, offers, given.includes('cfg') ? undefined : next.cfg)
   return { ...next, ...Object.fromEntries(given.map((key) => [key, start[key]])), width: sized.width, height: sized.height }
 }
 
@@ -1573,20 +1580,31 @@ export const USUAL_SIZES = [
   { width: 768, height: 1344 },
 ]
 
-/** The pixels that sides worked out for a model go by. */
-const SIDE_GRID = 16
+/** Scale both sides together. A model's preferred pixel count is a target, not a ceiling like its maximum. */
+export function sizeOnGrid({ width, height }: Size, pixels: number, limits: ModelChoice['limits'], rounding: 'nearest' | 'down'): Size {
+  const { grid = 16, side = SIDE_RANGE.max } = limits ?? {}
+  const cap = limits?.pixels?.max ?? Infinity
+  const min = Math.ceil(SIDE_RANGE.min / grid) * grid
+  const max = Math.floor(Math.min(SIDE_RANGE.max, side, cap / min) / grid) * grid
+  const area = width * height
+  const wanted = Math.sqrt(pixels / area)
+  // Keep a near-native menu size such as SDXL's 1344×768, but only when it fits.
+  const target = rounding === 'nearest' && Math.abs(wanted - 1) < 0.02 ? 1 : wanted
+  const scale = Math.min(Math.max(target, min / Math.min(width, height)), max / Math.max(width, height), Math.sqrt(cap / area))
+  const drawn = (round: typeof Math.round) => {
+    const length = (n: number) => Math.max(min, round((n * scale) / grid) * grid)
+    return { width: length(width), height: length(height) }
+  }
+  const size = drawn(rounding === 'nearest' ? Math.round : Math.floor)
+  return size.width * size.height <= cap ? size : drawn(Math.floor)
+}
 
 /** The sizes offered for `model`, one for each of `USUAL_SIZES` in their order, at as many pixels as it draws best. */
-export function usualSizes(model: Pick<ModelChoice, 'samplingDefaults'> | undefined): Size[] {
+export function usualSizes(model: Pick<ModelChoice, 'samplingDefaults' | 'limits'> | undefined): Size[] {
   const pixels = model?.samplingDefaults?.pixels
-  if (!pixels) return USUAL_SIZES
-  return USUAL_SIZES.map((size) => {
-    const scale = Math.sqrt(pixels / (size.width * size.height))
-    // Near enough already, as SDXL's own 1344×768 is.
-    if (Math.abs(scale - 1) < 0.02) return size
-    const side = (length: number) => Math.round((length * scale) / SIDE_GRID) * SIDE_GRID
-    return { width: side(size.width), height: side(size.height) }
-  })
+  const limits = model?.limits
+  if (!pixels && !limits?.grid && !limits?.side && !limits?.pixels) return USUAL_SIZES
+  return USUAL_SIZES.map((size) => sizeOnGrid(size, pixels ?? size.width * size.height, limits, pixels ? 'nearest' : 'down'))
 }
 
 /**

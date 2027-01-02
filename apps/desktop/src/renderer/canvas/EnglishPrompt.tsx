@@ -1,11 +1,19 @@
 /** What is said where a model reads no Chinese: that it does not, the way to have 小派 put it in English, and that English. */
-import { useEffect, useRef, useState } from 'react'
-import { runRecipe, readImage, takes, type Recipe } from '@picreation/kernel/shared/image'
+import { readImage, takes, type Recipe } from '@picreation/kernel/shared/image'
 import { MAX_TRANSLATED } from '@picreation/kernel/shared/calls/agent'
-import { readsNoChinese, sentRecipe, unreadWords, withEnglish, type EnglishWords } from '@picreation/kernel/shared/promptLanguage'
+import { hasChinese, readsNoChinese, sentRecipe, unreadWords, type EnglishWords } from '@picreation/kernel/shared/promptLanguage'
 import { worded } from '@picreation/kernel/shared/reason'
+import { useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
-import { api, randomId } from '../bridge'
+import {
+  cardPrompt,
+  keepEnglish,
+  pendingTranslation,
+  previewRecipe,
+  stopTranslation,
+  translate,
+  type PromptKey,
+} from '../actions/translation'
 import { providerInUse } from '../chrome/settings/Agent'
 import { holds, useStore, type Store } from '../store'
 import { Chip } from '../ui/labels'
@@ -21,72 +29,104 @@ export function usePiaModel(store: Store) {
   return { provider, model, ready: !!provider?.loggedIn && !provider.refused && !!model }
 }
 
-/**
- * That the models of `runs`, recipes as they run, cannot read their Chinese, with the button that has all of it put in
- * English at once, and who does that; nothing where they can, or it is done. `put` keeps the English. Never in the way of
- * a run, which sends the words as they are.
- */
-export function ChineseUnread({ store, runs, put }: { store: Store; runs: readonly Recipe[]; put(english: EnglishWords[]): void }) {
-  const backend = useStore(store, (s) => s.backend)
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const unread = runs.flatMap((recipe) => {
-    const of = backend.models.find((m) => m.id === recipe.model)
-    const words = unreadWords(recipe, of, takes(backend, recipe))
-    return of && words.length ? [{ name: of.name, words }] : []
+type Put = (english: EnglishWords[]) => void
+
+/** Only the notices subscribe to typing, not the whole canvas or every card it draws. */
+export function CardEnglish({ store, ids }: { store: Store; ids: string | readonly string[] }) {
+  const doc = useStore(store, (s) => s.doc)
+  const promptDraft = useStore(store, (s) => s.promptDraft)
+  const cards = (typeof ids === 'string' ? [ids] : ids).flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    if (!recipe || recipe.creation?.studio) return []
+    return [{ id, key: cardPrompt(id), runs: previewRecipe({ doc, promptDraft }, id, recipe) }]
   })
-  if (!mayEdit || !unread.length) return null
-  const names = [...new Set(unread.map(({ name }) => name))]
-  const texts = [...new Set(unread.flatMap(({ words }) => words))]
-  return <Translate store={store} who={names.length === 1 ? names[0]! : `${names.length} 个模型`} texts={texts} put={put} />
+  if (typeof ids === 'string') return cards[0] && <EnglishPrompt store={store} target={ids} runs={cards[0].runs} />
+  return <ChineseUnread store={store} items={cards} put={(words) => keepEnglish(store, cards, words)} />
 }
 
-/** Says that `who` cannot read `texts`, and has them put in English. */
-function Translate({ store, who, texts, put }: { store: Store; who: string; texts: string[]; put(english: EnglishWords[]): void }) {
-  const { provider, model, ready } = usePiaModel(store)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
-  const pending = useRef<string>(undefined)
-  const stop = () => {
-    const id = pending.current
-    pending.current = undefined
-    if (id) void api.agentTranslateAbort(id).catch(act.failed)
-  }
-  useEffect(() => stop, [])
-
-  const send = async () => {
-    if (pending.current || !provider || !model) return
-    const id = randomId()
-    pending.current = id
-    setBusy(true)
-    setProblem('')
-    try {
-      const english = await api.agentTranslate({ id, provider: provider.id, model, texts })
-      if (pending.current === id) put(texts.map((of, i) => ({ of, text: english[i]! })))
-    } catch (error) {
-      if (pending.current === id) setProblem(worded(error).message)
-    } finally {
-      // One stopped has given its place to the next already.
-      if (pending.current === id) {
-        pending.current = undefined
-        setBusy(false)
-      }
+/** `unreadBy` names an offered model before installation puts it in the catalog. */
+export function ChineseUnread({
+  store,
+  items,
+  unreadBy,
+  put,
+}: {
+  store: Store
+  items: readonly { key: PromptKey; runs: Recipe }[]
+  unreadBy?: string | undefined
+  put: Put
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const pending = useStore(store, (s) =>
+    s.translating.size
+      ? pendingTranslation(
+          s,
+          items.map(({ key }) => key),
+        )
+      : undefined,
+  )
+  if (!mayEdit) return null
+  const unread = items.flatMap(({ key, runs }) => {
+    const model = backend.models.find((m) => m.id === runs.model)
+    if (!model && unreadBy) {
+      const { prompt, negative } = sentRecipe(runs)
+      const words = [prompt, negative].filter(hasChinese)
+      return words.length ? [{ key, name: unreadBy, words }] : []
     }
-  }
-  const tooLong = texts.join('').length > MAX_TRANSLATED
+    if (!model || !readsNoChinese(model)) return []
+    const words = unreadWords(runs, model, takes(backend, runs))
+    return words.length ? [{ key, name: model.name, words }] : []
+  })
+  if (!unread.length && !pending) return null
+  const names = [...new Set(unread.map(({ name }) => name))]
+  const texts = [...new Set(unread.flatMap(({ words }) => words))]
+  const who = names.length === 1 ? names[0]! : `${names.length} 个模型`
   return (
     <div className="chinese-unread">
-      <span role="status">{who} 看不懂中文提示词</span>
+      {names.length > 0 && <span role="status">{who} 看不懂中文提示词</span>}
+      <Translate store={store} texts={texts} targets={unread.map(({ key }) => key)} put={put} busy={pending} />
+    </div>
+  )
+}
+
+function Translate({
+  store,
+  texts,
+  targets,
+  put,
+  busy,
+}: {
+  store: Store
+  texts: string[]
+  targets: PromptKey[]
+  put: Put
+  busy: ReturnType<typeof pendingTranslation>
+}) {
+  const { provider, model, ready } = usePiaModel(store)
+  const [problem, setProblem] = useState('')
+  const target = targets[0]
+  const showing = useRef<PromptKey | undefined>(target)
+  useEffect(() => {
+    showing.current = target
+    setProblem('')
+    return () => void (showing.current = undefined)
+  }, [target])
+  const send = () => {
+    if (!provider || !model || !ready) return
+    setProblem('')
+    void translate(store, targets, { provider: provider.id, model, texts }, put).catch((error: unknown) => {
+      if (showing.current === target) setProblem(worded(error).message)
+      else act.failed(error)
+    })
+  }
+  const tooLong = texts.reduce((n, text) => n + text.length, 0) > MAX_TRANSLATED
+  return (
+    <>
       {busy ? (
         <>
-          <span>小派正在翻译</span>
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              stop()
-              setBusy(false)
-            }}
-          >
+          <span role="status">小派正在翻译</span>
+          <button type="button" className="link" onClick={() => stopTranslation(store, busy)}>
             停止
           </button>
         </>
@@ -102,7 +142,7 @@ function Translate({ store, who, texts, put }: { store: Store; who: string; text
         <span>提示词太长，请分几次选中翻译</span>
       ) : (
         <>
-          <button type="button" className="ui-chip ui-accent" onClick={() => void send()}>
+          <button type="button" className="ui-chip ui-accent" onClick={send}>
             {texts.length > 1 ? `翻译成英文（${texts.length} 段）` : '翻译成英文'}
           </button>
           <Chip tip="提示词会发给这个模型">
@@ -112,25 +152,13 @@ function Translate({ store, who, texts, put }: { store: Store; who: string; text
         </>
       )}
       {problem && <p role="alert">{problem}</p>}
-    </div>
-  )
-}
-
-/** Keeps `english` on those of cards `ids` whose words, as they are now, it is of, as one step to undo. */
-export function keepEnglish(store: Store, ids: readonly string[], english: readonly EnglishWords[]): void {
-  const { doc } = store.state
-  act.setRecipes(
-    store,
-    ids.flatMap((id) => {
-      const recipe = readImage(doc.nodes[id])?.recipe
-      const next = recipe && withEnglish(recipe, runRecipe(doc, id, recipe), english)
-      return next?.english?.length ? [{ id, recipe: next }] : []
-    }),
+    </>
   )
 }
 
 /** The English that `runs`, a recipe as it runs, sends in place of its own words, and the way back to those. */
 function EnglishSent({ runs, drop }: { runs: Recipe; drop: (() => void) | undefined }) {
+  if (!runs.english?.length) return null
   const sent = sentRecipe(runs)
   const isOther = [sent.prompt !== runs.prompt, sent.negative !== runs.negative]
   if (!isOther.includes(true)) return null
@@ -147,15 +175,35 @@ function EnglishSent({ runs, drop }: { runs: Recipe; drop: (() => void) | undefi
   )
 }
 
-/** Both of these for one picture, whose recipe is `own` and runs as `runs`. */
-export function EnglishPrompt({ store, own, runs, set }: { store: Store; own: Recipe; runs: Recipe; set(patch: Partial<Recipe>): void }) {
+/** Both of these for one picture, including before it is a card. */
+export function EnglishPrompt({
+  store,
+  runs,
+  target,
+  unreadBy,
+}: {
+  store: Store
+  runs: Recipe
+  /** A card id, or the owner of a recipe that is not a card yet. */
+  target: string | { key: PromptKey; put: Put; drop(): void }
+  unreadBy?: string | undefined
+}) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const isRead = useStore(store, (s) => !readsNoChinese(s.backend.models.find((m) => m.id === own.model)))
-  if (isRead && !own.english?.length) return null
+  const waiting = useStore(store, (s) =>
+    typeof target === 'string' && s.awaitingStart?.picture === target ? s.awaitingStart.unreadBy : undefined,
+  )
+  const { key, put, drop } =
+    typeof target === 'string'
+      ? {
+          key: cardPrompt(target),
+          put: (words: EnglishWords[]) => keepEnglish(store, [{ id: target, runs }], words),
+          drop: () => act.setRecipe(store, target, { english: [] }),
+        }
+      : target
   return (
     <>
-      <ChineseUnread store={store} runs={[runs]} put={(english) => set({ english: withEnglish(own, runs, english).english })} />
-      <EnglishSent runs={runs} drop={mayEdit ? () => set({ english: [] }) : undefined} />
+      <ChineseUnread store={store} items={[{ key, runs }]} unreadBy={unreadBy ?? waiting} put={put} />
+      <EnglishSent runs={runs} drop={mayEdit ? drop : undefined} />
     </>
   )
 }

@@ -476,6 +476,44 @@ describe('a new picture with a model that says all it starts from', () => {
     expect(start(model, more)).toMatchObject(expected)
   })
 
+  it.each([
+    [64 ** 2, {}, 112, 64],
+    [4096 ** 2, { side: 8192 }, 4096, 2336],
+    [1024 ** 2, { grid: 128, side: 1000 }, 896, 512],
+    [1024 ** 2, { grid: 64, pixels: { native: 512 ** 2, max: 512 ** 2 } }, 640, 384],
+    [64 ** 2, { pixels: { native: 64 ** 2, max: 64 ** 2 } }, 64, 64],
+  ] as const)('fits a %i-pixel recommendation within the recipe and model limits %j', (pixels, limits, width, height) => {
+    const model = { ...info.models[0]!, samplingDefaults: { pixels }, limits }
+    const wide = { ...asked, ...size(1344, 768), model: model.id }
+    expect(initialSampling(wide, { ...info, models: [model] })).toMatchObject({ width, height })
+  })
+
+  it.each([
+    [0, ''],
+    [1, ''],
+    [1.5, 'blurry'],
+  ] as const)('uses the final CFG %s for automatic negative prompts on creation and model changes', (cfg, negative) => {
+    const before = { ...start('small'), cfg }
+    expect(start('full', { cfg }, { cfg })).toMatchObject({ cfg, negative })
+    expect(draftSampling(before, { ...before, model: 'full' }, info, { cfg: true })).toMatchObject({ cfg, negative })
+    expect(start('full', {}, { cfg, negative: 'blurry' }).negative).toBe('blurry')
+  })
+
+  it('fits a draft to a new model’s size limits even without sampling defaults', () => {
+    const limited = { ...info.models[2]!, id: 'limited', limits: { grid: 64, side: 800 } }
+    const before = start('plain')
+    const next = draftSampling(before, { ...before, model: limited.id }, { ...info, models: [...info.models, limited] })
+    expect(next).toMatchObject(size(768, 576))
+  })
+
+  it('only toggles automatic negative prompts when a draft crosses CFG 1', () => {
+    const original = start('full')
+    const low = draftSampling(original, { ...original, cfg: 1 }, info, { cfg: true })
+    expect(low.negative).toBe('')
+    expect(draftSampling(low, { ...low, cfg: 2 }, info, { cfg: true }).negative).toBe('blurry')
+    expect(draftSampling(original, { ...original, cfg: 1 }, info, { negative: true }).negative).toBe('blurry')
+  })
+
   it('takes nothing of the model it was first drafted with, and goes back to the size asked for', () => {
     expect(initialSampling({ ...start('full'), model: 'plain' }, info)).toEqual(start('plain'))
     expect(draftSampling(start('full'), { ...start('full'), model: 'plain' }, info)).toEqual(start('plain'))

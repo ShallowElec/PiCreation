@@ -7,16 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  connectBlocker,
-  modelInputs,
-  nodeRect,
-  PROMPT,
-  readImage,
-  runRecipe,
-  socketsFor,
-  type Socket,
-} from '@picreation/kernel/shared/image'
+import { connectBlocker, modelInputs, nodeRect, PROMPT, readImage, socketsFor, type Socket } from '@picreation/kernel/shared/image'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
@@ -59,7 +50,7 @@ import { StudioShell } from './studio/Studio'
 import { NavHint } from './NavHint'
 import { RunOne } from './cardControls/RunOne'
 import { paramsOpen, showParams } from './params'
-import { ChineseUnread, keepEnglish } from './EnglishPrompt'
+import { CardEnglish } from './EnglishPrompt'
 import { CardTools, MoreMenu, ParamsButton, SelectionToolbar } from './SelectionToolbar'
 import { importRow, videoRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
@@ -733,21 +724,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [lentTo, store])
   useKeepGrowingInView(view, growing, (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)), toolbarRoom)
   const one = solo ?? soloCard
-  const runBar = (ids: string[]) =>
-    mayRun &&
-    ids.some((id) => byId.get(id)?.p.recipe) && (
+  const runBar = (ids: string[]) => {
+    if (!mayRun || !ids.some((id) => byId.get(id)?.p.recipe)) return null
+    return (
       <div className="bar selection-run">
-        <ChineseUnread
-          store={store}
-          runs={ids.flatMap((id) => {
-            const recipe = byId.get(id)?.p.recipe
-            return recipe && !recipe.creation?.studio ? [runRecipe(doc, id, recipe)] : []
-          })}
-          put={(english) => keepEnglish(store, ids, english)}
-        />
+        <CardEnglish store={store} ids={ids} />
         <RunAll store={store} ids={ids} actions={cardActions} />
       </div>
     )
+  }
   const toolbar =
     gesture || !selectionShown ? null : one ? (
       <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
@@ -1064,8 +1049,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             startDraft(middle(), [], recipe)
             void finishDraft(true, [], cost)
           },
-          wait: (prompt, ask) => {
-            startDraft(middle(), [], act.newRecipe(store, prompt))
+          wait: (recipe, ask) => {
+            startDraft(middle(), [], recipe)
             awaitStart(store, ask)
           },
           script: () => goTo(store, { workspace: 'script', writeScript: true }),

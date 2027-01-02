@@ -14,7 +14,8 @@ import { undo } from '../actions/commands'
 import { api } from '../bridge'
 import { ShotBadge } from '../canvas/cards/ShotBadge'
 import { mount } from '../fakeDom'
-import { Store, type State } from '../store'
+import { signedInAgent } from '../fakeProject'
+import { keepShotEnglish, Store, type State } from '../store'
 import { linOf, storyOf } from './fakeStory'
 import { StoryEditor } from './StoryEditor'
 
@@ -228,6 +229,31 @@ it('makes one card for each shot and starts it once where its button and the one
   ])
 })
 
+it('a kernel restart releases the old shot order and its late answer cannot start or release the new order', async () => {
+  const { page, store, execute, run, cards, press, bus } = await board()
+  const old = Promise.withResolvers<void>()
+  const next = Promise.withResolvers<void>()
+  execute
+    .mockImplementationOnce(async () => {
+      await old.promise
+      return { ok: true, rev: 0, result: { ids: ['old'] } }
+    })
+    .mockImplementationOnce(async ({ command, args }) => {
+      await next.promise
+      return bus.execute({ command, args, actor: 'user' })
+    })
+  await press('生成画面')
+  await page.settle(() => store.set({ documentId: 'restarted' }))
+  await press('生成画面')
+  expect(execute).toHaveBeenCalledTimes(2)
+  await page.settle(() => old.resolve())
+  expect(run).not.toHaveBeenCalled()
+  expect(page.said()).toContain('生成中')
+  await page.settle(() => next.resolve())
+  expect(cards().map(({ shot }) => shot)).toEqual(['s1'])
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([[cards()[0]!.id]])
+})
+
 it('goes on with the card it made where the answer to making it was lost', async () => {
   const { bus, run, cards, press, execute } = await board()
   execute.mockImplementationOnce(async ({ command, args, id }) => {
@@ -374,9 +400,10 @@ it('names on a card the shot it shows, and goes to it, also in another episode',
 })
 
 it('has the words of all missing pictures put in English at one press, for a model that reads no Chinese, and makes the cards with it', async () => {
-  const provider = { id: 'p', name: '提供商', auth: [], billing: 'metered', loggedIn: 'api_key', models: ['opus'], latest: 'opus' }
-  const { store, page, press, cards } = await board({ info: backend(model('sketch', { promptLanguages: ['en'] })) })
-  await page.settle(() => store.set({ agent: { providers: [provider] } as unknown as State['agent'] }))
+  const { page, press, cards } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
   const translate = vi
     .spyOn(api, 'agentTranslate')
     .mockImplementation(async ({ texts }) => texts.map((text) => (text.includes('灯塔') ? 'a lighthouse' : 'a pier')))
@@ -386,4 +413,43 @@ it('has the words of all missing pictures put in English at one press, for a mod
   expect(translate).toHaveBeenCalledTimes(1)
   await press('生成缺少的画面')
   expect(cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
+})
+
+it('neither a shot nor the whole board spends while translating, and the missing shots keep their English after reload', async () => {
+  const state = { agent: signedInAgent }
+  const info = backend(model('sketch', { promptLanguages: ['en'] }))
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  const { store, press, page, run, cards } = await board({ info, state })
+  keepShotEnglish(store, storage)
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  await press('翻译成英文（2 段）')
+  await press('生成画面')
+  await press('生成缺少的画面')
+  expect(cards()).toEqual([])
+  expect(run).not.toHaveBeenCalled()
+  page.show(null)
+  await page.settle(() => answer.resolve(['a pier', 'a lighthouse']))
+  const back = await board({ info, state })
+  await back.page.settle(() => keepShotEnglish(back.store, storage))
+  expect(back.page.text()).not.toContain('看不懂中文')
+  await back.press('生成缺少的画面')
+  expect(back.cards().map(({ p }) => p.recipe?.english?.map(({ text }) => text))).toEqual([['a pier'], ['a lighthouse']])
+})
+
+it('a stopped board translation cannot change cards made in the original Chinese', async () => {
+  const { page, press, cards, run } = await board({
+    info: backend(model('sketch', { promptLanguages: ['en'] })),
+    state: { agent: signedInAgent },
+  })
+  const answer = Promise.withResolvers<string[]>()
+  vi.spyOn(api, 'agentTranslate').mockReturnValue(answer.promise)
+  vi.spyOn(api, 'agentTranslateAbort').mockResolvedValue(undefined)
+  await press('翻译成英文')
+  await press('停止')
+  await press('生成缺少的画面')
+  await page.settle(() => answer.resolve(['a pier', 'a lighthouse']))
+  expect(run).toHaveBeenCalledOnce()
+  expect(cards().map(({ p }) => p.recipe?.english)).toEqual([undefined, undefined])
 })

@@ -47,6 +47,7 @@ import { NODE_SIZE, placeAround } from '../shared/layout'
 import { mediaOf } from '../shared/media'
 import { PICTURE_ID, VISUAL_ID } from '../shared/mediaId'
 import { currentValues } from '../shared/modelFields'
+import { sentWords } from '../shared/promptLanguage'
 import { KernelError, type CallContext } from '../shared/rpc'
 import { newVideoSeconds } from '../shared/shotLength'
 import { settingsNamed, shotAt } from '../shared/shotPlaces'
@@ -301,9 +302,8 @@ async function plan(parts: KernelParts, session: Session, account: string, read:
   const design = creativePlan(info, recipe, inputs, on)
   if (design.problem) throw new KernelError('unavailable', design.problem)
   const fields = withoutLegacyDesign(currentValues(recipe))
-  if (
-    [design.prompt, recipe.negative, JSON.stringify(fields ?? {}), JSON.stringify(design.creation ?? {})].some((s) => privateText.test(s))
-  )
+  const negative = sentWords(recipe, recipe.negative)
+  if ([design.prompt, negative, JSON.stringify(fields ?? {}), JSON.stringify(design.creation ?? {})].some((s) => privateText.test(s)))
     throw new KernelError('refused', '生成描述或参数中含私密信息、网址或路径，请先移除')
   const at = route(backend)
   const check = await parts.backends.check({ ...job, account, bound: at }, (asset) => session.project.assetPath(asset))
@@ -335,7 +335,7 @@ async function plan(parts: KernelParts, session: Session, account: string, read:
     `「${name}」${description}；预计 ${cost.map(money).join(' + ') || '免费'}`,
     ...references,
     `提示词：${design.prompt || '（无）'}`,
-    `负面提示词：${recipe.negative || '（无）'}`,
+    `负面提示词：${negative || '（无）'}`,
     ...(design.creation ? [`创作设置：${JSON.stringify(design.creation)}`] : []),
     ...extras,
   ].join('\n')

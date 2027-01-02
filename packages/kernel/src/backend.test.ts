@@ -24,6 +24,7 @@ import { runCompute, type TurnLimits } from './computeTarget'
 import { LOCAL_LANE, RunQueue } from './runs'
 import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
+import { localStart } from './shared/standing'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placeOf, placesOf, studioRecipe, type Input, type Recipe } from './shared/image'
 import { creativePlan } from './shared/creativePlan'
@@ -466,6 +467,21 @@ describe('Backends', () => {
         requests,
       )
     const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
+
+    it('reports the recommended model’s prompt languages before the engine is installed', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      backends.library('local', {
+        items: [
+          { kind: 'engine', id: 'cpu', name: 'CPU', recommended: true, state: 'available' },
+          { kind: 'model', id: 'small', name: 'Small', recommended: true, state: 'available', family: 'ink' },
+        ],
+      })
+      const start = () => localStart(backends.info(OWNER).backends, [])?.model
+      expect(start()?.promptLanguages).toBeUndefined()
+      backends.modelFamilies([{ id: 'ink', promptLanguages: ['en'] }])
+      expect(start()?.promptLanguages).toEqual(['en'])
+    })
 
     it('keeps only supported sampling defaults that fit both the recipe and the model', () => {
       const backends = make()
@@ -3364,6 +3380,42 @@ describe('Backends', () => {
 
     it('gives with a redraw what the engine said of it', async () => {
       expect((await redrawn(64, null)).made.map((m) => m.note)).toEqual(['没有使用 ControlNet'])
+    })
+
+    it.each<[string, Partial<ModelChoice>, string, string]>([
+      ['reads Chinese despite its family', { promptLanguages: ['en', 'zh'] }, '灯塔', '文字'],
+      ['reads only English like its family', {}, 'a lighthouse', 'text'],
+    ])('checks and draws with the right words when the step’s own model %s', async (_, model, prompt, negative) => {
+      const english = [
+        { of: '灯塔', text: 'a lighthouse' },
+        { of: '文字', text: 'text' },
+      ]
+      const card = { ...recipe, model: 'other', negative: '文字', english }
+      const requests: GenerateRequest[] = []
+      const backends = editing(
+        {
+          check: async (_backend, request) => {
+            requests.push(request)
+            return { ok: true }
+          },
+          generate: async (_backend, request) => {
+            requests.push(request)
+            const file = join(request.dir, 'picture.png')
+            await copyFile(request.init!.path, file)
+            return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }] }
+          },
+        },
+        ['inpaint'],
+        { ...model, family: 'ink', limits: { pixels: { native: 64 * 64, max: 64 * 64 } } },
+      )
+      backends.modelFamilies([{ id: 'ink', promptLanguages: ['en'] }])
+      const spec = { input: square(64), mask: painted(64), strength: 1, prompt: card.prompt, seed: 7 }
+      await backends.checkRedraw(card, OWNER, spec.input, spec.mask, true, { model: 'm' })
+      await backends.redraw(card, OWNER_ACCOUNT, { model: 'm' }, spec, codec, new AbortController().signal, () => {})
+      expect(requests.map((r) => [r.model, r.prompt, r.negative])).toEqual([
+        ['m', prompt, negative],
+        ['m', prompt, negative],
+      ])
     })
 
     it('lets an engine decode both planned image inputs until its masked redraw check ends', async () => {

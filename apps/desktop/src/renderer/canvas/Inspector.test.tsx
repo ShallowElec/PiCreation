@@ -80,7 +80,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       backend: info,
       settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
-      preferences: {},
+      preferences: { agent: { provider: null, model: null } },
       contributions: { entries },
       plugins: { plugins: [], problems: [] },
       envs: [],
@@ -155,6 +155,7 @@ it('shows the Colab confirmation before it sends the selected project image', as
   await page.click('用 Google Colab 生成')
   expect(preview).toHaveBeenCalledExactlyOnceWith('n1', job.asset, { gpu: 'T4' })
   expect(page.text()).toContain('Hugging Face · Stable Diffusion 1.5')
+  expect(page.text()).toContain('SD 1.5 看不懂中文提示词')
   expect(page.text()).toContain('DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5')
   expect(page.text()).toContain('立即申请 T4，任务结束即释放')
   expect(page.text()).toContain('5 秒后重试')
@@ -163,6 +164,16 @@ it('shows the Colab confirmation before it sends the selected project image', as
   expect(generated).not.toHaveBeenCalled()
   await page.click('确认并生成')
   expect(generated).toHaveBeenCalledExactlyOnceWith(job.id)
+})
+
+it('does not warn for the Chinese lettering of an English prompt sent to Colab', async () => {
+  const { store, preview, job } = colabPicture()
+  preview.mockResolvedValue({ ...job, prompt: 'a lighthouse with a sign “码头”', plan: { gpu: 'T4' } })
+  const page = mount(inspector(store, { kind: 'picture', id: job.node }))
+  await page.settle()
+  await page.click('用 Google Colab 生成')
+  expect(page.text()).toContain('a lighthouse with a sign “码头”')
+  expect(page.text()).not.toContain('看不懂中文提示词')
 })
 
 it('restores automatic retries only when the picture’s retry interval is cleared', async () => {
@@ -372,6 +383,22 @@ const leveledHere = {
   backends: [{ id: 'a', name: '本机', ready: true, offers: { controls: [], loras: [], vaes: [], samplers: ['euler'], schedulers: [] } }],
   runsOn: {},
 } as unknown as BackendInfo
+
+it('editing the negative prompt in the inspector immediately updates the card notice without touching its positive prompt', async () => {
+  const info = { ...leveledHere, models: leveledHere.models.map((model) => ({ ...model, promptLanguages: ['en'] })) }
+  const own = made({ prompt: 'a lighthouse', tier: 'high', negative: '文字', english: [{ of: '文字', text: 'lettering' }] })
+  const { page } = selectedCard(info, null, picture('n1', own))
+  const execute = vi.spyOn(api, 'execute').mockClear().mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await page.settle()
+  expect(page.text()).toContain('lettering')
+  await page.type('反向提示词', '水印')
+  expect(page.text()).toContain('SDXL 看不懂中文提示词')
+  expect(page.text()).not.toContain('lettering')
+  expect(page.valueOf('描述你想要的画面，回车生成')).toBe('a lighthouse')
+  expect(execute).not.toHaveBeenCalled()
+  await page.fire('focusout', '反向提示词')
+  expect(execute.mock.calls[0]?.[0]).toMatchObject({ command: 'image.setRecipe', args: { id: 'n1', recipe: { negative: '水印' } } })
+})
 
 const ON_CARD = ['描述你想要的画面', '运行于', '质量', '比例', '数量']
 const BESIDE = ['反向提示词', '输入', '自定义尺寸', '步数', '种子']

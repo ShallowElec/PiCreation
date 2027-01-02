@@ -38,6 +38,7 @@ import {
   type Taken,
 } from '@picreation/kernel/shared/image'
 import { isPictureAsset } from '@picreation/kernel/shared/mediaId'
+import { hasChinese } from '@picreation/kernel/shared/promptLanguage'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { studioNativeSize, studioSummary } from '@picreation/kernel/shared/studio'
 import type { Cell } from '@picreation/kernel/shared/sweep'
@@ -46,6 +47,7 @@ import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue 
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
+import { cardPrompt, translating } from '../actions/translation'
 import { api } from '../bridge'
 import type { ModelPick } from '../actions'
 import {
@@ -87,7 +89,8 @@ import {
 import { Chip, Field, Text } from './controls'
 import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
 import { paramsOpen, showParams } from './params'
-import { EnglishPrompt } from './EnglishPrompt'
+import { useWordDraft } from './cardControls/Prompt'
+import { CardEnglish } from './EnglishPrompt'
 import { StateRow } from './StateRow'
 import { useCast } from './hooks/useCast'
 import { useFailure } from './hooks/useCheck'
@@ -408,7 +411,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
   const { fields, plan } = useColabPlan(available && !vm && !preview && !active, sending)
   if (!localOwner || (!active && !preview && !colab?.added && !colab?.pending.length)) return null
   const request = () => {
-    if (!asset || (!vm && !plan)) return
+    if (!asset || (!vm && !plan) || translating(store, [cardPrompt(id)])) return
     setSending(true)
     setError(null)
     const reply = plan ? api.colabPreview(id, asset, plan) : api.colabPreview(id, asset)
@@ -420,7 +423,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
       .finally(() => setSending(false))
   }
   const generate = () => {
-    if (!preview) return
+    if (!preview || translating(store, [cardPrompt(id)])) return
     setSending(true)
     setError(null)
     void api
@@ -455,6 +458,11 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
             <Stat label="底图">1 张</Stat>
           </div>
           <Stat label="提示词">{preview.prompt}</Stat>
+          {hasChinese(preview.prompt) && (
+            <p className="quiet" role="status">
+              SD 1.5 看不懂中文提示词，建议返回后改用英文。
+            </p>
+          )}
           <div className="inspector-stats">
             <Stat label="种子" mono>
               {preview.seed}
@@ -638,6 +646,7 @@ export function RecipeSections({
   const { text } = promptOf(doc, id, recipe)
   const cast = useCast(store, id)
   const sent = runRecipe(doc, id, recipe)
+  const editingNegative = useWordDraft(store, id, recipe.negative, true)
   const studio = recipe.creation?.studio
   if (studio) {
     const size = studioNativeSize(studio)
@@ -680,7 +689,11 @@ export function RecipeSections({
       name="反向提示词"
       value={recipe.negative}
       placeholder="例如：文字、水印"
-      onCommit={(negative, was) => set({ negative }, { negative: was })}
+      onDraft={editingNegative.preview}
+      onCommit={(negative, was) => {
+        set({ negative }, { negative: was })
+        editingNegative.clear()
+      }}
     />
   )
   const first = (
@@ -713,7 +726,7 @@ export function RecipeSections({
           {taken.negative && (words ? field('反向提示词', negative) : <div className="field">{negative}</div>)}
           {taken.negative && sent.negative !== recipe.negative && <FullWords label="完整反向提示词" text={sent.negative} />}
           {/* The card says so itself. */}
-          {!card && !locked && <EnglishPrompt store={store} own={recipe} runs={sent} set={set} />}
+          {!card && !locked && <CardEnglish store={store} ids={id} />}
         </Section>
       )}
       {/* A chooser asked for shows even where the person folded this, which stays as they left it. */}

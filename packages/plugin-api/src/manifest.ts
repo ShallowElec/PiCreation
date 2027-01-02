@@ -36,10 +36,11 @@ import { explainIssues } from './issues'
  * 0.7.13 adds a pixel limit for masked redraws and the provider template's binary mask.
  * 0.7.14 adds PBR reconstruction, source material channels and automatic scene placement.
  * 0.7.15 lets a model family suggest initial step counts and guidance scales, and tells plugins the families' names.
- * 0.7.16 lets both suggest a whole start (sampler, scheduler, words to avoid, size) and name the languages a model reads,
- * and lets an edit step soften the edge of its mask.
+ * 0.7.16 adds input picture counts to edit plans and quotes, and prices for input pictures and output pixel ranges.
+ * 0.7.17 lets models and families suggest a whole start (sampler, scheduler, words to avoid, size) and name the languages
+ * a model reads, lets downloads and starter plans name the model family, and lets an edit step soften the edge of its mask.
  */
-export const API_VERSION = '0.7.16'
+export const API_VERSION = '0.7.17'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

@@ -10,6 +10,7 @@ import type { CanvasTarget } from '@picreation/kernel/shared/view'
 import type { Added } from '../actions/added'
 import type { Draft, RunsWith } from '../actions/image'
 import type { Arriving } from '../actions/incoming'
+import type { PromptKey, Translation } from '../actions/translation'
 import type { Delivery } from '../agent/CutReceipt'
 import type { TaskResult } from '../agent/results'
 import type { Nudge, Peek, Talk } from '../agent/conversation'
@@ -29,6 +30,8 @@ export interface AwaitedStart {
   call: 'asking' | 'taken' | 'failed'
   /** Why the kernel refused the ask. */
   refused?: Worded
+  /** The offered model that cannot read Chinese, before it is available in the catalog. */
+  unreadBy?: string
   /** The plan it starts, whose files the kernel tags with its id; none for the recommended start, which its engine fetches. */
   plan?: string
   /** The Python environment its engine builds: a build that fails fails the start. */
@@ -128,6 +131,11 @@ interface PersonalWorkspace {
    * is made of it. Not saved in the project; this window keeps words for when it is opened again (`keepStart`).
    */
   start: StartDraft
+  /** A card and every other place that can order the same picture share one translation. */
+  translating: ReadonlyMap<PromptKey, Translation>
+  /** Translations for setting pictures and shots that do not yet have a card of their own. */
+  settingEnglish: ReadonlyMap<string, readonly EnglishWords[]>
+  shotEnglish: Readonly<Record<string, readonly EnglishWords[]>>
   /**
    * What the search in the canvas's rail looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
    * search is closed. A view setting, not saved.
@@ -252,8 +260,8 @@ interface PersonalWorkspace {
    * picture is being ordered is here too, as is a picture's comparison and grid (`comparisonOf`, `gridOf`).
    */
   starting: ReadonlyMap<string, string>
-  /** Shared by the selected card and inspector. Typing previews the join without writing an edit per keystroke. */
-  promptDraft: { id: string; text: string } | null
+  /** The focused prompt, negative prompt or snippet. Preview the full words without a command per keystroke. */
+  promptDraft: { id: string; text: string; negative?: true } | null
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
   /**
@@ -273,6 +281,9 @@ export function personalWorkspace(): PersonalWorkspace {
   return {
     background: { ...DEFAULT_BACKGROUND },
     start: {},
+    translating: new Map(),
+    settingEnglish: new Map(),
+    shotEnglish: {},
     search: '',
     homeAction: null,
     unsent: {},
@@ -422,8 +433,6 @@ export interface WorkspaceState extends PersonalWorkspace {
   opened: Opened
   /** What the shots of each episode are made with on its storyboard; this device keeps it for each project (`keepBoardPicks`). */
   boardPicks: BoardPicks
-  /** Words of shots without a card yet in English, for the cards to come: once it is there a card keeps its own (`Recipe.english`). */
-  shotEnglish: readonly EnglishWords[]
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
    * inspector's run button or from the one on the picture's page; null once closed.
@@ -494,7 +503,6 @@ export function workspaceState(): WorkspaceState {
     foldedSections: FOLDED_AT_FIRST,
     opened: { cuts: {} },
     boardPicks: {},
-    shotEnglish: [],
     choosingPlace: null,
     choosingModel: null,
     sweeping: null,

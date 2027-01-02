@@ -88,7 +88,7 @@ import { studioNativeSize } from './shared/studio'
 import { annotate } from './annotation'
 import { withoutLegacyDesign } from './shared/creationMigration'
 import type { Drawing } from './shared/drawing'
-import { sentWords } from './shared/promptLanguage'
+import { readsNoChinese, sentWords } from './shared/promptLanguage'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -478,6 +478,11 @@ function selectionProblem({ selection }: ModelChoice): string | undefined {
 }
 
 type FamilyFacts = Pick<ModelFamily, 'samplingDefaults' | 'promptLanguages'>
+
+function languagesOf(model: ModelChoice, family: FamilyFacts | undefined) {
+  const promptLanguages = Array.isArray(model.promptLanguages) ? model.promptLanguages : family?.promptLanguages
+  return promptLanguages && { promptLanguages }
+}
 
 /** What to start from, as a plugin, a worker or a model's card may give it. */
 type SamplingSource = { [K in keyof ModelStart]?: unknown } | undefined
@@ -1520,13 +1525,19 @@ export class Backends {
   }
 
   /** `backend`'s library as the page sees it: a `pinned` engine shows no newer build, only the one it has. */
-  #shownLibrary(backend: string): LibraryState | undefined {
+  #shownLibrary(backend: string): BackendSummary['library'] {
     const library = this.#libraries.get(backend)
-    if (!library || this.#updates(backend) !== 'pinned') return library
+    if (!library) return
+    const pinned = this.#updates(backend) === 'pinned'
+    if (!pinned && !library.items.some((i) => i.recommended && i.family)) return library
     return {
       ...library,
       items: library.items.map((item) => {
-        if (item.kind !== 'engine' || item.state !== 'update') return item
+        if (item.kind === 'model' && item.recommended && item.family) {
+          const promptLanguages = this.#families.get(item.family)?.promptLanguages
+          if (promptLanguages) return { ...item, promptLanguages }
+        }
+        if (!pinned || item.kind !== 'engine' || item.state !== 'update') return item
         // A pinned version must not offer to activate a newer build whose download failed.
         const { problem: _problem, detail: _detail, size: _download, ...current } = item
         return { ...current, state: 'installed' as const }
@@ -1798,11 +1809,10 @@ export class Backends {
           const sha256 = entry?.sha256
           const family = familyOf(m, this.#files)
           const known = family === undefined ? undefined : this.#families.get(family)
-          const languages = Array.isArray(m.promptLanguages) ? m.promptLanguages : known?.promptLanguages
           const offer = m.creative?.studio && this.#names.get(id)?.model.own.get(m.id)
           return {
             ...withSampling(m, c, [entry?.card.settings, m.samplingDefaults, known?.samplingDefaults]),
-            ...(languages && { promptLanguages: languages }),
+            ...languagesOf(m, known),
             capabilities: capabilitiesOf(c, m.id),
             backend: id,
             ...(offer && this.#libraries.get(id)?.items.some((item) => item.kind === 'model' && item.id === offer) && { offer }),
@@ -2085,9 +2095,9 @@ export class Backends {
     pay?: Paying,
   ): Promise<Redrawn[]> {
     const { model, named } = going
-    const recipe = model ? { ...asked, model } : asked
-    // The limits are the model's, known once its backend has started.
-    await this.#started(signal, recipe, account?.id)
+    // Both the limits and the prompt languages are known once the chosen backend has started.
+    await this.#started(signal, model ? { model, refs: asked.refs } : asked, account?.id)
+    const recipe = this.#redrawRecipe(asked, model, account?.id)
     const goes = this.#redrawCall(asked, account?.id, going, spec.input, spec.mask !== null)
     if (goes && shownFor(goes.chosen.model, goes.call.task)) {
       if (going.lacks) throw new RunFailure(going.lacks)
@@ -2105,6 +2115,21 @@ export class Backends {
     const seeded = goes?.chosen.model.takes?.includes('seed') ?? true
     const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, seeded, signal, report, pay)
     return redraw(seeded ? spec : { ...spec, seed: null }, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
+  }
+
+  /** A step can choose a model that reads the original words even when the card's model needs English. */
+  #redrawRecipe(asked: Recipe, model: string | undefined, account: string | undefined): Recipe {
+    if (!model) return asked
+    if (asked.english?.length) {
+      const choice = this.modelOf(model, account)
+      const family = choice && familyOf(choice, this.#files)
+      const known = family === undefined ? undefined : this.#families.get(family)
+      if (!readsNoChinese(choice && languagesOf(choice, known))) {
+        const { english: _, ...original } = asked
+        return { ...original, model }
+      }
+    }
+    return model === asked.model ? asked : { ...asked, model }
   }
 
   /** What `model` draws well and at most where it runs for `account`, as its catalog says. */
@@ -2190,8 +2215,7 @@ export class Backends {
     masked = mask !== null,
     going: Going = {},
   ): Promise<CallCheck> {
-    const own = going.model
-    const recipe = own ? { ...asked, model: own } : asked
+    const recipe = this.#redrawRecipe(asked, going.model, account)
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)

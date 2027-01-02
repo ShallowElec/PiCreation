@@ -40,11 +40,20 @@ import { PluginError, type InvokeOptions } from './pluginHost'
 import { maskBox, noted, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
-import { STRUCK_REASON } from './shared/api'
+import { STRUCK_REASON, type Contribution } from './shared/api'
 import { readImage, sumCosts, takesNoMask, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces, type ShownStep } from './shared/places'
 import { because, UNKNOWN, worded } from './shared/reason'
-import { costSchema, invalidSettings, sizeBlocker, type Hourly, type StepCause, type StepCheck, type Unpriced } from './shared/steps'
+import {
+  costSchema,
+  invalidSettings,
+  sizeBlocker,
+  type Hourly,
+  type Step,
+  type StepCause,
+  type StepCheck,
+  type Unpriced,
+} from './shared/steps'
 import { beyond, NOTHING, together, type Estimate, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
@@ -906,6 +915,27 @@ export class EditSteps implements StepRuns {
     return this.#d.backends.checkTask(taskOf(c, recipe, kind, account, named))
   }
 
+  /** Editing an older step needs the same migration as a run, but no input file, engine plan or price check. */
+  async currentSettings(
+    step: ContributedStep,
+    { plugin, id, data }: Contribution<'editSteps'>,
+    media?: StepMedia['kind'],
+  ): Promise<{ settings: Step['settings'] } | Unready> {
+    if (step.version > data.version) return { blocker: `这一步来自插件「${plugin}」的新版本：更新插件后重试`, cause: 'fault' }
+    if (media && !data.media.includes(media))
+      return { blocker: media === 'video' ? '这一步不能用于视频' : '这一步不能用于图片', cause: 'refused' }
+    let settings: unknown = step.settings
+    if (step.version < data.version) {
+      try {
+        settings = await this.#ask({ plugin, step: id }, 'migrate', [step.settings, step.version])
+      } catch (error) {
+        return unanswered(error)
+      }
+    }
+    const valid = settingsSchema(data).safeParse(settings)
+    return valid.success ? { settings: valid.data as Step['settings'] } : { blocker: settingsMessage(data, valid.error) }
+  }
+
   /**
    * The call `step`'s runner gets for `input`, its settings migrated and checked, with the required field it lacks, if
    * any; or why it cannot run, which is the first of: its plugin is missing or off, its media does not fit, its settings
@@ -923,27 +953,17 @@ export class EditSteps implements StepRuns {
     if (!entry) return { blocker: `插件「${plugin}」未安装`, cause: 'fault' }
     if (!entry.enabled) return { blocker: `插件「${plugin}」已停用：启用后重试`, cause: 'fault' }
     const c = entry.data
-    if (step.version > c.version) return { blocker: `这一步来自插件「${plugin}」的新版本：更新插件后重试`, cause: 'fault' }
-    if (typeof input !== 'string' && !c.media.includes(input.kind))
-      return { blocker: input.kind === 'video' ? '这一步不能用于视频' : '这一步不能用于图片', cause: 'refused' }
-    let settings = step.settings
+    const current = await this.currentSettings(step, entry, typeof input === 'string' ? undefined : input.kind)
+    if ('blocker' in current) return current
+    const { settings } = current
     const migrated = step.version < c.version
-    if (migrated) {
-      try {
-        settings = (await this.#ask({ plugin, step: id }, 'migrate', [step.settings, step.version])) as Record<string, unknown>
-      } catch (error) {
-        return unanswered(error)
-      }
-    }
-    const valid = settingsSchema(c).safeParse(settings)
-    if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
-    const shown = migrated ? { settings: valid.data } : {}
-    const unmasked = takesNoMask(c.settings, valid.data, recipe.model, (id) => this.#d.backends.modelOf(id, account))
-    let lacks = fieldBlocker(c, valid.data, unmasked)
+    const shown = migrated ? current : {}
+    const unmasked = takesNoMask(c.settings, settings, recipe.model, (id) => this.#d.backends.modelOf(id, account))
+    let lacks = fieldBlocker(c, settings, unmasked)
     if (typeof input === 'string') return { ...(lacks ? { blocker: lacks } : { blocker: input, cause: 'waiting' }), ...shown }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
-      const asset = valid.data[key]
+      const asset = settings[key]
       if (typeof asset !== 'string') continue
       try {
         const file = await this.#d.assetPath(asset)
@@ -961,10 +981,10 @@ export class EditSteps implements StepRuns {
       step: id,
       contribution: c,
       version: c.version,
-      settings: valid.data,
+      settings,
       migrated,
       ...(lacks ? { lacks } : {}),
-      call: { settings: valid.data, input, description, assets },
+      call: { settings, input, description, assets },
     }
   }
 

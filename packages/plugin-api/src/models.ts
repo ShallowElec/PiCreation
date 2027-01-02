@@ -148,7 +148,7 @@ export interface OfferedFile extends Pick<DownloadRequest, 'urls' | 'file' | 'in
 }
 
 /** A model a plugin offers to download, with the files it needs beside its own, such as its VAE. */
-export interface ModelOffer extends Pick<LibraryItem, 'id' | 'name' | 'note' | 'tip' | 'licence' | 'setup' | 'recommended'> {
+export interface ModelOffer extends Pick<LibraryItem, 'id' | 'name' | 'note' | 'tip' | 'licence' | 'setup' | 'recommended' | 'family'> {
   files: OfferedFile[]
 }
 

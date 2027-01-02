@@ -52,19 +52,21 @@ const usedInputs = (doc: ProjectDocument, node: string): Input[] => currentInput
 
 /**
  * What picture `node`, of recipe `recipe`, runs as now: the recipe as it runs (`runRecipe`), with its own prompt beside
- * it, which a text that feeds the picture, now or once it is connected later, joins again (`ownRecipe`), and the inputs
- * it uses. While a text's words take the place of the picture's own (`replacesOwn`), its own prompt has no part in the
- * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then. One
- * that follows its shot has the shot's words kept instead (`promptOf`). A card of a shot, or with settings of its own, is
- * made with those as `offering` has room for their pictures (`castOf`).
+ * it, which a text that feeds the picture, now or once it is connected later, joins again (`ownRecipe`). While a text's
+ * words take the place of the picture's own (`replacesOwn`), its own prompt has no part in the run and none is kept.
+ * One that follows its shot has the shot's words kept instead (`promptOf`).
  */
-function jobOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Job {
+export function jobWords(doc: ProjectDocument, node: string, recipe: Recipe): Pick<Job, 'recipe' | 'ownPrompt' | 'followed'> {
   const source = promptSource(doc, node)
   const { text, follows } = promptOf(doc, node, recipe)
   const own = source && replacesOwn(source.text.text, source.mode) ? {} : follows ? { followed: text } : { ownPrompt: recipe.prompt }
-  const run = runRecipe(doc, node, recipe)
-  const negative = run.negative === recipe.negative ? {} : { ownNegative: recipe.negative }
-  return { node, recipe: run, ...own, ...negative, ...inputsOf(doc, node, recipe, offering) }
+  return { recipe: runRecipe(doc, node, recipe), ...own }
+}
+
+function jobOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Job {
+  const words = jobWords(doc, node, recipe)
+  const negative = words.recipe.negative === recipe.negative ? {} : { ownNegative: recipe.negative }
+  return { node, ...words, ...negative, ...inputsOf(doc, node, recipe, offering) }
 }
 
 /** The pictures that `cast` adds, as inputs. */

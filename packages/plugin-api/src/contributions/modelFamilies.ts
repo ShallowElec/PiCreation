@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { defineKind, uniqueIds } from './kind'
 
 /** What the library calls the family in `ModelEntry.architecture`, e.g. `hunyuan-video-1.5`. */
-const familyId = z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, 'a family id is lower case words, e.g. hunyuan-video-1.5')
+export const familyId = z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, 'a family id is lower case words, e.g. hunyuan-video-1.5')
 
 /** Parts of tensor names that a file of the family has, each in one of its names. */
 const signature = z.array(z.string().min(1)).min(1)

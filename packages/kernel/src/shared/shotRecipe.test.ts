@@ -49,6 +49,7 @@ it.each<[string, { from?: [number, number]; cut?: [number, number]; limits?: Lim
   ['its own size where that is in the shape already, for such a model', { from: [1920, 1080] }, [1920, 1080]],
   ['no more pixels than such a model draws', { limits: { pixels: { native: 262_144, max: 262_144 } } }, [672, 384]],
   ['no longer a side than such a model draws', { limits: { side: 1024 } }, [1024, 576]],
+  ['the model’s grid even outside the size menu', { cut: [2560, 1024], limits: { side: 1000, grid: 64 } }, [960, 384]],
   ['the size it had where its model takes none', { model: 'flow' }, [1024, 1024]],
 ])('a recipe in the shape of a film has %s', (_, { from = [1024, 1024], cut = [1920, 1080], limits, model = 'clip' }, [width, height]) => {
   const given = { ...recipe, model, width: from[0], height: from[1] }

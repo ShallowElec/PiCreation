@@ -13,7 +13,6 @@ import {
   PROMPT,
   promptOf,
   readImage,
-  runRecipe,
   shownResult,
   stepChain,
   storedTextMode,
@@ -42,7 +41,7 @@ import { Film, Generate, Headphones, Picture } from '../icons'
 import { creationTitle } from '../labels'
 import { holds, useStore, type Store } from '../store'
 import { Unavailable } from '../ui/labels'
-import { EnglishPrompt } from './EnglishPrompt'
+import { CardEnglish } from './EnglishPrompt'
 import {
   BusyRun,
   cardInputIssue,
@@ -635,14 +634,7 @@ function PictureCardView(props: CardProps) {
                   />
                 )}
               </div>
-              {solo && recipe && !studio && (
-                <EnglishPrompt
-                  store={store}
-                  own={recipe}
-                  runs={runRecipe(store.state.doc, id, recipe)}
-                  set={(patch) => act.setRecipe(store, id, patch)}
-                />
-              )}
+              {(solo || awaited) && recipe && !studio && <CardEnglish store={store} ids={id} />}
               {controls && recipe && (
                 <div className="card2d-controls">
                   {solo && mayRun ? (

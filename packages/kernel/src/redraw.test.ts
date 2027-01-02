@@ -130,6 +130,54 @@ describe('redraw', () => {
     expect(light(20)).toBe(0)
   })
 
+  // A binary engine that clears what it can draw. Alpha shows the blend without any adjustment for tone.
+  const clear: Engine = async (init, m) => ({
+    bitmap: { ...init, data: init.data.map((v, i) => (i % 4 === 3 && m!.data[i - 3]! > 127 ? 0 : v)) },
+  })
+  const alpha = (b: Bitmap, x: number, y: number) => b.data[(y * b.width + x) * 4 + 3]!
+
+  it.each([64, 128, 256])('a binary mask at %i px lets the engine draw to the far side of the fade, even at a corner', async (side) => {
+    const painted = mask(128, 128, { x: 32, y: 32, width: 64, height: 64 })
+    const limits = { native: side * side, maxPixels: side * side, maxSide: side, grid: 16 }
+    const [out] = await run(painted, painted, clear, limits, { feather: 0.2 })
+    // The 26 px fade extends past the midpoint where the engine would cut a soft mask off.
+    expect(alpha(out!.bitmap, 12, 64)).toBeLessThan(255)
+    expect(alpha(out!.bitmap, 16, 16)).toBeLessThan(255)
+    expect(alpha(out!.bitmap, 0, 64)).toBe(255)
+  })
+
+  it('a narrow fade leaves no trace of the original under a single painted pixel', async () => {
+    const painted = mask(64, 64, { x: 32, y: 32, width: 1, height: 1 })
+    const limits = { native: 64 * 64, maxPixels: 64 * 64, maxSide: 64, grid: 16 }
+    const [out] = await run(painted, painted, clear, limits, { feather: 0.04 })
+    expect(alpha(out!.bitmap, 32, 32)).toBe(0)
+    expect(alpha(out!.bitmap, 31, 32)).toBeGreaterThan(0)
+    expect(alpha(out!.bitmap, 31, 32)).toBeLessThan(255)
+  })
+
+  it('a straight soft edge stays equally transparent across overlapping tiles', async () => {
+    const painted = mask(320, 128, { x: 64, y: 24, width: 192, height: 80 })
+    const limits = { native: 64 * 64, maxPixels: 64 * 64, maxSide: 64, grid: 16 }
+    const [out] = await run(painted, painted, clear, limits, { feather: 0.2 })
+    const row = Array.from({ length: 128 }, (_, x) => alpha(out!.bitmap, 96 + x, 12))
+    expect(row[0]).toBeGreaterThan(0)
+    expect(row[0]).toBeLessThan(255)
+    expect(new Set(row).size).toBe(1)
+  })
+
+  it('draws the same soft edge on both sides of a tile boundary, even in a tile without any paint', async () => {
+    const { calls, engine } = recording()
+    const limits = { native: 64 * 64, maxPixels: 64 * 64, maxSide: 64, grid: 16 }
+    const painted = mask(320, 128, { x: 64, y: 24, width: 192, height: 80 })
+    await run(picture(320, 128), painted, engine, limits, { feather: 0.2, strength: 0.1 })
+    // The first tile ends just before the paint. Its neighbour starts at x=32 and sees the same fade at x=54.
+    const at = (tile: number, x: number) => calls[tile]!.mask!.data[(48 * 64 + x) * 4]!
+    expect(at(0, 54)).toBeGreaterThan(0)
+    expect(at(0, 54)).toBeLessThan(255)
+    expect(at(0, 54)).toBe(at(1, 22))
+    expect(at(0, 32)).toBe(0)
+  })
+
   it('tiles fade into the tiles drawn before them across their overlap, with no seam', async () => {
     // Each call paints its whole tile one gray, lighter for each tile.
     let call = 0

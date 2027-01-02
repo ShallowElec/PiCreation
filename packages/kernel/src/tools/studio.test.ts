@@ -112,6 +112,7 @@ async function setup() {
     billed: () => undefined,
     newId: unused,
     steps: () => [],
+    currentSettings: unused,
   }))
     registry.register(tool)
   registerReadTools(registry, {
