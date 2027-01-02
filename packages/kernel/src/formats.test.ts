@@ -179,6 +179,24 @@ it('retains ordinary audio and recordings on rollback, but never lets an old app
 const placed = { name: '船', position: [1, 0, 0], rotation: [5, 20, 0], scale: 0.8 }
 const paint = { color: '#AABBCC', roughness: 0, metalness: 0.7, relief: 0.2 }
 
+it('keeps the selected edit, all variants and their costs when rolling back the protection on a turn’s choices', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const made = { input: asset(2), step: adjust, at: 42, kept: true, cost: { amount: 0.5, currency: 'CNY' } }
+  const chosen = picture(4, made)
+  const earlier = picture(5, { ...made, at: 12 })
+  const outputsNow = { s: { ...chosen, variants: [chosen, earlier] } }
+  const a = { ...nodes['a']!, params: { ...nodes['a']!.params, outputs: outputsNow } }
+  const file = { ...plain, document: { nodes: { ...nodes, a }, edges } }
+  const old = downgrade(file, 13)
+  expect(old.lost).toEqual(['1 个编辑步骤的撤销保护（保留现有结果，旧版再次预览时可能清除旧结果）'])
+  const { kept: _, ...paid } = made
+  const expected = picture(4, paid)
+  const outputs = { s: { ...expected, variants: [expected, picture(5, { ...paid, at: 12 })] } }
+  expect((old.file['document'] as ProjectDocument).nodes['a']!.params['outputs']).toEqual(outputs)
+  expect(migrate(old.file)).toEqual({ ...old.file, version: FORMAT })
+  expect(outputsNow.s.variants.map((v) => v.made)).toEqual([made, { ...made, at: 12 }])
+})
+
 describe('3D scenes in format 13', () => {
   const image = { kind: 'image' as const, ...picture(1) }
   const model = { ...image, asset: asset(2), mesh: asset(3, 'glb') }

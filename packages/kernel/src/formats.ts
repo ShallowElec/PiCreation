@@ -19,7 +19,7 @@ import { studioTitle, type Studio } from './shared/studio'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 13
+export const FORMAT = 14
 
 /** Also used by experimental film editors. Only their records, not the number alone, require translation. */
 export const mayBeExperimental = (version: number) => version >= 7 && version <= 10
@@ -174,6 +174,8 @@ const steps: Record<number, (file: Json) => Json> = {
   11: (file) => ({ ...file, version: 12 }),
   // Format 13 adds high-resolution reconstruction and optional scene corrections. Leave old placement and overrides alone.
   12: (file) => ({ ...mapParams(file, (params) => mapRecipes(params, (recipe) => mapScene(recipe, surfaceTo13))), version: 13 }),
+  // Format 14 protects results selected by an agent turn. Older choices have no such evidence.
+  13: (file) => ({ ...file, version: 14 }),
 }
 
 /** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
@@ -676,8 +678,38 @@ function to12(file: Json): { file: Json; lost: string[] } {
   return { file: { ...mapParams(file, (params) => mapRecipes(params, convert)), version: 12 }, lost: lost() }
 }
 
+/** Format 13 can show all the results but can discard an older one on the next instant preview. */
+function to13(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const unpin = (result: Json) => {
+    if (!isObject(result['made']) || result['made']['kept'] !== true) return result
+    const { kept: _, ...made } = result['made']
+    return { ...result, made }
+  }
+  const picture = (params: Json) => {
+    if (!isObject(params['outputs'])) return params
+    const outputs = { ...params['outputs'] }
+    for (const [id, output] of Object.entries(outputs)) {
+      if (!isObject(output)) continue
+      let next = unpin(output)
+      const variants = output['variants']
+      if (Array.isArray(variants)) {
+        const old = variants.map((v: unknown) => (isObject(v) ? unpin(v) : v))
+        if (old.some((v, i) => v !== variants[i])) next = { ...next, variants: old }
+      }
+      if (next !== output) {
+        outputs[id] = next
+        lose('个编辑步骤的撤销保护（保留现有结果，旧版再次预览时可能清除旧结果）')
+      }
+    }
+    return { ...params, outputs }
+  }
+  return { file: { ...mapParams(file, picture), version: 13 }, lost: lost() }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
 const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = {
+  13: to13,
   12: to12,
   11: to11,
   10: (file) => studioTo(file, 10),
