@@ -378,6 +378,45 @@ describe('private project learning', () => {
   const skill = { kind: 'skill', name: '逆光', description: '核对剪影时', text: '逐镜检查轮廓是否与暗部粘连。' }
   const saved = calls(['learn', { item: { kind: 'memory', text: preference } }], ['learn', { item: skill }])
 
+  it('saves a direct preference without a model call or disclosing it while learning is off', async () => {
+    const { agent, session, receipt } = await setup({ models: fauxAgentModels([replySeeing(preference), replySeeing(preference)]) })
+    const id = session.documentId
+    const { turn, remembered } = await agent.prompt(`记住，${preference}`, {}, undefined, true)
+    expect(remembered).toBe(true)
+    const state = await agent.learning(id, {})
+    expect(state).toMatchObject({ enabled: false, entries: [{ text: preference, source: 'user', scope: 'personal', via: 'chat' }] })
+    expect(await agent.talk(id, {})).toMatchObject([{ turn, parts: [{ is: 'asked' }, { is: 'said' }], ended: { outcome: 'done' } }])
+    expect(JSON.stringify(await agent.talk(id, { principal: holder('another') }))).not.toContain(preference)
+    expect((await receipt((await agent.prompt('现在画什么？')).turn)).reply).not.toContain(preference)
+    await agent.learn(id, state.revision, { op: 'enable', enabled: true }, {})
+    expect((await receipt((await agent.prompt('我的偏好呢？')).turn)).reply).toContain(preference)
+  })
+
+  it('withdraws a deleted personal preference from an earlier project, including its conversation recap', async () => {
+    const { agent, session, receipt, use, grants } = await setup({
+      models: fauxAgentModels([replySeeing(preference), replySeeing(preference)]),
+    })
+    const id = session.documentId
+    await agent.learn(id, 0, { op: 'enable', enabled: true }, {})
+    await agent.prompt(`记住：${preference}`)
+    expect((await receipt((await agent.prompt('说说风格')).turn)).reply).toContain(preference)
+    const other = await openSession(join(dir, 'other'), grants)
+    use(other)
+    const shared = await agent.learning(other.documentId, {})
+    await agent.learn(other.documentId, shared.revision, { op: 'forget', id: shared.entries[0]!.id }, {})
+    use(session)
+    expect((await receipt((await agent.prompt('再说一次')).turn)).reply).not.toContain(preference)
+  })
+
+  it('does not let a model turn its own guess into a preference', async () => {
+    const models = fauxAgentModels([calls(['learn', { item: { kind: 'memory', text: preference } }]), fauxAssistantMessage('好')])
+    const { agent, registry, receipt, session } = await setup({ models })
+    registry.register(learn)
+    await agent.learn(session.documentId, 0, { op: 'enable', enabled: true }, {})
+    await receipt((await agent.prompt('看一下画面')).turn)
+    expect((await agent.learning(session.documentId, {})).entries).toEqual([])
+  })
+
   it('offers learning only when enabled and reads the saved method on demand in a fresh conversation', async () => {
     const requests: string[] = []
     const record =
@@ -486,8 +525,24 @@ describe('private project learning', () => {
     const ask = async (text: string) => receipt((await agent.prompt(text)).turn)
     await ask('记一下水面风格')
     const id: string = (await agent.learning(session.documentId, {})).entries[0]!.id
-    await ask('换一种水面风格')
+    await ask('更新记忆，把水面风格换成银色')
     expect((await ask('现在偏好什么？')).reply).toBe('银色')
+  })
+
+  it('refuses a guessed revision even when the model knows the id of its earlier note', async () => {
+    const models = fauxAgentModels([
+      calls(['learn', { item: { kind: 'memory', text: preference } }]),
+      fauxAssistantMessage('已保存'),
+      () => fauxAssistantMessage(fauxToolCall('learn', { id, item: { kind: 'memory', text: '改为紫色' } }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('好'),
+    ])
+    const { agent, registry, session, receipt } = await setup({ models })
+    registry.register(learn)
+    await agent.learn(session.documentId, 0, { op: 'enable', enabled: true }, {})
+    await receipt((await agent.prompt('记一下水面的风格')).turn)
+    const id = (await agent.learning(session.documentId, {})).entries[0]!.id
+    await receipt((await agent.prompt('这张海报用了哪些颜色？')).turn)
+    expect((await agent.learning(session.documentId, {})).entries).toMatchObject([{ id, text: preference }])
   })
 
   it('can propose learning in review mode without writing it or copying the entry into activity', async () => {

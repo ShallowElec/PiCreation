@@ -2,6 +2,7 @@
  * Where a person writes to 小派, under the conversation (Talk.tsx). It shares its draft with the studio. Enter sends or
  * steers, Shift+Enter adds a line, ↑ and ↓ recall earlier prompts, and Escape closes the conversation.
  */
+import { directMemory } from '@picreation/kernel/shared/learning'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -21,6 +22,7 @@ import { hasTalk, Talk } from './Talk'
 import { asksPerson, ownQuestions } from './conversation'
 import { Materials, TaskActions } from './TaskActions'
 import { useCutDesk } from './useCutDesk'
+import { useLearning } from './useLearning'
 import './presence.css'
 
 const NONE: Point[] = []
@@ -89,13 +91,18 @@ export function PromptLine({
   }, [revisit])
   const resumed = at >= 0 && prompts[at]?.resumed
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
+  const memory = shown && directMemory(text) !== undefined
+  const proposedMemory = shown && proposal && directMemory(proposal.text) !== undefined
+  const visible = useStore(store, (s) => s.agentLine && !s.exportDialog && s.online)
+  const learning = useLearning(store, open && visible)
+  const mayRemember = canAsk && principal.kind !== 'agent' && (!learning.owner || !learning.disabled)
   const here = usePromptScope(store, open && workspace === 'edit')
-  const correction = open && !resumed && !answers ? restoreFor(text, here, desk) : undefined
+  const correction = open && !memory && !resumed && !answers ? restoreFor(text, here, desk) : undefined
   const clarify = correction && 'message' in correction ? correction : undefined
   const inspect = pending ?? clarify?.visit ?? recent
   const blocked = clarify ? (loading ? '正在读取剪辑改动…' : (error ?? clarify.message)) : undefined
   // An answer goes on from its question, and points at what that did.
-  const points = useStore(store, () => (open && !signedOut && !answers && !resumed ? pointsOf(store, here) : NONE))
+  const points = useStore(store, () => (open && !signedOut && !memory && !answers && !resumed ? pointsOf(store, here) : NONE))
   const sees = useStore(store, seesPictures)
   /** What the person put in or left out of the next question, by what it points at. */
   const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map())
@@ -116,19 +123,21 @@ export function PromptLine({
   /** Only the explicit draft button can send a proposal. */
   const send = async (suggestion?: typeof proposal, byKey = false) => {
     const words = (suggestion?.text ?? text).trim()
-    if (!words || !canAsk || signedOut || (!suggestion && resumed)) return
-    if (!suggestion && reply.current?.(byKey)) return
-    if (!suggestion && blocked) return act.tell({ message: blocked })
+    const note = suggestion ? proposedMemory : memory
+    if (!words || !canAsk || (note ? !mayRemember : signedOut) || (!suggestion && resumed)) return
+    if (!suggestion && !note && reply.current?.(byKey)) return
+    if (!suggestion && !note && blocked) return act.tell({ message: blocked })
     const restore = correction && 'desk' in correction ? correction : undefined
     // A mark is of the cut as it is now; the moment alone holds while 小派 goes on cutting.
     const isMarked = points.some((point) => point.sends.cut && point.part !== 'time' && goes(point))
     const from = suggestion ? undefined : { location: isMarked && !restore ? here : undefined, restore }
-    if (!(await act.askAgent(store, words, from, answers || suggestion ? undefined : pointedBy(store, points, goes, isOut)))) return
+    const sent = await act.askAgent(store, words, from, note || answers || suggestion ? undefined : pointedBy(store, points, goes, isOut))
+    if (!sent) return
     if (suggestion) {
       if (store.state.agentDrafts[0] === suggestion) dismissDraft()
       return
     }
-    setChoices(new Map())
+    if (sent !== 'remembered') setChoices(new Map())
     setAt(-1)
   }
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -189,12 +198,13 @@ export function PromptLine({
     <Line closing={!open} onGone={gone} onEscape={() => close(true)} field={field} quiet={quiet}>
       <Talk
         store={store}
+        learning={learning}
         job={materials || undefined}
         answering={{
           foot,
           reply,
-          // What the field does not show is not said.
-          words: signedOut || resumed ? '' : text,
+          // An explicit note never rides along with a model's approval or refusal.
+          words: signedOut || resumed || memory ? '' : text,
           sent: (word) => {
             if (store.state.agentDraft.trim() === word) store.set({ agentDraft: '' })
             setAt(-1)
@@ -222,10 +232,10 @@ export function PromptLine({
             <button
               type="button"
               className="btn small"
-              disabled={signedOut || sending || !proposal.text.trim()}
+              disabled={(proposedMemory ? !mayRemember : signedOut) || sending || !proposal.text.trim()}
               onClick={() => void send(proposal)}
             >
-              发送草稿
+              {proposedMemory ? '保存草稿为个人记忆' : '发送草稿'}
             </button>
           </div>
         )}
@@ -246,7 +256,7 @@ export function PromptLine({
               }}
             />
           )}
-          {!signedOut && !running && !answers && workspace === 'edit' && !covered && (
+          {!signedOut && !memory && !running && !answers && workspace === 'edit' && !covered && (
             <button
               type="button"
               className="agent-review"
@@ -265,9 +275,9 @@ export function PromptLine({
           {tasks}
           {begun && materials}
         </div>
-        {signedOut ? (
+        {signedOut && (
           <div className="agent-note">
-            {mayLogin ? '先登录一个模型提供商' : '请项目所有者先登录一个模型提供商'}
+            {mayLogin ? '对话前请先登录模型提供商' : '请项目所有者先登录一个模型提供商'}
             {mayLogin && (
               <button
                 className="link"
@@ -280,16 +290,25 @@ export function PromptLine({
                 去设置
               </button>
             )}
+            {!memory && <small>不用登录也能说「记住，…」保存个人记忆。</small>}
           </div>
-        ) : (
-          <textarea
-            ref={field}
-            rows={1}
-            className="agent-field"
-            value={text}
-            readOnly={resumed}
-            placeholder={
-              asks
+        )}
+        {(memory || proposedMemory) && (
+          <div className="agent-note">
+            「记住，…」只保存为个人记忆。仅在你允许使用个人记忆的项目中，相关内容会随提问发给所选模型平台。
+            {learning.owner && learning.reading && <small role="status">正在读取记忆与技能…</small>}
+          </div>
+        )}
+        <textarea
+          ref={field}
+          rows={1}
+          className="agent-field"
+          value={text}
+          readOnly={resumed}
+          placeholder={
+            signedOut
+              ? '记住，我不要紫色调'
+              : asks
                 ? '或者直接说你想怎么做…'
                 : running
                   ? '补充一句，小派会接着做…'
@@ -298,19 +317,18 @@ export function PromptLine({
                     : spoken
                       ? '接着说…'
                       : '告诉小派你想做什么…'
-            }
-            aria-label="对小派说"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => {
-              setAt(-1)
-              const agentDraft = e.target.value
-              const pin = running && !manual && here && refersToClip.test(agentDraft.trimStart())
-              store.set({ agentDraft, ...(pin && { agentManual: running.turn, agentSeek: null }) })
-            }}
-            onKeyDown={keys}
-          />
-        )}
+          }
+          aria-label="对小派说"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => {
+            setAt(-1)
+            const agentDraft = e.target.value
+            const pin = running && !manual && here && refersToClip.test(agentDraft.trimStart())
+            store.set({ agentDraft, ...(pin && { agentManual: running.turn, agentSeek: null }) })
+          }}
+          onKeyDown={keys}
+        />
         <span className="agent-ends">
           {running && !work?.stopped && !editing && (
             <button className="pill" onClick={() => void api.stopAgent(running.turn).catch(act.failed)}>
@@ -318,15 +336,17 @@ export function PromptLine({
               停止
             </button>
           )}
-          {!signedOut && (!running || !!text.trim()) && (
+          {(!running || !!text.trim()) && (
             <button
               type="button"
-              className={answers ? 'btn small' : 'btn small primary'}
-              disabled={!text.trim() || !canAsk || resumed || sending || running?.stopping || !!blocked}
+              className={(answers || signedOut) && !memory ? 'btn small' : 'btn small primary'}
+              disabled={
+                !text.trim() || !canAsk || resumed || sending || (memory ? !mayRemember : signedOut || running?.stopping || !!blocked)
+              }
               onClick={() => void send()}
             >
               {correction && <icon.Undo />}
-              {answers ? '先不做，发送' : '发送'}
+              {memory || signedOut ? '保存个人记忆' : answers ? '先不做，发送' : '发送'}
             </button>
           )}
         </span>

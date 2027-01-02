@@ -6,13 +6,13 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto'
 import { closeSync, fstatSync, linkSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentSecrets } from '@picreation/agent'
 import { z } from 'zod'
-import { Held, takeLock } from './lock'
+import { lockOnceFree } from './lock'
+import { lockPrivateFolders, privateAgentFiles, type AgentFileKind } from './projectFiles'
 import { KernelError } from './shared/rpc'
 
 /** Every plugin's credentials, by plugin id, then by the key its manifest gives them. */
@@ -74,41 +74,47 @@ async function machine(): Promise<string> {
 }
 
 const VERSION = 1
+/** Only notebooks and interrupted requests use this marker. A missing key must never select the machine key. */
+const AGENT_FILE_VERSION = 2
 /** version, salt, iv, tag, then the encrypted JSON. */
 const [SALT, IV, TAG] = [16, 12, 16]
+
+function vaultBytes(file: string) {
+  return readFile(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+}
 
 /**
  * An AES-256-GCM file whose key is derived from this machine and account, with a salt of its own. A file copied to
  * another machine or account does not open, and the secrets never sit in plain text on disk; anyone who can run
  * programs as this user can still read them, which only an OS keychain prevents.
  */
-export function machineVault(file: string, seed: () => Promise<string> = machine): SecretStore {
+export function machineVault(file: string, seed: () => Promise<string> = machine, version = VERSION): SecretStore {
   return {
     async load() {
-      const data = await readFile(file).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return null
-        throw error
-      })
-      return data ? unseal(data, await seed()) : {}
+      const data = await vaultBytes(file)
+      return data ? unseal(data, await seed(), version) : {}
     },
     async save(secrets) {
-      await replace(file, seal(secrets, await seed()))
+      await replace(file, seal(secrets, await seed(), version))
     },
   }
 }
 
 /** `secrets` encrypted with a key made from `seed` and a salt of their own, as a vault file holds them. */
-function seal(secrets: Secrets, seed: string): Buffer {
+function seal(secrets: Secrets, seed: string, version = VERSION): Buffer {
   const salt = randomBytes(SALT)
   const iv = randomBytes(IV)
   const cipher = createCipheriv('aes-256-gcm', scryptSync(seed, salt, 32), iv)
   const body = Buffer.concat([cipher.update(JSON.stringify(secrets), 'utf8'), cipher.final()])
-  return Buffer.concat([Buffer.of(VERSION), salt, iv, cipher.getAuthTag(), body])
+  return Buffer.concat([Buffer.of(version), salt, iv, cipher.getAuthTag(), body])
 }
 
 /** The secrets `seal` made `data` of with `seed`; throws for a file another seed made, or one changed since. */
-function unseal(data: Buffer, seed: string): Secrets {
-  if (data[0] !== VERSION) throw new Error(`the credentials file has version ${data[0]}, this app reads ${VERSION}`)
+function unseal(data: Buffer, seed: string, version = VERSION): Secrets {
+  if (data[0] !== version) throw new Error(`the credentials file has version ${data[0]}, this app reads ${version}`)
   const salt = data.subarray(1, 1 + SALT)
   const iv = data.subarray(1 + SALT, 1 + SALT + IV)
   const tag = data.subarray(1 + SALT + IV, 1 + SALT + IV + TAG)
@@ -131,7 +137,7 @@ const KEY_BYTES = 32
  * The vault key kept in `file`: 32 random bytes, readable by this user only, made on first use; one of another length,
  * or that others may read, is refused. Read at once, as a person's vault is read where the kernel answers at once.
  */
-function readKey(file: string): string {
+function readKey(file: string, create = true): string {
   const read = () => {
     const handle = openSync(file, 'r')
     try {
@@ -149,7 +155,7 @@ function readKey(file: string): string {
   try {
     return read()
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (!create || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
   // Written whole, then linked into place, which fails if it is there: of two starts making it at once, one key is kept
   // and both read it, never a half-written file.
@@ -173,6 +179,73 @@ export function keyFile(file: string): () => Promise<string> {
   return async () => readKey(file)
 }
 
+/** A different project or account may already need this key. Inspect only the version byte, never its contents. */
+async function firstWriteKey(key: string, kind: AgentFileKind) {
+  try {
+    return readKey(key, false)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  const unlock = await lockPrivateFolders(dirname(key))
+  try {
+    const version = Buffer.alloc(1)
+    for await (const path of privateAgentFiles(dirname(key), kind)) {
+      const file = await open(path)
+      try {
+        const { bytesRead } = await file.read(version, 0, 1, 0)
+        // A concurrent first save may have installed the key since the initial read.
+        if (bytesRead && version[0] === AGENT_FILE_VERSION) return readKey(key, false)
+      } finally {
+        await file.close()
+      }
+    }
+    return readKey(key)
+  } finally {
+    await unlock()
+  }
+}
+
+/** Migrate only a record that both the original machine and its owner can read, in one atomic replacement. */
+export function agentVault(file: string, dataDir: string, kind: AgentFileKind) {
+  const key = join(dataDir, `agent-${kind}.key`)
+  let opened: string | undefined
+  const forWrite = async () => {
+    // A later edit of a paused task must not silently switch to a replacement key.
+    if (opened === undefined) opened = await firstWriteKey(key, kind)
+    else if (readKey(key, false) !== opened) throw new Error('the agent file key changed')
+    return opened
+  }
+  const { save } = machineVault(file, forWrite, AGENT_FILE_VERSION)
+  return {
+    /** Invalidate cached tasks on key loss. The next load reports the failure to their owner. */
+    keyAvailable() {
+      try {
+        return readKey(key, false) === opened
+      } catch {
+        return false
+      }
+    },
+    async load<T>(parse: (saved: Secrets) => T): Promise<{ value: T; warning?: string } | undefined> {
+      const data = await vaultBytes(file)
+      if (!data) return undefined
+      if (data[0] === VERSION) {
+        const saved = unseal(data, await machine())
+        const value = parse(saved)
+        try {
+          await save(saved)
+        } catch {
+          // Keeping a verified record read-only is not the same as losing access to the person's private context.
+          return { value, warning: '旧版记录未能迁移。请先备份数据文件夹，检查密钥、磁盘空间和写入权限后重试。' }
+        }
+        return { value }
+      }
+      opened = readKey(key, false)
+      return { value: parse(unseal(data, opened, AGENT_FILE_VERSION)) }
+    },
+    save,
+  }
+}
+
 /** One person's secrets as the kernel uses them: read at once, changed one change after another. */
 export interface Vault {
   /** The secrets kept now. */
@@ -180,10 +253,6 @@ export interface Vault {
   /** Saves `change` of the secrets kept now, after the changes asked for before it, and answers what it saved. */
   change(change: (secrets: Secrets) => Secrets): Promise<Secrets>
 }
-
-/** How long a change waits for another kernel's change of the same vault, which takes milliseconds, and how often it looks. */
-const VAULT_WAIT_MS = 5000
-const VAULT_RETRY_MS = 20
 
 /**
  * What the server keeps for a person at the top of their folder: their vault and its key (`personVault`), their
@@ -198,17 +267,6 @@ export const PERSON_FILES = {
   sources: 'sources',
   activity: 'activity.jsonl',
 } as const
-
-/** Takes the lock `lock` of a file in a person's folder, once another of their kernels writing that has let it go. */
-export async function lockOnceFree(lock: string): Promise<() => Promise<void>> {
-  for (const deadline = Date.now() + VAULT_WAIT_MS; ; await delay(VAULT_RETRY_MS)) {
-    try {
-      return await takeLock(lock)
-    } catch (error) {
-      if (!(error instanceof Held) || Date.now() > deadline) throw error
-    }
-  }
-}
 
 /**
  * The vault of one person on a server, in their folder `dir`: `vault/credentials.bin`, keyed by `vault.key` beside it

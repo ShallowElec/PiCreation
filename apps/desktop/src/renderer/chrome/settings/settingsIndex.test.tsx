@@ -104,6 +104,8 @@ it.each<[string, string, string, Where]>([
   ['where projects are kept, by 文件夹', '文件夹', '通用', { place: 'settings', section: 'general', setting: 'projects' }],
   ['the log, by its name', '日志', '引擎与平台', { place: 'engines', section: 'engine', setting: 'logs' }],
   ['where to manage private learning', '小派 记忆', '小派', { place: 'settings', section: 'agent' }],
+  ['where to review memory suggestions', '小派记得的', '小派', { place: 'settings', section: 'agent' }],
+  ['the memory section by the former switch label', '允许小派学习', '小派', { place: 'settings', section: 'agent' }],
   ['the agent section rather than token creation', '移除 Codex', '外部 Agent', { place: 'settings', section: 'external-agents' }],
   ['where to disconnect Claude Code', 'Claude Code 断开', '外部 Agent', { place: 'settings', section: 'external-agents' }],
 ])('search finds %s', (_, query, at, where) => {

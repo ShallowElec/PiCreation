@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import type { AgentService } from '../agentService'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
 import { sourceRefusal, withKeptSources } from '../keptSources'
+import { learningEvidence } from '../learningEvidence'
 import type { KernelParts } from '../parts'
 import { othersPictures } from '../othersPictures'
 import { EVENTS, type Channel, type Session } from '../shared/api'
@@ -43,6 +45,7 @@ export function documentRoutes(
     | 'keptSource'
   >,
   takeNotice: () => Pick<Session, 'notice' | 'lostTasks'>,
+  agent: Pick<AgentService, 'observeLearning'>,
 ): Handlers<typeof documentCalls> {
   const {
     current,
@@ -155,22 +158,31 @@ export function documentRoutes(
       }
       // A recipe set to a model the person brought in a file of theirs carries that file, as the card made of it does.
       const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
-      if (!(kept instanceof Promise)) {
-        const outcome = s.execute(kept, ctx.principal)
-        if (outcome.ok && request.command === 'film.save') {
-          // A writer may immediately close the project when this returns. The newest write has this edit too.
-          const failure = await s.written(s.bus.rev).then(
-            () => undefined,
-            (error: unknown) => told(because('项目未保存到磁盘', error), accountNeeded, ctx.principal?.scopes.includes('admin')),
-          )
-          if (failure) return { ok: false, code: 'unsaved', message: failure.message, detail: failure.detail, rev: outcome.rev }
-        }
-        return outcome
-      }
-      const sent = await kept
+      const sent = kept instanceof Promise ? await kept : kept
       const now = current()
       if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
-      return s.execute(sent, ctx.principal)
+      const before = s.bus.document
+      const outcome = s.execute(sent, ctx.principal)
+      if (!outcome.ok) return outcome
+      // Capture both sides before a film write yields to another person's edit.
+      const after = s.bus.document
+      if (request.command === 'film.save') {
+        // A writer may immediately close the project when this returns. The newest write has this edit too.
+        const failure = await s.written(s.bus.rev).then(
+          () => undefined,
+          (error: unknown) => told(because('项目未保存到磁盘', error), accountNeeded, ctx.principal?.scopes.includes('admin')),
+        )
+        if (failure) return { ok: false, code: 'unsaved', message: failure.message, detail: failure.detail, rev: outcome.rev }
+      }
+      try {
+        const evidence = learningEvidence(ctx, sent, before, after)
+        // Once the page has the answer it can close this project, cancelling unfinished notebook writes.
+        if (evidence) await agent.observeLearning(s, ctx, evidence)
+      } catch {
+        // The edit succeeded. A private notebook failure must neither invite a retry nor expose its contents.
+        logs.add('kernel', 'warn', 'could not update private suggestions')
+      }
+      return outcome
     },
     undo: (baseRev, options, ctx) => undoAsking(undoing(ctx), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
     redo: (baseRev, options, ctx) =>

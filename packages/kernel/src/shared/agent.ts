@@ -176,6 +176,8 @@ export type AgentRecovery =
 /** The turn that words began or joined; `unreviewed`, they asked for 先审后改 and joined one that began without it. */
 export interface Begun {
   turn: string
+  /** A private note was saved locally; no model turn started and nothing was sent to an active one. */
+  remembered?: true
   unreviewed?: true
 }
 
