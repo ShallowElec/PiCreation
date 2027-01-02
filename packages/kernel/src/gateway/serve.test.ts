@@ -19,7 +19,11 @@ import type { ProjectEntry } from './projects'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
 /** Interrupt one look into the trash, move of a project, or read of a person's preferences. */
-const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null; moved?: () => Promise<void> } => ({ meanwhile: null }))
+const trashing = vi.hoisted(
+  (): { meanwhile: (() => Promise<void>) | null; restoring?: (to: string) => Promise<void>; moved?: () => Promise<void> } => ({
+    meanwhile: null,
+  }),
+)
 const reading = vi.hoisted((): { prefs?: () => Promise<void> } => ({}))
 /** While set, what each write of the file named waits for, and how many do. */
 const saving = vi.hoisted((): { file: string; held: Promise<void> | null; waiting: number } => ({ file: '', held: null, waiting: 0 }))
@@ -48,6 +52,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return fs.readFile(path, ...rest)
     }) as typeof fs.readFile,
     rename: async (from: string, to: string) => {
+      if (trashing.restoring && basename(dirname(from)) === '.trash') {
+        const { restoring } = trashing
+        delete trashing.restoring
+        await restoring(to)
+      }
       await fs.rename(from, to)
       if (trashing.moved && [from, to].some((path) => basename(dirname(path)) === '.trash')) {
         const { moved } = trashing
@@ -87,6 +96,7 @@ beforeEach(async () => {
   space = { free: 500e9, total: 1000e9 }
   diskHeld = null
   delete reading.prefs
+  delete trashing.restoring
   delete trashing.moved
 })
 afterEach(async () => {
@@ -991,6 +1001,55 @@ describe("a server's people and their projects", () => {
     expect((await opened(again.url, before.id, guest)).heard.project).toBe(join(root, before.folder))
     expect(await ask(again.url, ids[0]!, cookie, { op: 'restore', account, batch: after.trashed })).toEqual({ value: null })
     expect((await opened(again.url, after.id, guest)).heard.project).toBe(join(root, after.folder))
+  })
+
+  it('waits for a new project to finish before restoring one under the same name', async () => {
+    const { url, cookie, ids } = await serverWith(1, 8, ['projects/未命名项目'])
+    const [a, b] = ids as [string, string]
+    const account = await ownerId()
+    const dir = await folderOf(b)
+    await opened(url, a, cookie)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir })
+    const release = holdWrites('project.json')
+    const making = ask(url, a, cookie, { op: 'create', account })
+    await vi.waitUntil(() => saving.waiting === 1)
+    const restore = { op: 'restore', account, batch: (value as { batch: string }).batch }
+    const sent = await post(url, `/p/${a}/ask?sent`, cookie, JSON.stringify(restore))
+    const restored = sent.json() as ReturnType<typeof ask>
+    // The list follows the restore over IPC while the new project's first save is still pending.
+    const during = await ask(url, a, cookie, { op: 'list', account })
+    release()
+    const made = (await making).value as { navigate: string }
+    expect(await restored).toEqual({ value: null })
+    expect(during.value).toMatchObject([{ dir: await folderOf(a) }])
+    expect(await folderOf(made.navigate.split('/')[2]!)).toBe(dir)
+    expect(await folderOf(b)).toBe(`${dir} 2`)
+  })
+
+  it('keeps a restore retryable with its links when another folder takes the destination just before the rename', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const account = await ownerId()
+    const dir = await folderOf(b)
+    const links = join(root, 'kernels', b, 'shares')
+    const shares = new Shares(links, () => undefined)
+    await shares.load()
+    const share = await shares.create(dir, '作品', [])
+    await opened(url, a, cookie)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir })
+    const restore = { op: 'restore', account, batch: (value as { batch: string }).batch }
+    await mkdir(dir)
+    trashing.restoring = async (to) => {
+      await mkdir(to)
+      await writeFile(join(to, 'keep'), 'other project')
+    }
+    expect((await ask(url, a, cookie, restore)).error).toBeDefined()
+    expect(await ask(url, a, cookie, restore)).toEqual({ value: null })
+    expect(await readFile(join(`${dir} 2`, 'keep'), 'utf8')).toBe('other project')
+    expect(await folderOf(b)).toBe(`${dir} 3`)
+    const restored = new Shares(links, () => undefined)
+    await restored.load()
+    expect(restored.list(`${dir} 3`)).toEqual([share])
   })
 
   it('recovers the exact free name chosen by a restore interrupted just after the rename', async () => {

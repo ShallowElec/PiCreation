@@ -182,7 +182,8 @@ export class Lifecycle {
         return this.#inTurn(project, () => this.#trash(account, project))
       }
       case 'restore':
-        await this.#restore(account, ask.batch)
+        // Choose and claim a free name in the same turn as a new project would.
+        await this.forAccount(account, () => this.#restore(account, ask.batch))
         return null
       case 'forget': {
         const project = await this.#owned(account, ask.dir)
@@ -596,17 +597,26 @@ export class Lifecycle {
       )
         throw new KernelError('not-found', NOT_IN_TRASH)
       const from = project.folder
-      let to = join(into, name)
+      const original = join(into, name)
+      let to = original
       for (let n = 2; (await exists(join(root, to))) || projects.at(to) || this.#adding.has(to); n++) to = join(into, `${name} ${n}`)
+      let following = false
       try {
         // Reserve the exact destination, including a suffix when the old name was taken.
         await projects.trash(project, to, batch)
         await kernels.alone(project.id, async () => {
-          if (to !== join(into, name)) await this.#keptFollows(project, join(root, into, name), join(root, to))
+          if (to !== original) {
+            following = true
+            await this.#keptFollows(project, join(root, original), join(root, to))
+          }
           await rename(join(root, from), join(root, to))
         })
       } catch (error) {
-        await this.#settle(project, batch)
+        // Unlike a restart, we know which end we started at, even when someone else took the destination.
+        if (await exists(join(root, from))) {
+          await projects.trash(project, from, batch)
+          if (following) await this.#keptFollows(project, join(root, to), join(root, original))
+        } else await this.#settle(project, batch)
         throw error
       }
       await projects.trash(project, to)
