@@ -160,7 +160,7 @@ it('keeps both files marked as waiting when the server answers two clicks in rev
     }
   }
   vi.stubGlobal('document', { createElement: () => new Part() })
-  onTestFinished(() => vi.unstubAllGlobals())
+  onTestFinished(() => void vi.unstubAllGlobals())
   let drawn = Promise.withResolvers<Part[]>()
   mount(document.createElement('main'))
   const rows = await drawn.promise
