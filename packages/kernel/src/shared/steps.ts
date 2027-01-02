@@ -358,7 +358,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * they run, and a picture put back before the step brings back what was made from it. The output only names the one
  * chosen: an undo of the choice, once the step ran again, leaves the new file there beside the old one's size and call.
  */
-function usedOf(output: Output | undefined, input: string, call: StepCallRecord): StepResult | undefined {
+export function usedOf(output: Output | undefined, input: string, call: StepCallRecord): StepResult | undefined {
   const made = resultsOf(output)
   const chosen = made.find((r) => isSame(r, output)) ?? made.find((r) => r.asset === output?.asset)
   const from = [...(chosen ? [chosen] : []), ...made].filter((r) => r.made.input === input)

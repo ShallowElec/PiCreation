@@ -49,7 +49,7 @@ import { invalidParams } from './shared/nodeTypes'
 import { readiness } from './shared/readiness'
 import { inWords, UNKNOWN } from './shared/reason'
 import { resolveRefs } from './shared/refs'
-import { isSame, mapCalls, type Output, type StepCallRecord } from './shared/steps'
+import { callOf, isSame, mapCalls, usedOf, type Output, type StepCallRecord } from './shared/steps'
 import { newTakes, otherLength } from './shared/takes'
 import type { StoredCut } from './shared/timeline'
 import { keepWordsOnUndo } from './shotCommands'
@@ -97,12 +97,20 @@ function canRestoreChoice({ before, after }: Change, writes: readonly Change[], 
     if (!choice?.after || !('params' in choice.after)) continue
     const expected = (choice.after.params as ImageParams).outputs[id]!
     if (!isSame(prior, expected) || !equal(prior.variants, selected.variants)) return false
-    const uses = (p: ImageParams, { variants: _variants, ...result }: Output) => {
+    const uses = (p: ImageParams, { variants: _variants, ...result }: Output, recorded: Change['before']) => {
       const link = stepChain(p).find((item) => item.step.id === id)
-      if (!link?.step.on || link.input !== expected.made.input || link.step.kind !== expected.made.step.kind) return false
-      return equal(link.used, result) && project.peekAsset(result.asset) && (!result.poster || project.peekAsset(result.poster))
+      if (!link || link.step.kind !== expected.made.step.kind || !recorded || !('params' in recorded)) return false
+      // The turn can itself switch the step on or change what feeds it. A later edit doing so must still stand.
+      const saved = recorded.params as ImageParams
+      if (saved.steps?.find((s) => s.id === id)?.on !== link.step.on) return false
+      let used = link.used
+      if (link.input !== expected.made.input) {
+        if (stepChain(saved).find((item) => item.step.id === id)?.input !== link.input) return false
+        used = usedOf(link.output, expected.made.input, callOf(link.step))
+      }
+      return equal(used, result) && project.peekAsset(result.asset) && (!result.poster || project.peekAsset(result.poster))
     }
-    if (!uses(current, prior) || !uses(next, selected)) return false
+    if (!uses(current, prior, writes.at(-1)?.after) || !uses(next, selected, writes[0]?.before)) return false
   }
   return true
 }

@@ -5019,6 +5019,76 @@ describe('Session', () => {
         expect([shownResult(image()!)!.asset, choices(image()!)]).toEqual([made, [made, old]])
       })
 
+      it('restores a disabled step when the same turn enabled it and ran it with new settings', async () => {
+        const { session, id, idle, image, run } = await edited([step('s')])
+        await run()
+        const old = shownResult(image()!)!.asset
+        const off = { ...step('s'), on: false }
+        session.execute({ command: 'image.setSteps', args: { id, steps: [off] } }, undefined)
+        const base = shownResult(image()!)!.asset
+        const on = step('s', FREE, { brightness: 1 })
+        session.turnBegan(pia.turn, pia.actor)
+        session.bus.execute({ command: 'image.setSteps', args: { id, steps: [on] }, ...pia })
+        session.runSteps(id, pia)
+        await idle()
+        session.turnEnded(pia.turn, '小派：开启调色')
+        const made = shownResult(image()!)!.asset
+        expect(session.bus.undo(user)).toMatchObject({ ok: true })
+        expect([image()!.steps, shownResult(image()!)!.asset, image()!.outputs['s']!.asset]).toEqual([[off], base, old])
+        expect(session.redo('user')).toMatchObject({ ok: true })
+        expect([image()!.steps, shownResult(image()!)!.asset, choices(image()!)]).toEqual([[on], made, [made, old]])
+      })
+
+      it('leaves a step disabled by the person after the turn with its chosen result intact', async () => {
+        const { session, id, idle, image, run } = await edited([step('s', PAID)])
+        await run()
+        session.turnBegan(pia.turn, pia.actor)
+        session.runSteps(id, pia, again)
+        await idle()
+        session.turnEnded(pia.turn, '小派：放大')
+        const made = shownResult(image()!)!.asset
+        const off = { ...step('s', PAID), on: false }
+        session.execute({ command: 'image.setSteps', args: { id, steps: [off] } }, undefined)
+        expect(session.bus.undoTurn(pia.turn, user)).toMatchObject({ ok: false, code: 'conflict' })
+        expect([image()!.steps, image()!.outputs['s']!.asset]).toEqual([[off], made])
+      })
+
+      it('shows the new paid result when the upstream step regenerated a previous input', async () => {
+        const a = picture()
+        let toneA = true
+        const make: MakeStep = async (s, input) => {
+          const result = await makeOne(s, input)
+          if (s.id === 'tone' && toneA) await writeFile(result.made.outputs[0]!.path, a)
+          return result
+        }
+        const using = { ...backends, steps: stepsOf(make) }
+        const chain = (brightness: number) => [step('tone', FREE, { brightness }), step('s', PAID)]
+        const { session, id, run, image } = await edited(chain(0), {}, using)
+        await run()
+        const oldA = shownResult(image()!)!.asset
+        toneA = false
+        session.execute({ command: 'image.setSteps', args: { id, steps: chain(1) } }, undefined)
+        await run()
+        const oldB = shownResult(image()!)!.asset
+        await session.close()
+        const reopened = await open(APP_NODE_TYPES, using)
+        const active = reopened.session
+        const saved = () => readImage(active.bus.document.nodes[id])!
+        toneA = true
+        active.turnBegan(pia.turn, pia.actor)
+        active.bus.execute({ command: 'image.setSteps', args: { id, steps: chain(0) }, ...pia })
+        active.runSteps(id, pia)
+        await reopened.idle()
+        active.turnEnded(pia.turn, '小派：调色后重绘')
+        const [made, ...kept] = choices(saved())
+        expect(kept).toEqual([oldB, oldA])
+        expect(shownResult(saved())!.asset).toBe(made)
+        expect(active.bus.undo(user)).toMatchObject({ ok: true })
+        expect(shownResult(saved())!.asset).toBe(oldB)
+        expect(active.redo('user')).toMatchObject({ ok: true })
+        expect(shownResult(saved())!.asset).toBe(made)
+      })
+
       it('keeps the two sides of a tone change but not subsequent slider previews across a restart', async () => {
         const { session, id, idle, image, run } = await edited([step('s')])
         vi.useFakeTimers({ toFake: ['Date'] })

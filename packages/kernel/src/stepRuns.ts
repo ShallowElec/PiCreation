@@ -41,6 +41,7 @@ import {
   shown,
   stepsOf,
   stepsToRun,
+  usedOf,
   withResults,
   worksAtOnce,
   type Link,
@@ -829,8 +830,9 @@ export class StepRuns {
     const prior = (r: StepResult) => isSame(r, previous) && r.made.input === link.input
     const index = variants.findIndex(prior)
     if (index < 1 || variants.findLastIndex(prior) !== index) return store(output)
-    const started = stepChain(start).find((l) => l.step.id === step.id)
-    const held = link.input !== output.made.input || !isSame(previous, started?.used) || !equal(callOf(link.step), output.made.step)
+    // An upstream step may have changed the input during this very run. Compare choices on the input actually read.
+    const started = usedOf(start.outputs[step.id], output.made.input, output.made.step)
+    const held = link.input !== output.made.input || !isSame(previous, started) || !equal(callOf(link.step), output.made.step)
     // Only the two choices are retained across slider changes. Other instantaneous previews still expire normally.
     const keep = (result: StepResult): StepResult => ({ ...result, made: { ...result.made, kept: true } })
     const old = keep(variants[index]!)
