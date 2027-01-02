@@ -89,8 +89,8 @@ describe('recolouring a selection', () => {
     recolorInPlace(image, grays(255, 255), color)
     const [dark, light] = firsts(image)
     expect(light).toBeGreaterThan(dark!)
-    if (color === '#000000') expect(light).toBeLessThan(50)
-    else expect(dark).toBeGreaterThan(205)
+    const furthestFromTarget = color === '#000000' ? light : 255 - dark!
+    expect(furthestFromTarget).toBeLessThan(50)
   })
 
   it('leaves every channel alone when the mask is empty', () => {
