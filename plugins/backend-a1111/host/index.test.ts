@@ -149,6 +149,23 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     expect(received[0]?.headers.authorization).toBe(`Basic ${Buffer.from('me:secret').toString('base64')}`)
   })
 
+  it('identifies renamed checkpoints for the library by full SHA-256, never by a short hash', async () => {
+    const sha256 = 'ab'.repeat(32)
+    const { url } = await webui({
+      ...LISTS,
+      'GET /sdapi/v1/sd-models': () => [
+        { ...MODELS[0], sha256: sha256.toUpperCase() },
+        { ...MODELS[1], sha256: sha256.slice(0, 10) },
+      ],
+    })
+    const backend = new WebUiBackend(credentials({ url }))
+    await backend.refresh()
+    const [known, short] = backend.catalog().models
+    expect(known).toMatchObject({ id: 'sd_xl_base_1.0', fileName: 'sd_xl_base_1.0.safetensors', sha256 })
+    expect(short?.fileName).toBe('dreamshaper_8.safetensors')
+    expect(short?.sha256).toBeUndefined()
+  })
+
   it.each([
     ['refuses the login', { 'GET /sdapi/v1/sd-models': () => 401 }, '拒绝登录'],
     ['was started without --api', {}, '没有 WebUI 的 API'],
@@ -392,8 +409,22 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     })
   })
 
-  it.each<[string, string, Partial<ModelEntry>[], string | undefined]>([
+  it.each<[string, string, Partial<ModelEntry>[], string | undefined, string?]>([
     ['refuses an SD 1.5 one for a file the library read as SDXL', 'sd_xl_base_1.0', [{ architecture: 'sdxl' }], 'SDXL'],
+    [
+      'recognizes a renamed SDXL file by its hash',
+      'dreamshaper_8',
+      [{ architecture: 'sdxl', path: '/models/base.safetensors', sha256: 'a'.repeat(64) }],
+      'SDXL',
+      'a'.repeat(64),
+    ],
+    [
+      'ignores a different SDXL file of the same name',
+      'sd_xl_base_1.0',
+      [{ architecture: 'sdxl', sha256: 'a'.repeat(64) }],
+      undefined,
+      'b'.repeat(64),
+    ],
     [
       'refuses one for a file it lists by another copy',
       'sd_xl_base_1.0',
@@ -404,8 +435,12 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     ['takes an SD 1.5 one for a file it read as SD 1.5, whatever its name', 'sd_xl_base_1.0', [{ architecture: 'sd1' }], undefined],
     ['takes one for a file it does not hold', 'sd_xl_base_1.0', [], undefined],
     ['takes one for a file it holds two of by that name', 'sd_xl_base_1.0', [{ architecture: 'sdxl' }, { architecture: 'sd1' }], undefined],
-  ])('of ControlNet models %s', async (_, model, held, base) => {
-    const { url } = await webui({ ...LISTS, 'GET /controlnet/control_types': () => controlTypes('none') })
+  ])('of ControlNet models %s', async (_, model, held, base, sha256) => {
+    const { url } = await webui({
+      ...LISTS,
+      'GET /sdapi/v1/sd-models': () => MODELS.map((m) => ({ ...m, sha256 })),
+      'GET /controlnet/control_types': () => controlTypes('none'),
+    })
     const library = held.map((m, i) => ({ kind: 'model', path: `/models/${i}/${model}.safetensors`, copies: [], ...m }) as ModelEntry)
     const backend = new WebUiBackend(credentials({ url }), {
       library: () => library,

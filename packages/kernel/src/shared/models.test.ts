@@ -42,6 +42,9 @@ describe('entryOf', () => {
     ['the path it names when no entry has its SHA-256', { sha256: 'd'.repeat(64), file: '/models/a.safetensors' }, a],
     ['the path it names over its file name', { file: '/models/a.safetensors', fileName: 'b.safetensors' }, a],
     ['its file name when it names no path', { fileName: 'b.safetensors' }, b],
+    ['its SHA-256 over a different file of the same name', { sha256: a, fileName: 'b.safetensors' }, a],
+    ['no file of the same name but a different SHA-256', { sha256: 'd'.repeat(64), fileName: 'b.safetensors' }, undefined],
+    ['a unique file name when the digest is incomplete', { sha256: 'd'.repeat(10), fileName: 'b.safetensors' }, b],
   ])('takes %s', (_, choice, sha256) => {
     expect(entryOf({ id: 'x', name: 'x', ...choice }, models)?.sha256).toBe(sha256)
   })

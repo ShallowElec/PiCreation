@@ -197,6 +197,7 @@ interface SdModel {
   title: string
   model_name: string
   filename: string
+  sha256?: unknown
 }
 interface Sampler {
   name: string
@@ -398,8 +399,17 @@ export class WebUiBackend implements Backend {
       const named = knownModels.map((m) => ({ ...m, id: m.filename.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') }))
       const ids = named.map((m) => (named.filter((o) => o.id === m.id).length > 1 ? m.model_name : m.id))
       listed = {
-        // The WebUI may run on another machine, so its files go by their names, which the library matches.
-        models: ids.map((id, i) => ({ id, name: id, tiers: [], fileName: knownModels[i]!.filename.replace(/^.*[\\/]/, '') })),
+        // The WebUI may be on another machine. Its full digest lets the library recognize a renamed checkpoint's family.
+        models: ids.map((id, i) => {
+          const { filename, sha256 } = knownModels[i]!
+          return {
+            id,
+            name: id,
+            tiers: [],
+            fileName: filename.replace(/^.*[\\/]/, ''),
+            ...(typeof sha256 === 'string' && /^[0-9a-f]{64}$/i.test(sha256) ? { sha256: sha256.toLowerCase() } : {}),
+          }
+        }),
         titles: new Map(ids.map((id, i) => [id, knownModels[i]!.title])),
         samplers: knownSamplers,
         schedulers: schedulers ?? [],
@@ -427,11 +437,13 @@ export class WebUiBackend implements Backend {
     this.#log(`${path}: ${said}`, 'warn')
   }
 
-  /** What the model library read from the file of checkpoint `id`; undefined while it does not hold it, or two of its name. */
+  /** Use the same checkpoint identity as the library uses for sampling defaults. */
   #architecture(id: string): string | undefined {
-    const file = this.#listed?.models.find((m) => m.id === id)?.fileName
+    const model = this.#listed?.models.find((m) => m.id === id)
+    if (!model) return undefined
+    if (model.sha256) return this.#library().find((m) => m.kind === 'model' && m.sha256 === model.sha256)?.architecture
     const [entry, another] = this.#library().filter(
-      (m) => m.kind === 'model' && [m.path, ...m.copies].some((path) => path.replace(/^.*[\\/]/, '') === file),
+      (m) => m.kind === 'model' && [m.path, ...m.copies].some((path) => path.replace(/^.*[\\/]/, '') === model.fileName),
     )
     return another ? undefined : entry?.architecture
   }
