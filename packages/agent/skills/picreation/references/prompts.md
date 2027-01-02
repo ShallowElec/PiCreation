@@ -1,6 +1,8 @@
 # Writing a prompt
 
-Start from what the picture is for and what it must show. Ask about style only when it matters and nothing on the canvas settles it; never add one of your own. What a model accepts, and its limits, come from `find_models`, not from this page.
+Start from what the picture is for and what it must show. Ask about style only when it matters and nothing on the canvas settles it; never add one of your own.
+
+Before writing, pass the model's exact id as `text` to `find_models`. Adapt the advice below to its language, phrasing and inputs. If there is no sheet, say what is unknown and suggest a small trial rather than guessing.
 
 ## A picture
 

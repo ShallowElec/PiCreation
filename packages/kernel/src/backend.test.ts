@@ -22,7 +22,7 @@ import { OWNER } from './auth'
 import { codec, pictureSize } from './codec'
 import { runCompute, type TurnLimits } from './computeTarget'
 import { LOCAL_LANE, RunQueue } from './runs'
-import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } from './shared/api'
+import { STRUCK_REASON, type BackendInfo, type Contribution, type KeyCheck, type UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { localStart } from './shared/standing'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
@@ -86,6 +86,30 @@ const recipe: Recipe = {
 }
 
 const catalog = { controls: [{ id: 'adapter.safetensors', name: 'a', kinds: ['depth'] }] }
+
+function sheet(
+  id: string,
+  match: Contribution<'modelSheets'>['data']['of'][number],
+  samplingDefaults: NonNullable<ModelChoice['samplingDefaults']>,
+  promptLanguages?: string[],
+): Contribution<'modelSheets'> {
+  return {
+    kind: 'modelSheets',
+    id,
+    plugin: 'test.guide',
+    version: '1.0.0',
+    builtIn: false,
+    enabled: true,
+    data: {
+      of: [match],
+      facts: [
+        { topic: 'parameters', text: 'Recommended settings', source: 'official', url: 'https://example.org/', checked: '2027-01-01' },
+      ],
+      samplingDefaults,
+      ...(promptLanguages && { promptLanguages }),
+    },
+  }
+}
 
 const input = (role: Input['role'], asset: string): Input => ({ role, node: asset, asset })
 const job = (inputs: Input[], overrides: Partial<Recipe> = {}): Job => ({ node: 'n', recipe: { ...recipe, ...overrides }, inputs })
@@ -483,6 +507,24 @@ describe('Backends', () => {
       expect(start()?.promptLanguages).toEqual(['en'])
     })
 
+    it.each([undefined, 'ink'])('looks up an offer by repository before installation, with family %s', (family) => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const item = { id: 'int8', name: 'Ink', recommended: true, repo: 'author/ink', ...(family && { family }), promptLanguages: ['fr'] }
+      backends.library('local', {
+        items: [
+          { kind: 'engine', id: 'cuda', name: 'CUDA', recommended: true, state: 'available' },
+          { kind: 'model', state: 'available', ...item },
+        ],
+      })
+      const languages = () => localStart(backends.info(OWNER).backends, [])?.model?.promptLanguages
+      const families = [{ id: 'ink', promptLanguages: ['en'] }]
+      backends.modelFamilies(families, [sheet('ink', { repo: 'author/ink' }, {}, ['zh'])])
+      expect(languages()).toEqual(['zh'])
+      backends.modelFamilies(families)
+      expect(languages()).toEqual(family ? ['en'] : undefined)
+    })
+
     it('keeps only supported sampling defaults that fit both the recipe and the model', () => {
       const backends = make()
       backends.attach(declared, {} as BackendCalls)
@@ -528,6 +570,170 @@ describe('Backends', () => {
         expect(
           Object.fromEntries(backends.info(OWNER).models.flatMap((m) => (m.backend === backend ? [[m.id, m.samplingDefaults]] : []))),
         ).toEqual(start)
+    })
+
+    it.each<[string, ModelEntry['source']]>([
+      ['the source reference', { ref: { repo: 'author/turbo' }, page: 'https://huggingface.co/author/base' }],
+      ['the repository page of a bundled download', { page: 'https://huggingface.co/author/turbo' }],
+    ])('uses the repository in %s across engines and withdraws disabled recommendations without a new catalog', (_, source) => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const sha256 = 'a'.repeat(64)
+      const path = '/models/unrelated.gguf'
+      backends.libraryModels([
+        {
+          ...{ id: `sha256:${sha256}`, sha256, path, copies: [], kind: 'model', format: 'gguf', size: 1, modified: 0 },
+          ...{ downloaded: true, architecture: 'ink', source, card: { name: 'Sketch', settings: { cfg: 0 } } },
+        },
+      ])
+      const model = { id: 'sketch', name: 'Sketch', tiers: [], samplingDefaults: { pixels: 512 ** 2 } }
+      const base = { ...offering('m'), samplers: ['euler'] }
+      backends.catalog('local', { ...base, models: [{ ...model, file: path }] })
+      backends.catalog('cloud', { ...base, models: [{ ...model, sha256 }] })
+      const families = [{ id: 'ink', samplingDefaults: { steps: 30, cfg: 6 }, promptLanguages: ['en'] }]
+      const series = sheet('ink', { family: 'ink' }, { steps: 25, cfg: 7 }, ['en', 'zh'])
+      const exact = sheet('turbo', { repo: 'author/turbo' }, { steps: 4, cfg: 1, pixels: 1024 ** 2 }, ['zh'])
+      const both = (steps: number, promptLanguages: string[]) => {
+        const start = { repo: 'author/turbo', samplingDefaults: { steps, cfg: 0, pixels: 512 ** 2 }, promptLanguages }
+        expect(backends.info(OWNER).models).toMatchObject([start, start])
+      }
+      backends.modelFamilies(families, [series, exact])
+      both(4, ['zh'])
+      backends.modelFamilies(families, [series])
+      both(25, ['en', 'zh'])
+      backends.modelFamilies(families)
+      both(30, ['en'])
+    })
+
+    it('shares a verified file’s repository and configuration across machines, not a private workflow’s settings', () => {
+      const backends = make()
+      const calls = {} as BackendCalls
+      backends.attach([declared[0]!], calls)
+      const sha256 = 'b'.repeat(64)
+      const path = '/models/local.gguf'
+      backends.libraryModels([
+        {
+          ...{ id: `sha256:${sha256}`, sha256, path, copies: [], kind: 'model', format: 'gguf', size: 1, modified: 0 },
+          ...{ downloaded: false, source: {}, card: { name: 'Sketch' } },
+        },
+      ])
+      const base = { ...offering('m'), samplers: ['euler'] }
+      const model = { id: 'sketch', name: 'Sketch', tiers: [] }
+      backends.catalog('local', { ...base, models: [{ ...model, file: path, samplingDefaults: { cfg: 0 } }] })
+      const engine = { ...declared[1]!, id: 'ink@server', machine: 'server' }
+      const remote = { ...model, sha256, repo: 'author/ink', samplingDefaults: { cfg: 2 }, rawSampling: true as const }
+      backends.declare(engine, calls, { ...base, models: [remote] })
+      const privateModel = { ...remote, carriedBy: ['alice'], samplingDefaults: { steps: 12 }, promptLanguages: ['en'] }
+      backends.declare({ ...engine, id: 'private@server' }, calls, { ...base, models: [privateModel] })
+      backends.modelFamilies([], [sheet('ink', { repo: 'author/ink' }, { steps: 8 }, ['zh'])])
+      const start = { repo: 'author/ink', samplingDefaults: { steps: 8, cfg: 0 }, promptLanguages: ['zh'] }
+      expect(backends.info(OWNER).models).toMatchObject([start, start])
+      expect(backends.info('alice').models.find((m) => m.backend === 'local')).toMatchObject(start)
+      backends.undeclare(engine.id)
+      expect(backends.info(OWNER).models.map((m) => m.samplingDefaults)).toEqual([{ cfg: 0 }])
+    })
+
+    it('fills gaps in the local card from a remote copy’s card before applying engine configuration or a sheet', () => {
+      const backends = make()
+      const calls = {} as BackendCalls
+      backends.attach([declared[0]!], calls)
+      const sha256 = 'c'.repeat(64)
+      const path = '/models/ink.gguf'
+      backends.libraryModels([
+        {
+          ...{ id: `sha256:${sha256}`, sha256, path, copies: [], kind: 'model', format: 'gguf', size: 1, modified: 0 },
+          ...{ downloaded: false, source: {}, architecture: 'ink', card: { name: 'Ink', settings: { cfg: 0 } } },
+          machines: {
+            removed: { present: false, checkedAt: 1, settings: { steps: 12 } },
+            server: { present: true, checkedAt: 2, settings: { steps: 8, cfg: 5 } },
+          },
+        },
+      ])
+      const base = { ...offering('m'), samplers: ['euler', 'dpmpp_2m'], schedulers: ['normal', 'karras'] }
+      const model = { id: 'ink', name: 'Ink', tiers: [] }
+      backends.catalog('local', { ...base, models: [{ ...model, file: path, samplingDefaults: { steps: 10 } }] })
+      backends.declare({ ...declared[1]!, machine: 'server' }, calls, { ...base, models: [{ ...model, sha256 }] })
+      const family = { steps: 25, cfg: 7, sampler: 'dpmpp_2m', scheduler: 'karras' }
+      backends.modelFamilies([], [sheet('ink', { family: 'ink' }, family)])
+      const expected = { steps: 8, cfg: 0 }
+      expect(backends.info(OWNER).models.map((m) => m.samplingDefaults)).toEqual([expected, expected])
+    })
+
+    it('ignores an older worker’s merged defaults until it identifies raw settings in a refreshed catalog', () => {
+      const backends = make()
+      const calls = {} as BackendCalls
+      backends.attach([declared[0]!], calls)
+      const sha256 = 'd'.repeat(64)
+      const path = '/models/turbo.safetensors'
+      backends.libraryModels([
+        {
+          ...{ id: `sha256:${sha256}`, sha256, path, copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0 },
+          ...{ downloaded: true, source: { ref: { repo: 'author/turbo' } }, card: { name: 'Turbo' } },
+        },
+      ])
+      const base = { ...offering('m'), samplers: ['euler'] }
+      const model = { id: 'm', name: 'Ink', tiers: [], family: 'ink' }
+      backends.catalog('local', { ...base, models: [{ ...model, file: path }] })
+      const engine = { ...declared[1]!, machine: 'server' }
+      const cached = { ...model, sha256, samplingDefaults: { steps: 25, cfg: 7 }, promptLanguages: ['en'] }
+      backends.declare({ ...engine, machineOffline: true }, calls, { ...base, models: [cached] })
+      const exact = { samplingDefaults: { steps: 4, cfg: 1 }, promptLanguages: ['zh'] }
+      backends.modelFamilies([], [sheet('fast', { repo: 'author/turbo' }, exact.samplingDefaults, exact.promptLanguages)])
+      expect(backends.info(OWNER).models).toMatchObject([exact, exact])
+      const fresh = { ...cached, rawSampling: true as const, samplingDefaults: { steps: 12 } }
+      backends.declare(engine, calls, { ...base, models: [fresh] })
+      const configured = { samplingDefaults: { steps: 12, cfg: 1 }, promptLanguages: ['en'] }
+      expect(backends.info(OWNER).models).toMatchObject([configured, configured])
+    })
+
+    it('distinguishes local variants by identity, not their shared name or family', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const common = { name: 'Turbo', tiers: [], family: 'ink', takes: ['steps' as const] }
+      backends.catalog('local', {
+        ...offering('m'),
+        models: [
+          { ...common, id: 'first', identity: 'ink-turbo' },
+          { ...common, id: 'second', identity: 'ink-base' },
+          { ...common, id: 'ink-turbo' },
+        ],
+      })
+      backends.modelFamilies(
+        [],
+        [
+          sheet('family', { family: 'ink' }, { steps: 25 }),
+          sheet('base', { identity: 'ink-base' }, { steps: 40 }),
+          sheet('turbo', { identity: 'ink-turbo' }, { steps: 9 }),
+        ],
+      )
+      expect(backends.info(OWNER).models.map((m) => m.samplingDefaults?.steps)).toEqual([9, 40, 25])
+    })
+
+    it.each([undefined, 4.5, 20])('takes the sampler pair from the first usable step count, skipping %s', (steps) => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      const settings = { ...(steps !== undefined && { steps }), sampler: 'euler', scheduler: 'normal' }
+      backends.libraryModels([
+        {
+          ...{ id: 'path:/file', path: '/file', copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0 },
+          ...{ downloaded: false, source: { ref: { repo: 'author/ink' } }, card: { name: 'Ink', settings } },
+        },
+      ])
+      backends.catalog('local', {
+        ...offering('m'),
+        samplers: ['euler', 'dpmpp_2m'],
+        schedulers: ['normal', 'karras'],
+        models: [{ id: 'm', name: 'Ink', file: '/file', family: 'ink', tiers: [], limits: { steps: { min: 1, max: 8 } } }],
+      })
+      const pair = { steps: 6, sampler: 'dpmpp_2m', scheduler: 'karras' }
+      backends.modelFamilies(
+        [{ id: 'ink', samplingDefaults: { pixels: 512 ** 2 } }],
+        [
+          sheet('exact', { repo: 'author/ink' }, { steps: 25, cfg: 3, sampler: 'euler', scheduler: 'normal' }),
+          sheet('series', { family: 'ink' }, pair),
+        ],
+      )
+      expect(backends.info(OWNER).models[0]?.samplingDefaults).toEqual({ ...pair, cfg: 3, pixels: 512 ** 2 })
     })
 
     it('start with a sampler only where the backend has it with its schedule, and its steps are not those of a faster file', () => {
@@ -3438,6 +3644,7 @@ describe('Backends', () => {
 
     it.each<[string, Partial<ModelChoice>, string, string]>([
       ['reads Chinese despite its family', { promptLanguages: ['en', 'zh'] }, '灯塔', '文字'],
+      ['reads Chinese according to its own sheet', { identity: 'ink-bilingual' }, '灯塔', '文字'],
       ['reads only English like its family', {}, 'a lighthouse', 'text'],
     ])('checks and draws with the right words when the step’s own model %s', async (_, model, prompt, negative) => {
       const english = [
@@ -3462,7 +3669,10 @@ describe('Backends', () => {
         ['inpaint'],
         { ...model, family: 'ink', limits: { pixels: { native: 64 * 64, max: 64 * 64 } } },
       )
-      backends.modelFamilies([{ id: 'ink', promptLanguages: ['en'] }])
+      backends.modelFamilies(
+        [{ id: 'ink', promptLanguages: ['en'] }],
+        [sheet('bilingual', { identity: 'ink-bilingual' }, { steps: 12 }, ['en', 'zh'])],
+      )
       const spec = { input: square(64), mask: painted(64), strength: 1, prompt: card.prompt, seed: 7 }
       await backends.checkRedraw(card, OWNER, spec.input, spec.mask, true, { model: 'm' })
       await backends.redraw(card, OWNER_ACCOUNT, { model: 'm' }, spec, codec, new AbortController().signal, () => {})

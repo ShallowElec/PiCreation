@@ -195,7 +195,11 @@ export async function createWorker(options: Extract<KernelOptions, { worker: tru
         told: shown,
         importers: {
           list: () => {
-            const own = new Set(personsNow().map((p) => p.id))
+            const own = new Set(
+              personsNow()
+                .filter((p) => !p.sheetsOnly)
+                .map((p) => p.id),
+            )
             return contributions
               .list('importers', { enabled: true })
               .filter((i) => !own.has(i.plugin))

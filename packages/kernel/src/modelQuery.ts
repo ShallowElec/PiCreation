@@ -235,12 +235,13 @@ export function queryModels(
   info: Pick<BackendInfo, 'backends'>,
   envs: readonly Pick<EnvInfo, 'plugin' | 'backend' | 'state'>[],
 ): ModelsPage {
-  const stands = new Map(models.map((m) => [m, modelStanding(m, info, envs).state]))
-  const values = (m: LibraryModel, facet: Facet) => valuesOf(m, facet, stands.get(m) ?? m.state)
+  const candidates = query.id === undefined ? models : models.filter((m) => m.id === query.id)
   const words = query.text.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const text = (m: LibraryModel) =>
     [m.name, ...(m.entry?.card.triggerWords ?? []), m.entry?.card.notes ?? ''].join('\n').toLocaleLowerCase()
-  const found = words.length ? models.filter((m) => words.every((w) => text(m).includes(w))) : models
+  const found = words.length ? candidates.filter((m) => words.every((w) => text(m).includes(w))) : candidates
+  const stands = new Map(found.map((m) => [m, modelStanding(m, info, envs).state]))
+  const values = (m: LibraryModel, facet: Facet) => valuesOf(m, facet, stands.get(m) ?? m.state)
   const asked = FACETS.filter((f) => query.facets[f]?.length)
   const passes = (m: LibraryModel, facet: Facet) => values(m, facet).some((v) => query.facets[facet]!.includes(v))
   const matching = found.filter((m) => asked.every((f) => passes(m, f)))

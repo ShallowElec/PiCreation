@@ -9,6 +9,7 @@
     {
       "id": "doubao-seedream-5-0-flash-260915",
       "name": "Seedream 5.0 Flash",
+      "identity": "seedream-5.0-flash",
       "imageInputs": { "mode": "references", "maxImages": 10, "strength": false },
       "seconds": 15,
       "limits": {
@@ -32,6 +33,7 @@
     {
       "id": "doubao-seedream-5-5-261028",
       "name": "Seedream 5.5",
+      "identity": "seedream-5.5",
       "imageInputs": { "mode": "references", "maxImages": 10, "strength": false },
       "seconds": 25,
       "limits": {
@@ -60,6 +62,7 @@
     {
       "id": "doubao-seedance-2-0-260128",
       "name": "Seedance 2.0",
+      "identity": "seedance-2.0",
       "seconds": 120,
       "limits": {
         "sizes": [

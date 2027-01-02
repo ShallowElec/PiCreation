@@ -262,38 +262,35 @@ describe('the ComfyUI backend', () => {
       ...{ id: `path:${path}`, path, copies: [], kind: 'model', format: 'safetensors', size: 1, modified: 0, downloaded: false },
       ...{ source: {}, card: { name: 'dreamshaper' }, ...(architecture && { architecture }) },
     })
-    const own = { steps: 20, cfg: 8 }
     beforeEach(() => {
       fake.nodes['KSampler'] = {
         input: { required: { sampler_name: [['euler']], steps: ['INT', { default: 20 }], cfg: ['FLOAT', { default: 8 }] } },
       }
     })
-    it.each<[string, boolean, ModelEntry[], typeof own | undefined]>([
-      ["is KSampler's for a file outside the library", false, [], own],
-      ['is left to the family of a file inside it', false, [held(`/library/${NAME}`, 'sd1')], undefined],
-      ["is KSampler's for a file whose family the library cannot tell", false, [held(`/library/${NAME}`)], own],
-      ["is KSampler's for a name two files have", false, [held(`/library/${NAME}`, 'sd1'), held(`/b/${NAME}`, 'sdxl')], own],
-      ['is left to the family of a file its own ComfyUI has from the library', true, [held(`/library/${NAME}`, 'sd1')], undefined],
-      [
-        "is KSampler's for a file its own ComfyUI has, which only shares a name with one of the library",
-        true,
-        [held(`/b/${NAME}`, 'sd1')],
-        own,
-      ],
-    ])('%s', async (_, managed, models, start) => {
+    it.each<[string, boolean, ModelEntry[]]>([
+      ['a file outside the library', false, []],
+      ['a file of a known family', false, [held(`/library/${NAME}`, 'sd1')]],
+      ['a file whose family the library cannot tell', false, [held(`/library/${NAME}`)]],
+      ['a name two files have', false, [held(`/library/${NAME}`, 'sd1'), held(`/b/${NAME}`, 'sdxl')]],
+      ['a managed file from the library', true, [held(`/library/${NAME}`, 'sd1')]],
+      ['a managed file that only shares a name with one in the library', true, [held(`/b/${NAME}`, 'sd1')]],
+    ])("does not inherit KSampler's defaults for %s", async (_, managed, models) => {
       library = models
       const backend = await backendOn(managed ? undefined : fake.url, [], managed ? ownComfy().managed : undefined)
-      expect(backend.catalog().models.find((m) => m.id === NAME)).toMatchObject({ id: NAME })
-      expect(backend.catalog().models.find((m) => m.id === NAME)?.samplingDefaults).toEqual(start)
+      const checkpoint = backend.catalog().models.find((m) => m.id === NAME)
+      expect(checkpoint).toMatchObject({ id: NAME })
+      expect(checkpoint?.samplingDefaults).toBeUndefined()
     })
 
-    it('follows the library, which may tell its family later', async () => {
+    it('refreshes the sampler choices without inserting defaults when the library identifies a file', async () => {
       const backend = await backendOn(fake.url)
       const changed = vi.fn()
       backend.onCatalog(changed)
       library = [held(`/library/${NAME}`, 'sd1')]
+      fake.nodes['KSampler'] = { input: { required: { sampler_name: [['euler', 'heun']] } } }
       await backend.refresh()
       expect(backend.catalog().models.find((m) => m.id === NAME)?.samplingDefaults).toBeUndefined()
+      expect(backend.catalog().samplers).toEqual(['euler', 'heun'])
       expect(changed).toHaveBeenCalled()
     })
   })

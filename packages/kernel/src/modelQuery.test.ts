@@ -144,6 +144,16 @@ describe('libraryModels', () => {
 })
 
 describe('queryModels', () => {
+  it('locates an exact id beyond the first page of matching names without bypassing other filters', () => {
+    const models = [lora.id, 'sha256:ab'].map((id) => ({ ...lora, id }))
+    const all = libraryModels({ ...holdings, entries: models, incoming: [] })
+    const by = (filters: object) => queryModels(all, modelQuerySchema.parse({ text: 'Film', limit: 1, ...filters }), [], holdings.info, [])
+    expect(by({}).models.map((m) => m.id)).toEqual([lora.id])
+    expect(by({ id: 'sha256:ab' })).toMatchObject({ total: 1, models: [{ id: 'sha256:ab' }], disk: { kinds: { lora: 20 } } })
+    expect(by({ id: 'sha256:ab', facets: { kind: ['video'] } }).total).toBe(0)
+    expect(by({ id: 'sha256:a' }).total).toBe(0)
+  })
+
   it('finds tools provided by any running place, counting each model once and keeping tasks separate', () => {
     const file: ModelEntry = { ...lora, kind: 'model' }
     const models: BackendModel[] = [

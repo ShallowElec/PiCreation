@@ -8,7 +8,7 @@
  * another backend on its own: when the chosen one cannot run, the run button says why.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState, type PluginInfo } from '@picreation/kernel/shared/api'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { gb } from '@picreation/kernel/shared/gpu'
@@ -25,7 +25,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { stillOf } from '@picreation/kernel/shared/media'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { entryOf, listedCloudModels, type LibraryEntry } from '@picreation/kernel/shared/models'
 import { compareEngines, moreOptions, type EngineOption, type EnginePerformance } from '@picreation/kernel/shared/performance'
 import { sizeText } from '@picreation/kernel/shared/size'
 import { isFile } from '@picreation/kernel/shared/readiness'
@@ -47,8 +47,8 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
-import { heldBy, OFFERED } from '../chrome/settings/Models'
-import { Again, ChevronDown, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
+import { heldBy, OFFERED, withoutFile } from '../chrome/settings/Models'
+import { Again, Book, ChevronDown, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
 import { capabilityTags, familyNames, modelTitle, OWN_MACHINE, priceText } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
 import { jump, placeAt, type Where } from '../places/places'
@@ -321,6 +321,8 @@ function useFavourites(): Set<string> {
   return ids
 }
 
+const modelAt = (model: string, search: string): Where => ({ ...placeAt('models'), search, model })
+
 /** How many models 最近 shows. */
 const RECENT = 4
 
@@ -334,6 +336,8 @@ const RECENT = 4
 function ModelPicker({
   doc,
   info,
+  library,
+  manages,
   families,
   envs,
   listed,
@@ -341,10 +345,12 @@ function ModelPicker({
   auto,
   pick,
   onKeys,
-  onMachine,
+  open,
 }: {
   doc: ProjectDocument
   info: BackendInfo
+  library: LibraryEntry[] | undefined
+  manages: boolean
   families: ReadonlyMap<string, string>
   envs: readonly EnvInfo[]
   listed: Row[]
@@ -352,11 +358,30 @@ function ModelPicker({
   auto: boolean
   pick(model: string): void
   onKeys(plugin: string): void
-  onMachine(machine: string): void
+  open(to: Where): void
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const favourites = useFavourites()
+  // The grid and the engines' own rows have separate addresses. Only a page that manages the library shows those rows.
+  const detailsOf = useMemo(() => {
+    if (!library) return
+    const names = new Map<string, string>()
+    for (const file of library) names.set(file.id, file.card.name)
+    for (const m of listedCloudModels(info)) if (!names.has(m.id)) names.set(m.id, m.name)
+    const rows = new Set<string>()
+    if (manages) {
+      for (const b of info.backends)
+        for (const item of b.library?.items ?? []) if (item.kind === 'model') rows.add(itemOffered(b.id, item.id))
+    }
+    return (m: BackendModel): Where | undefined => {
+      const name = names.get(m.id)
+      if (name !== undefined) return modelAt(m.id, name)
+      if (!rows.size || !withoutFile(m)) return
+      const setting = itemOffered(m.backend, m.id)
+      if (rows.has(setting)) return { ...placeAt('models'), setting, model: m.id }
+    }
+  }, [info, library, manages])
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   const blockers = new Map(listed.map((r) => [r.model.id, rowBlocker(info, envs, r)]))
   const blocked = (r: Row) => !!blockers.get(r.model.id)
@@ -425,7 +450,8 @@ function ModelPicker({
               thumb={thumb(r.model.id)}
               pick={pick}
               onKeys={onKeys}
-              onMachine={onMachine}
+              details={detailsOf?.(r.model)}
+              open={open}
             />
           ))}
         </div>
@@ -474,7 +500,8 @@ function ModelRow({
   thumb,
   pick,
   onKeys,
-  onMachine,
+  details,
+  open,
 }: {
   info: BackendInfo
   row: Row
@@ -483,7 +510,8 @@ function ModelRow({
   thumb: string | undefined
   pick(model: string): void
   onKeys(plugin: string): void
-  onMachine(machine: string): void
+  details: Where | undefined
+  open(to: Where): void
 }) {
   const { model, places, drops, inputIssue } = row
   const tip = !blocker ? model.note : blocker.state === 'lacking' ? blocker.why : blockedTip(blocker.state, blocker.why)
@@ -548,25 +576,29 @@ function ModelRow({
     </button>
   )
   const plugin = blocker?.plugin
-  if (!blocker) return button
-  const machine = blocker.machine
-  if (machine !== undefined)
-    return (
-      <div className="picker-fix">
-        {button}
-        <button className="link" onClick={() => onMachine(machine)}>
-          去引擎与平台
-        </button>
-      </div>
-    )
-  if (plugin === undefined) return button
-  const platform = info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
+  const machine = blocker?.machine
+  if (machine === undefined && plugin === undefined && !details) return button
+  const platform = plugin && info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
   return (
     <div className="picker-fix">
       {button}
-      <button className="link" onClick={() => onKeys(plugin)}>
-        {blocker.state !== 'key' && blocker.state !== 'invalidKey' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
-      </button>
+      {machine !== undefined ? (
+        <button className="link" onClick={() => open(machineCard(machine))}>
+          去引擎与平台
+        </button>
+      ) : (
+        blocker &&
+        plugin !== undefined && (
+          <button className="link" onClick={() => onKeys(plugin)}>
+            {blocker.state !== 'key' && blocker.state !== 'invalidKey' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
+          </button>
+        )
+      )}
+      {details && (
+        <IconButton small label={`查看「${model.name}」的资料`} onClick={() => open(details)}>
+          <Book />
+        </IconButton>
+      )}
     </div>
   )
 }
@@ -660,7 +692,7 @@ function OtherWeights({
             const file = model && (entryOf(model, library) ?? library.find((f) => f.id === model.id))
             const row = item ?? backend.library?.items.find((i) => i.kind === 'model' && i.id === model?.id)
             const target = file
-              ? { ...placeAt('models'), search: file.card.name }
+              ? modelAt(file.id, file.card.name)
               : row && {
                   ...(heldBy(backend, models, row) ? placeAt('models') : OFFERED),
                   setting: itemOffered(backend.id, row.id),
@@ -885,7 +917,10 @@ export function PlaceChooser({
             {!blocker && !!m.lacking?.length && platform && (
               <button
                 className="link"
-                onClick={() => (isFile(m) ? open({ ...placeAt('models'), search: m.name }) : onKeys(platform.plugin))}
+                onClick={() => {
+                  if (!isFile(m)) return onKeys(platform.plugin)
+                  open(modelAt(m.id, library.find((f) => f.id === m.id)?.card.name ?? m.name))
+                }}
               >
                 {isFile(m) ? '去模型库' : '去引擎与平台'}
               </button>
@@ -935,6 +970,8 @@ export function ModelMenu({
 }) {
   const [asking, setAsking] = useState<string | null>(null)
   const envs = useStore(store, (s) => s.envs)
+  const canBrowse = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
+  const manages = useStore(store, (s) => holds(s, 'admin'))
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
   if (asking) {
     return (
@@ -958,6 +995,8 @@ export function ModelMenu({
     <ModelPicker
       doc={doc}
       info={info}
+      library={canBrowse ? library : undefined}
+      manages={manages}
       families={families}
       envs={envs}
       listed={listed}
@@ -969,9 +1008,9 @@ export function ModelMenu({
         else close()
       }}
       onKeys={onKeys}
-      onMachine={(machine) => {
+      open={(to) => {
         close()
-        jump(store, machineCard(machine))
+        jump(store, to)
       }}
     />
   )

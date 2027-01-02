@@ -81,6 +81,7 @@ import { ASKED, useAsked } from './SiteFinder'
 import { engineInstall } from './Engine'
 import { machineCard } from './MachineBilling'
 import { MachineChip, RateChip, useMachines } from './Machines'
+import { ModelFacts } from './ModelFacts'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { sampleTime, Source, TaskFacts, Variant } from './Performance'
 import { bytes, Foot, Group, Row } from './primitives'
@@ -798,7 +799,9 @@ function ModelsTab({ store }: { store: Store }) {
   const backend = useStore(store, (s) => s.backend)
   const downloads = useStore(store, (s) => s.downloads)
   const names = useNames(store)
-  const [text, setText] = useState('')
+  const place = useStore(store, (s) => s.place)
+  const [{ text, id }, setSearch] = useState({ text: place.search ?? '', id: place.search === undefined ? undefined : place.model })
+  const opening = useRef<string | undefined>(undefined)
   const [facets, setFacets] = useState<Facets>({})
   const sort = useStore(store, (s) => s.preferences.modelsSort)
   const view = useStore(store, (s) => s.preferences.modelsView)
@@ -842,11 +845,12 @@ function ModelsTab({ store }: { store: Store }) {
   const empty = result !== null && 'page' in result && total === 0 && !filtered
   const cells = empty ? 0 : total + 1
   const rows = useWindowRows(listRef, layout, cells)
-  const offset = Math.floor((rows.first * rows.columns) / CHUNK) * CHUNK
+  const offset = id ? 0 : Math.floor((rows.first * rows.columns) / CHUNK) * CHUNK
 
-  const query = useMemo(
-    () => ({ text, facets: { ...facets, state: facets.state?.length ? facets.state : SHOWN_STATES }, sort }),
-    [text, facets, sort],
+  // A picker knows the exact id. The title is only for the field; it can be shared by many pages of results or renamed.
+  const query = useMemo<Partial<ModelSearch>>(
+    () => (id ? { id } : { text, facets: { ...facets, state: facets.state?.length ? facets.state : SHOWN_STATES }, sort }),
+    [id, text, facets, sort],
   )
 
   // Asked again whenever the library, the backends, their Python environments or the downloads change, as each changes
@@ -854,7 +858,7 @@ function ModelsTab({ store }: { store: Store }) {
   const { envs } = names
   useEffect(() => {
     let current = true
-    act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
+    act.models.query(query.id ? query : { ...query, offset, limit: 2 * CHUNK }).then(
       (page) => current && setResult({ page, offset }),
       (error: unknown) => current && setResult({ error: act.wordsOf(error) }),
     )
@@ -885,6 +889,15 @@ function ModelsTab({ store }: { store: Store }) {
   // The selected models on a page that comes in are seen as they are now, a favourite turned on among them too.
   useEffect(() => {
     if (!result || !('page' in result)) return
+    // A link from the picker selects once, by id. Refreshing must not undo a subsequent 取消选择.
+    if (opening.current !== undefined) {
+      const model = result.page.models.find((m) => m.id === opening.current)
+      opening.current = undefined
+      if (model) {
+        setSelected(new Map([[model.id, model]]))
+        return
+      }
+    }
     setSelected((s) => {
       const now = result.page.models.filter((m) => s.has(m.id) && s.get(m.id) !== m)
       return now.length ? new Map([...s, ...now.map((m) => [m.id, m] as const)]) : s
@@ -914,18 +927,19 @@ function ModelsTab({ store }: { store: Store }) {
     })
   // A new search or filter starts a new selection, so the bar never deletes or moves a model the person no longer sees.
   const search = (next: string) => {
-    setText(next)
+    opening.current = undefined
+    setSearch({ text: next, id: undefined })
     setSelected(new Map())
   }
   const filter = (next: Facets) => {
+    search(text)
     setFacets(next)
-    setSelected(new Map())
   }
   // Opened at a model a message names, the library searches for it; each opening is a new place, so it searches again.
-  const place = useStore(store, (s) => s.place)
   useEffect(() => {
     if (place.search === undefined) return
-    setText(place.search)
+    opening.current = place.model
+    setSearch({ text: place.search, id: place.model })
     setSelected(new Map())
   }, [place])
   const onEngines = (plugin?: string, machine?: string) =>
@@ -1134,7 +1148,7 @@ function ModelsTab({ store }: { store: Store }) {
               <button
                 className="link"
                 onClick={() => {
-                  setText('')
+                  search('')
                   setFacets({})
                 }}
               >
@@ -1232,7 +1246,7 @@ const runsThere = (b: BackendInfo['backends'][number]) => {
 }
 
 // A downloadable choice can be listed before its file exists. It is not an engine-held workflow to remove.
-const withoutFile = (m: BackendModel) => m.file === undefined && m.fileName === undefined && m.offer === undefined
+export const withoutFile = (m: BackendModel) => m.file === undefined && m.fileName === undefined && m.offer === undefined
 
 /** Index the catalog once for a list, rather than looking through every model for every offer. */
 function heldIndex(models: BackendInfo['models']) {
@@ -1380,6 +1394,11 @@ function SelectionBar({
   const { folders } = useStore(store, (s) => s.models)
   const ids = models.map((m) => m.id)
   const one = models.length === 1 ? models[0] : undefined
+  const details = useRef<HTMLDivElement>(null)
+  const id = one?.id
+  useEffect(() => {
+    if (id && store.state.place.model === id) details.current?.focus()
+  }, [store, id])
   // A platform's model has no file to move, read again or delete; it can only be a favourite.
   const files = models.filter((m) => m.source !== 'cloud')
   const local = files.map((m) => m.id)
@@ -1401,8 +1420,9 @@ function SelectionBar({
   return (
     <div className="models-selection">
       {one && (
-        <div className="ui-card models-details">
-          {one.source === 'cloud' ? <CloudDetails store={store} model={one} /> : <LocalDetails key={one.id} store={store} model={one} />}
+        <div key={one.id} ref={details} className="ui-card models-details" role="region" aria-label={`${one.name}的模型详情`} tabIndex={0}>
+          {one.source === 'cloud' ? <CloudDetails store={store} model={one} /> : <LocalDetails store={store} model={one} />}
+          <ModelFacts store={store} id={one.id} file={one.entry} />
         </div>
       )}
       <div className="ui-card models-selection-bar" role="toolbar" aria-label="选中的模型">
@@ -1895,6 +1915,7 @@ function useModelRows(store: Store, held: boolean) {
  */
 export function Held({ store }: { store: Store }) {
   const { info, saved, compare } = useModelRows(store, true)
+  const [reading, setReading] = useState(() => (store.state.place.model ? store.state.place.setting : undefined))
   return info.backends.map((b) => {
     const items = b.library?.items.filter((i) => heldBy(b, saved, i)) ?? []
     return (
@@ -1910,9 +1931,17 @@ export function Held({ store }: { store: Store }) {
           note={`「${b.name}」自己保存的模型，不在模型文件夹里。移除后，用到它的卡片显示缺少模型。`}
         >
           <ul className="library">
-            {items.map((item) => (
-              <LibraryRow key={item.id} item={item} backend={b.id} removes comparison={compare(b, item)} />
-            ))}
+            {items.map((item) => {
+              const key = itemOffered(b.id, item.id)
+              const facts =
+                item.kind === 'model' && saved.has(key)
+                  ? {
+                      toggle: () => setReading(reading === key ? undefined : key),
+                      panel: reading === key && <ModelFacts store={store} id={item.id} backend={b.id} />,
+                    }
+                  : undefined
+              return <LibraryRow key={item.id} item={item} backend={b.id} removes facts={facts} comparison={compare(b, item)} />
+            })}
           </ul>
         </Group>
       )
@@ -2066,7 +2095,7 @@ function DraftPicture({ store, draft, look }: { store: Store; draft: DraggedMode
  * what it can do; and a picture to draft with it.
  */
 function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
-  const backends = useStore(store, (s) => s.backend.backends)
+  const { backends, models } = useStore(store, (s) => s.backend)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
   // A platform's model stands by its platforms' keys alone: no Python environment of this machine comes into it.
   const standing = modelStanding(model, { backends }, [])
@@ -2079,6 +2108,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
       </span>
       {model.platforms?.map(({ backend, prices = [], seconds }) => {
         const platform = backends.find((b) => b.id === backend)
+        const inputs = models.find((m) => m.id === model.id && m.backend === backend)?.imageInputs
         return (
           <span key={backend} className="library-facts">
             <Stat label="运行于">
@@ -2096,6 +2126,16 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
             {seconds !== undefined && (
               <Stat label="用时" mono>
                 {`约 ${Math.max(1, Math.round(seconds))} 秒`}
+              </Stat>
+            )}
+            {inputs?.maxImages !== undefined && (
+              <Stat label="输入图片上限" mono>
+                {inputs.maxImages} 张
+              </Stat>
+            )}
+            {inputs?.maxReferences !== undefined && (
+              <Stat label="参考图上限" mono>
+                {inputs.maxReferences} 张
               </Stat>
             )}
             {platform && (

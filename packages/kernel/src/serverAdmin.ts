@@ -30,6 +30,7 @@ import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
 
 const ON_SERVER = `@${SERVER_MACHINE}`
+const cloudId = (id: unknown) => typeof id === 'string' && id.startsWith('cloud:')
 
 const NO_REQUEST = '只有服务器所有者打开的页面能管理服务器'
 /** How long the worker's channels wait to be read again once no owner's stream could read them after it started. */
@@ -92,7 +93,12 @@ export class ServerAdmin {
     if (forward === 'personal') return null
     if (forward === 'folder') return args.at(-1) === 'machine' ? { name, args } : null
     if (forward === 'credential') return typeof args[0] === 'string' && this.#d.machineCredentials(args[0]) ? { name, args } : null
-    if (name === 'queryModels') return { name, args: [this.#queryThere(args[0]), ...args.slice(1)] }
+    // A platform model's details and star belong to the account with the key, not the worker's administrator.
+    if (name === 'queryModels') {
+      if (cloudId((args[0] as { id?: unknown } | undefined)?.id)) return null
+      return { name, args: [this.#queryThere(args[0]), ...args.slice(1)] }
+    }
+    if (name === 'favouriteModels' && Array.isArray(args[0]) && args[0].length && args[0].every(cloudId)) return null
     if (forward === undefined) return { name, args }
     const at = forward.backend
     // A backend of this kernel's own, such as a cloud provider's, is not the worker's to act on.

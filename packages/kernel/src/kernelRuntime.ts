@@ -40,7 +40,7 @@ import { DEFAULT_NET, renamedDefault } from './shared/prefs'
 import type { uprightCopies } from './upright'
 import type { workerNaming } from './worker'
 import { messageOf } from './shared/reason'
-import { recordInstall, Workspace } from './workspace'
+import { recordInstall, Workspace, type PersonPatch } from './workspace'
 import type { Kernel, KernelOptions } from './kernel'
 import type { ProjectPluginApi } from './pluginApi'
 
@@ -128,8 +128,14 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
   const contributions = new Contributions(APP_MANIFEST, (state) => {
     emit('contributions', state)
     library.declarationsChanged()
-    const families = contributions.list('modelFamilies', { enabled: true })
-    backends.modelFamilies(families.map(({ id, data }) => ({ id, ...data })))
+    // A worker reports file facts, not recommendations that its clients would mistake for file facts.
+    if (!worker) {
+      const families = contributions.list('modelFamilies', { enabled: true })
+      backends.modelFamilies(
+        families.map(({ id, data }) => ({ id, ...data })),
+        contributions.list('modelSheets', { enabled: true }),
+      )
+    }
     mirrorRules.read(contributions)
     network.rulesChanged()
     sites.read(contributions)
@@ -159,7 +165,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
       host.backendChanged(info)
-      renameDefaultModel()
+      renameModelChoices()
     },
     requests,
     health,
@@ -177,16 +183,30 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
    * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedDefault`), once every backend
    * has reported, as one still starting may offer it.
+   * Stars, usage and paid tool choices follow only a platform's own model when it gains an identity.
    */
-  const renameDefaultModel = () => {
+  const renameModelChoices = () => {
     const server = !!options.principalHeader && !backends.starting()
+    const cloud = (id: string) => backends.cloudIdentity(id)
+    library.renameCloudModels(cloud)
     for (const account of persons.accounts()) {
-      const chosen = persons.get(account).settings?.model
+      const { settings, favourites, preferences } = persons.get(account)
+      const patch: PersonPatch = {}
+      const chosen = settings?.model
       const model = chosen && renamedDefault(chosen, (kind, id) => backends.current(kind, id), server)
-      if (model === undefined || model === chosen) continue
+      if (model !== undefined && model !== chosen) patch.settings = { model }
+      if (favourites?.some((id) => cloud(id) !== id)) patch.favourites = [...new Set(favourites.map(cloud))]
+      if (preferences?.taskModels) {
+        const changed = Object.entries(preferences.taskModels).flatMap(([task, place]) => {
+          const model = backends.cloudIdentity(place.model, place.on)
+          return model === place.model ? [] : [[task, { ...place, model }] as const]
+        })
+        if (changed.length) patch.preferences = { taskModels: Object.fromEntries(changed) }
+      }
+      if (!patch.settings && !patch.favourites && !patch.preferences) continue
       persons
-        .patch(account, { settings: { model } })
-        .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
+        .patch(account, patch)
+        .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the updated model ids: ${String(error)}`))
     }
   }
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
@@ -530,7 +550,7 @@ export async function createRuntime(options: KernelOptions, host: RuntimeHost) {
     discovered,
     launched,
     runHistory,
-    renameDefaultModel,
+    renameModelChoices,
     prepare,
     load,
     discover,

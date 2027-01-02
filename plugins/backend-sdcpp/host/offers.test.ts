@@ -78,9 +78,13 @@ it('offers the two generative models for new pictures, not the edit-only one, ev
   expect(makers.map((i) => i.id)).toEqual(['model:sd15-q8', KLEIN])
 })
 
-it('identifies the CPU starter’s model family before download', async () => {
-  const { item } = await library({ devices: [] })
-  expect(item('model:sd15-q8')).toMatchObject({ state: 'available', family: 'sd1' })
+it.each([
+  ['model:sd15-q8', 'sd1', 'second-state/stable-diffusion-v1-5-GGUF'],
+  [KLEIN, 'flux2', 'leejet/FLUX.2-klein-4B-GGUF'],
+  [QWEN, 'qwen-image-edit', 'unsloth/Qwen-Image-Edit-2511-GGUF'],
+] as const)('identifies the primary repository and family of %s before download', async (id, family, repo) => {
+  const { item } = await library({ devices: id === 'model:sd15-q8' ? [] : [card(8)] })
+  expect(item(id)).toMatchObject({ state: 'available', family, repo })
 })
 
 it.each<[string, string, GpuDevice[], boolean]>([

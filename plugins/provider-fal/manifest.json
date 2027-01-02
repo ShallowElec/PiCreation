@@ -1,16 +1,38 @@
 {
   "schemaVersion": 2,
   "id": "picreation.fal",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "license": "Apache-2.0",
   "name": "fal.ai",
   "description": "用 fal.ai 上的 FLUX、Kling 和 MiniMax H3 Max 生成图片和视频，也为抠图等编辑步骤提供模型。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-fal",
-  "engines": { "@picreation/plugin-api": "^0.7.2" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "fal", "name": "fal.ai" }],
+    "modelSheets": [
+      {
+        "id": "kling-3-0-pro",
+        "of": [{ "identity": "kling-3.0-pro" }],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "用首帧做人物近景时，写清手势、眼神和表情，再补环境里的细微变化。例如「她转动茶杯，轻轻眨眼，热气缓慢上升」。",
+            "source": "official",
+            "url": "https://fal.ai/docs/model-api-reference/video-generation-api/kling-video-v3-pro",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "想避开模糊或变形，可在反向提示词里单列这些问题，例如「blur, distortion」，把正向提示词留给动作和画面。",
+            "source": "official",
+            "url": "https://fal.ai/docs/model-api-reference/video-generation-api/kling-video-v3-pro",
+            "checked": "2027-01-01"
+          }
+        ]
+      }
+    ],
     "credentials": {
       "apiKey": {
         "type": "secret",
