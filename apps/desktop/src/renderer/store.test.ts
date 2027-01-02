@@ -359,6 +359,36 @@ it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
   expect(load(dir, account).state.awaitingStart).toEqual(shown)
 })
 
+it('keeps unsaved pictures and text apart through two sign-ins when the tab has no room', async () => {
+  const { store } = page('ann')
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  const full = () => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  }
+  keepStart(store, { getItem: () => null, setItem: full, removeItem: full })
+  const login = async (account: string) => {
+    vi.spyOn(api, 'session').mockResolvedValueOnce({
+      document: { nodes: {}, edges: {} },
+      rev: 0,
+      runs: [],
+      project: { dir: '/a' },
+      principal: { account, scopes: ['view', 'edit'] },
+    } as unknown as Session)
+    await store.reload()
+  }
+  const node = { id: 'new', type: 'text', position: { x: 20, y: 30 }, params: { name: '旁白', text: '还没有发出' } }
+  store.set({ start: written('原稿'), drafts: [unmade], added: [{ key: node.id, node }] })
+  await login('bob')
+  expect([store.state.start, store.state.drafts, store.state.added]).toEqual([{}, [], []])
+  store.set({ start: written('另一人的草稿') })
+  await login('ann')
+  expect(store.state.start.recipe?.prompt).toBe('原稿')
+  expect(store.state.drafts).toMatchObject([{ recipe: { prompt: '海边的灯塔' } }])
+  expect(store.state.added).toEqual([{ key: node.id, node }])
+  await login('bob')
+  expect([store.state.start.recipe?.prompt, store.state.added]).toEqual(['另一人的草稿', []])
+})
+
 it('a page someone else signs in to has nothing of how the first person started the project', async () => {
   const { store } = page('ann')
   store.set({ start: written('海边的灯塔'), awaitingStart: awaited, drafts: [unmade] })
@@ -852,7 +882,7 @@ it.each(['打开', '重新进入'] as const)('guards the empty canvas before %s 
   const question = mount(createElement(LeaveQuestion))
   store.set({ start: written('原稿') })
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-  vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+  const denied = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
     throw new DOMException('Full', 'QuotaExceededError')
   })
   store.set({ start: written('新的灯塔') })
@@ -866,6 +896,7 @@ it.each(['打开', '重新进入'] as const)('guards the empty canvas before %s 
   await expect(reopen()).rejects.toThrow('新图片：未保存')
   expect(page.reload).not.toHaveBeenCalled()
   store.set({ start: written('新的灯塔和海鸥') })
+  denied.mockRestore()
   expect(await saveToOpen(then)).toBe(true)
   expect((await page.openOnce()).state.start.recipe?.prompt).toBe('新的灯塔和海鸥')
 })

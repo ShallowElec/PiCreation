@@ -169,8 +169,11 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 
 type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-const volatileDrafts = new WeakSet<Store>()
-export const startAtRisk = (store: Store): boolean => volatileDrafts.has(store) && startWritten(store.state)
+type KeptStart = StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[]; added?: readonly Added[] }
+const handovers = new WeakMap<Store, (active?: Draft) => string | undefined>()
+
+/** The editor only enters State.drafts on pagehide, too late to stop a reload if the write fails. */
+export const handOverStart = (store: Store, active?: Draft): string | undefined => handovers.get(store)?.(active)
 
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
 export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
@@ -187,16 +190,21 @@ export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => pr
  * may get its folder. Someone else who signs in here has their own, and the one before has theirs again once they are
  * back.
  */
-export function keepStart(store: Store, storage: VisitStorage): void {
+export function keepStart(store: Store, storage: VisitStorage | undefined): void {
   const key = startKey(store.state.project.dir)
-  /** By the person. */
-  const read = () =>
-    JSON.parse(storage.getItem(key) ?? '{}') as Record<
-      string,
-      StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[]; added?: readonly Added[] }
-    >
+  // A tab can change accounts while full or offline. Never give the next person the previous person's drafts.
+  const pending = new Map<string, KeptStart>()
+  const read = () => JSON.parse(storage?.getItem(key) ?? '{}') as Record<string, KeptStart>
   const take = () => {
-    const kept = read()[personOf(store.state)]
+    const person = personOf(store.state)
+    let kept = pending.get(person)
+    if (!kept) {
+      try {
+        kept = read()[person]
+      } catch (error) {
+        console.warn('[store] could not read this window’s drafts:', error)
+      }
+    }
     if (!kept) return
     const { recipe, picked, offer, awaited } = kept
     // One an older version of the app wrote may not fit this one.
@@ -221,32 +229,62 @@ export function keepStart(store: Store, storage: VisitStorage): void {
       store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
     }
   }
+  let warned = false
+  let includedEditor = false
+  const save = (active?: Draft) => {
+    const now = store.state
+    const { start, awaitingStart, added } = now
+    const drafts = active && !now.drafts.includes(active) ? [...now.drafts, active] : now.drafts
+    const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
+    includedEditor = !!active
+    pending.set(personOf(now), {
+      ...(startWritten(now) && start),
+      ...(drafts.length && { drafts }),
+      ...(words.length && { added: words }),
+      ...(awaitingStart && { awaited: awaitingStart }),
+    })
+    if (!storage) return
+    try {
+      const kept = read()
+      for (const [person, own] of pending) {
+        if (Object.keys(own).length) kept[person] = own
+        else delete kept[person]
+      }
+      if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
+      else storage.removeItem(key)
+      pending.clear()
+      warned = false
+    } catch (error) {
+      if (!warned) console.warn('[store] could not keep the draft across a reload:', error)
+      warned = true
+    }
+  }
+  handovers.set(store, (active) => {
+    if (!active && !includedEditor && !pending.size) return
+    storage ??= browserStorage('sessionStorage')
+    save(active)
+    const current = personOf(store.state)
+    for (const [person, draft] of pending) {
+      if (!Object.keys(draft).length) continue
+      if (person !== current) return '其他账号有未暂存的画布草稿'
+      if (draft.added?.length) return '新文字：未保存'
+      return `新图片：${store.state.online ? '未保存' : '未连接'}`
+    }
+    return undefined
+  })
   take()
   let last = store.state
   store.subscribe(() => {
     const [before, now] = [last, store.state]
     last = now
     if (personOf(now) !== personOf(before)) return take()
-    const { start, awaitingStart, drafts, added } = now
-    if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
-    try {
-      const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
-      const kept = read()
-      const own = {
-        ...(startWritten(now) && start),
-        ...(drafts.length && { drafts }),
-        ...(words.length && { added: words }),
-        ...(awaitingStart && { awaited: awaitingStart }),
-      }
-      if (Object.keys(own).length) kept[personOf(now)] = own
-      else delete kept[personOf(now)]
-      if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
-      else storage.removeItem(key)
-      volatileDrafts.delete(store)
-    } catch (error) {
-      if (!volatileDrafts.has(store)) console.warn('[store] could not keep the draft across a reload:', error)
-      volatileDrafts.add(store)
-    }
+    if (
+      now.start !== before.start ||
+      now.awaitingStart !== before.awaitingStart ||
+      now.drafts !== before.drafts ||
+      now.added !== before.added
+    )
+      save()
   })
 }
 
@@ -359,8 +397,6 @@ export function bindStorage(store: Store, device: DeviceStorage | undefined, vis
     keepShotEnglish(store, device)
     keepUnsent(store, device)
   }
-  if (visit) {
-    keepStart(store, visit)
-    keepShot(store, visit)
-  } else volatileDrafts.add(store)
+  keepStart(store, visit)
+  if (visit) keepShot(store, visit)
 }

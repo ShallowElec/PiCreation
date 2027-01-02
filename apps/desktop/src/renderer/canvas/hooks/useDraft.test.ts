@@ -12,7 +12,7 @@ import { holdModal } from '../../modal'
 import { keepStart, Store, useStore, type AwaitedStart, type State } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
 import { toast } from '../../toast'
-import { endsInEdit, saveAll } from '../../unsaved'
+import { endsInEdit, reopen, saveAll } from '../../unsaved'
 import { Text } from '../controls'
 import { cardRect, draftRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
@@ -1302,6 +1302,36 @@ it.each<[string, Partial<State>]>([
   forget()
   const [{ id }] = execute.mock.calls[0]!
   expect([typeof id, new Set(execute.mock.calls.map(([r]) => JSON.stringify(r))).size]).toEqual(['string', 1])
+})
+
+it('checks the live editor before reloading and retries the handoff without a second edit', async () => {
+  const store = storeOf({})
+  const reload = vi.fn()
+  vi.stubGlobal('location', { hostname: '127.0.0.1', reload })
+  const held = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => held.get(key) ?? null,
+    setItem: (key: string, text: string) => void held.set(key, text),
+    removeItem: (key: string) => void held.delete(key),
+  }
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  const denied = vi.spyOn(storage, 'setItem').mockImplementation(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  keepStart(store, storage)
+  onTestFinished(keepDrafts(store))
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 4, y: 10 }, [], act.newRecipe(store, '无人经过的码头')))
+  expect(store.state.drafts).toEqual([])
+  await expect(reopen()).rejects.toThrow('新图片：未保存')
+  expect(reload).not.toHaveBeenCalled()
+  denied.mockRestore()
+  await reopen()
+  expect(reload).toHaveBeenCalledOnce()
+  const next = storeOf({})
+  keepStart(next, storage)
+  expect(next.state.drafts).toMatchObject([{ recipe: { prompt: '无人经过的码头' } }])
 })
 
 it('a draft with nothing typed, its words a text’s, left by Escape goes with its line', async () => {
