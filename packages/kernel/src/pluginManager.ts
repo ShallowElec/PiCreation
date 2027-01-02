@@ -197,6 +197,7 @@ export function personalCredentials(
 
 /** What a server's kernel takes from every plugin it finds, listed by the worker or not (`served`): kinds that run nothing. */
 const SERVED_KINDS: readonly Kind[] = ['modelFamilies']
+const WITH_SHEETS: readonly Kind[] = [...SERVED_KINDS, 'modelSheets']
 
 /**
  * What a worker reads of the plugins: besides what only a machine runs (`MACHINE_KINDS`), the engines it runs, the sites
@@ -534,7 +535,9 @@ export class PluginManager {
 
   /** Whether plugin `id` is off: turned off here, or on a server's kernel, not listed by the worker (`served`). */
   #off(id: string): boolean {
-    return this.#o.served ? !this.#served?.has(id) : !!this.#o.prefs.value.disabledPlugins?.includes(id)
+    if (!this.#o.served) return !!this.#o.prefs.value.disabledPlugins?.includes(id)
+    const listed = this.#served?.get(id)
+    return !listed || !!listed.sheetsOnly
   }
 
   /**
@@ -739,9 +742,10 @@ export class PluginManager {
         dir,
         builtIn: this.#isBuiltIn(dir),
         enabled: !this.#off(manifest.id) && !this.#blocked.has(manifest.id),
-        // A server's kernel runs none of the plugins the worker keeps to itself (`served`), but names the families of the
-        // server's models they declare.
-        ...(this.#o.served && !this.#blocked.has(manifest.id) ? { alwaysOn: SERVED_KINDS } : {}),
+        // Family names are always available. An engine's sheets apply only while the worker lists that engine.
+        ...(this.#o.served && !this.#blocked.has(manifest.id)
+          ? { alwaysOn: this.#served?.get(manifest.id)?.sheetsOnly ? WITH_SHEETS : SERVED_KINDS }
+          : {}),
       })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
@@ -1225,8 +1229,16 @@ export class PluginManager {
     const before = this.#served
     const versions = new Map(this.#found.map((p) => [p.manifest.id, p.manifest.version]))
     this.#served = new Map(list.map((p) => [p.id, p]))
-    if (before?.size !== list.length || !list.every((p) => before.get(p.id)?.version === p.version)) await this.load()
-    for (const { id, settings, catalogs } of list) {
+    if (
+      before?.size !== list.length ||
+      list.some((p) => {
+        const was = before.get(p.id)
+        return was?.version !== p.version || was.sheetsOnly !== p.sheetsOnly
+      })
+    )
+      await this.load()
+    for (const { id, settings, catalogs, sheetsOnly } of list) {
+      if (sheetsOnly) continue
       const host = this.#hosts.get(id)
       if (host) {
         host.settings(settings)

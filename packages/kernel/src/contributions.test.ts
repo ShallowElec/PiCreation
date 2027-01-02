@@ -36,6 +36,22 @@ describe('Contributions', () => {
     expect(index.list(kind).flatMap((e) => (e.builtIn ? [] : [e.plugin]))).toEqual(['acme.fal', 'off.fal'])
   })
 
+  it('credits the sheet publisher even when a member receives no plugin settings', () => {
+    const index = new Contributions(APP_MANIFEST, () => {})
+    const guide = plugin('acme.guide', {
+      modelSheets: [
+        {
+          id: 'base',
+          of: [{ family: 'ink' }],
+          facts: [{ topic: 'writing', text: '写明光线方向。', source: 'official', url: 'https://example.com/ink', checked: '2027-01-01' }],
+        },
+      ],
+    })
+    guide.manifest.name = '画室手册'
+    index.rebuild([guide])
+    expect(index.state().entries.filter((entry) => entry.kind === 'modelSheets')).toMatchObject([{ pluginName: '画室手册' }])
+  })
+
   it('puts the app’s own contributions first, so no plugin takes an id the app declares', () => {
     const index = new Contributions(manifest('picreation.app', fal), () => {})
     const problems = index.rebuild([plugin('acme.fal', fal)])

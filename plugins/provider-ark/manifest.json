@@ -1,16 +1,141 @@
 {
   "schemaVersion": 2,
   "id": "picreation.ark",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "火山方舟",
   "description": "用火山方舟的 Seedream 生成和编辑图片，用 Seedance 生成视频。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-ark",
-  "engines": { "@picreation/plugin-api": "^0.7.16" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "ark", "name": "火山方舟" }],
+    "modelSheets": [
+      {
+        "id": "seedream-5-0-flash",
+        "of": [{ "identity": "seedream-5.0-flash" }],
+        "facts": [
+          {
+            "topic": "strength",
+            "text": "官方称，想尽快看到初稿时可直接选 Flash，不用另开加速选项。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-5-0-pro?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "同类物件多时，用坐标指明改哪一个，例如「把 <point>500 500</point> 处的杯子改成蓝色」。从左上角起，横纵坐标各按 0–999 换算，不用像素值。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-5-0-pro-editing-guide?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "要圈定范围，可写「把图 1 的 <bbox>100 200 400 600</bbox> 区域换成木窗」。按左、上、右、下的顺序写边界，每个数都按 0–999 换算。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-5-0-pro-editing-guide?lang=zh",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "seedream-5-5",
+        "of": [{ "identity": "seedream-5.5" }],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "先写用途，例如「一张电影海报」。用连贯的句子描述谁在什么环境里做什么，再补充风格、光线和构图。",
+            "source": "official",
+            "url": "https://ark.volcengine.com/region:cn-beijing/docs/image-generation-tutorial",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "中文和英文都可以直接写。建议中文控制在 300 字以内，英文控制在 600 词以内，太长容易漏掉细节。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/image-generation-api?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "把要印在画面上的文字放进双引号，例如「海报顶部写着“夜航”」。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-4-0-5-0-prompt-guide?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "改图时点名要改的物件和要保留的细节，例如「把围巾改成红色，保留脸型、视线、耳饰和取景范围」。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-5-5?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "strength",
+            "text": "官方称，反复修改同一张图时，5.5 比 5.0 系列更容易保留人物特征、构图和没改动的区域。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-5-5?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "strength",
+            "text": "官方称，小字和多语言文字渲染更准确。海报上有多种语言的说明时，可以试试 5.5。",
+            "source": "official",
+            "url": "https://ark.volcengine.com/region:cn-beijing/model/detail?name=doubao-seedream-5-5",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "weakness",
+            "text": "不能一次生成一组连贯的分镜。逐张生成，把选定的人物和场景图用作后续镜头的参考。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/image-generation-api?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "连续修改时，把上一轮选中的结果用作这一轮的参考图，不要每次都从原图开始。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-5-5?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "用多张参考图时，按编号写清每张图的用途，例如「图一的人物穿图二的衣服，沿用图三的画风」。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedream-4-0-5-0-prompt-guide?lang=zh",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "seedance-2-0",
+        "of": [{ "identity": "seedance-2.0" }],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "分开写主体、背景和镜头怎么动，例如「女孩停下脚步，身后的树叶被吹向左边，镜头慢慢推近她的脸」。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/video-generation-tutorial?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "要让动作和声音对上，按秒写出变化，例如「前 2 秒手指松开钥匙，随后镜头跟着钥匙下落，触地时响起金属碰撞声」。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/seedance-2-0?lang=zh",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "input",
+            "text": "还在探索画面时，用文字起稿。构图已经定了，就先做一张清晰的首帧，再让它动起来。",
+            "source": "official",
+            "url": "https://docs.volcengine.com/docs/ark/video-generation-tutorial?lang=zh",
+            "checked": "2027-01-01"
+          }
+        ]
+      }
+    ],
     "credentials": {
       "apiKey": {
         "type": "secret",

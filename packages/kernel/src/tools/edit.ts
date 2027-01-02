@@ -593,7 +593,7 @@ const arrangeInput = z.object({
 const settings = z
   .record(z.string(), z.json())
   .describe(
-    "Settings by the fields of the step's kind, laid over what it has (a new step's defaults); inspect_item shows a step's settings. A field that names a file, such as a painted mask, is the person's to set.",
+    "Settings by the fields of the step's kind, laid over what it has (a new step's defaults); inspect_item shows a step's settings. Color fields take #RRGGBB. A field that names a file, such as a painted mask, is the person's to set.",
   )
 
 const stepsInput = z.object({

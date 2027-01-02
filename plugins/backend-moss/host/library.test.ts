@@ -155,7 +155,12 @@ describe('the moss library', () => {
     ],
   ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size, state) => {
     const { library } = await started(present)
-    expect(library.state().items.find((i) => i.id === 'model')).toMatchObject({ size, state })
+    expect(library.state().items.find((i) => i.id === 'model')).toMatchObject({
+      size,
+      state,
+      family: 'moss-image',
+      repo: 'someone/model',
+    })
   })
 
   it('keeps resumable progress but drops the last speed and estimate as soon as the model is paused or fails', async () => {

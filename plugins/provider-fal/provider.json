@@ -43,6 +43,7 @@
     {
       "id": "fal-ai/kling-video/v3/pro",
       "name": "Kling 3.0 Pro",
+      "identity": "kling-3.0-pro",
       "seconds": 240,
       "limits": {
         "sizes": [

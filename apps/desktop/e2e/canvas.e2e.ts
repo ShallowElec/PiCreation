@@ -1960,6 +1960,44 @@ test('an object’s clicks are marked on the picture: + for each that adds, − 
   }
 })
 
+test('a painted colour changes under the brush as the person picks another colour, without a generation press', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await picture.locator('.card2d-title > svg').dblclick()
+    await editRail(window).getByRole('button', { name: '只改颜色' }).click()
+    const tool = window.locator('.mask-tool')
+    await expect(tool).toBeVisible()
+    await stillCamera(window)
+    const shown = picture.locator('.pile .card img').first()
+    const asset = () => shown.evaluate((img: HTMLImageElement) => img.currentSrc.split('/').at(-1)!)
+    const middle = (previous: string) =>
+      shown.evaluate((img: HTMLImageElement, before) => {
+        if (!img.complete || !img.naturalWidth || img.currentSrc.split('/').at(-1) === before) return
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 1
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(img, Math.floor(img.naturalWidth / 2), Math.floor(img.naturalHeight / 2), 1, 1, 0, 0, 1, 1)
+        const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+        return r! > Math.max(g!, b!) ? 'red' : b! > Math.max(r!, g!) ? 'blue' : 'other'
+      }, previous)
+    const colour = editPanel(window).getByLabel('目标颜色')
+    await shown.evaluate((img: HTMLImageElement) => img.decode())
+    const original = await asset()
+    await colour.fill('#ff0000')
+    await tool.click()
+    await expect.poll(() => middle(original)).toBe('red')
+    const red = await asset()
+    await colour.fill('#0000ff')
+    await expect.poll(() => middle(red)).toBe('blue')
+    await expect(editPage(window).getByRole('button', { name: '画笔', pressed: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a single click paints a round mask without dragging and an Alt-click erases it', async () => {
   const app = await launch()
   try {

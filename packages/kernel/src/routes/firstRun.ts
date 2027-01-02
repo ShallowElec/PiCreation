@@ -8,6 +8,7 @@ import type { firstRunCalls } from '../shared/calls/firstRun'
 import { UNTITLED } from '../shared/calls/project'
 import type { StarterSites } from './sites'
 import type { StarterPlan } from '../shared/firstRun'
+import { modelRepo, modelSheet } from '../shared/modelSheets'
 import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers, type WorkerCalls } from '../shared/rpc'
 
@@ -49,8 +50,12 @@ export function machineFirstRunRoutes(
   async function shown(plan: Plan): Promise<StarterPlan> {
     const { plugin } = plan
     const { name, page, backend, env, vramGb, ramGb, licence, signIn, family } = plan.data
+    const repo = modelRepo({ source: { page } })
+    const sheets = contributions.list('modelSheets', { enabled: true })
     const promptLanguages =
-      family && contributions.list('modelFamilies', { enabled: true }).findLast((m) => m.id === family)?.data.promptLanguages
+      (repo && modelSheet(sheets, { repo })?.data.promptLanguages) ??
+      (family && modelSheet(sheets, { family })?.data.promptLanguages) ??
+      (family && contributions.list('modelFamilies', { enabled: true }).findLast((m) => m.id === family)?.data.promptLanguages)
     const envBytes = contributions.get('pythonEnvs', plugin, env)?.data.bytes
     const upstream = await network.upstreamOf(page)
     return {

@@ -266,7 +266,7 @@ async function stored(files: Pick<FileStore, 'has' | 'path'>, args: unknown): Pr
   return files.path(sha256)
 }
 
-/** The plugins a kernel on the worker's server runs itself, for its people (`personPlugins`). */
+/** The plugins a kernel on the worker's server runs for its people, and those whose model sheets alone it reads. */
 export function personPlugins({
   plugins,
   contributions,
@@ -279,14 +279,15 @@ export function personPlugins({
   /** What the owner set for plugin `id`. */
   settings(id: string): Record<string, unknown>
 }): PersonPlugin[] {
-  return plugins.flatMap(({ id, version, enabled, state }) => {
+  const sheets = new Set(contributions.list('modelSheets', { enabled: true }).map((s) => s.plugin))
+  return plugins.flatMap(({ id, version, enabled, state }): PersonPlugin[] => {
     if (!enabled || state === 'blocked') return []
     const declared = contributions.list('backends', { enabled: true }).filter((b) => b.plugin === id)
     const person =
       declared.length > 0
         ? declared.every((b) => backends.inCloud(id, b.id))
         : MACHINE_KINDS.every((kind) => !contributions.list(kind, { enabled: true }).some((e) => e.plugin === id))
-    if (!person) return []
+    if (!person) return sheets.has(id) ? [{ id, version, sheetsOnly: true, settings: {}, catalogs: [] }] : []
     const catalogs = declared.flatMap(({ id: backend }) => {
       const catalog = backends.reported(backend)
       return catalog ? [{ backend, catalog }] : []
@@ -371,7 +372,11 @@ export function listedByWorker(
     ...(revision !== undefined && { revision }),
     ...(awaitingHash.size && { awaitingHash: [...awaitingHash] }),
     ...(hashTargets.length && { hashTargets }),
-    models: visible.map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
+    models: visible.map((m) => ({
+      ...cut(m, 'unfit'),
+      ...((m.samplingDefaults || m.promptLanguages) && { rawSampling: true as const }),
+      ...(m.lacking ? { lacking: m.lacking.map(told) } : {}),
+    })),
     backends: info.backends.map((b) => ({
       ...cut(b, 'problem', 'busy'),
       ...(unindexed.has(b.id) && {

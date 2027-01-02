@@ -206,12 +206,18 @@ const request = (prompt: string): GenerateRequest => ({
   height: 512,
   dir,
 })
-it('writes down what SDXL Turbo is run with on its card, unless somebody wrote settings there', async () => {
+it('offers SDXL Turbo without pinning sheet recommendations to new or hand-edited library cards', async () => {
   const page = 'https://huggingface.co/stabilityai/sdxl-turbo'
   const told = { ...MODEL, path: '/told', source: { page }, card: { name: 'told', settings: { steps: 2 } } }
   const register = vi.fn(async () => {})
-  await backend(installed(), [MODEL, { ...MODEL, path: '/turbo', source: { page } }, told], register)
-  expect(register.mock.calls).toEqual([[{ path: '/turbo', card: { settings: { steps: 4, cfg: 1 } } }]])
+  const engine = await backend(installed(), [{ ...MODEL, path: '/turbo', source: { page } }, told], register)
+  expect(
+    engine
+      .catalog()
+      .models.map(({ id }) => id)
+      .sort(),
+  ).toEqual(['/told', '/turbo'])
+  expect(register).not.toHaveBeenCalled()
 })
 
 /** Resolves once the backend's catalog offers model `id`. */

@@ -35,6 +35,7 @@ import { seedField, unmasked } from './editPage'
 import { useTaskNeed } from './FirstUse'
 import { placeName, taskRows } from './ModelPicker'
 import { isPaid, runTaskOn, SmallToolPlace, useTaskPlatform } from './objectPlace'
+import { StudioColor } from './studio/PictureSurface'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -79,7 +80,7 @@ const KIT = { Field, Text, Slider, NumberField, Choice }
 /** How a step's form is told of a change: `onChange` sends it at once, `onType` as it is written, until `onLeave`. */
 interface Changes {
   onChange(patch: Settings): void
-  /** Words as they are written; `composing` while an input method still puts them together. */
+  /** A continuous change, such as typing or dragging in a colour picker; `composing` while an input method puts words together. */
   onType(patch: Settings, composing: boolean): void
   onLeave(): void
 }
@@ -207,6 +208,15 @@ function StepField({
             />
           </span>
         </Field>
+      )
+    case 'color':
+      // A picker can send many colours in one drag. Opening it again starts another undo step, even without a blur.
+      return (
+        typeof value === 'string' && (
+          <div onBlur={onLeave} onClick={onLeave}>
+            <StudioColor label={f.title} value={value} change={(color) => onType({ [key]: color }, false)} />
+          </div>
+        )
       )
     case 'number':
     case 'boolean':

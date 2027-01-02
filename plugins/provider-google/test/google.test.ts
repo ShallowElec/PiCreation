@@ -41,6 +41,15 @@ const google = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('Google Gemini', () => {
+  it.each([
+    ['#hard-mask-editing', banana, 'nano-banana-3'],
+    ['/models/gemini-3-pro-image', 'gemini-3-pro-image', 'nano-banana-pro'],
+  ])('offers advice from %s only for the corresponding Nano Banana variant', async (guide, id, identity) => {
+    const { models } = (await google({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ url }) => url.includes(guide)))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([{ id, identity }])
+  })
+
   it('loads on the current host but not on a host that would omit the binary mask', () => {
     expect(satisfiesCaret(manifest.engines['@picreation/plugin-api'], '0.7.12')).toBe(false)
     expect(readManifest(manifest)).toMatchObject({ ok: true })

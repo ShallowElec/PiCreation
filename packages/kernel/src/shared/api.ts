@@ -114,6 +114,10 @@ export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
  */
 export interface BackendModel extends ModelChoice {
   backend: string
+  /** The repository the file came from, where its source identifies one. */
+  repo?: string
+  /** A worker sent its own sampling defaults and prompt languages, not a previous version's merged recommendations. */
+  rawSampling?: true
   /** A local studio model's install entry, which retains its original id when the model is identified by file hash. */
   offer?: string
   capabilities: Capability[]
@@ -652,6 +656,8 @@ export type Contribution<K extends Kind = Kind> = K extends Kind
   ? {
       /** The plugin's id; the app's own is `picreation.app`. */
       plugin: string
+      /** Public attribution for model sheets, also for members who cannot see the plugin's settings. */
+      pluginName?: string
       version: string
       /** The plugin is not turned off; its declarations are listed either way. */
       enabled: boolean

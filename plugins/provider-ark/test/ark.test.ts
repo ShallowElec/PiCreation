@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { fakeProvider, inputPicture, mp4, requestFor, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import manifest from '../manifest.json' with { type: 'json' }
 import definition from '../provider.json' with { type: 'json' }
 import { hooks } from '../host/index.ts'
 import image from './fixtures/image.json' with { type: 'json' }
@@ -31,6 +32,16 @@ const ark = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('Volcengine Ark', () => {
+  it.each([
+    ['seedream-5-0-pro-editing-guide', 'doubao-seedream-5-0-flash-260915', 'seedream-5.0-flash'],
+    ['seedream-5-5', 'doubao-seedream-5-5-261028', 'seedream-5.5'],
+    ['seedance-2-0', seedance.model, 'seedance-2.0'],
+  ])('offers advice from %s only for its intended model', async (guide, id, identity) => {
+    const { models } = (await ark({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ url }) => url.includes(guide)))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([{ id, identity }])
+  })
+
   it('reports that Seedream takes references without redraw strength', async () => {
     const backend = await ark({})
     expect(backend.catalog().models.find((m) => m.id === 'doubao-seedream-5-0-flash-260915')?.imageInputs).toEqual({

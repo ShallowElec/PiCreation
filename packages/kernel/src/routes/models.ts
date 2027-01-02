@@ -5,6 +5,7 @@ import { accountOf, OWNER, requireScope } from '../auth'
 import { jailed } from '../jail'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
+import type { BackendInfo } from '../shared/api'
 import type { modelsCalls } from '../shared/calls/models'
 import { entryFor, type ChoiceKind } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -106,12 +107,11 @@ export function machineModelsRoutes({
   dataDir,
   persons,
 }: MachineParts): Omit<Handlers<typeof modelsCalls>, 'projectModels'> {
-  const listed = () =>
+  const listed = (info: BackendInfo) =>
     libraryModels({
       entries: library.state().models,
       about: (id) => library.about(id),
-      // Which models there are, and what each backend offers, is the same for everyone.
-      info: backends.info(OWNER),
+      info,
       libraries: backends.libraries(),
       incoming: queue.incoming(library.dir),
       updates: updates.current(),
@@ -121,16 +121,20 @@ export function machineModelsRoutes({
    * the owner of a single-user kernel, everyone there, with the library's. A server's owner keeps their own too: a
    * project's kernel there never reads the library's marks back, so they would last only until it stops.
    */
-  const models = (account: string) => {
-    if (account === OWNER) return listed()
-    const stars = new Set(persons.get(account).favourites)
-    return listed().map((m) => ({ ...m, favourite: stars.has(m.id) }))
+  const models = (account: string, info: BackendInfo) => {
+    const all = listed(info)
+    if (account !== OWNER) {
+      const stars = new Set(persons.get(account).favourites)
+      for (const model of all) model.favourite = stars.has(model.id)
+    }
+    return all
   }
   return {
     // A model stands as the person's own keys do, as on the cards their page draws.
     queryModels: (query, ctx) => {
       const account = accountOf(ctx.principal)
-      return queryModels(models(account), query, library.state().folders, backends.info(account), envs?.list() ?? [])
+      const info = backends.info(account)
+      return queryModels(models(account, info), query, library.state().folders, info, envs?.list() ?? [])
     },
     importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),
@@ -142,10 +146,10 @@ export function machineModelsRoutes({
     },
     favouriteModels: async (ids, on, ctx) => {
       // A platform's model is not in the library, which keeps the mark of any id it is given.
-      const known = new Set(listed().map((m) => m.id))
+      const account = accountOf(ctx.principal)
+      const known = new Set(listed(backends.info(account)).map((m) => m.id))
       const unknown = ids.find((id) => !known.has(id))
       if (unknown !== undefined) throw new KernelError('not-found', '模型库中没有这个模型')
-      const account = accountOf(ctx.principal)
       if (account === OWNER) {
         // The library's stars are everyone's at a single-user kernel, as its library is.
         requireScope(ctx.principal, 'admin')

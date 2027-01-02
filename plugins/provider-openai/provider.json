@@ -10,6 +10,7 @@
     {
       "id": "gpt-image-2.6-flare",
       "name": "GPT Image 2.6 Flare",
+      "identity": "gpt-image-2.6-flare",
       "imageInputs": { "mode": "references", "maxImages": 16, "strength": false },
       "note": "生成速度快",
       "tiers": ["high", "medium", "low"],

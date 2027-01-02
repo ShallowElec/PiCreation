@@ -222,6 +222,8 @@ const SORTS: Record<ModelSearch['sort'], (a: LibraryModel, b: LibraryModel) => n
   added: (a, b) => (b.added ?? -1) - (a.added ?? -1),
 }
 
+const orderBy = (sort: ModelSearch['sort']) => (a: LibraryModel, b: LibraryModel) => SORTS[sort](a, b) || a.name.localeCompare(b.name)
+
 /**
  * The page of `models` that `query` asks for, how many match in all, and the count of every facet value. A facet's
  * counts leave out what is asked of that facet itself, so its other chips say what choosing them instead would give.
@@ -235,12 +237,13 @@ export function queryModels(
   info: Pick<BackendInfo, 'backends'>,
   envs: readonly Pick<EnvInfo, 'plugin' | 'backend' | 'state'>[],
 ): ModelsPage {
-  const stands = new Map(models.map((m) => [m, modelStanding(m, info, envs).state]))
-  const values = (m: LibraryModel, facet: Facet) => valuesOf(m, facet, stands.get(m) ?? m.state)
+  const candidates = query.id === undefined ? models : models.filter((m) => m.id === query.id)
   const words = query.text.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const text = (m: LibraryModel) =>
     [m.name, ...(m.entry?.card.triggerWords ?? []), m.entry?.card.notes ?? ''].join('\n').toLocaleLowerCase()
-  const found = words.length ? models.filter((m) => words.every((w) => text(m).includes(w))) : models
+  const found = words.length ? candidates.filter((m) => words.every((w) => text(m).includes(w))) : candidates
+  const stands = new Map(found.map((m) => [m, modelStanding(m, info, envs).state]))
+  const values = (m: LibraryModel, facet: Facet) => valuesOf(m, facet, stands.get(m) ?? m.state)
   const asked = FACETS.filter((f) => query.facets[f]?.length)
   const passes = (m: LibraryModel, facet: Facet) => values(m, facet).some((v) => query.facets[facet]!.includes(v))
   const matching = found.filter((m) => asked.every((f) => passes(m, f)))
@@ -256,8 +259,7 @@ export function queryModels(
     }),
   ) as ModelsPage['facets']
 
-  const byName = (a: LibraryModel, b: LibraryModel) => a.name.localeCompare(b.name)
-  const sorted = matching.sort((a, b) => SORTS[query.sort](a, b) || byName(a, b))
+  const sorted = matching.sort(orderBy(query.sort))
 
   // The longest first, so a folder imported inside another counts as itself.
   const roots = folders.map((f) => f.path).sort((a, b) => b.length - a.length)
@@ -271,4 +273,47 @@ export function queryModels(
     }
   }
   return { models: sorted.slice(query.offset, query.offset + query.limit), total: matching.length, facets, disk }
+}
+
+/** The server owner's platform models are personal; only the worker knows the files, their stars and disk use. */
+export async function serverModels(
+  query: ModelSearch,
+  here: (query: ModelSearch) => Promise<ModelsPage> | ModelsPage,
+  worker: (query: ModelSearch) => Promise<ModelsPage>,
+): Promise<ModelsPage> {
+  const { facets, offset, limit } = query
+  const sources = facets.source
+  const platforms = !sources?.length || sources.includes('cloud')
+  const files = sources?.length ? sources.filter((s) => s !== 'cloud') : ['downloaded', 'shared', 'imported']
+  // Local only: the platform catalog is already in memory. A file can move down at most one row per matching platform model.
+  const own = await here({ ...query, facets: { ...facets, source: ['cloud'] }, offset: 0, limit: platforms ? offset + limit : 1 })
+  const start = platforms ? Math.max(0, offset - own.total) : offset
+  const needed = files.length ? offset - start + limit : 1
+  const read = (skip: number) =>
+    worker({ ...query, facets: { ...facets, source: files }, offset: start + skip, limit: Math.min(1000, needed - skip) })
+  const machine = await read(0)
+  // Source counts alone ignore the source filter. Take each from the side that owns it.
+  const { cloud: _, ...counts } = machine.facets.source
+  const cloud = own.facets.source['cloud']
+  if (cloud) counts['cloud'] = cloud
+  machine.facets.source = counts
+  if (!platforms) return machine
+  if (!files.length) return { ...own, models: own.models.slice(offset), facets: { ...own.facets, source: counts }, disk: machine.disk }
+  for (const facet of FACETS) {
+    if (facet === 'source') continue
+    const combined = machine.facets[facet]
+    for (const [key, n] of Object.entries(own.facets[facet])) combined[key] = (combined[key] ?? 0) + n
+  }
+  if (!own.total) return machine
+  const rows = machine.models
+  while (rows.length < needed && start + rows.length < machine.total) {
+    const next = await read(rows.length)
+    if (!next.models.length) break
+    rows.push(...next.models)
+  }
+  const models = rows
+    .concat(own.models)
+    .sort(orderBy(query.sort))
+    .slice(offset - start, needed)
+  return { ...machine, models, total: machine.total + own.total }
 }

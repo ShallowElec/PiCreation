@@ -1,16 +1,45 @@
 {
   "schemaVersion": 2,
   "id": "picreation.bfl",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "name": "Black Forest Labs",
   "description": "用 Black Forest Labs 的 FLUX API 生成、编辑和局部重绘图片。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-bfl",
-  "engines": { "@picreation/plugin-api": "^0.7.2" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "bfl", "name": "Black Forest Labs" }],
+    "modelSheets": [
+      {
+        "id": "flux-2-pro",
+        "of": [{ "identity": "flux-2-pro" }],
+        "facts": [
+          {
+            "topic": "writing",
+            "text": "做海报时，把标题放在提示词前面，用引号包住原文。标题尽量短，长句更容易出错。",
+            "source": "official",
+            "url": "https://docs.bfl.ai/guides/prompting_unified_reference",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "文生图要指定品牌色，把色号和对象写在一起，例如「包装盒底色 #184A43，标题字色 #FFF0BE」。",
+            "source": "official",
+            "url": "https://docs.bfl.ai/guides/prompting_unified_reference",
+            "checked": "2027-01-01"
+          },
+          {
+            "topic": "writing",
+            "text": "把反向提示词改写成想看到的画面，直接写进提示词。例如把「不要行人」改成「空荡的街道」。",
+            "source": "official",
+            "url": "https://docs.bfl.ai/guides/prompting_unified_reference",
+            "checked": "2027-01-01"
+          }
+        ]
+      }
+    ],
     "credentials": {
       "apiKey": {
         "type": "secret",

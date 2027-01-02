@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-ncnn",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "license": "Apache-2.0",
   "name": "NCNN 本地引擎",
   "description": "在本机生成或编辑图片、制作有声视频。安装后可单独下载 RIFE 补帧、Real-ESRGAN 照片超分和 Real-CUGAN 动漫超分。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-ncnn",
-  "engines": { "@picreation/plugin-api": "^0.7.8" },
+  "engines": { "@picreation/plugin-api": "^0.7.19" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [
@@ -144,6 +144,36 @@
             "format": "NCNN",
             "model": "h3-ref",
             "offer": "h3-ref"
+          }
+        ]
+      }
+    ],
+    "modelSheets": [
+      {
+        "id": "z-image-turbo",
+        "of": [{ "identity": "z-image-turbo" }],
+        "samplingDefaults": { "steps": 9 },
+        "facts": [
+          {
+            "topic": "parameters",
+            "text": "在 PiCreation 里先试 9 步。这是 Turbo 版的起点，不要套用普通版的长步数。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/0c60be7561a04bd383a6bae3c9c087edba283a54/plugins/backend-ncnn/host/images.ts#L31-L46",
+            "checked": "2027-01-01"
+          }
+        ]
+      },
+      {
+        "id": "qwen-image-2.1",
+        "of": [{ "identity": "qwen-image-2.1" }],
+        "samplingDefaults": { "steps": 40 },
+        "facts": [
+          {
+            "topic": "parameters",
+            "text": "在 PiCreation 里，普通版从 40 步开始。想用反向提示词时，把 CFG 调到大于 1。",
+            "source": "official",
+            "url": "https://github.com/ShallowElec/PiCreation/blob/0c60be7561a04bd383a6bae3c9c087edba283a54/plugins/backend-ncnn/host/images.ts#L47-L56",
+            "checked": "2027-01-01"
           }
         ]
       }

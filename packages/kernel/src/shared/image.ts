@@ -1241,11 +1241,16 @@ export const startKeys = (patch: Partial<Recipe>): { [K in keyof Start]?: true }
 const defaultNegative = (defaults: ModelChoice['samplingDefaults'], cfg: number) => (cfg > 1 ? (defaults?.negative ?? '') : '')
 
 /** What `model` starts from, with the app's own where neither it nor its family says. */
-function startOf(model: ModelChoice | undefined, offers: Offers, cfg = model?.samplingDefaults?.cfg ?? BASE_SAMPLING.cfg): Start {
+function startOf(
+  model: ModelChoice | undefined,
+  offers: Offers,
+  cfg = model?.samplingDefaults?.cfg ?? BASE_SAMPLING.cfg,
+  ownSteps = false,
+): Start {
   const { samplingDefaults, limits } = model ?? {}
   return {
     ...usualSampler(offers),
-    ...samplingDefaults,
+    ...(!ownSteps && samplingDefaults),
     cfg,
     negative: defaultNegative(samplingDefaults, cfg),
     steps: samplingDefaults?.steps ?? fittedSteps(BASE_SAMPLING.steps, limits?.steps),
@@ -1282,7 +1287,7 @@ export function initialSampling(
   known: readonly ModelChoice[] = info.models,
 ): Recipe {
   const model = info.models.find((m) => m.id === recipe.model)
-  const start = startOf(model, offersFor(info, recipe.model), set.cfg)
+  const start = startOf(model, offersFor(info, recipe.model), set.cfg, set.steps !== undefined)
   const written = recipe.negative !== '' && !known.some((m) => m.samplingDefaults?.negative === recipe.negative)
   const size = set.width === undefined && set.height === undefined ? startSize(recipe, model, known) : recipe
   return {
@@ -1303,7 +1308,8 @@ export function initialSampling(
  */
 export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept: { [K in keyof Start]?: boolean } = {}): Recipe {
   const changed = before.model !== next.model || before.output !== next.output
-  if ((!changed && before.cfg > 1 === next.cfg > 1) || before.source || before.refs.some((r) => r.kind === 'model')) return next
+  const retimed = before.steps !== next.steps
+  if ((!changed && !retimed && before.cfg > 1 === next.cfg > 1) || before.source || before.refs.some((r) => r.kind === 'model')) return next
   const [old, model] = [before, next].map((r) => info.models.find((m) => m.id === r.model))
   const [was, now] = [old?.samplingDefaults, model?.samplingDefaults]
   const sized = changed && next.width === before.width && next.height === before.height ? startSize(next, model, old ? [old] : []) : next
@@ -1322,9 +1328,12 @@ export function draftSampling(before: Recipe, next: Recipe, info: Offering, kept
       !kept[key] &&
       (was?.[key] !== undefined || now?.[key] !== undefined) &&
       next[key] === carried[key] &&
-      (key === 'negative' ? before.negative === defaultNegative(was, before.cfg) : changed),
+      (key === 'negative'
+        ? before.negative === defaultNegative(was, before.cfg)
+        : changed || (retimed && (key === 'sampler' || key === 'scheduler') && before[key] === was?.[key])),
   )
-  const start = startOf(model, offers, given.includes('cfg') ? undefined : next.cfg)
+  const ownSteps = kept.steps || next.steps !== carried.steps
+  const start = startOf(model, offers, given.includes('cfg') ? undefined : next.cfg, ownSteps)
   return { ...next, ...Object.fromEntries(given.map((key) => [key, start[key]])), width: sized.width, height: sized.height }
 }
 

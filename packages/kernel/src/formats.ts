@@ -185,13 +185,14 @@ function mapOutputs(params: Json, change: (made: Json) => Json): Json {
 }
 
 /**
- * The steps of format 5 that make nothing new: they crop, turn, cut out or shorten what is there. For any other the app
+ * The steps in format 5 that make nothing new: they crop, turn, recolour, cut out or shorten what is there. For any other the app
  * counts as who made it, since its output does not tell whether a platform did: a file a model made must not go out as if
  * none had, and a step of a plugin not known here may well have used one. An upscale at strength 0 only enlarges.
  */
 const NOTHING_NEW = new Set([
   'picreation.steps-basic:adjust',
   'picreation.steps-basic:crop',
+  'picreation.steps-basic:recolor',
   'picreation.steps-basic:tone',
   'picreation.steps-video:trim',
   'picreation.step-background:remove-background',

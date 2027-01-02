@@ -283,6 +283,7 @@ export class MossLibrary implements Library {
       id: item.id,
       kind: item.kind,
       name: item.name,
+      ...(item.kind === 'model' && { repo: item.repo, family: 'moss-image' }),
       ...(item.note ? { note: item.note } : {}),
       size: (installed ? item.files : missing).reduce((sum, f) => sum + f.size, 0),
       ...this.#status(item.id, installed, targets),

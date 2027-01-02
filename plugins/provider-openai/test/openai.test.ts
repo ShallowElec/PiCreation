@@ -10,6 +10,7 @@ import {
   type FakeProvider,
   type Routes,
 } from '@picreation/provider-kit/testing'
+import manifest from '../manifest.json' with { type: 'json' }
 import definition from '../provider.json' with { type: 'json' }
 import creditExhausted from './fixtures/credit-exhausted.json' with { type: 'json' }
 import edit from './fixtures/edit.json' with { type: 'json' }
@@ -28,6 +29,14 @@ afterEach(() => fake?.close())
 const model = 'gpt-image-2.6-flare'
 
 describe('OpenAI', () => {
+  it('keeps the Flare speed recommendation off Sunburst', async () => {
+    const { models } = (await openai({})).catalog()
+    const sheet = manifest.contributes.modelSheets.find(({ facts }) => facts.some(({ text }) => text.includes('Flare')))
+    expect(models.filter((m) => sheet?.of.some((target) => target.identity === m.identity))).toMatchObject([
+      { id: model, identity: 'gpt-image-2.6-flare' },
+    ])
+  })
+
   it('reports that GPT Image takes references without redraw strength', async () => {
     const backend = await openai({})
     expect(backend.catalog().models.find((m) => m.id === model)?.imageInputs).toEqual({
