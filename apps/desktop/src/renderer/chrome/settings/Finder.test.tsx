@@ -87,7 +87,11 @@ function settings(sections: readonly SectionDef[] = SECTIONS) {
   const page = mount(finder())
   /** Presses `key` where the keys are, on the place itself unless `on` says what else has them. */
   const press = (key: string, on: object = { dataset: { place: 'settings' } }) =>
-    page.settle(() => [...keys].forEach((listener) => listener({ key, target: on, preventDefault: () => undefined })))
+    page.settle(() => {
+      let stopped = false
+      const event = { key, target: on, preventDefault: () => undefined, stopImmediatePropagation: () => (stopped = true) }
+      for (const listener of [...keys]) if (!stopped) listener(event)
+    })
   return { page, store, finder, press }
 }
 
