@@ -2,7 +2,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { briefOf, CreationTask } from './creationTask'
-import { assessFilm, reviewStamp } from './filmAcceptance'
+import { assessFilm, filmPlan, reviewStamp } from './filmAcceptance'
 import { filmTools } from './fixtures/filmTools'
 import { emptyEpisode, filmEdit, filmId, readFilm, type Episode } from './shared/film'
 import { followCut } from './shared/followCut'
@@ -386,6 +386,19 @@ it('requires Han text when requested, not just the presence of a timed cue', asy
     delivered: false,
     reason: expect.stringContaining('中文'),
   })
+})
+
+it.each([
+  { volume: 0, key: 1, gain: 1, heard: true },
+  { volume: 1, key: 0, gain: 1, heard: false },
+  { volume: 1, key: 1, gain: 0, heard: false },
+])('checks music at the encoded gain (fader $volume, key $key, master $gain)', ({ volume, key, gain, heard }) => {
+  const source = { asset: `${'a'.repeat(64)}.wav`, kind: 'audio' as const, name: 'score' }
+  const score = { id: 'score', track: 'music' as const, source, start: 0, frames: 12, volume, fadeIn: 0, fadeOut: 0 }
+  const master = { gain, denoise: false, enhance: false }
+  const cut = playedCut({ ...emptyCut('cut'), sounds: [{ ...score, master, keyframes: [{ frame: 0, volume: key }] }] })
+  expect(filmPlan({ music: heard }, cut, 12).gap).toBeUndefined()
+  expect(filmPlan({ music: !heard }, cut, 12).gap?.reason).toContain('配乐')
 })
 
 it('distinguishes an audible music track from dialogue and a muted music track', async () => {

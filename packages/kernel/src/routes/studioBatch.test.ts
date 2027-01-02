@@ -8,16 +8,19 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { OWNER } from '../auth'
 import { shot } from '../fakeFilm'
 import { journalFile } from '../film/batchJournal'
+import { assessFilm } from '../filmAcceptance'
 import { createKernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { Project } from '../project'
 import type { Principal } from '../shared/auth'
+import { editCut } from '../shared/editCut'
 import { emptyEpisode, filmEdit, readFilm, type Episode } from '../shared/film'
-import { followCut } from '../shared/followCut'
+import { followCut, storedCut } from '../shared/followCut'
 import { NOTHING_OFFERED, readImage } from '../shared/image'
 import { shotShows } from '../shared/shots'
 import type { BatchPlan, BatchSpec, BatchStatus } from '../shared/studioBatch'
-import { emptyCut } from '../shared/timeline'
+import { boardClips, emptyCut } from '../shared/timeline'
+import * as registration from './studioBatch'
 
 const bin = (process.env['PATH'] ?? '')
   .split(delimiter)
@@ -318,6 +321,7 @@ it.skipIf(!bin)(
   'recovers the project-save/journal gap without repeating a demo charge, then renders and inspects the approved cut',
   { timeout: 20000 },
   async () => {
+    const registered = vi.spyOn(registration, 'studioBatchRoutes')
     const p = await project(true)
     const ep = emptyEpisode('episode-1', '潮汐')
     ep.story.script = '镜号\t画面\t时长\n1\t海浪\t2s'
@@ -373,5 +377,46 @@ it.skipIf(!bin)(
     expect(output).toMatchObject({ frames: 16, fps: 8, video: { kind: 'video', width: 96, height: 64 } })
     expect(cut.clips[0]?.source?.asset).toBe(cards[0]!.results[0]!.asset)
     for (const source of [output!.video, ...output!.stills]) expect(existsSync(p.kernel.assetPath(source.asset)!)).toBe(true)
+    const session = registered.mock.calls.at(-1)![0].current()
+    expect(await assessFilm(session, {})).toMatchObject({ delivered: true, delivery: { exportId: output!.id } })
+    const changed = editCut(cut, { type: 'replaceTake', clip: cut.clips[0]!.id, source: output!.stills[0]! })
+    await p.save([{ ...finished!, cuts: [storedCut(changed)] }])
+    expect((await assessFilm(session, {})).reason).toContain('成片与当前剪辑或镜头版本不一致')
   },
 )
+
+it('keeps the embedded caption evidence of an agent batch export after reopening', async () => {
+  const registered = vi.spyOn(registration, 'studioBatchRoutes')
+  const p = await project(true)
+  const ep = emptyEpisode('episode-1', 'Opening')
+  ep.story.shots = [shot('sea')]
+  const sharp = await loadSharp()
+  const bytes = await sharp({ create: { width: 96, height: 64, channels: 3, background: '#aaaaaa' } })
+    .png()
+    .toBuffer()
+  const source = { kind: 'image' as const, name: 'sea', asset: await p.kernel.importImage(bytes) }
+  const clips = [{ ...boardClips([{ id: 'sea', frames: 8 }])[0]!, source }]
+  const captions = [{ id: 'cue', start: 0, frames: 6, text: 'Sea' }]
+  ep.cuts = [{ ...emptyCut(ep.activeCut), width: 96, height: 64, fps: 8, clips, captions }]
+  await p.save([ep])
+  expect((await p.plan({ assemble: false, export: true })).blockers).toEqual([])
+  const by = { client: 'approval', principal: account }
+  p.kernel.connect(by.client, account)
+  const { turn } = (await p.kernel.dispatch('agentPrompt', ['继续这个计划'], by)) as { turn: string }
+  await expect.poll(async () => (await p.kernel.session()).asks.length).toBe(1)
+  const [ask] = (await p.kernel.session()).asks
+  const ended = Promise.withResolvers<void>()
+  const off = p.kernel.on(
+    'agent',
+    ({ receipts }) => {
+      if (receipts.some((entry) => entry.turn === turn)) ended.resolve()
+    },
+    account,
+  )
+  await p.kernel.dispatch('answerAsk', [ask!.id, { action: 'accept', values: {} }], by)
+  await ended.promise
+  off()
+  expect((await p.restart()).state).toBe('done')
+  const session = registered.mock.calls.at(-1)![0].current()
+  expect(await assessFilm(session, { captions: true })).toMatchObject({ delivered: true, captions: 1 })
+})

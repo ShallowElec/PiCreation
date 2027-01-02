@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { shot } from '../fakeFilm'
+import { card, shot } from '../fakeFilm'
 import { applyProduction } from '../shared/applyProduction'
 import { activeCut, emptyEpisode, type Film } from '../shared/film'
 import { followCut, storedCut } from '../shared/followCut'
@@ -215,6 +215,21 @@ it('guards protected shots, wrong source, missing media, lane conflicts and inva
   await expect(sync({ ...source, id: 'other-master' }, cuts, update)).rejects.toThrow(/未链接/u)
   const { input, action } = project(source, [body()], intro)
   await expect(templates({ ...input, resolve: async () => undefined }, action)).rejects.toThrow(/缺少素材/u)
+})
+
+it('keeps the source intro and its layers when the target switches away from a shared take during preview', async () => {
+  const target = body()
+  target.clips = [{ ...target.clips[0]!, follows: true, shotId: 'local' }]
+  const { input, action } = project(opening(), [target], intro)
+  const showing = (asset: string) => ({ ...input, doc: { nodes: { main: card('main', [asset], 'local') }, edges: {} } })
+  const then = showing(video.asset)
+  const replacement = `${'c'.repeat(64)}.mp4`
+  const result = await templates(then, action)
+  const laid = resultOnNewTakes(then, showing(replacement), result, action).otherCuts![0]!.cut
+  expect(laid.clips.map((item) => item.source?.asset)).toEqual([video.asset, replacement])
+  expect(laid.overlays![0]!.source?.asset).toBe(video.asset)
+  expect(laid.sounds.find((item) => item.template)?.source?.asset).toBe(video.asset)
+  expect((await sync(opening(), [laid], update)).result.otherCuts).toBeUndefined()
 })
 
 it('never carries a picture into another episode that its shot no longer shows', async () => {

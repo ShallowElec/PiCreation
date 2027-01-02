@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { equal } from '@picreation/core'
 import { sha256Of } from './download'
-import { preflightCut } from './film/render'
+import { hasGain, preflightCut } from './film/render'
 import type { Session } from './session'
 import type { FilmAssessment, FilmGoal } from './shared/creation'
 import { readFilm, type Episode, type FilmExport } from './shared/film'
@@ -100,12 +100,14 @@ export const reviewStamp = (episode: string, cut: PlayedCut) => proof(episode, c
 // The run's activity keeps this over a restart. Manual exports need no agent activity to be usable in this session.
 const rendered = new WeakMap<Session, Map<string, string>>()
 
-export function rememberFilmExport(session: Session, episode: string, cut: Cut, choice: CaptionExport, record: FilmExport): void {
+export function rememberFilmExport(session: Session, episode: string, cut: Cut, choice: CaptionExport, record: FilmExport): string {
   let proofs = rendered.get(session)
   if (!proofs) rendered.set(session, (proofs = new Map()))
   const played = playedCut(cut)
   const captioned = (choice === 'burn' || choice === 'embedded') && captionLines(played).length > 0
-  proofs.set(record.id, proof(episode, played, record, captioned))
+  const stamp = proof(episode, played, record, captioned)
+  proofs.set(record.id, stamp)
+  return stamp
 }
 
 export const filmProof = (session: Session, id: string) => rendered.get(session)?.get(id) ?? session.activity?.get(id)?.filmProof
@@ -173,7 +175,7 @@ export function filmPlan(goal: FilmGoal, cut: PlayedCut, frames: number) {
   if ((goal.captions || goal.chineseCaptions) && !lines.length) return unmet('没有有效字幕', '在画面范围内添加非空字幕')
   if (goal.chineseCaptions && !lines.some((line) => /\p{Script=Han}/u.test(line.text)))
     return unmet('字幕中未找到中文', '给当前剪辑添加中文字幕')
-  const music = audible(cut, 'music') && cut.sounds.some((s) => s.track === 'music' && s.volume > 0)
+  const music = audible(cut, 'music') && cut.sounds.some((s) => s.track === 'music' && hasGain(s))
   if (goal.music === false && music) return unmet('剪辑中仍有可听的配乐轨', '将配乐轨静音或移除配乐')
   if (goal.music && !music) return unmet('剪辑没有可听的配乐轨', '添加配乐并检查音量和静音设置')
   return { ...facts, gap: undefined }

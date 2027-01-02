@@ -221,6 +221,26 @@ describe.skipIf(!available)('rendered repair decisions', () => {
     expect(result.cut).toBeUndefined()
   })
 
+  it('plans and charges only one candidate for two reviewed clips of the same shot', async () => {
+    const issue = { code: 'anatomy' as const, text: 'Check the shape' }
+    const input = job(
+      timeline({ ...bright, id: 'head' }, bright),
+      { ...issue, item: 'head', frame: 3 },
+      { ...issue, item: bright.id, frame: 19 },
+    )
+    const op = { ...generate, ids: ['review-1', 'review-2'] }
+    expect(repairPlanFor(input.episode, input.cut, op).generate).toEqual(['head'])
+    const calls: string[] = []
+    input.generate = async (id) => {
+      calls.push(id)
+      return { source: source('b'), spent: [{ ...cap, amount: 1 }] }
+    }
+    const result = await repairLoop(input, op)
+    expect(calls).toEqual(['head'])
+    expect(result.comparisons?.map(({ frame }) => frame)).toEqual([3])
+    expect(result.resolved).toEqual([])
+  })
+
   it('offers visual evidence but never infers a semantic repair from a clean technical check', async () => {
     const input = job(timeline(bright), { code: 'anatomy', item: 'one', frame: 3, text: 'Check the shape' })
     input.generate = async () => ({ source: source('b'), spent: [] })

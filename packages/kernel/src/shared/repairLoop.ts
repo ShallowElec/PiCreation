@@ -50,7 +50,8 @@ export function repairSchedule(episode: Episode, cut: Cut, op: RepairLoopOp) {
   const sounds = new Map(playing.sounds.map((s) => [s.id, s]))
   const captions = new Map(playing.captions.map((c) => [c.id, c]))
   const ownSound = detached(cut)
-  const generate = new Set<string>()
+  // A split shot has several clip IDs. Quote and repair only its first eligible clip.
+  const generate = new Map<string, string>()
   const tasks: RepairTask[] = []
   for (const step of steps) {
     const { item, frame, reference } = step
@@ -105,17 +106,25 @@ export function repairSchedule(episode: Episode, cut: Cut, op: RepairLoopOp) {
         for (let n = 0; n < op.rounds; n++) attempts.push(filter)
         label = `对「${clip.name}」${filter === 'deflicker' ? '去闪烁' : '防抖'}，从强度 3 逐轮增强，不叠加失败的版本。`
       }
-      const grounded = !clip.template && clip.shotId && episode.story.shots.some((shot) => shot.id === clip.shotId)
-      if (op.generate && grounded && !ownSound.has(item) && !generate.has(item) && (!attempts.length || op.rounds > 1)) {
+      const shot = clip.template ? undefined : clip.shotId
+      if (
+        op.generate &&
+        shot &&
+        !generate.has(shot) &&
+        !ownSound.has(item) &&
+        (!attempts.length || op.rounds > 1) &&
+        episode.story.shots.some(({ id }) => id === shot)
+      ) {
         if (attempts.length) attempts.pop()
-        generate.add(item)
+        generate.set(shot, item)
         label = `${attempts.length ? `${label}若无改善，最后一轮` : ''}用「${clip.name}」原参数生成一次，只试用同类、足长且不改原声的候选。`
         if (comparisonOnly) label += '本地无法确认语义，只提供画面对比，不替换或关闭意见。'
         attempts.push('generate')
       }
-      if (!attempts.length && !generate.has(item))
-        label = op.generate ? '需可生成的原分镜及未分离原声的镜头，请检查关联。' : '需要生成候选，本次未授权生成。'
-      else if (!attempts.length) label = '同一镜头仅生成一次，不重复提交。'
+      if (!attempts.length) {
+        if (shot && generate.has(shot)) label = '同一镜头仅生成一次，不重复提交。'
+        else label = op.generate ? '需可生成的原分镜及未分离原声的镜头，请检查关联。' : '需要生成候选，本次未授权生成。'
+      }
     }
     if (!attempts.length) {
       skip(label)
@@ -129,5 +138,5 @@ export function repairSchedule(episode: Episode, cut: Cut, op: RepairLoopOp) {
     }
     tasks.push({ ...step, item, name, code, label, attempts, range, comparisonOnly })
   }
-  return { tasks, warnings, generate: [...generate] }
+  return { tasks, warnings, generate: [...generate.values()] }
 }

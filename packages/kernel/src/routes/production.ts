@@ -61,7 +61,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
       check(undefined, paid)
       const before = session.bus.document
       const answer = await work()
-      if (!session.bus.document.nodes[answer.node] || before.nodes[answer.node]) throw stale()
+      if (!session.bus.document.nodes[answer.node] || before.nodes[answer.node]) throw stale(paid)
       check(undefined, true)
       return answer
     }
@@ -74,7 +74,7 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
     const { steps, warnings, generate } = repairPlanFor(episode, cut, op)
     const runs = new Map<string, string>()
     const prices = []
-    for (const id of new Set(generate)) {
+    for (const id of generate) {
       if (!op.cap || !op.generate) throw new KernelError('refused', '没有授权生成修复素材')
       const { cost, disclosure, fingerprint } = await regenerationEstimate(parts, session, ctx, cut, id)
       check()
@@ -262,7 +262,11 @@ export function productionRoutes(parts: KernelParts, processes: ProcessSuperviso
               throw new KernelError('refused', '超出已确认的生成范围或预算')
             runs.delete(clip)
             const result = await target.generated(
-              () => regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip, made), approved, tool),
+              () =>
+                regenerate(parts, session, ctx, cut, clip, cap, signal, () => check(clip), approved, tool).catch((error: unknown) => {
+                  if (!made || signal.aborted || tool?.signal.aborted) throw error
+                  throw because(goOn(true, ''), error)
+                }),
               made,
             )
             made = true
