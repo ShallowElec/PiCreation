@@ -25,9 +25,11 @@ const MANIFEST: Manifest = {
   contributes: {
     backends: [{ id: 'local', name: '本机引擎' }],
     pythonEnvs: [{ id: 'torch', name: '运行环境', project: 'python/', python: '3.12', torch: true, bytes: 2e9 }],
+    modelFamilies: [{ id: 'sdxl', name: 'SDXL', kind: 'image', promptLanguages: ['en'] }],
     starterPlans: [
       {
         id: 'turbo',
+        family: 'sdxl',
         name: 'SDXL Turbo',
         backend: 'local',
         env: 'torch',
@@ -134,7 +136,7 @@ it('sizes the folder that starting the plan queues, and queues that folder as th
 it('tells the plans, the folders found and the disk while the model site does not answer', async () => {
   const { routes } = serve({ site: 'silent' })
   expect(await routes.firstRun({})).toMatchObject({
-    plans: [{ id: 'picreation.local/turbo' }],
+    plans: [{ id: 'picreation.local/turbo', model: { promptLanguages: ['en'] } }],
     found: [{ tool: 'ComfyUI' }],
     disk: { path: tmpdir() },
   })

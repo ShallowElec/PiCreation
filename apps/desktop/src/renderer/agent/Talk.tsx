@@ -11,11 +11,13 @@ import * as icon from '../icons'
 import { stayed } from '../modal'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
+import { countsOf, MemorySuggestion, type MemoryDecision } from './Memory'
 import { OwnMode } from './ModeControl'
 import { Face, Figure } from './pia'
-import { BUSY, ownAsks, ownQuestions, runningTurn, type Nudge } from './conversation'
+import { asksPerson, BUSY, ownAsks, ownQuestions, runningTurn, type Nudge } from './conversation'
 import { Start } from './Start'
 import { Turn } from './TalkTurn'
+import type { useLearning } from './useLearning'
 import './talk.css'
 
 /** How many turns show before older ones are asked for. */
@@ -64,6 +66,72 @@ function Nudged({ store, nudge }: { store: Store; nudge: Nudge }) {
       </div>
     </div>
   )
+}
+
+// Folding the conversation is not a rejection. Unanswered offers stay in settings, without being asked on every opening.
+const offered = new WeakMap<Store, { owner: string; ids: Set<string> }>()
+
+/** One question in its original place in this conversation, never appended to each new answer or put into the transcript. */
+function useMemoryQuestion(store: Store, at: number, learning: ReturnType<typeof useLearning>) {
+  const ready = useStore(
+    store,
+    (s) =>
+      !!s.talk &&
+      s.talk.documentId === s.documentId &&
+      (!s.talk.turns.length || !!s.talk.turns.at(-1)?.ended) &&
+      !s.agentSending &&
+      !runningTurn(s) &&
+      !asksPerson(s),
+  )
+  const { owner, state, reading, readError, notice, error, refresh, disabled, change } = learning
+  const [asked, show] = useState<{ owner: string; id: string; at: number; answer?: string }>()
+  const here = asked?.owner === owner ? asked : undefined
+  useEffect(() => {
+    if (!here) return
+    const previous = offered.get(store)
+    if (previous?.owner === owner) previous.ids.add(here.id)
+    else offered.set(store, { owner, ids: new Set([here.id]) })
+  }, [store, owner, here])
+  if (!owner) return
+  const pending = state?.enabled && !state.projectOnly ? state.suggestions : undefined
+  if (!here && ready && !disabled && pending) {
+    const previous = offered.get(store)
+    const first = pending.find(({ id }) => previous?.owner !== owner || !previous.ids.has(id))
+    if (first) show({ owner, id: first.id, at })
+  }
+  const item = here && pending?.find((candidate) => candidate.id === here.id)
+  const answer = async (request: MemoryDecision) => {
+    if (!here || !(await change(request))) return
+    const result =
+      request.op === 'dismiss' ? '这条偏好我就不再问了。' : request.scope === 'personal' ? '已保存为个人记忆。' : '已保存为项目记忆。'
+    show({ ...here, answer: result })
+  }
+  if (!item && !error && !notice && !here?.answer) return
+  return {
+    at: here?.at ?? at,
+    id: `memory:${owner}`,
+    row: (
+      <div className="talk-its">
+        <Face mood={item ? 'ask' : 'calm'} />
+        <div aria-live="polite">
+          {notice && (
+            <p className="talk-note">
+              {readError ? '读取记忆失败' : '记忆与技能暂时只读'}：{notice}{' '}
+              <button type="button" className="link" disabled={reading} onClick={refresh}>
+                重新读取记忆
+              </button>
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {item && state ? (
+            <MemorySuggestion suggestion={item} counts={countsOf(state)} disabled={disabled || !ready} save={(step) => void answer(step)} />
+          ) : (
+            here?.answer && <p>{here.answer}</p>
+          )}
+        </div>
+      </div>
+    ),
+  }
 }
 
 /** The last words that are whole, which a screen reader is told once they are, not letter by letter. */
@@ -164,7 +232,17 @@ function Head({ store }: { store: Store }) {
 export const hasTalk = (s: Store['state']): boolean =>
   !!s.talk?.turns.length || !!s.talkLost || s.nudges.length > 0 || ownQuestions(s).length > 0 || ownAsks(s).length > 0
 
-export function Talk({ store, answering, job }: { store: Store; answering: Answering; job?: ReactNode }) {
+export function Talk({
+  store,
+  answering,
+  learning,
+  job,
+}: {
+  store: Store
+  answering: Answering
+  learning: ReturnType<typeof useLearning>
+  job?: ReactNode
+}) {
   const begun = useStore(store, hasTalk)
   const turns = useStore(store, (s) => s.talk?.turns) ?? []
   const lost = useStore(store, (s) => s.talkLost)
@@ -184,11 +262,13 @@ export function Talk({ store, answering, job }: { store: Store; answering: Answe
     if (waits && thread.current) thread.current.scrollTop = thread.current.scrollHeight
   }, [waits])
   const last = turns.at(-1)
+  const memory = useMemoryQuestion(store, last?.at ?? 0, learning)
   const rows = [
     ...turns
       .slice(-most)
       .map((turn) => ({ at: turn.at, id: turn.turn, row: <Turn store={store} turn={turn} read={read} last={turn === last} /> })),
     ...nudges.map((nudge) => ({ at: nudge.at, id: nudge.id, row: <Nudged store={store} nudge={nudge} /> })),
+    ...(memory ? [memory] : []),
   ].sort((a, b) => a.at - b.at)
   return (
     <>

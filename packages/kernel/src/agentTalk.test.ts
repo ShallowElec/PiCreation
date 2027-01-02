@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import type * as os from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -332,6 +332,42 @@ const talkFile = async () => {
   const file = entries.find(({ parentPath, name }) => parentPath.endsWith('agent-talk') && name.endsWith('.bin'))!
   return join(file.parentPath, file.name)
 }
+
+it('confirms a revoked memory even when the conversation cannot be rewritten, and excludes it after a restart', async () => {
+  const first = await start([fauxAssistantMessage('字幕用暖白色。')])
+  const enabled = await first.kernel.agentLearn(first.documentId, 0, { op: 'enable', enabled: true })
+  const note = await first.kernel.agentLearn(first.documentId, enabled.revision, {
+    op: 'save',
+    item: { kind: 'memory', text: '字幕用暖白色' },
+  })
+  await say(first.kernel, '片尾怎么做？')
+  await ended(first.kernel, first.documentId, 1)
+  await first.kernel.close()
+
+  const second = await start()
+  await read(second.kernel, second.documentId)
+  const file = await talkFile()
+  await rename(file, `${file}.original`)
+  await mkdir(file)
+  const state = await second.kernel.agentLearn(second.documentId, note.revision, { op: 'forget', id: note.entries[0]!.id })
+  expect(state.entries).toEqual([])
+  expect(state.warning).toContain('记忆已更新')
+  await second.kernel.close()
+
+  await rm(file, { recursive: true })
+  await rename(`${file}.original`, file)
+  let heard = ''
+  const last = await start([
+    ({ messages }) => {
+      heard = JSON.stringify(messages)
+      return fauxAssistantMessage('好。')
+    },
+  ])
+  await say(last.kernel, '再说一次')
+  await ended(last.kernel, last.documentId, 2)
+  expect(heard).toContain('再说一次')
+  expect(heard).not.toContain('暖白色')
+})
 
 it('sets a damaged conversation aside, says so, and keeps what is said from then on', async () => {
   const first = await start([fauxAssistantMessage('好')])

@@ -1,7 +1,8 @@
-import { fitChange, initialSampling, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { fitChange, initialSampling, readImage, runnableModels, runRecipe } from '@picreation/kernel/shared/image'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { useEffect } from 'react'
 import * as act from '../../actions'
+import { cardPrompt, reviewStart } from '../../actions/translation'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { stopOf } from '../CardControls'
@@ -18,6 +19,7 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
   const waiting = useStore(store, (s) => s.awaitingStart?.picture || null)
   // Not as a lost connection comes back, before it is: the start would be spent on a run that is refused.
   const ready = useStore(store, (s) => s.online && runnableModels(s.backend).length > 0)
+  const translating = useStore(store, (s) => waiting && s.translating.has(cardPrompt(waiting)))
   useEffect(() => {
     if (!waiting) return
     const knows = (runsWith: act.RunsWith) => {
@@ -28,33 +30,40 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
     return act.watchChanges(store, (doc) => act.runsWith(doc, waiting), { since: store.state.awaitingStart?.runsWith, knows }).stop
   }, [store, waiting])
   useEffect(() => {
-    if (!waiting || !ready) return
+    if (!waiting || !ready || translating) return
+    const { current } = store.operation()
     const { isChanged, stop } = act.watchChanges(store, (doc) => act.runsWith(doc, waiting), { since: store.state.awaitingStart?.runsWith })
     store.set({ awaitingStart: null })
     void (async () => {
       // A picture made a moment ago may not have reached the page's copy yet.
       await store.caughtUp()
       stop()
+      if (!current()) return
       const p = readImage(store.state.doc.nodes[waiting])
       if (!p?.recipe || p.results.length > 0 || store.state.runs.has(waiting)) return
       if (isChanged()) return void toast('参数刚有变化，未生成')
       const { backend, doc } = store.state
       if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
         const { model, tier } = act.newRecipe(store)
-        const { model: old, steps, cfg } = p.recipe
+        const now = p.recipe
+        const { model: old } = now
         const next = fitChange(p.recipe, { model, tier }, backend)
-        // Steps or CFG other than those it was given are somebody's, held to what the new model takes; the rest are that
+        // Settings other than those it was given are somebody's, held to what the new model takes; the rest are that
         // model's to give. What an old model that is gone gave cannot be told from what somebody set, so none is kept.
         const given = initialSampling(p.recipe, backend)
         const known = old === '' || backend.models.some((m) => m.id === old)
-        const set = { ...(known && steps !== given.steps && { steps: next.steps }), ...(known && cfg !== given.cfg && { cfg: next.cfg }) }
+        const keys = known
+          ? (['steps', 'cfg', 'sampler', 'scheduler', 'negative', 'width', 'height'] as const).filter((k) => now[k] !== given[k])
+          : []
+        const set = Object.fromEntries(keys.map((key) => [key, next[key]]))
         const fitted = initialSampling(next, backend, set)
         // As its draft would: its own old length is not that of its shot.
         const { [waiting]: _own, ...nodes } = doc.nodes
         const recipe = act.startedAgain(p.recipe, fitted, (r) => shotRecipe({ ...doc, nodes }, p.shotId, r, backend))
         act.setRecipes(store, [{ id: waiting, recipe }])
       }
-      run(waiting)
+      const now = readImage(store.state.doc.nodes[waiting])?.recipe
+      if (now && !reviewStart(store, runRecipe(store.state.doc, waiting, now))) run(waiting)
     })()
   })
 }

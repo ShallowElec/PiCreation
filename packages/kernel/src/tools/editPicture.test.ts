@@ -202,6 +202,7 @@ async function setup(answers: AskAnswer['action'][] = [], engines = backends) {
     billed: unused,
     newId,
     steps: () => steps,
+    currentSettings: unused,
   }))
     registry.register(tool)
   const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })

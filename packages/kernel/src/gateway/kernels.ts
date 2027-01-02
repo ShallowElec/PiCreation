@@ -76,7 +76,7 @@ export interface KernelsOptions {
   /** The time in ms, for when calls were made; `Date.now` unless a test moves it. */
   now?: () => number
   /** Answers what the kernel of `project` asks besides turns; a `KernelError` it throws is the kernel's to pass on. */
-  asked(project: ProjectEntry, ask: Exclude<GatewayAsk, TurnAsk>): Promise<GatewayAnswer>
+  asked(project: ProjectEntry, ask: Exclude<GatewayAsk, TurnAsk>, connection: AbortSignal): Promise<GatewayAnswer>
   /** Hears the ids of the share links of `project`, as its kernel reports them at start and after each change. */
   shared(project: ProjectEntry, ids: string[]): void
   /**
@@ -444,6 +444,7 @@ export class Kernels {
       this.#fail(kernel, '项目启动超时', { detail: kernel.lastLine })
       child.kill('SIGTERM')
     }, START_MS)
+    const connection = new AbortController()
     const hear = (report: KernelReport) => {
       if (report.type === 'ready' && kernel.state.phase === 'starting') {
         clearTimeout(late)
@@ -463,7 +464,8 @@ export class Kernels {
         if (!report.films) this.#filmTurns.end(kernel)
       } else if (report.type === 'ask') {
         const { id: asked, ask } = report
-        const answer: Promise<GatewayAnswer> = ask.op === 'filmTurn' ? this.#filmTurns.wait(kernel) : this.#o.asked(kernel.project, ask)
+        const answer: Promise<GatewayAnswer> =
+          ask.op === 'filmTurn' ? this.#filmTurns.wait(kernel) : this.#o.asked(kernel.project, ask, connection.signal)
         answer.then(
           (value) => this.#send(kernel, { type: 'answer', id: asked, value }),
           (error: unknown) => {
@@ -484,8 +486,12 @@ export class Kernels {
         this.#fail(kernel, inWords(kernel.lastLine, true) ?? `项目已停止运行（${status}）`, { detail: kernel.lastLine })
     })
     // Its last messages, an ask for a turn among them, may come after its exit, but not after this.
-    child.once('disconnect', () => this.#filmTurns.end(kernel))
+    child.once('disconnect', () => {
+      connection.abort()
+      this.#filmTurns.end(kernel)
+    })
     child.once('exit', (code, signal) => {
+      connection.abort()
       clearTimeout(late)
       try {
         if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')

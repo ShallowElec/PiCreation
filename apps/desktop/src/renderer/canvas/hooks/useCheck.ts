@@ -22,6 +22,7 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import { sentRecipe } from '@picreation/kernel/shared/promptLanguage'
 import { priceOf, stepsShown, type JobCheck } from '@picreation/kernel/shared/places'
 import { goesByFilm, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { failedStep } from '@picreation/kernel/shared/steps'
@@ -79,7 +80,7 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
  * `recipe` as a check of it is asked again for: what it costs does not depend on its words, so its price stays while they
  * are typed, and as leaving their field or a press writes them. One that was refused is asked again for (`useAnswers`).
  */
-export const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
+export const butWords = ({ english: _, ...recipe }: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
 
 /** The pictures `settings` can send along, for the key of a check. */
 export const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
@@ -160,7 +161,10 @@ function useAnswers(key: string, words: string, ask: () => Promise<JobCheck>[]):
   return answers
 }
 /** The words of `recipe`, for `useAnswers`. */
-export const wordsIn = (recipe: Recipe): string => JSON.stringify([recipe.prompt, recipe.negative])
+export function wordsIn(recipe: Recipe): string {
+  const { prompt, negative } = sentRecipe(recipe)
+  return JSON.stringify([prompt, negative])
+}
 
 /**
  * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it

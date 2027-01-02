@@ -4,7 +4,8 @@
  * output what it was made with as `made.edit` (the same without id and on). They are now the steps of the built-in
  * plugin picreation.steps-basic at settings version 1, with the same settings, so a picture that was current stays
  * current. Its inpaint step has since gained `count`, the variants a run makes, which those files never held: one; and
- * at version 2 inpaint and outpaint have a model and both a count, which the plugin itself adds to version 1.
+ * at version 2 inpaint and outpaint have a model and both a count, which the plugin itself adds to version 1; at version 3 inpaint has the
+ * width its edge fades over, none before.
  */
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -41,10 +42,12 @@ function editFrom(call: Json, lose: (what: string) => void): Json | null {
   const { kind, version, settings } = call
   const [plugin, step] = typeof kind === 'string' ? kind.split(':') : []
   if (plugin !== BASIC || !step || !KINDS.includes(step) || !isObject(settings)) return null
-  if (version !== 1 && !(version === 2 && (step === 'inpaint' || step === 'outpaint'))) return null
-  const { count = COUNT, model = '', ...rest } = settings
+  const last = { inpaint: 3, outpaint: 2 }[step] ?? 1
+  if (typeof version !== 'number' || version > last) return null
+  const { count = COUNT, model = '', feather = 0, ...rest } = settings
   if (count !== COUNT) lose('个编辑步骤的数量')
   if (model !== '') lose('个编辑步骤的模型')
+  if (feather !== 0) lose('个编辑步骤的边缘过渡')
   return { kind: step, ...rest }
 }
 

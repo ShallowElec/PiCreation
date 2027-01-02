@@ -23,7 +23,18 @@ import { decided, questionsIn } from '../fixtures/decided'
 import type { AgentMode } from '../shared/agentMode'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
-import { cardRects, defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
+import {
+  cardRects,
+  defaultRecipe,
+  IMAGE,
+  initialSampling,
+  nodeRect,
+  OUT,
+  PROMPT,
+  readImage,
+  runRecipe,
+  type Offering,
+} from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, intersects, pictureFootprint } from '../shared/layout'
 import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
@@ -214,7 +225,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     prepared: { add: unused },
     mediaInfo: unused,
     catalog: () => offering,
-    newRecipe: (prompt) => defaultRecipe(settings, offering, prompt),
+    newRecipe: (prompt) => initialSampling(defaultRecipe(settings, offering, prompt), offering),
     runOn,
     pluginOf: (backend) => (backend === 'local' ? 'acme.flow' : undefined),
     // The person brought the workflow in a file, of which they keep a copy.
@@ -223,6 +234,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     billed: (backend) => (backend === 'fake@m-aaaaaaaaaa' ? '演示后端（机房）' : undefined),
     newId,
     steps: () => steps,
+    currentSettings: unused,
   })
   for (const tool of [...tools, startTask]) registry.register(tool)
   // What a tool other than these does in a task, such as one that starts runs: it writes under the label it is given.
@@ -357,6 +369,30 @@ describe('edit tools', () => {
     expect(pictureIds().map((id) => picture(id)?.recipe?.model)).toEqual(['cloud', 'remote', 'remote'])
     await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' } }, { compute: 'owned' })
     expect(picture(pictureIds()[0]!)?.recipe).toMatchObject({ model: 'local', prompt: '港口，夜景' })
+  })
+
+  it('keeps local image defaults off new cloud videos, including variants of imported pictures', async () => {
+    const available = computeCatalog()
+    const local = available.models.find((m) => m.id === 'local')!
+    const cloud = available.models.find((m) => m.id === 'cloud')!
+    available.models = [
+      { ...local, samplingDefaults: { cfg: 7, negative: 'blurry', pixels: 512 ** 2 } },
+      { ...cloud, capabilities: ['text-to-video'] },
+    ]
+    const { call, user } = await setup('accept', false, undefined, available)
+    const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }]
+    const params = { name: 'coast', recipe: null, results, current: 0, size: 260 }
+    user('node.create', { type: IMAGE, position: { x: 0, y: 0 }, params })
+    await call('find_items', { text: 'coast' })
+    const video = { prompt: 'waves at dusk', output: 'video' }
+    const pictures = [video, { ...video, runsOn: cloud.backend, negative: 'blurry' }, { ...video, variantOf: 'p1' }]
+    await call('create_pictures', { pictures }, { compute: 'cloud' })
+    expect(pictureIds().map((id) => picture(id)?.recipe)).toMatchObject([
+      null,
+      { model: cloud.id, negative: '', width: 1024, height: 1024 },
+      { model: cloud.id, negative: 'blurry' },
+      { model: cloud.id, negative: '' },
+    ])
   })
 
   it('skips wordless workflows for a prompt but keeps a deliberate wordless choice', async () => {

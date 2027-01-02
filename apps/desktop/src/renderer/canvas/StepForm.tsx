@@ -136,7 +136,7 @@ function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribut
   const fields = !unmasked(step, settings, own, models)
     ? all
     : all.flatMap(([key, f]): typeof all =>
-        f.type === 'number' && f.strength ? [] : [[key, f.type === 'text' ? { ...f, ...f.unmasked } : f]],
+        f.type === 'number' && (f.strength || f.feather) ? [] : [[key, f.type === 'text' ? { ...f, ...f.unmasked } : f]],
       )
   const words = fields.some(([, f]) => f.type === 'mask') ? fields.filter(([, f]) => f.type === 'text') : []
   const ordered = [...words, ...fields.filter((f) => !words.includes(f))]

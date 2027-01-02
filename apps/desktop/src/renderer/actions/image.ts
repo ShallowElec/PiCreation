@@ -36,6 +36,7 @@ import {
   shownAsset,
   stepChain,
   storedTextMode,
+  startKeys,
   sumCosts,
   takes,
   titleAt,
@@ -46,6 +47,7 @@ import {
   type Result,
   type Role,
   type Socket,
+  type Start,
 } from '@picreation/kernel/shared/image'
 import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { stepsOf } from '@picreation/kernel/shared/steps'
@@ -77,6 +79,7 @@ import { leftFiles, LONGEST, lostMasks, lostSoFar, saveAll } from '../unsaved'
 import { allRects, awaitedBy } from './added'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written } from './commands'
 import { textsMade } from './text'
+import { cardPrompt, keepEnglish, translating } from './translation'
 
 export { NODE_SIZE }
 
@@ -166,7 +169,7 @@ export interface Draft {
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
   /** A copied or hand-set value stays even when it equals the model's default. Only the draft needs this distinction. */
-  keepSampling?: { steps?: boolean; cfg?: boolean }
+  keepSampling?: { [K in keyof Start]?: boolean }
   /**
    * How the text in `inputs` joins its own prompt, kept from the picture it is made the same as (做同款), as that picture
    * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
@@ -304,10 +307,7 @@ export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: 
   if (rest.creation && !Object.keys(rest.creation).length) delete rest.creation
   const next = source?.model === rest.model ? { ...rest, source } : rest
   // A model pick passes the entire fitted recipe. Individual sampling edits pin only the field the person changed.
-  const keepSampling =
-    patch.model === undefined && (patch.steps !== undefined || patch.cfg !== undefined)
-      ? { ...d.keepSampling, ...(patch.steps !== undefined && { steps: true }), ...(patch.cfg !== undefined && { cfg: true }) }
-      : d.keepSampling
+  const keepSampling = patch.model === undefined ? { ...d.keepSampling, ...startKeys(patch) } : d.keepSampling
   const recipe = startedAgain(d.recipe, draftSampling(d.recipe, next, backend, keepSampling), startOf)
   return { ...d, recipe, ...(keepSampling && { keepSampling }) }
 }
@@ -450,10 +450,14 @@ export function hearDrafts(store: Store): void {
     const { drafts, awaitingStart } = store.state
     const made = draftPicture(store.state, d)
     if (!made) continue
+    // The person may have translated the restored draft before the page heard of this card.
+    const own = readImage(made)?.recipe
+    if (own && d.recipe.english?.length && !equal(d.recipe.english, own.english))
+      keepEnglish(store, [{ id: made.id, runs: runRecipe(store.state.doc, made.id, own) }], d.recipe.english)
     store.set({
       drafts: drafts.filter((other) => other !== d),
       // Used, what was written on the empty canvas goes; words its model takes none of were left out of the picture.
-      ...(d.fromStart && readImage(made)?.recipe?.prompt === d.recipe.prompt && { start: {} }),
+      ...(d.fromStart && own?.prompt === d.recipe.prompt && { start: {} }),
       ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }),
     })
   }
@@ -667,6 +671,9 @@ async function ready(
   then: '生成' | '运行' = '生成',
   { draft, copied }: { draft?: Draft; copied?: true } = {},
 ): Promise<string[] | null> {
+  const { current } = store.operation()
+  const waiting = () => then === '生成' && store.state.translating.size > 0 && translating(store, ids.map(cardPrompt))
+  if (waiting()) return null
   if (ids.some((id) => store.state.starting.has(id))) {
     toast('已在排队')
     return null
@@ -685,6 +692,7 @@ async function ready(
   let isSaid = false
   /** Has `ids` say which text their start waits for, if it does for one, and returns what they say. */
   const awaited = (): string | undefined => {
+    if (!current()) return undefined
     const [text] = awaitedBy(store.state, madeWith)
     if (!text) return undefined
     const why = text.closing ? `${text.closing} 正在移除` : `${readWords(text.node)?.name} 正在保存`
@@ -714,10 +722,10 @@ async function ready(
       }
       if (!(await textsMade(store, madeWith, then, press)) || !(await areWritten())) return null
     }
-    return press.holds() ? goes : null
+    return current() && press.holds() && !waiting() ? goes : null
   } finally {
     press.stop()
-    if (isSaid) store.set({ starting: new Map([...store.state.starting].filter(([id]) => !ids.includes(id))) })
+    if (isSaid && current()) store.set({ starting: new Map([...store.state.starting].filter(([id]) => !ids.includes(id))) })
   }
 }
 
@@ -792,11 +800,14 @@ export async function makePicture(
   said: SaidCost | undefined,
   { added, visit }: { added(id: string): void; visit?: string | undefined },
 ): Promise<void> {
+  const { current } = store.operation()
+  const isCut = watchConnection(store)
   const orders = ordered.get(store) ?? new Map<string, { draft: Draft; card?: string; visit?: string | undefined }>()
   ordered.set(store, orders)
   const key = JSON.stringify([store.state.documentId, recipe])
   const before = orders.get(key)
   if (before?.card !== undefined && store.state.online) await store.caughtUp()
+  if (!current() || isCut()) return
   const { doc } = store.state
   const isOpen = (card: string) => readImage(doc.nodes[card])?.recipe?.prompt === recipe.prompt && !wasStarted(store.state, card)
   const again = before && (before.card === undefined || isOpen(before.card)) ? before : undefined
@@ -804,19 +815,19 @@ export async function makePicture(
   const { draft, ...known } = again ?? { draft: { at: at(), recipe, inputs: [] }, visit }
   const asks = (ask: Ask | undefined) => void (ask ? orders.set(key, { ...known, draft: { ...draft, ask } }) : orders.delete(key))
   const id = known.card ?? (await createPicture(store, draft, { whole: true, asks, visit: known.visit }))
-  if (!id) return
+  if (!id || !current()) return
   if (again && known.card === undefined && store.state.online) {
     // The order was done the first time, and the kernel answers with that card, also where it was undone since.
-    const { documentId } = store.state
     await store.caughtUp()
-    if (store.state.documentId === documentId && !store.state.doc.nodes[id]) {
+    if (!current() || isCut()) return
+    if (!store.state.doc.nodes[id]) {
       orders.delete(key)
       return makePicture(store, recipe, said, { added, visit })
     }
   }
   orders.set(key, { draft, card: id })
   if (id !== known.card) added(id)
-  await runDraft(store, id, draft, said ? { [id]: said } : {})
+  if (current() && !isCut()) await runDraft(store, id, draft, said ? { [id]: said } : {})
 }
 
 /** Starts picture `id`, just made of `draft`, at what its button `said`: what feeds it can still wait to be saved. */
@@ -1002,11 +1013,12 @@ export async function applyFix(store: Store, id: string, index: number, said?: S
 /** Does what a button orders unless a press of it is still under way, which `State.starting` says by `key`; `none` then. */
 export async function once<T>(store: Store, key: string, none: T, order: () => Promise<T>): Promise<T> {
   if (store.state.starting.has(key)) return none
+  const { current } = store.operation()
   store.set({ starting: new Map([...store.state.starting, [key, '生成中']]) })
   try {
     return await order()
   } finally {
-    store.set({ starting: new Map([...store.state.starting].filter(([other]) => other !== key)) })
+    if (current()) store.set({ starting: new Map([...store.state.starting].filter(([other]) => other !== key)) })
   }
 }
 

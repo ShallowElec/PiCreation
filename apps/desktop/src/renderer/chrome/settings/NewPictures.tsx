@@ -1,5 +1,5 @@
 import type { Settings } from '@picreation/kernel/shared/api'
-import { defaultRecipe, placeOf, placesOf, USUAL_SIZES } from '@picreation/kernel/shared/image'
+import { defaultRecipe, placeOf, placesOf, usualSizes, USUAL_SIZES } from '@picreation/kernel/shared/image'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -114,7 +114,11 @@ export function NewPictures({ store }: { store: Store }) {
       <Setting store={store} id="size">
         <Choice
           value={`${settings.width}x${settings.height}`}
-          options={USUAL_SIZES.map(({ width, height }) => ({ value: `${width}x${height}`, label: `${width} × ${height}` }))}
+          options={USUAL_SIZES.map(({ width, height }, i) => {
+            // The shape is what is chosen: the model starts it at as many pixels as it draws best.
+            const own = usualSizes(model)[i] ?? { width, height }
+            return { value: `${width}x${height}`, label: `${own.width} × ${own.height}` }
+          })}
           onChange={(v) => {
             const [width, height] = v.split('x').map(Number)
             if (width && height) save({ width, height })

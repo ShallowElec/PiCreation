@@ -2,6 +2,7 @@ import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
   initialSampling,
+  startKeys,
   fitChange,
   inputEdges,
   isSettingNode,
@@ -431,7 +432,7 @@ export function useEditMode(m: EditMode) {
       const join = text ? (text.mode ?? null) : undefined
       const of = {
         ...(cast.length && { cast }),
-        keepSampling: { steps: true, cfg: true },
+        keepSampling: startKeys(recipe),
         ...(made?.seed !== undefined && { sameSeed: made.seed }),
       }
       startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, of, undefined, join)

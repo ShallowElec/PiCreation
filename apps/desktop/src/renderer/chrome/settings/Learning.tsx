@@ -5,36 +5,46 @@ import {
   type LearningChange,
   type LearningEntry,
   type LearningItem,
-  type LearningState,
 } from '@picreation/kernel/shared/learning'
-import { KernelError } from '@picreation/kernel/shared/rpc'
-import { useCallback, useEffect, useState } from 'react'
-import { wordsOf } from '../../../shared/failure'
-import { api } from '../../bridge'
+import { useState } from 'react'
+import { countsOf, MemoryScope, MemorySuggestion, SCOPE } from '../../agent/Memory'
+import { useLearning } from '../../agent/useLearning'
 import { isEnter } from '../../keys'
 import { dateTime } from '../../labels'
 import { useStay } from '../../modal'
 import { useBackTo } from '../../places/stepIn'
-import { useStore, type Store } from '../../store'
+import { type Store } from '../../store'
 import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
+import { Chip } from '../../ui/labels'
 import { Row } from './primitives'
 import './learning.css'
 
 const RESET = '会清空旧对话上下文，保留消息和回执，不会撤回已发给模型的内容。'
 const KIND = { memory: '记忆', skill: '技能' }
+const ENABLE = '在此项目使用记忆与技能'
+const OBSERVE = '小派会留意你标记的「喜欢」和手动调整，同一偏好出现至少 5 次才会问你，点「记住」才保存。'
+
+function sourceOf(entry: LearningEntry) {
+  if (entry.via === 'chat') return '你在对话中说的'
+  if (entry.via === 'suggestion') return '你确认的偏好'
+  return entry.source === 'agent' ? '小派保存的' : '你保存的'
+}
 
 type Draft = LearningItem | LearningEntry
 
 function itemOf(entry: Draft): LearningItem {
   const { kind, text } = entry
-  return kind === 'memory' ? { kind, text } : { kind, text, name: entry.name, description: entry.description }
+  return kind === 'memory'
+    ? { kind, text, scope: entry.scope ?? 'project' }
+    : { kind, text, name: entry.name, description: entry.description }
 }
 
 /** The draft stays separate from incoming snapshots, even when the entry has disappeared. */
 function Editor({
   initial,
   current,
+  counts,
   disabled,
   saving,
   error,
@@ -43,6 +53,7 @@ function Editor({
 }: {
   initial: Draft
   current: LearningEntry | undefined
+  counts: ReturnType<typeof countsOf>
   disabled: boolean
   saving: boolean
   error: string | undefined
@@ -52,6 +63,8 @@ function Editor({
   const [item, setItem] = useState(() => itemOf(initial))
   const [invalid, setInvalid] = useState<string>()
   const changed = 'id' in initial && !equal(initial, current)
+  const scope = item.kind === 'memory' ? (item.scope ?? 'project') : 'skill'
+  const full = counts[scope] >= LEARNING_LIMIT && (!current || (current.kind === 'memory' && (current.scope ?? 'project') !== scope))
   const keep = () => {
     if (saving || !equal(itemOf(initial), item)) toast('请先保存或取消编辑')
     else cancel()
@@ -59,7 +72,7 @@ function Editor({
   useStay(keep)
   useBackTo('learning', keep)
   const submit = () => {
-    if (disabled) return
+    if (disabled || full) return
     const parsed = learningItemSchema.safeParse(item)
     if (!parsed.success) {
       const field = parsed.error.issues[0]?.path[0]
@@ -125,15 +138,23 @@ function Editor({
           }}
         />
       </label>
+      {item.kind === 'memory' && (
+        <MemoryScope value={item.scope ?? 'project'} disabled={saving} pick={(scope) => setItem({ ...item, scope })} />
+      )}
+      {full && (
+        <small role="status">{item.kind === 'skill' ? '技能已满，请先删除一条。' : '这个范围的记忆已满，请换个范围或先删除一条。'}</small>
+      )}
       {changed && (
         <div role="alert">
           {current ? (
             <>
               这条{name}已更新。请核对最新内容，再决定是否用草稿覆盖：
-              {current.kind === 'skill' && (
+              {current.kind === 'skill' ? (
                 <div>
-                  {current.name} · {current.description}
+                  {current.name}：{current.description}
                 </div>
+              ) : (
+                <Chip>{SCOPE[current.scope ?? 'project']}</Chip>
               )}
               <div className="learning-body">{current.text}</div>
             </>
@@ -152,7 +173,7 @@ function Editor({
         <button className="link quiet-link" disabled={saving} onClick={cancel}>
           取消
         </button>
-        <button className={disabled ? 'btn' : 'btn primary'} disabled={disabled} onClick={submit}>
+        <button className={disabled || full ? 'btn' : 'btn primary'} disabled={disabled || full} onClick={submit}>
           {saving ? '正在保存…' : changed ? (current ? '确认覆盖' : `另存为新${name}`) : `保存${name}`}
         </button>
       </div>
@@ -160,60 +181,14 @@ function Editor({
   )
 }
 
-/** Only this project and principal's settings page holds the private text. No shared activity event carries it. */
-export function Learning({ store, documentId }: { store: Store; documentId: string }) {
-  const [state, setState] = useState<LearningState>()
-  const [reading, setReading] = useState(true)
-  const [readError, setReadError] = useState<string>()
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string>()
+export function Learning({ store }: { store: Store }) {
+  const { state, online, reading, readError, notice, saving, disabled, refresh, change, error, clearError } = useLearning(store)
   const [editing, edit] = useState<Draft>()
   const [forget, ask] = useState<{ id: string; revision: number }>()
-  const [reload, setReload] = useState(0)
-  const refresh = useCallback(() => setReload((n) => n + 1), [])
-  const online = useStore(store, (s) => s.online)
-  const ended = useStore(store, (s) => s.agent?.receipts[0]?.turn)
-  // A focus or end-of-turn refresh can race a save. Never show its earlier revision over the result.
-  const receive = (next: LearningState) => setState((last) => (last && last.revision > next.revision ? last : next))
-  useEffect(() => {
-    if (!online) return
-    let active = true
-    setReading(true)
-    window.addEventListener('focus', refresh)
-    void api.agentLearning(documentId).then(
-      (next) => {
-        if (!active) return
-        receive(next)
-        setReadError(undefined)
-        setReading(false)
-      },
-      (cause: unknown) => {
-        if (!active) return
-        setReadError(wordsOf(cause, '无法读取记忆与技能').message)
-        setReading(false)
-      },
-    )
-    return () => {
-      active = false
-      window.removeEventListener('focus', refresh)
-    }
-  }, [documentId, online, ended, reload, refresh])
-
-  const notice = readError ?? state?.warning
-  const disabled = !online || reading || !!notice || saving
-  const change = async (request: LearningChange) => {
-    if (!state || disabled) return
-    setSaving(true)
-    setError(undefined)
-    try {
-      receive(await api.agentLearn(documentId, state.revision, request))
+  const save = async (request: LearningChange) => {
+    if (await change(request)) {
       edit(undefined)
       ask(undefined)
-    } catch (cause) {
-      setError(wordsOf(cause, '未能保存，请重试').message)
-      if (cause instanceof KernelError && cause.code === 'conflict') refresh()
-    } finally {
-      setSaving(false)
     }
   }
   const status = !online ? (
@@ -226,48 +201,83 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
     </Row>
   ) : null
   if (!state) return status ?? <Row label="正在读取记忆与技能…" />
-  const memories = state.entries.filter((entry) => entry.kind === 'memory').length
-  const skills = state.entries.length - memories
+  const counts = countsOf(state)
+  const full = counts.personal >= LEARNING_LIMIT && counts.project >= LEARNING_LIMIT
   const locked = disabled || !!editing
   const remove = forget?.revision === state.revision ? forget.id : undefined
   const begin = (initial?: Draft) => {
-    setError(undefined)
+    clearError()
     ask(undefined)
     edit(initial)
   }
   const confirm = (id: string) => {
-    setError(undefined)
+    clearError()
     ask({ id, revision: state.revision })
+  }
+  const enable = (enabled: boolean) => {
+    ask(undefined)
+    void save({ op: 'enable', enabled })
   }
   return (
     <>
       {status}
       <Row
-        label="允许小派学习"
-        note="开启后，小派会记住你在此项目中的偏好和验证过的做法，对话时会把相关内容发给所选模型。开启不代表永久授权。"
-        detail={<small>关闭、修改或忘记{RESET}任务正在使用记忆时，请先停止小派或等任务完成。</small>}
+        label={ENABLE}
+        note={
+          state.projectOnly
+            ? '当前仅使用项目记忆和技能，相关内容会随提问发给所选模型平台。不会发送个人记忆，也不会观察你的偏好。'
+            : `开启后，小派可以使用个人记忆、项目记忆和技能，相关内容会随提问发给所选模型平台。${OBSERVE}`
+        }
+        detail={
+          <>
+            <small>关闭后不再观察或发送记忆。你仍可在这里管理，也能说「记住，…」直接保存为个人记忆。</small>
+            <details>
+              <summary>关闭或修改后会怎样？</summary>
+              <small>关闭、修改或删除{RESET}任务正在使用记忆时，请先停止小派或等任务完成。</small>
+            </details>
+          </>
+        }
+        className="learning-use"
       >
-        <Switch
-          checked={state.enabled}
-          label="允许小派学习"
-          disabled={locked}
-          onChange={(enabled) => {
-            ask(undefined)
-            void change({ op: 'enable', enabled })
-          }}
-        />
+        <Switch checked={state.enabled} label={ENABLE} disabled={locked} onChange={enable} />
       </Row>
-      {error && !editing && !remove && <Row label="未能保存" note={<span role="alert">{error}</span>} />}
+      {state.projectOnly && (
+        <Row label="使用个人记忆并观察偏好" note={`同意后，相关个人记忆也会随提问发给所选模型平台。${OBSERVE}`}>
+          <button type="button" className="btn small" disabled={locked} onClick={() => enable(true)}>
+            同意并开启
+          </button>
+        </Row>
+      )}
+      {error && !editing && !remove && <Row label="请核对记忆与技能" note={<span role="alert">{error}</span>} />}
+      {state.enabled &&
+        !state.projectOnly &&
+        state.suggestions?.map((suggestion) => (
+          <div className="pref learning-ask" key={suggestion.id}>
+            <MemorySuggestion suggestion={suggestion} counts={counts} disabled={locked} save={(request) => void save(request)} />
+          </div>
+        ))}
       <Row
         label={state.entries.length ? '已保存' : '还没有记忆或技能'}
-        note={`记忆 ${memories}/${LEARNING_LIMIT} · 技能 ${skills}/${LEARNING_LIMIT}${state.enabled ? '' : ' · 关闭后仍可管理'}`}
+        note={
+          <span className="learning-counts">
+            <Chip>
+              个人记忆 {counts.personal}/{LEARNING_LIMIT}
+            </Chip>
+            <Chip>
+              项目记忆 {counts.project}/{LEARNING_LIMIT}
+            </Chip>
+            <Chip>
+              技能 {counts.skill}/{LEARNING_LIMIT}
+            </Chip>
+          </span>
+        }
       >
-        <button className="link" disabled={locked || memories >= LEARNING_LIMIT} onClick={() => begin({ kind: 'memory', text: '' })}>
+        <button className="link" disabled={locked || full} onClick={() => begin({ kind: 'memory', scope: 'personal', text: '' })}>
           添加记忆
         </button>
         <button
           className="link"
-          disabled={locked || skills >= LEARNING_LIMIT}
+          disabled={locked || counts.skill >= LEARNING_LIMIT}
           onClick={() => begin({ kind: 'skill', name: '', description: '', text: '' })}
         >
           添加技能
@@ -276,12 +286,13 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
       {editing && (
         <Editor
           initial={editing}
+          counts={counts}
           current={'id' in editing ? state.entries.find((entry) => entry.id === editing.id) : undefined}
           disabled={disabled}
           saving={saving}
           error={error}
           cancel={() => begin()}
-          save={(request) => void change(request)}
+          save={(request) => void save(request)}
         />
       )}
       {state.entries.map((entry) => (
@@ -289,7 +300,7 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
           key={entry.id}
           className="learning-entry"
           label={entry.kind === 'memory' ? entry.text : entry.name}
-          note={`${KIND[entry.kind]} · ${entry.source === 'agent' ? '小派学习' : '手动保存'} · ${dateTime(entry.updatedAt)}`}
+          note={`${sourceOf(entry)}，${dateTime(entry.updatedAt)} 更新`}
           detail={
             (entry.kind === 'skill' || remove === entry.id) && (
               <>
@@ -303,18 +314,19 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
                     </details>
                   </>
                 )}
-                {remove === entry.id && <small role="alert">{error ?? `忘记后无法恢复，且${RESET}`}</small>}
+                {remove === entry.id && <small role="alert">{error ?? `删除后无法恢复，且${RESET}`}</small>}
               </>
             )
           }
         >
+          <Chip>{entry.kind === 'memory' ? SCOPE[entry.scope ?? 'project'] : '项目技能'}</Chip>
           {remove === entry.id ? (
             <>
               <button className="link quiet-link" disabled={saving} onClick={() => begin()}>
                 取消
               </button>
-              <button className="link bad" disabled={locked} onClick={() => void change({ op: 'forget', id: entry.id })}>
-                确认忘记
+              <button className="link bad" disabled={locked} onClick={() => void save({ op: 'forget', id: entry.id })}>
+                确认删除
               </button>
             </>
           ) : (
@@ -323,7 +335,7 @@ export function Learning({ store, documentId }: { store: Store; documentId: stri
                 修改
               </button>
               <button className="link quiet-link" disabled={locked} onClick={() => confirm(entry.id)}>
-                忘记
+                删除
               </button>
             </>
           )}

@@ -3,7 +3,7 @@ import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appCont
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { askedQuestions } from '@picreation/kernel/testing'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { client } from '../bridge'
+import { api, client } from '../bridge'
 import { mount } from '../fakeDom'
 import { useStay } from '../modal'
 import { placeAt } from '../places/places'
@@ -23,6 +23,7 @@ vi.hoisted(() => {
 const usd = { amount: 0, currency: 'USD' }
 
 function panel(at: Partial<State>) {
+  vi.spyOn(api, 'agentLearning').mockResolvedValue({ enabled: false, revision: 0, entries: [] })
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   const session = {
     documentId: 'd',

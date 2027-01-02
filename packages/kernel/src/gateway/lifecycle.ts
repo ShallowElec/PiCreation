@@ -28,6 +28,7 @@ import { Shares } from '../shares'
 import { newBatch } from '../trash'
 import type { Person, PersonPatch } from '../workspace'
 import type { Accounts } from './accounts'
+import { LAPSE_MS, type Devices } from './devices'
 import type { Kernels } from './kernels'
 import type { People } from './people'
 import { holds, roleIn, type ProjectEntry, type ProjectIndex } from './projects'
@@ -37,6 +38,7 @@ export interface LifecycleOptions {
   /** The app's version, which a project the gateway makes or renames is saved with. */
   version: string
   accounts: Accounts
+  devices: Pick<Devices, 'get'>
   projects: ProjectIndex
   people: People
   kernels: Kernels
@@ -75,6 +77,7 @@ export class Lifecycle {
   readonly #moving = new Map<string, Promise<void>>()
   /** The sites' offers kept for each person by account, which any of their kernels downloads from (`keepOffer`). */
   readonly #offers = new Map<string, Offers<string>>()
+  readonly #learning = new Set<string>()
 
   constructor(options: LifecycleOptions) {
     this.#o = options
@@ -88,19 +91,62 @@ export class Lifecycle {
   }
 
   /** Answers what `project`'s kernel asks. */
-  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk | { op: 'agentAction' }>): Promise<GatewayAnswer> {
+  async answer(
+    project: ProjectEntry,
+    ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk | { op: 'agentAction' }>,
+    connection: AbortSignal,
+  ): Promise<GatewayAnswer> {
     if (ask.op === 'renamed') {
       await this.#o.projects.rename(project, ask.name)
       return null
     }
     if (ask.op === 'people') return { owner: project.owner, members: project.members.map(({ account }) => account) }
     const { account } = ask
+    if (ask.op === 'endLearning') {
+      this.#o.people.endLearning(connection, account, ask.device, ask.turn)
+      return null
+    }
     if (!mayOpen(project, account)) throw new KernelError('forbidden', '无权替其他成员操作这个项目')
     switch (ask.op) {
       case 'person':
         return this.#o.people.get(account)
       case 'patch':
         return this.#patch(account, ask.patch)
+      case 'cancelLearning':
+      case 'learning': {
+        const key = JSON.stringify([project.id, account, ask.device, ask.operation])
+        if (ask.op === 'cancelLearning') {
+          this.#learning.delete(key)
+          return null
+        }
+        const { accounts, devices, projects, people } = this.#o
+        const person = accounts.get(account)
+        const device = devices.get(ask.device)
+        const denied = () => new KernelError('forbidden', '请从自己的可编辑项目页面管理记忆和技能')
+        if (!person || !device || device.account !== account || device.kind === 'extension') throw denied()
+        // Waiting for a different project's edit must not outlive a device, a grant or the project itself.
+        const check = () => {
+          if (!this.#learning.has(key) || (connection.aborted && ask.request.kind !== 'observe'))
+            throw new KernelError('refused', '记忆和技能操作已取消')
+          const role = roleIn(project, account)
+          if (
+            projects.get(project.id) !== project ||
+            (role !== 'owner' && role !== 'edit') ||
+            accounts.get(account) !== person ||
+            person.disabled ||
+            person.archived ||
+            devices.get(device.id) !== device ||
+            Date.now() - device.lastSeen >= LAPSE_MS
+          )
+            throw denied()
+        }
+        this.#learning.add(key)
+        try {
+          return await people.learning(project, person, device, ask.request, check, connection)
+        } finally {
+          this.#learning.delete(key)
+        }
+      }
       case 'agentMode':
         return this.#mode(account, ask)
       case 'agentStopped': {
