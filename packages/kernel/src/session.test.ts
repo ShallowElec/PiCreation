@@ -6873,8 +6873,8 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     expect(failures[0]).toMatchObject({ message: expect.stringContaining(refusal) })
   })
 
-  /** Quit during the first upload. No remote order exists yet, although the key has been saved. */
-  async function heldClip(waitForLane = false) {
+  /** Quit with just the worker's key on disk. On return the model defaults to a different machine. */
+  async function heldClip(waitForLane = false, accepted = false) {
     const uploading = Promise.withResolvers<void>()
     const { id, node, start, session, using } = await clipOrder({ dock: DOCK }, async (hooks) => {
       await hooks.submitted(0, { machine: 'remote', key: 'clip' })
@@ -6888,30 +6888,67 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     await session.close(true)
     const lookups: string[] = []
     const cancelled: JobState[] = []
+    class Worker {
+      readonly #cancelled = cancelled
+
+      async cancelMachine(_: string, state: JobState) {
+        this.#cancelled.push(state)
+      }
+
+      async generate(job: Job, hooks: GenerateHooks) {
+        const { state, machine } = hooks.from ?? {}
+        if (machine?.collect) {
+          lookups.push((state as { key: string }).key)
+          if (!accepted) throw new Unsubmitted('远程机器尚未接收视频任务')
+          hooks.progress({ fraction: 0.6, phase: '取回视频' })
+          const file = await mp4('collected.mp4', 12)
+          return hooks.made(0, {
+            outputs: [{ kind: 'video', file, mime: 'video/mp4', width: 16, height: 16, duration: 0.5, fps: 24 }],
+            cost: yuan(0.2),
+          })
+        }
+        hooks.verifyVideo?.(job, 'fal')
+        await backends.runner(() => null).generate(job, hooks)
+      }
+    }
+    const original = { id: 'fal', plugin: 'test.original', version: '1' }
+    const other = { id: 'another', plugin: 'test.other', machine: 'another', version: '2' }
     const remote: SessionBackends = {
       ...using,
-      runner: (path) => ({
-        cancelMachine: async (_, state) => void cancelled.push(state),
-        generate: async (job, hooks) => {
-          const { state, machine } = hooks.from ?? {}
-          if (machine?.collect) {
-            lookups.push((state as { key: string }).key)
-            throw new Unsubmitted('远程机器尚未接收视频任务')
-          }
-          hooks.verifyVideo?.(job, 'fal')
-          await backends.runner(path).generate(job, hooks)
-        },
-      }),
+      laneOf: () => laneAt(other),
+      provenance: (_, sentTo) => ({ app: '1', backend: sentTo === original.id ? original : other, models: [] }),
+      runner: () =>
+        gpuRunner(new Worker(), {
+          model: () => ({ cloud: false, machine: other.machine }),
+          settings: () => [],
+          gpu: () => ({ pressure: 'ok', devices: [], holders: [], others: [] }),
+        }),
     }
     const reopen = async (hold = false) => {
       const next = await open(APP_NODE_TYPES, remote)
+      const progress: RunState[] = []
+      // The UI coalesces short progress reports; capture the queue's reports before they are throttled.
+      const stop = next.session.runs.listen((runs) => progress.push(...runs))
       next.session.runs.hold(hold)
       next.session.resume()
       await next.session.runs.settled()
-      return next
+      stop()
+      return { ...next, progress }
     }
     return { ...(await reopen(waitForLane)), id, node, lookups, cancelled, reopen }
   }
+
+  it('schedules and credits the worker that accepted a clip, not the model’s new machine', async () => {
+    const { id, session, progress, lookups } = await heldClip(false, true)
+    expect(lookups).toEqual(['clip'])
+    const running = progress.filter((run) => run.node === id && run.state === 'running')
+    expect(running).toContainEqual(expect.objectContaining({ lane: { id: 'machine:remote', slots: 1 }, machine: 'remote' }))
+    expect(running.every((run) => run.lane?.id === 'machine:remote')).toBe(true)
+    expect(readImage(session.bus.document.nodes[id])?.results).toMatchObject([
+      { kind: 'video', made: { provenance: { backend: { id: 'fal', plugin: 'test.original', version: '1' } } } },
+    ])
+    expect(session.ledger.total()).toEqual([yuan(0.2)])
+  })
 
   it.each([
     ['same terms', null],
@@ -6924,7 +6961,7 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     async (change, refusal) => {
       const first = await heldClip()
       const { id, node, lookups } = first
-      const paused = [{ node: id, state: 'queued', paused: true }]
+      const paused = [{ node: id, state: 'queued', paused: true, lane: { id: 'machine:remote', slots: 1 } }]
       expect(first.runs()).toMatchObject(paused)
       await first.session.close(true)
       const { session, runs, idle } = await first.reopen()

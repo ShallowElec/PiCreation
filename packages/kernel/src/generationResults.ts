@@ -238,9 +238,9 @@ export class GenerationResults {
    * Stores what a request of a generation for `job` made since `since`, as `#store` does. What `call` paid for and cannot
    * be stored, as on a full disk, is fetched again later when its platform keeps the job.
    */
-  async storePaid(call: Followed | undefined, job: Job, made: Made, since: number): Promise<Result[]> {
+  async storePaid(call: Followed | undefined, job: Job, made: Made, since: number, machineBackend?: string): Promise<Result[]> {
     try {
-      const sentTo = call && this.#use.paid.find(call.id)?.to?.backend
+      const sentTo = call ? this.#use.paid.find(call.id)?.to?.backend : machineBackend
       const results = await this.#store(job, made, Date.now(), Math.round(performance.now() - since), sentTo)
       // The journal replaces the paid request with these results before the card receives them.
       if (call) {

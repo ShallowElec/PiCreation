@@ -189,6 +189,8 @@ export interface Draft {
   /** The settings it is made with and those taken off it, where they are its own (`ImageParams`). */
   cast?: ImageParams['cast']
   castOut?: ImageParams['castOut']
+  /** The storyboard supplied both settings, even when the video follows the shot with no exclusions. */
+  replaceCast?: true
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
   /** A copied or hand-set value stays even when it equals the model's default. Only the draft needs this distinction. */
@@ -270,11 +272,16 @@ export function goneInputs(doc: ProjectDocument, d: Draft, names?: ReadonlyMap<s
  * What the picture draft `d` becomes takes of the one 图生视频 was asked of, its name and its shot (`videoOf`). A first
  * frame alone does not tell: a wire let go on empty canvas may start another shot on it.
  */
-const draftShows = (doc: ProjectDocument, d: Draft) => ({
-  ...(d.moves !== undefined && videoOf(doc, d.recipe.output, d.inputs, d.moves)),
-  ...(d.cast && { cast: d.cast }),
-  ...(d.castOut && { castOut: d.castOut }),
-})
+const draftShows = (doc: ProjectDocument, d: Draft) => {
+  const shown: ReturnType<typeof videoOf> = d.moves === undefined ? {} : videoOf(doc, d.recipe.output, d.inputs, d.moves)
+  if (d.replaceCast) {
+    delete shown.cast
+    delete shown.castOut
+  }
+  if (d.cast) shown.cast = d.cast
+  if (d.castOut) shown.castOut = d.castOut
+  return shown
+}
 
 /** Whose settings draft `d` goes by: its shot's, or its own. */
 export function draftOf(doc: ProjectDocument, d: Draft): Pick<ImageParams, 'shotId' | 'cast' | 'castOut'> {

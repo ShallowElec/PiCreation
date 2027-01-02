@@ -43,7 +43,7 @@ export interface AwaitedStart {
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
    */
   picture?: string
-  /** A copy already has a chosen model. Installing a different one does not authorize running it instead. */
+  /** A copy or a video made from a picture has a chosen model. Installing another does not authorize running it instead. */
   keepModel?: true
   /** What that picture is run with as the person last knew it, which someone else may change while another project is open. */
   runsWith?: RunsWith

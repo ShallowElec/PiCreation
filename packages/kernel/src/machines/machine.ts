@@ -2144,6 +2144,12 @@ export class Machine {
     return this.#connected().call<T>(name, [this.#remote(backend), asked])
   }
 
+  /** The cap stops only new orders. A job already running finishes even after reaching it. */
+  #allowOrder(): void {
+    const capped = this.#billing.capped()
+    if (capped) throw new RunFailure(capped, { fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }] })
+  }
+
   async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
     let handed = call.state === undefined ? undefined : handedOf(call.state, this.id)
     let job: string | undefined
@@ -2155,9 +2161,7 @@ export class Machine {
           await this.#changed(call.signal)
           if (call.signal.aborted) throw call.signal.reason
         }
-        // A job already running finishes past the cap; only new ones are refused.
-        const capped = this.#billing.capped()
-        if (capped) throw new RunFailure(capped, { fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }] })
+        this.#allowOrder()
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
         this.#connected()
         this.#named(call.account)
@@ -2278,11 +2282,12 @@ export class Machine {
   async #submit(client: WorkerClient, remote: string, request: GenerateRequest, handed: Handed, call: Call): Promise<string> {
     const { signal, account, serverRate } = call
     const { key } = handed
-    if (call.ifMissing || handed.rate !== undefined) {
+    if (call.ifMissing || this.#ordering.has(key)) {
       // Look up the key before pricing or uploading. A saved key, even one with a frozen rate, is not a receipt.
       const existing = await this.#byKey(client, key, signal)
       if (existing) return existing
       if (call.ifMissing === 'hold') throw new Unsubmitted('远程机器尚未接收视频任务，请确认后继续')
+      this.#allowOrder()
       await call.ifMissing?.()
     }
     const named = this.#named(account)
@@ -2308,6 +2313,8 @@ export class Machine {
     }
     signal.throwIfAborted()
     if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
+    // The cap may have changed or been reached while the inputs were uploading.
+    this.#allowOrder()
     call.beforeSubmit?.()
     const answer = client.call<{ job: string }>('jobsSubmit', [remote, asked, key, ...named])
     this.#ordering.set(key, answer)

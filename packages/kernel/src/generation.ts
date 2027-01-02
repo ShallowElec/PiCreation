@@ -268,7 +268,8 @@ export class GenerationRuns {
       this.#keep(kept)
       const { index: first, state, origin, told, press } = kept
       const sent = sentOf(kept, this.#use.costs.paid.all())
-      const machine = !sent && told?.video && machineState(state) ? { on: told.video.on, collect: mode.kind === 'collect' } : undefined
+      const machine =
+        !sent && told?.video && machineState(state) ? { id: state.machine, on: told.video.on, collect: mode.kind === 'collect' } : undefined
       // A platform order is fetched as sent, even if the person has since picked another version.
       const clip = !sent && mode.kind !== 'collect' ? told?.video : undefined
       const video = state === undefined ? clip : undefined
@@ -359,7 +360,9 @@ export class GenerationRuns {
               if (asked.state === undefined) this.#use.costs.paid.expire(asked)
               return
             }
-            const results = await this.#use.results.storePaid(call, forRun(kept), made, since)
+            // The worker may have accepted the order before the model moved to another machine.
+            const sentTo = machineState(kept.state) ? told?.video?.on : undefined
+            const results = await this.#use.results.storePaid(call, forRun(kept), made, since, sentTo)
             since = performance.now()
             if (signal.aborted) unseen += results.length
             // Without `missing`: its shot has a picture now, for which 重试 would leave out the rest of its own.

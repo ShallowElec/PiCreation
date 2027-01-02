@@ -261,7 +261,7 @@ export interface GenerateHooks {
     state?: JobState
     sent?: Pick<PaidRequest, 'request'> & { to: Platform }
     /** A clip's saved key belongs to this worker. Only an explicit continuation may order when it finds no receipt. */
-    machine?: { on: string; collect: boolean }
+    machine?: { id: string; on: string; collect: boolean }
   }
   /**
    * Request `index`, which costs money, is about to be sent for the first time: throws where whoever started the run did
