@@ -2386,10 +2386,10 @@ describe('Session', () => {
     })
   })
 
-  /** Makes a card of three pictures that the person was `told` the price of, which rises to ¥0.4 each once the first is made. */
-  const risen = async (told?: ShownPrice) => {
+  /** One lane, so the price rises after the first picture while the other cards still wait. */
+  const risesAfterOne = (): SessionBackends => {
     const { generate } = backends.runner(() => null)
-    const rising: SessionBackends = {
+    return {
       ...backends,
       runner: () => ({
         generate: (job, hooks) =>
@@ -2402,7 +2402,11 @@ describe('Session', () => {
           }),
       }),
     }
-    const opened = await open(APP_NODE_TYPES, rising)
+  }
+
+  /** Makes a card of three pictures that the person was `told` the price of, which rises to ¥0.4 each once the first is made. */
+  const risen = async (told?: ShownPrice) => {
+    const opened = await open(APP_NODE_TYPES, risesAfterOne())
     const id = opened.create(params({ model: 'cloud', count: 3 }))
     const generated = async (shown = told) => {
       opened.session.generate([id], undefined, shown && { prices: { [id]: shown } })
@@ -2626,22 +2630,7 @@ describe('Session', () => {
   })
 
   it('one of several that made some before the price went up says how many it made, and stops the rest with it', async () => {
-    const { generate } = backends.runner(() => null)
-    // One at a time, so that the other still waits as it rises.
-    const rising: SessionBackends = {
-      ...backends,
-      runner: () => ({
-        generate: (job, hooks) =>
-          generate(job, {
-            ...hooks,
-            made: async (index, made) => {
-              await hooks.made(index, made)
-              price = 0.4
-            },
-          }),
-      }),
-    }
-    const { session, ids, made, stopped, press, idle } = await several([{ count: 3 }, {}], rising)
+    const { session, ids, made, stopped, press, idle } = await several([{ count: 3 }, {}], risesAfterOne())
     await press([at(0.75), at(0.25)])
     expect({ made: made(), stopped: stopped().map((r) => [r.node, r.message, r.partial]) }).toEqual({
       made: [1, 0],
@@ -4333,6 +4322,38 @@ describe('Session', () => {
   describe('on a server', () => {
     const ann = { actor: 'user:ann', account: 'ann', accountName: 'Ann' } as const
     const bob = { actor: 'user:bob', account: 'bob', accountName: 'Bob' } as const
+
+    it('retries the rest of a partial card after restart without paying again for a shot another person filled', async () => {
+      const first = await open(APP_NODE_TYPES, risesAfterOne(), true)
+      const card = (shotId: string, count = 1) => first.create({ ...params({ model: 'cloud', count }), shotId })
+      const [a, b, c, other] = [card('a', 3), card('b'), card('c'), card('b')]
+      first.session.generate([a, b, c], ann, { missing: true, prices: { [a]: at(0.75), [b]: at(0.25), [c]: at(0.25) } })
+      await first.idle()
+      first.session.generate([other], bob, { prices: { [other]: at(0.4) } })
+      await first.idle()
+      await first.session.close(true)
+
+      const { session, runs, idle } = await open(APP_NODE_TYPES, backends, true)
+      session.resume()
+      const spend = new SpendGate({
+        session: () => session,
+        accountNeeded: true,
+        budget: () => yuan(100),
+        ask: () => expect.fail('asked'),
+        warn: (m) => expect.fail(m),
+      })
+      const stopped = runs().flatMap((r) => (r.state === 'failed' ? [r] : []))
+      expect(stopped.find((r) => r.node === a)?.partial).toEqual({ made: 1, of: 3 })
+      for (const { node, retry } of stopped) {
+        const { all, cost, missing } = retry!
+        const prices = all ?? { [node]: { cost: cost! } }
+        const press = () => spend.run({ ...ann, kind: 'generate', nodes: Object.keys(prices), prices, ...(missing && { missing }) })
+        await Promise.all([press(), press()])
+      }
+      await idle()
+      expect([a, b, c, other].map((id) => readImage(session.bus.document.nodes[id])!.results.length)).toEqual([3, 0, 1, 1])
+      expect([session.ledger.spentBy('ann'), session.ledger.spentBy('bob')]).toEqual([[yuan(0.8)], [yuan(0.2)]])
+    })
 
     it("puts a person's run down to their account, so re-running someone else's picture is the re-runner's spend", async () => {
       const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
