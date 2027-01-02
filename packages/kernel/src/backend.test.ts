@@ -2926,6 +2926,60 @@ describe('Backends', () => {
       })
     })
 
+    it.each([
+      ['one picture alongside a video', 1, 2, 0.12, 0.14, 0.16],
+      ['an unknown count in an old plan', undefined, 0, undefined, 0.1, 0.12],
+    ] as const)('holds an edit quoted for %s to the accepted price on every retry', async (_, count, files, was, now, more) => {
+      const provider = createProvider({
+        schemaVersion: 1,
+        id: 'cloud',
+        baseUrl: 'https://cloud.example/v1',
+        auth: { header: 'authorization', value: 'Key {{credentials.apiKey}}' },
+        currency: 'USD',
+        models: [
+          {
+            id: 'c',
+            name: 'Mix',
+            price: [{ amount: 0.1 }],
+            inputPrice: 0.02,
+            uses: { mix: { operation: 'mix' } },
+            ...(count === undefined ? {} : { limits: { sizes: [{ width: 64, height: 64 }] } }),
+          },
+        ],
+        operations: { mix: { submit: { url: '/mix' }, outputs: { list: 'images[]', url: 'url' } } },
+      })
+      const check = vi.fn(async (_backend: string, request: GenerateRequest) => provider.check!(request, {}))
+      const generate = vi.fn(async () => Promise.reject(new Error('sent')))
+      const backends = tasks({ active: [r], local: [], cloud: provider.catalog().models }, { check, generate })
+      const plan = call({
+        task: 'mix',
+        model: 'cloud:cloud:c',
+        ...(count === undefined ? { kind: 'image' } : { kind: 'video', inputPictures: count }),
+      })
+      const first = await backends.checkTask(plan)
+      expect(first.cost?.amount).toBe(was)
+      const dir = await requests.folder('l', 'input')
+      const file = join(dir, 'private')
+      const clip = join(dir, 'clip.png')
+      await writeFile(file, await photo(1).png().toBuffer())
+      await writeFile(clip, Buffer.from('\0\0\0\x18ftypisom'))
+      const submit = (named: NamedPlaces, n: number) => {
+        const inputs = n ? { media: [clip, ...Array<string>(n).fill(file)] } : {}
+        return backends.task({ ...plan, named, ...inputs }, dir, new AbortController().signal, () => {})
+      }
+      const offer = await submit(placesShown(first.shown), files).then(
+        () => undefined,
+        (e: { retry?: Offer }) => e.retry,
+      )
+      expect(offer?.cost?.amount).toBe(now)
+      const named = offer!.places!
+      expect((await backends.checkTask({ ...plan, named })).dearer).toBeUndefined()
+      await expect(submit(named, files + 1)).rejects.toMatchObject({ retry: { cost: { amount: more } } })
+      expect(generate).not.toHaveBeenCalled()
+      await expect(submit(named, files)).rejects.toThrow('sent')
+      expect(check.mock.calls.every(([, request]) => !request.media)).toBe(true)
+    })
+
     describe('a run whose check said where its task goes and what it asks there', () => {
       // One that is no small tool, which goes to nothing that costs by itself.
       const cut = (id: string): ModelChoice => ({ id, name: id.toUpperCase(), tiers: ['standard'], capabilities: ['upscale'] })

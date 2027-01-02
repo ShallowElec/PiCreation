@@ -1011,6 +1011,20 @@ describe('find_models', () => {
     expect((await remote('find_models', { capability: '3d' })).text).not.toContain('libraryCall')
   })
 
+  it('keeps a shared input charge visible once after long tier prices and separates tiers with another rate', async () => {
+    const tiers = ['fast', 'standard', 'high', 'highest']
+    const prices = tiers.map((tier) => ({ tier, per: 'second' as const, amount: 1234, currency: 'credits', inputPrice: 2 }))
+    const video = {
+      ...model('video', 'cloudy', ['image-to-video']),
+      tiers: [...tiers, 'low'],
+      prices: [...prices, { tier: 'low', per: 'run' as const, amount: 3, currency: 'credits', inputPrice: 0.5 }],
+    }
+    const { text } = await tools(undefined, { ...info, models: [video] })('find_models')
+    expect(text).toContain('1234 credits per second at highest')
+    expect(text.match(/\d+(?:\.\d+)? credits per input picture/g)).toEqual(['2 credits per input picture', '0.5 credits per input picture'])
+    expect(text).toContain('3 credits per run at low + 0.5 credits per input picture')
+  })
+
   it('distinguishes the video lengths a model makes from its price per second and time per run', async () => {
     const video: BackendModel = {
       ...model('fake-video', 'moss', ['text-to-video']),

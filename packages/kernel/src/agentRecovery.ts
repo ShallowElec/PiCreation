@@ -7,7 +7,7 @@ import { accountOf } from './auth'
 import { batchStamp } from './film/batchJournal'
 import { writeAtomic } from './project'
 import { privateProjectFolder } from './projectFiles'
-import { machineVault } from './secrets'
+import { agentVault } from './secrets'
 import type { Session } from './session'
 import type { AgentRecovery, AgentStep } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
@@ -53,8 +53,12 @@ function currentTarget(session: Session, caller: CallContext, views?: Pick<Views
   return { episodeId: episode.id, cutId: episode.activeCut }
 }
 
+const requestVault = (dataDir: string, file: string) => agentVault(file + '.request', dataDir, 'recovery')
+
 interface Entry {
   file: string
+  vault: ReturnType<typeof agentVault>
+  migration?: string
   progress: Progress
   instruction: string
   /** Where the person was as they last asked, for what their words call "this". */
@@ -77,23 +81,35 @@ function readPointed(saved: string): Pointed | undefined {
   }
 }
 
-async function readEntry(file: string): Promise<SavedEntry> {
+async function readEntry(dataDir: string, file: string): Promise<SavedEntry> {
   let progress: Progress
   try {
     progress = schema.parse(JSON.parse(await readFile(file, 'utf8')))
   } catch {
-    return { file, active: false, stopped: '无法读取任务进度。请检查本机文件后重新打开项目，或放弃这条续作。' }
+    return { file, active: false, stopped: '无法读取任务进度。请检查本机文件后重新查看中断任务，或放弃这条续作。' }
   }
   try {
-    const { request } = await machineVault(file + '.request').load()
-    if (request?.text) {
-      const { text, pointed } = request
-      return { file, progress, instruction: text, active: false, ...(pointed && { pointed: readPointed(pointed) }) }
+    const vault = requestVault(dataDir, file)
+    const saved = await vault.load(({ request }) => {
+      if (!request?.text) throw new Error('missing task instructions')
+      return { text: request.text, pointed: request.pointed }
+    })
+    if (saved) {
+      const { text, pointed } = saved.value
+      return {
+        file,
+        vault,
+        progress,
+        instruction: text,
+        active: false,
+        ...(saved.warning && { migration: saved.warning }),
+        ...(pointed && { pointed: readPointed(pointed) }),
+      }
     }
   } catch {
-    return { file, active: false, stopped: '无法解密原始指令。请在原设备和系统账号下重开项目，或放弃这条续作。' }
+    return { file, active: false, stopped: '无法读取原始指令。请从备份恢复记录和密钥；旧版记录请在原设备和系统账号下打开。' }
   }
-  return { file, active: false, stopped: '任务缺少原始指令。请恢复本机记录后重新打开项目，或放弃这条续作。' }
+  return { file, active: false, stopped: '任务缺少原始指令。请恢复本机记录后重新查看中断任务，或放弃这条续作。' }
 }
 
 /** No provider transcript, tool arguments, media, handles or approvals survive the turn. */
@@ -107,16 +123,31 @@ async function load(dataDir: string, dir: string, owner: string): Promise<Book> 
   // An unreadable older request must not prevent a new turn. Decrypt only when listing recoveries.
   let restoring: Promise<void> | undefined
   async function restore() {
+    // Reopening a page on a server need not restart the kernel. Retry failed reads, never a task already claimed.
+    for (const [file, entry] of entries) {
+      if (entry.active || (entry.progress && !entry.migration && entry.vault.keyAvailable())) continue
+      // A previous preview cannot discard this record while a successful retry is migrating it.
+      entry.active = true
+      try {
+        entries.set(file, await readEntry(dataDir, file))
+      } finally {
+        entry.active = false
+      }
+    }
     for (const name of files) {
       if (!name.endsWith('.json')) continue
       const file = join(folder, name)
-      entries.set(file, await readEntry(file))
+      entries.set(file, await readEntry(dataDir, file))
     }
+    files.length = 0
   }
   return {
     folder,
     entries,
-    restore: () => (restoring ??= restore()),
+    restore: () =>
+      (restoring ??= restore().finally(() => {
+        restoring = undefined
+      })),
   }
 }
 
@@ -176,8 +207,12 @@ export class AgentTask {
     const data = JSON.stringify(progress)
     const write = this.#tail.then(async () => {
       if (this.#failure) throw this.#failure
-      if (request)
-        await machineVault(file + '.request').save({ request: { text: instruction, ...(pointed && { pointed: JSON.stringify(pointed) }) } })
+      if (request) {
+        const saved = { text: instruction, ...(pointed && { pointed: JSON.stringify(pointed) }) }
+        await this.#entry.vault.save({ request: saved }).catch(() => {
+          throw new KernelError('unavailable', '无法保存续作指令，请检查本机存储、密钥和文件权限')
+        })
+      }
       await writeAtomic(file, data, 0o600)
     })
     this.#tail = write.catch((e: unknown) => {
@@ -277,8 +312,14 @@ export class AgentTask {
   async close(keep: boolean) {
     try {
       await this.#tail
+      if (this.#failure) {
+        // The in-memory instruction or progress can be ahead of the last successful write.
+        const { file } = this.#entry
+        if (this.persisted)
+          this.#book.entries.set(file, { file, active: false, stopped: '任务记录未能保存。请检查本机存储和密钥后重新查看中断任务。' })
+        throw this.#failure
+      }
       if (!keep && this.persisted) await remove(this.#book, this.#entry.file)
-      if (this.#failure) throw this.#failure
     } finally {
       this.#entry.active = false
     }
@@ -322,7 +363,8 @@ export class AgentRecoveryStore {
       blockedSpend: false,
       exports: [],
     }
-    const entry = { progress, file: join(folder, `${progress.nonce}.json`), instruction, pointed, active: true }
+    const file = join(folder, `${progress.nonce}.json`)
+    const entry = { progress, file, vault: requestVault(this.#root, file), instruction, pointed, active: true }
     return new AgentTask(session, book, entry, false, () => currentTarget(session, caller, this.#views))
   }
 
@@ -334,7 +376,8 @@ export class AgentRecoveryStore {
 
   async pending(session: Session, caller: CallContext, prefs: AgentPreferences, model?: Model) {
     const book = await this.#open(session, caller)
-    await book.restore()
+    // A first read can replace a legacy request; finish it before the project moves or closes.
+    await session.alongside(book.restore)
     const paused = [...book.entries.values()].filter((entry) => !entry.active)
     if (!paused.length) return []
     const stamp = batchStamp(session.bus.document)
@@ -371,11 +414,12 @@ export class AgentRecoveryStore {
         }
         const { completed, interrupted, at, review, target, provider, model: id, blockedSpend } = entry.progress
         const stopped =
-          provider !== model?.provider || id !== model.model
+          entry.migration ??
+          (provider !== model?.provider || id !== model.model
             ? `请先切回 ${provider} · ${id}，再确认续作。`
             : !this.checkTarget(session, caller, target)
               ? '请先打开原剧集和剪辑版本。'
-              : undefined
+              : undefined)
         const info: AgentRecovery = {
           id: ticket,
           label: [...entry.instruction.split('\n', 1)[0]!].slice(0, 48).join(''),

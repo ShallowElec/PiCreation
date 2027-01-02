@@ -203,7 +203,13 @@ export interface Listed extends TaskPlace {
 export const listedSchema = z.object({
   on: z.string().min(1),
   model: z.string().min(1),
-  prices: z.array(costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })),
+  prices: z.array(
+    costSchema.extend({
+      tier: z.string(),
+      per: z.enum(['run', 'second', 'megapixel', 'hour']),
+      inputPrice: costSchema.shape.amount.optional(),
+    }),
+  ),
 }) satisfies z.ZodType<Listed>
 
 /**
@@ -220,10 +226,17 @@ export const keptSchema = listedSchema.partial({ prices: true }) satisfies z.Zod
  * Whether a model that lists the prices `now` asks no more than it did when a person agreed to it at `agreed`. One that
  * listed none then must list none now: its price was unknown, and they agreed to that.
  */
-export const asksNoMore = (agreed: readonly Price[], now: readonly Price[] = []): boolean =>
+export const asksNoMore = (agreed: readonly Price[], now: readonly Price[] = [], leeway = LEEWAY): boolean =>
   now.length
     ? now.every((p) =>
-        agreed.some((a) => a.tier === p.tier && a.per === p.per && a.currency === p.currency && p.amount <= a.amount * LEEWAY),
+        agreed.some(
+          (a) =>
+            a.tier === p.tier &&
+            a.per === p.per &&
+            a.currency === p.currency &&
+            p.amount <= a.amount * leeway &&
+            (p.inputPrice ?? 0) <= (a.inputPrice ?? 0) * leeway,
+        ),
       )
     : !agreed.length
 

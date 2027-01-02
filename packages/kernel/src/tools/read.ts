@@ -1351,7 +1351,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ...(m.takes && !m.takes.includes('duration') && m.capabilities.some((c) => c.endsWith('-video') || c === 'text-to-audio')
             ? ['no duration control']
             : []),
-          m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud || b?.billed ? 'price unknown' : 'free',
+          m.prices?.length ? priceText(m.prices) : b?.cloud || b?.billed ? 'price unknown' : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')
       })
@@ -1389,7 +1389,25 @@ const runsOnText = (place: string | undefined, backend: string) =>
   place === backend ? 'runs here' : place === undefined ? 'no backend chosen yet: pass runsOn' : `runs on ${excerpt(place, 40)}`
 
 const PER: Record<Price['per'], string> = { run: 'run', second: 'second', megapixel: 'megapixel', hour: 'hour' }
-const priceText = (price: Price) => `${money(price)} per ${PER[price.per]} at ${price.tier}`
+function priceText(prices: Price[]): string {
+  const base = (price: Price) => `${money(price)} per ${PER[price.per]} at ${price.tier}`
+  if (!prices.some((p) => p.inputPrice)) return excerpt(prices.map(base).join(', '), 120)
+
+  // Shorten each rate separately so a long list of tiers cannot hide a surcharge or which tiers pay it.
+  const groups = new Map<string, string[]>()
+  for (const price of prices) {
+    const extra = price.inputPrice ? money({ amount: price.inputPrice, currency: price.currency }) : ''
+    const rate = excerpt(base(price), 120)
+    const rates = groups.get(extra)
+    if (rates) rates.push(rate)
+    else groups.set(extra, [rate])
+  }
+  return Array.from(groups, ([extra, rates]) => {
+    const text = rates.join(', ')
+    if (!extra) return text
+    return `${rates.length > 1 ? `(${text})` : text} + ${excerpt(extra)} per input picture`
+  }).join('; ')
+}
 
 /** Thumbnails of the project the call began in, by asset. */
 const thumbnailIn =

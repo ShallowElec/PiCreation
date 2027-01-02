@@ -35,7 +35,7 @@ import {
   type SelectionWay,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugin-api/quality'
-import { MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
+import { countInputPictures, MESSAGES, outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import { computeRefusal, matchesCompute, runCompute, targetOf } from './computeTarget'
@@ -198,6 +198,11 @@ export interface TaskCall {
   /** The picture an `inpaint` is for was made wider, and its mask marks the margins (`RedrawRequest.mode`). */
   extend?: boolean
   media?: string[]
+  /** Pictures in `media` for a check before the files exist. */
+  inputPictures?: number
+  /** Position in a multi-call step and what its spend gate reserved for this request. */
+  stepIndex?: number
+  reserved?: Cost
   /** Pictures it follows; for `instruct-edit`, the one picture it changes. */
   references?: string[]
   prompt?: string
@@ -885,6 +890,7 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
     height: call.height,
     ...(call.duration === undefined ? {} : { duration: call.duration }),
     ...(call.media ? { media: call.media } : {}),
+    ...(call.inputPictures === undefined ? {} : { inputPictures: call.inputPictures }),
     ...(call.references ? { references: call.references } : {}),
     ...(call.params ? { params: call.params } : {}),
     dir,
@@ -2333,7 +2339,12 @@ export class Backends {
    * with the reason, and how the engine here stands that `lacks` for it, as one does for a small tool nobody named a
    * platform for, where it is nothing the call asks.
    */
-  checkTask(call: TaskCall): Promise<CallCheck> {
+  checkTask({ media: _files, ...call }: TaskCall): Promise<CallCheck> {
+    if (call.stepIndex !== undefined && call.inputPictures === undefined) {
+      // A retry may know the count from the request it stopped, even when its old plugin cannot plan it.
+      const count = this.#was(call)?.paid?.calls?.[call.stepIndex]?.inputPictures
+      if (count !== undefined) call.inputPictures = count
+    }
     return this.#checked(call, (chosen) =>
       shownFor(chosen.model, call.task) ? this.#instructCheck(call, chosen, call, null) : this.#taskCheck(call, chosen),
     )
@@ -2353,14 +2364,30 @@ export class Backends {
   /** `checked` of `call` at `chosen`, with where it goes, and for one of a run, how that stands to what the person was shown. */
   async #withPlace(call: TaskCall, chosen: Chosen, checked: CallCheck): Promise<CallCheck> {
     if (!checked.ok) return checked
-    const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen) }
+    const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen, checked.cost) }
     if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen, async () => checked.cost))) return answer
+    // A retry can have a confirmed price even when an old plan cannot name its inputs. Only defer this
+    // check if the missing count explains the missing price. Dispatch still checks the actual files.
+    const was = this.#was(call)
+    if (!checked.cost && !call.prices && call.inputPictures === undefined && was?.paid?.cost && this.#sameAsShown(call, chosen)) {
+      if (was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))) {
+        const base = await this.#cost({ ...call, inputPictures: 0 }, chosen, was.card)
+        if (base?.currency === was.paid.cost.currency && base.amount <= was.paid.cost.amount) return answer
+      }
+    }
     return { ...answer, dearer: this.#sinceShown(call, chosen, checked.cost) }
   }
 
   /** `chosen` for `call` with what it asks, as a check lists it among its step's places (`#taskKey`). */
-  async #placeOfCall(call: TaskCall, chosen: Chosen): Promise<NamedPlaces> {
-    return { [this.#taskKey(call)]: await this.#priced(call, chosen) }
+  async #placeOfCall(call: TaskCall, chosen: Chosen, cost?: Cost): Promise<NamedPlaces> {
+    const key = this.#taskKey(call)
+    const { stepIndex, inputPictures } = call
+    if (stepIndex !== undefined && this.#paid(chosen) && !rateOf(chosen.model)) {
+      const place = this.#namedAt(this.currentRecipe(call.recipe), chosen)
+      const quote = { ...(cost && { cost }), ...(inputPictures === undefined ? {} : { inputPictures }) }
+      return { [key]: { ...place, paid: { calls: { [stepIndex]: quote } } } }
+    }
+    return { [key]: await this.#priced(call, chosen) }
   }
 
   /** What `call` is listed by among its step's places: its task, with the model chosen for it, as a step may ask for both. */
@@ -2387,7 +2414,7 @@ export class Backends {
 
   /** `call` at `chosen` for the person to press, where it costs `cost`; `to` names what they change to by it, if anything. */
   async #offer(call: TaskCall, chosen: Chosen, cost: Cost | undefined, to: string | undefined): Promise<Offer> {
-    return { ...(to === undefined ? {} : { to }), ...(cost ? { cost } : {}), places: await this.#placeOfCall(call, chosen) }
+    return { ...(to === undefined ? {} : { to }), ...(cost ? { cost } : {}), places: await this.#placeOfCall(call, chosen, cost) }
   }
 
   /** The backend `chosen` runs on, by the name the person reads. */
@@ -2460,7 +2487,8 @@ export class Backends {
    * What the task of `call` asks at `chosen` for a picture of `card`'s size, as the place's own check tells it; none
    * where that check tells no price or fails, which the task itself then does with its reason.
    */
-  async #cost({ task, recipe, account }: TaskCall, chosen: Chosen, card: NamedPlace['card']): Promise<Cost | undefined> {
+  async #cost(asked: TaskCall, chosen: Chosen, card: NamedPlace['card']): Promise<Cost | undefined> {
+    const { task, recipe, account, inputPictures } = asked
     const { output, width, height, duration } = card
     const call: TaskCall = {
       task,
@@ -2468,10 +2496,15 @@ export class Backends {
       kind: output,
       width,
       height,
+      ...(inputPictures === undefined ? {} : { inputPictures }),
       ...(output === 'image' ? {} : { duration }),
       ...(account === undefined ? {} : { account }),
     }
     const checked = await this.#checkAt(call, chosen).catch(() => undefined)
+    // A step may resize its input to the only size the model prices. Don't lose its quote just because
+    // the original card is outside that range.
+    if (!checked?.cost && (asked.kind || inputPictures !== undefined) && (width !== asked.width || height !== asked.height))
+      return (await this.#checkAt(asked, chosen).catch(() => undefined))?.cost
     return checked?.cost
   }
 
@@ -2660,9 +2693,7 @@ export class Backends {
    * cloud model `pay` keeps its request.
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void, pay?: Paying): Promise<Made> {
-    const { ready, model } = await this.#chosen(call, signal, progress, (chosen) => this.#taskCheck(call, chosen))
-    // Marked by the app it comes as a reference (`#instructed`); a step that hands over a mask itself reaches only a model that takes one.
-    if (shownFor(model, call.task) && !call.references) throw new RunFailure(`「${model.name}」不支持选区，请换一个模型`)
+    const { ready, model, inputPictures } = await this.#chosen(call, signal, progress)
     const own = await this.#folder(ready.backend, 'task')
     try {
       // A copy-on-write clone where the file system makes one, so a video is not copied byte by byte.
@@ -2677,16 +2708,19 @@ export class Backends {
           }),
         )
       const [media, references] = await Promise.all([copies(call.media, 'media'), copies(call.references, 'reference')])
+      // The step still owns the originals while its backend is quoting. Only these private copies will be sent.
+      if (media && inputPictures !== undefined && (await countInputPictures(media)) > inputPictures)
+        throw new RunFailure('提交前输入图片数量已增加，请重新确认价格')
       const out = join(own, 'out')
       await mkdir(out)
       const started = Date.now()
       let last = 0
-      const request = taskRequest(
-        { ...this.#currentCall(call), ...(media ? { media } : {}), ...(references ? { references } : {}) },
-        ready.catalog,
-        model,
-        out,
-      )
+      const current = this.#currentCall(call)
+      // A planning hint is not part of the paid request, whose identity must survive a restart.
+      delete current.inputPictures
+      if (media) current.media = media
+      if (references) current.references = references
+      const request = taskRequest(current, ready.catalog, model, out)
       let handed: JobState | undefined
       const made = await this.#request(
         ready,
@@ -2956,20 +2990,28 @@ export class Backends {
 
   /**
    * What a run of `asked` goes to (`#awaitPlace`). One that names nothing its check said is refused what costs money,
-   * whose price `check` finds out.
+   * whose price the task's check or `instruction` finds out.
    */
   async #chosen(
     asked: TaskCall,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
-    check: (chosen: Chosen) => Promise<CallCheck>,
-  ): Promise<Chosen> {
-    const call = { ...asked, named: asked.named ?? {} }
+    instruction?: (chosen: Chosen) => Promise<CallCheck>,
+  ): Promise<Chosen & { inputPictures?: number }> {
+    const { media, inputPictures: _planned, ...task } = asked
+    const call: TaskCall = { ...task, named: asked.named ?? {} }
+    const check = instruction ?? ((chosen: Chosen) => this.#taskCheck(call, chosen))
     const chosen = await this.#awaitPlace(call, signal, progress, check)
     if (chosen instanceof Error) throw chosen
+    if (!instruction) {
+      // An app-marked selection comes as a reference. A step passing its own mask needs a model that takes it.
+      if (shownFor(chosen.model, call.task) && !call.references) throw new RunFailure(`「${chosen.model.name}」不支持选区，请换一个模型`)
+      // Even without a budget, a task must still fit its displayed price. Files can change while it waits.
+      if (this.#paid(chosen)) call.inputPictures = media ? await countInputPictures(media) : 0
+    }
     const refused = await this.#notAgreed(call, chosen, () => check(chosen))
     if (refused) throw refused
-    return chosen
+    return call.inputPictures === undefined ? chosen : { ...chosen, inputPictures: call.inputPictures }
   }
 
   /**
@@ -3048,6 +3090,12 @@ export class Backends {
     const was = this.#was(call)
     if (!was?.paid) return false
     const same = this.#sameAsShown(call, chosen)
+    if (was.paid.calls) {
+      const quote = call.stepIndex === undefined ? undefined : was.paid.calls[call.stepIndex]
+      if (!quote || !same || was.tier !== tierOn(chosen.model, this.currentRecipe(call.recipe))) return false
+      const now = await told()
+      return quote.cost ? now?.currency === quote.cost.currency && now.amount <= quote.cost.amount : !now
+    }
     const [before, now] = this.#rates(call, chosen) ?? [was.paid.cost, await this.#cost(call, chosen, was.card)]
     if (before) return now?.currency === before.currency && now.amount <= before.amount
     return !(was.paid.untold && now) && same && was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))
@@ -3067,7 +3115,12 @@ export class Backends {
         ({ cost }) => cost,
         () => undefined,
       )
-    if (await this.#asShown(call, chosen, told)) return null
+    if (await this.#asShown(call, chosen, told)) {
+      if (!call.reserved && !this.#was(call)?.paid?.calls) return null
+      const { ok, reason, cost } = await once()
+      if (!ok) return new RunFailure(reason ?? '当前模型不能运行这一步：换一个模型')
+      if (!call.reserved || (cost?.currency === call.reserved.currency && cost.amount <= call.reserved.amount)) return null
+    }
     const { ok, reason, cost } = await once()
     if (!ok && reason) return new RunFailure(reason)
     const since = this.#sinceShown(call, chosen, cost)

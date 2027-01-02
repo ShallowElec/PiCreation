@@ -7,7 +7,7 @@ import { equal } from '@picreation/core'
 import { Activity, isUnmade, type ActivityOptions } from './activity'
 import { settingValue } from './activityChanges'
 import { accountOf, actorOf, namedAccount } from './auth'
-import { lockOnceFree } from './secrets'
+import { lockOnceFree } from './lock'
 import type { ActivityChange, ActivityPage, ActivityView } from './shared/activity'
 import type { Principal } from './shared/auth'
 

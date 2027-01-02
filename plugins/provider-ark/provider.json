@@ -44,7 +44,12 @@
           { "width": 2048, "height": 2048 }
         ]
       },
-      "price": [{ "amount": 0.23, "when": { "sizes": ["2048x2048"] } }, { "amount": 0.13 }],
+      "price": [
+        { "amount": 0.13, "when": { "maxPixels": 2610000 } },
+        { "amount": 0.23, "when": { "maxPixels": 4630000 } },
+        { "amount": 0.52 }
+      ],
+      "inputPrice": 0.05,
       "uses": {
         "text-to-image": { "operation": "image" },
         "image-to-image": { "operation": "image" },

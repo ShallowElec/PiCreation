@@ -245,11 +245,13 @@ export class GenerationRuns {
         signal.throwIfAborted()
         // What was agreed to is the place with the prices it lists. What a run is expected to cost there moves by itself, as
         // a server's does with every picture it ends, and a check can fail; neither is a reason to ask again.
-        if (agreed && equal(this.#use.backends.listed(job), agreed.at)) break
+        // A platform may price only some capabilities, such as references, without listing a price for its default.
+        if (agreed && (agreed.at?.prices.length || !agreed.cost.length) && equal(this.#use.backends.listed(job), agreed.at)) break
         const now = await this.#use.estimates.makingCost(job)
         if (agreed) {
           const { past } = beyond(agreed, now)
           if (past.cost.length || past.unpriced.length) await more.weigh(job.node, together([agreed, steps]), past, signal, aside)
+          else if (equal(this.#use.backends.listed(job), now.at)) break
           agreed = now
         } else {
           agreed = now.unpriced.length && equal(now.at, making.at) ? making : now
