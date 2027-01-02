@@ -91,6 +91,30 @@ function save(vault: Vault, key: string, value?: Stored | Receipt) {
   })
 }
 
+function visibleDraft(draft: Stored): PeerDraft {
+  return { key: draft.key, value: draft.value, status: draft.conflict ? 'conflict' : draft.sent ? 'sent' : 'draft' }
+}
+
+/** Old storage keys name neither the project nor the peer in clear. Recover the words locally, never by guessing a match. */
+export function savedDrafts(vault: Vault) {
+  const drafts: PeerDraft[] = []
+  let unreadable = false
+  for (const raw of Object.values(vault.read().edits ?? {})) {
+    let entry: unknown
+    try {
+      entry = JSON.parse(raw)
+    } catch {
+      // Parsing errors can quote private text. A damaged entry must not hide the others.
+      unreadable = true
+      continue
+    }
+    const draft = local.safeParse(entry)
+    if (draft.success) drafts.push(visibleDraft(draft.data))
+    else if (!receipt.safeParse(entry).success) unreadable = true
+  }
+  return { drafts, unreadable }
+}
+
 /** One authenticated, ordered data channel. Never replay an unacknowledged edit on reconnect. */
 export class PeerSync {
   readonly #vault: Vault
@@ -147,16 +171,11 @@ export class PeerSync {
     }
     const document = this.#document
     const draft = document ? read(this.#vault, this.#key(document.project), local) : undefined
-    const visible: PeerDraft | undefined = draft && {
-      key: draft.key,
-      value: draft.value,
-      status: draft.conflict ? 'conflict' : draft.sent ? 'sent' : 'draft',
-    }
     const availableMedia = document && !this.#owner ? await this.#files.available(document.media ?? []) : undefined
     return {
       outgoing: [...this.#out.splice(0, 6), ...(await this.#files.poll())],
       document,
-      draft: visible,
+      draft: draft && visibleDraft(draft),
       transfer: this.#files.status,
       availableMedia,
     }

@@ -3,6 +3,7 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { stun } from '../collaboration/trust'
 import { EASY_TIER_PLUGIN } from '../plugins'
 import type { ComponentInfo } from '../shared/api'
+import type { Principal } from '../shared/auth'
 import type { PeerRoom, PeerUpdate } from '../shared/calls/collaboration'
 import { collaborationRoutes } from './collaboration'
 
@@ -98,6 +99,40 @@ function serve(current?: () => unknown, components: ComponentInfo[] = []) {
 }
 
 beforeEach(() => fake.reset())
+
+const owner: Principal = { id: 'owner', kind: 'owner', name: 'Owner', scopes: ['admin', 'own'], createdAt: 1, expiresAt: null }
+
+it('recovers the original words of an unlinked draft without exposing receipts or changing the vault', async () => {
+  const before = 'a'.repeat(64)
+  const sent = randomUUID()
+  const draft = { key: 'story:episode-1', value: '  渡轮已经离开。\n' }
+  const receipt = { id: randomUUID(), sequence: 1, digest: before, key: draft.key, before, after: before, status: 'committed' }
+  const saved = {
+    ...fake.vault.read(),
+    edits: {
+      [before]: JSON.stringify({ ...draft, before, sent }),
+      ['b'.repeat(64)]: JSON.stringify(receipt),
+      ['c'.repeat(64)]: 'damaged',
+    },
+  }
+  const read = vi.spyOn(fake.vault, 'read').mockReturnValue(saved)
+  onTestFinished(() => void read.mockRestore())
+  fake.vault.change.mockClear()
+  await expect(serve().handlers.peerSavedDrafts({ ...caller, principal: owner })).resolves.toEqual({
+    drafts: [{ ...draft, status: 'sent' }],
+    unreadable: true,
+  })
+  expect(fake.vault.change).not.toHaveBeenCalled()
+})
+
+it('keeps local drafts away from remote callers, other accounts, paired devices and agents', async () => {
+  const { peerSavedDrafts } = serve().handlers
+  const agent = { actor: 'external:tools', grant: vi.fn(), spend: vi.fn() } as const
+  await expect(peerSavedDrafts({ remote: true, principal: owner })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(peerSavedDrafts({ principal: { ...owner, account: 'other' } })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(peerSavedDrafts({ principal: { ...owner, kind: 'device' } })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(peerSavedDrafts({ principal: owner, agent })).rejects.toMatchObject({ code: 'forbidden' })
+})
 
 it('refuses an expired grant before asking the service to create a room', async () => {
   const routes = serve()
