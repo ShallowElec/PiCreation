@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.google",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "Google Gemini",
   "description": "Nano Banana 3 支持透明背景、蒙版重绘和抠图，Gemini Omni 可生成带声音的视频。使用 Google AI Studio 的付费 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-google",
-  "engines": { "@picreation/plugin-api": "^0.7.13" },
+  "engines": { "@picreation/plugin-api": "^0.7.16" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "google", "name": "Google Gemini" }],

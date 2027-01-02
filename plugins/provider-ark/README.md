@@ -5,7 +5,7 @@ A backend for Volcengine Ark in the cn-beijing region: Seedream 5.0 Flash and Se
 - Pictures: `POST https://ark.cn-beijing.volces.com/api/v3/images/generations`, input pictures as data URLs in `image`, answered at once with the picture as base64.
 - Videos: `POST /api/v3/contents/generations/tasks` with the description and frames in `content` and `resolution`, `ratio`, `duration` and `seed` as fields, then `GET /api/v3/contents/generations/tasks/<id>` until `succeeded`, and the video downloaded from `content.video_url`. Cancelling calls `DELETE` on the task, which Ark honours only while it is queued.
 
-Signed with `Authorization: Bearer <API key>`. A video's cost is its `usage.completion_tokens` at the model's price per million tokens (¥46 for Seedance 2.0, ¥23 for 2.0 mini, at 480p and 720p); a picture's is its listed price. Ark's balance needs AK/SK-signed calls to Volcengine's billing API, not the Ark key, so the backend offers no balance; a key is checked with `GET /models`, which spends nothing.
+Signed with `Authorization: Bearer <API key>`. A video's cost is its `usage.completion_tokens` at the model's price per million tokens (¥46 for Seedance 2.0, ¥23 for 2.0 mini, at 480p and 720p); a picture's is its listed price: for Seedream 5.5 by the pixels it makes (¥0.13 to 2.61 million, ¥0.23 to 4.63 million, ¥0.52 above), and ¥0.05 for each input picture, read on 2027-01-01. Seedream 5.0 Flash takes input pictures for free, and the price page lists no charge for a video's frames. Ark's balance needs AK/SK-signed calls to Volcengine's billing API, not the Ark key, so the backend offers no balance; a key is checked with `GET /models`, which spends nothing.
 
 Read on 2026-11-24:
 

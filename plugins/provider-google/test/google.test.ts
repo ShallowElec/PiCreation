@@ -71,7 +71,7 @@ describe('Google Gemini', () => {
       ],
       generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '1K' } },
     })
-    expect(made).toMatchObject({ outputs: [{ kind: 'image', mime: 'image/png', width: 16, height: 16 }], cost: { amount: 0.0336 } })
+    expect(made).toMatchObject({ outputs: [{ kind: 'image', mime: 'image/png', width: 16, height: 16 }], cost: { amount: 0.03528 } })
   })
 
   it.each([
@@ -159,7 +159,7 @@ describe('Google Gemini', () => {
     const init = { path: await inputPicture(512, 512, base), strength: 1 }
     const mask = await inputPicture(512, 512, feathered)
     const request = await requestFor({ model: banana, width: 512, height: 512, init, mask })
-    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount: 0.0504 } })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount: 0.05376 } })
     await runOn(backend, request)
     expect(fake.received[0]?.json).toMatchObject({
       contents: [
@@ -206,7 +206,7 @@ describe('Google Gemini', () => {
   it('extracts the subject of a non-preset photo with native transparency, without cropping to a preset shape', async () => {
     const backend = await google({ [generate3]: { json: image } })
     const request = await requestFor({ model: banana, task: 'remove-background', width: 937, height: 625, prompt: '' })
-    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount: 0.0504 } })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount: 0.05208 } })
     const picture = png(937, 625)
     const { made } = await runOn(backend, { ...request, media: [await inputPicture(937, 625, picture)] })
     expect(fake.received[0]?.json).toHaveProperty('generationConfig.imageConfig', { imageSize: '2K', background: 'TRANSPARENT' })
@@ -220,7 +220,7 @@ describe('Google Gemini', () => {
         },
       ],
     })
-    expect(made.cost?.amount).toBe(0.0504)
+    expect(made.cost?.amount).toBe(0.05208)
   })
 
   it.each(['gemini-3-pro-image', 'gemini-nano-banana-2.1'])('does not send a hard mask to %s', async (model) => {
@@ -272,7 +272,7 @@ describe('Google Gemini', () => {
       background: true,
     })
     expect(first.submitted).toEqual([{ operation: 'video', job: { id: created.id } }])
-    expect(first.made).toMatchObject({ outputs: [{ kind: 'video', mime: 'video/mp4', duration: 8 }], cost: { amount: 0.56 } })
+    expect(first.made).toMatchObject({ outputs: [{ kind: 'video', mime: 'video/mp4', duration: 8 }], cost: { amount: 0.56336 } })
 
     const again = await runOn(backend, video, { state: first.submitted[0] })
     expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)

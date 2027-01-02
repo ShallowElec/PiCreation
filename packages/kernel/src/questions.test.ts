@@ -133,6 +133,23 @@ it.each([
   expect(await (await open()).rule(run(on, rate))).toMatchObject({ is: 'wait', no: 2 })
 })
 
+it.each([
+  [undefined, 0, 'yes'],
+  [undefined, 0.01, 'wait'],
+  [1, 1, 'yes'],
+  [1, 0.9, 'yes'],
+  [1, 1.01, 'wait'],
+] as const)('checks a saved approval when only the input picture price changes from %s to %s', async (before, now, decision) => {
+  const run = (inputPrice: number | undefined) => {
+    const rates = [{ on: 'cloud', model: 'm', prices: [{ tier: '', per: 'run' as const, ...yuan(2), inputPrice }] }]
+    return wanted({ effect: 'run', terms: ['money'], price: { cost: [yuan(4)], unpriced: [], hourly: [], rates } })
+  }
+  const questions = await open()
+  await questions.rule(run(before))
+  await answer(questions, true)
+  expect((await (await open()).rule(run(now))).is).toBe(decision)
+})
+
 it('lets a task spend up to the cap of the yes it used, past a restart and for a day', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   const priced = (turn: string) =>
