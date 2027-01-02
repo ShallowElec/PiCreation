@@ -213,7 +213,7 @@ it.each(['the card is undone', 'another person signs in'])('does not assign a la
   expect(of('陈伯').said()).toContain('添加图片：海面')
 })
 
-it('goes on with the same card when the answer to its start was lost', async () => {
+it.each(['directly', 'after signing back in'])('retries a lost start on the same card %s and assigns its picture once', async (when) => {
   vi.useFakeTimers()
   onTestFinished(() => void vi.useRealTimers())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -227,10 +227,28 @@ it('goes on with the same card when the answer to its start was lost', async () 
   await page.settle(() => vi.advanceTimersByTime(400))
   await page.click('生成')
   await vi.waitFor(() => expect(page.text()).not.toContain('生成中'))
+  if (when === 'after signing back in') {
+    const { principal } = store.state
+    await page.settle(() => store.set({ principal: { ...principal, id: 'other' } }))
+    await page.settle(() => store.set({ principal }))
+  }
   await page.click('生成')
   await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(2))
   expect(ran.mock.calls.map(([ids]) => ids)).toEqual([['made'], ['made']])
   expect(execute).toHaveBeenCalledTimes(1)
+
+  const told = vi.spyOn(toasts, 'toast').mockClear()
+  execute.mockResolvedValue({ ok: true, rev: 1, result: null })
+  const asset = `${'d'.repeat(64)}.png`
+  const card = cardOf(store)
+  const made = { ...card, params: { ...card.params, results: [{ asset, width: 8, height: 8 }] } }
+  await page.settle(() => store.set({ doc: { nodes: { ...nodes, made }, edges: {} } }))
+  await vi.advanceTimersByTimeAsync(400)
+  expect(execute.mock.calls.map(([ask]) => ask.command)).toEqual(['node.create', 'film.save'])
+  expect(execute.mock.lastCall?.[0].args).toMatchObject({
+    put: [{ params: { name: '林夏', revisions: [{ references: [{ asset, nodeId: 'made' }] }] } }],
+  })
+  expect(told.mock.calls.map(([text]) => text)).toEqual(['已设为「林夏」的主图'])
 })
 
 it('makes a new card in one press when the one whose answer was lost was undone', async () => {

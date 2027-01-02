@@ -58,12 +58,12 @@ export async function givePicture(store: Store, entity: Entity, source: FilmSour
 }
 
 /** Which setting each picture made from a 说明 in this window is of, by its card. */
-const madeFor = new WeakMap<Store, Map<string, string>>()
+const madeFor = new WeakMap<Store, Map<string, { id: string; stop?: () => void }>>()
 const madeOf = (store: Store) => madeFor.get(store) ?? madeFor.set(store, new Map()).get(store)!
 
 /** The cards that picture setting `entityId` as made here, and those made for another one, which are not offered to it. */
 export function madeHere(store: Store, entityId: string): { own: ReadonlySet<string>; others: ReadonlySet<string> } {
-  const of = (own: boolean) => new Set([...madeOf(store)].flatMap(([card, id]) => ((id === entityId) === own ? [card] : [])))
+  const of = (own: boolean) => new Set([...madeOf(store)].flatMap(([card, { id }]) => ((id === entityId) === own ? [card] : [])))
   return { own: of(true), others: of(false) }
 }
 
@@ -89,7 +89,7 @@ export const makeFor = (
 
 function becomesMain(store: Store, entityId: string, card: string, current: () => boolean): void {
   const made = madeOf(store)
-  made.set(card, entityId)
+  made.get(card)?.stop?.()
   let seen: NodeRecord | undefined
   const look = () => {
     const { doc } = store.state
@@ -105,9 +105,11 @@ function becomesMain(store: Store, entityId: string, card: string, current: () =
     const source = cardMedia(doc, card)
     if (!source) return
     stop()
+    made.set(card, { id: entityId })
     const now = readFilm(doc.nodes).film.entities.find(({ id }) => id === entityId)
     if (now && lacksPicture(now)) void givePicture(store, now, source)
   }
   const stop = store.subscribe(look)
+  made.set(card, { id: entityId, stop })
   look()
 }
